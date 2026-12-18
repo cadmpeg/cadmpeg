@@ -1553,6 +1553,7 @@ fn block_owner(class: &str) -> Option<String> {
         || matches!(
             class,
             "moDetailCabinet_c"
+                | "moHoleWzd_c"
                 | "moMirrorPattern_c"
                 | "moMirrorSolid_c"
                 | "moEdgeFlange_c"
@@ -8042,18 +8043,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     reader.u32()?;
     reader.u32()?;
     reader.cstring()?;
-    reader.expect_zeros(4, "hole list u32 0")?;
-    let n2 = reader.u32()?;
-    if n2 > 4096 {
-        return Err(bad("hole instance count"));
-    }
-    let mut inst = Vec::new();
-    for _ in 0..n2 {
-        let cursor = reader.u32()?;
-        let x_value = reader.f64()?;
-        inst.push(list(vec![V::from(cursor), V::from(x_value)]));
-    }
-    reader.expect_zeros(52, "hole 52 zero")?;
+    let inst = hole_data::read_instances(reader)?;
     reader.cstring()?;
     hole_flags(reader, 3)?;
     let catalog_data = hole_data::read_catalog_tail(reader)?;
@@ -8071,6 +8061,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.expect_zeros(12, "hole end 12 zero")?;
         reader.u32()?;
     }
+    hole_data::skip_pitch(reader)?;
     hole_data::finish(reader)?;
     Ok(V::map([
         ("n", count_),

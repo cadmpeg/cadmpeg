@@ -19,8 +19,8 @@ use crate::resolved_features::drafts::{draft_operands_of, DraftOperands};
 use crate::resolved_features::holes::{self, HolePositionSketches};
 use crate::resolved_features::lofts::{self, LoftOperands};
 use crate::resolved_features::operations::{
-    extrusion_lane_operation_of, extrusion_operation_of, revolution_operation_of,
-    split_line_projections, sweep_joins,
+    extrusion_form_11_cut, extrusion_lane_operation_of, extrusion_operation_of,
+    revolution_operation_of, split_line_projections, sweep_joins,
 };
 use crate::resolved_features::patterns::{pattern_operands, PatternOperands};
 use crate::resolved_features::scalars::FeatureObjectNames;
@@ -50,6 +50,10 @@ pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) operations: HashMap<String, BooleanOp>,
     /// Extrusion operations established by lane records, without history defaults.
     pub(in crate::design_v11) lane_operations: HashMap<String, BooleanOp>,
+    /// The `moICE_c` extrusions that state their operation by no type token,
+    /// trailer, or form code other than `11`, which [`Self::operations`] reads
+    /// as cuts.
+    pub(in crate::design_v11) form_11_cuts: HashSet<String>,
     /// The history features whose objects the lanes hold.
     pub(in crate::design_v11) held: HashSet<String>,
     /// The extrusions and the revolutions that the lanes hold with an end or
@@ -96,6 +100,7 @@ impl<'a> Objects<'a> {
         let mut loft_operands = HashMap::new();
         let mut operations = HashMap::new();
         let mut lane_operations = HashMap::new();
+        let mut form_11_cuts = HashSet::new();
         let mut held = HashSet::new();
         for (history, record) in histories
             .iter()
@@ -110,6 +115,14 @@ impl<'a> Objects<'a> {
                 }
                 _ => None,
             };
+            let operation = operation.or_else(|| {
+                let cut = classify(record) == Some(FeatureClass::Extrude)
+                    && extrusion_form_11_cut(record, &lane_names, form_padding);
+                cut.then(|| {
+                    form_11_cuts.insert(record.id.clone());
+                    BooleanOp::Cut
+                })
+            });
             operations.extend(operation.map(|operation| (record.id.clone(), operation)));
             if classify(record) == Some(FeatureClass::Extrude) {
                 lane_operations.extend(
@@ -156,6 +169,7 @@ impl<'a> Objects<'a> {
             end_specs: extrusion_end_specs(ctx, histories, lanes)?,
             operations,
             lane_operations,
+            form_11_cuts,
             held,
             unread: HashSet::new(),
             profiles: adjacent_extrusion_profiles(histories, lanes),
@@ -184,12 +198,16 @@ impl<'a> Objects<'a> {
                 }
             }
         }
+        let base_form_11_cuts = &base.form_11_cuts;
         for (record, base) in &base.operations {
             if self.operations.contains_key(record) {
                 continue;
             }
             if self.held.contains(record) {
                 self.unread.insert(record.clone());
+            }
+            if base_form_11_cuts.contains(record) {
+                self.form_11_cuts.insert(record.clone());
             }
             self.operations.insert(record.clone(), base.clone());
         }
@@ -207,6 +225,7 @@ impl<'a> Objects<'a> {
     pub(in crate::design_v11) fn restate(&mut self, other: &Self) {
         self.end_specs.clone_from(&other.end_specs);
         self.operations.clone_from(&other.operations);
+        self.form_11_cuts.clone_from(&other.form_11_cuts);
         self.lane_operations.clone_from(&other.lane_operations);
         self.profiles.clone_from(&other.profiles);
         self.combines.clone_from(&other.combines);

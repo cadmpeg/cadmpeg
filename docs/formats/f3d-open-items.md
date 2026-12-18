@@ -941,6 +941,18 @@ option `2`, and side extents `[1, 0]`.
 
 **Need.** One model saved to the cloud and exported, and the same model exported unsaved, on one Fusion build.
 
+### DR-1282. Body-map selectors read as ordinals
+
+**Question.** When does Fusion write a Design body map whose selectors are body ordinals in a blob whose body records carry nonnegative ASM body keys?
+
+**Known.** `f3d.md` §3.1 gives the body-map pair `(u64 body_selector, u64 entity_suffix)` and the key-first selector reading. A body map of `n` pairs can store the selectors `0` to `n - 1` in pair order for a blob of `n` body records, where some selectors equal the key of another body record. The key-first reading then names one body record by two selectors; the ordinal reading names each body record once. No file under `corpus/` stores such a map. The decoder decides the reading once for each blob, from the blob's body records that are not sketch regions, before it keeps only the bodies that the maps select. When the selectors of every Design body map that names the blob are exactly the ordinals of those body records, and the key-first reading of the selectors that are not history-only resolves each of them and names one body record twice, the decoder reads every selector of those maps as a zero-based ordinal. It records the reading on each body binding and on the state head of the blob, and reports `geometry.body-map-selectors-ordinal-assumed` once for the blob. Body records that carry no key do not change the rule. The encoder refuses a body-key edit in such a blob.
+
+**Need.** A save in which a body-map selector equals the ASM body key of a body record other than the one at that ordinal, with the Fusion version and the edit that wrote the map.
+
+**Conflict.** None.
+
+**Note.** Without the ordinal reading, the decoder refuses a blob whose kept selectors name one body record twice.
+
 ### DR-308. Canvas flag byte before the second boundary
 
 **Question.** What does the flag byte before the second boundary segment of a Canvas geometry record select, and does a zero value change the image placement or display?
@@ -1969,11 +1981,11 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-390. Fillet set flag of the chordal and compact forms, marker bytes, and compact flag run
 
-**Question.** Do the flag bytes of the chordal and compact fillet set forms encode tangent chain, do those forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
+**Question.** Do the flag bytes of the chordal, compact, and 107-byte asymmetric fillet set forms encode tangent chain, do the chordal and compact forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. Compact frames store zero bytes, 16-byte-aligned addresses, UTF-16 text fragments, or unrelated f32 values in the nine bytes after the compact run's `01 01` and in the four bytes at compact set offsets `+70` and `+89`. The decoder reads these bytes as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form that has one, the 107-byte asymmetric form included, as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. Compact frames store zero bytes, 16-byte-aligned addresses, UTF-16 text fragments, or unrelated f32 values in the nine bytes after the compact run's `01 01` and in the four bytes at compact set offsets `+70` and `+89`. The decoder reads these bytes as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
 
-**Need.** Chordal and compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
+**Need.** Chordal, compact, and weighted two-offset Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
 
 **Conflict.** None.
 
@@ -2141,7 +2153,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** A modeled Thread can store side flag `0` and class `6H` while its decoded final minor cylinder has radius `2.117` mm and a forward declared normal. The measurement of that face has an undetermined loop normal because its procedural boundary curves lack a derivative evaluator. The declared normal and the internal-side reading require reconciliation.
 
-**Note.** `feature.thread-detail-native` records native retention of side controls, hand outside the extended prefix, flank angle, and the exact groove profile. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
+**Note.** `feature.thread-detail-native` records that a Thread scope outside the extended prefix states neither its side nor its hand. The designation, class, profile name, pitch, diameters, and modeled flag enter the thread specification, and the flank angle enters the `f3d:flank_angle` native option; the scope stores no further groove table. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
 
 ### DR-152. Mirror selection run with role 0x10
 
@@ -2493,9 +2505,9 @@ The same two-edge ambiguity can remain after the candidate-boundary, deletion, a
 
 **Question.** What selects the `Assemble` scope tail that stores two associated references (the scope and its second connector's construction) and a closing self-reference?
 
-**Known.** `f3d.md` §3.1 gives the tail grammar with associated-reference count `A` and closing flag `C`. Some `Assemble` scopes store `A = 2` and `C = 1`; others store `A = 0` and `C = 0`. The motion of a joint whose record stores freedom lanes is in §3.1 (Assembly operands); it is independent of `A` and `C`.
+**Known.** `f3d.md` §3.1 gives the tail grammar with associated-reference count `A` and closing flag `C`. Some `Assemble` scopes store `A = 2` and `C = 1`; others store `A = 0` and `C = 0`. The motion of a joint whose record stores freedom lanes is in §3.1 (Assembly operands); it is independent of `A` and `C`. Version-3 `Assemble` scopes with `A = 2` and `C = 1` occur with geometry-stream ASM versions 224.4 through 228.2. No file under `corpus/` stores a version-3 `Assemble` scope. The decoder admits an unlabeled `Assemble` tail with plain references, `A = 2`, `S = 1` and `C = 1` when the scope has type GUID `8DFDD543-F823-43AA-BDAF-C638E023F0A0` and the first associated reference and the closing reference name the scope; the version-3 grammar then reads the joint only when the second associated reference names the second connector's construction record. A version-3 tail with `A = 2` and `C = 1` keeps no scope when it stores `S = 0`, typed references, or a reference in place of the zero separator.
 
-**Need.** Saves that differ only in the joint's motion type (cylindrical, pin-slot, planar, ball, and a slider along the y axis), with and without limits; saves that make the same joint from the joint tool and from the as-built joint tool; and saves whose `Assemble` scopes differ only in what sets `A` and `C`.
+**Need.** Saves that differ only in the joint's motion type (cylindrical, pin-slot, planar, ball, and a slider along the y axis), with and without limits; saves that make the same joint from the joint tool and from the as-built joint tool; saves whose `Assemble` scopes differ only in what sets `A` and `C`; and version-3 saves with `A = 2` and `C = 1` that store `S = 0`, typed references, or a reference in place of the zero separator.
 
 **Conflict.** None.
 
@@ -4631,3 +4643,27 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder reads no flag byte of a timeline group.
+
+### DR-1279. Support face of each offset of a two-offset Fillet set
+
+**Question.** Which support face of a selected edge takes `EdgeOffset1`, and which byte of the set reverses the assignment?
+
+**Known.** `f3d.md` §3.1 gives the 97-byte and 107-byte asymmetric set forms. Each form names an `EdgeOffset1` owner and an `EdgeOffset2` owner. The two-distance Chamfer set stores a distance-reversal byte at offset `22`, and DR-341 gives its side convention. The 107-byte form has a byte at the same offset.
+
+**Need.** One Fillet with unequal offsets on an edge between two faces, saved with and without the reversal control. Compare both set frames and measure the setback on each support face in the output state. Repeat with edges whose support loops run in opposite directions, and with the 97-byte form.
+
+**Conflict.** None.
+
+**Note.** The decoder reads `EdgeOffset1` as the offset on the face whose loop traverses the edge in its own direction, and offset `22` value `1` as the reversal of that assignment. It reports `feature.fillet-offset-side-assumed`.
+
+### DR-3813. Face recipes of a `Loft` section whose Design references name no tag
+
+**Question.** How does a `Loft` section that selects a face by a counted bounded-face recipe bind that face when none of the Design references of the recipe occurs in the persistent-subentity tags of the preceding topology?
+
+**Known.** `f3d.md` §3.1 gives the counted bounded-face recipe and its binding to one complete face boundary. A `Loft` section face operand can carry a recipe whose prefix references all hold positive Design references that no persistent-subentity tag of the preceding topology holds. The persistent tokens of those references occur on several live faces of that topology, so each reference selects several faces without its Design reference. Reading the tokens without the Design reference and binding the counted nodes then gives several complete face boundaries, not one. The preceding state chain of the scope changes no face, so the transition cannot select among them. A recipe can also carry prefix tokens that no live face tag holds, and a recipe can state zero prefix references with four nodes. A recipe whose program is not counted stores no nodes.
+
+**Need.** Loft between two faces of an existing body and save. Edit the earlier feature that created those faces so its Design reference changes, add a feature that moves one of the faces, and save again. Compare the recipe references of the section operand with the persistent-subentity tags of the preceding state in both saves.
+
+**Conflict.** None.
+
+**Note.** The decoder binds a `Loft` section face when its recipe binds one complete boundary under the ordinary reading. Other section faces stay native.
