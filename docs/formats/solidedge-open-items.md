@@ -74,11 +74,19 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Question.** Where does a thin wall with several open faces store the faces after the first?
 
-**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens. An 827-byte proxy selects the open faces of a thin wall.
 
 **Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
 
 **Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
+
+### DR-1261. Topology proxy creating feature
+
+**Question.** Does the `CLSID_JMPart` feature identifier in a topology proxy name the feature that created the selected edge?
+
+**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
+
+**Need.** A chamfer on an edge that a cut created.
 
 ### DR-1025. Round set kinds
 
@@ -178,6 +186,22 @@ references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
 
+### DR-1100. Associative assembly mirror seed and reversal
+
+**Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
+
+**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 4 links to `CLSID_JAssemblyCopyReference`; the word at relative offset 8 links to its `JAsmRefPlane` (§9.16). The plane link changes with the selected plane.
+
+**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+
+### DR-1101. Declaration link word
+
+**Question.** What does the `u16` at offset 22 of a type table declaration state?
+
+**Known.** The declaration word at offset 22 is `0x000E` for `ReferencePlaneObject` and `JAsmRefPlane` in an assembly with user reference planes, including an assembly without a layout or mirror. It stays constant when plane count or distance changes. Both declarations carry `0xFFFF` with only base planes. The GUIDs and both text fields stay constant. The class rule (§3.3) does not use the declaration word.
+
+**Need.** Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields. Determine whether the word identifies a compact record or another table.
+
 ### DR-1034. Flange constants and options
 
 **Question.** Which options set the flange object slots that hold the same value in every stored flange, and which values can the offset kind, the dimension side and the corner relief take?
@@ -215,11 +239,13 @@ view table and relation fields to identify each selector.
 
 ### DR-1254. Dimension display and attachment
 
-**Question.** Which fields select the angular display sector, aligned direction, display override, owning view, text position and graphic members?
+**Question.** Which fields select the angular display sector, aligned direction, display override, absolute text position and graphic members other than edges?
 
-**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. Sheet reference lists can name dimension objects. The measured angle can differ from the displayed supplementary angle. Aligned display text can round the measured distance. The decoder retains measured quantities and secondary source values.
+**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. The measured angle can differ from the displayed supplementary angle. Radius and diameter anchors store the centre; angular anchors store one line endpoint. The diameter definition points, the remaining angular line endpoints and the radius circumference point have no settled field mapping. Absolute text centres remain unresolved for all three kinds. An edge broker identifier selects a primary decoded curve when it has one match in the owning view's directly referenced curve table. Repeated identifiers and segmented conics keep a native identifier target. Aligned display text can round the measured distance. The owning view, the attached model edges, the text offset and the sheet frame of key points are settled in section 14.5. The text offset is an f32 pair at body offset 63 and 67. A translation along x changes offset 63 and sets bit 3 of body byte 5. No translation along y was compared. The radius prefix is four bytes shorter; the shift position is between offset 31 and offset 132, so the radius text offset position is unresolved. No f32 or f64 in the body equals the text centre or the dimension-line position. Every member association in the compared records targets a `CLSID_EdgeBroker` with one model identifier. A diameter and a radius record on the same circle name the same member association.
 
-**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
+**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. Move only the text along the sheet y axis by a known distance and compare offsets 63 and 67. Repeat the x and y moves on a radius dimension and read each f32 in the prefix. Attach dimensions to a view vertex, a silhouette line and a sketch line drawn on the sheet. Read the member association target class and, for an edge broker, the identifier count and identifiers. Compare a repeated primary edge identifier with its picked segment to select one decoded curve.
+
+**Note.** In the compared radius and diameter records on one circle, radius bytes 31 to 131 and diameter bytes 31 to 135 are zero, so every shift position in that range aligns the two prefixes. For the radius shift, give both records nonzero text offsets, compare the 152-byte radius prefix with the 156-byte diameter prefix byte by byte, and report the first offset after which the radius bytes equal the diameter bytes four positions later.
 
 ### DR-1255. Drawing curve selectors and table ownership
 

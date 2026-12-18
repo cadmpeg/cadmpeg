@@ -1437,7 +1437,7 @@ kind = "byte"
 section = "3.1"
 anchor = "The wide expression trailer is eleven bytes"
 size = 11
-note = "This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 4, 5 or 6."
+note = "This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6."
 
 [[record.field]]
 name = "text"
@@ -55681,6 +55681,29 @@ type = "bytes[5]"
 value = [0, 0, 0, 0, 0]
 source = "spec"
 anchor = "`base_feature_visual_analyses`"
+
+[[record]]
+name = "unit_record_prefix"
+kind = "byte"
+section = "Records of a Base Feature design"
+anchor = "**Unit systems.**"
+size = 21
+note = "The fixed start of a unit-system record and of a ModelingLength or ModelingMass entry; the LP-ASCII key follows at offset 21."
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[11]"
+source = "spec"
+anchor = "**Unit systems.**"
+
+[[record.field]]
+name = "zero"
+offset = 11
+type = "bytes[10]"
+value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+source = "spec"
+anchor = "**Unit systems.**"
 
 [[record]]
 name = "base_feature_unit_system_root"

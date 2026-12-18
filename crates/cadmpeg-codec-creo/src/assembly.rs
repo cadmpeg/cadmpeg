@@ -153,7 +153,7 @@ pub(crate) fn member_table(payload: &[u8]) -> Option<MemberTable> {
     };
     while terminator == ROW_CONTINUES {
         row_start = view.position();
-        match positional_row(&mut view) {
+        match positional_row(&mut view, element) {
             Ok((member, next)) => {
                 table.members.push(Member {
                     offset: row_start,
@@ -254,6 +254,34 @@ fn named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<(), RowFault> {
     token(view, &[0])
 }
 
+/// Consume the `e0 <kind> <field>\0` header of a named field when the row
+/// stores it; `false` where the bytes are another field or the next record.
+fn optional_named(view: &mut View<'_>, kind: u8, field: &[u8]) -> Result<bool, RowFault> {
+    let unread = view.unread();
+    let len = 3 + field.len();
+    let matches = unread.len() >= len
+        && unread[0] == 0xe0
+        && unread[1] == kind
+        && &unread[2..2 + field.len()] == field
+        && unread[2 + field.len()] == 0;
+    if matches {
+        view.skip(len).ok_or(Broken)?;
+    }
+    Ok(matches)
+}
+
+/// Consume the first row's trailing `f1 f7 <element>` when present. Saved
+/// assemblies in the wild omit it and end the row after the origin frame.
+fn element_repeat(view: &mut View<'_>, element: u32) -> Result<(), RowFault> {
+    if view.unread().starts_with(&[0xf1, 0xf7]) {
+        view.skip(2).ok_or(Broken)?;
+        if compact(view).ok_or(Broken)? != element {
+            return Err(Broken);
+        }
+    }
+    Ok(())
+}
+
 /// The null `tha_ref`; any other value has no reading here.
 fn null_reference(view: &mut View<'_>) -> Result<(), RowFault> {
     match view.u8() {
@@ -272,8 +300,10 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
     let child = name(view)?;
     named(view, 0x0a, b"family_name")?;
     let family_name = name(view)?;
-    named(view, 0x00, b"tha_ref")?;
-    null_reference(view)?;
+    // Saved assemblies omit `tha_ref`; the spec form stores the null value.
+    if optional_named(view, 0x00, b"tha_ref")? {
+        null_reference(view)?;
+    }
     let mut frame = [0.0; 12];
     for (field, slots) in [&b"e1"[..], b"e2", b"e3", b"origin"]
         .into_iter()
@@ -283,10 +313,7 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
         token(view, &[0xf8, 0x03])?;
         frame_slots(view, slots)?;
     }
-    token(view, &[0xf1, 0xf7])?;
-    if compact(view).ok_or(Broken)? != element {
-        return Err(Broken);
-    }
+    element_repeat(view, element)?;
     let terminator = terminator(view)?;
     Ok((
         Member {
@@ -301,14 +328,18 @@ fn schema_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFaul
     ))
 }
 
-fn positional_row(view: &mut View<'_>) -> Result<(Member, u8), RowFault> {
+fn positional_row(view: &mut View<'_>, element: u32) -> Result<(Member, u8), RowFault> {
     let id = compact(view).ok_or(Broken)?;
     let kind = MemberKind::from_byte(view.u8().ok_or(Broken)?);
     let child = name(view)?;
     let family_name = name(view)?;
-    null_reference(view)?;
+    // The spec form stores the null `tha_ref` byte; saved assemblies omit it.
+    if view.unread().first() == Some(&NULL_REFERENCE) {
+        view.skip(1).ok_or(Broken)?;
+    }
     let mut frame = [0.0; 12];
     frame_slots(view, &mut frame)?;
+    element_repeat(view, element)?;
     let terminator = terminator(view)?;
     Ok((
         Member {

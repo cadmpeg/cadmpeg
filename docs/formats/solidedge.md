@@ -229,6 +229,12 @@ A declaration has this layout:
 | 30 + `n` | `u16` byte count `m` of a second text field |
 | 32 + `n` | second text field of `m` bytes |
 
+In an assembly with user reference planes, the declarations
+`JAsmRefPlane` and `ReferencePlaneObject` carry `0x000E` at offset 22.
+This value stays constant when the user plane count or plane distance changes.
+An assembly with only its base planes carries `0xFFFF` in both declarations.
+The declaration GUIDs and text fields stay constant across these forms.
+
 The relation word is `0xFFFF` or a finite code. It has the same suffix
 boundaries in both forms. The meaning of a finite code is open (DR-1258);
 the decoder reads the declaration and charges `feature.type-relation-unread`.
@@ -394,13 +400,9 @@ profile items.
 ### 5.3 Feature profile
 
 A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
-`JMCutoutFunction`, `JMRevolvedProtrusionFunction`,
-`JMMultiSweepProtrusionFunction` or `JMBaseTabFunction` stores the identifier
-of its profile as the `u32` 72 bytes after the end of its function name
-(§4.2). For
-`JMMultiSweepProtrusionFunction` that profile is the sweep path, and the
-`u32` 104 bytes after the end of the function name is the identifier of the
-section profile. A feature with function
+`JMCutoutFunction`, `JMRevolvedProtrusionFunction` or
+`JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
+bytes after the end of its function name (§4.2). A feature with function
 `JMHoleFunction`, `JMFlangeFunction` or `JMFastPatternFunction` stores it 68
 bytes after the end of its function name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
@@ -433,6 +435,33 @@ Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
 store `47` for a closed loft. A closed loft has one periodic face through the
 sections.
+
+A feature with function `JMMultiSweepProtrusionFunction` stores two lists of
+profiles. The first list holds the trace curves and the second holds the
+section profiles. A list starts with a 12-byte header: the `u32` `0x80000010`,
+the `u32` entry count `n`, and the `u32` `0x80000000`. The header of the
+first list starts 60 bytes after the end of the function name. `n` entries
+follow the header. An entry has 20 bytes: the `u32` identifier of a
+`CLSID_JProfile` object and the 16-byte class identifier of that object. The
+header of the second list follows the last entry of the first list.
+
+The first trace curve is the sweep path. Each further trace curve is a guide
+curve of the sweep. A sweep with a single trace curve and a single section has
+the section identifier 104 bytes after the end of the function name. The
+decoder states each listed profile as a sketch of the feature. It states the
+sweep of the first section along the first trace curve with the further
+trace curves as guides. Further sections add `feature.extent-unread` and mark
+the feature as incomplete. A list that does not fit in the feature block adds
+`sketch.unread`; a profile that is not a stated sketch adds
+`feature.extent-unread`.
+
+The sweep scale pair consists of two `Double Value Object` references.
+Relative to the end of the section list, the start reference is at byte 600
+and the end reference is at byte 628. Each value is a dimensionless scale.
+The decoder states a linear scale law from the path start to the path end.
+A pair of 1.0 states no scaling. An unread or non-finite pair adds
+`feature.sweep-scale-unread` and marks the feature as incomplete; the sweep
+retains its profiles and guides.
 
 ## 6. Feature extents
 
@@ -741,6 +770,7 @@ A `CLSID_JAsmReference` or `JAsmReference` object stores:
 
 | Offset | Field |
 | ---: | --- |
+| 14 | `u8` pattern role: `0x20` for the seed of an assembly pattern, `0x40` for a copy of one, `0` otherwise |
 | 16 | `u32` state word: `2` for a grounded occurrence, `4` for an occurrence that is not grounded |
 | 113 | `u32` identifier of the `CLSID_JSite` or `JSite` object of the referenced document |
 | 125 | nine `f64`: the rotation `R`, row-major |
@@ -800,20 +830,38 @@ document. It carries the Unicode extension by the same rule.
 ### 9.4 Occurrence structure list
 
 The stream `Preview/Structure/IOT` lists the occurrences that take part in
-the assembly. A 20-byte header holds a `u32` entry count `n` at offset 16.
-`n` entries of 20 bytes follow, so the stream is 20 + 20·`n` bytes long. An
-entry stores:
+the assembly. A 20-byte header holds a `u32` item count `n` at offset 16. `n`
+items follow and end at the stream end. An item is an entry or a node. An
+entry is 20 bytes:
 
 | Offset | Field |
 | ---: | --- |
 | 0 | `u32` flags: `0x40000001` for a shown occurrence; bit `0x2` is set for a hidden occurrence |
+| 4 | `u32` detail; bit `0x10000` is set where a property list follows the entry |
+| 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
+| 12 | `u32` `0x80000027` or `0x8000007E` |
+| 16 | `u32` |
+
+A property list is a `u32` count `p` and `p` pairs of two `u32`.
+The second value of a pair is `0`.
+
+An occurrence of a subassembly is a node. A node has a 12-byte head:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` `0x80000000` |
+| 4 | `u32` detail; bit `0x10000` is set where a property list follows the head |
 | 8 | `u32` identifier of the `CLSID_JAsmReference` object (§9.2) |
 
+The property list, where present, and a `u32` member count `m` follow the
+head. `m` items follow, each an entry or a node. The members state objects of
+the referenced document. A node states no flags. A stream with only entries
+that have no property list is 20 + 20·`n` bytes long.
+
 An occurrence that the references collection (§9.1) lists and the stream
-does not list is suppressed. Its `CLSID_JAsmReference` object and the
-references collection are the same as for an active occurrence. A hidden
-occurrence keeps its entry. The entry also holds a `u32` at offset 4,
-`u32` `0x80000027` at offset 12, and a `u32` sequence number at offset 16.
+does not list among its `n` items is suppressed. Its `CLSID_JAsmReference`
+object and the references collection are the same as for an active
+occurrence. A hidden occurrence keeps its entry.
 
 ### 9.5 Relation list
 
@@ -1111,6 +1159,72 @@ suppressed in the active state. The decoder transfers the occurrences that both
 the record and the storage list, and reports each other occurrence with
 `family.occurrence-mismatch`.
 
+### 9.14 Assembly patterns
+
+A pattern of an occurrence along a layout sketch is a `CLSID_JAsmPattern`
+object. Its copies are `CLSID_JAsmReference` objects of the same document
+(§9.2) that the references collection (§9.1) lists with the seed. A pattern
+object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 16 | `u32` identifier of the seed `CLSID_JAsmReference` object |
+| 20 | `u32` identifier of the `CLSID_JPattern2d` object of the layout sketch |
+
+The `CLSID_JPattern2d` object states the counts, the spacings and the sketch
+geometry as for a part pattern (§8.1), with `E` the offset 84 bytes after the
+zero byte that ends the ASCII text `JPattern2dGeomsFunction` in the object.
+The profile that lists the object as a member states the layout frame. The pattern object ends with the copy list:
+a `u32` count `m`, one byte, `m` items and 12 bytes. An item is the `u32`
+identifier of a `CLSID_JAsmPatternOcc` object, the byte `0x10`, the
+identifier in decimal ASCII and a zero byte.
+
+A `CLSID_JAsmPatternOcc` object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 12 | `u32` index of the copy along the second run |
+| 16 | `u32` index of the copy along the first run; for a circular pattern, the index of the copy |
+| 24 | `u32` identifier of the seed `CLSID_JAsmReference` object |
+| 36 | `u32` identifier of the `CLSID_JAsmReference` object of the copy |
+
+The copy object stores the placement of the copy as an occurrence does
+(§9.2). The seed has index `0` in every run. A pattern can list a copy whose
+indices repeat those of an earlier copy of the pattern, and the document can
+hold a `CLSID_JAsmReference` object with role `0x40` that no
+`CLSID_JAsmPatternOcc` object of a pattern names. The references collection
+(§9.1) and the structure list (§9.4) list these objects too. Such an object
+and the reference of a repeated copy are not occurrences. The occurrences of
+a pattern are its seed and the references of its copies that are the first of
+their index. Where a copy list or a listed copy does not read, the decoder
+excludes only the references of repeated copies.
+
+### 9.15 Mirrored occurrences
+
+A mirrored component is an occurrence (§9.2) whose rotation has determinant
+`+1`; the stored placement is not a reflection. A `CLSID_JAsmGroup` object
+stores the identifier of that occurrence as a `u32` at object offset 17.
+The copy names the same document site as its seed. Its placement stores the
+proper rotation and translation of the copy independently of the seed.
+A change of mirror plane changes the copy placement. The group link
+continues to name the copy occurrence.
+
+### 9.16 Assembly copy definitions
+
+`CLSID_JAssemblyCopyFeature` stores an assembly copy definition independently
+of the part feature navigator. Its header has this layout:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | 8-byte object frame |
+| 8 | 4 bytes |
+| 12 | `u32` name code-unit count `n` |
+| 16 | `n` UTF-16LE code units, without a terminator |
+
+Let `T` = 16 + 2 × `n`. The `u32` at `T` + 4 names a
+`CLSID_JAssemblyCopyReference`. For a mirror copy, the `u32` at `T` + 8
+names the assembly reference plane (`JAsmRefPlane`). A plane change changes
+this link. The name length determines both link positions.
 ## 10. Kernel stream map
 
 The `PARASOLID` storage contains binary kernel streams. A primary partition
@@ -1535,12 +1649,77 @@ values store the display length; radius secondary values store the radius;
 diameter secondary values store the radius. Angular secondary semantics
 remain unresolved. The decoder retains the secondary value in source units.
 The measured value supplies the PMI nominal with
-`drawing.dimension-assumed`. This assumption also marks unread targets and
+`drawing.dimension-assumed`. This assumption also marks unread
 presentation fields. A unique sheet reference-list owner supplies a drawing
 placement with absent position and rotation. This sheet attachment does not
 select an owning view. Missing or multiple owners
 charge `drawing.dimension-owner-unread`. Unread fields charge
 `drawing.dimension-unread`.
+
+Anchor coordinates are two f64 fields at numeric base plus 16 and
+24. Linear anchors store the first picked endpoint in absolute sheet metres.
+Angular anchors store an endpoint of the first line. Radius and diameter
+anchors store the circle centre in the same frame. A view
+translation changes these coordinates; a text translation leaves them fixed.
+The decoder retains them as `solidedge:dimension-anchor-x` and
+`solidedge:dimension-anchor-y` native real options in source units.
+
+Key points are sheet coordinates. A view translation moves the picked
+endpoint by the view displacement. No f32 or f64 field in the body stores
+the text centre or the dimension-line position. Solid Edge computes them
+from the picked geometry and the text style.
+
+The text offset is two f32 fields at body offset 63 and 67. They store the
+text translation from the computed text position along the sheet x and y
+axes, in metres. A translation along x changes only offset 63 and sets bit
+3 of body byte 5. The y field position follows from the x field and is not
+confirmed by a y translation. The decoder retains the fields as
+`solidedge:dimension-text-offset-x` and `solidedge:dimension-text-offset-y`
+native real options in source units and charges
+`drawing.dimension-text-offset-assumed`. The radius prefix shift position is
+unresolved, so the radius text offset is unread and charges
+`drawing.dimension-unread`. The absolute text position remains unread.
+
+The dimension member reference is a u32 at body offset 140, or 136 for
+radius. It names a `CLSID_JMembassy` object in the same cluster. A reference
+entry can name a second member association at entry offset 22. Angular
+records name the member association of the second line there. The decoder
+reads the header member first, then the entry members in entry order.
+
+The member association list has a form byte 1 at body offset 5, a u32 entry
+count at offset 6, and 9-byte entries from offset 11. Each member entry
+stores a u32 member, the tag byte 0x10, and a u32 target. The view member
+association is the `CLSID_JMembassy` object with an entry whose member is
+the dimension member association. The target of that entry is a
+`CLSID_EdgeBroker`. A drawing view stores the same entry grammar at its
+numeric base plus 244: form byte 3, a u32 count, one unresolved byte, then
+entries from base plus 250. Form 2 stores no list. Each view entry names a
+view member association and a `CLSID_ViewTable`. The drawing view that lists
+the view member association owns the dimension.
+An invalid member-entry tag skips that entry. A truncated list retains its
+complete entries. Both cases charge `drawing.member-list-unread`. An unread
+list header charges the same loss.
+
+The edge broker stores a u32 model occurrence reference at offset 73, a u32
+identifier count at offset 78, and the u32 model identifiers from offset 82.
+The model identifier equals the model identifier of the view-table record
+that draws the attached curve. It names the attached model edge.
+
+The decoder sets the dimension measuring view to the owning view. It adds
+one view-element target per model identifier, in member order. A
+class-qualified direct view-table reference selects the curve table for
+attachment. Match the primary record model identifier to the edge broker
+identifier within the owning view.
+Count decoded curves, including each segment of a segmented conic, from
+zero in primary record order. A single matching curve supplies the PMI
+view-element curve index. Multiple matching curves, an unread primary
+sequence or an absent direct table reference retain the model identifier
+as a native integer name and charge `drawing.dimension-target-assumed`.
+A member association that no unique view member
+association names, a target that is not an edge broker, or a broker without
+identifiers charges `drawing.dimension-target-unread`. A view member
+association that no unique drawing view lists, or members in different
+views, charge `drawing.dimension-view-unread`.
 
 ### 14.6. View curve tables
 
@@ -1553,6 +1732,7 @@ are orthogonal. The decoder accepts length error and absolute dot product
 up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
+Each primary record ends with its u32 model identifier.
 A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
 scalar, length, one flag byte and a model identifier. Its end is start plus
 direction times length. The line has a fixed length. A secondary counted
