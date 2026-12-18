@@ -2691,7 +2691,10 @@ number of explicit connector matrices. Owner references select alignment lanes
 independently of owner ordinals and owner count. Locator type GUID
 `2E3AC990-483D-4A55-8662-C064B976A957` and its registered version select the
 locator envelope. Its counted wrapper joins consecutive version-4 occurrence
-paths of type GUID `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. The ordered
+paths of type GUID `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. A path over
+records `N+1` through `N+n` after the locator at index `N` has its wrapper at
+index `N+n+1`. When `n` is greater than one, each of these records is a
+version-4 typed path record with four identity GUIDs. The ordered
 occurrence GUIDs traverse child occurrences within the selected insertion,
 including child occurrences that insert another document. The scope
 connector belongs to the innermost occurrence in that path.
