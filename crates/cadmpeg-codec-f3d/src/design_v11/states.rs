@@ -951,6 +951,8 @@ struct Consumed {
     unowned: BTreeSet<u64>,
     /// The ids of the body-map pairs of each key.
     pairs: BTreeMap<u64, BTreeSet<String>>,
+    /// The keys are zero-based body ordinals of the history's blob.
+    ordinal_keys: bool,
 }
 
 /// The one owner of the current bodies of each history in `held`, if any.
@@ -972,6 +974,13 @@ fn history_owners(
 }
 
 impl Consumed {
+    /// Records the history-only body-map pair `id` of `key`, whose selector
+    /// is a body ordinal when `ordinal`.
+    fn pair(&mut self, key: u64, id: String, ordinal: bool) {
+        self.ordinal_keys |= ordinal;
+        self.pairs.entry(key).or_default().insert(id);
+    }
+
     /// Gives each placed body the one owner in `current` of the live bodies
     /// that `pairs` places with it, by key. Where `current` holds none of
     /// them, it takes the definition that `pairs` binds to its entity
@@ -1790,11 +1799,7 @@ impl<'r> Reader<'r, '_> {
                 continue;
             };
             let key = binding.asm_body_key;
-            out[at]
-                .pairs
-                .entry(key)
-                .or_default()
-                .insert(binding.id().clone());
+            out[at].pair(key, binding.id().clone(), binding.selector_ordinal);
             let entry = keyed[at].entry(key).or_default();
             if let Some(pair) = self.pairs.get(binding.id().as_str()) {
                 entry.0.extend(pair.peers.iter().cloned());
@@ -1902,6 +1907,7 @@ impl<'r> Reader<'r, '_> {
                 keys: &keys,
                 unnamed: owners[index].is_some(),
                 unconsumed: &unconsumed,
+                ordinal_keys: consumed[index].ordinal_keys,
             };
             let projected = bodies.projected();
             if !projected && wants.iter().all(|wants| wants[index] == head) {

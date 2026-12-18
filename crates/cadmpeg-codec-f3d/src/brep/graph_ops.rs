@@ -101,14 +101,16 @@ fn add_dependencies<T: RewriteIdentities>(
 }
 
 impl Brep {
-    /// Retain the dependencies rooted at the selected native body selectors.
+    /// Retain the dependencies rooted at the selected native body selectors,
+    /// read as body ordinals when `ordinals`.
     pub(crate) fn retain_body_keys(
         &mut self,
         ctx: &DecodeContext<'_>,
         selected_keys: &HashSet<u64>,
+        ordinals: bool,
     ) -> Result<(), CodecError> {
         let selected: Vec<_> = self
-            .body_selectors_for(selected_keys)?
+            .body_selectors_for(selected_keys, ordinals)?
             .into_keys()
             .collect();
         self.retain_bodies(ctx, &selected)
@@ -652,7 +654,7 @@ mod tests {
             let error = if qualification {
                 brep.qualify_ids(&ctx, crate::ids::ID_FORMAT, "source")
             } else {
-                brep.retain_body_keys(&ctx, &HashSet::new())
+                brep.retain_body_keys(&ctx, &HashSet::new(), false)
             }
             .unwrap_err();
             let CodecError::ResourceLimit(first) = error else {
@@ -707,7 +709,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        brep.retain_body_keys(&ctx, &HashSet::new()).unwrap();
+        brep.retain_body_keys(&ctx, &HashSet::new(), false).unwrap();
         assert_eq!(brep.asm.procedural_surfaces.len(), 1);
         assert!(brep
             .asm

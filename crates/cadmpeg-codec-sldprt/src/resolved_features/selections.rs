@@ -618,7 +618,7 @@ pub(super) fn compact_surface_selections(
                                 offset,
                                 end,
                             )? {
-                                Some((marker, _)) => Some(marker),
+                                Some((marker, _, _)) => Some(marker),
                                 None => compact_extrusion_offset_from_face_at(
                                     ctx,
                                     &lane.native_payload,
@@ -845,7 +845,7 @@ fn compact_extrusion_endpoint_selector_for_marker(
     marker: usize,
 ) -> Result<Option<u32>, CodecError> {
     for body in start..end {
-        let Some((candidate, kind)) = compact_extrusion_to_vertex_at(ctx, payload, body, end)?
+        let Some((candidate, kind, _)) = compact_extrusion_to_vertex_at(ctx, payload, body, end)?
         else {
             continue;
         };

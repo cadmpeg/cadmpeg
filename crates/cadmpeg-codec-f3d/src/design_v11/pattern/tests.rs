@@ -698,17 +698,23 @@ fn face_and_body_seed_groups_name_their_operand_records() {
             .stated();
         assert!(stated.noted(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed));
         assert!(!stated.marked);
-        let FeatureOperation::Pattern(pattern) = stated.operation else {
+        let FeatureOperation::Pattern(pattern) = &stated.operation else {
             panic!("typed pattern");
         };
-        assert_eq!(
-            pattern.native_options[&cadmpeg_ir::codec_name!("f3d:compute_option")],
-            NativeOption::Integer(Dimension::Literal(2))
-        );
+        let option = cadmpeg_ir::codec_name!("f3d:compute_option");
+        let stored = NativeOption::Integer(Dimension::Literal(2));
         match &pattern.seeds {
-            PatternSeeds::Faces(faces) => assert_eq!(names(faces), [101, 102]),
+            PatternSeeds::Faces(faces) => {
+                assert_eq!(names(faces), [101, 102]);
+                assert_eq!(pattern.native_options[&option], stored);
+                assert!(!pattern.source_settings.contains_key(&option));
+                assert!(stated.native("f3d:compute_option"));
+            }
             PatternSeeds::Bodies { bodies, join } => {
                 assert_eq!(*join, None);
+                assert_eq!(pattern.source_settings[&option], stored);
+                assert!(!pattern.native_options.contains_key(&option));
+                assert!(!stated.native("f3d:compute_option"));
                 assert_eq!(names(bodies), [101, 102]);
             }
             PatternSeeds::Features { .. } => panic!("geometric seeds"),
@@ -875,4 +881,25 @@ fn bodies_b_face_operands_emit_face_seeds() {
         };
         assert_eq!(names(faces), [101, 102]);
     }
+}
+
+#[test]
+fn the_optimized_compute_option_of_feature_seeds_is_read_as_adjust() {
+    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+    let construction = stored(&mut scope);
+    let mut distribution = construction.distribution().unwrap().clone();
+    distribution.compute_option.value = 0;
+    construction.set_distribution(Some(distribution));
+    let stated = document(scope).stated();
+    assert!(stated.noted(F3dLossCode::FeaturePatternOptimizedComputeAssumed));
+    assert!(!stated.native("f3d:compute_option"));
+    assert!(stated.complete());
+    let FeatureOperation::Pattern(pattern) = &stated.operation else {
+        panic!("typed pattern");
+    };
+    let PatternSeeds::Features { method, .. } = &pattern.seeds else {
+        panic!("feature seeds");
+    };
+    assert_eq!(*method, Some(PatternMethod::Adjust { against: None }));
+    assert!(pattern.native_options.is_empty());
 }

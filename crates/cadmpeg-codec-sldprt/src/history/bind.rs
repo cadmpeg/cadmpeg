@@ -49,8 +49,16 @@ pub(crate) fn bind_unique_sketch_feature(
     for &(index, sketch) in &bound {
         nodes[index].role = Role::Sketch(Some(sketch.id.clone()));
     }
+    // A sketch that reuses another sketch's contours can hold no geometry of
+    // its own.
+    let profileless = |node: &Node| {
+        matches!(&node.role, Role::Sketch(Some(id)) if sketches
+            .iter()
+            .find(|sketch| &sketch.id == id)
+            .is_some_and(|sketch| sketch.profiles.is_empty()))
+    };
     for &index in &sketch_nodes {
-        if !nodes[index].is_unbound_sketch() {
+        if !nodes[index].is_unbound_sketch() && !profileless(&nodes[index]) {
             continue;
         }
         let Some(base_name) = nodes[index]
@@ -97,4 +105,30 @@ fn sketch_alias_base_name(name: &str) -> Option<&str> {
     let ordinal = suffix.strip_suffix('>')?;
     (!base.is_empty() && !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit()))
         .then_some(base)
+}
+
+/// The note naming each sketch feature that repeats another sketch while its
+/// own sketch closes no profile: it takes every contour of the sketch it
+/// repeats, where its contour chooser can take some of them.
+pub(crate) fn reused_contours_note(
+    nodes: &[Node],
+    sketches: &[crate::design_read::sketches::Sketch],
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let reused = nodes
+        .iter()
+        .filter(|node| node.repeats.is_some())
+        .filter(|node| {
+            matches!(&node.role, Role::Sketch(Some(id)) if sketches
+                .iter()
+                .any(|sketch| &sketch.id == id && sketch.profiles.is_empty()))
+        })
+        .map(|node| node.id.as_str())
+        .collect::<Vec<_>>();
+    (!reused.is_empty()).then(|| {
+        crate::loss::SldprtLossCode::SketchReuseContoursAssumed.note(format!(
+            "{} sketch feature(s) reuse the contours of another sketch through a contour chooser that the decoder does not read; each takes every contour of that sketch: {}",
+            reused.len(),
+            reused.join(", ")
+        ))
+    })
 }

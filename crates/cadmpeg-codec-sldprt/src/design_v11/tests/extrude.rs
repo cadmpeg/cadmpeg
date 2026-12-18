@@ -250,6 +250,27 @@ fn an_extrude_whose_record_states_no_operation_leaves_it_unread() {
 }
 
 #[test]
+fn a_cut_whose_form_code_states_no_operation_cuts_and_states_the_assumption() {
+    let cut = boss(&[("D1", "10")], None, |objects, record| {
+        objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+        objects.form_11_cuts.insert(record.to_owned());
+    });
+    assert!(matches!(
+        cut.extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
+    ));
+    assert!(!cut.unread("how the result combines with the bodies"));
+    assert!(noted(&cut.notes, SldprtLossCode::FeatureExtrudeCutAssumed).is_some());
+    let stated = boss(&[("D1", "10")], None, |objects, record| {
+        objects.operations.insert(record.to_owned(), BooleanOp::Cut);
+    });
+    assert!(noted(&stated.notes, SldprtLossCode::FeatureExtrudeCutAssumed).is_none());
+}
+
+#[test]
 fn an_extrude_that_starts_off_its_profile_plane_states_no_origin() {
     for (start, origin) in [
         (
@@ -308,14 +329,32 @@ fn each_termination_states_its_limit() {
         &[],
         Some(Termination::ToVertex {
             reference: "vertex".into(),
+            point_m: None,
         }),
     );
     assert!(matches!(
         ends(&boss),
-        (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1
+        (Limit::AtOrigin, Limit::ToPoint(point)) if point.inputs.len() == 1 && point.resolved.is_none()
     ));
     assert!(boss.noted(SldprtLossCode::DesignOperandNative));
     assert_eq!(boss.unstated, None);
+
+    // The vertex the end spec stores, in metres, is where the point resolves.
+    let boss = ended(
+        &[],
+        Some(Termination::ToVertex {
+            reference: "vertex".into(),
+            point_m: Some([0.5, -0.25, 0.125]),
+        }),
+    );
+    let (_, Limit::ToPoint(point)) = ends(&boss) else {
+        panic!("an extrude up to a point: {:?}", boss.extrude.span);
+    };
+    let at = point.resolved.map(cadmpeg_ir::units::FinitePoint3::get);
+    assert_eq!(
+        at.map(|at| (at.x, at.y, at.z)),
+        Some((500.0, -250.0, 125.0))
+    );
 }
 
 #[test]
