@@ -332,7 +332,7 @@ struct EdgeRead {
     /// Start and end vertex nodes before the carrier's sense applies; `None`
     /// is a vertexless ring edge.
     endpoints: Option<[u32; 2]>,
-    /// The edge's fin that lies in a loop ring.
+    /// The edge's fin used to read its endpoints and carrier.
     fin: u32,
     /// The carrier node, when the edge names one that resolves.
     curve: Option<u32>,
@@ -420,8 +420,19 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
             .ok_or(unresolved("edge has no resolved fin"))?,
         None => return Err(broken("edge has no resolved fin")),
     };
-    let (first, previous) =
-        loop_fin(nodes, halfedge).ok_or(unresolved("edge fin has no resolved predecessor"))?;
+    let (first, previous) = loop_fin(nodes, halfedge)
+        .or_else(|| {
+            ptr(halfedge, "other")
+                .and_then(|index| nodes.get(&index).copied())
+                .filter(|other| {
+                    ptr(halfedge, "loop").is_none()
+                        && ptr(*other, "loop").is_none()
+                        && ptr(*other, "other") == Some(halfedge.index())
+                        && ptr(*other, "edge") == Some(edge)
+                })
+                .map(|other| (halfedge, other))
+        })
+        .ok_or(unresolved("edge fin has no resolved predecessor"))?;
     let endpoints = match (ptr(previous, "vertex"), ptr(first, "vertex")) {
         (Some(start), Some(end)) => {
             let sense = sense(first).ok_or(broken("edge fin has an invalid sense"))?;
@@ -707,16 +718,19 @@ pub(crate) fn project(
     let mut partial_shells: BTreeSet<ShellId> = BTreeSet::new();
     // The shells of each region that hold faces.
     let mut region_face_shells: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut shell_edges = BTreeMap::new();
+    let mut shell_vertices = BTreeMap::new();
     for (shell_index, region) in selected_shells {
         let Some(shell) = nodes.get(&shell_index).copied() else {
             continue;
         };
-        if ptr(shell, "edge").is_some() || ptr(shell, "vertex").is_some() {
-            losses.push(
-                SolidEdgeLossCode::WireTopologyUnsupported
-                    .note("free shell edges and vertices remain undecoded"),
-            );
-            partial_shells.insert(shell_id(stream, shell_index));
+        for (field, target) in [("edge", &mut shell_edges), ("vertex", &mut shell_vertices)] {
+            let (members, defect) = chain(&nodes, ptr(shell, field), "next");
+            chain_losses(defect, &format!("a shell's {field} chain"), losses);
+            if defect.is_some() {
+                partial_shells.insert(shell_id(stream, shell_index));
+            }
+            target.insert(shell_index, members);
         }
         ir.geometry.shells.push(Shell::new(
             shell_id(stream, shell_index),
@@ -860,6 +874,54 @@ pub(crate) fn project(
             sense: face_sense,
             loops,
         });
+    }
+    for shell in &mut ir.geometry.shells {
+        for (&index, members) in &shell_edges {
+            if shell.id != shell_id(stream, index) {
+                continue;
+            }
+            for &edge in members {
+                match edge_reads
+                    .entry(edge)
+                    .or_insert_with(|| read_edge(&nodes, edge))
+                {
+                    Ok(_) => {
+                        edges.insert(edge);
+                        shell.add_wire_edge(edge_id(stream, edge));
+                    }
+                    Err(unread) => {
+                        partial_shells.insert(shell.id.clone());
+                        losses.push(origin.given_up(
+                            edge_id(stream, edge),
+                            nodes.get(&edge).copied(),
+                            unread.cause(stopped),
+                            unread.reason,
+                        ));
+                    }
+                }
+            }
+        }
+        for (&index, members) in &shell_vertices {
+            if shell.id != shell_id(stream, index) {
+                continue;
+            }
+            for &vertex in members {
+                if vertex_point(&nodes, vertex).is_some() {
+                    vertices.insert(vertex);
+                    shell.add_free_vertex(vertex_id(stream, vertex));
+                } else {
+                    partial_shells.insert(shell.id.clone());
+                    let unread =
+                        position_defect(&nodes, vertex, "free vertex has no resolved position");
+                    losses.push(origin.given_up(
+                        vertex_id(stream, vertex),
+                        nodes.get(&vertex).copied(),
+                        unread.cause(stopped),
+                        unread.reason,
+                    ));
+                }
+            }
+        }
     }
     for edge in &edges {
         if let Some(Ok(EdgeRead {
@@ -1308,10 +1370,26 @@ pub(crate) fn project(
             partial_shells.insert(shell_id(stream, *shell));
         }
     }
+    let transferred_edges: BTreeSet<_> = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|edge| edge.id.clone())
+        .collect();
     for shell in &mut ir.geometry.shells {
+        if shell
+            .wire_edges()
+            .any(|edge| !transferred_edges.contains(edge))
+        {
+            partial_shells.insert(shell.id.clone());
+            shell.members.retain(|member| match member {
+                cadmpeg_ir::topology::ShellMember::WireEdge { id } => {
+                    transferred_edges.contains(id)
+                }
+                _ => true,
+            });
+        }
         if partial_shells.contains(&shell.id) {
-            // A face that did not transfer leaves the shell open in the
-            // model, so the shell states that its faces are incomplete.
             shell.unstated = Some(Unstated::Members);
         }
     }

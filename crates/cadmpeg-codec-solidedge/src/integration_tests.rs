@@ -2042,3 +2042,60 @@ fn empty_display_stream_reports_unread_state() {
         crate::loss::SolidEdgeLossCode::BodyDisplayUnread
     ));
 }
+
+#[test]
+fn shell_wire_members_keep_curves_and_millimetre_points() {
+    let result = decode_partition(test_support::wire_members_partition(false));
+    let ir = result.ir();
+    let shell = &ir.geometry.shells[0];
+    assert!(shell.unstated.is_none());
+    assert_eq!(
+        shell.wire_edges().collect::<Vec<_>>(),
+        [&ir.geometry.edges[0].id]
+    );
+    assert_eq!(
+        shell.free_vertices().collect::<Vec<_>>(),
+        [&ir.geometry.vertices[2].id]
+    );
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Wire
+    );
+    assert_eq!(ir.geometry.vertices.len(), 3);
+    assert_eq!(ir.geometry.points.len(), 3);
+    assert!(ir.geometry.edges[0].carrier.curve().is_some());
+    assert!(matches!(
+        &ir.geometry.curves[0].geometry,
+        cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_)
+        )
+    ));
+    for (point, expected) in ir.geometry.points.iter().zip([
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0),
+    ]) {
+        assert!(point.position().get().distance(expected) < 1.0e-9);
+    }
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "topology.wire-unsupported"));
+    assert_geometry_valid(ir);
+}
+
+#[test]
+fn broken_shell_edge_chain_keeps_read_members_and_marks_partial() {
+    let result = decode_partition(test_support::wire_members_partition(true));
+    assert!(charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::ChainTruncated
+    ));
+    assert_eq!(
+        result.ir().geometry.shells[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(result.ir().geometry.shells[0].wire_edges().count(), 1);
+    assert_geometry_valid(result.ir());
+}
