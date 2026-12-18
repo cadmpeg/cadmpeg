@@ -18,7 +18,11 @@ use super::relation_loci::same_dimension_length;
 use super::relation_records::unique_relation_declaration_candidates;
 use super::scalars::{operand_kind, FeatureObjectNames, FeatureObjectStarts};
 use super::selections::{marker_local_links, operand_accepts_marker};
-use super::sketch_lists::{curve_form, CurveForm, FramedCurve, ListedRecord, SketchRecordLists};
+use super::sketch_lists::{
+    curve_form, kind_offset, point_coordinates, shorter_head_marker, CurveForm, FramedCurve,
+    ListedRecord, SketchRecordLists,
+};
+
 use super::{
     is_class_token, LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER,
     SPATIAL_VERTEX_PREFIX,
@@ -27,17 +31,15 @@ use crate::design_read::nodes::{Node, Role};
 use crate::design_read::spatial_sketches::{
     SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry, SpatialSketchGeometryDefinition,
 };
-use crate::loss::SldprtLossCode;
 use crate::records::{
-    FeatureHistory, FeatureInputClass, FeatureInputLane, FeatureInputOperandKind,
-    FeatureInputReference, FeatureInputRelationBinding, FeatureInputScalar, HistoryFeatures,
-    ListedCurveOverride, SketchInputEntity, SketchInputKind,
+    FeatureInputClass, FeatureInputLane, FeatureInputOperandKind, FeatureInputReference,
+    FeatureInputRelationBinding, FeatureInputScalar, ListedCurveOverride, SketchInputEntity,
+    SketchInputKind,
 };
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::{BTreeMap, HashMap};
@@ -61,6 +63,7 @@ pub(crate) fn spatial_sketches(
     nodes: &mut [Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    cache: Option<&super::lane_cache::LaneScanCache<'_>>,
 ) -> (Vec<SpatialSketch>, Vec<SpatialSketchEntity>) {
     let records = crate::records::HistoryFeatures::new(histories);
     let lane_objects = lanes
@@ -252,6 +255,13 @@ pub(crate) fn spatial_sketches(
                 None
             };
             let native_lane_ref = lane.id.clone();
+            let owned_lists;
+            let lists = if let Some(cached) = cache.and_then(|cache| cache.get(lane)) {
+                cached.record_lists()
+            } else {
+                owned_lists = SketchRecordLists::new(&lane.native_payload);
+                &owned_lists
+            };
             sketches.push(SpatialSketch {
                 id: sketch_record_id,
                 name,
@@ -268,6 +278,14 @@ pub(crate) fn spatial_sketches(
                     let mut entity = SpatialSketchEntity::new(entity_id, owner, item.geometry);
                     entity.construction =
                         spatial_marker_construction(&lane.native_payload, item.offset);
+                    if item.native_ref.is_some() {
+                        entity.helper = super::sketch_lists::helper_record(
+                            &lane.native_payload,
+                            lists,
+                            item.offset,
+                            None,
+                        );
+                    }
                     if let Some((start_offset, end_offset)) = item.endpoints {
                         if let (Some(start_id), Some(end_id)) = (
                             point_ids_by_offset.get(&start_offset),
@@ -990,7 +1008,8 @@ pub(super) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
     offsets
 }
 
-/// Admit every sketch marker in a retained feature-input payload.
+/// Admit every sketch marker in a retained feature-input payload. A point
+/// record that only [`shorter_head_marker`] admits is a point.
 ///
 /// A marker is a record boundary: once [`sketch_marker_at`] recognizes it,
 /// failure to read its native code, ordinal, or checked identity is a
@@ -1061,8 +1080,13 @@ pub(crate) fn admit_sketch_input_entities(
                 .or(compact_geometry_locus_point)
                 .or(shifted_geometry_locus)
                 .or_else(|| inline_arc.map(|[center, _, _]| center))
-                .or_else(|| marker_coordinates(payload, offset));
-            let kind = if slot_curve_and_center_indices(payload, offset).is_some() {
+                .or_else(|| marker_coordinates(payload, offset))
+                .or_else(|| shorter_head_point_coordinates(payload, offset));
+            let kind = if !layout_marker_at(payload, offset)
+                && shorter_head_point_coordinates(payload, offset).is_some()
+            {
+                SketchInputKind::Point
+            } else if slot_curve_and_center_indices(payload, offset).is_some() {
                 SketchInputKind::from_handle_code(code)
             } else if inline_arc.is_some() {
                 SketchInputKind::Arc
@@ -1167,15 +1191,7 @@ pub(crate) fn admit_sketch_input_entities(
             };
             let listed_curve = curve
                 .filter(|_| stored != kind)
-                .map(|curve| ListedCurveOverride {
-                    form: match curve {
-                        FramedCurve::Line => "line",
-                        FramedCurve::Circle => "circle",
-                        FramedCurve::Arc => "arc",
-                    },
-                    code,
-                    stored,
-                });
+                .map(|_| ListedCurveOverride { stored });
             let Ok(ordinal) = u32::try_from(ordinal) else {
                 return Err(CodecError::malformed(format_args!(
                     "SolidWorks feature-input lane {parent} has more than u32::MAX sketch markers"
@@ -1205,40 +1221,6 @@ pub(crate) fn admit_sketch_input_entities(
         })
 }
 
-/// Names each constraint-owning relation code a list-curve reading replaced
-/// (DI-77), once for each marker of every lane, whichever projection path
-/// reads the marker's sketch.
-pub(crate) fn report_listed_curve_relation_drops(
-    lanes: &[FeatureInputLane],
-    histories: &[FeatureHistory],
-    losses: &mut Vec<LossNote>,
-) {
-    let features = HistoryFeatures::new(histories);
-    for marker in lanes.iter().flat_map(|lane| &lane.sketch_entities) {
-        let Some(listed) = marker
-            .listed_curve
-            .filter(|listed| listed.stored.owns_constraint())
-        else {
-            continue;
-        };
-        let owner = marker
-            .feature_ref
-            .as_deref()
-            .and_then(|feature| features.get(feature))
-            .map_or_else(String::new, |feature| {
-                format!(" of feature {}", feature.name)
-            });
-        losses.push(
-            SldprtLossCode::SketchListedCurveRelationDropped.note(format!(
-                "Sketch marker {}{owner} drops relation code {} at +17 for a listed {} (DI-77)",
-                marker.id(),
-                listed.code,
-                listed.form
-            )),
-        );
-    }
-}
-
 #[cfg(test)]
 pub(super) fn sketch_input_entities(payload: &[u8], parent: &str) -> Vec<SketchInputEntity> {
     admit_sketch_input_entities(payload, parent).expect("synthetic sketch marker payload")
@@ -1251,7 +1233,14 @@ fn current_geometry_locus_profile_line(payload: &[u8], offset: usize, code: u32)
         && marker_profile_curve_role(payload, offset) == Some(1)
 }
 
+/// Whether a sketch marker starts at `offset`: a marker layout of this module
+/// ([`layout_marker_at`]) or a record with a 48-byte or 42-byte head
+/// ([`shorter_head_marker`]).
 pub(crate) fn sketch_marker_at(payload: &[u8], offset: usize) -> bool {
+    layout_marker_at(payload, offset) || shorter_head_marker(payload, offset)
+}
+
+fn layout_marker_at(payload: &[u8], offset: usize) -> bool {
     if !sketch_marker_prefix_at(payload, offset) {
         return false;
     }
@@ -1336,16 +1325,19 @@ pub(super) fn packed_legacy_marker_body(payload: &[u8], offset: usize) -> bool {
         && payload.get(offset + 40..offset + 48) == Some(&1.0f64.to_le_bytes())
 }
 
+/// The native value of the marker at `offset`: the u32 kind of its record
+/// head ([`kind_offset`]).
 pub(super) fn marker_native_code(payload: &[u8], offset: usize) -> Option<u32> {
-    let relative = if compact_legacy_marker_body(payload, offset)
-        || packed_legacy_marker_body(payload, offset)
-        || compact_legacy_code_two_profile_point_coordinates(payload, offset).is_some()
-    {
-        13
-    } else {
-        17
-    };
-    View::u32_le_at(payload, offset + relative)
+    View::u32_le_at(payload, offset.checked_add(kind_offset(payload, offset))?)
+}
+
+/// The planar coordinates of a point record with a 48-byte or 42-byte head
+/// that is a marker ([`shorter_head_marker`]).
+fn shorter_head_point_coordinates(payload: &[u8], offset: usize) -> Option<FiniteVector<2>> {
+    if !shorter_head_marker(payload, offset) {
+        return None;
+    }
+    FiniteVector::new(point_coordinates(payload, offset)?)
 }
 
 pub(super) fn sketch_marker_prefix_at(payload: &[u8], offset: usize) -> bool {

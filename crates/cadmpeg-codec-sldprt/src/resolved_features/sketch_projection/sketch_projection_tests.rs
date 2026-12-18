@@ -2,10 +2,14 @@
 
 use super::super::curves::{resolve_connected_marker_arcs, resolve_slot_marker_arcs};
 use super::super::LEGACY_EXTENDED_SKETCH_MARKER;
-use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
+use super::{FacePlane, SupportFace};
+use crate::design_read::sketches::{
+    Sketch, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
+};
 use crate::records::{SketchInputEntity, SketchInputKind};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 
 const EPS_ARC_CONNECT: f64 = 1.0e-9;
@@ -604,4 +608,100 @@ fn a_line_end_at_an_ellipse_vertex_moves_to_the_ellipse_end() {
     let (_, end) = ends(1);
     assert!(end.u.abs() < 1e-12 && (end.v - 0.5).abs() < 1e-12);
     assert_eq!(ends(2), (Point2::new(1.5, 0.0), Point2::new(3.0, 0.0)));
+}
+
+/// The sketch on the plane through `origin` with direction `normal`.
+fn sketch_on(origin: [f64; 3], normal: [f64; 3]) -> Sketch {
+    Sketch {
+        id: SketchId::mint("synthetic:test:id#plane-sketch").unwrap(),
+        name: None,
+        configuration: None,
+        placement: SketchPlacement::try_resolved(
+            Point3::new(origin[0], origin[1], origin[2]),
+            Vector3::new(normal[0], normal[1], normal[2]),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("an orthonormal sketch frame"),
+        profiles: SketchProfiles::default(),
+        native_ref: None,
+    }
+}
+
+/// The support-face snapshot of `faces` faces, whose planar ones lie on
+/// `planes`.
+fn snapshot(planes: &[([f64; 3], [f64; 3])], faces: usize) -> SupportFace {
+    SupportFace {
+        native_ref: "sldprt:feature-input:resolved-features#0".to_owned(),
+        stream_ordinal: 1,
+        stream_offset: 4096,
+        faces,
+        planes: planes
+            .iter()
+            .map(|(origin, normal)| FacePlane {
+                origin: Point3::new(origin[0], origin[1], origin[2]),
+                normal: Vector3::new(normal[0], normal[1], normal[2]),
+            })
+            .collect(),
+    }
+}
+
+/// The losses `snapshots` charge against `sketches`.
+fn support_losses(snapshots: &[SupportFace], sketches: &[Sketch]) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    super::note_support_faces(snapshots, sketches, &mut losses);
+    losses
+}
+
+#[test]
+fn a_snapshot_face_on_a_sketch_plane_charges_no_loss() {
+    let sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
+    let snapshots = [snapshot(&[([40.0, 25.0, 0.0], [0.0, 0.0, -1.0])], 1)];
+    assert!(support_losses(&snapshots, &sketches).is_empty());
+}
+
+#[test]
+fn a_snapshot_face_off_the_sketch_plane_charges_the_retention() {
+    let sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
+    let snapshots = [snapshot(&[([0.0, 0.0, 0.001], [0.0, 0.0, 1.0])], 1)];
+    let losses = support_losses(&snapshots, &sketches);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        crate::loss::SldprtLossCode::FeatureInputSupportFaceRetained.kind()
+    );
+}
+
+#[test]
+fn a_snapshot_face_on_the_sketch_plane_at_another_direction_charges_no_loss() {
+    let sketches = [sketch_on([0.0, 25.0, 0.0], [0.0, 1.0, 0.0])];
+    let snapshots = [snapshot(&[([40.0, 25.0, 20.0], [0.0, -1.0, 0.0])], 1)];
+    assert!(support_losses(&snapshots, &sketches).is_empty());
+}
+
+#[test]
+fn a_snapshot_on_two_planes_charges_the_retention() {
+    let sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
+    let snapshots = [snapshot(
+        &[
+            ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            ([0.0, 0.0, 5.0], [0.0, 0.0, 1.0]),
+        ],
+        2,
+    )];
+    assert_eq!(support_losses(&snapshots, &sketches).len(), 1);
+}
+
+#[test]
+fn a_snapshot_with_a_face_off_its_plane_charges_the_retention() {
+    let sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
+    let snapshots = [snapshot(&[([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])], 2)];
+    assert_eq!(support_losses(&snapshots, &sketches).len(), 1);
+}
+
+#[test]
+fn a_snapshot_off_the_plane_of_an_unresolved_sketch_charges_the_retention() {
+    let mut sketches = [sketch_on([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])];
+    sketches[0].placement = SketchPlacement::Unresolved {};
+    let snapshots = [snapshot(&[([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])], 1)];
+    assert_eq!(support_losses(&snapshots, &sketches).len(), 1);
 }

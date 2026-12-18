@@ -139,7 +139,7 @@ fn blend_cache(body: &[u8]) -> DecodedBlend {
         .cache_fit_tolerance()
         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
     assert_eq!(cached, fit_tolerance.is_some());
-    let (losses, mut approximate): (Vec<_>, Vec<_>) = result
+    let (declared, mut approximate): (Vec<_>, Vec<_>) = result
         .report()
         .losses
         .iter()
@@ -148,10 +148,16 @@ fn blend_cache(body: &[u8]) -> DecodedBlend {
                 && loss.message.contains("blend")
         })
         .partition(|loss| loss.message.starts_with("1 fitted blend surface(s)"));
-    assert_eq!(losses.len(), usize::from(cached));
+    // A cache at the linear resolution is exact at that resolution and adds no
+    // count (`sldprt.md` §7.4).
+    let coarse = fit_tolerance.is_some_and(|tolerance| {
+        tolerance > cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+    });
+    assert_eq!(declared.len(), usize::from(coarse));
     assert!(approximate.len() <= usize::from(cached), "{approximate:?}");
-    if let Some(tolerance) = fit_tolerance {
-        assert_eq!(losses[0].message, format!(
+    if coarse {
+        let tolerance = fit_tolerance.expect("a declared cache states its tolerance");
+        assert_eq!(declared[0].message, format!(
             "1 fitted blend surface(s) use approximate carriers; largest fit tolerance {tolerance} mm."
         ));
     }
