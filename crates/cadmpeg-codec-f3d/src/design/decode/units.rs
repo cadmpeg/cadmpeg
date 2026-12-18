@@ -12,15 +12,12 @@ use cadmpeg_core::container::ContainerRole;
 
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{asset_settings_registration, AssetSettingsRegistration};
-use crate::layout::indexed_design_record_header as indexed_header;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::F3dLossCode;
 
-/// An indexed-record header: `u32 3`, three class-tag digits, `u32 index`.
-const HEADER_LEN: usize = indexed_header::LEN;
 /// One reference slot: `01`, a `u32` record index, and six zero bytes.
 const REFERENCE_LEN: usize = 11;
 /// The collection names six unit systems.
@@ -225,7 +222,7 @@ fn decode_modeling_length_unit_with_offsets(
         offsets
             .offsets(record_index)
             .iter()
-            .filter_map(|at| at.checked_add(HEADER_LEN))
+            .filter_map(|at| unit_record_payload(bytes, *at))
     };
     for count_at in counts {
         let Some(systems) = references::<{ index_from_u32(UNIT_SYSTEM_COUNT) }>(bytes, count_at)
@@ -305,6 +302,7 @@ fn unit_record_payload(bytes: &[u8], at: usize) -> Option<usize> {
 
 fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -> ActiveSystem {
     use crate::layout::base_feature_asset_settings as settings;
+    use crate::layout::unit_record_prefix as prefix;
     for at in offsets.offsets(record) {
         let Some(record) = at
             .checked_add(settings::TEMPLATE.len())
@@ -321,7 +319,7 @@ fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -
             continue;
         };
         for system_at in offsets.offsets(index) {
-            let Some(position) = system_at.checked_add(HEADER_LEN + 10) else {
+            let Some(position) = system_at.checked_add(prefix::ZERO + prefix::ZERO_VALUE.len()) else {
                 continue;
             };
             let Some((key, position)) = ascii_at(bytes, position) else {
@@ -523,6 +521,7 @@ pub(crate) mod tests {
         }
         for (slot, key) in SYSTEMS.iter().enumerate() {
             header(&mut out, 10 + u32::try_from(slot).unwrap());
+            out.extend_from_slice(&[0u8; 10]);
             lp_ascii(&mut out, key);
             lp_ascii(&mut out, &format!("{key} label"));
             out.push(1);
@@ -537,6 +536,7 @@ pub(crate) mod tests {
         for (slot, length) in lengths.iter().enumerate() {
             for (offset, entry) in ENTRIES.iter().enumerate() {
                 header(&mut out, entry_base(slot) + u32::try_from(offset).unwrap());
+                out.extend_from_slice(&[0u8; 10]);
                 lp_ascii(&mut out, entry);
                 lp_ascii(&mut out, &format!("{entry} label"));
                 out.push(1);
@@ -904,6 +904,15 @@ pub(crate) mod tests {
                 .collect::<Vec<_>>(),
             [F3dLossCode::SettingsLengthUnitCustomAssumed.kind()]
         );
+    }
+
+    #[test]
+    fn a_collection_whose_records_lack_their_zero_bytes_yields_no_unit() {
+        let mut bytes = stream(["centimeter", "millimeter", "meter", "inch", "foot", "inch"]);
+        let offsets = IndexedRecordOffsets::build(&bytes);
+        let custom_at = offsets.offsets(15)[0];
+        bytes[custom_at + 11] = 1;
+        assert_eq!(decode_modeling_length_unit(&bytes), None);
     }
 
     #[test]
