@@ -11,7 +11,7 @@ use cadmpeg_core::serde_erase::json;
 
 use super::{
     contiguous_i32_program, indexed_record_containing, parse_dimension_annotation_frame,
-    parse_dimension_presentation_frame, recipe_record_prefix,
+    parse_dimension_presentation_frame, recipe_record_prefix, FrameReferences, NullLocus,
 };
 use crate::design::test_support::{push_genesis_block, push_reference};
 use crate::records::sketch_links::PersistentSubentityTag;
@@ -21,6 +21,9 @@ use cadmpeg_ir::ids::{EdgeId, FaceId};
 use std::collections::{HashMap, HashSet};
 
 const TEST_LINEAR_TOLERANCE: f64 = 1.0e-6;
+/// The null locus of a stream whose type table registers no `AssetSettings`.
+const UNREGISTERED: NullLocus =
+    NullLocus(crate::design::decode::meta::AssetSettingsRegistration::Unregistered);
 
 #[test]
 fn dimension_recipe_uses_its_immediate_indexed_record_boundary() {
@@ -817,8 +820,11 @@ fn dimension_annotation_frame_links_nullable_loci_to_governing_owner() {
         bytes.len(),
         Some(383),
         &HashMap::from([(390, 391)]),
-        &HashSet::from([354, 376]),
-        &HashSet::from([201]),
+        FrameReferences {
+            geometry_indices: &HashSet::from([354, 376]),
+            sketch_entities: &HashSet::from([201]),
+            null_locus: UNREGISTERED,
+        },
     )
     .expect("annotated dimension frame");
     assert_eq!(frame.companion_record_index, Some(383));
@@ -855,8 +861,11 @@ fn dimension_annotation_frame_links_nullable_loci_to_governing_owner() {
         bytes.len(),
         None,
         &HashMap::from([(390, 391)]),
-        &HashSet::from([354, 376]),
-        &HashSet::from([201]),
+        FrameReferences {
+            geometry_indices: &HashSet::from([354, 376]),
+            sketch_entities: &HashSet::from([201]),
+            null_locus: UNREGISTERED,
+        },
     )
     .expect("scope-prefix dimension frame");
     assert_eq!(leading.companion_record_index, None);
@@ -1158,6 +1167,8 @@ fn recipe_reference_retains_token_integer_and_joins_equal_pair() {
 }
 
 mod metadata;
+mod null_locus;
+mod registered_null_locus;
 
 #[test]
 fn recipe_reference_unframed_token_integer_uses_the_complete_operand_frame() {

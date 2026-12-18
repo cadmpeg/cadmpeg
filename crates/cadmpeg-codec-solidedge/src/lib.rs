@@ -34,6 +34,7 @@ mod patterns;
 mod proxy;
 mod psm;
 mod settings;
+mod sheet_metal;
 mod sketches;
 mod sp_curve;
 mod sweeps;
