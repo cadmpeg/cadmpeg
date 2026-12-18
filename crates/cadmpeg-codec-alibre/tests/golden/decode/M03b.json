@@ -4526,7 +4526,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -4633,18 +4633,6 @@
           }
         },
         "message": "component P01a: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P01a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -5419,7 +5407,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "85a5f14f1374f4bfc1c156f88fe10e450d6ae460fc827e997682334fba09528a",
+    "content_digest": "06f98c2845f706835edd05053603a6abf6b8cf3bbe21f4b18eb1a53b402a0bc8",
     "decode_digest": "79cb6f6d63223fb86d2152f222840474c6316082d8419aef02d6048a426d764a",
     "file_digests": {},
     "retained_records": {},
