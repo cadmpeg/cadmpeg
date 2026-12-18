@@ -929,6 +929,22 @@ fn a_temporary_axis_with_two_handle_words_holds_an_address_and_sixteen_zero_byte
 }
 
 #[test]
+fn a_temporary_axis_with_no_name_ends_at_the_next_object() {
+    let mut bytes = temp_axis(&handle_pair_block(0x1130, 16), 0);
+    bytes.truncate(bytes.len() - cstring("n").len());
+    let values_end = bytes.len();
+    bytes.resize(values_end + 54, 0);
+    let next = bytes.len();
+    bytes.extend_from_slice(&[0xff, 0xff, 1, 0, 14, 0]);
+    bytes.extend_from_slice(b"moDisplayDim_c");
+    assert_eq!(read_temp_axis(&bytes, 20000), Ok(next));
+    // Without an object after the zero bytes, the name is required.
+    bytes.truncate(next);
+    bytes.resize(next + 16, 0);
+    assert!(read_temp_axis(&bytes, 20000).is_err());
+}
+
+#[test]
 fn a_temporary_axis_with_three_handle_words_still_reads() {
     let bytes = temp_axis(&handle_triple_block(), 7);
     assert_eq!(read_temp_axis(&bytes, 9000), Ok(bytes.len()));

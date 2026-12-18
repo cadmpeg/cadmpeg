@@ -698,31 +698,39 @@ pub(super) fn exact_second_with_bases(
                 return None;
             }
             let base_w = polynomial_weight_only(u_values, v_values)?;
+            let need_uu_poles = u_deg >= 2;
+            let need_uv_poles = u_deg >= 1 && v_deg >= 1;
+            let need_vv_poles = v_deg >= 2;
             let mut uu_pass = LanePass::default();
             let mut uv_pass = LanePass::default();
             let mut vv_pass = LanePass::default();
-            for (i, row) in rows_slice.iter().enumerate() {
-                let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
-                if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
-                    continue;
-                }
-                let row = &row[columns.clone()];
-                for (j, &point) in row.iter().enumerate() {
-                    let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
-                    if u_crv != 0.0 && v_val != 0.0 {
-                        uu_pass.add_polynomial(u_crv, v_val, point);
+            if need_uu_poles || need_uv_poles || need_vv_poles {
+                for (i, row) in rows_slice.iter().enumerate() {
+                    let (u_val, u_slp, u_crv) = (u_values[i], u_slopes[i], u_curvatures[i]);
+                    if u_val == 0.0 && u_slp == 0.0 && u_crv == 0.0 {
+                        continue;
                     }
-                    if u_slp != 0.0 && v_slp != 0.0 {
-                        uv_pass.add_polynomial(u_slp, v_slp, point);
-                    }
-                    if u_val != 0.0 && v_crv != 0.0 {
-                        vv_pass.add_polynomial(u_val, v_crv, point);
+                    let row = &row[columns.clone()];
+                    for (j, &point) in row.iter().enumerate() {
+                        let (v_val, v_slp, v_crv) = (v_values[j], v_slopes[j], v_curvatures[j]);
+                        if need_uu_poles && u_crv != 0.0 && v_val != 0.0 {
+                            uu_pass.add_polynomial(u_crv, v_val, point);
+                        }
+                        if need_uv_poles && u_slp != 0.0 && v_slp != 0.0 {
+                            uv_pass.add_polynomial(u_slp, v_slp, point);
+                        }
+                        if need_vv_poles && u_val != 0.0 && v_crv != 0.0 {
+                            vv_pass.add_polynomial(u_val, v_crv, point);
+                        }
                     }
                 }
             }
-            let (uu_lanes, uu_replays) = uu_pass.finish_lanes();
-            let (uv_lanes, uv_replays) = uv_pass.finish_lanes();
-            let (vv_lanes, vv_replays) = vv_pass.finish_lanes();
+            let uu_done = need_uu_poles.then(|| uu_pass.finish_lanes());
+            let uv_done = need_uv_poles.then(|| uv_pass.finish_lanes());
+            let vv_done = need_vv_poles.then(|| vv_pass.finish_lanes());
+            let uu_replays = uu_done.as_ref().map_or(0, |(_, r)| *r);
+            let uv_replays = uv_done.as_ref().map_or(0, |(_, r)| *r);
+            let vv_replays = vv_done.as_ref().map_or(0, |(_, r)| *r);
             let sum_work = if charged {
                 let n = u_values.len().checked_mul(v_values.len())?;
                 (15_usize + uu_replays + uv_replays + vv_replays).checked_mul(n)?
@@ -733,30 +741,43 @@ pub(super) fn exact_second_with_bases(
             if !scratch.can_pay(needed_work) {
                 return None;
             }
-            let uu = uu_pass.settle_polynomial(
-                uu_lanes,
-                rows_slice,
-                columns.clone(),
-                u_curvatures,
-                v_values,
-            );
-            let uv = uv_pass.settle_polynomial(
-                uv_lanes,
-                rows_slice,
-                columns.clone(),
-                u_slopes,
-                v_slopes,
-            );
-            let vv = vv_pass.settle_polynomial(
-                vv_lanes,
-                rows_slice,
-                columns.clone(),
-                u_values,
-                v_curvatures,
-            );
+            let uu = match uu_done {
+                Some((uu_lanes, _)) => uu_pass.settle_polynomial(
+                    uu_lanes,
+                    rows_slice,
+                    columns.clone(),
+                    u_curvatures,
+                    v_values,
+                ),
+                None => Homogeneous::zero(),
+            };
+            let uv = match uv_done {
+                Some((uv_lanes, _)) => uv_pass.settle_polynomial(
+                    uv_lanes,
+                    rows_slice,
+                    columns.clone(),
+                    u_slopes,
+                    v_slopes,
+                ),
+                None => Homogeneous::zero(),
+            };
+            let vv = match vv_done {
+                Some((vv_lanes, _)) => vv_pass.settle_polynomial(
+                    vv_lanes,
+                    rows_slice,
+                    columns.clone(),
+                    u_values,
+                    v_curvatures,
+                ),
+                None => Homogeneous::zero(),
+            };
 
-            let u_w = polynomial_weight_only(u_slopes, v_values);
-            let v_w = polynomial_weight_only(u_values, v_slopes);
+            let u_w = (u_deg >= 1)
+                .then(|| polynomial_weight_only(u_slopes, v_values))
+                .flatten();
+            let v_w = (v_deg >= 1)
+                .then(|| polynomial_weight_only(u_values, v_slopes))
+                .flatten();
             let need_first = u_w.is_some() || v_w.is_some();
             let need_point = uu.has_weight() || uv.has_weight() || vv.has_weight() || need_first;
             let (base, point, u, v, du, dv) = if need_point {
