@@ -37,7 +37,13 @@ where
 /// locator, with its wrapper at record index `wrapper` placed after the last
 /// path record.
 fn path(scope: &DesignParameterScope, records: u64, wrapper: u32) -> DesignAssemblyOperandPath {
-    path_of_class(scope, records, wrapper, "394", Some(TYPED_OCCURRENCE_PATH_TYPE_GUID))
+    path_of_class(
+        scope,
+        records,
+        wrapper,
+        "394",
+        Some(TYPED_OCCURRENCE_PATH_TYPE_GUID),
+    )
 }
 
 fn path_of_class(
