@@ -701,3 +701,46 @@ pub(super) fn resolve_direct_face_recipe_clauses(
     }
     resolved
 }
+
+/// The referenced candidate slots of the simple face recipe.
+pub(crate) fn datum_referenced_face_slots(
+    program: &[i32],
+    candidates: &[cadmpeg_ir::ids::FaceId],
+    unreferenced: &[cadmpeg_ir::ids::FaceId],
+    alternate: &[cadmpeg_ir::ids::FaceId],
+) -> Option<Vec<i64>> {
+    if program != [0, -1] || !alternate.is_empty() {
+        return None;
+    }
+    let slots = candidates
+        .iter()
+        .filter(|face| !unreferenced.contains(face))
+        .map(|face| stable_ref(face.as_str()))
+        .collect::<Option<BTreeSet<_>>>()?;
+    (!slots.is_empty()).then(|| slots.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::datum_referenced_face_slots;
+    use cadmpeg_ir::ids::FaceId;
+
+    #[test]
+    fn simple_datum_face_recipe_excludes_unreferenced_faces_and_alternate_selectors() {
+        let a = FaceId::mint("f3d:brep:entity#7").unwrap();
+        let b = FaceId::mint("f3d:brep:entity#8").unwrap();
+        let candidates = [a, b.clone()];
+        assert_eq!(
+            datum_referenced_face_slots(&[0, -1], &candidates, std::slice::from_ref(&b), &[]),
+            Some(vec![7])
+        );
+        assert_eq!(
+            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[]),
+            Some(vec![7, 8])
+        );
+        assert_eq!(
+            datum_referenced_face_slots(&[0, -1], &candidates, &[], &[b]),
+            None
+        );
+    }
+}

@@ -3126,6 +3126,7 @@ fn build_ir(
             &lanes,
             &mut base_bodies,
             crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+            &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
         crate::resolved_features::walked_profiles::bind(
@@ -3330,6 +3331,10 @@ fn build_ir(
             &read.sketches,
             &histories,
         );
+        pmi_losses.extend(crate::history::bind::reused_contours_note(
+            &read.nodes,
+            &read.sketches,
+        ));
         crate::resolved_features::component_paths::project_dissected_sketches(
             &mut read.nodes,
             &histories,

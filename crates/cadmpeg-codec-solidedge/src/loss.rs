@@ -46,6 +46,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureStorageUnread,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
+    FeatureNavigatorTailUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
     FeatureRollbackUnread,
@@ -64,6 +65,12 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOccurrenceOrderAssumed,
     AssemblyReferenceUnread,
     AssemblyVisibilityUnread,
+    SheetMetalRuleUnread,
+    SheetMetalBendMethodUnread,
+    SheetMetalBendValueUnstated,
+    SheetMetalReliefUnstated,
+    SheetMetalReliefDepthAssumed,
+    SheetMetalBaseTabUnread,
     AssemblyRelationUnread,
     AssemblyOldRelationPrefixAssumed,
     AssemblyOldListAssumed,
@@ -73,6 +80,8 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyGroundDisagrees,
     PartitionIncomplete,
     PrimaryStateAssumed,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     SurfaceUnsupported,
     SurfaceSweptScaleAssumed,
     SurfaceSweptScaleUnsupported,
@@ -83,9 +92,9 @@ pub(crate) enum SolidEdgeLossCode {
     KernelUnverified,
     KernelSchemaFieldsAssumed,
     AttributesPending,
-    WireTopologyUnsupported,
     BodyKindAssumed,
     IntersectionChartReduced,
+    IntersectionSupportDropped,
     EdgeCarrierSampled,
     IntersectionFrameFromSupportsAssumed,
     TopologyToleranceInvalid,
@@ -224,6 +233,10 @@ impl SolidEdgeLossCode {
             Self::FeatureNavigatorAbsent => {
                 ("feature.navigator-absent", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureNavigatorTailUnread => (
+                "feature.navigator-tail-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeatureOperandsPending => {
                 ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
             }
@@ -289,6 +302,26 @@ impl SolidEdgeLossCode {
                 "assembly.old-relation-prefix-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::SheetMetalRuleUnread => ("sheet-metal.rule-unread", LossTaxonomy::RecordNotTyped),
+            Self::SheetMetalBendMethodUnread => (
+                "sheet-metal.bend-method-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalBendValueUnstated => (
+                "sheet-metal.bend-value-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalReliefUnstated => (
+                "sheet-metal.relief-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalReliefDepthAssumed => (
+                "sheet-metal.relief-depth-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SheetMetalBaseTabUnread => {
+                ("sheet-metal.base-tab-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::AssemblyRelationUnread => {
                 ("assembly.relation-unread", LossTaxonomy::DecodeDiagnostic)
             }
@@ -317,6 +350,14 @@ impl SolidEdgeLossCode {
             Self::PartitionIncomplete => {
                 ("partition.incomplete", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceTorusSheetUnresolved => (
+                "surface.torus-sheet-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceTorusSheetAssumed => (
+                "surface.torus-sheet-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }
@@ -384,15 +425,15 @@ impl SolidEdgeLossCode {
                 "curve.edge-carrier-sampled",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::IntersectionSupportDropped => (
+                "curve.intersection-support-dropped",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::IntersectionChartReduced => (
                 "curve.intersection-chart-reduced",
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::BodyKindAssumed => ("body.kind-assumed", LossTaxonomy::TopologyGaugeSubstituted),
-            Self::WireTopologyUnsupported => (
-                "topology.wire-unsupported",
-                LossTaxonomy::TopologyNotTransferred,
-            ),
             Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::CurveUnresolved => ("curve.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::TopologyFaceBoundaryUnstated => (

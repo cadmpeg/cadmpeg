@@ -163,6 +163,27 @@ impl<'a> Read<'a> {
         }
     }
 
+    /// The sketch just before the hole `hole` in its history, where its
+    /// generated profile `profile` is the record just after it.
+    pub(super) fn before(
+        &self,
+        hole: &records::Feature,
+        profile: &records::Feature,
+    ) -> Option<&'a records::Feature> {
+        if hole.ordinal.checked_add(1) != Some(profile.ordinal) {
+            return None;
+        }
+        let mut before = self
+            .histories
+            .iter()
+            .filter(|history| history.id == hole.parent)
+            .flat_map(|history| &history.features)
+            .filter(|record| record.ordinal.checked_add(1) == Some(hole.ordinal))
+            .filter(|record| classify(record) == Some(FeatureClass::Sketch));
+        let sketch = before.next()?;
+        before.next().is_none().then_some(sketch)
+    }
+
     /// The one history record whose name is `name`.
     pub(super) fn record_of_name(&self, name: &str) -> Option<&'a records::Feature> {
         self.unique(|record| record.name == name)
