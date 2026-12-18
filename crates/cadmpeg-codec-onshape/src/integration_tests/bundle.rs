@@ -1951,6 +1951,7 @@ fn a_filtered_query_that_is_not_a_region_query_keeps_the_extrude_native() {
 }
 
 mod planes;
+mod tied_regions;
 
 #[test]
 fn schema_version_1_spellings_decode_to_the_same_document() {
