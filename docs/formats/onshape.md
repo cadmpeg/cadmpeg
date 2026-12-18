@@ -592,6 +592,22 @@ selects the tip rather than the shoulder as the depth reference. A stored
 thread `pitch` that cannot be read as a finite positive millimetre pitch
 charges `record.malformed`; the thread stays without a pitch.
 
+A standard value that omits `hand`, `modeled` or `cosmetic` states no value
+for it. A `Clearance` entry needs no hand. A `Tapped` entry without `hand`
+reads as right-handed, and an omitted `modeled` or `cosmetic` field reads as
+`false`. A blind hole whose record holds none of `tipAngleStyle`, `tipAngle`
+and `tipAngleV2` reads as the Onshape default drill point of 118 degrees with
+the depth measured to the shoulder, which needs no `depthToTip`. The stored
+body details of such holes show this reading: the hole adds a cylinder that
+ends at the stated depth and a cone with half-angle 59 degrees whose apex lies
+`radius / tan(59 degrees)` beyond that depth. When the stated depth passes
+through the body, the hole adds no cone. A blind hole without `tappedDepth`
+reads as a thread over the whole hole depth. Each of these readings charges
+`history.hole-default-assumed` (ONSHAPE-005). A `hand` value other than `left`
+or `right`, a `CUSTOM` `tipAngleStyle` without `tipAngle`, and a drill point
+other than flat or the omitted-row default without `depthToTip` still refuse
+the construction.
+
 ### Versioned hole rows
 
 A hole uses `SIMPLE`, `C_BORE`, or `C_SINK` style and a `BLIND`, `THROUGH`, or
