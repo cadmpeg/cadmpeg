@@ -3503,8 +3503,12 @@ its Deltas framing, with the status-framed pointers of
 
 The primary framing reports a framed node family that the decode reads no node
 of. The LIST (70), POINTER_LIS_BLOCK (74), WORLD (101), and GEOMETRIC_OWNER
-(141) families hold links and counts alone ([`parasolid.md`](parasolid.md)
-§4.3), so they add no count. Any other such family holds model content and
+(141) records name nodes that keep their own records and hold no coordinate, no
+name, and no count of model content ([`parasolid.md`](parasolid.md) §4.3), so
+they add no count. A GEOMETRIC_OWNER record joins the geometry family there
+because a PE_SURF or PE_CURVE node names it; the ring it holds states which
+entity owns a shared carrier, and each FACE or EDGE names its own carrier
+already. Any other such family holds model content and
 adds the loss `geometry.family-not-transferred`, which names the family and the
 number of its nodes in the stream. A part stream that frames the ASSEMBLY (10) or INSTANCE
 (11) family states part structure, and which neutral form carries it is open

@@ -756,14 +756,18 @@ type identifier, action codes, legal-owner flags, and field codes; its
 instances state the §7 value lanes.
 
 The primary framing of §2 reports each framed node family that no consumer
-reads, except the four families whose records hold links and counts alone. A
-LIST (70) states a list header: its owner, its neighbours, its lengths, and its
-blocks. A POINTER_LIS_BLOCK (74) states the entries of one list. A WORLD (101)
-states the model roots and the identity counters. A GEOMETRIC_OWNER (141)
-states the owner, the two ring neighbours, and the shared geometry of one
-carrier. Every node these records name keeps the record of its own type, so
-these four families state no model content and the framing reports no fact for
-them. The other unread families state model content, and each reports one fact
+reads, except the four families whose records name nodes and state no values of
+their own. A LIST (70) states a list header: its owner, its neighbours, its
+lengths, and its blocks. A POINTER_LIS_BLOCK (74) states the entries of one
+list. A WORLD (101) states the model roots and the identity counters. A
+GEOMETRIC_OWNER (141) states the owner, the two ring neighbours, and the shared
+geometry of one carrier. Every node these records name keeps the record of its
+own type, and none of the four holds a coordinate, a name, or a count of model
+content, so the framing reports no fact for them. The family column names
+GEOMETRIC_OWNER as geometry because a geometry node names it: the `owner`,
+`next`, `previous`, and `shared_geometry` fields of §4.3 are references, and no
+face or edge borrows a value from the ring. A carrier that no emitted face,
+edge, or construction references keeps whatever its own family charges. The other unread families state model content, and each reports one fact
 per stream and node type: ASSEMBLY (10) and INSTANCE (11) state part structure,
 KEY (102) states the name of a procedural form, PE_SURF (120), INT_PE_DATA
 (121), EXT_PE_DATA (122), and PE_CURVE (130) state a procedural surface or
