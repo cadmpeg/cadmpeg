@@ -1899,6 +1899,7 @@ fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
     assert!(read_detail_folder(&bytes).is_err());
 }
 
+mod block_tail;
 mod pattern;
 
 fn extrusion_block(lead: [u8; 4]) -> Vec<u8> {

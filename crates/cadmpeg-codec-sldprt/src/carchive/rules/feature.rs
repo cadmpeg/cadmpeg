@@ -1818,7 +1818,8 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         selected = Some(BLOCK_END + folder_item_tail::LEN);
     }
     let length = selected.unwrap_or(preferred);
-    if length != preferred || selected.is_none() {
+    let confirmed = selected.is_none() && own_tail_at(reader, class, kind + length);
+    if (length != preferred || selected.is_none()) && !confirmed {
         reader.layout_assumptions.push(format!(
             "{class}: assume feature block tail length {length}"
         ));
@@ -1831,6 +1832,69 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
 /// The bytes from the end of a feature block's inputs to its +55 string: the
 /// twelve bytes that hold the suppression flag and the fixed bytes.
 const INPUTS_END_TO_STRING: usize = block_head::LEN - block_head::INPUT_WORD;
+
+/// The ten zero bytes a sketch feature writes after its block, before its `sgSketch` object
+/// (§2.3).
+const PROFILE_OWN_LEAD: usize = 10;
+
+/// The reference plane's own bytes after its block: 34 zero bytes, then u32 `1` (§2.3).
+const REF_PLANE_OWN_LEAD: usize = 34;
+
+/// The sixteen zero bytes of a reference plane's own bytes after that u32 `1`.
+const REF_PLANE_OWN_GAP: usize = 16;
+
+/// The second u32 `1` of a reference plane's own bytes.
+const REF_PLANE_OWN_SECOND: usize = 54;
+
+/// The ten zero bytes a body folder writes after its block below `swVersion` 10000, and the
+/// twelve it writes from it (§2.3).
+const BODY_FOLDER_OWN_LEAD: usize = 10;
+const BODY_FOLDER_OWN_LEAD_LATER: usize = 12;
+
+/// Whether the bytes after a feature block confirm that its tail ends at `at`: the class's own
+/// bytes stand there and the object after them opens (§2.3).
+fn own_tail_at(reader: &Reader<'_>, class: &str, at: usize) -> bool {
+    match class {
+        "moProfileFeature_c" | "mo3DProfileFeature_c" => {
+            reader.zeros(at, PROFILE_OWN_LEAD) && objat(reader, at + PROFILE_OWN_LEAD)
+        }
+        "moRefPlane_c" => {
+            reader.zeros(at, REF_PLANE_OWN_LEAD)
+                && reader
+                    .pu32(at + REF_PLANE_OWN_LEAD)
+                    .is_ok_and(|one| one == 1)
+                && reader.zeros(at + REF_PLANE_OWN_LEAD + 4, REF_PLANE_OWN_GAP)
+                && reader
+                    .pu32(at + REF_PLANE_OWN_SECOND)
+                    .is_ok_and(|one| one == 1)
+        }
+        "moSolidBodyFolder_c"
+        | "moSurfaceBodyFolder_c"
+        | "moFeatSolidBodyFolder_c"
+        | "moFeatSurfaceBodyFolder_c" => body_folder_tail(reader, at),
+        _ => false,
+    }
+}
+
+/// Whether a body folder's own bytes stand at `at`: ten zero bytes below `swVersion` 10000 and
+/// twelve from it, then a reference to an object already written, u32 `0`, or the object itself
+/// (§2.3).
+fn body_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
+    let lead = if before_named_string(reader) {
+        BODY_FOLDER_OWN_LEAD
+    } else {
+        BODY_FOLDER_OWN_LEAD_LATER
+    };
+    if !reader.zeros(at, lead) {
+        return false;
+    }
+    let at = at + lead;
+    objat(reader, at)
+        || (reader.zeros(at, 4) && objat(reader, at + 4))
+        || reader
+            .pu16(at)
+            .is_ok_and(|index| index < 0x8000 && objat(reader, at + 2))
+}
 
 /// The offset of the suppression flag of the feature block whose inputs end
 /// at `inputs_end`: a u16 `0` (built) or `1` (suppressed) followed by u16 `0`.
