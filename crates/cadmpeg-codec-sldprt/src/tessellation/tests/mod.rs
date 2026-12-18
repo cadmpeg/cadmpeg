@@ -1027,7 +1027,7 @@ fn a_persistent_identity_repeated_on_a_stored_body_binds_the_active_face() {
 }
 
 #[test]
-fn display_face_key_reads_the_key_inside_the_table_metadata_under_either_state_word() {
+fn display_face_key_reads_the_key_under_either_boolean_state_word_and_under_no_other() {
     let key_table = |state: u32, key: u32| {
         let mut payload = vec![0; 0x100];
         payload[0x60..0x64].copy_from_slice(&state.to_le_bytes());
@@ -1051,6 +1051,8 @@ fn display_face_key_reads_the_key_inside_the_table_metadata_under_either_state_w
     );
     assert_eq!(display_face_key(&key_table(1, 0), &alone, 0), None);
     assert_eq!(display_face_key(&key_table(0, 0), &alone, 0), None);
+    // A word outside the Boolean cell states no supported metadata block, so
+    // the interval carries no key (spec §8).
     assert_eq!(
         display_face_key(&key_table(2, 0x4173_00a6), &alone, 0),
         None

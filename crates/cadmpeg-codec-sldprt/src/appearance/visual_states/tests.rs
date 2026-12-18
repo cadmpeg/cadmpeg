@@ -609,6 +609,38 @@ fn face_scope_record_names_the_face_its_words_name_before_a_trailing_word() {
 }
 
 #[test]
+fn face_scope_record_whose_run_carries_no_word_names_no_face() {
+    use crate::brep::attrib::NativeIdentity;
+    let face = |owner: u32| FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .faces
+        .push(topology_face(17, Some([0xff, 0xff, 0xff])));
+    // The one face that carries the producer and the timestamp stores another
+    // surface word, and the identity object writes no own word: the producer
+    // and the timestamp alone name no face.
+    let bytes = face_record(37, 0x5856_43d3, &[], 0x00ff_ffff);
+    let faces = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d3, 0, 9],
+    }];
+    assert!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff)
+            .contains("no single current face")
+    );
+    // The same face names the record where the list carries its own word.
+    let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ff_ffff);
+    let faces = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d3, 0, 2],
+    }];
+    assert_eq!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
+        face(17).as_str()
+    );
+}
+
+#[test]
 fn face_scope_record_without_an_abutting_identity_names_no_face() {
     let ir = cadmpeg_ir::CadIr::empty();
     let bytes = face_record(37, 0x5856_43d3, &[2], 0x00ff_ffff);

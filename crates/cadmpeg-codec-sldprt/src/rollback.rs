@@ -37,8 +37,10 @@ const DECLARATION_TAG: u16 = 0xffff;
 /// by its lower-case `Contents/Config-<N>` name.
 pub(crate) type MarkOwners = HashMap<String, HeldMarks>;
 
-/// The mark records one walk read and whether it read its stream to the end,
-/// where it read every record of that stream.
+/// The mark records one walk read and whether it read its stream to the end
+/// without passing over bytes it did not read, where it read every record of
+/// that stream. A walk that moved over a byte range leaves the objects in that
+/// range unread, so its records are no complete set.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HeldMarks {
     pub(crate) owners: Vec<MarkOwner>,
@@ -322,9 +324,10 @@ struct SiteMarks<'s> {
 
 /// The `moPMarkRecord_c` records of the configuration whose partition
 /// section is named `partition`, and whose deltas transmit has the main line
-/// `chain`. A walk that read the configuration's feature stream to its end
-/// read every record of that stream with the object that holds it, so its
-/// records stand in place of the class token and no class index is read.
+/// `chain`. A walk that read the configuration's feature stream to its end,
+/// and moved over no byte of it unread, read every record of that stream with
+/// the object that holds it, so its records stand in place of the class token
+/// and no class index is read.
 fn site_marks<'s>(
     ctx: &DecodeContext<'_>,
     scan: &'s ContainerScan<'_>,

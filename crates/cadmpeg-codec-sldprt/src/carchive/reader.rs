@@ -573,6 +573,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
+    /// Whether a rule moved the read position over bytes it did not read, so
+    /// objects inside those bytes have no record of their own.
+    pub(crate) jumped: bool,
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     /// The offset of the suppression flag of each feature block read whose
@@ -730,6 +733,7 @@ pub(crate) struct Snapshot {
     active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
+    jumped: bool,
     native_body_lists: Vec<V>,
     cabinet_tails: usize,
     block_flags: usize,
@@ -786,6 +790,7 @@ impl<'b> Reader<'b> {
             active_face_refs: Vec::new(),
             names: HashMap::new(),
             marks: Vec::new(),
+            jumped: false,
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
             block_flags: Vec::new(),
@@ -889,6 +894,7 @@ impl<'b> Reader<'b> {
             active_face_refs: self.active_face_refs.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
+            jumped: self.jumped,
             native_body_lists: self.native_body_lists.clone(),
             cabinet_tails: self.cabinet_tails.len(),
             block_flags: self.block_flags.len(),
@@ -934,6 +940,7 @@ impl<'b> Reader<'b> {
         self.active_face_refs = snapshot.active_face_refs;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
+        self.jumped |= snapshot.jumped;
         self.native_body_lists = snapshot.native_body_lists;
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
@@ -1257,6 +1264,7 @@ impl<'b> Reader<'b> {
         let from = self.p;
         self.p = to;
         if to > from {
+            self.jumped = true;
             self.count_skipped(from, to.min(self.b.len()))?;
         }
         Ok(())

@@ -591,7 +591,7 @@ fn type_scalars_from_archive(
         allowances,
         tails,
         stopped_in,
-        true,
+        !walk.jumped,
     ))
 }
 
