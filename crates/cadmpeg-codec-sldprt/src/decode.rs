@@ -3330,6 +3330,10 @@ fn build_ir(
             &read.sketches,
             &histories,
         );
+        pmi_losses.extend(crate::history::bind::reused_contours_note(
+            &read.nodes,
+            &read.sketches,
+        ));
         crate::resolved_features::component_paths::project_dissected_sketches(
             &mut read.nodes,
             &histories,

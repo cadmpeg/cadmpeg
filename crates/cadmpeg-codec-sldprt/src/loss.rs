@@ -208,6 +208,9 @@ pub(crate) enum SldprtLossCode {
     /// feature-input reference names, the only frame of its legacy
     /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
+    /// A sketch that reuses another sketch's contours through a contour
+    /// chooser the decoder does not read takes every contour of that sketch.
+    SketchReuseContoursAssumed,
     /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
     SketchPointRecordIndexBasisAssumed,
     /// A sketch handle takes the arc of its `sgSketch` curve record although
@@ -943,6 +946,7 @@ impl SldprtLossCode {
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
+            Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
             Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
@@ -1337,6 +1341,7 @@ impl SldprtLossCode {
             | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
+            | Self::SketchReuseContoursAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
@@ -1823,6 +1828,7 @@ impl SldprtLossCode {
             | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
+            | Self::SketchReuseContoursAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
@@ -2116,6 +2122,7 @@ mod tests {
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
+                "sketch.reuse-contours-assumed",
                 "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
