@@ -30,7 +30,6 @@ mod pattern;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -41,6 +40,7 @@ use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Stor
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
+use crate::container::DocStreams;
 use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
@@ -372,34 +372,6 @@ fn link_path(bytes: &[u8]) -> Option<NonBlankString> {
     moniker(bytes, from.checked_add(found)?, RELATIVE_UP_LEVEL).map(|(path, _)| path)
 }
 
-/// The object identifiers of the hidden occurrences, or `None` where the
-/// visibility table is absent or shorter than its count states.
-fn hidden_occurrences<'a>(
-    ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
-) -> Option<BTreeSet<u32>> {
-    let entry = snapshot.stream(VISIBILITY_STREAM)?;
-    let view = snapshot.open(ctx, entry).ok()?;
-    let bytes = view.window();
-    let count = usize::try_from(View::u32_le_at(bytes, VISIBILITY_COUNT_AT)?).ok()?;
-    let first = VISIBILITY_COUNT_AT.checked_add(4)?;
-    let end = count
-        .checked_mul(VISIBILITY_RECORD_LEN)
-        .and_then(|len| first.checked_add(len))?;
-    if bytes.len() < end {
-        return None;
-    }
-    let mut hidden = BTreeSet::new();
-    for index in 0..count {
-        let at = index
-            .checked_mul(VISIBILITY_RECORD_LEN)?
-            .checked_add(first)?
-            .checked_add(VISIBILITY_ID_AT)?;
-        hidden.insert(View::u32_le_at(bytes, at)?);
-    }
-    Some(hidden)
-}
-
 /// A structure item that states one object: the flags of a leaf entry, or
 /// `None` for a node, which states no flags.
 type StructureItem = (u32, Option<u32>);
@@ -532,35 +504,48 @@ fn structure_flags(
     Ok((at == bytes.len()).then_some(flags))
 }
 
+/// The object identifiers of the hidden occurrences, or `None` where the
+/// visibility table is absent or shorter than its count states.
+fn hidden_occurrences<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &DocStreams<'_, 'a>,
+) -> Option<BTreeSet<u32>> {
+    let entry = snapshot.stream(VISIBILITY_STREAM)?;
+    let view = snapshot.open(ctx, entry).ok()?;
+    let bytes = view.window();
+    let count = usize::try_from(View::u32_le_at(bytes, VISIBILITY_COUNT_AT)?).ok()?;
+    let first = VISIBILITY_COUNT_AT.checked_add(4)?;
+    let end = count
+        .checked_mul(VISIBILITY_RECORD_LEN)
+        .and_then(|len| first.checked_add(len))?;
+    if bytes.len() < end {
+        return None;
+    }
+    let mut hidden = BTreeSet::new();
+    for index in 0..count {
+        let at = index
+            .checked_mul(VISIBILITY_RECORD_LEN)?
+            .checked_add(first)?
+            .checked_add(VISIBILITY_ID_AT)?;
+        hidden.insert(View::u32_le_at(bytes, at)?);
+    }
+    Some(hidden)
+}
+
 fn site_stream(site: u32) -> String {
     format!("JSite{site}/\u{1}Ole")
 }
 
-/// The number of `JSite<N>` root storages, each the site of a referenced
-/// document.
-fn storage_sites(snapshot: &CompoundSnapshot<'_>) -> usize {
-    snapshot
-        .entries()
-        .iter()
-        .filter(|entry| {
-            matches!(entry, CompoundEntry::Storage(_))
-                && entry.path().strip_prefix("JSite").is_some_and(|suffix| {
-                    !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-                })
-        })
-        .count()
-}
-
 /// Charge the occurrences of an assembly whose cluster does not open.
 pub(crate) fn cluster_unread(
-    snapshot: &CompoundSnapshot<'_>,
+    snapshot: &DocStreams<'_, '_>,
     reason: &str,
     losses: &mut Vec<LossNote>,
 ) {
-    let storage_sites = storage_sites(snapshot);
+    let storage_sites = snapshot.site_storages();
     if storage_sites > 0 {
         losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
-            "{reason}; {storage_sites} JSite root storage(s) hold references; no occurrences are transferred"
+            "{reason}; {storage_sites} JSite storage(s) hold references; no occurrences are transferred"
         )));
     }
 }
@@ -568,13 +553,13 @@ pub(crate) fn cluster_unread(
 /// State the occurrences of an assembly on the root definition.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     root: &ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let storage_sites = storage_sites(snapshot);
+    let storage_sites = snapshot.site_storages();
     let unread =
         |losses: &mut Vec<LossNote>, reason: &str| cluster_unread(snapshot, reason, losses);
     let Some(map) = snapshot.stream(SPACE_MAP_STREAM) else {
@@ -626,6 +611,7 @@ pub(crate) fn project<'a>(
         )));
     }
     let Some(listing) = listing else {
+        snapshot.charge_mismatch(&[], losses);
         return Ok(());
     };
     let use_collection = listing.ids.len() == listing.declared
@@ -653,6 +639,7 @@ pub(crate) fn project<'a>(
             .map(|object| object.id)
             .collect()
     };
+    snapshot.charge_mismatch(&ids, losses);
     let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
@@ -660,7 +647,7 @@ pub(crate) fn project<'a>(
     let stale = pattern::stale_references(&cluster, &types);
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
-    for id in ids {
+    for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
         if stale.contains(&id) {
             losses.push(SolidEdgeLossCode::AssemblyPatternUnread.note(format!(
                 "reference object {id:#x} is a stale pattern copy; it is not an occurrence and \
@@ -783,6 +770,11 @@ pub(crate) fn project<'a>(
             "the occurrence structure list does not read; the occurrences state no suppression \
              or visibility",
         )),
+    }
+    for (id, occurrence) in &mut occurrences {
+        if snapshot.excludes(*id) {
+            occurrence.suppressed = Some(true);
+        }
     }
     let stated: BTreeMap<u32, OccurrenceId> = occurrences
         .iter()

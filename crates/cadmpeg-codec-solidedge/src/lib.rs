@@ -22,6 +22,7 @@ mod dimension;
 mod drawing;
 mod dressup;
 mod extents;
+mod family;
 mod features;
 mod geometry;
 mod intersection;
