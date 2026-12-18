@@ -2307,6 +2307,9 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             .and_then(family::from_type_guid)
             .or_else(|| paste_prefix.map(|(_, family)| family));
         let registered_boundary_fill = type_family == Some(scope::DesignFeatureKind::BoundaryFill);
+        let registered_assemble = type_guid
+            .is_some_and(|guid| guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID))
+            .then_some(record_index);
         let (paired_class_tag, _) =
             lp_ascii_filtered_view(bytes, paired_at, 3..=3, u8::is_ascii_digit)?;
         let mut fixed_candidate = None;
@@ -2426,7 +2429,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     && label_units == 0
                     && !fixed_tail
                     && tail_length <= 590
-                    && plain_scope_tail(bytes, kind_end, paired_at, Some(record_index))
+                    && plain_scope_tail(bytes, kind_end, paired_at, registered_assemble)
                         .is_some_and(|tail| {
                             tail.references.extra_bytes().is_some_and(|extra| extra > 0)
                         }));
@@ -2471,11 +2474,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             None
         };
         let named = (tail_form == ScopeTailForm::Named)
-            .then(|| {
-                let assemble = (kind == scope::DesignFeatureKind::Assemble && label_units == 0)
-                    .then_some(record_index);
-                plain_scope_tail(bytes, kind_end, paired_at, assemble)
-            })
+            .then(|| plain_scope_tail(bytes, kind_end, paired_at, registered_assemble))
             .flatten();
         let reference_table_end = kind_at.checked_sub(4)?;
         let feature_ordinal = std::num::NonZeroU32::new(View::u32_le_at(bytes, kind_end)?)?;
@@ -3363,9 +3362,9 @@ struct PlainScopeTail {
     state: TailStateAt,
 }
 
-/// `assemble` is the record index of an unlabeled `Assemble` scope, whose
-/// short tail can also store two associated references, the first naming the
-/// scope, and a closing reference to the scope.
+/// `assemble` is the record index of an `Assemble` scope of the registered
+/// assembly type, whose short tail can also store two associated references,
+/// the first naming the scope, and a closing reference to the scope.
 fn plain_scope_tail(
     bytes: &[u8],
     kind_end: usize,

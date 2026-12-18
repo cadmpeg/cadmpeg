@@ -75,12 +75,20 @@ fn scope_bytes(tail: &Tail<'_>) -> Vec<u8> {
 }
 
 fn parse(bytes: &[u8]) -> Option<super::super::DesignParameterScope> {
-    super::super::parse_parameter_scope(
+    parse_with_type(bytes, Some(super::super::super::assembly_v3::TYPE_GUID))
+}
+
+fn parse_with_type(
+    bytes: &[u8],
+    type_guid: Option<&str>,
+) -> Option<super::super::DesignParameterScope> {
+    super::super::parse_parameter_scope_with_type_guid(
         bytes,
         &crate::design::test_support::indexed_record_offsets_for_test(bytes),
         SCOPE,
         &"300".to_owned().try_into().unwrap(),
         0,
+        type_guid,
     )
     .unwrap()
 }
@@ -126,15 +134,42 @@ fn an_unlabeled_assemble_short_tail_admits_associated_and_closing_self_reference
 }
 
 #[test]
-fn the_short_closing_form_is_refused_for_every_other_scope_kind() {
+fn the_short_closing_form_admits_each_flag_value() {
+    for flags in [[0, 0], [1, 0], [0, 1], [1, 1]] {
+        let scope = parse(&scope_bytes(&Tail {
+            flags,
+            ..SHORT_CLOSING
+        }));
+        assert!(scope.is_some(), "{flags:?}");
+    }
+}
+
+#[test]
+fn the_short_closing_form_needs_the_registered_assembly_type() {
+    let bytes = scope_bytes(&SHORT_CLOSING);
+    assert!(parse_with_type(&bytes, None).is_none());
+    assert!(parse_with_type(
+        &bytes,
+        Some(crate::design::decode::joint_motion::JOINT_TYPE_GUID)
+    )
+    .is_none());
+    assert!(parse_with_type(
+        &bytes,
+        Some(&super::super::super::assembly_v3::TYPE_GUID.to_ascii_lowercase())
+    )
+    .is_some());
+}
+
+#[test]
+fn the_short_closing_form_is_refused_for_unregistered_scope_kinds() {
     let bytes = scope_bytes(&SHORT_CLOSING);
     assert!(super::super::plain_scope_tail(&bytes, KIND_END, paired_at(&bytes), None).is_none());
-    for kind in ["Combine", "Extrude", "Revolve", "Fillet"] {
+    for kind in ["Assemble", "Combine", "Extrude", "Revolve", "Fillet"] {
         let bytes = scope_bytes(&Tail {
             kind,
             ..SHORT_CLOSING
         });
-        assert!(parse(&bytes).is_none(), "{kind}");
+        assert!(parse_with_type(&bytes, None).is_none(), "{kind}");
     }
 }
 
@@ -198,7 +233,13 @@ fn the_short_closing_form_checks_each_stored_reference() {
             },
         ),
     ] {
-        assert!(parse(&scope_bytes(&tail)).is_none(), "{what}");
+        let bytes = scope_bytes(&tail);
+        assert!(
+            super::super::plain_scope_tail(&bytes, KIND_END, paired_at(&bytes), Some(SCOPE))
+                .is_none(),
+            "{what}"
+        );
+        assert!(parse(&bytes).is_none(), "{what}");
     }
     let bytes = scope_bytes(&SHORT_CLOSING);
     for (what, marker_at) in [
@@ -208,6 +249,11 @@ fn the_short_closing_form_checks_each_stored_reference() {
     ] {
         let mut broken = bytes.clone();
         broken[marker_at] = 2;
+        assert!(
+            super::super::plain_scope_tail(&broken, KIND_END, paired_at(&broken), Some(SCOPE))
+                .is_none(),
+            "{what}"
+        );
         assert!(parse(&broken).is_none(), "{what}");
     }
 }
