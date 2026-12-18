@@ -222,7 +222,8 @@ impl Out {
                 SldprtLossCode::FeatureChamferRecordEdgesAssumed.note(format!(
                     "{} chamfers hold one edge vector outside their mark records, which \
                  repeats a reference of the records; the edge references of the records \
-                 are taken as the chamfered edges: {}",
+                 are taken as the edges that the chamfer blends, and can name further \
+                 edges that it does not blend: {}",
                     self.chamfer_record_edges.len(),
                     listed(features.map(|feature| feature.as_str().to_owned()))
                 )),

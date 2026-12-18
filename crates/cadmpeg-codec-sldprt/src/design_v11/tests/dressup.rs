@@ -941,6 +941,9 @@ fn a_chamfer_whose_end_edge_repeats_a_record_edge_takes_the_record_edges() {
             )
             .expect("the record edges are charged");
             assert!(note.message.contains(feature.id.as_str()));
+            assert!(note
+                .message
+                .contains("can name further edges that it does not blend"));
         });
     }
 }
