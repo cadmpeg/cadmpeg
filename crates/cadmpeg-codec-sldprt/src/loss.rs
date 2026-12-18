@@ -242,6 +242,11 @@ pub(crate) enum SldprtLossCode {
     /// the curves the pick takes are unread. The note names the sketch and the
     /// picking feature.
     SketchRecordsUnread,
+    /// A curve record of a sketch's profile heads a word that no reader reads
+    /// (`18 00`, `19 00` or `1b 00`): the curve it states joins no sketch
+    /// curve (open item EV-16). The note names the lane, the words and the
+    /// record offsets.
+    SketchRecordHeadUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
     /// Native sketch relation is claimed by multiple neutral objects.
@@ -1055,6 +1060,7 @@ impl SldprtLossCode {
             Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
             Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
             Self::SketchRecordsUnread => "sketch.records-unread",
+            Self::SketchRecordHeadUnread => "sketch.record-head-unread",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -1486,6 +1492,7 @@ impl SldprtLossCode {
             | Self::SketchSplineRecordUnread
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
+            | Self::SketchRecordHeadUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
@@ -2005,6 +2012,7 @@ impl SldprtLossCode {
             | Self::SketchSplineRecordUnread
             | Self::SketchCurveRecordUnread
             | Self::SketchRecordsUnread
+            | Self::SketchRecordHeadUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
@@ -2311,6 +2319,7 @@ mod tests {
                 "sketch.spline-record-unread",
                 "sketch.curve-record-unread",
                 "sketch.records-unread",
+                "sketch.record-head-unread",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
