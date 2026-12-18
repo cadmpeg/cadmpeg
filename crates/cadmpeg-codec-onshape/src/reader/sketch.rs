@@ -111,6 +111,12 @@ pub(super) fn frame(
         .filter(|native| deterministic.is_none() || datum(native).is_ok())
     {
         feature_id.to_owned()
+    } else if let Some(plane) = query
+        .get("queryString")
+        .and_then(Value::as_str)
+        .and_then(dummy_plane_operation)
+    {
+        plane
     } else if deterministic.is_some() {
         return face_frame();
     } else {
@@ -148,6 +154,49 @@ pub(super) fn frame(
     } else {
         Ok(support)
     }
+}
+
+/// The plane feature named by `dummyQuery(id+"<feature>.planeOp",EntityType.FACE)`.
+pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
+    let compact = query
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>();
+    let body = compact
+        .trim_end_matches(';')
+        .strip_prefix("query=")
+        .unwrap_or(&compact)
+        .strip_prefix("dummyQuery(id+\"")?
+        .strip_suffix("\",EntityType.FACE)")?;
+    let feature = body.strip_suffix(".planeOp")?;
+    (!feature.is_empty() && !feature.contains('"')).then(|| feature.to_owned())
+}
+
+/// The plane feature that a sketch's `sketchPlane` query names, when it names one.
+pub(super) fn plane_feature(sketch: &Value) -> Option<String> {
+    let [query] = queries(sketch, "sketchPlane").ok()? else {
+        return None;
+    };
+    let text = query.get("queryString").and_then(Value::as_str);
+    if text.is_some_and(|s| s.contains("qCompressed(")) {
+        let resolved = compressed::resolved(query).ok()?;
+        let [operation] = rows(&resolved, "operationId").ok()? else {
+            return None;
+        };
+        return operation
+            .as_str()?
+            .strip_suffix(".planeOp")
+            .map(str::to_owned);
+    }
+    query
+        .get("featureId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| text.and_then(dummy_plane_operation))
+}
+
+pub(super) fn stored_attachment(plane: &Value) -> Mapping<Value> {
+    stored_frame(&json!({"plane": plane}))
 }
 
 pub(super) fn built_in_frame(feature: &Value) -> bool {

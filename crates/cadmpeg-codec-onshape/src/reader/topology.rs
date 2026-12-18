@@ -324,6 +324,25 @@ impl<'a> Inputs<'a> {
         }
     }
 
+    /// The stored attachment of the first sketch that lies on the plane feature `plane`.
+    pub(crate) fn plane_sketch_attachment(&self, plane: &str) -> Mapping<Option<Value>> {
+        for feature in self.features {
+            if super::sketch::plane_feature(feature).as_deref() != Some(plane) {
+                continue;
+            }
+            if let Some(stored) = feature.get("plane") {
+                return Ok(Some(stored.clone()));
+            }
+            let Some(sketch) = feature.get("featureId").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(stored) = self.sketch_plane(sketch)? {
+                return Ok(Some(stored));
+            }
+        }
+        Ok(None)
+    }
+
     fn legacy_sketch_plane(&self, native: &str) -> Mapping<Option<Value>> {
         let index = self.sketch_planes.as_ref().map_err(Clone::clone)?;
         match index.get(native) {

@@ -344,7 +344,8 @@ fn sketch_entity_selection(
     }
     Ok(selected.ok_or("the sketch selection is empty")?)
 }
-/// The selected sketch line of a revolve axis.
+/// The selected sketch line of a revolve axis, a construction line or a line that a sketch
+/// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     line_axis(feature, sketches).map_err(|refusal| Refusal::new(Cause::Axis, refusal))
 }
@@ -352,11 +353,13 @@ pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) ->
 fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     let selected = sketch_entities(queries(feature, "axis")?, sketches, "EDGE")?;
     let [line] = selected.entities.as_slice() else {
-        return Err("a revolve axis needs exactly one sketch construction line".into());
+        return Err("a revolve axis needs exactly one sketch line".into());
     };
     let entity = sketch::find_entity(sketches, line.as_str()).ok_or("the axis line is missing")?;
-    if entity.geometry.kind() != "line" || !entity.construction {
-        return Err("the selected revolve axis is not a sketch construction line; this axis is not supported yet".into());
+    if entity.geometry.kind() != "line" {
+        return Err(
+            "the selected revolve axis is not a sketch line; this axis is not supported yet".into(),
+        );
     }
     let sketch = sketch::find(sketches, selected.sketch.as_str())
         .ok_or("the axis sketch has no resolved frame")?;
@@ -636,6 +639,14 @@ pub(super) fn validate_dependencies(
                     let native = text(operand, "featureId")?;
                     push_unique(&mut identities.feature_ids, native);
                     push_unique(&mut explicit, native);
+                }
+                if let Some(native) = operand
+                    .get("queryString")
+                    .and_then(Value::as_str)
+                    .and_then(sketch::dummy_plane_operation)
+                {
+                    push_unique(&mut identities.operation_ids, &format!("{native}.planeOp"));
+                    push_unique(&mut explicit, &native);
                 }
                 if operand.get("operationId").is_some() {
                     for operation in rows(operand, "operationId")? {
@@ -1291,17 +1302,7 @@ fn hole(
     if enabled(feature, "oppositeDirection")? {
         return Err("reversed hole drilling is not supported yet".into());
     }
-    if rows(feature, "parameters")?.iter().any(|p| {
-        p.get("parameterId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with("standard") && id != "standardTappedOrClearance")
-    }) {
-        return Err("this hole standard table is not supported yet".into());
-    }
-    let standard = parameter(feature, "standardTappedOrClearance")
-        .ok()
-        .and_then(|p| p.get("value"))
-        .filter(|v| !v.is_null());
+    let standard = hole_standard(feature, report)?;
     let tapped = match standard.map(|s| s.get("type").and_then(Value::as_str)) {
         None => false,
         Some(Some("Tapped")) => true,
@@ -1408,6 +1409,51 @@ fn hole(
     }
     Ok(Operation::Hole)
 }
+/// The `standard*` row that resolves a hole: `standardTappedOrClearance` when it holds a
+/// value, otherwise the first other `standard*` lookup row.
+pub(super) fn standard_row(feature: &Value) -> Option<(&str, &Value)> {
+    let rows = rows(feature, "parameters").ok()?;
+    let lookups = || {
+        rows.iter().filter_map(|row| {
+            let id = row.get("parameterId").and_then(Value::as_str)?;
+            let value = row.get("value").filter(|v| v.is_object())?;
+            id.starts_with("standard").then_some((id, value))
+        })
+    };
+    lookups()
+        .find(|(id, _)| *id == "standardTappedOrClearance")
+        .or_else(|| lookups().next())
+}
+
+/// The resolved standard of a hole. A second `standard*` row that names another table
+/// entry than the one in use charges `record.malformed`.
+fn hole_standard<'a>(feature: &'a Value, report: &mut Report) -> Reading<Option<&'a Value>> {
+    let Some((used_id, used)) = standard_row(feature) else {
+        return Ok(None);
+    };
+    for row in rows(feature, "parameters")? {
+        let Some(id) = row.get("parameterId").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(other) = row.get("value").filter(|v| v.is_object()) else {
+            continue;
+        };
+        if id != used_id
+            && id.starts_with("standard")
+            && ["standard", "size", "type", "pitch"]
+                .iter()
+                .any(|key| other.get(key) != used.get(key))
+        {
+            report.push_coded(
+                text(feature, "featureId")?,
+                crate::loss::OnshapeLossCode::RecordMalformed,
+                format!("hole standard row {id} names another table entry than {used_id}; kept {used_id}"),
+            );
+        }
+    }
+    Ok(Some(used))
+}
+
 fn specification(
     feature: &Value,
     standard: &Value,
@@ -1475,8 +1521,7 @@ pub(super) fn tip_angle_preset(feature: &Value) -> Option<f64> {
 }
 
 pub(super) fn tapped_standard(feature: &Value) -> bool {
-    parameter(feature, "standardTappedOrClearance")
-        .is_ok_and(|param| param["value"]["type"] == "Tapped")
+    standard_row(feature).is_some_and(|(_, value)| value["type"] == "Tapped")
 }
 
 pub(super) fn through_hole(feature: &Value) -> bool {

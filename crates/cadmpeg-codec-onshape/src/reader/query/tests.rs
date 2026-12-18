@@ -105,3 +105,23 @@ fn recursive_union_checks_outer_and_nested_contradictions() {
         assert!(err.reason.contains("contradict"), "{}", err.reason);
     }
 }
+
+fn compressed(literal: &str) -> Value {
+    json!({"queryString":format!("query=qCompressed(1.0,{},id);",json::to_string(literal).unwrap())})
+}
+
+#[test]
+fn a_string_of_three_fragments_joins_them_and_caches_the_whole() {
+    // The fragments a, b and c take table slots 0 to 2; the joined string takes slot 3.
+    let value = query::resolved(&compressed("%A2S1.1.1$abcS-3$")).unwrap();
+    assert_eq!(value, json!(["a.b.c", "a.b.c"]));
+}
+
+#[test]
+fn a_string_with_too_many_fragments_refuses() {
+    let sizes = vec!["1"; 17].join(".");
+    let reason = query::resolved(&compressed(&format!("%S{sizes}${}", "x".repeat(17))))
+        .unwrap_err()
+        .reason;
+    assert!(reason.contains("more fragments than the limit"), "{reason}");
+}
