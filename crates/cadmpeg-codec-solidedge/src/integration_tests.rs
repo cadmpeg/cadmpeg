@@ -1186,6 +1186,44 @@ fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
     assert_geometry_valid(ir);
 }
 
+/// No chart solves the plane and the swept support, so the intersection curve
+/// stays unknown. The swept support keeps its construction and section curve.
+#[test]
+fn an_unused_procedural_support_stays_with_its_construction() {
+    let bytes =
+        test_support::with_partitions(&[test_support::intersection_swept_support_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    let support = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id != ir.geometry.faces[0].surface)
+        .expect("the swept support stays");
+    let construction = support
+        .geometry
+        .procedural_construction()
+        .expect("the support keeps its construction");
+    assert!(ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .any(|procedural| &procedural.id == construction));
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect();
+    assert!(!losses.contains(&"curve.intersection-support-dropped"));
+    assert!(!losses.contains(&"record.undecoded"));
+    assert_geometry_valid(ir);
+}
+
 /// A vertexless edge with no carrier is given up with its node's span in the
 /// partition stream, from the start of the node sequence after any text
 /// header, and drops its loop, coedge, and face.

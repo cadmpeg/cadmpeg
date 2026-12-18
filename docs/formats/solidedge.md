@@ -1044,11 +1044,12 @@ it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
 
-A support surface can be a surface that no face uses. The decoder states such a
-surface only where the stated curve keeps its intersection construction. Where
-the two supports solve to an analytic or NURBS curve, or the curve stays
-unknown, the surface is left out and adds
-`curve.intersection-support-dropped`.
+A support surface can be a surface that no face uses. The decoder states such
+an analytic or NURBS surface only where the stated curve keeps its
+intersection construction. Where the two supports solve to an analytic or
+NURBS curve, or the curve stays unknown, the surface is left out and adds
+`curve.intersection-support-dropped`. A procedural support, such as a swept
+surface, stays with its construction.
 
 ### 12.1 Body role
 

@@ -1369,11 +1369,13 @@ pub(crate) fn project(
     Ok((ir, stored_resolutions))
 }
 
-/// Drops the surface of each face of `dropped`, and each surface of
+/// Drops the surface of each face of `dropped`, and each solved surface of
 /// `supports`, that no stated face uses and no stated intersection
-/// construction names. Its construction leaves with it, and the section curve
-/// of that construction where nothing else uses it. An intersection curve
-/// that is stated without its construction names no support.
+/// construction names. The construction of a dropped face surface leaves with
+/// it, and the section curve of that construction where nothing else uses it.
+/// A procedural support stays, because its own construction carries it. An
+/// intersection curve that is stated without its construction names no
+/// support.
 fn drop_unused_surfaces(
     nodes: &Nodes<'_>,
     ir: &mut CadIr,
@@ -1412,6 +1414,14 @@ fn drop_unused_surfaces(
         else {
             continue;
         };
+        if face.is_none()
+            && ir.geometry.surfaces[slot]
+                .geometry
+                .procedural_construction()
+                .is_some()
+        {
+            continue;
+        }
         let record = ir.geometry.surfaces.remove(slot);
         losses.push(match face {
             Some(face) => dropped_with(&surface, &face),
