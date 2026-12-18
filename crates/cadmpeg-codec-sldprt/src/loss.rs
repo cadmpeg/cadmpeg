@@ -972,8 +972,9 @@ pub(crate) enum SldprtLossCode {
     /// not compare with the stored profile loops.
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
-    /// out, its dimension naming the stored curve they lie on, or states
-    /// construction where no face of the solid witnesses them.
+    /// out or states construction. A circle that exactly one stored circle or
+    /// arc of its sketch states, which every relation naming the circle names
+    /// instead, charges nothing (open item DI-83).
     DesignSketchDimensionCircle,
     /// Sketch relations on an end of a closed or unbounded curve, the center
     /// of a curve that has none, or a point whose minted id another entity

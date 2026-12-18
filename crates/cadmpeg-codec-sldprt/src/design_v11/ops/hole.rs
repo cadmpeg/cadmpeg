@@ -1196,10 +1196,7 @@ const UNREAD_THREAD: ThreadSpec = ThreadSpec {
 fn holes_on_path<'a>(context: &Context<'a>, faces: &[Stored<'a>]) -> Vec<&'a records::Feature> {
     let mut holes = Vec::new();
     for face in faces {
-        let named = face
-            .owner
-            .into_iter()
-            .chain(face.producers.iter().map(String::as_str));
+        let named = face.producers.iter().map(String::as_str).chain(face.owner);
         for owner in named {
             let Some(record) = context.read.record_of_id(owner) else {
                 continue;
