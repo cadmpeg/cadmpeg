@@ -235,7 +235,7 @@ fn a_typed_frame_without_an_exact_definition_keeps_the_companion_relation() {
 }
 
 #[test]
-fn a_typed_frame_without_an_exact_definition_projects_as_an_unread_frame() {
+fn a_typed_frame_without_any_relation_projects_as_an_unread_frame() {
     let sketch = Sketch::new(6.0);
     assert_eq!(
         sketch.project(&[frame(true, CONTAINER, COMPANION)]),

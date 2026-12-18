@@ -203,14 +203,7 @@ fn unresolved_dimension_companion_count(
             pair.governing_companion_record_index,
         ));
     }
-    let constrained = sketches
-        .constraints
-        .iter()
-        .filter_map(|constraint| constraint.native_ref.as_deref())
-        .collect::<HashSet<_>>();
-    for frame in sources.annotation_frames.iter().filter(|frame| {
-        frame.typed_paired_flag().is_none() || constrained.contains(frame.id.as_str())
-    }) {
+    for frame in sources.annotation_frames {
         insert_typed((
             crate::ids::native_stream(&frame.id).unwrap_or(crate::ids::DEFAULT_STREAM),
             frame.governing_companion_record_index,
