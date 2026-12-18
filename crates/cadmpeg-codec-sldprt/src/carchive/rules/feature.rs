@@ -1331,6 +1331,17 @@ pub(crate) const EXTRUDE: &[&str] = &[
     "moCut_c",
 ];
 
+/// The extrusions and revolves whose one profile feature among their block's
+/// children is their profile.
+pub(crate) const PROFILE_OWNERS: &[&str] = &[
+    "moExtrusion_c",
+    "moExtruThin_c",
+    "moICE_c",
+    "moCut_c",
+    "moRevolution_c",
+    "moRevCut_c",
+];
+
 /// `PLNDATA` = the four plane-data classes + `CONSTRAINTPLN` + `REFPLN`.
 pub(crate) const PLNDATA: &[&str] = &[
     "moDefaultRefPlnData_c",
@@ -1615,7 +1626,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
     if let Some((_, at)) = reader
         .open
         .last()
-        .filter(|(class, _)| matches!(class.as_ref(), "moRevolution_c" | "moRevCut_c"))
+        .filter(|(class, _)| PROFILE_OWNERS.contains(&class.as_ref()))
     {
         let mut profiles = kids
             .iter()
