@@ -1711,6 +1711,7 @@ fn foot_origin_test_placement() -> DesignSketchPlacement {
 
 #[test]
 fn a_sketch_on_a_foot_origin_plane_measures_from_the_foot_of_the_design_origin() {
+    use cadmpeg_ir::design::ops::sketch::SketchOrigin;
     let origin_of = |foot_origin: bool| {
         let placement = foot_origin_test_placement();
         let foot_origin_ids: std::collections::BTreeSet<String> = foot_origin
@@ -1726,8 +1727,57 @@ fn a_sketch_on_a_foot_origin_plane_measures_from_the_foot_of_the_design_origin()
             )
         })
         .expect("placement projects");
-        sketches[0].frame.origin.get()
+        (sketches[0].frame.origin.get(), sketches[0].origin)
     };
-    assert_eq!(origin_of(false), Point3::new(5.0, 10.0, 2.5));
-    assert_eq!(origin_of(true), Point3::new(0.0, 10.0, 0.0));
+    assert_eq!(origin_of(false), (Point3::new(5.0, 10.0, 2.5), None));
+    assert_eq!(
+        origin_of(true),
+        (
+            Point3::new(0.0, 10.0, 0.0),
+            Some(SketchOrigin::DesignOriginFoot)
+        )
+    );
+}
+
+#[test]
+fn a_member_frame_or_a_translation_at_the_foot_starts_at_the_stored_translation() {
+    use crate::design::face_resolve::placement_origin_kind;
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, SketchPlacementMatrix,
+    };
+    use cadmpeg_ir::design::ops::sketch::SketchOrigin;
+    let scope = foot_origin_test_placement();
+    let rows = *scope.transform();
+    let mut member = foot_origin_test_placement();
+    member.frame = DesignSketchFrame::new(
+        0,
+        DesignSketchFrameForm::MemberExplicit {
+            paired_byte_offset: 600,
+            transform: SketchPlacementMatrix::try_from(rows).unwrap(),
+            typed_reference: false,
+        },
+    )
+    .unwrap();
+    let mut at_foot = foot_origin_test_placement();
+    let mut foot_rows = rows;
+    foot_rows[0][3] = 0.0;
+    foot_rows[2][3] = 0.0;
+    at_foot.frame = DesignSketchFrame::new(
+        0,
+        DesignSketchFrameForm::ScopeExplicit(SketchPlacementMatrix::try_from(foot_rows).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(placement_origin_kind(&scope, false), None);
+    assert_eq!(
+        placement_origin_kind(&member, false),
+        Some(SketchOrigin::Stored)
+    );
+    assert_eq!(
+        placement_origin_kind(&at_foot, false),
+        Some(SketchOrigin::Stored)
+    );
+    assert_eq!(
+        placement_origin_kind(&member, true),
+        Some(SketchOrigin::DesignOriginFoot)
+    );
 }

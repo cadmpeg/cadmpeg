@@ -174,6 +174,7 @@ fn profile_sketch() -> Sketch {
         owner: feature("extrude"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

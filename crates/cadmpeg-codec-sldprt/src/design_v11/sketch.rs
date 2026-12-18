@@ -1259,6 +1259,7 @@ fn restate(
                 SketchPlane::Placed(Box::new(placement(record.placement, holder)))
             }
         },
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -2150,6 +2151,7 @@ mod tests {
             owner,
             name: None,
             plane: SketchPlane::Block,
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

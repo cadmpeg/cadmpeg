@@ -156,6 +156,10 @@ pub(crate) enum F3dLossCode {
     /// third pad byte after two point references, and that project to a
     /// planar sketch entity, are read as fixed lines.
     SketchFixedLineAssumed,
+    /// Planar sketches with a scope placement frame whose translation is
+    /// neither the foot of the design origin nor a `WorkPlane` origin with the
+    /// same normal start their coordinates at the stored translation.
+    SketchOriginAssumed,
     /// A `Linear Dimension*` annotation frame that stores one curve operand
     /// and no null locus is read as the single-source offset form.
     SketchOffsetOneOperandAssumed,
@@ -1512,6 +1516,7 @@ impl F3dLossCode {
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
             Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::SketchFixedLineAssumed => "sketch.fixed-line-assumed",
+            Self::SketchOriginAssumed => "sketch.origin-assumed",
             Self::SketchOffsetOneOperandAssumed => "sketch.offset-one-operand-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
@@ -2521,6 +2526,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3141,6 +3147,7 @@ impl F3dLossCode {
             | Self::SketchCurveTailConstructionAssumed
             | Self::SketchEllipseConstructionAssumed
             | Self::SketchFixedLineAssumed
+            | Self::SketchOriginAssumed
             | Self::SketchOffsetOneOperandAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
@@ -3906,6 +3913,7 @@ mod tests {
                 "sketch.curve-tail-construction-assumed",
                 "sketch.ellipse-construction-assumed",
                 "sketch.fixed-line-assumed",
+                "sketch.origin-assumed",
                 "sketch.offset-one-operand-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",

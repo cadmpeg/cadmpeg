@@ -858,6 +858,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Default::default(),
         native_ref: Some("native:sketch-placement".into()),
     });
