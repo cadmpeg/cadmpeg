@@ -134,6 +134,65 @@ fn circular_patterns_keep_the_axis_tail_and_flag() {
 }
 
 #[test]
+fn a_linear_pattern_reads_reverse_flags_that_start_behind_the_read() {
+    // The record's u32, its zero bytes and its separator stand before the read
+    // position, and a declaration of the first direction's reference follows.
+    let mut bytes = vec![0_u8, 1, 0, 0];
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend([0xff, 0xff, 1, 0]);
+    bytes.extend(11_u16.to_le_bytes());
+    bytes.extend(b"moLineRef_w");
+    read_pattern(&bytes, "moLPattern_c", |reader| {
+        reader.p = 4;
+        let word = super::super::pattern::linear_pattern_reverse(reader).unwrap();
+        assert_eq!(word, 0x100);
+        assert_eq!(reader.p, 6);
+        assert_eq!(reader.layout_assumptions.len(), 1);
+        assert!(reader
+            .layout_assumptions
+            .remove(0)
+            .starts_with("linear pattern: assume the reverse-flags record"));
+    });
+}
+
+#[test]
+fn a_linear_pattern_reads_reverse_flags_at_the_read_position() {
+    let mut bytes = 1_u32.to_le_bytes().to_vec();
+    bytes.extend(0_u16.to_le_bytes());
+    read_pattern(&bytes, "moLPattern_c", |reader| {
+        let word = super::super::pattern::linear_pattern_reverse(reader).unwrap();
+        assert_eq!(word, 1);
+        assert_eq!(reader.p, 6);
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn a_linear_pattern_takes_no_word_behind_the_read_that_is_no_flags_word() {
+    // A word behind the read position whose first two bytes are not flags, then
+    // the reverse flags and the u16 `0` of the record at the read position.
+    let mut bytes = vec![2_u8, 0, 0, 0];
+    bytes.extend([0, 0, 0xff, 0xff, 1, 0]);
+    read_pattern(&bytes, "moLPattern_c", |reader| {
+        reader.p = 4;
+        assert!(super::super::pattern::linear_pattern_reverse(reader).is_err());
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
+fn a_linear_pattern_takes_no_word_behind_a_separator_that_no_declaration_follows() {
+    let mut bytes = vec![0_u8, 1, 0, 0];
+    bytes.extend(0_u16.to_le_bytes());
+    bytes.extend([0x55, 0x55]);
+    read_pattern(&bytes, "moLPattern_c", |reader| {
+        reader.p = 4;
+        assert!(super::super::pattern::linear_pattern_reverse(reader).is_err());
+        assert!(reader.layout_assumptions.is_empty());
+    });
+}
+
+#[test]
 fn linear_patterns_read_the_seed_list() {
     let mut bytes = pattern_head("moLPattern_c");
     bytes.extend(0_u32.to_le_bytes());

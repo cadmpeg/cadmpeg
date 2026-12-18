@@ -437,8 +437,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     }
     display_objects(reader)?;
     if class == "moLPattern_c" {
-        let flags = reader.u32()?;
-        reader.expect_bytes(&[0, 0], "lpattern u16 0")?;
+        let flags = linear_pattern_reverse(reader)?;
         reader.note_pattern_reverse(flags);
         let d1 = reader.ptr(None)?;
         item1(reader, &d1)?;
@@ -612,6 +611,37 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
 const MIRROR_FACE_HANDLE_REACH: usize = 128;
 /// How far the next named object can stand after that handle block.
 const MIRROR_FACE_VALUES_REACH: usize = 512;
+
+/// The reverse-flags record of a linear pattern, whose start can stand four
+/// bytes before the position the display objects leave: its u32 and its zero
+/// bytes then stand before that position, its separator at it, and the first
+/// direction's reference follows the separator.
+pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
+    use crate::layout::linear_pattern_reverse_flags as flags;
+    let lead = flags::LEN - flags::SEPARATOR_VALUE.len();
+    let at = reader.p;
+    if at >= lead
+        && at + lead <= reader.len()
+        && reader.zeros(at - flags::ZERO, flags::ZERO)
+        && reader.zeros(at, flags::SEPARATOR_VALUE.len())
+        && reader.pu16(at + flags::SEPARATOR_VALUE.len())? == 0xffff
+    {
+        let word = reader.pu32(at - lead)?;
+        let bytes = word.to_le_bytes();
+        if bytes[flags::FIRST] <= 1 && bytes[flags::SECOND] <= 1 {
+            reader.layout_assumptions.push(
+                "linear pattern: assume the reverse-flags record starts four bytes before the \
+                 position its display objects leave"
+                    .to_owned(),
+            );
+            reader.skip(flags::SEPARATOR_VALUE.len());
+            return Ok(word);
+        }
+    }
+    let word = reader.u32()?;
+    reader.expect_bytes(&[0, 0], "lpattern u16 0")?;
+    Ok(word)
+}
 
 /// `while isclass(r, r.p, DISPLAY): objs.append(r.ptr()[1])`.
 fn display_objects(r: &mut Reader<'_>) -> Res<()> {
