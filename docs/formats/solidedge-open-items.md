@@ -178,6 +178,14 @@ references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
 
+### DR-1055. Bend relief length and shape
+
+**Question.** Which dimension of a bend relief does the relief length (§15.1) set, and where is the relief shape stored?
+
+**Known.** The relief width and relief length variables hold the values set as the document defaults. A document with no flange has no bend relief to measure.
+
+**Need.** A flange with a bend relief at two relief lengths, and a copy with each relief shape.
+
 ### DR-1260. Drawing view frame and document reference
 
 **Question.** Which fields store the rotation angle, principal-view code,

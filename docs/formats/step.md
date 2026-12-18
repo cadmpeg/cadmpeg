@@ -2072,7 +2072,8 @@ the representation linear uncertainty and the tolerances that the face, the
 edge and the vertex carry. A sample within its tolerance of both sheets is a
 pole. A sample within its tolerance of one sheet selects that sheet. A
 sample outside its tolerance of both sheets selects the nearer sheet when its
-distance from the other sheet is at least ten times larger. When
+distance from the other sheet is at least ten times larger, and the decoder
+reports `geometry.torus-sheet-assumed` once for the surface. When
 every face on the surface selects the same sheet, the decoder attaches a
 degenerate-torus record with that `select_outer` value to the surface. When a
 sample lies outside its tolerance of both sheets at comparable distances from

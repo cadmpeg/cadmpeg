@@ -128,6 +128,7 @@ pub(crate) struct ExactProfiles {
     face_refs: HashMap<String, Vec<crate::carchive::reader::WalkedFaceReference>>,
     plane_face_refs: HashMap<String, HashMap<usize, Vec<usize>>>,
     known_tags: HashMap<String, HashMap<u16, String>>,
+    hole_scopes: HashMap<String, Vec<(u32, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
 }
 
@@ -159,6 +160,23 @@ impl ExactProfiles {
         self.plane_face_refs
             .insert(lane.to_owned(), plane_face_refs);
         self.known_tags.insert(lane.to_owned(), known_tags);
+    }
+
+    /// Keep the hole wizard body scopes the walk of the lane `lane` read.
+    pub(crate) fn insert_hole_scopes(&mut self, lane: &str, scopes: Vec<(u32, Vec<u32>)>) {
+        self.hole_scopes.insert(lane.to_owned(), scopes);
+    }
+
+    /// The body identifiers the hole wizard `object` cuts in the lane `lane`,
+    /// where the walk read one scope for it.
+    pub(crate) fn hole_scope(&self, lane: &str, object: u32) -> Option<&[u32]> {
+        let mut matches = self
+            .hole_scopes
+            .get(lane)?
+            .iter()
+            .filter(|(oid, _)| *oid == object);
+        let (_, ids) = matches.next()?;
+        matches.next().is_none().then_some(ids.as_slice())
     }
 
     /// The `sgSketch` plane pointers the walk of the lane `lane` read.
@@ -6328,3 +6346,6 @@ mod unread_marker_tests;
 
 #[cfg(test)]
 mod listed_curve_tests;
+
+#[cfg(test)]
+mod hole_scope_tests;
