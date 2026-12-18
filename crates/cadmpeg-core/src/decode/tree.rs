@@ -1057,74 +1057,14 @@ mod tests {
 
     /// Per-thread heap observation for the storage-bound tests.
     pub(super) mod heap {
-        use std::alloc::{GlobalAlloc, Layout, System};
-        use std::cell::Cell;
-
-        use crate::decode::u64_from_index;
-
-        thread_local! {
-            static TRACK: Cell<bool> = const { Cell::new(false) };
-            static LIVE: Cell<i128> = const { Cell::new(0) };
-            static PEAK: Cell<i128> = const { Cell::new(0) };
-        }
-
-        struct PeakAllocator;
-
-        #[global_allocator]
-        static ALLOCATOR: PeakAllocator = PeakAllocator;
-
-        /// A reallocation holds the old and the new block at once.
-        fn record(acquired: usize, released: usize) {
-            if TRACK.try_with(Cell::get).unwrap_or(false) {
-                let _recorded = LIVE.try_with(|live| {
-                    let held = live.get() + i128::from(u64_from_index(acquired));
-                    let _peaked = PEAK.try_with(|peak| peak.set(peak.get().max(held)));
-                    live.set(held - i128::from(u64_from_index(released)));
-                });
-            }
-        }
-
-        unsafe impl GlobalAlloc for PeakAllocator {
-            unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-                let pointer = unsafe { System.alloc(layout) };
-                if !pointer.is_null() {
-                    record(layout.size(), 0);
-                }
-                pointer
-            }
-
-            unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-                let pointer = unsafe { System.alloc_zeroed(layout) };
-                if !pointer.is_null() {
-                    record(layout.size(), 0);
-                }
-                pointer
-            }
-
-            unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-                let resized = unsafe { System.realloc(pointer, layout, new_size) };
-                if !resized.is_null() {
-                    record(new_size, layout.size());
-                }
-                resized
-            }
-
-            unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-                unsafe { System.dealloc(pointer, layout) };
-                record(0, layout.size());
-            }
-        }
-
         /// The most heap bytes that `action` held at once on this thread,
         /// besides what it returns.
         pub(in crate::decode::tree) fn peak<R>(action: impl FnOnce() -> R) -> (R, u64) {
-            LIVE.with(|live| live.set(0));
-            PEAK.with(|peak| peak.set(0));
-            TRACK.with(|track| track.set(true));
-            let result = action();
-            TRACK.with(|track| track.set(false));
-            let peak = u64::try_from(PEAK.with(Cell::get)).expect("peak fits u64");
-            (result, peak)
+            let mut result = None;
+            let info = allocation_counter::measure(|| {
+                result = Some(action());
+            });
+            (result.expect("action ran"), info.bytes_max)
         }
     }
 
