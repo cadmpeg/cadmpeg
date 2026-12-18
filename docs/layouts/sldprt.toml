@@ -13027,7 +13027,7 @@ section = "2.3"
 anchor = "a `moRefPlane_c` reference plane writes these bytes of its own"
 size = 140
 endianness = "little"
-note = "Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. A plane below swVersion 7000 writes 40 zero bytes at +68 and stands four bytes earlier from +108 (`ref_plane_body_from_5800_below_7000`, `ref_plane_body_below_5800`)."
+note = "Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. A plane below swVersion 7000 writes 40 zero bytes at +68 and stands four bytes earlier from +108 (`ref_plane_body_short_lead_tail_six`, `ref_plane_body_short_lead_tail_four`)."
 
 [[record.field]]
 name = "zero_0"
@@ -13107,14 +13107,15 @@ source = "spec"
 anchor = "| +136 | little-endian u32 |"
 
 [[record]]
-name = "ref_plane_body_from_5800_below_7000"
+name = "ref_plane_body_short_lead_tail_six"
 kind = "byte"
+dialects = ["sldprt:sw-version-pre-12000"]
 section = "2.3"
 anchor = "From `swVersion` 5800 the plane writes six zero bytes after the u32"
 size = 142
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs"
-note = "Offsets from the end of the feature-object block of a `moRefPlane_c` in a file whose `swVersion` is from 5800 up to 6999. Its plane-data object follows at +142."
+note = "Offsets from the end of the feature-object block of a `moRefPlane_c` whose 40-byte zero run at +68 leaves the three f64 at +108 and whose tail holds six zero bytes. The plane's swVersion is from 5800 (with six zero bytes after the u32 at +136) up to 6999 (below the 44-byte run at +68). Its plane-data object follows at +142."
 
 [[record.field]]
 name = "zero_0"
@@ -13207,14 +13208,15 @@ source = "spec"
 anchor = "From `swVersion` 5800 the plane writes six zero bytes after the u32"
 
 [[record]]
-name = "ref_plane_body_below_5800"
+name = "ref_plane_body_short_lead_tail_four"
 kind = "byte"
+dialects = ["sldprt:sw-version-pre-12000"]
 section = "2.3"
 anchor = "and below 5800 it writes four"
 size = 140
 endianness = "little"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs"
-note = "Offsets from the end of the feature-object block of a `moRefPlane_c` in a file whose `swVersion` is below 5800. Its plane-data object follows at +140."
+note = "Offsets from the end of the feature-object block of a `moRefPlane_c` whose 40-byte zero run at +68 leaves the three f64 at +108 and whose tail holds four zero bytes, in a file whose swVersion is below 5800 (and therefore below 7000). Its plane-data object follows at +140."
 
 [[record.field]]
 name = "zero_0"

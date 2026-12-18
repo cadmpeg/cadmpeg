@@ -3603,7 +3603,7 @@ Parsed by:
 
 Spec §2.3 · layout: byte offsets · size: 140 B
 
-Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. A plane below swVersion 7000 writes 40 zero bytes at +68 and stands four bytes earlier from +108 (`ref_plane_body_from_5800_below_7000`, `ref_plane_body_below_5800`).
+Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. A plane below swVersion 7000 writes 40 zero bytes at +68 and stands four bytes earlier from +108 (`ref_plane_body_short_lead_tail_six`, `ref_plane_body_short_lead_tail_four`).
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3619,11 +3619,13 @@ Offsets from the end of the feature-object block. Ten zero bytes follow at +140,
 | 128 | 8 | `value_128` | `f64` | little | spec | \| +128 \| little-endian f64 \| |
 | 136 | 4 | `word_136` | `u32` | little | spec | \| +136 \| little-endian u32 \| |
 
-## `ref_plane_body_from_5800_below_7000`
+## `ref_plane_body_short_lead_tail_six`
 
 Spec §2.3 · layout: byte offsets · size: 142 B
 
-Offsets from the end of the feature-object block of a `moRefPlane_c` in a file whose `swVersion` is from 5800 up to 6999. Its plane-data object follows at +142.
+Dialects: `sldprt:sw-version-pre-12000`
+
+Offsets from the end of the feature-object block of a `moRefPlane_c` whose 40-byte zero run at +68 leaves the three f64 at +108 and whose tail holds six zero bytes. The plane's swVersion is from 5800 (with six zero bytes after the u32 at +136) up to 6999 (below the 44-byte run at +68). Its plane-data object follows at +142.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs`
@@ -3643,11 +3645,13 @@ Parsed by:
 | 132 | 4 | `word_132` | `u32` | little | derived | The u32 that stands at +136 in the later layout. |
 | 136 | 6 | `zero_136` | `bytes[6]` | little | spec | From `swVersion` 5800 the plane writes six zero bytes after the u32 |
 
-## `ref_plane_body_below_5800`
+## `ref_plane_body_short_lead_tail_four`
 
 Spec §2.3 · layout: byte offsets · size: 140 B
 
-Offsets from the end of the feature-object block of a `moRefPlane_c` in a file whose `swVersion` is below 5800. Its plane-data object follows at +140.
+Dialects: `sldprt:sw-version-pre-12000`
+
+Offsets from the end of the feature-object block of a `moRefPlane_c` whose 40-byte zero run at +68 leaves the three f64 at +108 and whose tail holds four zero bytes, in a file whose swVersion is below 5800 (and therefore below 7000). Its plane-data object follows at +140.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs`
