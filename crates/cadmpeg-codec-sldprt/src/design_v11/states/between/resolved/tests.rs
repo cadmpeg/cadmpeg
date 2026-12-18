@@ -59,6 +59,7 @@ fn identities(state: &HeldState) -> Vec<NativeIdentity<FaceId>> {
 use crate::brep::attrib::NativeIdentity;
 use crate::design_v11::names::{native, Names, Persistent};
 use crate::loss::SldprtLossCode;
+use cadmpeg_ir::document::Topology;
 
 /// The list of the side face `local` of one feature.
 fn list(local: u32) -> Vec<u32> {
@@ -289,6 +290,141 @@ fn a_hole_start_face_resolves_only_in_a_matching_input_state() {
 fn a_list_that_two_faces_carry_names_neither() {
     let state = cube(&[("front", 3), ("back", 3)]);
     assert_eq!(one(&dome(&[3]), &state), None);
+}
+
+/// The part's lists, as the name table of the current state holds them.
+fn part_names() -> Names<'static> {
+    Names::new(
+        Persistent {
+            faces: &[],
+            wrapped: &[],
+            bodies: &[],
+        },
+        &[],
+        &HashMap::new(),
+    )
+}
+
+/// The name entries of a state's faces, as a delta table holds them.
+fn entry_table(state: &HeldState) -> BTreeMap<EntityRef, Option<NameEntry>> {
+    state
+        .names
+        .iter()
+        .map(|(entity, entry)| (entity.clone(), Some(entry.clone())))
+        .collect()
+}
+
+/// A state that stores its records with the names of their faces keeps each
+/// face's lists there, and a pick of a feature resolves in it through them.
+#[test]
+fn a_stored_state_names_its_faces_through_its_own_name_entries() {
+    let state = cube(&FACES);
+    let table = entry_table(&state);
+    let names = part_names();
+    let held = Held::Evaluation {
+        records: &state.records,
+        names: &table,
+    };
+    let lists = held.identities(&names);
+    assert_eq!(lists.len(), FACES.len());
+    let back = lists
+        .iter()
+        .find(|identity| identity.values == list(5))
+        .expect("the lists name the face of list 5");
+    assert!(back.target.as_str().ends_with("#back"));
+    let record = |identities: &[NativeIdentity<FaceId>]| {
+        stored_one(&dome(&[5]), &state, identities).map(|(record, _)| record)
+    };
+    assert_eq!(record(&lists).as_deref(), Some("face back"));
+    assert_eq!(record(&Held::Empty.identities(&names)), None);
+}
+
+/// A face of merged faces is named by each list its native name holds end to
+/// end; a list of a class whose own words the name does not state ends them.
+#[test]
+fn a_stored_state_delimits_the_lists_its_face_names_hold() {
+    let (state, _) = merged_cube(&with_top(&[list(2), list(8)]));
+    let table = entry_table(&state);
+    let names = part_names();
+    let lists = Held::Evaluation {
+        records: &state.records,
+        names: &table,
+    }
+    .identities(&names);
+    let top = |lists: &[NativeIdentity<FaceId>]| {
+        lists
+            .iter()
+            .filter(|identity| identity.target.as_str().ends_with("#top"))
+            .map(|identity| identity.values.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(top(&lists), vec![list(2), list(8)]);
+
+    let (state, _) = merged_cube(&with_top(&[list(2), vec![59, 9, 101, 0]]));
+    let table = entry_table(&state);
+    let lists = Held::Evaluation {
+        records: &state.records,
+        names: &table,
+    }
+    .identities(&names);
+    assert_eq!(top(&lists), vec![list(2)]);
+}
+
+/// A state takes the lists its own decode states, and the lists of the state
+/// it rests on for each face its decode does not state.
+#[test]
+fn a_state_keeps_the_lists_of_the_state_it_rests_on() {
+    let face = |name: &str| FaceId::mint(format!("sldprt:brep:face#{name}")).unwrap();
+    let identity = |name: &str, local: u32| NativeIdentity {
+        target: face(name),
+        values: list(local),
+    };
+    let base = [identity("a", 1), identity("b", 2)];
+    let restated = [identity("b", 3)];
+    let identities = super::super::state_identities(&base, restated.to_vec());
+    assert_eq!(identities.len(), 2);
+    assert_eq!(
+        (&identities[0].target, &identities[0].values),
+        (&face("a"), &list(1))
+    );
+    assert_eq!(
+        (&identities[1].target, &identities[1].values),
+        (&face("b"), &list(3))
+    );
+}
+
+/// The current geometry states its faces' lists as the part stores them, not
+/// in the state's name table.
+#[test]
+fn the_current_state_keeps_the_lists_of_the_part() {
+    let state = cube(&FACES);
+    let face = state.records.faces[0].id.clone();
+    let stored = vec![NativeIdentity {
+        target: face.clone(),
+        values: list(1),
+    }];
+    let records = HashMap::new();
+    let body = cadmpeg_ir::ids::BodyId::mint("sldprt:brep:body#1").unwrap();
+    let names = Names::new(
+        Persistent {
+            faces: &stored,
+            wrapped: &[],
+            bodies: &[],
+        },
+        &[],
+        &records,
+    );
+    let geometry = Topology::default();
+    let bodies = [body];
+    let held = Held::Current {
+        geometry: &geometry,
+        names: &state.names,
+        bodies: &bodies,
+    };
+    let lists = held.identities(&names);
+    assert_eq!(lists.len(), 1);
+    assert_eq!(lists[0].target, face);
+    assert_eq!(lists[0].values, list(1));
 }
 
 /// Edge 4 of the cube lies between its front and its top.
