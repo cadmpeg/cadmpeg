@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The one state that a linear, circular or mirror pattern of bodies stores
-//! after its result state, when it is the last item of its history.
+//! The one state that a mirror of bodies, or a linear or circular pattern of
+//! bodies that does not join its instances, stores after its result state,
+//! when it is the last item of its history.
 
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::body::PatternSeeds;
 
-use super::super::{attribute_tail, body_pattern, one_later, tails_assumed};
-use super::{bound, design, histories, walk, Stored};
+use super::super::{attribute_tail, body_pattern, one_later, pattern_tails, tails_assumed};
+use super::{bound, design, feature_id, histories, walk, Stored};
 use crate::loss::F3dLossCode;
 
 /// The seed body selection of the patterns below.
@@ -19,9 +21,20 @@ fn operation(text: &str) -> FeatureOperation {
 
 /// A pattern of the seed bodies with `layout`.
 fn pattern(layout: &str) -> FeatureOperation {
-    operation(&format!(
+    joined(layout, None)
+}
+
+/// A pattern of the seed bodies with `layout` and the join option `join`.
+fn joined(layout: &str, join: Option<bool>) -> FeatureOperation {
+    let mut operation = operation(&format!(
         r#"{{"kind": "pattern", "value": {{"seeds": {SEEDS}, "layout": {layout}, "instances": {{"kind": "implicit", "value": []}}, "native_options": {{}}, "source_settings": {{}}}}}}"#
-    ))
+    ));
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        if let PatternSeeds::Bodies { join: seeds, .. } = &mut pattern.seeds {
+            *seeds = join;
+        }
+    }
+    operation
 }
 
 const MIRROR: &str =
@@ -146,4 +159,53 @@ fn a_tail_after_another_item_is_no_attribute_state() {
 #[test]
 fn two_tails_after_a_pattern_are_no_attribute_state() {
     assert!(!tail_of(&pattern(MIRROR), 6, true));
+}
+
+#[test]
+fn a_joined_mirror_writes_an_attribute_state_and_a_joined_pattern_does_not() {
+    assert!(body_pattern(&joined(MIRROR, Some(true))));
+    for layout in [LINEAR, CIRCULAR] {
+        assert!(body_pattern(&joined(layout, Some(false))), "{layout}");
+        assert!(!body_pattern(&joined(layout, Some(true))), "{layout}");
+    }
+}
+
+/// The attribute flags of one history of states 2 to 5 whose items are the
+/// features `names`, bound to states 3 and 4, where the feature `mirror` is
+/// a mirror of bodies and the stored state reads each later state as an
+/// attribute state, with the states it is asked about.
+fn flags_of(names: &[&str]) -> (Vec<bool>, Vec<(i64, i64)>) {
+    let stored = [Stored {
+        name: "BREP.x",
+        states: &[2, 3, 4, 5],
+    }];
+    let mut design = design(names, names[1], Vec::new());
+    for feature in &mut design.ir.design.features {
+        if feature.id == feature_id("mirror") {
+            feature.definition.operation = pattern(MIRROR);
+        }
+    }
+    let histories = histories(&stored);
+    let (entries, _) = walk(
+        &design,
+        vec![bound(0, 3, Some(2)), bound(0, 4, Some(3))],
+        &stored,
+    );
+    let mut asked = Vec::new();
+    let flags = pattern_tails(&entries, &histories, |_, state, tail| {
+        asked.push((state, tail));
+        Ok(true)
+    })
+    .expect("no ceiling");
+    (flags, asked)
+}
+
+#[test]
+fn the_last_pattern_of_a_history_reads_its_attribute_state() {
+    assert_eq!(flags_of(&["extrude", "mirror"]), (vec![true], vec![(4, 5)]));
+}
+
+#[test]
+fn a_pattern_before_the_last_item_reads_no_attribute_state() {
+    assert_eq!(flags_of(&["mirror", "extrude"]), (vec![false], Vec::new()));
 }

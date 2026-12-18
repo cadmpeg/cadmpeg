@@ -1516,9 +1516,7 @@ fn attribute_state_of(bytes: &[u8], state: i64, tail: i64) -> Result<bool, Strin
 #[test]
 fn a_head_that_changes_edges_is_no_attribute_state() {
     let bytes = CHANGES.history_smbh();
-    let states = super::state_ids(&blob(&bytes)).expect("state headers");
-    let mut ids = states.keys().rev();
-    let (head, before) = (*ids.next().unwrap(), *ids.next().unwrap());
+    let (head, before) = head_and_before(&bytes);
     assert_eq!(attribute_state_of(&bytes, before, head), Ok(false));
 }
 

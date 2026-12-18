@@ -510,10 +510,19 @@ fn last_items<'e, H>(
     entries: &'e [Entry<'e>],
     histories: &[H],
 ) -> Vec<Option<(i64, &'e FeatureId)>> {
-    let mut last = vec![None; histories.len()];
+    last_entries(entries, histories.len())
+        .into_iter()
+        .map(|last| last.map(|(state, entry)| (state, entry.feature)))
+        .collect()
+}
+
+/// The state after the last item of each of `count` histories that
+/// `entries` bind, by index, with the entry of that item.
+fn last_entries<'e>(entries: &'e [Entry<'e>], count: usize) -> Vec<Option<(i64, &'e Entry<'e>)>> {
+    let mut last = vec![None; count];
     for entry in entries {
         if let Kind::Bound { history, state, .. } = entry.kind {
-            last[history] = Some((state, entry.feature));
+            last[history] = Some((state, entry));
         }
     }
     last
@@ -1217,8 +1226,10 @@ fn one_later(states: &BTreeMap<i64, String>, state: i64) -> Option<i64> {
 }
 
 /// Whether the one state of `states` after `state`, the state of the last
-/// item of a history, is the attribute state of that item (§3.1, "A linear,
-/// circular, or mirror pattern of bodies"): the item is such a `pattern`,
+/// item of a history, is the attribute state of that item (§3.1, "A mirror
+/// of bodies, or a linear or circular pattern of bodies"): the item is a
+/// pattern by
+/// [`body_pattern`], as `pattern` says,
 /// `states` holds exactly one state after `state`, and `attribute` says, for
 /// `state` and that later state, whether the boards of the later state
 /// change attributes of bodies only, each a body that the boards of `state`
@@ -1238,18 +1249,42 @@ fn attribute_tail(
     attribute(state, tail)
 }
 
-/// Whether `operation` is a linear, circular or mirror pattern of bodies.
+/// For each of `histories`, whether its one state after the state of its
+/// last item in `entries` is the attribute state of that item, by
+/// [`attribute_tail`], where `attribute` reads the stored states of a
+/// history.
+fn pattern_tails(
+    entries: &[Entry<'_>],
+    histories: &[History<'_>],
+    mut attribute: impl FnMut(&History<'_>, i64, i64) -> Result<bool, CodecError>,
+) -> Result<Vec<bool>, CodecError> {
+    histories
+        .iter()
+        .zip(last_entries(entries, histories.len()))
+        .map(|(history, last)| match last {
+            Some((state, entry)) => attribute_tail(
+                body_pattern(entry.operation),
+                &history.states,
+                state,
+                |state, tail| attribute(history, state, tail),
+            ),
+            None => Ok(false),
+        })
+        .collect()
+}
+
+/// Whether `operation` is a mirror of bodies, or a linear or circular
+/// pattern of bodies that does not join its instances to the seeds.
 fn body_pattern(operation: &FeatureOperation) -> bool {
-    match operation {
-        FeatureOperation::Pattern(pattern) => {
-            matches!(pattern.seeds, PatternSeeds::Bodies { .. })
-                && matches!(
-                    pattern.layout,
-                    PatternLayout::Linear(_)
-                        | PatternLayout::Circular(_)
-                        | PatternLayout::Mirror(_)
-                )
-        }
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return false;
+    };
+    let PatternSeeds::Bodies { join, .. } = &pattern.seeds else {
+        return false;
+    };
+    match pattern.layout {
+        PatternLayout::Mirror(_) => true,
+        PatternLayout::Linear(_) | PatternLayout::Circular(_) => *join != Some(true),
         _ => false,
     }
 }
@@ -1723,28 +1758,12 @@ impl<'r> Reader<'r, '_> {
         entries: &[Entry<'_>],
         histories: &[History<'_>],
     ) -> Result<Vec<bool>, CodecError> {
-        let mut flags = Vec::with_capacity(histories.len());
-        for (history, last) in histories.iter().zip(last_items(entries, histories)) {
-            let Some((state, feature)) = last else {
-                flags.push(false);
-                continue;
-            };
-            let pattern = entries
-                .iter()
-                .any(|entry| entry.feature == feature && body_pattern(entry.operation));
-            flags.push(attribute_tail(
-                pattern,
-                &history.states,
-                state,
-                |state, tail| {
-                    Ok(
-                        stored_states::attribute_state(self.ctx, &history.blob, state, tail)?
-                            .unwrap_or(false),
-                    )
-                },
-            )?);
-        }
-        Ok(flags)
+        pattern_tails(entries, histories, |history, state, tail| {
+            Ok(
+                stored_states::attribute_state(self.ctx, &history.blob, state, tail)?
+                    .unwrap_or(false),
+            )
+        })
     }
 
     /// Whether `member`, which has no entry, changes no state: a feature
