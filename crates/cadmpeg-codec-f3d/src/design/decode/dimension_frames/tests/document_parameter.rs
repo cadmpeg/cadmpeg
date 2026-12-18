@@ -9,7 +9,6 @@ use crate::records::parameters::{
 use crate::records::references::DesignClassTag;
 
 const STREAM: &str = "FusionAssetName[Active]/Design1/BulkStream.dat";
-const META: &str = "FusionAssetName[Active]/Design1/MetaStream.dat";
 const OWNER: u32 = 70;
 const SKETCH_ENTITY: u32 = 201;
 
@@ -58,8 +57,6 @@ fn annotation_frame_with_null_slot(bytes: &mut Vec<u8>, null_slot: u32) {
 
 #[test]
 fn annotated_dimension_frame_after_a_document_parameter_is_read() {
-    use std::io::{Cursor, Write};
-
     let mut bytes = parameter_record(None, "1 mm", "User Parameter", Some("mm"), "p", 0.1);
     let frame_offset = u64::try_from(bytes.len()).unwrap();
     annotation_frame(&mut bytes);
@@ -115,12 +112,7 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
         .unwrap(),
     };
 
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(STREAM, stored).unwrap();
-    zip.write_all(&bytes).unwrap();
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = super::registered_null_locus::archive(&bytes, None);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         let owners = [owner];
         let companions = [companion];
@@ -185,8 +177,6 @@ fn annotated_dimension_frame_after_a_document_parameter_is_read() {
 /// the frame, beside a `MetaStream` that registers `AssetSettings` at
 /// `registered`.
 fn decode_with_registration(null_slot: u32, registered: Option<u64>) -> usize {
-    use std::io::{Cursor, Write};
-
     let mut bytes = parameter_record(None, "1 mm", "User Parameter", Some("mm"), "p", 0.1);
     annotation_frame_with_null_slot(&mut bytes, null_slot);
     let owner_offset = u64::try_from(bytes.len()).unwrap();
@@ -241,25 +231,7 @@ fn decode_with_registration(null_slot: u32, registered: Option<u64>) -> usize {
         .unwrap(),
     };
 
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-    crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
-    zip.start_file(STREAM, stored).unwrap();
-    zip.write_all(&bytes).unwrap();
-    if let Some(record) = registered {
-        zip.start_file(META, stored).unwrap();
-        zip.write_all(&crate::test_support::streams_fixture::design_metastream(&[
-            (
-                crate::design::decode::meta::ASSET_SETTINGS_TYPE_GUID,
-                "",
-                18,
-                "CommonData",
-                &[record],
-            ),
-        ]))
-        .unwrap();
-    }
-    let archive = zip.finish().unwrap().into_inner();
+    let archive = super::registered_null_locus::archive(&bytes, registered);
     crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         let inputs = super::super::DimensionDecodeInputs {
             scan,
