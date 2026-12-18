@@ -26,6 +26,8 @@
 //! `R` maps a row vector `p` to `p R + t`; CADIR applies a transform to a
 //! column vector, so its linear rows are the columns of `R`.
 
+mod pattern;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
@@ -42,7 +44,8 @@ use cadmpeg_ir::transform::Transform;
 use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
-    occurrence_structure_entry, occurrence_structure_header, references_collection,
+    occurrence_structure_entry, occurrence_structure_header, occurrence_structure_node,
+    occurrence_structure_property, references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
@@ -81,6 +84,9 @@ const EXTENSION_FIXED: usize = 6;
 const STRUCTURE_STREAM: &str = "Preview/Structure/IOT";
 /// The flag of a structure entry that marks a hidden occurrence (§9.4).
 const HIDDEN_FLAG: u32 = 0x2;
+/// The bit of a structure item's detail word that marks a property list after
+/// the item's head (§9.4).
+const PROPERTY_LIST_FLAG: u32 = 0x1_0000;
 /// The state words of a grounded occurrence and of an occurrence that is not
 /// grounded (§9.2).
 const STATE_GROUNDED: u32 = 2;
@@ -394,28 +400,136 @@ fn hidden_occurrences<'a>(
     Some(hidden)
 }
 
-/// The flags of each entry of an occurrence structure list (§9.4) by occurrence
-/// object, or `None` where the stream is not 20 + 20·`n` bytes long for its
-/// stated count `n`.
-fn structure_flags(bytes: &[u8]) -> Option<BTreeMap<u32, u32>> {
-    let count =
-        usize::try_from(View::u32_le_at(bytes, occurrence_structure_header::COUNT)?).ok()?;
-    let body = count.checked_mul(occurrence_structure_entry::LEN)?;
-    if occurrence_structure_header::LEN.checked_add(body)? != bytes.len() {
-        return None;
+/// A structure item that states one object: the flags of a leaf entry, or
+/// `None` for a node, which states no flags.
+type StructureItem = (u32, Option<u32>);
+
+/// The end of the property list at `at`: a `u32` count `p` and `p` pairs of
+/// `u32`.
+fn property_list_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let count = usize::try_from(View::u32_le_at(bytes, at)?).ok()?;
+    let body = count.checked_mul(occurrence_structure_property::LEN)?;
+    let end = at.checked_add(4)?.checked_add(body)?;
+    (end <= bytes.len()).then_some(end)
+}
+
+/// The item at `at` in `bytes` and the offset after it (§9.4), or `None` where
+/// it does not parse. A leaf entry is followed by its property list where its
+/// detail word has `PROPERTY_LIST_FLAG`. A node has the head
+/// `occurrence_structure_node`, the property list on the same condition, a
+/// `u32` member count and the members. Every object the items state is
+/// appended to `objects`, the item's own first. A node nests one level of the
+/// session's recursion depth.
+fn structure_item(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    at: usize,
+    objects: &mut Vec<StructureItem>,
+) -> Result<Option<usize>, CodecError> {
+    let Some(first) = View::u32_le_at(bytes, at) else {
+        return Ok(None);
+    };
+    let head = if first == occurrence_structure_node::MARKER_VALUE {
+        (
+            at.checked_add(occurrence_structure_node::DETAIL),
+            at.checked_add(occurrence_structure_node::OBJECT),
+            at.checked_add(occurrence_structure_node::LEN),
+        )
+    } else {
+        (
+            at.checked_add(occurrence_structure_entry::DETAIL),
+            at.checked_add(occurrence_structure_entry::OBJECT),
+            at.checked_add(occurrence_structure_entry::LEN),
+        )
+    };
+    let (Some(detail), Some(object), Some(mut next)) = head else {
+        return Ok(None);
+    };
+    let leaf = first != occurrence_structure_node::MARKER_VALUE;
+    if leaf && next > bytes.len() {
+        return Ok(None);
     }
-    let mut flags = BTreeMap::new();
-    for index in 0..count {
-        let at = index
-            .checked_mul(occurrence_structure_entry::LEN)?
-            .checked_add(occurrence_structure_header::LEN)?;
-        let object = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::OBJECT)?)?;
-        let entry = View::u32_le_at(bytes, at.checked_add(occurrence_structure_entry::FLAGS)?)?;
-        if flags.insert(object, entry).is_some() {
-            return None;
+    let (Some(detail), Some(object)) = (
+        View::u32_le_at(bytes, detail),
+        View::u32_le_at(bytes, object),
+    ) else {
+        return Ok(None);
+    };
+    if detail & PROPERTY_LIST_FLAG != 0 {
+        let Some(end) = property_list_end(bytes, next) else {
+            return Ok(None);
+        };
+        next = end;
+    }
+    if leaf {
+        objects.push((object, Some(first)));
+        return Ok(Some(next));
+    }
+    objects.push((object, None));
+    let _depth = ctx.enter_nested("Solid Edge occurrence structure nesting")?;
+    let Some(members) = View::u32_le_at(bytes, next).and_then(|count| usize::try_from(count).ok())
+    else {
+        return Ok(None);
+    };
+    let Some(mut next) = next.checked_add(4) else {
+        return Ok(None);
+    };
+    // A member takes at least the 12 bytes of a node head.
+    let room = bytes
+        .len()
+        .checked_sub(next)
+        .map(|rest| rest / occurrence_structure_node::LEN);
+    if room.is_none_or(|room| members > room) {
+        return Ok(None);
+    }
+    // The members are objects of the referenced document, not of this one: a
+    // nested item states none of this document's occurrences.
+    let mut nested = Vec::new();
+    for _ in 0..members {
+        match structure_item(ctx, bytes, next, &mut nested)? {
+            Some(end) => next = end,
+            None => return Ok(None),
         }
     }
-    Some(flags)
+    Ok(Some(next))
+}
+
+/// The flags of each top-level item of an occurrence structure list (§9.4) by
+/// occurrence object, `None` for a node, or `None` where the stream does not
+/// parse to its end for its stated count or states an object twice.
+fn structure_flags(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<Option<BTreeMap<u32, Option<u32>>>, CodecError> {
+    let Some(count) = View::u32_le_at(bytes, occurrence_structure_header::COUNT)
+        .and_then(|count| usize::try_from(count).ok())
+    else {
+        return Ok(None);
+    };
+    let mut at = occurrence_structure_header::LEN;
+    let room = bytes
+        .len()
+        .checked_sub(at)
+        .map(|rest| rest / occurrence_structure_node::LEN);
+    if room.is_none_or(|room| count > room) {
+        return Ok(None);
+    }
+    let mut flags = BTreeMap::new();
+    for _ in 0..count {
+        let mut item = Vec::new();
+        let Some(end) = structure_item(ctx, bytes, at, &mut item)? else {
+            return Ok(None);
+        };
+        at = end;
+        // The first object is the item's own; the rest are nested members.
+        let Some(&(object, entry)) = item.first() else {
+            return Ok(None);
+        };
+        if flags.insert(object, entry).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok((at == bytes.len()).then_some(flags))
 }
 
 fn site_stream(site: u32) -> String {
@@ -543,9 +657,17 @@ pub(crate) fn project<'a>(
     let mut placed = BTreeSet::new();
     let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
+    let stale = pattern::stale_references(&cluster, &types);
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
     for id in ids {
+        if stale.contains(&id) {
+            losses.push(SolidEdgeLossCode::AssemblyPatternUnread.note(format!(
+                "reference object {id:#x} is a stale pattern copy; it is not an occurrence and \
+                 is not transferred"
+            )));
+            continue;
+        }
         if !placed.insert(id) {
             losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                 "occurrence object {id:#x} is listed twice; the second entry is not transferred"
@@ -632,10 +754,13 @@ pub(crate) fn project<'a>(
     if occurrences.is_empty() {
         return Ok(());
     }
-    let structure = snapshot
+    let structure = match snapshot
         .stream(STRUCTURE_STREAM)
         .and_then(|entry| snapshot.open(ctx, entry).ok())
-        .and_then(|view| structure_flags(view.window()));
+    {
+        Some(view) => structure_flags(ctx, view.window())?,
+        None => None,
+    };
     let hidden = snapshot
         .stream(STRUCTURE_STREAM)
         .is_none()
@@ -646,7 +771,7 @@ pub(crate) fn project<'a>(
             for (id, occurrence) in &mut occurrences {
                 let entry = flags.get(id);
                 occurrence.suppressed = Some(entry.is_none());
-                occurrence.visible = entry.map(|bits| bits & HIDDEN_FLAG == 0);
+                occurrence.visible = entry.copied().flatten().map(|bits| bits & HIDDEN_FLAG == 0);
             }
         }
         (None, Some(hidden)) => {
@@ -659,6 +784,10 @@ pub(crate) fn project<'a>(
              or visibility",
         )),
     }
+    let stated: BTreeMap<u32, OccurrenceId> = occurrences
+        .iter()
+        .map(|(id, occurrence)| (*id, occurrence.id.clone()))
+        .collect();
     let occurrences: Vec<Occurrence> = occurrences
         .into_iter()
         .map(|(_, occurrence)| occurrence)
@@ -694,6 +823,7 @@ pub(crate) fn project<'a>(
     }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
+    pattern::project(&cluster, &types, &stated, root, ir, losses);
     relations::project(ctx, &cluster, &types, &placements, root, ir, losses)
 }
 

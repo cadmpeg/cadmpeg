@@ -65,6 +65,70 @@ fn wide_expression_trailer_states_the_driven_and_favorite_flags() {
     }
 }
 
+/// A wide owned dimension parameter with family discriminator `discriminator`
+/// and the given expression trailer bytes.
+fn wide_owned_with(discriminator: u64, trailer: &[u8]) -> Vec<u8> {
+    let mut frame = parameter_record(
+        Some(0xee),
+        "40.00 mm",
+        "Linear Dimension-2",
+        Some("mm"),
+        "d1",
+        4.0,
+    );
+    frame[22..30].copy_from_slice(&discriminator.to_le_bytes());
+    frame.splice(22..22, [0; 4]);
+    let expression_end = 50 + 4 + 2 * "40.00 mm".len();
+    frame.splice(expression_end..expression_end + 9, trailer.iter().copied());
+    frame
+}
+
+/// A wide frame with discriminator 2 stores the eleven-byte wide trailer, and
+/// its nine-byte reading keeps its meaning. Discriminators 1 and 3 store no
+/// wide trailer.
+#[test]
+fn wide_frame_with_discriminator_2_reads_the_wide_trailer() {
+    let read = |discriminator: u64, trailer: &[u8]| {
+        parse_design_parameter_record(&wide_owned_with(discriminator, trailer)).map(|parameter| {
+            let flags = parameter.flags();
+            (
+                parameter.family_discriminator().map(|d| d.value.code()),
+                parameter.source_kind().as_str().to_owned(),
+                parameter.owner_record_index(),
+                flags.driven,
+                flags.favorite,
+            )
+        })
+    };
+    let expected = |driven, favorite| {
+        Some((
+            Some(2),
+            "Linear Dimension-2".to_owned(),
+            Some(0xee),
+            driven,
+            favorite,
+        ))
+    };
+    assert_eq!(read(2, &[0; 11]), expected(false, false));
+    assert_eq!(
+        read(2, &[0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0]),
+        expected(true, true)
+    );
+    assert_eq!(read(2, &[0; 9]), expected(false, false));
+    // Reserved bytes and the document flag of an owned parameter match no
+    // grammar.
+    for refused in [
+        [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+    ] {
+        assert_eq!(read(2, &refused), None, "{refused:?}");
+    }
+    for discriminator in [1, 3] {
+        assert_eq!(read(discriminator, &[0; 11]), None, "{discriminator}");
+    }
+}
+
 #[test]
 fn wide_document_trailer_states_the_favorite_flag() {
     let parameter =

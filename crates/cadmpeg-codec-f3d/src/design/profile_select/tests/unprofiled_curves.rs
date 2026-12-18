@@ -112,6 +112,7 @@ fn empty_sketch(id: SketchId) -> crate::design::sketches::Sketch {
             cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }
