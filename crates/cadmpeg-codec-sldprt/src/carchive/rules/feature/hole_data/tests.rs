@@ -142,6 +142,71 @@ fn catalogue_flags_hold_a_flag_and_two_words() {
     }
 }
 
+/// Whether `ends_after_catalogue_names` took the form over `bytes`, where it leaves the reader and
+/// the layout assumptions it recorded.
+fn close_absent_from(bytes: &[u8]) -> (bool, usize, Vec<String>) {
+    with_reader(bytes, |r| {
+        let took = ends_after_catalogue_names(r);
+        let at = r.p;
+        (took, at, std::mem::take(&mut r.layout_assumptions))
+    })
+}
+
+/// A named object: two node words of class index 1 and an empty `CString`.
+fn named_object(first: u16, second: u16) -> Vec<u8> {
+    let mut bytes = first.to_le_bytes().to_vec();
+    bytes.extend(second.to_le_bytes());
+    bytes.extend([0xff, 0xfe, 0xff, 0x00]);
+    bytes
+}
+
+#[test]
+fn a_catalogue_record_ends_after_its_two_strings_before_an_object_or_the_stream_end() {
+    let declaration = [&[255, 255, 1, 0, 12, 0][..], b"moNodeName_c"].concat();
+    let mut tagged = 0x8001_u16.to_le_bytes().to_vec();
+    tagged.extend([0; 4]);
+    for next in [
+        &declaration[..],
+        &tagged[..],
+        &named_object(0x8001, 0x8001)[..],
+        &[][..],
+    ] {
+        assert_eq!(
+            close_absent_from(next),
+            (true, 0, [CLOSE_ABSENT_ASSUMED.to_owned()].to_vec()),
+            "{next:?}"
+        );
+    }
+}
+
+#[test]
+fn a_catalogue_record_that_writes_its_close_does_not_end_after_its_two_strings() {
+    let mut closed = 0_u32.to_le_bytes().to_vec();
+    closed.extend(0.01_f64.to_le_bytes());
+    closed.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    closed.extend([255, 255, 1, 0, 12, 0]);
+    closed.extend(b"moNodeName_c");
+    let mut zeros = vec![0; 12];
+    zeros.extend([1, 128]);
+    for bytes in [closed, zeros, vec![0; 12], vec![1, 0]] {
+        assert_eq!(
+            close_absent_from(&bytes),
+            (false, 0, Vec::new()),
+            "{bytes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_named_object_ends_a_record_after_its_two_strings() {
+    // The first node word names no class, and the second names the name object.
+    assert!(close_absent_from(&named_object(0x8002, 0x8001)).0);
+    // Neither node word names the name object.
+    assert!(!close_absent_from(&named_object(0x8002, 0x8003)).0);
+    // The first node word carries no class tag.
+    assert!(!close_absent_from(&named_object(0x0002, 0x8001)).0);
+}
+
 /// Where `take_short_catalog_prefix` leaves the reader in a file of `version`, whether it took the
 /// prefix, and the layout assumptions it recorded.
 fn short_prefix_at(bytes: &[u8], version: u32) -> (bool, usize, Vec<String>) {
