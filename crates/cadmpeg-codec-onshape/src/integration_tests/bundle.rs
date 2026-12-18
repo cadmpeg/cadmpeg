@@ -1028,31 +1028,37 @@ fn a_blind_tapped_hole_without_a_tapped_depth_threads_the_whole_depth() {
 }
 
 #[test]
-fn a_blind_tapped_hole_without_drill_point_rows_has_a_flat_bottom() {
+fn a_blind_hole_without_drill_point_rows_has_the_default_drill_point() {
     let bytes = hole_with(5, &["tipAngle", "depthToTip"], &[]);
     let (model, report) = read(&bytes).unwrap();
     let hole = review::design_operation(&model.ir, "Tapped");
     assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
-    assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "flat");
+    let bottom = &hole["value"]["shape"]["bottom"];
+    assert_eq!(bottom["kind"], "drill_point");
+    assert_eq!(bottom["value"]["depth_to"], "shoulder");
+    let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
+    assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9, "{angle}");
     assert!(report
         .losses()
         .iter()
-        .any(|l| l.detail.contains("the hole record omits")));
+        .any(|l| l.detail.contains("118 degree drill point")));
 }
 
 #[test]
-fn a_blind_clearance_hole_without_drill_point_rows_names_a_loss() {
+fn a_blind_clearance_hole_without_drill_point_rows_has_the_default_drill_point() {
     let bytes = hole_with(
         5,
         &["standardTappedOrClearance", "tipAngle", "depthToTip"],
         &[bare_row("Clearance")],
     );
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(hole_kinds(&model), 2, "{:?}", report.losses());
-    assert!(report
-        .losses()
-        .iter()
-        .any(|l| l.detail.contains("tipAngle")));
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "drill_point");
+    assert_eq!(
+        hole["value"]["shape"]["bottom"]["value"]["depth_to"],
+        "shoulder"
+    );
 }
 
 #[test]

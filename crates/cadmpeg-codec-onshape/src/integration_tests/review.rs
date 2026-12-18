@@ -535,7 +535,11 @@ fn blind_holes_require_drill_point_and_depth_reference_and_read_thread_facts() {
                 Charge::Note
             ));
             if case == "missing-angle" {
-                assert_eq!(hole["value"]["shape"]["bottom"], json!({"kind":"flat"}));
+                let bottom = &hole["value"]["shape"]["bottom"];
+                assert_eq!(bottom["kind"], "drill_point");
+                assert_eq!(bottom["value"]["depth_to"], "shoulder");
+                let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
+                assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9);
             } else if case == "missing-thread-hand" {
                 assert_eq!(hole["value"]["thread"]["hand"], "right");
             } else {
@@ -1094,7 +1098,11 @@ fn tapped_lookup_path_omissions_take_the_usual_reading_and_charge_it() {
             assert_eq!(hole["value"]["thread"]["hand"], "right");
         }
         if missing != "hand" {
-            assert_eq!(hole["value"]["shape"]["bottom"], json!({"kind":"flat"}));
+            let bottom = &hole["value"]["shape"]["bottom"];
+            assert_eq!(bottom["kind"], "drill_point");
+            assert_eq!(bottom["value"]["depth_to"], "shoulder");
+            let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
+            assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9);
         }
         validate(result);
     }
@@ -1102,11 +1110,7 @@ fn tapped_lookup_path_omissions_take_the_usual_reading_and_charge_it() {
 
 #[test]
 fn unreadable_hole_hands_and_drill_points_stay_unresolved() {
-    for case in [
-        "unknown-hand",
-        "custom-without-angle",
-        "clearance-without-tip",
-    ] {
+    for case in ["unknown-hand", "custom-without-angle"] {
         let bytes = edit(&fixture("hole-forms"), |path, response| {
             if !path.ends_with("features.json") {
                 return;
@@ -1121,14 +1125,7 @@ fn unreadable_hole_hands_and_drill_points_stay_unresolved() {
                     rows.retain(|p| p["parameterId"] != "tipAngle");
                     rows.push(json!({"parameterId":"tipAngleStyle","value":"CUSTOM"}));
                 }
-                _ => {
-                    parameter(feature, "standardTappedOrClearance")["value"]["type"] =
-                        json!("Clearance");
-                    feature["parameters"]
-                        .as_array_mut()
-                        .unwrap()
-                        .retain(|p| p["parameterId"] != "tipAngle");
-                }
+                _ => unreachable!(),
             }
         });
         let result = decode(&bytes);

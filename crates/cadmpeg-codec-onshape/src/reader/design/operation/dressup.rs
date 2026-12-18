@@ -43,10 +43,11 @@ pub(super) const FILLET_END: &str =
 /// The assumption a hole states when its record omits a value that the
 /// reader takes from the usual Onshape reading: a tapped thread without a
 /// stored hand is right-handed, a thread mode flag without a stored value is
-/// off, a blind tapped hole without any drill-point row has a flat bottom,
-/// and a blind thread without a stored depth runs the whole hole depth.
+/// off, a blind hole without any drill-point row has the 118 degree default
+/// drill point with its depth measured to the shoulder, and a blind thread
+/// without a stored depth runs the whole hole depth.
 pub(super) const HOLE_DEFAULTS: &str =
-    "the hole record omits a thread hand, a thread mode flag, a drill point or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a flat bottom and a thread over the whole hole depth for each omitted one";
+    "the hole record omits a thread hand, a thread mode flag, a drill point or a tapped depth; the reader takes a right-hand thread, unmodeled and non-cosmetic threads, a 118 degree drill point with the depth measured to the shoulder and a thread over the whole hole depth for each omitted one";
 
 fn controls() -> BlendControls {
     BlendControls {
@@ -808,7 +809,8 @@ pub(super) fn hole(
         }
         Some("BLIND") => {
             let preset = features::tip_angle_preset(source.record);
-            defaulted |= features::tip_angle_omitted(source.record);
+            let omitted = features::tip_angle_omitted(source.record);
+            defaulted |= omitted;
             let tip = match preset {
                 Some(tip) => {
                     source.usage.account(&["tipAngleStyle", "tipAngle"]);
@@ -839,7 +841,7 @@ pub(super) fn hole(
                             .ok_or("tipAngle is outside the drill-point range")?,
                     )),
                     depth_to: Some(
-                        if source.flag("depthToTip")? || source.flag("useTipDepth")? {
+                        if !omitted && (source.flag("depthToTip")? || source.flag("useTipDepth")?) {
                             source.usage.account(&["useTipDepth"]);
                             DepthTo::Tip
                         } else {
