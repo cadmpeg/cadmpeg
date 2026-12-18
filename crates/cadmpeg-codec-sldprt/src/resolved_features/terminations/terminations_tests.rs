@@ -1492,7 +1492,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     payload.extend_from_slice(&[0x82, 0x92, 0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0]);
     payload.extend_from_slice(&[0; 12]);
     let marker = selection_vector_tail(&mut payload, &[4, 7]);
-    let (found, kind) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+    let (found, kind, _) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
         .expect("parse the compact extrusion termination at a vertex")
         .expect("required invariant");
     assert_eq!(found, marker);
@@ -1529,7 +1529,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     payload.extend_from_slice(&[0xcb, 0x80, 2, 0, 0, 0, 0x40, 0, 0]);
     payload.extend_from_slice(&[0; 12]);
     let marker = selection_vector_tail(&mut payload, &[2]);
-    let (found, kind) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+    let (found, kind, _) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
         .expect("parse the compact extrusion termination at a vertex")
         .expect("required invariant");
     assert_eq!(found, marker);
@@ -1541,7 +1541,7 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
 
     let endpoint_selector_value: u32 = 0x0012_3456;
     payload[marker - 4..marker].copy_from_slice(&endpoint_selector_value.to_le_bytes());
-    let (_, kind) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+    let (_, kind, _) = compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
         .expect("parse the compact extrusion termination at a vertex")
         .expect("required invariant");
     assert_eq!(kind.endpoint_selector(), Some(endpoint_selector_value));
@@ -1569,7 +1569,7 @@ fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() 
     assert_eq!(
         compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
             .expect("parse the compact extrusion termination at a vertex")
-            .map(|(found, _)| found),
+            .map(|(found, _, _)| found),
         Some(marker)
     );
 
@@ -1579,7 +1579,7 @@ fn compact_extrusion_to_vertex_requires_one_reference_in_the_feature_interval() 
     assert_eq!(
         compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, boundary)
             .expect("parse the compact extrusion termination at a vertex")
-            .map(|(found, _)| found),
+            .map(|(found, _, _)| found),
         Some(marker)
     );
     assert_eq!(
@@ -1961,6 +1961,7 @@ mod combine_projection;
 mod depth_dimension_travel;
 mod end_spec_reversal;
 mod route_limits;
+mod sketch_point_vertex;
 mod surface_sweep_projection;
 mod sweep_operands;
 mod through_next;

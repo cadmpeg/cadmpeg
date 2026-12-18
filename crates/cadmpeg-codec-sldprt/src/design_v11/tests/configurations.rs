@@ -641,6 +641,113 @@ fn an_operation_that_a_lane_holds_unread_is_named() {
     assert_eq!(own.unread.into_iter().collect::<Vec<_>>(), ["held"]);
 }
 
+/// An operation that a lane takes from the base keeps the form code `11` cut
+/// assumption of the base, and the base that restates the active lane takes its
+/// assumptions with its operations.
+#[test]
+fn a_form_11_cut_assumption_travels_with_its_operation() {
+    let mut base = objects(&[], &[]);
+    base.operations.insert("cut".to_owned(), BooleanOp::Cut);
+    base.form_11_cuts.insert("cut".to_owned());
+    let mut own = objects(&[], &[]);
+    own.inherit(&base);
+    assert_eq!(own.operations["cut"], BooleanOp::Cut);
+    assert!(own.form_11_cuts.contains("cut"));
+    let mut stated = objects(&[], &[]);
+    stated.operations.insert("cut".to_owned(), BooleanOp::Join);
+    stated.inherit(&base);
+    assert_eq!(stated.operations["cut"], BooleanOp::Join);
+    assert!(!stated.form_11_cuts.contains("cut"));
+    let mut document = objects(&[], &[]);
+    document
+        .operations
+        .insert("cut".to_owned(), BooleanOp::Join);
+    document.restate(&base);
+    assert!(document.form_11_cuts.contains("cut"));
+    document.restate(&stated);
+    assert!(document.form_11_cuts.is_empty());
+}
+
+/// A part whose configurations `Default` and `Long`, of which `active` is the
+/// active one, hold the `moICE_c` extrude `Cut` after the boss `Boss` in their
+/// own lanes with the form codes `codes`. No Keywords type token states the
+/// operation of `Cut`.
+fn with_configured_form(
+    active: &str,
+    codes: [u32; 2],
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords Name="Bracket">
+            <Configuration Name="Default" SourceIndex="0"/>
+            <Configuration Name="Long" SourceIndex="1"/>
+            <Extrusion Name="Boss" Type="BossExtrude" id="6"/>
+            <Extrusion Name="Cut" Type="Extrusion" id="7">
+                <Dimension Name="Depth">10mm</Dimension>
+            </Extrusion>
+        </Keywords>"#,
+    ));
+    for (lane, code) in codes.into_iter().enumerate() {
+        let mut payload = resolved_feature_classes_with_ids(&[("moExtrusion_c", "Boss", 6)]);
+        payload.extend_from_slice(&code.to_le_bytes());
+        payload.extend_from_slice(&[0; 4]);
+        payload.extend(resolved_feature_classes_with_ids(&[("moICE_c", "Cut", 7)]));
+        payload.extend_from_slice(&end_spec(0));
+        payload.resize(payload.len() + 200, 0);
+        source.extend(make_block(
+            0x45,
+            &format!("Contents/Config-{lane}-ResolvedFeatures"),
+            &payload,
+        ));
+    }
+    source.extend(active_configuration(active));
+    decoded(&source)
+}
+
+/// The operation of an `moICE_c` extrude whose active lane writes form code
+/// `11` and whose other lane writes form code `3` is the cut of the active
+/// lane, and the assumption is stated. Where the lane of form code `3` is
+/// active, the extrude joins and no cut is assumed.
+#[test]
+fn the_active_lane_of_form_11_cuts_and_states_the_assumption() {
+    let boolean = |ir: &CadIr| {
+        let FeatureOperation::Extrude(extrude) = &feature_named(ir, "Cut").definition.operation
+        else {
+            panic!("an extrude");
+        };
+        extrude.output.boolean.clone()
+    };
+    let assumed = SldprtLossCode::FeatureExtrudeCutAssumed;
+    let (ir, losses) = with_configured_form("Default", [11, 3]);
+    assert!(
+        matches!(
+            boolean(&ir),
+            Some(Boolean::Apply {
+                op: BooleanOp::Cut,
+                ..
+            })
+        ),
+        "{:?}",
+        boolean(&ir)
+    );
+    assert!(noted(&losses, assumed).is_some(), "{losses:#?}");
+    let (ir, losses) = with_configured_form("Long", [11, 3]);
+    assert!(
+        matches!(
+            boolean(&ir),
+            Some(Boolean::Apply {
+                op: BooleanOp::Join,
+                ..
+            })
+        ),
+        "{:?}",
+        boolean(&ir)
+    );
+    assert!(noted(&losses, assumed).is_none(), "{losses:#?}");
+}
+
 /// The end and the operation of an extrude are stated for a configuration. A
 /// parameter or a pick is neither stated nor named, and a difference that
 /// `design` does not state is named: an end at a face, for which the base has

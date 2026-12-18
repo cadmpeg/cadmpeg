@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -1660,7 +1661,56 @@ pub(crate) fn project(
         &mut ir,
         &cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(),
     )?;
+    select_spindle_sheets(ctx, &mut ir, stream, losses)?;
     Ok((ir, stored_resolutions))
+}
+
+fn select_spindle_sheets(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    stream: u32,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::torus_sheet::spindle_sheet_selections;
+    use cadmpeg_ir::geometry::ProceduralSurface;
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+    for selection in spindle_sheet_selections(ir, ctx)? {
+        let surface = selection.surface;
+        let sheet = match selection.sheet {
+            Ok(sheet) => sheet,
+            Err(reason) => {
+                losses.push(SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                    "torus surface {surface} carries no sheet selection: {reason}"
+                )));
+                continue;
+            }
+        };
+        let id = ProceduralSurfaceId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "brep", "torus-sheet"),
+            (u64::from(stream) << 32) | u64_from_index(ir.geometry.procedural_surfaces.len()),
+        );
+        let procedural = ProceduralSurface::new(
+            id,
+            ProceduralSurfaceDefinition::DegenerateTorus {
+                select_outer: sheet.select_outer(),
+            },
+            None,
+        );
+        if let Err(error) = ir
+            .geometry
+            .add_procedural_surfaces(vec![(surface.clone(), procedural)])?
+        {
+            losses.push(SolidEdgeLossCode::SurfaceTorusSheetUnresolved.note(format!(
+                "torus surface {surface}: sheet selection was refused: {error}"
+            )));
+        } else if let Some(reason) = selection.assumption {
+            losses.push(SolidEdgeLossCode::SurfaceTorusSheetAssumed.note(format!(
+                "torus surface {surface} is assumed to be the nearer, {} sheet: {reason}",
+                sheet.name()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// A `SWEPT_SURF` as the linear sweep of its section curve along its unit
