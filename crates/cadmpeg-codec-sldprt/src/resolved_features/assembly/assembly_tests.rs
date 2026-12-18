@@ -154,6 +154,75 @@ fn a_stopped_archive_walk_charges_a_loss_and_keeps_the_identifiers_it_read() {
 }
 
 #[test]
+fn a_macro_part_depth_stop_charges_the_archive_walk_loss() {
+    use crate::test_support::carchive::{
+        config_object_stream_declaring, macro_feature_depth_stream,
+    };
+    use crate::test_support::container::{make_block, outer_header};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+
+    let mut bytes = outer_header();
+    bytes.extend(make_block(
+        0x20,
+        "Contents/Config-0",
+        &config_object_stream_declaring("moMacroFeature_c"),
+    ));
+    bytes.extend(make_block(
+        0x21,
+        "Contents/Config-0-ResolvedFeatures",
+        &macro_feature_depth_stream(),
+    ));
+    let scan = scan(&bytes);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 2,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let mut annotations = Annotations::default();
+    let mut losses = Vec::new();
+    super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut []).unwrap();
+    assert!(losses.iter().any(|note| {
+        note.code == SldprtLossCode::FeatureInputArchiveWalkStopped.kind()
+            && note.message.contains("nesting limit")
+    }));
+    assert!(ctx.resource_refusal().is_none());
+}
+
+#[test]
+fn an_unconfirmed_map_keeps_a_walk_that_stopped_at_the_nesting_limit() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+    let bytes = crate::test_support::carchive::macro_feature_depth_stream();
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 1,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let known = std::collections::BTreeMap::from([
+        (4, "moNodeName_c".into()),
+        (7, "moMacroFeature_c".into()),
+    ]);
+    let walk = crate::carchive::walk_configuration(&ctx, &known, &bytes, Some(17000), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        walk.status,
+        Status::Stop(crate::carchive::reader::Stop::DepthLimit)
+    );
+    assert!(super::keep_archive_walk(false, &walk.status));
+    assert!(walk.stop_description().unwrap().contains("nesting limit"));
+    assert!(!super::keep_archive_walk(
+        false,
+        &Status::Stop(crate::carchive::reader::Stop::End(0))
+    ));
+}
+
+#[test]
 fn a_mark_record_in_the_object_a_walk_stopped_in_spans_nothing() {
     let mark = |at: usize, end: usize| crate::carchive::reader::MarkOwner {
         at,
