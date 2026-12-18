@@ -510,16 +510,19 @@ fn last_items<'e, H>(
     entries: &'e [Entry<'e>],
     histories: &[H],
 ) -> Vec<Option<(i64, &'e FeatureId)>> {
-    last_entries(entries, histories.len())
+    last_entries(entries, histories)
         .into_iter()
         .map(|last| last.map(|(state, entry)| (state, entry.feature)))
         .collect()
 }
 
-/// The state after the last item of each of `count` histories that
+/// The state after the last item of each of `histories` that
 /// `entries` bind, by index, with the entry of that item.
-fn last_entries<'e>(entries: &'e [Entry<'e>], count: usize) -> Vec<Option<(i64, &'e Entry<'e>)>> {
-    let mut last = vec![None; count];
+fn last_entries<'e, H>(
+    entries: &'e [Entry<'e>],
+    histories: &[H],
+) -> Vec<Option<(i64, &'e Entry<'e>)>> {
+    let mut last = vec![None; histories.len()];
     for entry in entries {
         if let Kind::Bound { history, state, .. } = entry.kind {
             last[history] = Some((state, entry));
@@ -1260,7 +1263,7 @@ fn pattern_tails(
 ) -> Result<Vec<bool>, CodecError> {
     histories
         .iter()
-        .zip(last_entries(entries, histories.len()))
+        .zip(last_entries(entries, histories))
         .map(|(history, last)| match last {
             Some((state, entry)) => attribute_tail(
                 body_pattern(entry.operation),
