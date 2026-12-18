@@ -426,6 +426,109 @@ fn a_coil_with_an_unread_section_keeps_its_operation() {
 }
 
 #[test]
+fn a_coil_support_names_its_one_registered_origin_plane() {
+    use crate::records::feature::coil::{DesignCoilPlacement, DesignCoilSelection};
+    use crate::records::topology::entity_selection::SelectionSerializationForm;
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+
+    for (identity, secondary, second_origin, expected) in [
+        (43, false, false, Some(PrincipalEntity::XyPlane)),
+        (44, false, false, Some(PrincipalEntity::XzPlane)),
+        (45, false, false, Some(PrincipalEntity::YzPlane)),
+        (40, false, false, None),
+        (99, false, false, None),
+        (43, true, false, None),
+        (43, false, true, None),
+    ] {
+        let mut stored = stored();
+        stored.placement = Some(DesignCoilPlacement {
+            selection_record_index: 100,
+            selection_record_byte_offset: 0,
+            selection_class_tag: "300".to_owned().try_into().unwrap(),
+            selection: DesignCoilSelection::Persistent {
+                asset_id: "00112233-4455-4677-8899-aabbccddeeff"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                context_id: "11223344-5566-4788-99aa-bbccddeeff00"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                serialization_form: SelectionSerializationForm::Zero,
+                identity_record_index: 103,
+                primary_identity: identity,
+                secondary: secondary.then_some(crate::records::identity::DesignSecondaryIdentity {
+                    identity: 1,
+                    curve_identity: None,
+                }),
+            },
+            transform_record_index: 104,
+            transform_record_byte_offset: 0,
+            transform_class_tag: "301".to_owned().try_into().unwrap(),
+            explicit_transform: stored.transform.as_ref().map(|frame| {
+                crate::records::identity::Located {
+                    value: frame.transform,
+                    offset: frame.transform_offset,
+                }
+            }),
+        });
+        let mut document = document(stored, None);
+        document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+        document
+            .records
+            .design_types
+            .push(component_row("f3d:Design/MetaStream.dat", [1]));
+        if second_origin {
+            document
+                .records
+                .design_types
+                .extend(origin_design_types("f3d:Design/MetaStream.dat", 50));
+        }
+        let stated = document.stated();
+        let placement = &swept(&stated).helix.placement;
+        assert_eq!(
+            placement.resolved.as_ref().unwrap().origin.get(),
+            Point3::new(10.0, 20.0, 30.0)
+        );
+        let [input] = placement.inputs.as_slice() else {
+            panic!("expected one support")
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("expected support picks")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected named support")
+        };
+        let [pick] = picks.as_slice() else {
+            panic!("expected one support pick")
+        };
+        assert!(pick.native.is_some());
+        match expected {
+            Some(entity) => assert_eq!(
+                pick.target,
+                PickTarget::Principal {
+                    entity,
+                    container: None
+                }
+            ),
+            None => assert!(
+                matches!(pick.target, PickTarget::Native { .. }),
+                "identity={identity} secondary={secondary} second_origin={second_origin}"
+            ),
+        }
+        assert_eq!(
+            stated
+                .losses
+                .iter()
+                .any(|loss| loss.code == F3dLossCode::CoilSupportSelectionAssumed.kind()),
+            expected.is_some()
+        );
+    }
+}
+
+#[test]
 fn a_long_coil_takes_its_target_group_before_or_after_the_other_references() {
     for (role, ordinal, read) in [
         (DesignOperandRole::BODIES_A, 0, true),
