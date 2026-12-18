@@ -1513,15 +1513,11 @@ fn specification(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("the hole standard is missing")?;
-    let hand = text(standard, "hand")?;
-    if !matches!(hand, "left" | "right") {
+    if standard.get("hand").is_some() && !matches!(text(standard, "hand")?, "left" | "right") {
         return Err("thread hand is unresolved".into());
     }
     super::boolean_field(standard, "modeled")?;
     super::boolean_field(standard, "cosmetic")?;
-    if standard.get("modeled").is_none() || standard.get("cosmetic").is_none() {
-        return Err("hole standard modeled and cosmetic facts are unresolved".into());
-    }
     if tapped {
         thread(feature, standard, history, report)?;
     }
@@ -1534,7 +1530,7 @@ fn thread(
     history: &History,
     report: &mut Report,
 ) -> Reading<()> {
-    if !enabled(feature, "isTappedThrough")? {
+    if !enabled(feature, "isTappedThrough")? && parameter(feature, "tappedDepth").is_ok() {
         length(feature, "tappedDepth", history)?;
     }
     if let Some(source_pitch) = standard.get("pitch") {
@@ -1556,11 +1552,27 @@ fn thread(
     Ok(())
 }
 
+/// Whether a tapped hole record states no drill-point row at all: the
+/// reader takes a flat bottom for it.
+pub(super) fn tip_angle_omitted(feature: &Value) -> bool {
+    let stated = |key| {
+        rows(feature, "parameters").is_ok_and(|rows| {
+            rows.iter()
+                .any(|row| row.get("parameterId").and_then(Value::as_str) == Some(key))
+        })
+    };
+    tapped_standard(feature)
+        && !["tipAngleStyle", "tipAngle", "tipAngleV2"]
+            .into_iter()
+            .any(stated)
+}
+
 pub(super) fn tip_angle_preset(feature: &Value) -> Option<f64> {
     let degrees: f64 = match value(feature, "tipAngleStyle") {
         Some("FLAT") => 180.0,
         Some("DEGREE118") => 118.0,
         Some("DEGREE135") => 135.0,
+        None if tip_angle_omitted(feature) => 180.0,
         _ => return None,
     };
     Some(degrees.to_radians())
