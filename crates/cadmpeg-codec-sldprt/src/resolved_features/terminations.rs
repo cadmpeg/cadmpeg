@@ -412,27 +412,30 @@ fn end_specs(
             let Ok(start) = usize::try_from(*start) else {
                 continue;
             };
-            // Cosmetic-thread children and the profile sketch the block holds
-            // may be serialized between an extrusion object and its end spec.
-            // Other following objects still delimit the scan so a later
-            // feature cannot supply the termination.
-            let mut end_spec_end = lane.native_payload.len();
-            for (offset, next_id) in &objects[index + 1..] {
-                if next_id == feature_id {
-                    continue;
-                }
-                let cosmetic = if let Some(candidate) = features_by_id.get(next_id.as_str()) {
-                    native_object_class(candidate.input_class.as_deref().unwrap_or_default())
-                        == NativeClassKind::CosmeticThread
-                        || is_profile_feature_object(candidate)
-                } else {
-                    false
-                };
-                if !cosmetic {
-                    end_spec_end = usize::try_from(*offset).unwrap_or(lane.native_payload.len());
-                    break;
-                }
-            }
+            // Cosmetic-thread children may be serialized between an extrusion
+            // object and its end spec, and so may the profile sketch its block
+            // holds, which the scan passes only where no end spec stands
+            // before it. Other following objects still delimit the scan so a
+            // later feature cannot supply the termination.
+            let bound = |past_profiles: bool| {
+                objects[index + 1..]
+                    .iter()
+                    .filter(|(_, next_id)| next_id != feature_id)
+                    .find(|(_, next_id)| {
+                        !features_by_id
+                            .get(next_id.as_str())
+                            .is_some_and(|candidate| {
+                                native_object_class(
+                                    candidate.input_class.as_deref().unwrap_or_default(),
+                                ) == NativeClassKind::CosmeticThread
+                                    || (past_profiles && is_profile_feature_object(candidate))
+                            })
+                    })
+                    .map_or(lane.native_payload.len(), |(offset, _)| {
+                        usize::try_from(*offset).unwrap_or(lane.native_payload.len())
+                    })
+            };
+            let bounds = [bound(false), bound(true)];
             let mut end_index = index + 1;
             while let Some((_, next_id)) = objects.get(end_index) {
                 if next_id == feature_id {
@@ -468,154 +471,168 @@ fn end_specs(
                 .rsplit_once('#')
                 .map_or(lane.id.as_str(), |(_, key)| key);
             let mut candidates = Vec::new();
-            let scan_end = (103..end_spec_end).len();
-            for offset in start..scan_end {
-                if !compact_end_spec_identity_at(&lane.native_payload, offset)
-                    && lane.native_payload.get(offset..offset + 2) != Some(&[3, 0])
-                {
-                    continue;
+            let mut scanned = start;
+            for end_spec_end in bounds {
+                if !candidates.is_empty() {
+                    break;
                 }
-                let owned_depth = |names: &[&str]| {
-                    lane.scalars
-                        .iter()
-                        .filter(|scalar| {
-                            scalar.offset > u64_from_index(offset)
-                                && scalar.offset < u64_from_index(end)
-                        })
-                        .filter_map(|scalar| {
-                            let name = names_by_id.get(scalar.name.as_str())?;
-                            names
-                                .contains(&name.value.as_str())
-                                .then_some((scalar, *name))
-                        })
-                        .filter(|(scalar, name)| {
-                            value_only_scalar_offset(&lane.native_payload, name)
-                                == usize::try_from(scalar.offset).ok()
-                        })
-                        .min_by_key(|(scalar, _)| scalar.offset)
-                        .and_then(|(scalar, _)| {
-                            scalar.value.map(cadmpeg_ir::scalar::FiniteReal::get)
-                        })
-                };
-                let stored_travel = |names: &[&str]| {
-                    lane.scalars
-                        .iter()
-                        .filter(|scalar| {
-                            scalar.offset > u64_from_index(offset)
-                                && scalar.offset < u64_from_index(end)
-                        })
-                        .filter(|scalar| {
-                            names_by_id
-                                .get(scalar.name.as_str())
-                                .is_some_and(|name| names.contains(&name.value.as_str()))
-                        })
-                        .min_by_key(|scalar| scalar.offset)
-                        .and_then(|scalar| usize::try_from(scalar.offset).ok())
-                        .and_then(|value| depth_dimension_travel(&lane.native_payload, value))
-                };
-                let candidate = (|| -> Result<Option<Termination>, cadmpeg_core::CodecError> {
-                    if compact_extrusion_blind_at(&lane.native_payload, offset) {
-                        let depth_m = owned_depth(&["D1", "Depth"]);
-                        return Ok(Some(Termination::Blind { depth_m }));
-                    }
-                    if let Some(code) =
-                        compact_extrusion_two_direction_blind_at(&lane.native_payload, offset)
+                let scan_end = (103..end_spec_end).len();
+                let from = scanned;
+                scanned = scanned.max(scan_end);
+                for offset in from..scan_end {
+                    if !compact_end_spec_identity_at(&lane.native_payload, offset)
+                        && lane.native_payload.get(offset..offset + 2) != Some(&[3, 0])
                     {
-                        let second = SecondDirection::from_code(code, owned_depth(&["D2"]));
-                        return Ok(Some(Termination::BlindTwoDirections {
-                            depth_m: owned_depth(&["D1", "Depth"]),
-                            second,
-                        }));
+                        continue;
                     }
-                    if compact_extrusion_mid_plane_at(&lane.native_payload, offset) {
-                        return Ok(Some(Termination::Symmetric));
-                    }
-                    if let Some(reference) = compact_extrusion_offset_from_face_at(
-                        ctx,
-                        &lane.native_payload,
-                        offset,
-                        end_spec_end,
-                    )? {
-                        return Ok(Some(compact_termination_face_vote(
-                            FaceCondition::OffsetFromFace,
-                            lane,
-                            feature_id,
-                            lane_key,
-                            reference,
-                        )));
-                    }
-                    if compact_extrusion_through_all_both_at(&lane.native_payload, offset) {
-                        return Ok(Some(Termination::ThroughAllBoth));
-                    }
-                    if compact_extrusion_through_all_at(&lane.native_payload, offset) {
-                        return Ok(Some(Termination::ThroughAll));
-                    }
-                    if compact_extrusion_through_next_at(&lane.native_payload, offset) {
-                        return Ok(Some(Termination::ThroughNext));
-                    }
-                    if has_depth {
-                        return Ok(None);
-                    }
-                    if let Some((reference, kind)) = compact_extrusion_to_vertex_at(
-                        ctx,
-                        &lane.native_payload,
-                        offset,
-                        end_spec_end,
-                    )? {
-                        let prefix = match kind {
-                            CompactPointReferenceKind::Point => "point-ref",
-                            CompactPointReferenceKind::EdgeEndpoint { .. } => "edge-endpoint-ref",
-                        };
-                        let reference =
-                            format!("sldprt:feature-input:{prefix}:{lane_key}:{reference}");
-                        return Ok(Some(Termination::ToVertex { reference }));
-                    }
-                    Ok(compact_extrusion_to_face_at(
-                        ctx,
-                        &lane.native_payload,
-                        offset,
-                        end_spec_end,
-                    )?
-                    .map(|reference| {
-                        compact_termination_face_vote(
-                            FaceCondition::ToFace,
-                            lane,
-                            feature_id,
-                            lane_key,
-                            reference,
-                        )
-                    }))
-                })()?;
-                if let Some(candidate) = candidate {
-                    let travel = match &candidate {
-                        Termination::Blind { .. } => stored_travel(&["D1", "Depth"]),
-                        Termination::BlindTwoDirections { second, .. } => {
-                            let first = stored_travel(&["D1", "Depth"]);
-                            let second = match second {
-                                SecondDirection::Blind { .. } => stored_travel(&["D2"]),
-                                SecondDirection::ThroughAll | SecondDirection::Unresolved => None,
-                            };
-                            first.filter(|first| {
-                                second.is_none_or(|second| {
-                                    dot(*first, second) <= EPS_DEPTH_DIMENSION_TRAVEL - 1.0
-                                })
+                    let owned_depth = |names: &[&str]| {
+                        lane.scalars
+                            .iter()
+                            .filter(|scalar| {
+                                scalar.offset > u64_from_index(offset)
+                                    && scalar.offset < u64_from_index(end)
                             })
-                        }
-                        _ => None,
+                            .filter_map(|scalar| {
+                                let name = names_by_id.get(scalar.name.as_str())?;
+                                names
+                                    .contains(&name.value.as_str())
+                                    .then_some((scalar, *name))
+                            })
+                            .filter(|(scalar, name)| {
+                                value_only_scalar_offset(&lane.native_payload, name)
+                                    == usize::try_from(scalar.offset).ok()
+                            })
+                            .min_by_key(|(scalar, _)| scalar.offset)
+                            .and_then(|(scalar, _)| {
+                                scalar.value.map(cadmpeg_ir::scalar::FiniteReal::get)
+                            })
                     };
-                    let anchor = EndSpecAnchor {
-                        lane: lane_index,
-                        offset,
-                        reversed: View::u32_le_at(
-                            &lane.native_payload,
-                            offset + end_spec::REVERSAL,
-                        ) == Some(1),
-                        outside: View::u32_le_at(
-                            &lane.native_payload,
-                            offset + end_spec::BOOLEAN_WORD,
-                        ) == Some(1),
+                    let stored_travel = |names: &[&str]| {
+                        lane.scalars
+                            .iter()
+                            .filter(|scalar| {
+                                scalar.offset > u64_from_index(offset)
+                                    && scalar.offset < u64_from_index(end)
+                            })
+                            .filter(|scalar| {
+                                names_by_id
+                                    .get(scalar.name.as_str())
+                                    .is_some_and(|name| names.contains(&name.value.as_str()))
+                            })
+                            .min_by_key(|scalar| scalar.offset)
+                            .and_then(|scalar| usize::try_from(scalar.offset).ok())
+                            .and_then(|value| depth_dimension_travel(&lane.native_payload, value))
                     };
-                    candidates.push((candidate, Some(anchor), travel));
+                    let candidate =
+                        (|| -> Result<Option<Termination>, cadmpeg_core::CodecError> {
+                            if compact_extrusion_blind_at(&lane.native_payload, offset) {
+                                let depth_m = owned_depth(&["D1", "Depth"]);
+                                return Ok(Some(Termination::Blind { depth_m }));
+                            }
+                            if let Some(code) = compact_extrusion_two_direction_blind_at(
+                                &lane.native_payload,
+                                offset,
+                            ) {
+                                let second = SecondDirection::from_code(code, owned_depth(&["D2"]));
+                                return Ok(Some(Termination::BlindTwoDirections {
+                                    depth_m: owned_depth(&["D1", "Depth"]),
+                                    second,
+                                }));
+                            }
+                            if compact_extrusion_mid_plane_at(&lane.native_payload, offset) {
+                                return Ok(Some(Termination::Symmetric));
+                            }
+                            if let Some(reference) = compact_extrusion_offset_from_face_at(
+                                ctx,
+                                &lane.native_payload,
+                                offset,
+                                end_spec_end,
+                            )? {
+                                return Ok(Some(compact_termination_face_vote(
+                                    FaceCondition::OffsetFromFace,
+                                    lane,
+                                    feature_id,
+                                    lane_key,
+                                    reference,
+                                )));
+                            }
+                            if compact_extrusion_through_all_both_at(&lane.native_payload, offset) {
+                                return Ok(Some(Termination::ThroughAllBoth));
+                            }
+                            if compact_extrusion_through_all_at(&lane.native_payload, offset) {
+                                return Ok(Some(Termination::ThroughAll));
+                            }
+                            if compact_extrusion_through_next_at(&lane.native_payload, offset) {
+                                return Ok(Some(Termination::ThroughNext));
+                            }
+                            if has_depth {
+                                return Ok(None);
+                            }
+                            if let Some((reference, kind)) = compact_extrusion_to_vertex_at(
+                                ctx,
+                                &lane.native_payload,
+                                offset,
+                                end_spec_end,
+                            )? {
+                                let prefix = match kind {
+                                    CompactPointReferenceKind::Point => "point-ref",
+                                    CompactPointReferenceKind::EdgeEndpoint { .. } => {
+                                        "edge-endpoint-ref"
+                                    }
+                                };
+                                let reference =
+                                    format!("sldprt:feature-input:{prefix}:{lane_key}:{reference}");
+                                return Ok(Some(Termination::ToVertex { reference }));
+                            }
+                            Ok(compact_extrusion_to_face_at(
+                                ctx,
+                                &lane.native_payload,
+                                offset,
+                                end_spec_end,
+                            )?
+                            .map(|reference| {
+                                compact_termination_face_vote(
+                                    FaceCondition::ToFace,
+                                    lane,
+                                    feature_id,
+                                    lane_key,
+                                    reference,
+                                )
+                            }))
+                        })()?;
+                    if let Some(candidate) = candidate {
+                        let travel = match &candidate {
+                            Termination::Blind { .. } => stored_travel(&["D1", "Depth"]),
+                            Termination::BlindTwoDirections { second, .. } => {
+                                let first = stored_travel(&["D1", "Depth"]);
+                                let second = match second {
+                                    SecondDirection::Blind { .. } => stored_travel(&["D2"]),
+                                    SecondDirection::ThroughAll | SecondDirection::Unresolved => {
+                                        None
+                                    }
+                                };
+                                first.filter(|first| {
+                                    second.is_none_or(|second| {
+                                        dot(*first, second) <= EPS_DEPTH_DIMENSION_TRAVEL - 1.0
+                                    })
+                                })
+                            }
+                            _ => None,
+                        };
+                        let anchor = EndSpecAnchor {
+                            lane: lane_index,
+                            offset,
+                            reversed: View::u32_le_at(
+                                &lane.native_payload,
+                                offset + end_spec::REVERSAL,
+                            ) == Some(1),
+                            outside: View::u32_le_at(
+                                &lane.native_payload,
+                                offset + end_spec::BOOLEAN_WORD,
+                            ) == Some(1),
+                        };
+                        candidates.push((candidate, Some(anchor), travel));
+                    }
                 }
             }
             let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1)).then_some((
