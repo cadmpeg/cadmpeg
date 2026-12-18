@@ -782,7 +782,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_referenced_custom_record_without_its_zero_bytes_states_no_unit() {
+    fn a_referenced_custom_record_without_its_zero_bytes_falls_back_to_the_collection_unit() {
         let mut bytes = referenced_custom_stream("millimeter", "inch", "unit");
         let offsets = IndexedRecordOffsets::build(&bytes);
         let system_at = offsets.offsets(30)[0];
@@ -889,11 +889,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_document_states_the_unit_and_charges_the_assumption_it_rests_on() {
+    fn a_document_whose_settings_name_the_unit_charges_no_loss() {
         let (bytes, _) = settings_stream("millimeter", 0, "InchImperial");
         let (unit, losses) = stated(&bytes);
         assert_eq!(unit, Some(UnitSymbol::In));
         assert!(losses.is_empty(), "{losses:?}");
+    }
+
+    #[test]
+    fn a_conforming_collection_without_settings_states_its_custom_unit_with_the_loss() {
         let bytes = stream(["centimeter", "millimeter", "meter", "inch", "foot", "meter"]);
         let (unit, losses) = stated(&bytes);
         assert_eq!(unit, Some(UnitSymbol::M));
