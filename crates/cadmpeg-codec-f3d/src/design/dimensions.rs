@@ -992,6 +992,8 @@ fn project_all_dimension_constraints(
                 });
             let definition = if let Some(definition) = exact {
                 definition
+            } else if frame.typed_paired_flag().is_some() {
+                return None;
             } else {
                 let mut operands = Vec::new();
                 for operand in frame.operands() {

@@ -47,6 +47,7 @@ mod parameter_iteration;
 
 mod container_companions;
 mod relation_kinds;
+mod typed_frames;
 
 #[test]
 fn planar_dimension_output_keeps_unplaced_constraints() {
