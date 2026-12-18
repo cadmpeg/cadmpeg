@@ -40,10 +40,11 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
-    omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
-    unresolved, unstated, unstated_starts, wants, CarryStop, Chain, Consumed, Entry, History, Kind,
-    Marks, Plan, Planned, Reach, Reader, Role, Rule, Scope, Tail, Tails, Walk,
+    attach_bound, bind, contest, held, history_owners, holding, inherited_bodies, mark_current,
+    marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed,
+    targets, unresolved, unstated, unstated_starts, wants, CarryStop, Chain, Consumed, Entry,
+    History, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope, Tail, Tails,
+    Walk,
 };
 
 mod consumed_owners;
@@ -487,7 +488,13 @@ fn walk<'d>(
                 record: *record,
                 position,
                 stateless: role == Role::Inert,
-                moves: role.moves(&kind),
+                moves: match (role.moves(&kind), role) {
+                    (false, _) => Moves::No,
+                    (true, Role::Assembly) if kind == Kind::NoState && !stored.is_empty() => {
+                        Moves::Holds
+                    }
+                    (true, _) => Moves::Yes,
+                },
                 current: false,
                 kind,
             }
@@ -731,7 +738,7 @@ fn run_stopping(
         stop,
     } = plan_of(&entries, stored);
     let definition = &design.scope.definition;
-    let mut losses = unstated(definition, &entries)
+    let mut losses = unstated(definition, &entries, &planned)
         .into_iter()
         .chain(unresolved(definition, &entries, &histories))
         .chain(
@@ -823,6 +830,7 @@ fn run_stopping(
         &entries,
         &planned[..evaluations.len()],
     ));
+    losses.extend(holding(definition, &entries, &planned[..evaluations.len()]));
     Outcome {
         evaluations,
         carried,
@@ -1235,7 +1243,7 @@ fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
 }
 
 #[test]
-fn the_states_before_a_joint_whose_state_is_not_read_take_the_current_poses_with_a_loss() {
+fn a_joint_with_no_state_id_holds_the_state_of_the_item_before_it() {
     let design = design(&["a", "joint", "c"], "c", Vec::new());
     let outcome = run(
         &design,
@@ -1252,30 +1260,30 @@ fn the_states_before_a_joint_whose_state_is_not_read_take_the_current_poses_with
         &[Consumed::default()],
         &no_fidelity(),
     );
-    let [a] = outcome.evaluations.as_slice() else {
-        panic!("one evaluation: {:#?}", outcome.evaluations);
+    let [joint, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
     };
     assert_eq!(a.of, after("a"));
+    assert_eq!(joint.of, after("joint"));
+    let (_, delta) = content(joint);
     assert_eq!(
-        content(a),
-        (
-            &StateBase::Current(design.scope.at.clone()),
-            &StateDelta {
-                records: points(vec![point("p", 1.0)]),
-                ..StateDelta::default()
-            }
-        )
+        delta,
+        &StateDelta {
+            records: points(vec![point("p", 1.0)]),
+            ..StateDelta::default()
+        }
     );
-    let [unread, poses] = outcome.losses.as_slice() else {
+    let [poses, held] = outcome.losses.as_slice() else {
         panic!("two losses: {:#?}", outcome.losses);
     };
-    assert_eq!(unread.code, F3dLossCode::HistoryStateUnread.kind());
+    assert_eq!(held.code, F3dLossCode::HistoryStateHeld.kind());
     assert!(
-        unread
-            .message
-            .contains(&format!("features {} are not stated", feature_id("joint"))),
+        held.message.contains(&format!(
+            "features {} store no history state",
+            feature_id("joint")
+        )),
         "{}",
-        unread.message
+        held.message
     );
     assert_eq!(poses.code, F3dLossCode::HistoryStatePosesAssumed.kind());
     assert!(
@@ -1288,6 +1296,29 @@ fn the_states_before_a_joint_whose_state_is_not_read_take_the_current_poses_with
         "{}",
         poses.message
     );
+}
+
+#[test]
+fn a_geometry_item_with_no_state_id_keeps_the_unread_loss_where_histories_exist() {
+    let design = design(&["a", "b", "c"], "c", Vec::new());
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2],
+        }],
+        &[Ok(read(
+            2,
+            points(vec![point("p", 2.0)]),
+            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
+        ))],
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    let unread = F3dLossCode::HistoryStateUnread.kind();
+    assert_eq!(outcome.evaluations.len(), 1);
+    assert!(outcome.losses.iter().any(|loss| loss.code == unread));
 }
 
 #[test]
