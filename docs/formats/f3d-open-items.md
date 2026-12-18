@@ -1969,11 +1969,11 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 ### DR-390. Fillet set flag of the chordal and compact forms, marker bytes, and compact flag run
 
-**Question.** Do the flag bytes of the chordal and compact fillet set forms encode tangent chain, do those forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
+**Question.** Do the flag bytes of the chordal, compact, and 107-byte asymmetric fillet set forms encode tangent chain, do the chordal and compact forms store curvature continuity, and what do the set marker byte, the `00 01` tail of the current flag run, and the compact flag-run form encode?
 
-**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. Compact frames store zero bytes, 16-byte-aligned addresses, UTF-16 text fragments, or unrelated f32 values in the nine bytes after the compact run's `01 01` and in the four bytes at compact set offsets `+70` and `+89`. The decoder reads these bytes as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
+**Known.** `f3d.md` §3.1 "A parameter-owned `Fillet` scope names its fillet sets in a prefix" gives their positions and admitted values. The decoder stores the flag of every set form that has one, the 107-byte asymmetric form included, as the set's `tangent_chain`, reads curvature continuity in the constant form only, and stores `rolling_ball_corner = true` for the compact flag run, whose first byte is `01`. The decoder admits the compact run `01 01`; a compact frame can store `01 00` in its place. Compact frames store zero bytes, 16-byte-aligned addresses, UTF-16 text fragments, or unrelated f32 values in the nine bytes after the compact run's `01 01` and in the four bytes at compact set offsets `+70` and `+89`. The decoder reads these bytes as padding and reports `feature.fillet-padding-assumed` when one of them is nonzero.
 
-**Need.** Chordal and compact Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
+**Need.** Chordal, compact, and weighted two-offset Fillet saves with tangent chain off, with curvature continuity, and with setback corners.
 
 **Conflict.** None.
 
@@ -4631,3 +4631,27 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder reads no flag byte of a timeline group.
+
+### DR-1279. Support face of each offset of a two-offset Fillet set
+
+**Question.** Which support face of a selected edge takes `EdgeOffset1`, and which byte of the set reverses the assignment?
+
+**Known.** `f3d.md` §3.1 gives the 97-byte and 107-byte asymmetric set forms. Each form names an `EdgeOffset1` owner and an `EdgeOffset2` owner. The two-distance Chamfer set stores a distance-reversal byte at offset `22`, and DR-341 gives its side convention. The 107-byte form has a byte at the same offset.
+
+**Need.** One Fillet with unequal offsets on an edge between two faces, saved with and without the reversal control. Compare both set frames and measure the setback on each support face in the output state. Repeat with edges whose support loops run in opposite directions, and with the 97-byte form.
+
+**Conflict.** None.
+
+**Note.** The decoder reads `EdgeOffset1` as the offset on the face whose loop traverses the edge in its own direction, and offset `22` value `1` as the reversal of that assignment. It reports `feature.fillet-offset-side-assumed`.
+
+### DR-3813. Face recipes of a `Loft` section whose Design references name no tag
+
+**Question.** How does a `Loft` section that selects a face by a counted bounded-face recipe bind that face when none of the Design references of the recipe occurs in the persistent-subentity tags of the preceding topology?
+
+**Known.** `f3d.md` §3.1 gives the counted bounded-face recipe and its binding to one complete face boundary. A `Loft` section face operand can carry a recipe whose prefix references all hold positive Design references that no persistent-subentity tag of the preceding topology holds. The persistent tokens of those references occur on several live faces of that topology, so each reference selects several faces without its Design reference. Reading the tokens without the Design reference and binding the counted nodes then gives several complete face boundaries, not one. The preceding state chain of the scope changes no face, so the transition cannot select among them. A recipe can also carry prefix tokens that no live face tag holds, and a recipe can state zero prefix references with four nodes. A recipe whose program is not counted stores no nodes.
+
+**Need.** Loft between two faces of an existing body and save. Edit the earlier feature that created those faces so its Design reference changes, add a feature that moves one of the faces, and save again. Compare the recipe references of the section operand with the persistent-subentity tags of the preceding state in both saves.
+
+**Conflict.** None.
+
+**Note.** The decoder binds a `Loft` section face when its recipe binds one complete boundary under the ordinary reading. Other section faces stay native.

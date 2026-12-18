@@ -478,8 +478,24 @@ and offset `d`, the constructed plane contains `o + d * n` and retains
 normal `n`.
 The support frame and signed distance define the datum offset plane.
 A sketch-plane creation query with operation suffix `.planeOp` selects the
-created datum plane. The sketch's stored attachment frame remains coplanar
-with that datum plane.
+created datum plane. A `sketchPlane` query of the form
+`dummyQuery(id+"<feature>.planeOp",EntityType.FACE)` names the same plane
+feature, with `Front`, `Top` or `Right` for a default plane. Its
+`deterministicIds` entry is a face id of a plane sheet that body details of
+no rollback index list; the reader resolves the plane through the feature name
+and does not look the id up in body details. The sketch's stored attachment
+frame remains coplanar with that datum plane.
+
+When the support of an `OFFSET` plane is a planar face, the stored attachment
+of a sketch on the plane proves the support origin and normal. The attachment
+normal is the support normal, and the signed offset along that normal from the
+face surface plane, with `oppositeDirection` applied, equals the distance from
+the face to the attachment origin. The stored attachment x axis retains the
+sketch's in-plane rotation, so it does not prove the in-plane axis of the
+plane. The decoder takes that x axis as the in-plane axis of the support and
+charges `plane.in-plane-axis-assumed` (ONSHAPE-009). When the signed offset
+along the stored normal differs, or no sketch on the plane stores an
+attachment, the feature stays Native with `plane.not-supported`.
 
 Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
 `LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
@@ -585,6 +601,15 @@ store tap drill diameter, major diameter, and tapped depth. The
 `isTappedThrough` control selects a full thread in a through hole. The
 `standardTappedOrClearance` or `isoHoleTableEx` parameter carries the resolved
 table entry.
+
+A hole can carry more than one lookup row whose id starts with `standard`, for
+example `standardTappedOrClearance` and `standardBlindInLast`. The reader resolves
+the hole from `standardTappedOrClearance` when it holds a value, and otherwise from
+the first other such row. The reader builds no hole table. It keeps the standard,
+size, and pitch as native text and takes diameters and depths from the stated
+dimension rows. Another lookup row whose standard, size, type, or pitch differs from
+the row in use charges `record.malformed`. A missing dimension row that the hole
+needs leaves the operation unresolved with `history.not-supported`.
 
 A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row leaves the
 operation unresolved with `hole.version-unsupported`.

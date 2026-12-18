@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -331,7 +332,7 @@ struct EdgeRead {
     /// Start and end vertex nodes before the carrier's sense applies; `None`
     /// is a vertexless ring edge.
     endpoints: Option<[u32; 2]>,
-    /// The edge's fin that lies in a loop ring.
+    /// The edge's fin used to read its endpoints and carrier.
     fin: u32,
     /// The carrier node, when the edge names one that resolves.
     curve: Option<u32>,
@@ -419,8 +420,19 @@ fn read_edge(nodes: &Nodes<'_>, edge: u32) -> Result<EdgeRead, Unread> {
             .ok_or(unresolved("edge has no resolved fin"))?,
         None => return Err(broken("edge has no resolved fin")),
     };
-    let (first, previous) =
-        loop_fin(nodes, halfedge).ok_or(unresolved("edge fin has no resolved predecessor"))?;
+    let (first, previous) = loop_fin(nodes, halfedge)
+        .or_else(|| {
+            ptr(halfedge, "other")
+                .and_then(|index| nodes.get(&index).copied())
+                .filter(|other| {
+                    ptr(halfedge, "loop").is_none()
+                        && ptr(*other, "loop").is_none()
+                        && ptr(*other, "other") == Some(halfedge.index())
+                        && ptr(*other, "edge") == Some(edge)
+                })
+                .map(|other| (halfedge, other))
+        })
+        .ok_or(unresolved("edge fin has no resolved predecessor"))?;
     let endpoints = match (ptr(previous, "vertex"), ptr(first, "vertex")) {
         (Some(start), Some(end)) => {
             let sense = sense(first).ok_or(broken("edge fin has an invalid sense"))?;
@@ -706,16 +718,19 @@ pub(crate) fn project(
     let mut partial_shells: BTreeSet<ShellId> = BTreeSet::new();
     // The shells of each region that hold faces.
     let mut region_face_shells: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut shell_edges = BTreeMap::new();
+    let mut shell_vertices = BTreeMap::new();
     for (shell_index, region) in selected_shells {
         let Some(shell) = nodes.get(&shell_index).copied() else {
             continue;
         };
-        if ptr(shell, "edge").is_some() || ptr(shell, "vertex").is_some() {
-            losses.push(
-                SolidEdgeLossCode::WireTopologyUnsupported
-                    .note("free shell edges and vertices remain undecoded"),
-            );
-            partial_shells.insert(shell_id(stream, shell_index));
+        for (field, target) in [("edge", &mut shell_edges), ("vertex", &mut shell_vertices)] {
+            let (members, defect) = chain(&nodes, ptr(shell, field), "next");
+            chain_losses(defect, &format!("a shell's {field} chain"), losses);
+            if defect.is_some() {
+                partial_shells.insert(shell_id(stream, shell_index));
+            }
+            target.insert(shell_index, members);
         }
         ir.geometry.shells.push(Shell::new(
             shell_id(stream, shell_index),
@@ -860,6 +875,54 @@ pub(crate) fn project(
             loops,
         });
     }
+    for shell in &mut ir.geometry.shells {
+        for (&index, members) in &shell_edges {
+            if shell.id != shell_id(stream, index) {
+                continue;
+            }
+            for &edge in members {
+                match edge_reads
+                    .entry(edge)
+                    .or_insert_with(|| read_edge(&nodes, edge))
+                {
+                    Ok(_) => {
+                        edges.insert(edge);
+                        shell.add_wire_edge(edge_id(stream, edge));
+                    }
+                    Err(unread) => {
+                        partial_shells.insert(shell.id.clone());
+                        losses.push(origin.given_up(
+                            edge_id(stream, edge),
+                            nodes.get(&edge).copied(),
+                            unread.cause(stopped),
+                            unread.reason,
+                        ));
+                    }
+                }
+            }
+        }
+        for (&index, members) in &shell_vertices {
+            if shell.id != shell_id(stream, index) {
+                continue;
+            }
+            for &vertex in members {
+                if vertex_point(&nodes, vertex).is_some() {
+                    vertices.insert(vertex);
+                    shell.add_free_vertex(vertex_id(stream, vertex));
+                } else {
+                    partial_shells.insert(shell.id.clone());
+                    let unread =
+                        position_defect(&nodes, vertex, "free vertex has no resolved position");
+                    losses.push(origin.given_up(
+                        vertex_id(stream, vertex),
+                        nodes.get(&vertex).copied(),
+                        unread.cause(stopped),
+                        unread.reason,
+                    ));
+                }
+            }
+        }
+    }
     for edge in &edges {
         if let Some(Ok(EdgeRead {
             endpoints: Some(ends),
@@ -970,7 +1033,7 @@ pub(crate) fn project(
             let Some(source) = nodes.get(&curve_index).copied() else {
                 continue;
             };
-            if source.char("sense") == Some(b'-') {
+            if geometry::runs_against_carrier(&nodes, source) {
                 endpoints = endpoints.map(|[start, end]| [end, start]);
             }
             if !emitted.curves.contains_key(&curve_id(stream, curve_index)) {
@@ -1030,7 +1093,7 @@ pub(crate) fn project(
                                 Ok(context) => {
                                     definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
                                         construction_id(stream, curve_index),
-                                        cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
+                                        ProceduralCurveDefinition::Intersection {
                                             context,
                                             asm: None,
                                             cache: chart.fit,
@@ -1307,10 +1370,26 @@ pub(crate) fn project(
             partial_shells.insert(shell_id(stream, *shell));
         }
     }
+    let transferred_edges: BTreeSet<_> = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|edge| edge.id.clone())
+        .collect();
     for shell in &mut ir.geometry.shells {
+        if shell
+            .wire_edges()
+            .any(|edge| !transferred_edges.contains(edge))
+        {
+            partial_shells.insert(shell.id.clone());
+            shell.members.retain(|member| match member {
+                cadmpeg_ir::topology::ShellMember::WireEdge { id } => {
+                    transferred_edges.contains(id)
+                }
+                _ => true,
+            });
+        }
         if partial_shells.contains(&shell.id) {
-            // A face that did not transfer leaves the shell open in the
-            // model, so the shell states that its faces are incomplete.
             shell.unstated = Some(Unstated::Members);
         }
     }
@@ -1337,7 +1416,7 @@ pub(crate) fn project(
         let curve = ptr(edge_node, "curve")
             .and_then(|index| nodes.get(&index))
             .copied();
-        if curve.is_some_and(|curve| curve.char("sense") == Some(b'-')) {
+        if curve.is_some_and(|curve| geometry::runs_against_carrier(&nodes, curve)) {
             use_sense = reverse(use_sense);
         }
         // The next fin around the edge that a transferred loop uses.
@@ -1368,9 +1447,13 @@ pub(crate) fn project(
     Ok((ir, stored_resolutions))
 }
 
-/// Drops the surface of each face of `dropped` that no stated face uses and
-/// no intersection carrier names as a support, with its construction, and
-/// the section curve of that construction where nothing else uses it.
+/// Drops the surface of each face of `dropped`, and each solved surface of
+/// `supports`, that no stated face uses and no stated intersection
+/// construction names. The construction of a dropped face surface leaves with
+/// it, and the section curve of that construction where nothing else uses it.
+/// A procedural support stays, because its own construction carries it. An
+/// intersection curve that is stated without its construction names no
+/// support.
 fn drop_unused_surfaces(
     nodes: &Nodes<'_>,
     ir: &mut CadIr,
@@ -1379,10 +1462,26 @@ fn drop_unused_surfaces(
     dropped: Vec<(FaceId, u32)>,
     losses: &mut Vec<LossNote>,
 ) {
-    for (face, index) in dropped {
+    let mut named: BTreeSet<SurfaceId> = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.surface.clone())
+        .collect();
+    for procedural in &ir.geometry.procedural_curves {
+        if let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() {
+            named.extend(
+                context
+                    .sides()
+                    .iter()
+                    .filter_map(|side| side.surface.clone()),
+            );
+        }
+    }
+    let faces = dropped.into_iter().map(|(face, index)| (Some(face), index));
+    for (face, index) in faces.chain(supports.iter().map(|index| (None, *index))) {
         let surface = surface_id(stream, index);
-        if supports.contains(&index) || ir.geometry.faces.iter().any(|kept| kept.surface == surface)
-        {
+        if named.contains(&surface) {
             continue;
         }
         let Some(slot) = ir
@@ -1393,8 +1492,22 @@ fn drop_unused_surfaces(
         else {
             continue;
         };
+        if face.is_none()
+            && ir.geometry.surfaces[slot]
+                .geometry
+                .procedural_construction()
+                .is_some()
+        {
+            continue;
+        }
         let record = ir.geometry.surfaces.remove(slot);
-        losses.push(dropped_with(&surface, &face));
+        losses.push(match face {
+            Some(face) => dropped_with(&surface, &face),
+            None => SolidEdgeLossCode::IntersectionSupportDropped.note(format!(
+                "surface {} supports only intersection curves that are stated without their construction",
+                surface.as_str()
+            )),
+        });
         let Some(construction) = record.geometry.procedural_construction() else {
             continue;
         };
@@ -1676,10 +1789,11 @@ fn ring_vertex(
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
 
-/// Places each edge's endpoints on its carrier. A carrier fitted through a
-/// native chart admits its stated fit tolerance as the endpoint residual,
-/// because the chart polyline departs from the exact intersection by that
-/// amount; other carriers admit the document tolerance.
+/// Places each edge's endpoints on its carrier. The endpoint residual is
+/// admitted up to the largest of the document tolerance, the tolerance the
+/// edge states, the tolerance the vertex states, and the fit tolerance of a
+/// carrier fitted through a native chart, because the chart polyline departs
+/// from the exact intersection by that amount.
 fn trim_edges(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -1712,16 +1826,26 @@ fn trim_edges(
             })
             .collect();
         let range = if let Some(positions) = positions {
-            let admitted = fit_tolerances
-                .get(curve)
-                .map_or(document_linear, |fit| fit.max(document_linear));
+            let stated = edge
+                .tolerance
+                .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
+            let fit = fit_tolerances.get(curve).copied().unwrap_or(0.0);
+            let [start_admitted, end_admitted] = [&ends.start, &ends.end].map(|id| {
+                index
+                    .vertices(id.as_str(), StandardIndex)
+                    .and_then(|vertex| vertex.tolerance)
+                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get)
+                    .max(stated)
+                    .max(fit)
+                    .max(document_linear)
+            });
             let start = cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
                 ctx,
                 &index,
                 curve,
                 positions[0],
                 0.0,
-                admitted,
+                start_admitted,
             )?;
             let end = cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance(
                 ctx,
@@ -1729,7 +1853,7 @@ fn trim_edges(
                 curve,
                 positions[1],
                 start.map_or(0.0, cadmpeg_ir::scalar::FiniteReal::get),
-                admitted,
+                end_admitted,
             )?;
             start.zip(end).map(|(start, end)| [start.get(), end.get()])
         } else {
@@ -1756,18 +1880,26 @@ fn trim_edges(
             }
             [start.min(end), start.max(end)]
         });
-        if range.is_none() {
-            losses.push(
-                SolidEdgeLossCode::EdgeTrimUnresolved
-                    .note("edge endpoints could not be inverted on the carrier"),
-            );
-        }
-        carriers.push(
-            EdgeCarrier::new(Some(curve.clone()), range).unwrap_or_else(|_| {
-                // A closed or zero-length edge on a nonperiodic carrier has
-                // equal parameters at both ends; the carrier stays unbounded.
+        let range = match range {
+            None => {
+                losses.push(
+                    SolidEdgeLossCode::EdgeTrimUnresolved
+                        .note("edge endpoints could not be inverted on the carrier"),
+                );
+                None
+            }
+            Some([start, end]) if start >= end => {
                 losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
                     "edge endpoints give an empty parameter range on the carrier; the edge keeps the whole carrier",
+                ));
+                None
+            }
+            Some(range) => Some(range),
+        };
+        carriers.push(
+            EdgeCarrier::new(Some(curve.clone()), range).unwrap_or_else(|_| {
+                losses.push(SolidEdgeLossCode::EdgeTrimUnresolved.note(
+                    "edge endpoints give no admissible parameter range on the carrier; the edge keeps the whole carrier",
                 ));
                 EdgeCarrier::Curve(curve.clone())
             }),
@@ -1816,6 +1948,7 @@ mod tests {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::report::loss::LossNote;
+    use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
@@ -1857,10 +1990,76 @@ mod tests {
         });
         let mut losses = Vec::new();
         trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
-        assert_eq!(ir.geometry.edges[0].carrier.curve(), Some(&curve_id(0, 1)));
-        assert!(losses.is_empty());
+        assert_eq!(
+            ir.geometry.edges[0].carrier,
+            EdgeCarrier::Curve(curve_id(0, 1))
+        );
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            SolidEdgeLossCode::EdgeTrimUnresolved.note("").code
+        );
         ctx.finish_session().expect("session");
     }
+
+    #[test]
+    fn an_end_point_off_its_carrier_is_placed_within_the_stated_tolerance() {
+        // The end vertex lies 0.01 mm off the line, 2 mm along it.
+        for (edge_tolerance, vertex_tolerance, placed) in [
+            (None, None, false),
+            (Some(0.02), None, true),
+            (None, Some(0.02), true),
+            (Some(0.005), Some(0.005), false),
+        ] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, _) =
+                DecodeContext::from_root_bytes(&[0; 4], &arena, &policy).expect("context");
+            let mut ir = CadIr::empty();
+            for (id, position, tolerance) in [
+                (1, Point3::new(0.0, 0.0, 0.0), None),
+                (2, Point3::new(2.0, 0.01, 0.0), vertex_tolerance),
+            ] {
+                ir.geometry.points.push(Point::new(
+                    point_id(0, id),
+                    FinitePoint3::new(position).expect("finite"),
+                    None,
+                ));
+                ir.geometry.vertices.push(Vertex {
+                    id: vertex_id(0, id),
+                    point: point_id(0, id),
+                    tolerance: tolerance.and_then(PositiveLength::new),
+                });
+            }
+            ir.geometry.curves.push(Curve {
+                id: curve_id(0, 1),
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                        .expect("line"),
+                )),
+                parameter_range: None,
+                source_object: None,
+            });
+            ir.geometry.edges.push(Edge {
+                id: edge_id(0, 1),
+                carrier: EdgeCarrier::Curve(curve_id(0, 1)),
+                ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 2))),
+                tolerance: edge_tolerance.and_then(PositiveLength::new),
+            });
+            let mut losses = Vec::new();
+            trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
+            assert_eq!(losses.is_empty(), placed);
+            let range = ir.geometry.edges[0]
+                .param_range()
+                .map(cadmpeg_ir::units::FiniteVector::get);
+            assert_eq!(range.is_some(), placed);
+            if let Some([start, end]) = range {
+                assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
+            }
+            ctx.finish_session().expect("session");
+        }
+    }
+
     #[test]
     fn role_string_states_its_trailing_number() {
         assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));

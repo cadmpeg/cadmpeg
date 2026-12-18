@@ -272,7 +272,9 @@ little-endian `u32` values.
 
 The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1259). The reader does not use it.
 
-One more `u32` can follow the final word. The object then ends. The first
+One more `u32`, or an opaque 32-byte block, can follow the final word.
+The reader does not interpret the block and charges
+`feature.navigator-tail-unread`. The object then ends. The first
 three entries are the three base reference planes, of class
 `ReferencePlaneObject`. The other `M` − 3 entries are the feature-tree
 items in order. A feature is an object of class `CLSID_JMPart` or
@@ -302,6 +304,7 @@ byte. The function names are:
 | `JMThinwallAssocFunctionNew` | thin wall |
 | `JMBaseTabFunction` | sheet-metal base tab |
 | `JMFlangeFunction` | sheet-metal flange |
+| `JMMultiFlangeFunction` | sheet-metal flange |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
@@ -1077,19 +1080,31 @@ the bodies of every primary partition.
 A REGION node has a `type` character, `S` for a solid region or `V` for a
 void region, a `body` pointer, and a `shell` pointer that heads the region's
 shells, chained through `SHELL.next`. A SHELL names its `region`, and its
-`face` pointer heads its faces, chained through `FACE.next`. A void region that
+`face` pointer heads its faces, chained through `FACE.next`. Its `edge` and
+`vertex` pointers head free edges and free vertices, chained through `next`.
+These transfer as shell members, with edge carriers, endpoint vertices, and
+vertex points in millimetres. A broken chain or unread member leaves the shell
+partial and charges the corresponding topology or record loss. A void region that
 owns no face has its boundary in the shell of the neighbouring region, and it
 transfers no neutral region when its body also has a solid region or a region
 that owns a face. A void region that owns a face transfers as its own region,
 which holds those faces. A body that has no region records its shells through
 the BODY `shell` pointer, which heads the chain of the body's shells. A BODY's
 `ref_instance` is null in a primary partition: the partition holds the body in
-its own coordinates.
+its own coordinates. A body of type 2 whose shell holds only edges
+transfers as a wire body.
 
 An edge's `halfedge` names one fin of the edge's radial ring, which the fins
 link through `other`. The named fin can lie outside every loop, with null
 `backward`, `forward`, and `loop`. The fins of the ring that lie in a loop
 carry the edge's topology.
+
+The decoder inverts each edge endpoint on its carrier. The admitted residual
+is the largest of the document linear resolution, the edge tolerance, that
+endpoint's vertex tolerance, and the carrier chart fit tolerance. A successful
+inverse gives the edge range in carrier parameter units. If either inverse
+fails or both parameters are equal on a nonperiodic carrier, the edge keeps
+its carrier without a range and charges `edge.trim-unresolved`.
 
 A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
 boundary. The face is stated partial with the loss
@@ -1135,6 +1150,13 @@ by the polyline's departure. The chart may stop short of a vertex or run past
 it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
+
+A support surface can be a surface that no face uses. The decoder states such
+an analytic or NURBS surface only where the stated curve keeps its
+intersection construction. Where the two supports solve to an analytic or
+NURBS curve, or the curve stays unknown, the surface is left out and adds
+`curve.intersection-support-dropped`. A procedural support, such as a swept
+surface, stays with its construction.
 
 ### 12.1 Body role
 
@@ -1462,3 +1484,111 @@ The decoder charges an ownership assumption for the direct route. An unknown
 kind ends the readable sequence because its record length is unresolved.
 The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.
+
+## 15. Sheet metal
+
+### 15.1 Variable table
+
+The stream `CustomPropertyVariableInfo` lists the document variables that
+the software defines. It starts with a `u32` record count `n` and a `u32`
+version `1`. `n` records of 24 bytes follow:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` key |
+| 4 | `u32` index |
+| 8 | `u32` identifier of the cluster-0 `Double Value Object` that holds the variable |
+| 12 | `u16` unit type: `1` length in metres, `16` density, `58` unitless |
+| 14 | `u16` zero |
+| 16 | `f64` value, equal to the value of the referenced object |
+
+The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
+other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
+document (`.psm`) lists indices 2 to 13. An assembly document lists no
+record. The indices are:
+
+| Index | Variable |
+| ---: | --- |
+| 2 | density |
+| 3 | accuracy |
+| 4 | material thickness |
+| 5 | bend radius |
+| 6 | relief width |
+| 7 | relief length |
+| 8 | neutral factor |
+| 9 | minimum arc length |
+| 10 | deviational tolerance |
+| 11 | bend deduction |
+| 12 | bend allowance |
+| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
+
+The referenced object of a variable also stores the variable name as
+UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
+surface from the inside of a bend, as a fraction of the thickness.
+
+The decoder states a positive relief width as the relief width of the rule. It
+assumes that the relief length is the depth of the relief (DR-1055): a positive
+relief length becomes the relief depth of the rule and adds
+`sheet-metal.relief-depth-assumed`. A relief width or a relief length of zero
+has no field in the relief of the IR. The decoder keeps it as a native option
+of the rule and adds `sheet-metal.relief-unstated`.
+
+The bend method selects the variable that sets the flat length of a bend:
+method `0` the neutral factor, method `1` the bend deduction and method `2`
+the bend allowance. The three variables keep their values under every
+method. The bend method and the three values do not depend on a flange angle
+or the material thickness. The referenced object of the bend method stores the
+UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
+
+A bend of inside radius `r` in material of thickness `t` and bend sweep
+angle `theta` (radians) has the outside setback `ossb = (r + t) * tan(theta / 2)`.
+The bend sweep angle is 180 degrees minus the flange angle, the angle between
+the flange and the tab. Let `a` and `b` be the lengths of the two faces that
+meet at the bend, each measured on the outer surface to the intersection of the
+two outer surfaces. The flat length `L` along the bend direction is
+`a + b - 2 * ossb + B`, where the flat length `B` of the bend zone is:
+
+| Method | `B` |
+| ---: | --- |
+| 0 | `theta * (r + K * t)`, with `K` the neutral factor |
+| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
+| 2 | the bend allowance |
+
+### 15.2 Base tab
+
+A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
+profile at the §5.3 position, the identifier of the material-thickness
+variable object (§15.1) 100 bytes after the end of its function name, and a
+side `Double Value Object` 128 bytes after the end of its function name.
+The base tab is a flat sheet of the material thickness over the region of
+its profile. Side `2` puts the material along the profile normal `A`
+(§5.1) and side `1` against it.
+
+### 15.3 Flange variables
+
+A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores the
+identifiers of its own variable objects as `u32` values after the end of its
+function name (§4.2):
+
+| Bytes after the name | Variable |
+| ---: | --- |
+| 296 | bend radius |
+| 324 | neutral factor |
+| 832 | bend method |
+| 860 | bend deduction |
+| 888 | bend allowance |
+
+Each is a `Double Value Object` that holds the value of the flange. The
+bend-method object stores the same UTF-16 text as the document bend-method
+object (§15.1).
+
+A flange variable follows the document variable of the same name when an
+`Assoc subsystem Standard Relation implementation` object relates them. The
+relation object stores the identifier of the flange variable as the `u32` at
+object offset 99 and the identifier of the document variable as the `u32` at
+object offset 127. A followed flange variable holds the value of the document
+variable. A flange with its own bend method has no relation object for its
+bend-method variable and none for the variable of that method (neutral factor,
+bend deduction or bend allowance); the relation objects of its other variables
+remain. Its variable of the selected method holds the value of the flange, and
+the document variable keeps its own value.
