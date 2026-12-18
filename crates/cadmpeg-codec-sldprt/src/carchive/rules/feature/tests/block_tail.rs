@@ -226,7 +226,7 @@ fn a_material_folder_block_tail_without_its_object_charges_the_layout() {
 }
 
 #[test]
-fn a_material_folder_block_tail_before_10000_whose_object_stands_one_word_later_charges() {
+fn a_material_folder_block_tail_before_8000_is_confirmed_by_its_cstring_and_next_object() {
     let object = next_object();
     let mut own = empty_cstring();
     own.extend(object.clone());
@@ -235,7 +235,44 @@ fn a_material_folder_block_tail_before_10000_whose_object_stands_one_word_later_
     let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moMaterialFolder_c");
     assert!(result.is_ok());
     assert_eq!(at, end);
+    assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_material_folder_block_tail_whose_cstring_reaches_no_object_charges_the_layout() {
+    let mut own = empty_cstring();
+    own.extend([0_u8; 12]);
+    let bytes = feature_with_own(9000, &own);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(9000), "moMaterialFolder_c");
+    assert!(result.is_ok());
     assert_eq!(assumptions, 1);
+}
+
+#[test]
+fn a_favourite_folder_block_tail_before_11000_is_confirmed_by_its_two_words_and_object() {
+    let object = next_object();
+    let mut own = vec![0_u8; 4];
+    own.extend(1_u32.to_le_bytes());
+    own.extend(object.clone());
+    let bytes = feature_with_own(9000, &own);
+    let end = bytes.len() - object.len();
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moFavoriteFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(at, end);
+    assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_body_folder_block_tail_from_11000_is_confirmed_by_its_zero_bytes_after_the_folder_word() {
+    let object = next_object();
+    let mut own = folder_own_word();
+    own.extend([0_u8; 12]);
+    own.extend(0x72_u16.to_le_bytes());
+    own.extend(object);
+    let bytes = feature_with_own(15000, &own);
+    let (result, _, assumptions) = read_block_tail(&bytes, Some(15000), "moSolidBodyFolder_c");
+    assert!(result.is_ok());
+    assert_eq!(assumptions, 0);
 }
 
 #[test]
