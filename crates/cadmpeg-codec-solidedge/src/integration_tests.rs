@@ -1159,6 +1159,71 @@ fn vertexless_ring_edge_is_bounded_by_one_vertex_on_its_carrier() {
     assert_geometry_valid(ir);
 }
 
+/// The plane and the cylinder solve to a circle, so no construction names the
+/// cylinder, and no face uses it.
+#[test]
+fn a_support_that_only_a_solved_intersection_names_leaves_the_body_stated() {
+    let bytes = test_support::with_partitions(&[test_support::intersection_ring_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    assert_eq!(ir.geometry.edges.len(), 1);
+    assert!(ir.geometry.procedural_curves.is_empty());
+    assert_eq!(ir.geometry.surfaces.len(), 1);
+    assert_eq!(ir.geometry.surfaces[0].id, ir.geometry.faces[0].surface);
+    assert_eq!(
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "curve.intersection-support-dropped")
+            .count(),
+        1
+    );
+    assert_geometry_valid(ir);
+}
+
+/// No chart solves the plane and the swept support, so the intersection curve
+/// stays unknown. The swept support keeps its construction and section curve.
+#[test]
+fn an_unused_procedural_support_stays_with_its_construction() {
+    let bytes =
+        test_support::with_partitions(&[test_support::intersection_swept_support_partition()]);
+    let result = SolidEdgeCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_eq!(ir.geometry.bodies.len(), 1);
+    assert_eq!(ir.geometry.faces.len(), 1);
+    let support = ir
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id != ir.geometry.faces[0].surface)
+        .expect("the swept support stays");
+    let construction = support
+        .geometry
+        .procedural_construction()
+        .expect("the support keeps its construction");
+    assert!(ir
+        .geometry
+        .procedural_surfaces
+        .iter()
+        .any(|procedural| &procedural.id == construction));
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code())
+        .collect();
+    assert!(!losses.contains(&"curve.intersection-support-dropped"));
+    assert!(!losses.contains(&"record.undecoded"));
+    assert_geometry_valid(ir);
+}
+
 /// A vertexless edge with no carrier is given up with its node's span in the
 /// partition stream, from the start of the node sequence after any text
 /// header, and drops its loop, coedge, and face.
@@ -1573,6 +1638,51 @@ fn full_decode_reports_a_psm_stream_that_does_not_parse() {
 }
 
 #[test]
+fn full_decode_reports_the_opaque_navigator_tail() {
+    let classes = [
+        "ReferencePlaneObject",
+        "CLSID_JMPart",
+        "FeatureNavigatorObject",
+    ];
+    for tail in [0, 32] {
+        let mut objects: Vec<_> = (1..=3)
+            .map(|id| test_support::Object {
+                id,
+                form: 0,
+                flags: 0,
+                body: vec![0; 8],
+            })
+            .collect();
+        objects.push(test_support::Object {
+            id: 10,
+            form: 1,
+            flags: 0,
+            body: test_support::part_body("JMHoleFunction"),
+        });
+        let mut body = test_support::navigator_body([1, 2, 3], &[10]);
+        body.extend(&[0x5a; 32][..tail]);
+        objects.push(test_support::Object {
+            id: 5000,
+            form: 2,
+            flags: 0,
+            body,
+        });
+        let (cluster, map) = test_support::cluster_and_map(&objects);
+        let streams = [
+            ("PSMcluster0", cluster),
+            ("PSMspacemap/0x00000000", map),
+            ("PSMtypetable", test_support::type_table(&classes, &[])),
+        ];
+        let result = decode(test_support::document(&streams));
+        assert_eq!(result.ir().design.features.len(), 1);
+        assert_eq!(
+            loss_codes(&result).contains(&"feature.navigator-tail-unread".to_owned()),
+            tail == 32
+        );
+    }
+}
+
+#[test]
 fn full_decode_reports_features_without_a_navigator() {
     let classes = ["ReferencePlaneObject", "CLSID_JMPart"];
     let objects = [
@@ -1934,3 +2044,60 @@ fn empty_display_stream_reports_unread_state() {
 }
 
 mod torus_sheet;
+
+#[test]
+fn shell_wire_members_keep_curves_and_millimetre_points() {
+    let result = decode_partition(test_support::wire_members_partition(false));
+    let ir = result.ir();
+    let shell = &ir.geometry.shells[0];
+    assert!(shell.unstated.is_none());
+    assert_eq!(
+        shell.wire_edges().collect::<Vec<_>>(),
+        [&ir.geometry.edges[0].id]
+    );
+    assert_eq!(
+        shell.free_vertices().collect::<Vec<_>>(),
+        [&ir.geometry.vertices[2].id]
+    );
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Wire
+    );
+    assert_eq!(ir.geometry.vertices.len(), 3);
+    assert_eq!(ir.geometry.points.len(), 3);
+    assert!(ir.geometry.edges[0].carrier.curve().is_some());
+    assert!(matches!(
+        &ir.geometry.curves[0].geometry,
+        cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_)
+        )
+    ));
+    for (point, expected) in ir.geometry.points.iter().zip([
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(2.0, 0.0, 0.0),
+        cadmpeg_ir::math::Point3::new(0.0, 3.0, 0.0),
+    ]) {
+        assert!(point.position().get().distance(expected) < 1.0e-9);
+    }
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "topology.wire-unsupported"));
+    assert_geometry_valid(ir);
+}
+
+#[test]
+fn broken_shell_edge_chain_keeps_read_members_and_marks_partial() {
+    let result = decode_partition(test_support::wire_members_partition(true));
+    assert!(charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::ChainTruncated
+    ));
+    assert_eq!(
+        result.ir().geometry.shells[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(result.ir().geometry.shells[0].wire_edges().count(), 1);
+    assert_geometry_valid(result.ir());
+}
