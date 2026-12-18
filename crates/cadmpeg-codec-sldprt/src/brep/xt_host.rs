@@ -1023,6 +1023,7 @@ fn derive_boundaries(
         .filter(|edge| edge.tolerance.is_some() && edge.curve().is_none())
         .count();
     extras.approximations.intersection_supports(model, solves)?;
+    extras.approximations.intersection_side_pcurves(model)?;
     extras.approximations.boundary_pcurves(model);
     for event in chart_approximations(&model.curves, &model.procedural_curves) {
         extras.approximations.record(event);
