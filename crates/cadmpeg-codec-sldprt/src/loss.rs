@@ -891,9 +891,18 @@ pub(crate) enum SldprtLossCode {
     /// face names a producer that no single earlier history record carries:
     /// the roster omits that entry.
     DesignPatternSeedsPartlyNamed,
+    /// Pattern seeds named by the producers that the copy faces wrap. A copy
+    /// face can name a feature that is not a seed: the copy faces of a seed
+    /// that is itself a pattern or a mirror also wrap the hops of the features
+    /// that the seed's copies repeat.
+    DesignPatternSeedsFromCopyFaces,
     /// Circular patterns whose stored copies contradict the axis that their
     /// objects state: the axis keeps its reference and no value.
     DesignPatternAxisContradicted,
+    /// Planar surfaces whose interval stores no edge selection: their two
+    /// defining component paths supply the boundary, which no stored result
+    /// tests.
+    DesignPlanarBoundaryDefiningPaths,
     /// Scales whose center word the decoder reads as the centroid or the
     /// model origin. Both readings are assumed.
     DesignScaleCenterAssumed,
@@ -1362,7 +1371,9 @@ impl SldprtLossCode {
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
             Self::DesignPatternSeedsPartlyNamed => "design.pattern-seeds-partly-named",
+            Self::DesignPatternSeedsFromCopyFaces => "design.pattern-seeds-from-copy-faces",
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
+            Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1694,7 +1705,9 @@ impl SldprtLossCode {
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternSeedsPartlyNamed
+            | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1891,7 +1904,9 @@ impl SldprtLossCode {
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternSeedsPartlyNamed
+            | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -2580,7 +2595,9 @@ mod tests {
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
                 "design.pattern-seeds-partly-named",
+                "design.pattern-seeds-from-copy-faces",
                 "design.pattern-axis-contradicted",
+                "design.planar-boundary-defining-paths",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",

@@ -204,6 +204,7 @@ fn pattern(
             && stored.property_seeds.is_none()
     );
     assert!(!noted(SldprtLossCode::DesignPatternSeedsPartlyNamed));
+    assert!(!noted(SldprtLossCode::DesignPatternSeedsFromCopyFaces));
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })))
@@ -1657,12 +1658,12 @@ fn copies_of_the_current_bodies_keep_the_axis_when_another_bodys_list_does_not()
     .is_none());
 }
 
-/// The seed targets of `Pattern1`, and whether the copy-identity loss is
-/// charged for it. Sketch1 (source 8) and Boss1 (source 12) precede the
-/// pattern (source 30). `hops` are the wrapped face lists. `walked` is the
-/// archive seed list. The copy-identity roster is Boss1 then Sketch1 when
-/// `copies` holds, and the circular identity roster is Boss1 when `identity`
-/// holds.
+/// The seed targets of `Pattern1`, and whether the copy-identity loss and the
+/// copy-face loss are charged for it. Sketch1 (source 8) and Boss1 (source 12)
+/// precede the pattern (source 30). `hops` are the wrapped face lists.
+/// `walked` is the archive seed list, `stated` its `Seeds` property. The
+/// copy-identity roster is Boss1 then Sketch1 when `copies` holds, and the
+/// circular identity roster is Boss1 when `identity` holds.
 fn face_roster(
     class: &str,
     dimensions: &[(&str, &str)],
@@ -1671,7 +1672,7 @@ fn face_roster(
     stated: Option<&str>,
     copies: bool,
     identity: bool,
-) -> (Vec<PickTarget>, bool, bool, FeatureId, FeatureId) {
+) -> (Vec<PickTarget>, bool, bool, bool, FeatureId, FeatureId) {
     use crate::brep::attrib::NativeIdentity;
     use cadmpeg_ir::ids::FaceId;
 
@@ -1789,6 +1790,7 @@ fn face_roster(
     (
         targets,
         loss(SldprtLossCode::DesignPatternSeedsFromCopies),
+        loss(SldprtLossCode::DesignPatternSeedsFromCopyFaces),
         loss(SldprtLossCode::DesignPatternSeedsPartlyNamed),
         timeline_feature(&timeline, "Sketch1").id.clone(),
         timeline_feature(&timeline, "Boss1").id.clone(),
@@ -1810,11 +1812,12 @@ fn copy_faces_name_the_one_seed_the_copy_identities_over_name() {
         ("moMirrorPattern_c", &mirror_indexed[..], &[][..]),
     ];
     for (class, hop, dimensions) in cases {
-        let (seeds, copies_loss, partly, sketch, boss) =
+        let (seeds, copies_loss, face_loss, partly, sketch, boss) =
             face_roster(class, dimensions, &[hop.to_vec()], None, None, true, false);
         assert_eq!(seeds, vec![PickTarget::FeatureResult(sketch.clone())]);
         assert!(!seeds.contains(&PickTarget::FeatureResult(boss)));
         assert!(!copies_loss);
+        assert!(face_loss);
         assert!(!partly);
     }
 }
@@ -1822,7 +1825,7 @@ fn copy_faces_name_the_one_seed_the_copy_identities_over_name() {
 #[test]
 fn a_walked_seed_list_names_the_seeds_ahead_of_the_copy_faces() {
     let hop = vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1];
-    let (seeds, copies_loss, partly, sketch, boss) = face_roster(
+    let (seeds, copies_loss, face_loss, partly, sketch, boss) = face_roster(
         "moLPattern_c",
         &[("D1", "3"), ("D3", "10")],
         &[hop],
@@ -1834,6 +1837,7 @@ fn a_walked_seed_list_names_the_seeds_ahead_of_the_copy_faces() {
     assert_eq!(seeds, vec![PickTarget::FeatureResult(boss)]);
     assert!(!seeds.contains(&PickTarget::FeatureResult(sketch)));
     assert!(!copies_loss);
+    assert!(!face_loss);
     assert!(!partly);
 }
 
@@ -1843,7 +1847,7 @@ fn copy_faces_name_seeds_in_the_order_they_first_name_them() {
         vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
         vec![57, 30, 201, 0, 0, 1, 74, 12, 100, 0, 2],
     ];
-    let (seeds, copies_loss, partly, sketch, boss) = face_roster(
+    let (seeds, copies_loss, face_loss, partly, sketch, boss) = face_roster(
         "moLPattern_c",
         &[("D1", "3"), ("D3", "10")],
         &hops,
@@ -1860,17 +1864,18 @@ fn copy_faces_name_seeds_in_the_order_they_first_name_them() {
         ]
     );
     assert!(!copies_loss);
+    assert!(face_loss);
     assert!(!partly);
 }
 
 #[test]
-fn copy_faces_name_a_circular_seed_ahead_of_its_generated_identity() {
+fn the_seed_reference_of_a_circular_pattern_names_it_ahead_of_its_copy_faces() {
     let hops = [
         vec![52, 30, 200, 0, 1, 74, 8, 100, 0, 1],
         vec![124, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
     ];
     for hop in hops {
-        let (seeds, copies_loss, partly, sketch, boss) = face_roster(
+        let (seeds, copies_loss, face_loss, partly, sketch, boss) = face_roster(
             "moCirPattern_c",
             &[("D1", "4"), ("D3", "360°")],
             &[hop],
@@ -1879,9 +1884,10 @@ fn copy_faces_name_a_circular_seed_ahead_of_its_generated_identity() {
             false,
             true,
         );
-        assert_eq!(seeds, vec![PickTarget::FeatureResult(sketch)]);
-        assert!(!seeds.contains(&PickTarget::FeatureResult(boss)));
+        assert_eq!(seeds, vec![PickTarget::FeatureResult(boss)]);
+        assert!(!seeds.contains(&PickTarget::FeatureResult(sketch)));
         assert!(!copies_loss);
+        assert!(!face_loss);
         assert!(!partly);
     }
 }
@@ -1889,7 +1895,7 @@ fn copy_faces_name_a_circular_seed_ahead_of_its_generated_identity() {
 #[test]
 fn a_stated_seed_roster_keeps_the_copy_faces_out() {
     let hop = vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1];
-    let (seeds, copies_loss, partly, sketch, boss) = face_roster(
+    let (seeds, copies_loss, face_loss, partly, sketch, boss) = face_roster(
         "moLPattern_c",
         &[("D1", "3"), ("D3", "10")],
         &[hop],
@@ -1901,6 +1907,7 @@ fn a_stated_seed_roster_keeps_the_copy_faces_out() {
     assert_eq!(seeds, vec![PickTarget::FeatureResult(boss)]);
     assert!(!seeds.contains(&PickTarget::FeatureResult(sketch)));
     assert!(!copies_loss);
+    assert!(!face_loss);
     assert!(!partly);
 }
 
@@ -1910,7 +1917,7 @@ fn a_copy_face_that_names_no_single_feature_charges_the_partial_roster() {
         vec![57, 30, 200, 0, 1, 0, 74, 8, 100, 0, 1],
         vec![57, 30, 201, 0, 0, 1, 74, 99, 100, 0, 2],
     ];
-    let (seeds, copies_loss, partly, sketch, boss) = face_roster(
+    let (seeds, copies_loss, face_loss, partly, sketch, boss) = face_roster(
         "moLPattern_c",
         &[("D1", "3"), ("D3", "10")],
         &hops,
@@ -1922,5 +1929,6 @@ fn a_copy_face_that_names_no_single_feature_charges_the_partial_roster() {
     assert_eq!(seeds, vec![PickTarget::FeatureResult(sketch)]);
     assert!(!seeds.contains(&PickTarget::FeatureResult(boss)));
     assert!(!copies_loss);
+    assert!(face_loss);
     assert!(partly);
 }

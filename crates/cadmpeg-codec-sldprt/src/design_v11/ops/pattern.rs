@@ -48,20 +48,21 @@ fn pattern_wraps(class: &str) -> Option<&'static [(u32, usize)]> {
 }
 
 /// The feature whose face a copy of `source` repeats, when `values` starts
-/// with a copy hop of that pattern and the next hop is present.
+/// with a copy hop of that pattern and the hop it wraps is present.
 fn wrapped_seed(values: &[u32], source: u32, wraps: &[(u32, usize)]) -> Option<u32> {
     let (_, width) = wraps
         .iter()
         .copied()
         .find(|(code, _)| values.first() == Some(code))?;
-    let inner = 4 + width;
-    if values.get(1) != Some(&source) || values.get(3) != Some(&0) {
+    let inner = copies::HOP_HEAD + width;
+    if values.get(copies::HOP_PRODUCER) != Some(&source) || values.get(copies::HOP_ZERO) != Some(&0)
+    {
         return None;
     }
-    if values.get(inner + 3) != Some(&0) {
+    if values.get(inner + copies::HOP_ZERO) != Some(&0) {
         return None;
     }
-    let producer = *values.get(inner + 1)?;
+    let producer = *values.get(inner + copies::HOP_PRODUCER)?;
     (producer != source).then_some(producer)
 }
 
@@ -160,7 +161,8 @@ impl Reader<'_> {
 
     /// The features that the seed list of the pattern holds, else the ones
     /// that its record states, else the ones that its copy faces repeat, else
-    /// the ones that its copy identities name.
+    /// the ones that its copy identities name. A roster that a stored relation
+    /// states is never replaced by a derived one.
     fn seeds(&mut self, operands: &PatternOperands<'_>) -> OrderedSelection {
         let context = self.context;
         let current = self.feature.id.clone();
@@ -232,11 +234,6 @@ impl Reader<'_> {
                 picks::text(source, None)
             });
             picks::named(seeds)
-        } else if let Some((faces, partly)) = self.copy_face_seeds() {
-            if partly {
-                self.out.partly_named_seeds.push(self.feature.id.clone());
-            }
-            picks::named(faces.into_iter().map(Some))
         } else if let Some(seed) = one(&operands.seeds) {
             if let Some(sources) = self.record.properties.get("Seeds") {
                 let selected = sources.trim().parse::<u32>().ok();
@@ -246,6 +243,12 @@ impl Reader<'_> {
                 }
             }
             picks::named(std::iter::once(result(seed)))
+        } else if let Some((faces, partly)) = self.copy_face_seeds() {
+            self.out.face_named_seeds.push(self.feature.id.clone());
+            if partly {
+                self.out.partly_named_seeds.push(self.feature.id.clone());
+            }
+            picks::named(faces.into_iter().map(Some))
         } else if operands.copied_seeds.is_empty() {
             None
         } else {

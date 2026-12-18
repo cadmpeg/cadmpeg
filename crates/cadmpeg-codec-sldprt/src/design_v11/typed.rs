@@ -800,8 +800,13 @@ pub(super) fn sketch_records_unread(
     if empty.is_empty() {
         return None;
     }
+    let (noun, verb) = if empty.len() == 1 {
+        ("sketch", "holds")
+    } else {
+        ("sketches", "hold")
+    };
     Some(SldprtLossCode::SketchRecordsUnread.note(format!(
-        "{} sketches that an extrude or a revolve picks hold no entity: no curve record of the \
+        "{} {noun} that an extrude or a revolve picks {verb} no entity: no curve record of the \
          sketch object gives a curve or a point of the sketch, so the curves the pick takes are \
          unread: {}",
         empty.len(),
