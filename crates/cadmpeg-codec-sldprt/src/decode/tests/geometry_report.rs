@@ -41,6 +41,21 @@ fn appearance_assignment_loss_retains_exact_text() {
 }
 
 #[test]
+fn assumed_face_target_retains_exact_text() {
+    let assumed = crate::appearance::AssumedFaceTarget {
+        owner_class: "moCompFace_c".to_owned(),
+        identity: "37:1482044371".to_owned(),
+        source_offset: 4096,
+        packed_hex: "00ede9e4".to_owned(),
+    };
+    let expected = "assumed appearance target: owner_class=moCompFace_c identity=37:1482044371 reason=the face it names stores no colour source_offset=4096 packed_hex=00ede9e4";
+    assert_eq!(
+        super::super::assumed_face_target_message(&assumed),
+        expected
+    );
+}
+
+#[test]
 fn conflicting_display_reference_retains_exact_text() {
     let candidates = [
         crate::brep::feature_source::FeatureSourceId::try_from(300).unwrap(),
@@ -63,7 +78,6 @@ fn only_sketch_owned_relation_records_without_constraints_are_counted() {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Sketch(Some(SketchId::mint("synthetic:test:id#sketch").unwrap())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     });
@@ -401,7 +415,6 @@ fn native_dimension_subtypes_are_reported() {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     });
@@ -456,6 +469,7 @@ fn geometry_report_surfaces_ambiguous_pcurve_loss() {
         solidworks: crate::container::SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     };
     let mut decoded = Brep::default();
     decoded.stats.ambiguous_pcurve_parameters = 2;
@@ -487,6 +501,7 @@ fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
         solidworks: crate::container::SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     };
     let mut decoded = Brep::default();
     decoded.stats.surface_solver_capped.push("coedge#1");

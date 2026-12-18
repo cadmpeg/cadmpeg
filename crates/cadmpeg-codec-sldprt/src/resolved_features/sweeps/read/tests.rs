@@ -2,6 +2,10 @@ use super::*;
 use crate::records::FeatureInputClass;
 use crate::resolved_features::sweeps::tests::{lane, operand};
 
+fn placed(lane: &FeatureInputLane, start: usize, end: usize) -> Operand {
+    path(lane, start, end).operand().cloned().unwrap()
+}
+
 fn input(circular: bool, repeated: bool) -> (FeatureInputLane, usize, usize) {
     let mut bytes = vec![0; 32];
     let (contact, source, options) = operand(&mut bytes, circular, repeated);
@@ -20,7 +24,7 @@ fn input(circular: bool, repeated: bool) -> (FeatureInputLane, usize, usize) {
 fn declared_and_repeated_general_curve_path_slots_have_the_same_source() {
     for repeated in [false, true] {
         let (lane, _, _) = input(false, repeated);
-        let path = path(&lane, 0, lane.native_payload.len()).unwrap();
+        let path = placed(&lane, 0, lane.native_payload.len());
         assert_eq!(path.source, Some(11));
         assert_eq!(path.radius_mm, None);
     }
@@ -30,7 +34,7 @@ fn declared_and_repeated_general_curve_path_slots_have_the_same_source() {
 fn circular_section_diameter_is_converted_to_radius_in_millimetres() {
     let (lane, _, _) = input(true, false);
     assert_eq!(
-        path(&lane, 0, lane.native_payload.len()).unwrap().radius_mm,
+        placed(&lane, 0, lane.native_payload.len()).radius_mm,
         Some(4.0)
     );
 }
@@ -39,7 +43,7 @@ fn circular_section_diameter_is_converted_to_radius_in_millimetres() {
 fn malformed_source_keeps_the_path_identity() {
     let (mut lane, source, _) = input(true, false);
     lane.native_payload[source + 32] = 0;
-    let operand = path(&lane, 0, lane.native_payload.len()).unwrap();
+    let operand = placed(&lane, 0, lane.native_payload.len());
     assert_eq!(operand.source, None);
     assert_eq!(operand.radius_mm, None);
 }
@@ -48,16 +52,21 @@ fn malformed_source_keeps_the_path_identity() {
 fn unreadable_section_keeps_the_source_and_path_record() {
     let (mut lane, _, options) = input(true, false);
     lane.native_payload[options + 90..options + 98].copy_from_slice(&f64::NAN.to_le_bytes());
-    let operand = path(&lane, 0, lane.native_payload.len()).unwrap();
+    let operand = placed(&lane, 0, lane.native_payload.len());
     assert_eq!(operand.source, Some(11));
     assert_eq!(operand.radius_mm, None);
-    assert!(path(&lane, 0, options).is_some());
+    assert!(path(&lane, 0, options).operand().is_some());
 }
 
+/// A wire contact whose body lies outside the owner's bytes supplies no path.
 #[test]
 fn a_contact_outside_the_owner_cannot_supply_the_path() {
     let (lane, _, _) = input(false, false);
-    assert!(path(&lane, 33, lane.native_payload.len()).is_none());
+    let contact = usize::try_from(lane.classes[0].offset).unwrap();
+    let body = contact + 6 + "moWireContact_c".len();
+    assert!(path(&lane, body + wire::LEN, lane.native_payload.len())
+        .operand()
+        .is_none());
 }
 
 #[test]
@@ -76,12 +85,12 @@ fn a_counted_snapshot_ends_before_the_sweep_options() {
     payload.splice(insertion..insertion, body);
     lane.native_payload = payload.into();
     assert_eq!(
-        path(&lane, 0, lane.native_payload.len()).unwrap().radius_mm,
+        placed(&lane, 0, lane.native_payload.len()).radius_mm,
         Some(4.0)
     );
     lane.native_payload[source + 52 + 33 + 6..source + 52 + 33 + 10]
         .copy_from_slice(&u32::MAX.to_le_bytes());
-    let path = path(&lane, 0, lane.native_payload.len()).unwrap();
+    let path = placed(&lane, 0, lane.native_payload.len());
     assert_eq!(path.source, Some(11));
     assert_eq!(path.radius_mm, None);
 }
@@ -93,7 +102,7 @@ fn an_extended_path_header_keeps_its_independent_word() {
         let mut payload = lane.native_payload.to_vec();
         payload.splice(source..source, header.to_le_bytes());
         lane.native_payload = payload.into();
-        let operand = path(&lane, 0, lane.native_payload.len()).unwrap();
+        let operand = placed(&lane, 0, lane.native_payload.len());
         assert_eq!(operand.source, Some(11));
         assert_eq!(operand.radius_mm, Some(4.0));
         assert!(operand.header_assumed);

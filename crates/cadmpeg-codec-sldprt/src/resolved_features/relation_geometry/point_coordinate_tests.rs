@@ -42,7 +42,6 @@ fn fixture(coordinates_m: [f64; 2]) -> (Node, Vec<SketchEntity>, FeatureInputLan
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(Some(sketch.clone())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -341,8 +340,9 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             histories: &native.feature_histories,
             lanes: &native.feature_input_lanes,
             pmi_dimensions: &[],
-            length_unit: None,
+            part: crate::history::configuration::PartStatement::default(),
             nodes: &nodes,
+            walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
         },
     )
     .unwrap();
@@ -515,15 +515,13 @@ impl Readings {
     }
 }
 
-/// A list-read curve record whose stored code is the horizontal relation,
+/// A list-read curve record whose +17 word reads as the horizontal relation,
 /// linked to `point`.
 fn listed_curve(id: &str, point: &str) -> crate::records::SketchInputEntity {
     let mut curve = marker(id, None);
     curve = curve.with_test_position(curve.ordinal(), 99);
     curve.reclassify(SketchInputKind::LineOrCircle);
     curve.listed_curve = Some(crate::records::ListedCurveOverride {
-        form: "line",
-        code: 4,
         stored: SketchInputKind::Relation(SketchRelationKind::Horizontal),
     });
     curve.links = crate::records::SketchInputLinks::new(
