@@ -344,7 +344,8 @@ fn sketch_entity_selection(
     }
     Ok(selected.ok_or("the sketch selection is empty")?)
 }
-/// The selected sketch line of a revolve axis.
+/// The selected sketch line of a revolve axis, a construction line or a line that a sketch
+/// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     line_axis(feature, sketches).map_err(|refusal| Refusal::new(Cause::Axis, refusal))
 }
@@ -352,11 +353,13 @@ pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) ->
 fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     let selected = sketch_entities(queries(feature, "axis")?, sketches, "EDGE")?;
     let [line] = selected.entities.as_slice() else {
-        return Err("a revolve axis needs exactly one sketch construction line".into());
+        return Err("a revolve axis needs exactly one sketch line".into());
     };
     let entity = sketch::find_entity(sketches, line.as_str()).ok_or("the axis line is missing")?;
-    if entity.geometry.kind() != "line" || !entity.construction {
-        return Err("the selected revolve axis is not a sketch construction line; this axis is not supported yet".into());
+    if entity.geometry.kind() != "line" {
+        return Err(
+            "the selected revolve axis is not a sketch line; this axis is not supported yet".into(),
+        );
     }
     let sketch = sketch::find(sketches, selected.sketch.as_str())
         .ok_or("the axis sketch has no resolved frame")?;
@@ -636,6 +639,14 @@ pub(super) fn validate_dependencies(
                     let native = text(operand, "featureId")?;
                     push_unique(&mut identities.feature_ids, native);
                     push_unique(&mut explicit, native);
+                }
+                if let Some(native) = operand
+                    .get("queryString")
+                    .and_then(Value::as_str)
+                    .and_then(sketch::dummy_plane_operation)
+                {
+                    push_unique(&mut identities.operation_ids, &format!("{native}.planeOp"));
+                    push_unique(&mut explicit, &native);
                 }
                 if operand.get("operationId").is_some() {
                     for operation in rows(operand, "operationId")? {
