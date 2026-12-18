@@ -32,6 +32,46 @@ fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
     )
 }
 
+/// The zero bytes that end at the class tag of a chamfered edge, where that tag stands within
+/// [`CHAMFER_EDGE_ZEROS_MAX`] bytes of the read position.
+fn zero_run_to_edge(r: &Reader<'_>) -> Res<Option<usize>> {
+    let mut zeros = 0;
+    while zeros < CHAMFER_EDGE_ZEROS_MAX && r.zeros(r.p + zeros, 1) {
+        zeros += 1;
+        if isclass(r, r.p + zeros, EF)? {
+            return Ok(Some(zeros));
+        }
+    }
+    Ok(None)
+}
+
+/// The lead of a chamfer's edge: the stated lead, or the zero bytes that end at a chamfered edge.
+/// The second form goes to `runs`, which the chamfer states as one assumption.
+fn edge_lead(r: &Reader<'_>, runs: &mut Vec<usize>) -> Res<Option<usize>> {
+    if let Some(pre) = chamfer_edge_lead(r)? {
+        return Ok(Some(pre));
+    }
+    let Some(zeros) = zero_run_to_edge(r)? else {
+        return Ok(None);
+    };
+    runs.push(zeros);
+    Ok(Some(zeros))
+}
+
+/// The assumption that a chamfer's zero-run edge leads record: one for the whole chamfer, with the
+/// number of edges they lead and the shortest and longest run.
+fn note_edge_zero_runs(r: &mut Reader<'_>, at: usize, runs: &[usize]) {
+    let (Some(&min), Some(&max)) = (runs.iter().min(), runs.iter().max()) else {
+        return;
+    };
+    r.layout_assumptions.push(format!(
+        "chamfer at {at}: assume the zero bytes before {} of its chamfered edges, in runs of {min} \
+         to {max} bytes, are the zero bytes that the record before each edge leaves, and that each \
+         edge follows them",
+        runs.len()
+    ));
+}
+
 /// The bytes `00 0a 00` that can stand before a chamfer's edge component.
 const CHAMFER_EDGE_LEAD: [u8; 3] = [0, 0x0a, 0];
 /// The zero bytes after a chamfer's last edge, before the u32 that precedes its end block.
@@ -43,6 +83,8 @@ const CHAMFER_END_ZEROS_SHORT: usize = 62;
 const CHAMFER_SHORT_TAIL: usize = 5;
 /// The largest u32 a chamfer writes before its end block.
 const CHAMFER_END_WORD_MAX: u32 = 2;
+/// The most zero bytes that a chamfer writes before a chamfered edge.
+const CHAMFER_EDGE_ZEROS_MAX: usize = 64;
 
 /// The most identity reps or edge references a chamfer's surface-identity tail lists.
 const CHAMFER_IDENTITY_ITEMS: u32 = 64;
@@ -130,32 +172,34 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
             displays(r, &mut dims)?;
         }
     }
-    if let Some(mut pre) = chamfer_edge_lead(r)? {
-        loop {
-            r.skip(pre);
+    let edge_at = r.p;
+    let mut runs = Vec::new();
+    let Some(mut pre) = edge_lead(r, &mut runs)? else {
+        return Err(bad(format!("chamfer form not read (EV-12) at +{}", r.p)));
+    };
+    loop {
+        r.skip(pre);
+        r.ptr(None)?;
+        while r.zeros(r.p, 2) && isclass(r, r.p + 2, EF)? {
+            // u16 `0` and a further chamfered edge.
+            r.skip(2);
             r.ptr(None)?;
-            while r.zeros(r.p, 2) && isclass(r, r.p + 2, EF)? {
-                // u16 `0` and a further chamfered edge.
-                r.skip(2);
-                r.ptr(None)?;
-            }
-            if !(r.zeros(r.p, 2) && isclass(r, r.p + 2, SUOBLIST)?) {
-                break;
-            }
+        }
+        if r.zeros(r.p, 2) && isclass(r, r.p + 2, SUOBLIST)? {
             // u16 `0`, a list and display objects, then a further group of edges.
             r.skip(2);
             r.ptr(None)?;
             displays(r, &mut dims)?;
-            match chamfer_edge_lead(r)? {
-                Some(next) if next > 0 => pre = next,
-                _ => break,
-            }
         }
-        let word = end(r)?;
-        n.set("word", V::from(word));
-        return Ok(n);
+        match edge_lead(r, &mut runs)? {
+            Some(next) if next > 0 => pre = next,
+            _ => break,
+        }
     }
-    Err(bad(format!("chamfer form not read (EV-12) at +{}", r.p)))
+    note_edge_zero_runs(r, edge_at, &runs);
+    let word = end(r)?;
+    n.set("word", V::from(word));
+    Ok(n)
 }
 
 /// The end of a chamfer after its last edge: a zero run, a little-endian u32 from `1` to
