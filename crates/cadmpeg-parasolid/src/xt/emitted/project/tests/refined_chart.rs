@@ -296,8 +296,12 @@ fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
         panic!("a B-spline pcurve");
     };
-    let poles = nurbs.knots().as_slice().len() - 2;
-    assert!(poles > 9, "{poles}");
+    let poles = nurbs.knots().as_slice().len() - usize::try_from(nurbs.degree()).unwrap() - 1;
+    assert!(
+        nurbs.degree() >= 3 || poles > 9,
+        "deg={} poles={poles}",
+        nurbs.degree()
+    );
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
     // The refined pcurve passes the circle within its stated tolerance.
@@ -347,10 +351,14 @@ fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
 
     let pcurve = &brep.pcurves[0];
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
-        panic!("expected refined line pcurve to become a B-spline polyline");
+        panic!("expected refined line pcurve to become a B-spline pcurve");
     };
-    let poles = nurbs.knots().as_slice().len() - 2;
-    assert!(poles > 9, "{poles}");
+    let poles = nurbs.knots().as_slice().len() - usize::try_from(nurbs.degree()).unwrap() - 1;
+    assert!(
+        nurbs.degree() >= 3 || poles > 9,
+        "deg={} poles={poles}",
+        nurbs.degree()
+    );
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
     for sample in 0..=100 {

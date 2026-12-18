@@ -19,14 +19,17 @@ type Set = HashSet<u32, FastBuildHasher>;
 #[derive(Default)]
 struct XmtDependencyTracker {
     forward: Index<(u16, Vec<u32>)>,
-    reverse: Index<Set>,
+    reverse: Index<Vec<u32>>,
 }
 
 impl XmtDependencyTracker {
     fn insert(&mut self, xmt: u32, kind: u16, mut targets: Vec<u32>) {
         targets.retain(|&target| target > 1);
         for &target in &targets {
-            self.reverse.entry(target).or_default().insert(xmt);
+            let users = self.reverse.entry(target).or_default();
+            if !users.contains(&xmt) {
+                users.push(xmt);
+            }
         }
         self.forward.insert(xmt, (kind, targets));
     }
@@ -37,7 +40,9 @@ impl XmtDependencyTracker {
         };
         for target in targets {
             if let Some(users) = self.reverse.get_mut(&target) {
-                users.remove(&xmt);
+                if let Some(pos) = users.iter().position(|&user| user == xmt) {
+                    users.swap_remove(pos);
+                }
                 if users.is_empty() {
                     self.reverse.remove(&target);
                 }
@@ -48,9 +53,16 @@ impl XmtDependencyTracker {
     /// The generations of a face and its supports include the boundary and
     /// control data they consume. Exclude list links between peer faces and
     /// body ownership links. Projected inputs are checked separately.
-    fn affected(&self, delta: &Delta<'_>, dirty: &mut Set) {
-        let mut pending: Vec<_> = delta.touched_xmt().collect();
-        let mut visited = Set::default();
+    fn affected(
+        &self,
+        delta: &Delta<'_>,
+        dirty: &mut Set,
+        visited: &mut Set,
+        pending: &mut Vec<u32>,
+    ) {
+        pending.clear();
+        pending.extend(delta.touched_xmt());
+        visited.clear();
         while let Some(xmt) = pending.pop() {
             if !visited.insert(xmt) {
                 continue;
@@ -116,9 +128,12 @@ pub(crate) fn generations(
     }
     let mut changes = Index::<Vec<usize>>::default();
     let mut remaining = primary.records().len().checked_mul(16)?;
+    let mut dirty = Set::default();
+    let mut visited = Set::default();
+    let mut pending = Vec::new();
     for (step, delta) in deltas.iter().enumerate() {
-        let mut dirty = Set::default();
-        graph.affected(delta, &mut dirty);
+        dirty.clear();
+        graph.affected(delta, &mut dirty, &mut visited, &mut pending);
         for xmt in delta.touched_xmt() {
             graph.remove(xmt);
             remaining = remaining.checked_add(16)?;
@@ -126,9 +141,9 @@ pub(crate) fn generations(
         for image in delta.content.older.iter().chain(&delta.content.restored) {
             graph.insert(image.index(), image.kind(), image.pointer_targets()?);
         }
-        graph.affected(delta, &mut dirty);
+        graph.affected(delta, &mut dirty, &mut visited, &mut pending);
         remaining = remaining.checked_sub(dirty.len())?;
-        for xmt in dirty {
+        for &xmt in &dirty {
             changes.entry(xmt).or_default().push(step);
         }
     }
@@ -148,7 +163,7 @@ mod tests {
         graph.insert(4, FIN, vec![8]);
         assert!(!graph.reverse.contains_key(&1));
         assert!(!graph.reverse.contains_key(&5));
-        assert_eq!(graph.reverse[&6].iter().copied().collect::<Vec<_>>(), [7]);
+        assert_eq!(graph.reverse[&6], [7]);
         assert!(graph.reverse[&8].contains(&4));
     }
 }

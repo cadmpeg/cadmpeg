@@ -112,45 +112,46 @@ pub(super) fn rebase(records: &mut [Record], segments: &[Range<usize>]) -> Resul
     for segment in segments {
         let definition_len = definition_count(&records[segment.clone()]);
         for record in &mut records[segment.clone()] {
-            let tokens = std::sync::Arc::get_mut(&mut record.tokens).ok_or_else(|| {
-                CodecError::malformed("SAT reference typing must own its token table")
-            })?;
-            for index in 0..tokens.len() {
-                let reference = matches!(tokens.get(index), Some(Token::SubtypeOpen))
-                    && (matches!(tokens.get(index + 1), Some(Token::Ident(name) | Token::SubIdent(name)) if name == "ref")
-                        || matches!(
-                            (tokens.get(index + 1), tokens.get(index + 2)),
-                            (Some(Token::Long(_)), Some(Token::SubtypeClose))
-                        ));
-                if reference {
-                    let value_index = if matches!(tokens.get(index + 1), Some(Token::Long(_))) {
-                        index + 1
-                    } else {
-                        index + 2
-                    };
-                    if let Some(Token::Long(value)) = tokens.get_mut(value_index) {
-                        *value = scoped_reference(
-                            *value,
-                            definition_base,
-                            definition_len,
-                            total_definitions,
-                        )
-                        .ok_or_else(|| {
-                            CodecError::malformed(
-                                "SAT subtype reference index overflows the combined table",
+            record.tokens.with_mut(|tokens| -> Result<(), CodecError> {
+                for index in 0..tokens.len() {
+                    let reference = matches!(tokens.get(index), Some(Token::SubtypeOpen))
+                        && (matches!(tokens.get(index + 1), Some(Token::Ident(name) | Token::SubIdent(name)) if name == "ref")
+                            || matches!(
+                                (tokens.get(index + 1), tokens.get(index + 2)),
+                                (Some(Token::Long(_)), Some(Token::SubtypeClose))
+                            ));
+                    if reference {
+                        let value_index = if matches!(tokens.get(index + 1), Some(Token::Long(_))) {
+                            index + 1
+                        } else {
+                            index + 2
+                        };
+                        if let Some(Token::Long(value)) = tokens.get_mut(value_index) {
+                            *value = scoped_reference(
+                                *value,
+                                definition_base,
+                                definition_len,
+                                total_definitions,
                             )
-                        })?;
+                            .ok_or_else(|| {
+                                CodecError::malformed(
+                                    "SAT subtype reference index overflows the combined table",
+                                )
+                            })?;
+                        }
+                    }
+                    if let Token::Ref(value) = &mut tokens[index] {
+                        *value =
+                            scoped_reference(*value, segment.start, segment.len(), total_records)
+                                .ok_or_else(|| {
+                                    CodecError::malformed(
+                                        "SAT entity reference index overflows the combined table",
+                                    )
+                                })?;
                     }
                 }
-                if let Token::Ref(value) = &mut tokens[index] {
-                    *value = scoped_reference(*value, segment.start, segment.len(), total_records)
-                        .ok_or_else(|| {
-                            CodecError::malformed(
-                                "SAT entity reference index overflows the combined table",
-                            )
-                        })?;
-                }
-            }
+                Ok(())
+            })?;
         }
         definition_base += definition_len;
     }

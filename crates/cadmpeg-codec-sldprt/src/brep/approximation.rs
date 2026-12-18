@@ -131,9 +131,14 @@ impl ApproximationCounts {
                 cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers::count,
             )
             .max(1);
+        let default_schedule = Schedule::default();
         let ordered = Schedule {
+            serial_span: if checks.len() >= 16 && workers > 1 {
+                std::time::Duration::ZERO
+            } else {
+                default_schedule.serial_span
+            },
             workers,
-            ..Schedule::default()
         }
         .ordered(
             checks.len(),

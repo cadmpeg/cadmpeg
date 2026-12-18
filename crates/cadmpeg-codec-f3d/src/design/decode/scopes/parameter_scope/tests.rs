@@ -5,6 +5,8 @@ use super::reference_table_ends_at;
 use crate::test_support::lp_utf16;
 use cadmpeg_core::serde_erase::json;
 
+mod assemble_tail;
+
 fn marked_named_combine(
     label: &str,
     associated: &[u32],
@@ -1520,6 +1522,13 @@ fn listed_type_guid_family_wins_over_stored_name() {
             DesignFeatureKind::try_from("CutPaste".to_owned()).ok()
         );
     }
+    assert_eq!(
+        super::scope_feature_kind(
+            "MoveBody",
+            super::family::from_type_guid("74479086-4D54-4F6B-9A6A-0804C300DA08").as_ref()
+        ),
+        Some(DesignFeatureKind::Move)
+    );
     assert_eq!(
         super::family::from_type_guid("1c037a07-4a15-43f6-abfc-bbf61b9038d4"),
         Some(DesignFeatureKind::Hole)

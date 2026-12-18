@@ -12,8 +12,8 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::xt::attribute::{
-    attribute_facts, omitted_entity_51_xmts, AttributeClass, AttributeFacts, AttributeFieldValue,
-    AttributeInstance, AttributeUnresolved,
+    omitted_entity_51_xmts, AttributeClass, AttributeFacts, AttributeFieldValue, AttributeInstance,
+    AttributeUnresolved,
 };
 use crate::xt::identity::{XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::node_kind::NodeKind;
@@ -145,14 +145,28 @@ pub fn stream_attributes(
     source: &[u8],
     ordinal: usize,
 ) -> Result<StreamAttributes, CodecError> {
+    let facts = crate::xt::attribute::attribute_facts(source)?;
+    let omitted = omitted_entity_51_xmts(source);
+    stream_attributes_with_preparsed(graph, ordinal, facts, &omitted)
+}
+
+/// [`stream_attributes`] reusing pre-parsed [`AttributeFacts`] and omitted type-51 identities.
+///
+/// # Errors
+///
+/// Returns [`CodecError`] when the attribute records exceed a decode limit.
+pub fn stream_attributes_with_preparsed(
+    graph: &Graph,
+    ordinal: usize,
+    mut facts: AttributeFacts,
+    omitted: &BTreeSet<u32>,
+) -> Result<StreamAttributes, CodecError> {
     let owners = graph
         .nodes()
         .fold(BTreeMap::<u32, Vec<NodeKind>>::new(), |mut owners, node| {
             owners.entry(node.xmt()).or_default().push(node.kind());
             owners
         });
-    let mut facts = attribute_facts(source)?;
-    let omitted = omitted_entity_51_xmts(source);
     let heads = LIST_OWNER_KINDS.into_iter().flat_map(|kind| {
         graph.of_kind(kind).filter_map(|node| {
             Some((
@@ -162,7 +176,7 @@ pub fn stream_attributes(
             ))
         })
     });
-    let lists = list_facts(heads, &facts, &omitted);
+    let lists = list_facts(heads, &facts, omitted);
     facts.unresolved.extend(lists);
     Ok(StreamAttributes {
         ordinal,
@@ -205,8 +219,11 @@ fn list_facts(
     facts: &AttributeFacts,
     omitted: &BTreeSet<u32>,
 ) -> Vec<AttributeUnresolved> {
-    let mut by_xmt = BTreeMap::<u32, Option<&AttributeInstance>>::new();
-    let mut unclassified_owners = BTreeSet::new();
+    use cadmpeg_ir::index::FastBuildHasher;
+    use std::collections::HashSet;
+    let mut by_xmt: HashMap<u32, Option<&AttributeInstance>, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(facts.instances.len(), FastBuildHasher::default());
+    let mut unclassified_owners: HashSet<u32, FastBuildHasher> = HashSet::default();
     for instance in &facts.instances {
         by_xmt
             .entry(u32::from(instance.xmt))
@@ -216,15 +233,20 @@ fn list_facts(
             unclassified_owners.insert(instance.owner_xmt);
         }
     }
-    let mut refused = omitted.clone();
+    let mut refused: HashSet<u32, FastBuildHasher> = HashSet::with_capacity_and_hasher(
+        omitted.len() + facts.unresolved.len(),
+        FastBuildHasher::default(),
+    );
+    refused.extend(omitted.iter().copied());
     refused.extend(facts.unresolved.iter().filter_map(|fact| match fact {
         AttributeUnresolved::InstanceRefused { xmt, .. } => *xmt,
         _ => None,
     }));
     let mut lists = Vec::new();
+    let mut visited: HashSet<u32, FastBuildHasher> = HashSet::default();
     for (offset, owner, head) in heads {
         let mut unresolved = unclassified_owners.contains(&owner);
-        let mut visited = BTreeSet::new();
+        visited.clear();
         let mut xmt = head;
         while !unresolved && xmt > 1 && visited.insert(xmt) {
             match by_xmt.get(&xmt) {

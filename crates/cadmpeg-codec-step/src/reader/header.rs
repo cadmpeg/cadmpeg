@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
-use crate::parse::{Exchange, HeaderRecord, Value};
+use crate::parse::{Exchange, HeaderRecord, RawRecord, Value};
+
+use super::RecordExt;
 
 /// One header attribute: its record, its parameter position, and its key.
 struct Field {
@@ -137,4 +139,74 @@ fn insert(attributes: &mut BTreeMap<NonBlankString, String>, key: String, value:
     if let Some(key) = NonBlankString::new(key) {
         attributes.insert(key, value);
     }
+}
+
+/// Decode protocol declarations without using them to select the file schema.
+pub(super) fn add_protocol_attributes(
+    exchange: &Exchange,
+    attributes: &mut BTreeMap<NonBlankString, String>,
+) -> super::Claims {
+    let mut claims = super::Claims::default();
+    for (id, record) in exchange.entities_any(&["APPLICATION_PROTOCOL_DEFINITION"]) {
+        if record.simple_name() != Some("APPLICATION_PROTOCOL_DEFINITION") {
+            continue;
+        }
+        let mut complete = record.parameters().len() == 4;
+        let mut fields = Vec::new();
+        for (position, field) in ["status", "application_interpreted_model_schema_name"]
+            .into_iter()
+            .enumerate()
+        {
+            let value = match record.parameter(position) {
+                Some(Value::String(bytes)) => exchange.decode_string(bytes).ok(),
+                _ => None,
+            };
+            if let Some(value) = value {
+                fields.push((field, value));
+            } else {
+                complete = false;
+            }
+        }
+        if let Some(Value::Integer(year)) = record.parameter(2) {
+            fields.push(("application_protocol_year", year.to_string()));
+        } else {
+            complete = false;
+        }
+        let application = match record.parameter(3) {
+            Some(Value::Reference(application)) => {
+                fields.push(("application", format!("#{application}")));
+                Some(*application)
+            }
+            _ => None,
+        };
+        let context = application.and_then(|id| exchange.records().get(id));
+        let application_name = context.and_then(|context| application_context(exchange, context));
+        if let Some(application_name) = application_name {
+            fields.push(("application_context.application", application_name));
+        } else {
+            complete = false;
+        }
+        for (field, value) in fields {
+            insert(
+                attributes,
+                format!("application_protocol_definition.{id}.{field}"),
+                value,
+            );
+        }
+        if complete {
+            claims.insert(id);
+            claims.extend(application);
+        }
+    }
+    claims
+}
+
+pub(super) fn application_context(exchange: &Exchange, record: &RawRecord) -> Option<String> {
+    if record.simple_name() != Some("APPLICATION_CONTEXT") {
+        return None;
+    }
+    let [Value::String(bytes)] = record.parameters() else {
+        return None;
+    };
+    exchange.decode_string(bytes).ok()
 }

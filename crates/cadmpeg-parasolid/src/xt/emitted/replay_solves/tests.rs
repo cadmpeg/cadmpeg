@@ -5,7 +5,7 @@ use std::cell::Cell;
 use cadmpeg_core::decode::{DecodeArena, DecodeDepth, DecodePolicy, ResourceLimits};
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point2, Vector3};
 
 use super::*;
 use cadmpeg_ir::geometry::SurfaceGeometry;
@@ -123,7 +123,7 @@ fn a_full_budget_evicts_the_entries_of_the_least_recent_state() {
     let replay = ReplaySolves::default();
     let calls = Cell::new(0);
     let solve = |word: u64| {
-        let mut key = InputKey::default();
+        let mut key = CompactInputKey::default();
         key.add([word].into_iter()).unwrap();
         replay.fit(
             &ctx,
@@ -158,7 +158,7 @@ fn a_budget_full_of_its_own_state_admits_what_fits_and_evicts_in_the_next_state(
     let replay = ReplaySolves::default();
     let calls = Cell::new(0);
     let solve = |word: u64, bytes: u64| {
-        let mut key = InputKey::default();
+        let mut key = CompactInputKey::default();
         key.add([word].into_iter()).unwrap();
         replay.fit(
             &ctx,
@@ -426,7 +426,7 @@ fn rail_order_hits_repeat_the_charge_and_changes_force_a_new_read() {
     let calls = Cell::new(0);
     let read = |mark| {
         let at = solves.at_mark(&baseline, mark);
-        let mut key = InputKey::default();
+        let mut key = CompactInputKey::default();
         at.version()
             .unwrap()
             .stamp(&mut key, "test:model:blend#7")
@@ -711,4 +711,85 @@ fn concurrency_budget_respects_state_workers() {
     let two_states = solves.reserve_state_workers_within(2, 4);
     assert_eq!(two_states.count, 2);
     assert_eq!(solves.fit_workers_within(4, 4).count(), 2);
+}
+
+#[test]
+fn rail_starts_at_positive_step_preserves_serial_charge_and_refusal_order() {
+    let mut baseline = StateBaseline::default();
+    baseline.marks.extend([(10, 0), (20, 1)]);
+    let baseline = Arc::new(baseline);
+    let solves = ReplaySolves::default();
+    let arena = DecodeArena::new();
+    let key_of = |slot: u64| {
+        let mut key = CompactInputKey::default();
+        key.add([slot].into_iter()).unwrap();
+        key
+    };
+
+    let warm_ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let warm = solves.at_mark(&baseline, 10);
+    warm.rail_order(&warm_ctx, Some(key_of(1)), || {
+        warm_ctx.admit_optional(0, 1, "rail-1")?;
+        Ok(Some(1))
+    })
+    .unwrap();
+
+    let tight = DecodePolicy {
+        limits: ResourceLimits {
+            max_entities: 2,
+            ..ResourceLimits::default()
+        },
+    };
+    let replay_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
+    let replay = solves.at_mark(&baseline, 20);
+    let calls = std::sync::Mutex::new(Vec::new());
+    let limit = ReplaySolves::rail_starts(
+        Some(&replay),
+        &replay_ctx,
+        4,
+        &[0u64, 1, 2],
+        |ctx, &slot| {
+            replay.rail_order(ctx, Some(key_of(slot)), || {
+                calls.lock().unwrap().push(slot);
+                let op = match slot {
+                    0 => "rail-0",
+                    1 => "rail-1",
+                    _ => "rail-2",
+                };
+                ctx.admit_optional(0, 1, op)?;
+                Ok(Some(usize::try_from(slot).unwrap()))
+            })
+        },
+    )
+    .unwrap_err();
+    assert_eq!(limit.operation, "rail-2");
+    assert!(calls.lock().unwrap().contains(&0));
+    assert!(!calls.lock().unwrap().contains(&1));
+}
+
+#[test]
+fn compact_input_key_accepts_over_32k_words_and_arc_cache_respects_budget() {
+    let mut key_a = CompactInputKey::default();
+    let mut key_b = CompactInputKey::default();
+    let large_words: Vec<u64> = (0_u64..40_000).collect();
+    let mut large_words_modified = large_words.clone();
+    large_words_modified[39_999] ^= 1;
+    key_a.add(large_words.iter().copied()).unwrap();
+    key_b.add(large_words_modified.iter().copied()).unwrap();
+    assert_ne!(key_a, key_b);
+
+    let solves = ReplaySolves::default();
+    assert!(Arc::strong_count(&Arc::new(0_u8)) >= 1);
+    let mut baseline = StateBaseline::default();
+    baseline.marks.extend([(1, 0)]);
+    let baseline = Arc::new(baseline);
+    let state = solves.at_mark(&baseline, 1);
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut large_key = CompactInputKey::default();
+    large_key.add(large_words.into_iter()).unwrap();
+    let value = state
+        .rail_order(&ctx, Some(large_key), || Ok(Some(7)))
+        .unwrap();
+    assert_eq!(value, Some(7));
 }

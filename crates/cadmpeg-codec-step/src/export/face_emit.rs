@@ -50,6 +50,10 @@ impl<'a, T> ArenaMap<'a, T> {
         Self(map)
     }
 
+    pub(super) fn key_of(&self, key: &str) -> Option<&'a str> {
+        self.0.get_key_value(key).map(|(&k, _)| k)
+    }
+
     pub(super) fn get(&self, key: &str) -> Option<&&'a T> {
         self.0.get(key).map(|(_, item)| item)
     }
@@ -72,10 +76,6 @@ impl<'a, T> ArenaMap<'a, T> {
 
     pub(super) fn values(&self) -> impl Iterator<Item = &'a T> + '_ {
         self.0.values().map(|&(_, item)| item)
-    }
-
-    pub(super) fn iter(&self) -> impl Iterator<Item = (&'a str, &'a T)> + '_ {
-        self.0.iter().map(|(&k, &(_, item))| (k, item))
     }
 }
 
@@ -208,10 +208,11 @@ impl<'a> ModelTables<'a> {
         })
     }
 
-    pub(super) fn precompute_directed_ranges(
+    pub(super) fn precompute_directed_ranges_with(
         &mut self,
         context: &DecodeContext<'_>,
         workers: usize,
+        support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
     ) {
         struct DirectedRangeJob<'a> {
             coedge: &'a str,
@@ -251,15 +252,7 @@ impl<'a> ModelTables<'a> {
                     let Some(face_loops) = face.loops.boundary() else {
                         continue;
                     };
-                    for loop_id in face_loops
-                        .iter()
-                        .filter(|id| !self.seam_rings.contains_key(id.as_str()))
-                        .chain(
-                            face_loops
-                                .iter()
-                                .filter(|id| self.seam_rings.contains_key(id.as_str())),
-                        )
-                    {
+                    for loop_id in face_loops {
                         let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
                             continue;
                         };
@@ -311,8 +304,6 @@ impl<'a> ModelTables<'a> {
         if jobs.len() < 2 {
             return;
         }
-        let support_feet =
-            std::sync::Arc::<cadmpeg_ir::eval::nurbs_projection::SupportFeet>::default();
         let forks = context.fork_each(workers, &jobs, |fork_ctx, job| {
             let value = support_feet
                 .scope(|| {
@@ -340,12 +331,21 @@ impl<'a> ModelTables<'a> {
         }
     }
 
-    pub(super) fn loop_pcurve_period_shifts(
+    pub(super) fn loop_pcurve_period_shifts_parallel(
         &self,
         context: &DecodeContext<'_>,
+        workers: usize,
+        support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
     ) -> Result<FastMap<&'a str, [f64; 2]>, ResourceLimit> {
-        let mut shifts = FastMap::default();
-        for face in self.faces.values() {
+        let mut candidates = Vec::new();
+        for face in &self.ir.geometry.faces {
+            if !self
+                .faces
+                .get(face.id.as_str())
+                .is_some_and(|&cur| std::ptr::eq(cur, face))
+            {
+                continue;
+            }
             let Some(surface) = self
                 .surfaces
                 .get(face.surface.as_str())
@@ -355,9 +355,16 @@ impl<'a> ModelTables<'a> {
                 continue;
             };
             let periods = pcurves::surface_periods(surface);
-            if periods == [None, None] {
-                continue;
+            if periods != [None, None] {
+                candidates.push((face, periods));
             }
+        }
+        let mut shifts = FastMap::default();
+        let eval_face = |ctx: &DecodeContext<'_>,
+                         face: &'a Face,
+                         periods: [Option<f64>; 2]|
+         -> Result<Vec<(&'a str, [f64; 2])>, ResourceLimit> {
+            let mut local = Vec::new();
             for loop_id in face.loops.stated() {
                 let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
                     continue;
@@ -365,7 +372,7 @@ impl<'a> ModelTables<'a> {
                 let Some(ends) = lp
                     .coedges()
                     .iter()
-                    .map(|coedge_id| self.coedge_pcurve_ends(context, coedge_id.as_str()))
+                    .map(|coedge_id| self.coedge_pcurve_ends(ctx, coedge_id.as_str()))
                     .collect::<Result<Option<Vec<_>>, _>>()?
                 else {
                     continue;
@@ -376,10 +383,42 @@ impl<'a> ModelTables<'a> {
                     .zip(pcurves::loop_period_shifts(&ends, periods))
                 {
                     if shift != [0.0, 0.0] {
-                        shifts.insert(coedge_id.as_str(), shift);
+                        local.push((coedge_id.as_str(), shift));
                     }
                 }
             }
+            Ok(local)
+        };
+        let mut committed = 0usize;
+        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
+            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(face, periods)| {
+                support_feet
+                    .scope(|| {
+                        cadmpeg_ir::eval::with_section_memo(|| eval_face(fork_ctx, face, periods))
+                    })
+                    .ok()
+            });
+            for forked in forks {
+                if !context.commit_fork(&forked) {
+                    break;
+                }
+                committed += 1;
+                for (coedge_id, shift) in forked.value {
+                    shifts.insert(coedge_id, shift);
+                }
+            }
+        }
+        if committed < candidates.len() {
+            support_feet.scope(|| {
+                cadmpeg_ir::eval::with_section_memo(|| {
+                    for &(face, periods) in &candidates[committed..] {
+                        for (coedge_id, shift) in eval_face(context, face, periods)? {
+                            shifts.insert(coedge_id, shift);
+                        }
+                    }
+                    Ok(())
+                })
+            })?;
         }
         Ok(shifts)
     }
@@ -411,13 +450,20 @@ impl<'a> ModelTables<'a> {
         let Some((surface, _)) = self.coedge_faces.get(coedge.id.as_str()).copied() else {
             return Ok(None);
         };
-        let directed = self.directed_use_range(
-            context,
-            &pcurve.geometry,
-            use_.parameter_range,
-            surface,
-            edge,
-        )?;
+        let directed = if let Some(&precomputed) = self
+            .precomputed_directed_ranges
+            .get(&(coedge.id.as_str(), 0))
+        {
+            precomputed
+        } else {
+            self.directed_use_range(
+                context,
+                &pcurve.geometry,
+                use_.parameter_range,
+                surface,
+                edge,
+            )?
+        };
         let aligned = pcurves::align_spline_to_edge(&lowered, directed, edge);
         let at = |parameter: f64| {
             Ok::<_, ResourceLimit>(
@@ -512,39 +558,116 @@ impl<'a> ModelTables<'a> {
         vertex.is_some()
     }
 
-    pub(super) fn seam_rings(
+    pub(super) fn seam_rings_parallel(
         &self,
         context: &DecodeContext<'_>,
+        workers: usize,
+        support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
     ) -> Result<FastMap<&'a str, SeamRing<'a>>, ResourceLimit> {
-        let mut rings = FastMap::default();
-        for (loop_id, lp) in self.loops.iter() {
+        let mut candidates = Vec::new();
+        for lp in &self.ir.geometry.loops {
+            if !self
+                .loops
+                .get(lp.id.as_str())
+                .is_some_and(|&cur| std::ptr::eq(cur, lp))
+            {
+                continue;
+            }
             if matches!(lp.boundary, LoopBoundary::Ring(_))
                 && self.has_single_vertex_edge(lp)
                 && !self.is_point_loop(lp)
             {
-                if let Some(ring) = self.seam_loop(context, lp)? {
+                candidates.push((lp.id.as_str(), lp));
+            }
+        }
+        let mut rings = FastMap::default();
+        let mut committed = 0usize;
+        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
+            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(_, lp)| {
+                support_feet
+                    .scope(|| cadmpeg_ir::eval::with_section_memo(|| self.seam_loop(fork_ctx, lp)))
+                    .ok()
+            });
+            for (&(loop_id, _), forked) in candidates.iter().zip(forks) {
+                if !context.commit_fork(&forked) {
+                    break;
+                }
+                committed += 1;
+                if let Some(ring) = forked.value {
                     rings.insert(loop_id, ring);
                 }
             }
         }
+        if committed < candidates.len() {
+            support_feet.scope(|| {
+                cadmpeg_ir::eval::with_section_memo(|| {
+                    for &(loop_id, lp) in &candidates[committed..] {
+                        if let Some(ring) = self.seam_loop(context, lp)? {
+                            rings.insert(loop_id, ring);
+                        }
+                    }
+                    Ok(())
+                })
+            })?;
+        }
         Ok(rings)
     }
 
-    pub(super) fn collapsed_curveless_coedges(
+    pub(super) fn collapsed_curveless_coedges_parallel(
         &self,
         context: &DecodeContext<'_>,
+        workers: usize,
+        support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
     ) -> Result<BTreeSet<&'a str>, ResourceLimit> {
-        let mut collapsed = BTreeSet::new();
-        for (coedge_id, coedge) in self.coedges.iter() {
+        let mut candidates = Vec::new();
+        for coedge in &self.ir.geometry.coedges {
+            if !self
+                .coedges
+                .get(coedge.id.as_str())
+                .is_some_and(|&cur| std::ptr::eq(cur, coedge))
+            {
+                continue;
+            }
             let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
                 continue;
             };
-            if edge.curve().is_none()
-                && single_vertex(edge).is_some()
-                && self.pcurves_collapse_to(context, coedge, edge)?
-            {
-                collapsed.insert(coedge_id);
+            if edge.curve().is_none() && single_vertex(edge).is_some() {
+                candidates.push((coedge.id.as_str(), coedge, edge));
             }
+        }
+        let mut collapsed = BTreeSet::new();
+        let mut committed = 0usize;
+        if workers >= 2 && candidates.len() >= 2 && context.resource_refusal().is_none() {
+            let forks = context.fork_each(workers, &candidates, |fork_ctx, &(_, coedge, edge)| {
+                support_feet
+                    .scope(|| {
+                        cadmpeg_ir::eval::with_section_memo(|| {
+                            self.pcurves_collapse_to(fork_ctx, coedge, edge)
+                        })
+                    })
+                    .ok()
+            });
+            for (&(coedge_id, _, _), forked) in candidates.iter().zip(forks) {
+                if !context.commit_fork(&forked) {
+                    break;
+                }
+                committed += 1;
+                if forked.value {
+                    collapsed.insert(coedge_id);
+                }
+            }
+        }
+        if committed < candidates.len() {
+            support_feet.scope(|| {
+                cadmpeg_ir::eval::with_section_memo(|| {
+                    for &(coedge_id, coedge, edge) in &candidates[committed..] {
+                        if self.pcurves_collapse_to(context, coedge, edge)? {
+                            collapsed.insert(coedge_id);
+                        }
+                    }
+                    Ok(())
+                })
+            })?;
         }
         Ok(collapsed)
     }
