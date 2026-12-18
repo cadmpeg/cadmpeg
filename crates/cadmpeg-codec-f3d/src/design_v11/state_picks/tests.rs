@@ -16,6 +16,7 @@ use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, Identity, ProductDefinitionId};
 use cadmpeg_ir::products::{ProductDefinition, Storage};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face};
 use cadmpeg_ir::validate::validate_neutral;
@@ -240,8 +241,18 @@ fn entity_matches_slot_handles_root_member_and_multi_blob_ids() {
     ));
 }
 
-#[test]
-fn resolves_combine_body_picks_across_stateless_feature_and_refreshes_loss() {
+/// A Combine whose target picks body recipe 101 (slot 1) and whose tools pick
+/// body recipe 102 at `tool_slot`, after pick resolution: the design, the
+/// features that the resolution returns, the marks, and the losses.
+fn combine_resolution(
+    tool_slot: Option<i64>,
+) -> (
+    CadIr,
+    FeatureId,
+    BTreeSet<FeatureId>,
+    Vec<Mark>,
+    Vec<LossNote>,
+) {
     let extrude = feature(
         "f3d:model:feature#extrude-1",
         None,
@@ -355,14 +366,14 @@ fn resolves_combine_body_picks_across_stateless_feature_and_refreshes_loss() {
         .push(body_recipe(101, 0, Some(1)));
     records
         .design_body_recipe_operands
-        .push(body_recipe(102, 1, Some(2)));
+        .push(body_recipe(102, 1, tool_slot));
 
     let mut marks: Vec<Mark> = Vec::new();
     let mut losses = vec![F3dLossCode::FeatureDesignOperandNative.note(format!(
         "feature {combine_id}: the design operation states all or part of target, tools in the terms of the source alone."
     ))];
 
-    resolve(
+    let cleared = resolve(
         &mut ir,
         &records,
         &scope_def,
@@ -376,6 +387,15 @@ fn resolves_combine_body_picks_across_stateless_feature_and_refreshes_loss() {
     )
     .unwrap();
 
+    (ir, combine_id, cleared, marks, losses)
+}
+
+#[test]
+fn resolves_combine_body_picks_across_stateless_feature_and_refreshes_loss() {
+    let (mut ir, combine_id, cleared, marks, losses) = combine_resolution(Some(2));
+    let body_1 = BodyId::mint("f3d:brep:entity#1").unwrap();
+    let body_2 = BodyId::mint("f3d:brep:entity#2").unwrap();
+    assert_eq!(cleared, BTreeSet::from([combine_id.clone()]));
     let combine_feat = ir
         .design
         .features
@@ -418,6 +438,19 @@ fn resolves_combine_body_picks_across_stateless_feature_and_refreshes_loss() {
         .filter(|finding| finding.severity == Severity::Error)
         .collect();
     assert!(errors.is_empty(), "expected clean IR, got: {errors:#?}");
+}
+
+#[test]
+fn a_combine_whose_tools_stay_native_is_not_returned_as_cleared() {
+    let (_, combine_id, cleared, _, losses) = combine_resolution(None);
+    assert!(cleared.is_empty(), "{cleared:?}");
+    let native = format!(
+        "feature {combine_id}: the design operation states all or part of tools in the terms of the source alone."
+    );
+    assert!(
+        losses.iter().any(|loss| loss.message == native),
+        "{losses:?}"
+    );
 }
 
 #[test]
