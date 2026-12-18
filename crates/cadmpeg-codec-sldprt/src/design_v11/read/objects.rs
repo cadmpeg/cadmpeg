@@ -31,6 +31,7 @@ use crate::resolved_features::terminations::{
 };
 
 pub(in crate::design_v11) struct Objects<'a> {
+    pub(in crate::design_v11) hole_bodies: HashMap<String, Vec<u32>>,
     /// The translation of each body move.
     pub(in crate::design_v11) body_moves: BTreeMap<String, [Length; 3]>,
     pub(in crate::design_v11) combines: HashMap<String, CombineSelection>,
@@ -157,7 +158,29 @@ impl<'a> Objects<'a> {
                 }
             }
         }
+        let mut hole_bodies = HashMap::new();
+        for record in histories.iter().flat_map(|history| &history.features) {
+            if classify(record) != Some(FeatureClass::Hole) {
+                continue;
+            }
+            let Some(object) = record.source_value() else {
+                continue;
+            };
+            let mut scopes = lanes
+                .iter()
+                .filter(|lane| {
+                    crate::resolved_features::scalars::feature_object_name(record, lane).is_some()
+                })
+                .map(|lane| witnessed.exact_profiles.hole_scope(&lane.id, object));
+            let Some(Some(ids)) = scopes.next() else {
+                continue;
+            };
+            if scopes.all(|scope| scope == Some(ids)) {
+                hole_bodies.insert(record.id.clone(), ids.to_vec());
+            }
+        }
         Ok(Self {
+            hole_bodies,
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
             drafts: draft_operands_of(histories, lanes)?,

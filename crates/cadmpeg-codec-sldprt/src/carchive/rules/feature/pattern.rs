@@ -179,7 +179,7 @@ pub(super) fn pattern_body_block(
     })();
     match result {
         Ok(block) => Ok(Some(block)),
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             reader.restore(saved);
             Ok(None)
@@ -254,7 +254,7 @@ pub(super) fn pattern_body_end(
             );
             Ok(Some(value))
         }
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             reader.restore(saved);
             Ok(None)

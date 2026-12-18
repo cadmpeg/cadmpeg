@@ -69,6 +69,7 @@ pub(super) fn frame(
         .get("queryString")
         .and_then(Value::as_str)
         .is_some_and(|s| s.contains("qCompressed("))
+        || compressed::is_plain_dummy(query)
     {
         let resolved = compressed::resolved(query)?;
         if resolved.get("queryType").and_then(Value::as_str) == Some("CAP_FACE") {
