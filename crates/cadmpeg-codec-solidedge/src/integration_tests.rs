@@ -2,6 +2,8 @@
 
 mod reference_planes;
 
+mod family_assemblies;
+
 use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
