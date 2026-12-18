@@ -63,7 +63,8 @@ const RADIAN_TYPE: [u8; 16] = [
 const DEGREE_TYPE: [u8; 16] = [
     0xf0, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
-const GRAD_TYPE: [u8; 16] = [
+/// The second degree type; the degree has two record types.
+const SECOND_DEGREE_TYPE: [u8; 16] = [
     0xf6, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
 const DIMENSIONLESS_TYPE: [u8; 16] = [
@@ -493,20 +494,18 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc unit record",
                     )
                 })
-            } else if let Some((dimension, symbol, scale)) = base_unit(record.type_id) {
-                parse_base_unit(record.payload, version, dimension, symbol, scale).and_then(
-                    |value| {
-                        push_record(
-                            ctx,
-                            &mut inventory.units,
-                            value,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor PmDc unit record",
-                        )
-                    },
-                )
+            } else if let Some((dimension, scale)) = base_unit(record.type_id) {
+                parse_base_unit(record.payload, version, dimension, scale).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.units,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc unit record",
+                    )
+                })
             } else {
                 if has_unscaled_base_unit_layout(record.payload) {
                     inventory.opaque_base_units.insert(
@@ -1476,8 +1475,7 @@ fn parse_base_unit(
     source: View<'_>,
     version: u8,
     dimension: PmDcUnitDimension,
-    symbol: &str,
-    scale_to_internal: f64,
+    scale: BaseUnitScale,
 ) -> Result<PmDcUnitPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("base-unit header value")?;
@@ -1485,6 +1483,15 @@ fn parse_base_unit(
     let magnitude = cursor.f64("base-unit magnitude")?;
     let factor = cursor.f64("base-unit factor")?;
     cursor.finish("base unit")?;
+    let (symbol, scale_to_internal) = match scale {
+        BaseUnitScale::TypeId(symbol, scale) => (symbol, scale),
+        BaseUnitScale::Magnitude => metre_unit(magnitude.get()).ok_or_else(|| {
+            CodecError::Malformed(format!(
+                "Inventor PmDc metre base unit states magnitude {}",
+                magnitude.get()
+            ))
+        })?,
+    };
     Ok(PmDcUnitPayload {
         save_version_major: version,
         header_value,
@@ -1501,27 +1508,48 @@ fn parse_base_unit(
     })
 }
 
-fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, &'static str, f64)> {
+/// Where a base-unit record states the internal value of one displayed unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BaseUnitScale {
+    /// The record type states the symbol and the scale.
+    TypeId(&'static str, f64),
+    /// The record's `magnitude` states its size in metres.
+    Magnitude,
+}
+
+fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
     match type_id {
-        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, "mm", 0.1)),
-        METRE_TYPE => Some((PmDcUnitDimension::Length, "m", 100.0)),
-        INCH_TYPE => Some((PmDcUnitDimension::Length, "in", 2.54)),
-        FOOT_TYPE => Some((PmDcUnitDimension::Length, "ft", 30.48)),
-        RADIAN_TYPE => Some((PmDcUnitDimension::Angle, "rad", 1.0)),
-        DEGREE_TYPE => Some((
-            PmDcUnitDimension::Angle,
-            "deg",
-            std::f64::consts::PI / 180.0,
+        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
+        METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
+        INCH_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("in", 2.54))),
+        FOOT_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId("ft", 30.48),
         )),
-        GRAD_TYPE => Some((
+        RADIAN_TYPE => Some((PmDcUnitDimension::Angle, BaseUnitScale::TypeId("rad", 1.0))),
+        DEGREE_TYPE | SECOND_DEGREE_TYPE => Some((
             PmDcUnitDimension::Angle,
-            "grad",
-            std::f64::consts::PI / 200.0,
+            BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0),
         )),
-        DIMENSIONLESS_TYPE => Some((PmDcUnitDimension::Dimensionless, "", 1.0)),
-        UNITLESS_TYPE => Some((PmDcUnitDimension::Dimensionless, "ul", 1.0)),
+        DIMENSIONLESS_TYPE => Some((
+            PmDcUnitDimension::Dimensionless,
+            BaseUnitScale::TypeId("", 1.0),
+        )),
+        UNITLESS_TYPE => Some((
+            PmDcUnitDimension::Dimensionless,
+            BaseUnitScale::TypeId("ul", 1.0),
+        )),
         _ => None,
     }
+}
+
+/// The symbol and internal value of one displayed unit of a metre base-unit
+/// record, from the magnitude that states the unit in metres.
+fn metre_unit(magnitude: f64) -> Option<(&'static str, f64)> {
+    [(0.001, "mm", 0.1), (0.01, "cm", 1.0), (1.0, "m", 100.0)]
+        .into_iter()
+        .find(|(metres, _, _)| (magnitude / metres - 1.0).abs() < 1e-9)
+        .map(|(_, symbol, scale)| (symbol, scale))
 }
 
 /// The text that opens a unary node; `)` closes it.
@@ -1613,6 +1641,18 @@ impl RecordPayload for PmDcUnitPayload {
 /// `PmBRepSegment`, and the parameter table that model root owns.
 #[cfg(test)]
 pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(DIMENSIONLESS_TYPE, 1.0, 1.0)
+}
+
+/// The [`ratio_parameter_records`] records for a parameter named `ratio` whose
+/// literal, nominal, and model value is `number`, and whose base-unit record
+/// of type `base_type` carries `magnitude`.
+#[cfg(test)]
+pub(crate) fn value_parameter_records(
+    base_type: [u8; 16],
+    magnitude: f64,
+    number: f64,
+) -> [([u8; 16], Vec<u8>); 6] {
     use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 
     let header = |bytes: &mut Vec<u8>| {
@@ -1621,7 +1661,7 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     };
     let mut base = Vec::new();
     header(&mut base);
-    base.extend_from_slice(&1.0_f64.to_le_bytes());
+    base.extend_from_slice(&magnitude.to_le_bytes());
     base.extend_from_slice(&1.0_f64.to_le_bytes());
 
     let mut unit = Vec::new();
@@ -1646,7 +1686,7 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     let mut literal = Vec::new();
     header(&mut literal);
     push_u32(&mut literal, 2);
-    literal.extend_from_slice(&1.0_f64.to_le_bytes());
+    literal.extend_from_slice(&number.to_le_bytes());
     push_u16(&mut literal, 0);
     push_u32(&mut literal, 0);
 
@@ -1662,8 +1702,8 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     for value in [0, 2, 3] {
         push_u32(&mut parameter, value);
     }
-    parameter.extend_from_slice(&1.0_f64.to_le_bytes());
-    parameter.extend_from_slice(&1.0_f64.to_le_bytes());
+    parameter.extend_from_slice(&number.to_le_bytes());
+    parameter.extend_from_slice(&number.to_le_bytes());
     push_u16(&mut parameter, 0);
     parameter.extend_from_slice(&(-1_i16).to_le_bytes());
 
@@ -1705,7 +1745,7 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     push_u32(&mut table, parameter_reference);
 
     [
-        (DIMENSIONLESS_TYPE, base),
+        (base_type, base),
         (UNIT_TYPE, unit),
         (EXPRESSION_VALUE_TYPE, literal),
         (PARAMETER_FULL_TYPE, parameter),
@@ -1714,18 +1754,25 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     ]
 }
 
+/// The [`ratio_parameter_records`] records for a parameter whose base unit is
+/// the metre type stating `magnitude` metres and whose value is `number`.
+#[cfg(test)]
+pub(crate) fn metre_parameter_records(magnitude: f64, number: f64) -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(METRE_TYPE, magnitude, number)
+}
+
 #[cfg(test)]
 mod tests {
     use super::ParameterValue;
     use super::{
-        base_unit, bounded_expression_loss, close_parameter_graph, inventory,
+        base_unit, bounded_expression_loss, close_parameter_graph, inventory, metre_unit,
         parse_binary_expression, parse_function_expression, parse_parameter,
         parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
-        DesignInventory, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
+        BaseUnitScale, DesignInventory, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
         PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation,
-        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, DIMENSIONLESS_TYPE,
-        EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
-        EXPRESSION_VALUE_TYPE, GRAD_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE,
+        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE,
+        DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
+        EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE,
         UNIT_TYPE,
     };
     use crate::container::InventorContainer;
@@ -1900,20 +1947,36 @@ mod tests {
     }
 
     #[test]
-    fn grad_units_use_a_four_hundredth_turn_and_the_grad_symbol() {
-        let (dimension, symbol, scale) = base_unit(GRAD_TYPE).expect("grad unit is supported");
-        assert_eq!(dimension, PmDcUnitDimension::Angle);
-        assert_eq!(symbol, "grad");
-        assert_eq!(scale, std::f64::consts::PI / 200.0);
+    fn both_degree_types_are_the_degree() {
+        for type_id in [DEGREE_TYPE, SECOND_DEGREE_TYPE] {
+            assert_eq!(
+                base_unit(type_id),
+                Some((
+                    PmDcUnitDimension::Angle,
+                    BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0)
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn metre_base_units_take_their_unit_from_the_stated_magnitude() {
+        assert_eq!(metre_unit(0.001), Some(("mm", 0.1)));
+        assert_eq!(metre_unit(0.01), Some(("cm", 1.0)));
+        assert_eq!(metre_unit(1.0), Some(("m", 100.0)));
+        assert_eq!(metre_unit(0.0254), None);
+        assert_eq!(metre_unit(f64::NAN), None);
     }
 
     #[test]
     fn unitless_units_are_dimensionless_with_the_ul_symbol() {
-        let (dimension, symbol, scale) =
-            base_unit(super::UNITLESS_TYPE).expect("unitless unit is supported");
-        assert_eq!(dimension, PmDcUnitDimension::Dimensionless);
-        assert_eq!(symbol, "ul");
-        assert_eq!(scale, 1.0);
+        assert_eq!(
+            base_unit(super::UNITLESS_TYPE),
+            Some((
+                PmDcUnitDimension::Dimensionless,
+                BaseUnitScale::TypeId("ul", 1.0)
+            ))
+        );
     }
 
     #[test]
