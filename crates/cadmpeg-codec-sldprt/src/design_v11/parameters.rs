@@ -59,13 +59,13 @@
 //! another record (a `ResolvedFeatures` scalar, a PMI dimension, a Move Face
 //! translation) is a parameter of its feature under the decoder's id, its
 //! literal the stored value (§5.12). A feature-tree node outside the timeline
-//! (the annotations node, a detail folder) states a parameter for each
-//! dimension its own record lists and for each dimension the decoder read
-//! from another record. Its other parameter keys are the fields of its own
-//! record (`docs/formats/sldprt.md` §2), which state no parameter, and its
-//! native record keeps their values. A dimension that the node itself lists
-//! has no owner that §5.12 types: the
-//! `design.parameter-owner-outside-timeline` note names it.
+//! (the annotations node, a detail folder) holds a parameter for each dimension
+//! its own record lists and for each dimension the decoder read from another
+//! record, and no such parameter has an owner that §5.12 types: the design
+//! states none of them and the `design.parameter-owner-outside-timeline` note
+//! names each. Its other parameter keys are the fields of its own record
+//! (`docs/formats/sldprt.md` §2), which state no parameter, and its native
+//! record keeps their values.
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroI8;

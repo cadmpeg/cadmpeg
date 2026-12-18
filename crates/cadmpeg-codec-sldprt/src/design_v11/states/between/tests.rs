@@ -900,3 +900,128 @@ fn single_replay_ahead_matches_serial_and_refusal() {
         }
     }
 }
+
+/// The dome of a feature that picks the face whose stored list is `values`.
+fn face_pick(values: &[u32]) -> FeatureOperation {
+    use cadmpeg_core::json;
+    use cadmpeg_core::serde_erase::json;
+
+    let mut value = json!({
+        "faces": {
+            "at": {"kind": "input"},
+            "picks": {"kind": "named", "value": [{
+                "target": {"kind": "native", "value": {}},
+                "native": {"codec": "sldprt", "value": {"kind": "integers", "value": values}},
+            }]},
+        },
+    });
+    value["native_options"] = json!({});
+    value["source_settings"] = json!({});
+    json::from_value(json!({"kind": "dome", "value": value})).expect("a dome operation")
+}
+
+/// The state at B restates the list of the top face and the state at A states
+/// none: the state at A rests on the state at B, so the pick of the feature
+/// after it resolves through the list that state states.
+#[test]
+fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
+    use crate::brep::attrib::NativeIdentity;
+    use cadmpeg_ir::examples::unit_cube;
+
+    let current_list = [74, 9, 101, 0, 2];
+    let restated_list = [74, 9, 101, 0, 5];
+    let mut features = timeline_features();
+    features[1].definition.operation = face_pick(&restated_list);
+    let histories = [history(None)];
+    let mut wanted = joined(&features, &histories, &records());
+    with_context(10, |ctx| {
+        let geometry = unit_cube().expect("the example cube").geometry;
+        let top = geometry
+            .faces
+            .iter()
+            .find(|face| face.id.as_str().ends_with("#top"))
+            .expect("the cube's top face")
+            .id
+            .clone();
+        let persistent = [NativeIdentity {
+            target: top.clone(),
+            values: current_list.to_vec(),
+        }];
+        let by_record = HashMap::new();
+        let names = Names::new(
+            Persistent {
+                faces: &persistent,
+                wrapped: &[],
+                bodies: &[],
+            },
+            &[],
+            &by_record,
+        );
+        let definition = definition();
+        let reader = Reader {
+            ctx,
+            workers: 1,
+            names: &names,
+            definition: &definition,
+            features: &features,
+            solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
+        };
+        let at = after(&features[2]);
+        let latest = BTreeMap::new();
+        let nowhere = Topology::default();
+        let end = End {
+            configuration: None,
+            base: StateBase::Current(at),
+            status: EvaluationStatus::Current,
+            held: Held::Current {
+                geometry: &nowhere,
+                names: &latest,
+                bodies: &[],
+            },
+        };
+        let stream = main_line();
+        let records = DeltasRecords::read(&stream).expect("the main line");
+        let line = MainLine::read(&records).expect("the main line");
+        let primary_bytes = partition(&current());
+        let primary = PrimaryRecords::read(&primary_bytes)
+            .expect("the primary records")
+            .expect("a terminated partition");
+        let read = |_: &DecodeContext<'_>,
+                    transmit: PrimaryRecords<'_>,
+                    mark: u32,
+                    _: &super::Prefix|
+         -> Result<Result<Read, String>, CodecError> {
+            assert!(transmit.is_terminated());
+            Ok(Ok(Read {
+                held: HeldState {
+                    records: unit_cube().expect("the example cube").geometry,
+                    names: BTreeMap::new(),
+                },
+                faces: if mark == B.identifier {
+                    vec![NativeIdentity {
+                        target: top.clone(),
+                        values: restated_list.to_vec(),
+                    }]
+                } else {
+                    Vec::new()
+                },
+                annotations: Annotations::default(),
+                losses: Vec::new(),
+            }))
+        };
+        let mut between = Between::default();
+        let mut losses = Vec::new();
+        let mut output = super::Output {
+            between: &mut between,
+            losses: &mut losses,
+        };
+        reader
+            .replay(&end, &line, &primary, &mut wanted, read, &mut output)
+            .expect("the chain replays");
+        let [resolved] = between.resolved.as_slice() else {
+            panic!("{} resolved picks", between.resolved.len());
+        };
+        assert_eq!(resolved.feature, features[1].id);
+        assert_eq!(resolved.at, Evaluated::State(after(&features[0])));
+    });
+}

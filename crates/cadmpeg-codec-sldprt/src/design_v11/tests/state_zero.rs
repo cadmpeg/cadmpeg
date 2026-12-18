@@ -705,6 +705,14 @@ fn a_picked_sketch_that_holds_no_entity_charges_its_unread_records() {
         "{}",
         note.message
     );
+    assert!(
+        note.message.contains(
+            "no curve record of the sketch object gives a curve or a point of the sketch, \
+             so the curves the pick takes are unread"
+        ),
+        "{}",
+        note.message
+    );
     assert!(note.message.contains(sketch.as_str()), "{}", note.message);
     assert!(note.message.contains(boss.id.as_str()), "{}", note.message);
     assert!(note.message.contains("\"Boss\""), "{}", note.message);

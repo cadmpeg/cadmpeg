@@ -909,6 +909,21 @@ fn hole_start_keeps_no_face_where_two_lie_on_the_placement_plane() {
     assert!(unread(feature, &typed).contains("the start face of a hole"));
 }
 
+/// The one face on the plane of the placement sketch is named by a feature
+/// after the hole, and the decoder names no start.
+#[test]
+fn hole_start_keeps_no_plane_face_a_feature_after_the_hole_made() {
+    let (ir, native) = hole_case_setup(HOLE_KEYWORDS, HOLE_CLASSES);
+    let faces = vec![crate::brep::attrib::NativeIdentity {
+        target: ir.geometry.faces[0].id.clone(),
+        values: vec![74, 11, 1_500_000_000, 0, 3],
+    }];
+    let (timeline, typed) = plane_hole(&ir, &native, &faces, frame_at(0.0), &[[0.0, 0.0]]);
+    let feature = timeline_feature(&timeline, "Hole1");
+    assert!(hole1(&timeline).start.is_none());
+    assert!(unread(feature, &typed).contains("the start face of a hole"));
+}
+
 /// The one face of the stored body lies at another offset, which is no plane of
 /// the placement sketch.
 #[test]
