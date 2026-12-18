@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 const SECTOR: usize = 512;
@@ -31,15 +32,29 @@ fn chunks(len: usize, size: usize) -> usize {
 /// in a storage). A stream under 4096 bytes lives in the mini stream, so its
 /// length is exact.
 pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    document_with_root(
+        PART,
+        &[("PSMroots", Vec::new()), ("JSitesList", Vec::new())],
+        streams,
+    )
+}
+
+/// As [`document`], with the root class `class` and the root streams `root`
+/// in place of the two that identify an ordinary document.
+pub(crate) fn document_with_root(
+    class: CompoundClassId,
+    root: &[(&str, Vec<u8>)],
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut nodes = vec![Node {
         name: "Root Entry".into(),
         stream: None,
         parent: 0,
     }];
-    for name in ["PSMroots", "JSitesList"] {
+    for (name, data) in root {
         nodes.push(Node {
-            name: name.into(),
-            stream: Some(Vec::new()),
+            name: (*name).into(),
+            stream: Some(data.clone()),
             parent: 0,
         });
     }
@@ -171,7 +186,7 @@ pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
         siblings.sort_by_key(|&other| name_key(&nodes[other].name));
         if index == 0 {
             entry[66] = 5;
-            entry[80..96].copy_from_slice(&PART.to_bytes());
+            entry[80..96].copy_from_slice(&class.to_bytes());
             put_u32(
                 entry,
                 116,
@@ -989,9 +1004,11 @@ pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
     assembly_document_with_relations, assembly_document_with_structure,
     assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
-    link_stream, plane_pick_bytes, relation_list_body, structure_entry, structure_items,
-    structure_node, structure_stream, visibility_stream, AssemblyPatternSpec, OccurrenceSpec,
-    RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+    family_document, family_document_with_streams, family_info, link_stream, member_table,
+    member_table_of, member_table_with_replacements, plane_pick_bytes, relation_list_body,
+    structure_entry, structure_items, structure_node, structure_stream, visibility_stream,
+    AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
+    PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
