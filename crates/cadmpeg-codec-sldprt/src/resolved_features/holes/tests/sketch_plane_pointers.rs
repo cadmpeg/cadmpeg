@@ -8,7 +8,8 @@ use crate::resolved_features::compact_reference_planes::{
     principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
 };
 use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-use crate::resolved_features::holes::feature_input_support_frame_with_cache;
+use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
+use crate::resolved_features::reference_geometry::WalkedClasses;
 use cadmpeg_ir::math::{Point3, Vector3};
 use std::collections::HashMap;
 
@@ -83,7 +84,10 @@ fn bind(
         payload,
         frames,
         &index,
-        pointers,
+        LaneWalk {
+            pointers,
+            classes: WalkedClasses::default(),
+        },
         [context, start, end],
     )
     .map(|support| (support.frame, support.binding))
@@ -200,7 +204,7 @@ fn in_place_plane_frame_binds_the_profile_over_the_lane_default() {
     let front = principal_sketch_frame(PrincipalPlane::Front);
     assert_eq!(
         bind(&payload, &frames, &[], interval),
-        Some((front, PlaneBinding::Borrowed { own_records: false })),
+        Some((front, PlaneBinding::LaneDefault { own_records: false })),
         "without a pointer the lane default is assumed"
     );
     let hole_frame = (
@@ -277,6 +281,51 @@ fn feature_number_of_the_named_object_names_the_plane() {
     };
     assert_eq!(
         bind(&payload, &frames, &[pointer], interval),
+        Some((
+            principal_sketch_frame(PrincipalPlane::Front),
+            PlaneBinding::Stored
+        ))
+    );
+}
+
+/// A component frame record of the profile object without a feature number
+/// binds the profile over the preceding object's plane, and the plane object
+/// that the profile's pointer names decides over the record.
+#[test]
+fn plane_pointer_decides_over_an_own_component_frame() {
+    let (mut payload, [front, datum, (start, _)]) = lane();
+    let mut record = [0u8; 138];
+    record[14] = 1;
+    let fields = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.031, 1.0,
+    ];
+    for (index, value) in fields.into_iter().enumerate() {
+        let at = 15 + index * 8;
+        record[at..at + 8].copy_from_slice(&f64::to_le_bytes(value));
+    }
+    record[122..126].copy_from_slice(&4u32.to_le_bytes());
+    record[126..130].copy_from_slice(&[0xff; 4]);
+    payload.extend(record);
+    payload.extend([0u8; 16]);
+    let end = payload.len();
+    let frames = frames();
+    let interval = [datum.0, start, end];
+    let component = (
+        Point3::new(0.0, 31.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    assert_eq!(
+        bind(&payload, &frames, &[], interval),
+        Some((component, PlaneBinding::Stored))
+    );
+    assert_eq!(
+        bind(
+            &payload,
+            &frames,
+            &[pointer(start + 8, Some(front))],
+            interval
+        ),
         Some((
             principal_sketch_frame(PrincipalPlane::Front),
             PlaneBinding::Stored

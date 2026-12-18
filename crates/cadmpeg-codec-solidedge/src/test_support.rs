@@ -307,12 +307,21 @@ fn section_header(count: usize) -> Vec<u8> {
 /// A type table whose named declarations are `names` in order and whose
 /// compact records carry the values `links`.
 pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
+    type_table_with_declaration_words(names, links, &vec![0xffff; names.len()])
+}
+
+pub(crate) fn type_table_with_declaration_words(
+    names: &[&str],
+    links: &[u16],
+    words: &[u16],
+) -> Vec<u8> {
+    assert_eq!(names.len(), words.len());
     let mut table = section_header(names.len());
     for (index, name) in names.iter().enumerate() {
         table.extend_from_slice(&[u8::try_from(index).unwrap() ^ 0xa5; 16]);
         table.extend_from_slice(&u32::try_from(index).unwrap().to_le_bytes());
         table.extend_from_slice(&1_u16.to_le_bytes());
-        table.extend_from_slice(&0xffff_u16.to_le_bytes());
+        table.extend_from_slice(&words[index].to_le_bytes());
         table.extend_from_slice(&7_u32.to_le_bytes());
         table.extend_from_slice(&u16::try_from(name.len() + 1).unwrap().to_le_bytes());
         table.extend_from_slice(name.as_bytes());
@@ -627,122 +636,6 @@ fn feature_with_streams(
     ];
     all.extend(streams.iter().cloned());
     document(&all)
-}
-
-/// The profile sets of [`sweep_document`]: the path and the section.
-pub(crate) const SWEEP_PATH_SET: u32 = 100;
-pub(crate) const SWEEP_SECTION_SET: u32 = 110;
-
-/// A document with one `JMMultiSweepProtrusionFunction` feature, object 10,
-/// whose path profile (72 bytes after the name) and section profile (104
-/// bytes after the name) are the groups given; a `None` leaves the slot `0`.
-pub(crate) fn sweep_document(
-    path: Option<(&ProfileFrame, &[Member2d])>,
-    section: Option<(&ProfileFrame, &[Member2d])>,
-) -> Vec<u8> {
-    let mut body = part_body("JMMultiSweepProtrusionFunction");
-    let end = body.len();
-    body.resize(end + 104 + 4, 0);
-    let mut extra = Vec::new();
-    if let Some((frame, members)) = path {
-        body[end + 72..end + 76].copy_from_slice(&(SWEEP_PATH_SET + 1).to_le_bytes());
-        extra.extend(profile_group(SWEEP_PATH_SET, frame, 1, 200, members));
-    }
-    if let Some((frame, members)) = section {
-        body[end + 104..end + 108].copy_from_slice(&(SWEEP_SECTION_SET + 1).to_le_bytes());
-        extra.extend(profile_group(SWEEP_SECTION_SET, frame, 1, 500, members));
-    }
-    feature_with_groups(body, extra, &SKETCH_CLASSES)
-}
-
-/// The first profile set of [`loft_document`]: section `k` is the group
-/// `LOFT_SET + 10 * k`.
-pub(crate) const LOFT_SET: u32 = 100;
-
-/// A document with one `JMLoftedProtrusionFunction` feature, object 10, whose
-/// section profiles are the groups given, in loft order. Section `k` is
-/// stored 72 + 20 `k` bytes after the name; the list ends with a word that
-/// names no profile.
-pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
-    loft_document_with(sections, &[], None)
-}
-
-/// The class names of [`loft_document_with`], by form.
-const LOFT_CLASSES: [&str; 15] = [
-    "ReferencePlaneObject",
-    "CLSID_JMPart",
-    "CLSID_JMGroup",
-    "CLSID_JMPartOwner",
-    "FeatureNavigatorObject",
-    "CLSID_JProfileSet",
-    "CLSID_JProfile",
-    "CLSID_JProfile2d",
-    "CLSID_JLine2d",
-    "CLSID_JCircle2d",
-    "CLSID_JArc2d",
-    "CLSID_JKeyPoint2d",
-    "CLSID_JConstraint2d",
-    "CLSID_JPatternProfile",
-    "Double Value Object",
-];
-
-/// Bytes after the function name to the guide count of a loft with `n`
-/// sections, and to its two extent slots (§5.3).
-fn loft_guide_count_after(n: usize) -> usize {
-    440 + 20 * n
-}
-fn loft_extent_after(n: usize) -> [usize; 2] {
-    [140 + 20 * n, 224 + 20 * n]
-}
-
-/// The first extent slot object of [`loft_document_with`].
-const LOFT_EXTENT_OBJECT: u32 = 400;
-
-/// As [`loft_document`], with the guide profiles `guides` (stored as the
-/// guide list of §5.3) and, when `extent` is `Some`, both extent slots
-/// holding that value.
-pub(crate) fn loft_document_with(
-    sections: &[(ProfileFrame, Vec<Member2d>)],
-    guides: &[(ProfileFrame, Vec<Member2d>)],
-    extent: Option<f64>,
-) -> Vec<u8> {
-    let n = sections.len();
-    let mut body = part_body("JMLoftedProtrusionFunction");
-    let end = body.len();
-    let size = 72 + 20 * n + 4;
-    let size = size.max(loft_guide_count_after(n) + 8 + 20 * guides.len() + 4);
-    body.resize(end + size.max(loft_extent_after(n)[1] + 4), 0);
-    let mut extra = Vec::new();
-    for (index, (frame, members)) in sections.iter().enumerate() {
-        let step = u32::try_from(index).unwrap();
-        let set = LOFT_SET + 10 * step;
-        let at = end + 72 + 20 * index;
-        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
-        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
-    }
-    let after = end + 72 + 20 * n;
-    body[after..after + 4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
-    if !guides.is_empty() {
-        let count = end + loft_guide_count_after(n);
-        body[count..count + 4].copy_from_slice(&u32::try_from(guides.len()).unwrap().to_le_bytes());
-        body[count + 4..count + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
-    }
-    for (index, (frame, members)) in guides.iter().enumerate() {
-        let step = u32::try_from(n + index).unwrap();
-        let set = LOFT_SET + 10 * step;
-        let at = end + loft_guide_count_after(n) + 8 + 20 * index;
-        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
-        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
-    }
-    if let Some(value) = extent {
-        for (index, after) in loft_extent_after(n).into_iter().enumerate() {
-            let id = LOFT_EXTENT_OBJECT + u32::try_from(index).unwrap();
-            let at = end + after;
-            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
-            extra.push(slot_object(id, Slot::Double(value)).unwrap());
-        }
-    }
-    feature_with_groups(body, extra, &LOFT_CLASSES)
 }
 
 /// The class names of [`extent_document`], by form.
@@ -1065,6 +958,10 @@ pub(crate) fn dressup_document(
     feature_with_groups(body, extra, &DRESSUP_CLASSES)
 }
 
+pub(crate) mod sweep;
+
+pub(crate) mod loft;
+
 mod container;
 use container::name;
 pub(crate) use container::{
@@ -1091,10 +988,14 @@ mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
     assembly_document_with_relations, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, link_stream, plane_pick_bytes,
-    relation_list_body, structure_stream, visibility_stream, OccurrenceSpec, RelationSpec,
-    SiteSpec,
+    assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
+    link_stream, plane_pick_bytes, relation_list_body, structure_entry, structure_items,
+    structure_node, structure_stream, visibility_stream, AssemblyPatternSpec, OccurrenceSpec,
+    RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
+
+mod flange;
+pub(crate) use flange::{flange_document, FlangeSpec};
 
 mod charts;
 pub(crate) use charts::{
@@ -1203,3 +1104,17 @@ pub(crate) use partitions::{
     wire_members_partition,
 };
 use partitions::{integer, node, pointer, pointers, real, vector};
+
+/// The name and links of an assembly copy definition (§9.16).
+pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {
+    let units: Vec<_> = name.encode_utf16().collect();
+    let mut body = vec![0; 4];
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+    for unit in units {
+        body.extend_from_slice(&unit.to_le_bytes());
+    }
+    body.extend_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&reference.to_le_bytes());
+    body.extend_from_slice(&plane.to_le_bytes());
+    body
+}

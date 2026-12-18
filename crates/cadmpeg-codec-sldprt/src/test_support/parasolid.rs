@@ -822,6 +822,14 @@ pub(crate) fn triangle_body() -> Vec<u8> {
     triangle_nodes().stream_body()
 }
 
+/// A sheet whose one face is a plane through the origin with normal `+y`: the
+/// plane of a sketch whose own normal is `+z` lies at an angle to it.
+pub(crate) fn tilted_triangle_body() -> Vec<u8> {
+    let mut nodes = triangle_sheet(&[Triangle::at(10, [0.0, 0.0, 0.0]).on_surface(200)]);
+    nodes.plane(200, [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
+    nodes.stream_body()
+}
+
 /// The [`triangle_body`] whose BODY stores `res_linear` `linear_resolution`.
 pub(crate) fn triangle_body_with_resolution(linear_resolution: f64) -> Vec<u8> {
     triangle_sheet(&[Triangle::at(10, [0.0, 0.0, 0.0]).with_resolution(linear_resolution)])

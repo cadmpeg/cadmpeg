@@ -190,6 +190,7 @@ fn empty_profile_table_arranges_face_around_open_sketch_branch() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -283,6 +284,7 @@ fn historical_point_inside_unique_closed_line_profile_selects_region() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -391,6 +393,7 @@ fn nested_line_profiles_resolve_atomic_regions_and_immediate_holes() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -522,6 +525,7 @@ fn nonperiodic_nurbs_boundary_resolves_atomic_region() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![outer, inner],
         native_ref: None,
     };
@@ -577,6 +581,7 @@ fn coincident_circle_arc_arrangement() -> (Sketch, Vec<SketchEntity>, SketchEnti
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![
             vec![
                 SketchEntityUse {
@@ -699,6 +704,7 @@ fn polygon_and_circle_boundaries_resolve_one_atomic_region() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![
             outer,
             vec![SketchEntityUse {
@@ -1743,6 +1749,7 @@ fn boundary_and_outside_witness_points_leave_region_selection_unresolved() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };

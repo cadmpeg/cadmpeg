@@ -26,6 +26,7 @@ fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_
             name: None,
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
+            origin: None,
             profiles,
             native_ref: None,
         };
@@ -106,6 +107,7 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
         visible: None,
         native_ref: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: vec![vec![SketchEntityUse {
             entity: entities[0].id().clone(),
             reversed: false,

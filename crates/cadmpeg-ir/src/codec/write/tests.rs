@@ -828,6 +828,7 @@ fn an_omitted_design_sketch_arena_is_charged() {
         owner: owner.clone(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: solve(),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

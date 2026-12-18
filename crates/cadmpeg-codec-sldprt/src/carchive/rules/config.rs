@@ -424,6 +424,19 @@ fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> Res<bool> {
     Ok(v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES))
 }
 
+/// The end of an extended visual-properties block at `at` that stops after
+/// its five `CString` values and four bytes, where the next object follows.
+fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
+    let mut q = at;
+    for _ in 0..5 {
+        let Some(end) = cstring_end(r, q)? else {
+            return Ok(None);
+        };
+        q = end;
+    }
+    Ok(super::feature::objat(r, q + 4).then_some(q + 4))
+}
+
 /// A visual-properties tail: a `CString`, u32 values, two `CString` values
 /// and 20 bytes.
 fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
@@ -503,6 +516,13 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(20);
     if v >= VISUAL_TAIL_SINCE && r.u32()? != 0 {
         r.skip(192);
+        if let Some(end) = short_visual_tail_end(r, r.p)? {
+            r.p = end;
+            return Ok(V::map([
+                ("colour", V::from(colour)),
+                ("material", V::from(material)),
+            ]));
+        }
         for _ in 0..5 {
             r.cstring()?;
         }
@@ -1355,6 +1375,8 @@ const FAVORITE_ITEMS: u16 = 4096;
 
 /// `moFavoriteFolder_c`: the folder, then u32 `0` and u32 `1`, or u32 `1`
 /// alone before an object, or nothing when the next object starts at once.
+/// A compound-file part's folder writes a u16 count, zero included, and that
+/// many item objects.
 pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     let n = feature(r, "moFavoriteFolder_c")?;
     if objat(r, r.p) {
@@ -1365,7 +1387,10 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
         return Ok(n);
     }
     let k = r.pu16(r.p)?;
-    if (1..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
+    let fewest = u16::from(
+        super::feature::ver_or(r, 99999) >= super::feature::FIRST_BLOCK_CONTAINER_VERSION,
+    );
+    if (fewest..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
         // A u16 count and that many item objects, as in a history folder.
         r.skip(2);
         for _ in 0..k {
