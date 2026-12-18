@@ -100,13 +100,13 @@ Note: A true normal or alignment control retains the feature as Native with `pla
 
 Question: Which stored fields establish the oriented support frame of an `OFFSET` cPlane on a planar face?
 
-Known: The `entities` query carries a deterministic face id. The rollback face stores `orientation` as `true` or `false` and a `PLANE` surface with `origin` in metres and a `normal` vector. A face sketch stores its attachment sense and in-plane axis in its `plane.normal` and `plane.x` fields. Coplanarity relates that attachment to the surface. The cPlane offset is a signed length.
+Known: The `entities` query carries a deterministic face id. The rollback face stores `orientation` as `true` or `false` and a `PLANE` surface with `origin` in metres and a `normal` vector. A face sketch stores its attachment sense and in-plane axis in its `plane.normal` and `plane.x` fields. Coplanarity relates that attachment to the surface. The cPlane offset is a signed length. A sketch's stored `plane.x` retains its in-plane rotation relative to the datum plane, so it is not the datum plane's own in-plane axis; the decoder assumes that it is.
 
 Need: Build offset planes on planar faces with each orientation value, attach asymmetric sketches, and save with positive and negative offsets. Compare rollback surface normals, orientation values, sketch attachment matrices and final geometry.
 
 Conflict: Reversing the support normal changes the offset side. The surface normal and orientation value leave the in-plane axis unresolved.
 
-Note: A face-supported offset plane retains its feature as Native with `plane.not-supported` until its attachment frame is proved.
+Note: A face-supported offset plane resolves its origin and normal when a sketch on the plane stores an attachment whose normal, taken as the support normal, places the plane at the signed offset from the face. The decoder takes the stored x axis of that sketch as the in-plane axis and charges `plane.in-plane-axis-assumed`. Otherwise the feature stays Native with `plane.not-supported`.
 
 ## ONSHAPE-040 — Face sketch attachment sense against face orientation
 

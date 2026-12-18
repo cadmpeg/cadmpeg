@@ -219,11 +219,12 @@ fn a_creation_step_must_point_back_to_its_group() {
     let policy = DecodePolicy::default();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let group_type = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
-    let relation =
+    let (relation, flagged) =
         super::super::derived_instance::group_relation(&ctx, frame, scope.record_index, group_type)
             .unwrap()
             .unwrap();
     assert_eq!(relation.carrier_reference.target, 800);
+    assert!(!flagged);
     assert!(super::super::derived_instance::group_relation(
         &ctx,
         frame,
@@ -232,11 +233,27 @@ fn a_creation_step_must_point_back_to_its_group() {
     )
     .unwrap()
     .is_none());
+    let mut flagged_form = frame.to_vec();
+    flagged_form.insert(
+        crate::layout::derived_instance_prefix::REFERENCE_MARKER
+            + crate::layout::derived_instance_reference::LEN,
+        1,
+    );
+    let (relation, flagged) = super::super::derived_instance::group_relation(
+        &ctx,
+        &flagged_form,
+        scope.record_index,
+        group_type,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(relation.carrier_reference.target, 800);
+    assert!(flagged);
     let mut other_form = frame.to_vec();
     other_form.insert(
         crate::layout::derived_instance_prefix::REFERENCE_MARKER
             + crate::layout::derived_instance_reference::LEN,
-        1,
+        2,
     );
     assert!(super::super::derived_instance::group_relation(
         &ctx,
