@@ -1,11 +1,16 @@
 //! Ordered loft sections and guide curves of `moBlend_c` records.
 
-use super::component_paths::{component_feature_precedes, is_profile_feature_object};
+use super::component_paths::is_profile_feature_object;
 use super::scalars::FeatureObjectNames;
-use super::selections::{component_child_prefix_at, component_profile_record_at};
+use super::selections::{
+    component_child_prefix_at, component_profile_path_record_at, component_profile_record_at,
+};
 use super::sweeps::read::{class_body, wire_contact_end};
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::layout::{loft_section_tail as tail, sweep_component_suffix as suffix};
+use crate::layout::{
+    loft_section_tail as tail, sweep_component_suffix as suffix,
+    sweep_component_tail as extended_tail,
+};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use cadmpeg_core::decode::View;
 use std::collections::HashSet;
@@ -19,26 +24,47 @@ pub(crate) const MIN_SECTIONS: u16 = 2;
 struct Operands {
     /// Section source IDs in stored order.
     sections: Vec<u32>,
+    header_assumed: bool,
     /// The guide-curve count, or why the guide curves do not read.
     guides: Result<usize, &'static str>,
 }
 
 /// A `moGeneralCurveRef_w` that holds a `moCompProfile_c`: the referenced
 /// source ID and the offset after the operand.
-fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize)> {
+fn section_at(payload: &[u8], offset: usize) -> Option<(u32, usize, bool)> {
     let child = class_body(payload, offset, "moGeneralCurveRef_w")?;
     let prefix = class_body(payload, child, "moCompProfile_c")?;
-    let (source, record_end) = component_profile_record_at(payload, prefix)?;
-    let suffix_start = record_end.checked_add(tail::LEN)?;
+    let (source, record_end, assumed) = component_profile_path_record_at(payload, prefix)?;
+    let extended = payload.get(
+        record_end + extended_tail::REFERENCE_SENTINEL..record_end + extended_tail::SECOND_ZEROS,
+    ) == Some(&extended_tail::REFERENCE_SENTINEL_VALUE);
+    let tail_len = if extended {
+        extended_tail::LEN
+    } else {
+        tail::LEN
+    };
+    let suffix_start = record_end.checked_add(tail_len)?;
     let end = suffix_start.checked_add(suffix::LEN)?;
     let frame = payload.get(record_end..suffix_start)?;
     let closing = payload.get(suffix_start..end)?;
-    (frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
-        && View::f64_le_at(frame, tail::UNIT)? == 1.0
-        && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE
+    let valid_tail = if extended {
+        frame[extended_tail::LEADING_ZEROS..extended_tail::REFERENCE_SENTINEL]
+            == extended_tail::LEADING_ZEROS_VALUE
+            && frame[extended_tail::REFERENCE_SENTINEL..extended_tail::SECOND_ZEROS]
+                == extended_tail::REFERENCE_SENTINEL_VALUE
+            && frame[extended_tail::SECOND_ZEROS..extended_tail::UNIT]
+                == extended_tail::SECOND_ZEROS_VALUE
+            && View::f64_le_at(frame, extended_tail::UNIT)? == 1.0
+            && frame[extended_tail::BODY_FLAG] == 0
+    } else {
+        frame[tail::ZEROS..tail::UNIT] == tail::ZEROS_VALUE
+            && View::f64_le_at(frame, tail::UNIT)? == 1.0
+            && frame[tail::BODY_FLAG] == tail::BODY_FLAG_VALUE
+    };
+    (valid_tail
         && closing[suffix::SENTINEL..suffix::ZEROS] == suffix::SENTINEL_VALUE
         && closing[suffix::ZEROS..] == suffix::ZEROS_VALUE)
-        .then_some((source, end))
+        .then_some((source, end, assumed))
 }
 
 /// A guide curve: a `moWireContact_c` followed by a `moGeneralCurveRef_w`
@@ -132,13 +158,16 @@ fn operands_at(
     }
     let mut sections = Vec::new();
     let mut cursor = first;
+    let mut header_assumed = false;
     for _ in 0..count {
-        let (source, next) = section_at(payload, cursor)?;
+        let (source, next, assumed) = section_at(payload, cursor)?;
+        header_assumed |= assumed;
         sections.push(source);
         cursor = next;
     }
     Some(Operands {
         sections,
+        header_assumed,
         guides: guide_count(payload, cursor).ok_or("its guide-curve records are unreadable"),
     })
 }
@@ -176,8 +205,8 @@ fn consensus(
         .flat_map(|history| &history.features)
         .filter(|candidate| candidate.parent == feature.parent)
         .filter(|candidate| is_profile_feature_object(candidate))
+        .filter(|candidate| candidate.ordinal < feature.ordinal)
         .filter_map(Feature::source_value)
-        .filter(|id| *id < source)
         .collect::<HashSet<_>>();
     let mut votes = Vec::new();
     for lane in lanes {
@@ -197,9 +226,8 @@ fn consensus(
             name => name
                 .and_then(|name| usize::try_from(name.offset).ok())
                 .and_then(|start| {
-                    let bound = next_name(lane, start, |id| {
-                        id.is_none_or(|id| id > source || !held.contains(&id))
-                    });
+                    let bound =
+                        next_name(lane, start, |id| id.is_none_or(|id| !held.contains(&id)));
                     read_operands(&lane.native_payload, start, bound, |first| {
                         next_name(lane, first, |_| true)
                     })
@@ -230,7 +258,9 @@ fn consensus(
     } else {
         Err("its configurations do not agree on its guide-curve records")
     };
+    let header_assumed = votes.iter().flatten().any(|reading| reading.header_assumed);
     Ok(Operands {
+        header_assumed,
         sections: first.sections,
         guides,
     })
@@ -257,7 +287,7 @@ fn section_producer(
     if !is_profile_feature_object(producer) {
         return Err(format!("section {source} names no sketch"));
     }
-    if !component_feature_precedes(producer.into(), consumer.into()) {
+    if producer.ordinal >= consumer.ordinal {
         return Err(format!("section {source} names a later feature"));
     }
     Ok(producer.id.clone())
@@ -270,6 +300,7 @@ fn is_loft(feature: &Feature) -> bool {
 /// The operands of a loft that its lanes store.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LoftOperands {
+    pub(crate) header_assumed: bool,
     /// For each section in stored order, the record of its sketch or why it
     /// names none; or why the section records do not read.
     pub(crate) sections: Result<Vec<Result<String, String>>, String>,
@@ -291,6 +322,7 @@ pub(crate) fn operands(
         Err(Unread::Absent) => return None,
         Err(Unread::Reason(reason)) => {
             return Some(LoftOperands {
+                header_assumed: false,
                 sections: Err(reason.to_owned()),
                 guides: Err(reason),
             })
@@ -302,6 +334,7 @@ pub(crate) fn operands(
         .map(|section| section_producer(*section, record, histories))
         .collect();
     Some(LoftOperands {
+        header_assumed: operands.header_assumed,
         sections: Ok(sections),
         guides: operands.guides,
     })

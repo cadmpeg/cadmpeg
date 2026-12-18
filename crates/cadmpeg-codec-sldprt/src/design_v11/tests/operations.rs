@@ -1353,6 +1353,7 @@ fn sketch_sections(loft: &cadmpeg_ir::design::ops::swept::Loft) -> usize {
 fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
     loft_of(
         |sketch, _| LoftOperands {
+            header_assumed: false,
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Ok(2),
         },
@@ -1376,9 +1377,35 @@ fn a_loft_picks_the_sketches_its_lanes_name_and_counts_its_guides() {
 }
 
 #[test]
+fn loft_section_headers_keep_bindings_and_charge_once() {
+    for header_assumed in [false, true] {
+        loft_of(
+            |sketch, _| LoftOperands {
+                header_assumed,
+                sections: Ok(vec![Ok(sketch.to_owned()); 2]),
+                guides: Ok(0),
+            },
+            |loft, _, typed| {
+                assert_eq!(sketch_sections(loft), 2);
+                let notes = &typed.operations;
+                let expected = SldprtLossCode::FeatureLoftSectionHeaderAssumed;
+                assert_eq!(
+                    notes
+                        .iter()
+                        .filter(|note| note.code == expected.kind())
+                        .count(),
+                    usize::from(header_assumed)
+                );
+            },
+        );
+    }
+}
+
+#[test]
 fn a_loft_of_three_sections_states_their_assumed_order() {
     loft_of(
         |sketch, _| LoftOperands {
+            header_assumed: false,
             sections: Ok(vec![Ok(sketch.to_owned()); 3]),
             guides: Ok(0),
         },
@@ -1402,6 +1429,7 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
 fn a_loft_whose_section_records_do_not_read_keeps_two_unread_sections_and_no_guides() {
     loft_of(
         |_, _| LoftOperands {
+            header_assumed: false,
             sections: Err("its section records are unreadable".into()),
             guides: Err("its section records are unreadable"),
         },
@@ -1465,6 +1493,7 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
                 let (record, reason) = failed(boss);
                 *expected.borrow_mut() = reason;
                 LoftOperands {
+                    header_assumed: false,
                     sections: Ok(vec![Ok(sketch.to_owned()), record]),
                     guides: Ok(1),
                 }
@@ -1503,6 +1532,7 @@ fn a_section_that_names_no_sketch_stays_unread_beside_the_others() {
 fn a_loft_with_unreadable_guides_keeps_its_sections() {
     loft_of(
         |sketch, _| LoftOperands {
+            header_assumed: false,
             sections: Ok(vec![Ok(sketch.to_owned()), Ok(sketch.to_owned())]),
             guides: Err("its guide-curve records are unreadable"),
         },

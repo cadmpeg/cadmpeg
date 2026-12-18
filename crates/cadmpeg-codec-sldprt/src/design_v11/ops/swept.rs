@@ -333,6 +333,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
 /// What the loft readers state besides the lofts.
 #[derive(Default)]
 pub(super) struct LoftLosses {
+    headers: Vec<FeatureId>,
     /// The lofts that keep sections unread, and which and why.
     sections: Vec<(FeatureId, String)>,
     /// The lofts of three or more sections, with their count.
@@ -355,7 +356,12 @@ impl LoftLosses {
             SldprtLossCode::FeatureLoftGuidesUnresolved
                 .note(format!("{feature} keeps no guide curves: {reason}."))
         });
-        sections.chain(order).chain(guides).collect()
+        let headers = self.headers.iter().map(|feature| {
+            SldprtLossCode::FeatureLoftSectionHeaderAssumed.note(format!(
+                "{feature} binds section sources after a u32 header word."
+            ))
+        });
+        sections.chain(order).chain(guides).chain(headers).collect()
     }
 }
 
@@ -376,6 +382,9 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
     let context = reader.context;
     let stored = context.read.objects.lofts.get(&reader.record.id)?;
     let feature = reader.feature.id.clone();
+    if stored.header_assumed {
+        reader.out.lofts.headers.push(feature.clone());
+    }
     let records = match &stored.sections {
         Ok(records) => records,
         Err(reason) => {
