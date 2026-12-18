@@ -909,6 +909,10 @@ pub(crate) enum SldprtLossCode {
     /// no surface selection and no walked face: the one face of the stored body
     /// that lies on that plane supplies the start.
     DesignHoleStartPlaneFace,
+    /// A hole start read from the points of a 3D position sketch, which states
+    /// no placement plane: the one planar face of the stored body that holds
+    /// every point of that sketch supplies the start.
+    DesignHoleStartPointFace,
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
@@ -1412,6 +1416,7 @@ impl SldprtLossCode {
             Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
             Self::DesignHoleStartStateFace => "design.hole-start-state-face",
             Self::DesignHoleStartPlaneFace => "design.hole-start-plane-face",
+            Self::DesignHoleStartPointFace => "design.hole-start-point-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
@@ -1752,6 +1757,7 @@ impl SldprtLossCode {
             | Self::DesignHoleStartCurrentFace
             | Self::DesignHoleStartStateFace
             | Self::DesignHoleStartPlaneFace
+            | Self::DesignHoleStartPointFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -1954,6 +1960,7 @@ impl SldprtLossCode {
             | Self::DesignHoleStartCurrentFace
             | Self::DesignHoleStartStateFace
             | Self::DesignHoleStartPlaneFace
+            | Self::DesignHoleStartPointFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -2654,6 +2661,7 @@ mod tests {
                 "design.hole-start-current-face",
                 "design.hole-start-state-face",
                 "design.hole-start-plane-face",
+                "design.hole-start-point-face",
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",

@@ -58,6 +58,9 @@ pub(super) struct Out {
     hole_starts: Vec<FeatureId>,
     /// The holes whose start face the plane of the placement sketch supplies.
     plane_starts: Vec<FeatureId>,
+    /// The holes whose start face the one face of the stored body that holds
+    /// every point of a 3D position sketch supplies.
+    point_starts: Vec<FeatureId>,
     /// The holes whose own faces in the stored solid pass through some but
     /// not all of their position-sketch points.
     hole_positions: Vec<FeatureId>,
@@ -111,6 +114,13 @@ impl Out {
                 "{feature}: the placement sketch states no surface selection and no walked face, so \
                  the one face of the stored body on the plane of that sketch, which no feature \
                  after the hole made, supplies the start"
+            )));
+        }
+        for feature in &self.point_starts {
+            notes.push(SldprtLossCode::DesignHoleStartPointFace.note(format!(
+                "{feature}: the 3D position sketch of the hole states no placement plane, so the \
+                 one planar face of the stored body that holds every point of that sketch supplies \
+                 the start"
             )));
         }
         for feature in &self.hole_positions {

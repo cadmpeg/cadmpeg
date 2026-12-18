@@ -675,6 +675,34 @@ fn face_list(context: &Context<'_>, face: &cadmpeg_ir::ids::FaceId) -> Option<Ve
         .map(|identity| identity.values.clone())
 }
 
+/// A hole start that names `face` through its stored `FACE_ID_2001` list, and
+/// resolves to that face: the face the reading stands on is the entity the
+/// pick stands for.
+fn named_face_start(
+    reader: &mut Reader<'_>,
+    face: &cadmpeg_ir::ids::FaceId,
+) -> Option<cadmpeg_ir::design::selection::SetSelection> {
+    use crate::design_v11::read::selections::Stored;
+
+    let hops = [face_list(reader.context, face)?];
+    let stored = Stored {
+        hops: &hops,
+        path: String::new(),
+        owner: None,
+        producers: &[],
+    };
+    let mut start = reader.faces(std::iter::once(&stored))?;
+    let Picks::Named(members) = &mut start.picks else {
+        return None;
+    };
+    let mut picks = members.as_slice().to_vec();
+    picks.first_mut()?.resolved = Some(vec![cadmpeg_ir::design::refs::EntityRef::Face(
+        face.clone(),
+    )]);
+    *members = Members::new(picks).ok()?;
+    Some(start)
+}
+
 /// A hole start from the plane of the placement sketch of `position`: the one
 /// face of the stored body that lies on that plane, named by a stored list
 /// whose producer precedes the hole. A placement sketch states no surface
@@ -688,8 +716,6 @@ fn plane_start(
     reader: &mut Reader<'_>,
     position: &records::Feature,
 ) -> Option<cadmpeg_ir::design::selection::SetSelection> {
-    use crate::design_v11::read::selections::Stored;
-
     let context = reader.context;
     let sketch = reader.sketch_of(&position.id)?;
     let frame = context.stored.get(&sketch)?.frame?;
@@ -704,23 +730,108 @@ fn plane_start(
     if on_plane.next().is_some() {
         return None;
     }
-    let hops = [face_list(context, &face.id)?];
-    let stored = Stored {
-        hops: &hops,
-        path: String::new(),
-        owner: None,
-        producers: &[],
-    };
-    let mut start = reader.faces(std::iter::once(&stored))?;
-    let Picks::Named(members) = &mut start.picks else {
+    let id = face.id.clone();
+    named_face_start(reader, &id)
+}
+
+/// The points that the 3D position sketch of `position` states, in model space,
+/// other than its construction points and the records that are no position of a
+/// hole. `None` where that feature holds no single 3D sketch before `hole`.
+fn spatial_points(
+    context: &Context<'_>,
+    position: &records::Feature,
+    hole: &FeatureId,
+) -> Option<Vec<[f64; 3]>> {
+    use cadmpeg_ir::design::ops::sketch::SpatialCurve;
+
+    let feature = context.features.get(&position.id)?;
+    if !context.precedes(feature, hole) {
         return None;
+    }
+    let mut spatial = context
+        .spatial
+        .iter()
+        .filter(|sketch| &sketch.sketch.owner == feature);
+    let first = spatial.next()?;
+    if spatial.next().is_some() {
+        return None;
+    }
+    let points = first
+        .entities
+        .iter()
+        .filter(|entity| entity.construction != Some(true))
+        .filter(|entity| !first.helper_points.contains_key(&entity.id))
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(SpatialCurve::Point(point))
+            | EntityDefinition::Defined {
+                solved: Some(SpatialCurve::Point(point)),
+                ..
+            } => {
+                let at = point.get();
+                Some([at.x, at.y, at.z])
+            }
+            _ => None,
+        })
+        .collect::<Vec<[f64; 3]>>();
+    (!points.is_empty()).then_some(points)
+}
+
+/// Whether the stored `FACE_ID_2001` list of `face` names a feature that
+/// precedes `hole`. The reading stamps no pick of its own, so the comparison
+/// states no name relation.
+fn made_before(context: &Context<'_>, face: &cadmpeg_ir::ids::FaceId, hole: &FeatureId) -> bool {
+    let Some(producer) = face_list(context, face).and_then(|list| list.get(1).copied()) else {
+        return false;
     };
-    let mut picks = members.as_slice().to_vec();
-    picks.first_mut()?.resolved = Some(vec![cadmpeg_ir::design::refs::EntityRef::Face(
-        face.id.clone(),
-    )]);
-    *members = Members::new(picks).ok()?;
-    Some(start)
+    let Some(maker) = context.names.producer_feature(producer) else {
+        return false;
+    };
+    let (Some(made), Some(hole)) = (context.order.get(maker), context.order.get(hole)) else {
+        return false;
+    };
+    made < hole
+}
+
+/// A hole start from the points of the 3D position sketch of `position`, which
+/// states no placement plane: the one planar face of the stored body that holds
+/// every point of that sketch, named by a stored list whose producer precedes
+/// the hole, supplies the start. A second face that holds them, a face that
+/// holds some but not all of them, a face that is no plane and a face that a
+/// later feature made leave the start unread: CADIR states the drilling
+/// direction as that face's normal, the stored points name no side of it, and a
+/// face that a later feature made is no surface the hole began on. The decoder
+/// tests no bore, so the reading is stated under the untested-input clause of
+/// Rule H1 (`cadir-v11.md` §3.1) and charges
+/// `design.hole-start-point-face`.
+fn point_start(
+    reader: &mut Reader<'_>,
+    position: &records::Feature,
+) -> Option<cadmpeg_ir::design::selection::SetSelection> {
+    let context = reader.context;
+    let points = spatial_points(context, position, &reader.feature.id)?;
+    let mut holding = context.faces.iter().filter(|face| {
+        context
+            .surfaces
+            .iter()
+            .find(|surface| surface.id == face.surface)
+            .and_then(|surface| surface.geometry.solved())
+            .filter(|geometry| matches!(geometry, SolvedSurfaceGeometry::Plane(_)))
+            .is_some_and(|geometry| {
+                points.iter().all(|at| {
+                    surface_distance(geometry, *at)
+                        .is_some_and(|distance| distance <= LINEAR_RESOLUTION_MM)
+                })
+            })
+    });
+    let face = holding.next()?;
+    if holding.next().is_some() {
+        return None;
+    }
+    let id = face.id.clone();
+    if !made_before(context, &id, &reader.feature.id) {
+        return None;
+    }
+    named_face_start(reader, &id)
 }
 
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
@@ -982,9 +1093,17 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
                     start
                 }
                 None => {
-                    let start = plane_start(&mut reader, position)?;
-                    reader.out.plane_starts.push(reader.feature.id.clone());
-                    start
+                    let start = plane_start(&mut reader, position).inspect(|_| {
+                        reader.out.plane_starts.push(reader.feature.id.clone());
+                    });
+                    match start {
+                        Some(start) => start,
+                        None => {
+                            let start = point_start(&mut reader, position)?;
+                            reader.out.point_starts.push(reader.feature.id.clone());
+                            start
+                        }
+                    }
                 }
             };
             reader.inferred("definition.operation.value.start");
