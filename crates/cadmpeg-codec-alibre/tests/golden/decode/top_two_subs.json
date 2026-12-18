@@ -6160,7 +6160,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 9.999999999999999e-6
+      "linear": 1e-6
     },
     "units": {
       "angle": "radian",
@@ -6273,6 +6273,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "assembly.member-tolerance-unmerged",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_box: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "source.record-extensions-unprojected",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -6327,6 +6339,18 @@
           }
         },
         "message": "component sub3/asm_cylinder: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-tolerance-unmerged",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_cylinder: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -7343,7 +7367,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f18a29d0c641c80d2899cced017eb9c45391e9bc73a0145d43129e98831d5b39",
+    "content_digest": "c54ba03916122e8df867096f687ba5721b477f1d07cc7a2e6bb86c0f20f70969",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
     "file_digests": {},
     "retained_records": {},
