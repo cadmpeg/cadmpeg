@@ -3603,7 +3603,7 @@ Parsed by:
 
 Spec §2.3 · layout: byte offsets · size: 140 B
 
-Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. Below swVersion 7000 the zero run at +68 is 40 bytes, the later fields are four bytes earlier, and four zero bytes follow them.
+Offsets from the end of the feature-object block. Ten zero bytes follow at +140, or six below swVersion 13000. A plane below swVersion 7000 writes 40 zero bytes at +68 and stands four bytes earlier from +108 (`ref_plane_body_short_lead_tail_six`, `ref_plane_body_short_lead_tail_four`).
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3618,6 +3618,58 @@ Offsets from the end of the feature-object block. Ten zero bytes follow at +140,
 | 120 | 8 | `value_120` | `f64` | little | spec | \| +120 \| little-endian f64 \| |
 | 128 | 8 | `value_128` | `f64` | little | spec | \| +128 \| little-endian f64 \| |
 | 136 | 4 | `word_136` | `u32` | little | spec | \| +136 \| little-endian u32 \| |
+
+## `ref_plane_body_short_lead_tail_six`
+
+Spec §2.3 · layout: byte offsets · size: 142 B
+
+Dialects: `sldprt:sw-version-pre-12000`
+
+Offsets from the end of the feature-object block of a `moRefPlane_c` whose 40-byte zero run at +68 leaves the three f64 at +108 and whose tail holds six zero bytes. The plane's swVersion is from 5800 (with six zero bytes after the u32 at +136) up to 6999 (below the 44-byte run at +68). Its plane-data object follows at +142.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 34 | `zero_0` | `bytes[34]` | little | spec | \| +0 \| 34 zero bytes \| |
+| 34 | 4 | `one_34` | `u32` | little | spec | \| +34 \| little-endian u32 `1` \| · value `1` |
+| 38 | 16 | `zero_38` | `bytes[16]` | little | spec | \| +38 \| sixteen zero bytes \| |
+| 54 | 4 | `one_54` | `u32` | little | spec | \| +54 \| little-endian u32 `1` \| · value `1` |
+| 58 | 6 | `zero_58` | `bytes[6]` | little | spec | \| +58 \| six zero bytes \| |
+| 64 | 4 | `word_64` | `u32` | little | spec | \| +64 \| little-endian u32 \| |
+| 68 | 40 | `zero_68` | `bytes[40]` | little | spec | the plane writes 40 zero bytes at +68 |
+| 108 | 8 | `value_108` | `f64` | little | derived | The first of the three f64, four bytes earlier than at +112. |
+| 116 | 8 | `value_116` | `f64` | little | derived | The second of the three f64, four bytes earlier than at +120. |
+| 124 | 8 | `value_124` | `f64` | little | derived | The third of the three f64, four bytes earlier than at +128. |
+| 132 | 4 | `word_132` | `u32` | little | derived | The u32 that stands at +136 in the later layout. |
+| 136 | 6 | `zero_136` | `bytes[6]` | little | spec | From `swVersion` 5800 the plane writes six zero bytes after the u32 |
+
+## `ref_plane_body_short_lead_tail_four`
+
+Spec §2.3 · layout: byte offsets · size: 140 B
+
+Dialects: `sldprt:sw-version-pre-12000`
+
+Offsets from the end of the feature-object block of a `moRefPlane_c` whose 40-byte zero run at +68 leaves the three f64 at +108 and whose tail holds four zero bytes, in a file whose swVersion is below 5800 (and therefore below 7000). Its plane-data object follows at +140.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/ref_plane.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 34 | `zero_0` | `bytes[34]` | little | spec | \| +0 \| 34 zero bytes \| |
+| 34 | 4 | `one_34` | `u32` | little | spec | \| +34 \| little-endian u32 `1` \| · value `1` |
+| 38 | 16 | `zero_38` | `bytes[16]` | little | spec | \| +38 \| sixteen zero bytes \| |
+| 54 | 4 | `one_54` | `u32` | little | spec | \| +54 \| little-endian u32 `1` \| · value `1` |
+| 58 | 6 | `zero_58` | `bytes[6]` | little | spec | \| +58 \| six zero bytes \| |
+| 64 | 4 | `word_64` | `u32` | little | spec | \| +64 \| little-endian u32 \| |
+| 68 | 40 | `zero_68` | `bytes[40]` | little | spec | the plane writes 40 zero bytes at +68 |
+| 108 | 8 | `value_108` | `f64` | little | derived | The first of the three f64, four bytes earlier than at +112. |
+| 116 | 8 | `value_116` | `f64` | little | derived | The second of the three f64, four bytes earlier than at +120. |
+| 124 | 8 | `value_124` | `f64` | little | derived | The third of the three f64, four bytes earlier than at +128. |
+| 132 | 4 | `word_132` | `u32` | little | derived | The u32 that stands at +136 in the later layout. |
+| 136 | 4 | `zero_136` | `bytes[4]` | little | spec | and below 5800 it writes four |
 
 ## `ambient_light_head`
 
