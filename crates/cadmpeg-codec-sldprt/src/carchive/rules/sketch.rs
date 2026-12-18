@@ -517,6 +517,9 @@ fn f64s(r: &mut Reader<'_>, n: usize) -> Res<V> {
 /// The slot of a placeholder handle.
 const HANDLE_PLACEHOLDER: u16 = 0x777f;
 
+/// The u32 `-1` a polygon's placeholder handle writes after its i32.
+const PLACEHOLDER_WORD: u32 = 0xffff_ffff;
+
 /// A handle object whose rule returned slot `0x777f` (a placeholder).
 fn is_placeholder(x: &Ptr) -> bool {
     x.is_obj() && x.value() == Some(&V::Int(0x777f))
@@ -1414,7 +1417,7 @@ fn ishandle(r: &Reader<'_>) -> Res<bool> {
 
 /// A relation entry of `sketch`, by kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Rel {
+pub(crate) enum Rel {
     Core,
     Obj,
     Polygon,
@@ -1520,14 +1523,22 @@ pub(crate) fn helper_word(r: &Reader<'_>, at: usize) -> bool {
 /// `h` (inside `polygon`).
 fn polygon_h(r: &mut Reader<'_>) -> Res<Ptr> {
     let x = r.ptr(None)?;
-    if is_placeholder(&x) {
-        r.expect_zeros(4, "polygon placeholder u32 0")?;
+    if !is_placeholder(&x) {
+        return Ok(x);
     }
+    if !handle_word(r) && r.pu32(r.p).is_ok_and(|word| word == PLACEHOLDER_WORD) {
+        // A polygon's placeholder handle writes the u32 after its i32 in every save version, so in a
+        // file below `swVersion` 7000 the handle's six bytes end before that word and no zero bytes
+        // follow it.
+        r.u32()?;
+        return Ok(x);
+    }
+    r.expect_zeros(4, "polygon placeholder u32 0")?;
     Ok(x)
 }
 
 /// `polygon` (inside `sketch`).
-fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
+pub(crate) fn polygon(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.u32()?;
     r.u32()?;
     r.skip(10);
@@ -2186,10 +2197,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
     } else {
         reader.expect_zeros(24, "settings 24 zero")?;
     }
-    if !block_map_follows(reader)? {
-        reader.ptr(None)?;
-    }
-    let kind = sktail(reader)?;
+    let kind = region_tail(reader)?;
     Ok(V::map([
         ("N", V::from(big_n)),
         ("K", V::from(big_k)),
@@ -2270,6 +2278,50 @@ fn tail_entries_end(r: &Reader<'_>) -> Option<usize> {
     (r.pu32(at + 4).is_ok_and(|n| n != 0) && objat(r, at + 12)).then_some(at)
 }
 
+/// The largest next-free key of a sketch tail's slot map.
+const SLOT_MAP_KEYS: u32 = 4096;
+
+/// Whether a sketch tail's slot map stands where the reader holds: its next free key, its count
+/// and the `sgSlot_c` object of its first entry, with no zero bytes before it.
+fn slot_map_follows(reader: &Reader<'_>) -> bool {
+    reader
+        .pu32(reader.p)
+        .is_ok_and(|nxt| 0 < nxt && nxt < SLOT_MAP_KEYS)
+        && reader.pu32(reader.p + 4).is_ok_and(|cnt| 0 < cnt)
+        && objat(reader, reader.p + 12)
+}
+
+/// The end of a sketch: the pointer to its second region list and its tail.
+///
+/// A sketch whose second region list is null writes no pointer the tail shows, so the tail reads
+/// the same bytes from the pointer's own position. The decoder reads the tail there where that
+/// position does not read as the tail.
+fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
+    if !block_map_follows(reader)? {
+        let saved = reader.snapshot();
+        let with_pointer = (|| -> Res<V> {
+            reader.ptr(None)?;
+            sktail(reader)
+        })();
+        match with_pointer {
+            Ok(kind) => return Ok(kind),
+            Err(Stop::Refused(limit)) => return Err(Stop::Refused(limit)),
+            Err(first) => {
+                reader.restore(saved);
+                if let Ok(kind) = sktail(reader) {
+                    reader.layout_assumptions.push(
+                        "sketch tail: assume the slot map follows the null region-list pointer"
+                            .to_owned(),
+                    );
+                    return Ok(kind);
+                }
+                return Err(first);
+            }
+        }
+    }
+    sktail(reader)
+}
+
 /// `sktail`: the end of a sketch, to its plane.
 pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
     let entries_end = tail_entries_end(reader);
@@ -2285,6 +2337,7 @@ pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
                 && reader.pu32(at + 4).is_ok_and(|cnt| cnt != 0)
                 && objat(reader, at + 12)
         })
+        .or_else(|| slot_map_follows(reader).then_some(0))
         .unwrap_or(SLOT_MAP_LEADS[0]);
     let lead = if entries_end.is_some() { 0 } else { lead };
     let at = reader.p + lead;

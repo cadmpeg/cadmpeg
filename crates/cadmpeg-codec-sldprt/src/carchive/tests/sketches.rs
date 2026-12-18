@@ -823,3 +823,136 @@ fn a_reference_dimension_body_follows_its_frame_and_direction_flags() {
         });
     }
 }
+
+/// The zero bytes of a slot's 72-byte record block and its six null handles.
+const SLOT_OBJECT_BODY: usize = 72 + 12;
+
+/// An inline `sgSlot_c` object with a zero record block and six null handles.
+fn slot_object() -> Vec<u8> {
+    let mut bytes = inline_declaration("sgSlot_c");
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 2);
+    bytes.extend_from_slice(&[0; SLOT_OBJECT_BODY]);
+    bytes
+}
+
+#[test]
+fn a_sketch_tail_reads_a_slot_map_with_no_zero_bytes_before_it() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    bytes.extend(slot_object());
+    bytes.extend(marked_sketch_tail());
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::sktail(&mut reader).expect("sketch tail at its slot map");
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_sketch_tail_refuses_a_slot_map_whose_count_exceeds_its_key() {
+    for (key, count) in [(1_u32, 2_u32), (4096, 1), (0, 1)] {
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+        let mut bytes = Vec::new();
+        put_u32(&mut bytes, key);
+        put_u32(&mut bytes, count);
+        put_u32(&mut bytes, 0);
+        bytes.extend(slot_object());
+        bytes.extend(marked_sketch_tail());
+        let mut reader = reader_over(&ctx, &bytes);
+        super::super::rules::sketch::sktail(&mut reader).expect_err("no slot map at the reader");
+    }
+}
+
+#[test]
+fn a_sketch_tail_refuses_a_slot_map_that_names_no_slot_object() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend(marked_sketch_tail());
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::sktail(&mut reader).expect_err("no slot object");
+}
+
+/// An inline `sgPointHandle` object with the placeholder slot `0x777f` and entry index `-2`.
+fn placeholder_handle() -> Vec<u8> {
+    let mut bytes = inline_declaration("sgPointHandle");
+    bytes.extend_from_slice(&0x777f_u16.to_le_bytes());
+    bytes.extend_from_slice(&(-2_i32).to_le_bytes());
+    bytes
+}
+
+/// A polygon entry whose four handles are placeholders. `word` is the u32 that follows each
+/// handle's i32 in a file below `swVersion` 7000; `from_7000` writes a handle's ten bytes and the
+/// u32 `0` that follows a placeholder in that form.
+fn polygon_entry(word: u32, from_7000: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 3);
+    put_u32(&mut bytes, 4);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    put_f64s(&mut bytes, &[0.0; 3]);
+    for index in 0..4 {
+        bytes.extend(placeholder_handle());
+        if from_7000 {
+            put_u32(&mut bytes, u32::MAX);
+            bytes.extend_from_slice(&[0; 4]);
+        } else {
+            put_u32(&mut bytes, word);
+        }
+        if index == 1 {
+            bytes.extend_from_slice(&0_u16.to_le_bytes());
+        }
+        if index == 2 {
+            put_u32(&mut bytes, 0);
+        }
+    }
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_polygon_reads_a_placeholder_handle_below_7000_without_zero_bytes() {
+    let bytes = polygon_entry(u32::MAX, false);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(5000));
+    super::super::rules::sketch::polygon(&mut reader, 7).expect("polygon entry");
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_polygon_refuses_a_placeholder_handle_below_7000_with_another_word() {
+    let bytes = polygon_entry(1, false);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(5000));
+    super::super::rules::sketch::polygon(&mut reader, 7)
+        .expect_err("no zero bytes after the handle");
+}
+
+#[test]
+fn a_polygon_reads_a_placeholder_handle_from_7000_with_its_zero_bytes() {
+    let bytes = polygon_entry(u32::MAX, true);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
+    super::super::rules::sketch::polygon(&mut reader, 7).expect("polygon entry");
+    assert_eq!(reader.p, bytes.len());
+}
