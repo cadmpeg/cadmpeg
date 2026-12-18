@@ -3879,11 +3879,20 @@ fn forget_sketch_notes(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, ske
 fn names_sketch(message: &str, sketch: &str) -> bool {
     message.match_indices(sketch).any(|(at, _)| {
         let before = message.get(..at).and_then(|head| head.chars().next_back());
-        let after = message
-            .get(at + sketch.len()..)
-            .and_then(|tail| tail.chars().next());
-        !before.is_some_and(continues_identity) && !after.is_some_and(continues_identity)
+        let after = message.get(at + sketch.len()..);
+        !before.is_some_and(continues_identity) && !after.is_some_and(name_continues)
     })
+}
+
+/// Whether `text` continues the identity that ends before it. A colon ends an
+/// identity unless an identity character follows the colon.
+fn name_continues(text: &str) -> bool {
+    let mut characters = text.chars();
+    match characters.next() {
+        Some(':') => characters.next().is_some_and(continues_identity),
+        Some(character) => continues_identity(character),
+        None => false,
+    }
 }
 
 /// Whether `character` can continue an identity: an identity holds no

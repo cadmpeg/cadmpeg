@@ -936,9 +936,16 @@ pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
     (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
 }
 
-/// Why a curve handle states no curve: the record its slot selects is not in
-/// its sketch's curve list.
+/// Why a curve handle states no curve: its slot holds no curve record.
 pub(super) const CURVE_RECORD_NOT_LISTED: &str = "sketch-curve-record-not-listed";
+
+/// Why a curve handle states no curve although a curve record stands at its
+/// slot: no curve list of its sketch holds that record.
+pub(super) const CURVE_RECORD_OUTSIDE_ITS_LIST: &str = "sketch-curve-record-outside-its-list";
+
+/// Why a curve handle states no curve although its record is listed: the
+/// points of the record define no minor arc.
+pub(super) const ARC_POINTS_DO_NOT_DEFINE_CIRCLE: &str = "arc-points-do-not-define-circle";
 
 pub(super) fn unresolved_handle_reason(
     payload: &[u8],
@@ -947,7 +954,11 @@ pub(super) fn unresolved_handle_reason(
     classes: Option<&HashMap<u16, String>>,
 ) -> &'static str {
     let Some(ListedRecord::Curve { sketch, .. }) = lists.record(offset) else {
-        return CURVE_RECORD_NOT_LISTED;
+        return if curve_record(payload, offset) {
+            CURVE_RECORD_OUTSIDE_ITS_LIST
+        } else {
+            CURVE_RECORD_NOT_LISTED
+        };
     };
     if !external_record(payload, offset)
         && record_selector(payload, offset)
@@ -978,7 +989,7 @@ pub(super) fn unresolved_handle_reason(
         &|[u, v]| Some(Point2::new(u, v)),
         classes,
     ) {
-        Some(Err(ChordConflict::NoArc)) => "arc-points-do-not-define-circle",
+        Some(Err(ChordConflict::NoArc)) => ARC_POINTS_DO_NOT_DEFINE_CIRCLE,
         Some(Err(_)) => "curve-record-conflict",
         Some(Ok(_)) => "sketch-coordinate-projection-unread",
         None => "curve-geometry-degenerate",

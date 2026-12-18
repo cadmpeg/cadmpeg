@@ -1114,6 +1114,24 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
             cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
         ))
     );
+
+    // The sketch marks two construction lines as its axis. The second line
+    // states no endpoints, so no record states which chord is the axis: the
+    // axis comes from the one line and no chord states it.
+    lane.sketch_entities
+        .push(marker("axis-two", 200, None, Some([0.05, 0.0195])));
+    lane.sketch_entities[4].reclassify(SketchInputKind::LineOrCircle);
+    assert_eq!(
+        profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
+    );
+    assert_eq!(
+        profile_axis_source_test(&lane, "profile-native", &sketch, &[]),
+        Some(AxisSource::Derived)
+    );
 }
 
 #[test]

@@ -1494,6 +1494,7 @@ fn profile_roster_construction_axis(
     let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
     let mut first_axis = None;
     let mut second_axis = None;
+    let mut marked = 0_usize;
     for marker in lane
         .sketch_entities
         .iter()
@@ -1505,6 +1506,7 @@ fn profile_roster_construction_axis(
         if !marker_is_selected_construction_line(&lane.native_payload, offset) {
             continue;
         }
+        marked += 1;
         let endpoints = roster_curve_endpoint_markers(&lane.native_payload, marker, &markers);
         let [start, end] = endpoints.as_slice() else {
             continue;
@@ -1517,7 +1519,7 @@ fn profile_roster_construction_axis(
             break;
         }
     }
-    let selected_chord = matches!((first_axis, second_axis), (Some(_), None));
+    let selected_chord = marked == 1 && matches!((first_axis, second_axis), (Some(_), None));
     let native_endpoints = match (first_axis, second_axis) {
         (Some(endpoints), None) => {
             let (Some(start), Some(end)) = (endpoints[0].coordinates_m, endpoints[1].coordinates_m)

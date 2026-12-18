@@ -366,7 +366,7 @@ fn unresolved_handles_name_the_record_failure() {
     let lists = SketchRecordLists::new(&sample.payload);
     assert_eq!(
         unresolved_handle_reason(&sample.payload, &lists, 0, None),
-        "sketch-curve-record-not-listed"
+        CURVE_RECORD_NOT_LISTED
     );
     sample.payload[sample.line + SELECTOR] = 5;
     assert_eq!(
@@ -379,6 +379,23 @@ fn unresolved_handles_name_the_record_failure() {
     assert_eq!(
         unresolved_handle_reason(&sample.payload, &lists, sample.line, None),
         "point-record-index-out-of-range"
+    );
+}
+
+/// A slot that holds a curve record which no curve list holds: the list can end
+/// before the record, so the handle keeps its marker role and its reason.
+#[test]
+fn a_handle_whose_record_no_curve_list_holds_names_that_failure() {
+    let sample = sample();
+    let lists = SketchRecordLists::new(&sample.payload);
+    assert!(matches!(
+        lists.record(sample.arc),
+        Some(ListedRecord::Curve { .. })
+    ));
+    let none = SketchRecordLists::new(&[0; 8]);
+    assert_eq!(
+        unresolved_handle_reason(&sample.payload, &none, sample.arc, None),
+        CURVE_RECORD_OUTSIDE_ITS_LIST
     );
 }
 
