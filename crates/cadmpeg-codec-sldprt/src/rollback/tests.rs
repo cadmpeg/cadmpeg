@@ -289,16 +289,16 @@ fn a_reconciled_map_without_the_mark_class_bounds_the_token_scan_by_its_count() 
     let stream = resolved(&[tagged(0x2b, 5), tagged(0x2b, 8), tagged(0x2b, 11)]);
     let map = std::collections::BTreeMap::from([(0x10, "moOtherRecord_c".to_owned())]);
     assert_eq!(
-        mark_class_index(Some(&map), Some(0x2b), &stream, &marks),
+        mark_class_index(Some(&map), None, Some(0x2b), &stream, &marks),
         Err(Unread::NoMarkClass),
         "a token at or past the map count names no class of the configuration"
     );
     assert_eq!(
-        mark_class_index(Some(&map), Some(0x40), &stream, &marks),
+        mark_class_index(Some(&map), None, Some(0x40), &stream, &marks),
         Ok(MarkClass::Scanned(0x2b))
     );
     assert_eq!(
-        mark_class_index(None, Some(0x40), &stream, &marks),
+        mark_class_index(None, None, Some(0x40), &stream, &marks),
         Ok(MarkClass::Scanned(0x2b))
     );
 }
@@ -309,8 +309,30 @@ fn a_map_that_names_the_mark_class_gives_its_index() {
     let stream = resolved(&[tagged(0x2b, 5), tagged(0x2b, 8), tagged(0x2b, 11)]);
     let map = std::collections::BTreeMap::from([(0x30, "moPMarkRecord_c".to_owned())]);
     assert_eq!(
-        mark_class_index(Some(&map), Some(0x40), &stream, &marks),
+        mark_class_index(Some(&map), None, Some(0x40), &stream, &marks),
         Ok(MarkClass::Mapped(0x30)),
         "the map's index stands over the token the scan would take"
+    );
+}
+
+#[test]
+fn a_class_map_a_scan_ended_early_declared_gives_the_token_scans_index() {
+    let marks = chain(&[11, 8, 5, 1]);
+    let stream = resolved(&[tagged(0x2b, 5), tagged(0x2b, 8), tagged(0x2b, 11)]);
+    let early = std::collections::BTreeMap::from([(0x2b, "moPMarkRecord_c".to_owned())]);
+    assert_eq!(
+        mark_class_index(None, Some(&early), Some(0x40), &stream, &marks),
+        Ok(MarkClass::Confirmed(0x2b)),
+        "a class declared before the stop of the scan keeps the index the scan gave it"
+    );
+    let elsewhere = std::collections::BTreeMap::from([(0x30, "moPMarkRecord_c".to_owned())]);
+    assert_eq!(
+        mark_class_index(None, Some(&elsewhere), Some(0x40), &stream, &marks),
+        Ok(MarkClass::Scanned(0x2b)),
+        "a map that names the class at another index leaves the token scan's index inferred"
+    );
+    assert_eq!(
+        mark_class_index(None, None, Some(0x40), &stream, &marks),
+        Ok(MarkClass::Scanned(0x2b))
     );
 }

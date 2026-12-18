@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The helper point records of two full circles leave the sketch.
+//! The helper point records of two full circles leave the sketch, and the
+//! circles state their geometry.
 
 use super::decode;
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};

@@ -259,7 +259,10 @@ pub(crate) fn walk(
 /// walk reconciles with `resolved_count` (the leading u32 of the stream's
 /// `ResolvedFeatures`). That stream continues the map from this one, so its
 /// class tags name these indices. `None` when the walk does not reconcile:
-/// a map wrong from its first wrong decision on names wrong classes.
+/// a map wrong from its first wrong decision on names wrong classes. The
+/// decode reads [`scan_class_index`], which also keeps the classes that a scan
+/// that ended early declared; this reader assembles test streams.
+#[cfg(test)]
 pub(crate) fn class_index_map(
     payload: &[u8],
     resolved_count: u32,
@@ -280,11 +283,44 @@ pub(crate) fn class_index_scan(
     features: &[u8],
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<ClassIndexMap, i64>, CodecError> {
+    Ok(
+        match scan_class_index(payload, resolved_count, features, ctx)? {
+            ClassIndexScan::Reconciled(map) => Ok(map),
+            ClassIndexScan::Ended { reached, .. } => Err(reached),
+        },
+    )
+}
+
+/// A class-index scan of a configuration object stream, with the classes it
+/// declared where it does not reconcile with the count its `ResolvedFeatures`
+/// stream states.
+pub(crate) enum ClassIndexScan {
+    /// The scan ends at that count.
+    Reconciled(ClassIndexMap),
+    /// The scan ends at `reached`, and `classes` holds the classes it declared
+    /// before that counter. A class declared before the stop takes the index
+    /// the scan gave it: the map assigns its entries in declaration order.
+    Ended {
+        reached: i64,
+        classes: std::collections::BTreeMap<u32, String>,
+    },
+}
+
+/// [`class_index_scan`], with the classes a scan that ended early declared.
+pub(crate) fn scan_class_index(
+    payload: &[u8],
+    resolved_count: u32,
+    features: &[u8],
+    ctx: &DecodeContext<'_>,
+) -> Result<ClassIndexScan, CodecError> {
     let walker = walked(payload, Some(i64::from(resolved_count)), features, ctx)?;
     if !walker.reaches(i64::from(resolved_count))? {
-        return Ok(Err(walker.next));
+        return Ok(ClassIndexScan::Ended {
+            reached: walker.next,
+            classes: walker.classes(),
+        });
     }
-    Ok(Ok(ClassIndexMap {
+    Ok(ClassIndexScan::Reconciled(ClassIndexMap {
         classes: walker.classes(),
         assumptions: walker.assumptions,
     }))

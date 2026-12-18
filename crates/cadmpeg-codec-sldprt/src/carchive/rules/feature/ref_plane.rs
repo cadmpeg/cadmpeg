@@ -19,9 +19,25 @@ use crate::layout::plane_geometry_handle_short as short_handle;
 const BYREF_CURVE_TAIL: [u8; 14] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// The first `swVersion` whose plane writes 44 zero bytes before its three
-/// f64 and whose plane data writes six bytes after its kind; lower versions
-/// write 40 and four (§2.3).
+/// f64; lower versions write 40 and their fields stand four bytes earlier
+/// (§2.3). The same seam sets the tail of the plane-data object: its kind is
+/// followed by four zero bytes below this version, six up to 12000 and twelve
+/// from 12000.
 const LONG_PLANE_LAYOUT_SINCE: u32 = 7000;
+
+/// The first `swVersion` whose plane writes six zero bytes after the u32 at
+/// +136; lower versions write four (§2.3).
+const SIX_ZERO_PLANE_SINCE: u32 = 5800;
+
+/// The four zero bytes of a plane of `swVersion` 5800 and above, whose u32 at
+/// +136 stands two bytes before the run the version states.
+const FOUR_ZERO_TAIL_ASSUMED: &str =
+    "a reference plane of swVersion 5800 and above writes four zero bytes after its u32";
+
+/// The run of a plane of `swVersion` 5800 and above that verifies as neither
+/// four nor six zero bytes before its plane-data object.
+const UNVERIFIED_TAIL_ASSUMED: &str =
+    "a reference plane writes a zero run that no object of the stream follows";
 
 /// `CONSTRAINTPLN`.
 pub(crate) const CONSTRAINTPLN: &[&str] = &[
@@ -62,12 +78,32 @@ pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     r.f64()?;
     r.u32()?;
     let z = match ver(r) {
-        Some(_) if short => 4,
-        Some(v) if v < 13000 => 6,
+        Some(v) if v < SIX_ZERO_PLANE_SINCE => 4,
+        Some(v) if v < 13000 => plane_tail(r),
         _ => 10,
     };
     r.expect_zeros(z, "")?;
     Ok(n)
+}
+
+/// The zero run after the u32 of a plane of `swVersion` 5800 up to 12999: the
+/// six bytes that this band states where an object follows them, the four of
+/// the band below where an object follows those, and the six of this band
+/// where neither run ends at an object. A run the band does not state is
+/// charged as a layout assumption, and so is one that none verifies.
+fn plane_tail(r: &mut Reader<'_>) -> usize {
+    let at = r.p;
+    let six = r.zeros(at, 6) && objat(r, at + 6);
+    if six {
+        return 6;
+    }
+    if r.zeros(at, 4) && objat(r, at + 4) {
+        r.layout_assumptions.push(FOUR_ZERO_TAIL_ASSUMED.to_owned());
+        return 4;
+    }
+    r.layout_assumptions
+        .push(UNVERIFIED_TAIL_ASSUMED.to_owned());
+    6
 }
 
 /// The plane-data classes (`PLNDATA`).

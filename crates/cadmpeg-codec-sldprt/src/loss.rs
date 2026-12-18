@@ -147,8 +147,8 @@ pub(crate) enum SldprtLossCode {
     /// A configuration stores states between features that its states
     /// between features do not state.
     HistoryStatesUnread,
-    /// The `moPMarkRecord_c` class index of a configuration is the class
-    /// token whose records name the most main-line marks.
+    /// The class map of a configuration gives no `moPMarkRecord_c` index that
+    /// the class token whose records name the most main-line marks confirms.
     HistoryRollbackMarkClassInferred,
     /// A Keywords root holds an `Application` element, which the native history
     /// keeps and no neutral record holds.
@@ -872,6 +872,11 @@ pub(crate) enum SldprtLossCode {
     /// that carry the list on that plane supply the start, and no feature
     /// after the hole made one of them.
     DesignHoleStartCurrentFace,
+    /// A hole start whose stored face list one face of the current body holds
+    /// on the placement sketch's plane, read from the hole's input state: that
+    /// face supplies the start. The input state can carry the list on more
+    /// than one face, and the current body can keep one of them.
+    DesignHoleStartStateFace,
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
@@ -886,9 +891,18 @@ pub(crate) enum SldprtLossCode {
     /// face names a producer that no single earlier history record carries:
     /// the roster omits that entry.
     DesignPatternSeedsPartlyNamed,
+    /// Pattern seeds named by the producers that the copy faces wrap. A copy
+    /// face can name a feature that is not a seed: the copy faces of a seed
+    /// that is itself a pattern or a mirror also wrap the hops of the features
+    /// that the seed's copies repeat.
+    DesignPatternSeedsFromCopyFaces,
     /// Circular patterns whose stored copies contradict the axis that their
     /// objects state: the axis keeps its reference and no value.
     DesignPatternAxisContradicted,
+    /// Planar surfaces whose interval stores no edge selection: their two
+    /// defining component paths supply the boundary, which no stored result
+    /// tests.
+    DesignPlanarBoundaryDefiningPaths,
     /// Scales whose center word the decoder reads as the centroid or the
     /// model origin. Both readings are assumed.
     DesignScaleCenterAssumed,
@@ -914,27 +928,29 @@ pub(crate) enum SldprtLossCode {
     /// coincidence: the point states the coincidence, and the design holds
     /// no relation record for it.
     DesignSketchRelationSinglePoint,
-    /// Sketch points, curves and text records that state a helper (a text's
-    /// record, a point record with selector bit 0 set, a line, arc or circle
-    /// record of selector 1, 5 or 13, a point record of type 2, 6, 8 or 19,
-    /// or a point record of selector 0 and point type 0), and the points the
-    /// decoder derived on such records, that the design leaves out. A point
-    /// record of selector 0 and point type 0 leaves even where a curve that
-    /// stays ends or centres on it. Every other helper leaves where no
-    /// profile loop uses it, no feature or name names it, every relation that
-    /// names it has no value and names only helpers that leave, and no curve
-    /// that stays ends or centres on it. A point of type 6 or 8 also stays
+    /// Sketch records that state a helper (a text's record, a line, arc or
+    /// circle record of selector 1, 5 or 13, a point record of type 2, 6, 8
+    /// or 19, or a point record of selector 0 and point type 0), and the
+    /// points the decoder derived on such records, that the design leaves out
+    /// with the value they state. Such a record leaves where no profile loop
+    /// uses it, no feature or name names it, and every relation that names it
+    /// has no value and names only records that leave. A helper point record
+    /// whose place a curve that stays states as its start, end or center is no
+    /// such loss: that curve states the place. A point of type 6 or 8 stays
     /// where an operation that keeps the type picks its whole sketch, and a
-    /// helper curve where a rib, a sweep, a sheet metal flange or an
-    /// operation with a thin-wall or sheet result does.
+    /// helper curve where a rib, a sweep, a sheet metal flange or an operation
+    /// with a thin-wall or sheet result does.
     DesignSketchHelperLeftOut,
-    /// Sketch curves that repeat a curve record of the same sketch: a state
-    /// `0` record that repeats a state `1` curve record, where the design
-    /// keeps the state `1` curve and the relations that tie the two records
-    /// state nothing; or a line built for a relation where a line record
-    /// runs between the same points, where the design keeps the line record
-    /// and the relations name it.
-    DesignSketchCurveRepeated,
+    /// A helper point record that stays a point of its sketch, which holds no
+    /// separate sketch point for such a record: a relation with a value or
+    /// another part of the design names it, a relation without a value names
+    /// it together with an entity that stays, or a feature that picks its
+    /// sketch as a whole keeps its point type.
+    DesignSketchHelperPointStated,
+    /// A line that the decoder builds for a relation leaves the design for a
+    /// line record of the sketch that runs between the same points, and the
+    /// relations that name the built line name the line record.
+    DesignSketchBuiltLineFolded,
     /// Sketch relations with no typed relation of their operands and value:
     /// they state their native kind.
     DesignSketchRelationNative,
@@ -1352,11 +1368,14 @@ impl SldprtLossCode {
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
             Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
+            Self::DesignHoleStartStateFace => "design.hole-start-state-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
             Self::DesignPatternSeedsPartlyNamed => "design.pattern-seeds-partly-named",
+            Self::DesignPatternSeedsFromCopyFaces => "design.pattern-seeds-from-copy-faces",
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
+            Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
@@ -1374,7 +1393,8 @@ impl SldprtLossCode {
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
-            Self::DesignSketchCurveRepeated => "design.sketch-curve-repeated",
+            Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
+            Self::DesignSketchBuiltLineFolded => "design.sketch-built-line-folded",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
@@ -1683,11 +1703,14 @@ impl SldprtLossCode {
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
+            | Self::DesignHoleStartStateFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternSeedsPartlyNamed
+            | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
@@ -1698,7 +1721,8 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchHelperLeftOut
-            | Self::DesignSketchCurveRepeated
+            | Self::DesignSketchHelperPointStated
+            | Self::DesignSketchBuiltLineFolded
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchTextOutlineDropped
@@ -1879,11 +1903,14 @@ impl SldprtLossCode {
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
+            | Self::DesignHoleStartStateFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
             | Self::DesignPatternSeedsPartlyNamed
+            | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
@@ -1892,7 +1919,8 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchHelperLeftOut
-            | Self::DesignSketchCurveRepeated
+            | Self::DesignSketchHelperPointStated
+            | Self::DesignSketchBuiltLineFolded
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchTextOutlineDropped
@@ -2567,11 +2595,14 @@ mod tests {
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
                 "design.hole-start-current-face",
+                "design.hole-start-state-face",
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
                 "design.pattern-seeds-partly-named",
+                "design.pattern-seeds-from-copy-faces",
                 "design.pattern-axis-contradicted",
+                "design.planar-boundary-defining-paths",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
@@ -2580,7 +2611,8 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-helper-left-out",
-                "design.sketch-curve-repeated",
+                "design.sketch-helper-point-stated",
+                "design.sketch-built-line-folded",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-block-instance-native",

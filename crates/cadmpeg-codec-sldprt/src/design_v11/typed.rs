@@ -479,26 +479,8 @@ fn sketch_notes(sketches: &Sketches) -> SketchNotes {
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
     let mut notes = Vec::new();
-    if !sketches.repeated.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchCurveRepeated.note(format!(
-                "{} sketch curves whose state 0 record repeats a state 1 curve record of their \
-             sketch leave the design for that curve, with the {} relations that tie the two \
-             records: {}",
-                sketches.repeated.len(),
-                sketches
-                    .repeated
-                    .iter()
-                    .map(|repeat| repeat.tied.len())
-                    .sum::<usize>(),
-                listed(sketches.repeated.iter().map(|repeat| format!(
-                    "{} for {}",
-                    repeat.dropped.as_str(),
-                    repeat.kept.as_str()
-                ))),
-            )));
-    }
     if !sketches.built_lines.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchCurveRepeated.note(format!(
+        notes.push(SldprtLossCode::DesignSketchBuiltLineFolded.note(format!(
             "{} lines built for sketch relations leave the design for the line record between \
              the same points, and the {} relations that name them name the line record: {}",
             sketches.built_lines.len(),
@@ -800,8 +782,13 @@ pub(super) fn sketch_records_unread(
     if empty.is_empty() {
         return None;
     }
+    let (noun, verb) = if empty.len() == 1 {
+        ("sketch", "holds")
+    } else {
+        ("sketches", "hold")
+    };
     Some(SldprtLossCode::SketchRecordsUnread.note(format!(
-        "{} sketches that an extrude or a revolve picks hold no entity: no curve record of the \
+        "{} {noun} that an extrude or a revolve picks {verb} no entity: no curve record of the \
          sketch object gives a curve or a point of the sketch, so the curves the pick takes are \
          unread: {}",
         empty.len(),

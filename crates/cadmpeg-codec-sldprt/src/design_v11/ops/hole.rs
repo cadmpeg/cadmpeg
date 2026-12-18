@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::ops::dressup::{
     Bore, CenterSource, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape,
     Thread, ThreadLength, ThreadSpec,
@@ -15,13 +15,16 @@ use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::options::{NativeOptions, Targets};
 use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picks};
 use cadmpeg_ir::design::units::ValueKind;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::scalar::{InteriorAngle, PositiveLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::classification::{classify, FeatureClass};
+use crate::design_v11::sketch::{model_point, off_plane, surface_distance};
 use crate::history::literals::{
     parse_point3_mm, parse_vector3, strip_diameter_modifier, valid_direction,
 };
@@ -31,6 +34,7 @@ use crate::resolved_features::hole_profile::{
 };
 use crate::resolved_features::holes::catalog::{self, EndCondition, Family, HoleData, TypeEnd};
 use crate::resolved_features::holes::{axial_hole_profile, ProfileGeometry};
+use crate::resolved_features::transforms::Frame;
 
 /// The sizes of a hole that the dimensions of the sketch of `owner` hold.
 struct Sizes<'r, 'a> {
@@ -499,8 +503,9 @@ pub(super) fn hole_profile<'a>(
 
 /// A hole start from `candidate`. A face whose walk stopped inside the
 /// placement sketch is kept only when its hop list is a stored face
-/// identity and it is not the off-plane hop `rejected`. Any other
-/// unfinished face yields to the plane-face marker.
+/// identity, it is not the off-plane hop `rejected`, and it holds the
+/// placement of that sketch. Any other unfinished face yields to the
+/// plane-face marker.
 fn sketch_hole_start(
     reader: &mut Reader<'_>,
     position: &records::Feature,
@@ -527,7 +532,10 @@ fn sketch_hole_start(
                         .iter()
                         .any(|identity| identity.values == *list)
             });
-            if !rejected_hop && (!stopped_inside || stored_identity) {
+            if !rejected_hop
+                && (!stopped_inside || stored_identity)
+                && on_placement(reader, position, &hops)
+            {
                 let stored = Stored {
                     hops: &hops,
                     path: String::new(),
@@ -554,6 +562,92 @@ fn sketch_hole_start(
             ))
         }
     }
+}
+
+/// Whether the face that the first hop list of `hops` names holds the
+/// placement of `position`: a plane is a plane of that sketch, and any other
+/// surface holds every point the sketch states. The reading stands where the
+/// decoder cannot measure the face: a hop list that names no face of the part
+/// or more than one, the surface of a face the part does not hold, a surface it
+/// does not solve a distance for, an unread frame, and a sketch with no point.
+fn on_placement(reader: &Reader<'_>, position: &records::Feature, hops: &[Vec<u32>]) -> bool {
+    let context = reader.context;
+    let Some(list) = hops.first() else {
+        return true;
+    };
+    let mut named = context
+        .names
+        .identities()
+        .iter()
+        .chain(context.names.wrapped())
+        .filter(|identity| &identity.values == list)
+        .map(|identity| &identity.target);
+    let Some(face) = named.next() else {
+        return true;
+    };
+    if !named.all(|other| other == face) {
+        return true;
+    }
+    let Some(surface) = context
+        .faces
+        .iter()
+        .find(|held| &held.id == face)
+        .and_then(|held| {
+            context
+                .surfaces
+                .iter()
+                .find(|surface| surface.id == held.surface)
+        })
+    else {
+        return true;
+    };
+    let Some(sketch) = reader.sketch_of(&position.id) else {
+        return true;
+    };
+    let Some(frame) = context.stored.get(&sketch).and_then(|stored| stored.frame) else {
+        return true;
+    };
+    match surface.geometry.solved() {
+        Some(SolvedSurfaceGeometry::Plane(_)) => !off_plane(surface, frame),
+        Some(geometry) => {
+            let points = placement_points(context, &sketch, frame);
+            let Some(first) = points.first() else {
+                return true;
+            };
+            if surface_distance(geometry, *first).is_none() {
+                return true;
+            }
+            points.iter().all(|at| {
+                surface_distance(geometry, *at)
+                    .is_some_and(|distance| distance <= LINEAR_RESOLUTION_MM)
+            })
+        }
+        None => true,
+    }
+}
+
+/// The points that the placement sketch `sketch` states, in model space, in
+/// the frame `frame`: its point entities, other than construction points and
+/// the records that are no position of a hole.
+fn placement_points(context: &Context<'_>, sketch: &SketchId, frame: Frame) -> Vec<[f64; 3]> {
+    context
+        .entities
+        .iter()
+        .filter(|entity| &entity.sketch == sketch)
+        .filter(|entity| entity.construction != Some(true))
+        .filter(|entity| !context.helper_points.contains_key(&entity.id))
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Point(point))
+            | EntityDefinition::Defined {
+                solved: Some(PlanarCurve::Point(point)),
+                ..
+            } => {
+                let at = point.get();
+                Some(model_point(frame, [at.u, at.v]))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
