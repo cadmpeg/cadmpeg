@@ -281,6 +281,9 @@ fn circles_slightly_off_the_outer_sheet_select_the_nearer_sheet() {
     ));
     assert_eq!(selections(&result), [true]);
     assert_eq!(sheet_losses(&result), 0);
+    let assumed = StepLossCode::TorusSheetAssumed.kind();
+    let losses = &result.report().losses;
+    assert_eq!(losses.iter().filter(|loss| loss.code == assumed).count(), 1);
 }
 
 #[test]

@@ -923,6 +923,8 @@ struct Consumed {
     unowned: BTreeSet<u64>,
     /// The ids of the body-map pairs of each key.
     pairs: BTreeMap<u64, BTreeSet<String>>,
+    /// The keys are zero-based body ordinals of the history's blob.
+    ordinal_keys: bool,
 }
 
 /// The one owner of the current bodies of each history in `held`, if any.
@@ -944,6 +946,13 @@ fn history_owners(
 }
 
 impl Consumed {
+    /// Records the history-only body-map pair `id` of `key`, whose selector
+    /// is a body ordinal when `ordinal`.
+    fn pair(&mut self, key: u64, id: String, ordinal: bool) {
+        self.ordinal_keys |= ordinal;
+        self.pairs.entry(key).or_default().insert(id);
+    }
+
     /// Gives each placed body the one owner in `current` of the live bodies
     /// that `pairs` places with it, by key. Where `current` holds none of
     /// them, it takes the definition that `pairs` binds to its entity
@@ -1736,11 +1745,7 @@ impl<'r> Reader<'r, '_> {
                 continue;
             };
             let key = binding.asm_body_key;
-            out[at]
-                .pairs
-                .entry(key)
-                .or_default()
-                .insert(binding.id().clone());
+            out[at].pair(key, binding.id().clone(), binding.selector_ordinal);
             let entry = keyed[at].entry(key).or_default();
             if let Some(pair) = self.pairs.get(binding.id().as_str()) {
                 entry.0.extend(pair.peers.iter().cloned());
@@ -1848,6 +1853,7 @@ impl<'r> Reader<'r, '_> {
                 keys: &keys,
                 unnamed: owners[index].is_some(),
                 unconsumed: &unconsumed,
+                ordinal_keys: consumed[index].ordinal_keys,
             };
             let projected = bodies.projected();
             if !projected && wants.iter().all(|wants| wants[index] == head) {
@@ -1922,12 +1928,17 @@ impl<'r> Reader<'r, '_> {
             .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
-            let light_inner_workers = if workers > 1 {
-                (self.workers / workers).max(1)
-            } else {
-                self.workers
-            };
-            let heavy_inner_workers = (self.workers / 2).max(1);
+            struct OuterGuard<'a>(&'a AtomicUsize);
+            impl Drop for OuterGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Relaxed);
+                }
+            }
+            let outer_workers = self.workers;
+            let heavy_inner_workers = (outer_workers / 2).max(1);
+            let light_cap = outer_workers.min(4);
+            let light_floor = 2.min(light_cap);
+            let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
@@ -1957,6 +1968,8 @@ impl<'r> Reader<'r, '_> {
                     &indices[start..end],
                     |&index| u64_from_index(histories[index].blob.bytes.len()),
                     |ctx, &index| {
+                        active_outer.fetch_add(1, Relaxed);
+                        let _guard = OuterGuard(&active_outer);
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
                             WorkBudget::drawing_from(&state_pool, work),
@@ -1964,8 +1977,11 @@ impl<'r> Reader<'r, '_> {
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
                         let item_workers = if histories[index].blob.bytes.len() > (8 << 20) {
                             heavy_inner_workers
+                        } else if outer_workers > 1 {
+                            (outer_workers / active_outer.load(Relaxed).max(1))
+                                .clamp(light_floor, light_cap)
                         } else {
-                            light_inner_workers
+                            1
                         };
                         let result = read(
                             ctx,
