@@ -424,6 +424,19 @@ fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> Res<bool> {
     Ok(v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES))
 }
 
+/// The end of an extended visual-properties block at `at` that stops after
+/// its five `CString` values and four bytes, where the next object follows.
+fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
+    let mut q = at;
+    for _ in 0..5 {
+        let Some(end) = cstring_end(r, q)? else {
+            return Ok(None);
+        };
+        q = end;
+    }
+    Ok(super::feature::objat(r, q + 4).then_some(q + 4))
+}
+
 /// A visual-properties tail: a `CString`, u32 values, two `CString` values
 /// and 20 bytes.
 fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
@@ -503,6 +516,13 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(20);
     if v >= VISUAL_TAIL_SINCE && r.u32()? != 0 {
         r.skip(192);
+        if let Some(end) = short_visual_tail_end(r, r.p)? {
+            r.p = end;
+            return Ok(V::map([
+                ("colour", V::from(colour)),
+                ("material", V::from(material)),
+            ]));
+        }
         for _ in 0..5 {
             r.cstring()?;
         }

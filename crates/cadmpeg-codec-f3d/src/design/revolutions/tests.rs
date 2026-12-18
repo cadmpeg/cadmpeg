@@ -109,6 +109,7 @@ fn oriented(scope: &DesignParameterScope, u: f64) -> Option<AxisValue> {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![vec![SketchEntityUse {
             entity: line.id().clone(),
             reversed: false,
