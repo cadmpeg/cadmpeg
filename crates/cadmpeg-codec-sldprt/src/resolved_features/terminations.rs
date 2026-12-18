@@ -412,9 +412,10 @@ fn end_specs(
             let Ok(start) = usize::try_from(*start) else {
                 continue;
             };
-            // Cosmetic-thread children may be serialized between an extrusion
-            // object and its end spec. Other following objects still delimit
-            // the scan so a later feature cannot supply the termination.
+            // Cosmetic-thread children and the profile sketch the block holds
+            // may be serialized between an extrusion object and its end spec.
+            // Other following objects still delimit the scan so a later
+            // feature cannot supply the termination.
             let mut end_spec_end = lane.native_payload.len();
             for (offset, next_id) in &objects[index + 1..] {
                 if next_id == feature_id {
@@ -423,6 +424,7 @@ fn end_specs(
                 let cosmetic = if let Some(candidate) = features_by_id.get(next_id.as_str()) {
                     native_object_class(candidate.input_class.as_deref().unwrap_or_default())
                         == NativeClassKind::CosmeticThread
+                        || is_profile_feature_object(candidate)
                 } else {
                     false
                 };
