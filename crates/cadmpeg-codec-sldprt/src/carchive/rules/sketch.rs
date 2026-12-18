@@ -134,11 +134,14 @@ const NAMED_VERTEX_LEAD: usize = 6;
 /// `swVersion` below 10000.
 const NAMED_VERTEX_NEAR: usize = 4;
 
-/// The bytes from a named handle block's start to its name: below `swVersion` 9000 ten zero bytes
-/// follow the version, from 9000 eighteen.
+/// The bytes a named handle block lacks below `swVersion` 9000 before the position the reader
+/// holds: its two-sentinel form states its fields from the block's own first byte.
+const NAMED_HANDLE_EARLY_LEAD: usize = 4;
+
+/// The bytes from a named handle block's start to its name.
 fn named_block_len(reader: &Reader<'_>) -> usize {
     if before_handle_gap(reader) {
-        two_word::TAIL + named_handle_9000::LEN - named_handle_9000::TAIL
+        NAMED_HANDLE_EARLY_LEAD + named_handle_9000::LEN
     } else {
         two_word::LEN
     }
@@ -4395,21 +4398,41 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         };
     let name_at = block + named_block_len(reader);
     let sentinels = || {
-        let version = block + named_handle::VERSION;
+        // Below `swVersion` 9000 the block lacks the four bytes the later form leads with.
+        let (sentinels, pair, reserved, reserved_word, version, tail) = if before_handle_gap(reader)
+        {
+            let lead = NAMED_HANDLE_EARLY_LEAD;
+            (
+                lead + named_handle_9000::SENTINELS,
+                &named_handle_9000::SENTINELS_VALUE[..],
+                lead + named_handle_9000::RESERVED,
+                named_handle_9000::RESERVED_VALUE,
+                lead + named_handle_9000::VERSION,
+                lead + named_handle_9000::TAIL,
+            )
+        } else {
+            (
+                named_handle::FIRST_SENTINEL,
+                &M12345[..8],
+                named_handle::RESERVED,
+                named_handle::RESERVED_VALUE,
+                named_handle::VERSION,
+                named_handle::TAIL,
+            )
+        };
         // A tail that starts past the name, or an offset that does not fit, is not this block.
-        let Some(tail_at) = block.checked_add(named_handle::TAIL) else {
+        let Some(tail_at) = block.checked_add(tail) else {
             return false;
         };
         let Some(zero_tail) = name_at.checked_sub(tail_at) else {
             return false;
         };
-        reader.eq(block + named_handle::FIRST_SENTINEL, &M12345[..8])
-            && reader.zeros(
-                block + named_handle::RESERVED,
-                named_handle::VERSION - named_handle::RESERVED,
-            )
-            && (reader.zeros(version, named_handle::TAIL - named_handle::VERSION)
-                || is_handle_block_version(reader, version))
+        reader.eq(block + sentinels, pair)
+            && reader
+                .pu32(block + reserved)
+                .is_ok_and(|word| word == reserved_word)
+            && (reader.zeros(block + version, tail - version)
+                || is_handle_block_version(reader, block + version))
             && reader.zeros(tail_at, zero_tail)
             && reader.eq(name_at, &[0xff, 0xfe, 0xff])
     };
@@ -5960,7 +5983,13 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             ("mirror", plane),
         ]));
     }
-    let box_lead = if r.eq(r.p + 30, &M12345[..8]) && r.zeros(r.p + 38, 4) {
+    let box_lead = if r.eq(
+        r.p + plane_box_9000::SENTINELS,
+        &plane_box_9000::SENTINELS_VALUE,
+    ) && r
+        .pu32(r.p + plane_box_9000::ZERO)
+        .is_ok_and(|zero| zero == plane_box_9000::ZERO_VALUE)
+    {
         PLANE_BOX_LEADS
             .into_iter()
             .find(|&lead| box_plane_at(r, r.p + lead).unwrap_or(false))

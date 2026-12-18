@@ -49,17 +49,11 @@ const CHAMFER_IDENTITY_ITEMS: u32 = 64;
 
 /// Whether a chamfer's surface-identity lead stands at `p`: a u32, u32 `1` and the same u32, the
 /// zero run, the count of identity reps and the first rep's declaration.
-fn identity_lead(r: &Reader<'_>) -> Res<Option<u32>> {
-    let Ok(first) = r.pu32(r.p) else {
-        return Ok(None);
-    };
-    let Ok(second) = r.pu32(r.p + identity::SECOND_WORD) else {
-        return Ok(None);
-    };
-    let Ok(count) = r.pu32(r.p + identity::REP_COUNT) else {
-        return Ok(None);
-    };
-    let lead = r.pu32(r.p + identity::ONE)? == identity::ONE_VALUE
+fn identity_lead(r: &Reader<'_>) -> Option<u32> {
+    let first = r.pu32(r.p + identity::FIRST_WORD).ok()?;
+    let second = r.pu32(r.p + identity::SECOND_WORD).ok()?;
+    let count = r.pu32(r.p + identity::REP_COUNT).ok()?;
+    let lead = r.pu32(r.p + identity::ONE).ok()? == identity::ONE_VALUE
         && first == second
         && r.zeros(
             r.p + identity::ZERO_RUN,
@@ -67,33 +61,39 @@ fn identity_lead(r: &Reader<'_>) -> Res<Option<u32>> {
         )
         && (1..=CHAMFER_IDENTITY_ITEMS).contains(&count)
         && super::feature::rep_declared_at(r, r.p + identity::LEN);
-    Ok(lead.then_some(count))
+    lead.then_some(count)
 }
 
-/// Read a chamfer's surface-identity tail: the identity reps and the edge references that its two
-/// counts list. Returns whether the tail stands at `p`.
-fn identity_tail(r: &mut Reader<'_>) -> Res<bool> {
-    let Some(count) = identity_lead(r)? else {
-        return Ok(false);
-    };
+/// The edge references that the counts of a chamfer's surface-identity tail list, where both counts
+/// and the objects they list read.
+fn read_identity_tail(r: &mut Reader<'_>, count: u32) -> Option<u16> {
     r.skip(identity::LEN);
     for _ in 0..count {
-        r.ptr(None)?;
+        r.ptr(None).ok()?;
     }
-    let refs = r.u16()?;
+    let refs = r.u16().ok()?;
     if u32::from(refs) > CHAMFER_IDENTITY_ITEMS {
-        return Err(bad(format!(
-            "chamfer identity references {refs} at +{}",
-            r.p
-        )));
+        return None;
     }
     for _ in 0..refs {
-        r.ptr(None)?;
+        r.ptr(None).ok()?;
     }
-    r.layout_assumptions.push(format!(
-        "chamfer: assume the surface-identity tail (identity reps {count}, edge references {refs})"
-    ));
-    Ok(true)
+    Some(refs)
+}
+
+/// Whether a chamfer's surface-identity tail stands at `p`. A lead whose counts or references do
+/// not read leaves the reader where it started, so the edge lead is read in its place.
+fn identity_tail(r: &mut Reader<'_>) -> bool {
+    let Some(count) = identity_lead(r) else {
+        return false;
+    };
+    let snapshot = r.snapshot();
+    let Some(refs) = read_identity_tail(r, count) else {
+        r.restore(snapshot);
+        return false;
+    };
+    r.chamfer_identity_tails.push((count, refs));
+    true
 }
 
 /// `Chamfer_c`.
@@ -124,7 +124,7 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
         r.skip(2);
         displays(r, &mut dims)?;
     }
-    if identity_tail(r)? {
+    if identity_tail(r) {
         while isclass(r, r.p, SUOBLIST)? {
             r.ptr(None)?;
             displays(r, &mut dims)?;

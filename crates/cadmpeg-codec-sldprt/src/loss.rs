@@ -408,6 +408,9 @@ pub(crate) enum SldprtLossCode {
     /// `swVersion` 6000 to 9000, keeps the edge vectors inside its mark
     /// records as operands.
     FeatureChamferStoppedOperandsKept,
+    /// A chamfer's surface-identity tail holds the identity reps and edge references that its two
+    /// counts list, so the decoder reads the tail in place of the chamfer's edge lead.
+    FeatureChamferSurfaceIdentityAssumed,
     /// A loft keeps no guide curves: the loft record has no object identifier,
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
@@ -1182,6 +1185,9 @@ impl SldprtLossCode {
             Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
             Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
             Self::FeatureChamferStoppedOperandsKept => "feature.chamfer-stopped-operands-kept",
+            Self::FeatureChamferSurfaceIdentityAssumed => {
+                "feature.chamfer-surface-identity-assumed"
+            }
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureLoftGuideProfileAssumed => "feature.loft-guide-profile-assumed",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
@@ -1608,6 +1614,7 @@ impl SldprtLossCode {
             | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
+            | Self::FeatureChamferSurfaceIdentityAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
@@ -2145,6 +2152,7 @@ impl SldprtLossCode {
             | Self::FeatureChamferDistanceOrderAssumed
             | Self::FeatureChamferRecordEdgesAssumed
             | Self::FeatureChamferStoppedOperandsKept
+            | Self::FeatureChamferSurfaceIdentityAssumed
             | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
@@ -2458,6 +2466,7 @@ mod tests {
                 "feature.chamfer-distance-order-assumed",
                 "feature.chamfer-record-edges-assumed",
                 "feature.chamfer-stopped-operands-kept",
+                "feature.chamfer-surface-identity-assumed",
                 "feature.loft-guides-unresolved",
                 "feature.loft-guide-profile-assumed",
                 "feature.extrude-reversal-contradicted",

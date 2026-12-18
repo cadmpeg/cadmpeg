@@ -97,6 +97,21 @@ fn stopped_chamfer_operand_loss(
     )
 }
 
+/// The loss for each chamfer surface-identity tail a walk read: the tail's counts stand where the
+/// chamfer's edge lead does, and the decoder reads the tail there.
+fn chamfer_identity_tail_losses(tails: Vec<(u32, u16)>) -> Vec<LossNote> {
+    tails
+        .into_iter()
+        .map(|(reps, refs)| {
+            SldprtLossCode::FeatureChamferSurfaceIdentityAssumed.note(format!(
+                "chamfer surface-identity tail: {reps} identity reps and {refs} edge references \
+                 stand in place of the edge lead, so the decoder reads the tail as the chamfer's \
+                 edges"
+            ))
+        })
+        .collect()
+}
+
 /// Mark the compact edge-selection vectors of `lanes` that lie inside a
 /// `moPMarkRecord_c`: they are the record's edge references, not operands of
 /// the feature that holds it.
@@ -481,6 +496,9 @@ fn type_scalars_from_archive(
     for assumption in std::mem::take(&mut walk.layout_assumptions) {
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
     }
+    losses.extend(chamfer_identity_tail_losses(std::mem::take(
+        &mut walk.chamfer_identity_tails,
+    )));
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),

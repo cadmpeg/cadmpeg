@@ -539,8 +539,6 @@ const PLANE_GEOM_BLOB_LEAD: usize = 24;
 /// How far the next object can stand after that body.
 const PLANE_GEOM_BLOB_TAIL_REACH: usize = 1024;
 
-/// Whether a plane geometry's point form stands at `at`: three f64, two non-zero f64, 24 zero
-/// bytes and the next object.
 /// The zero bytes a two-sentinel handle block writes after its version from `swVersion` 9000.
 const PLANE_GEOM_VERSION_GAP: usize = 8;
 
@@ -556,6 +554,8 @@ fn plane_geom_values_at(r: &Reader<'_>, at: usize) -> bool {
         })
 }
 
+/// Whether a plane geometry's point form stands at `at`: three f64, two non-zero f64, 24 zero
+/// bytes and the next object.
 pub(crate) fn plane_geom_point_at(r: &Reader<'_>, at: usize) -> bool {
     let point_end = at + 8 * PLANE_GEOM_POINT_VALUES;
     r.pf64(point_end).is_ok_and(|a| a != 0.0)
