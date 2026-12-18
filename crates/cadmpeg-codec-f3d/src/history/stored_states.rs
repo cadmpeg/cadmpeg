@@ -1997,7 +1997,7 @@ pub(crate) fn attribute_state(
 }
 
 /// Whether the boards `tail` change attributes of bodies only, by
-/// [`attribute_changes`], and update no body record that the boards `item`
+/// [`attribute_changes`], and update no record that the boards `item`
 /// insert, by either revision of the update. `name` names records by
 /// revision.
 fn kept_bodies_attribute<'c, 'n>(
@@ -2008,7 +2008,7 @@ fn kept_bodies_attribute<'c, 'n>(
     let inserted: BTreeSet<i64> = item
         .into_iter()
         .filter_map(|change| match *change {
-            EntityChange::Insert { new } if name(new) == Some(BODY_RECORD) => Some(new),
+            EntityChange::Insert { new } => Some(new),
             _ => None,
         })
         .collect();
