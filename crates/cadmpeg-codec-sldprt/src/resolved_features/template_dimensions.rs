@@ -12,11 +12,12 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::View;
 
+use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 
-const TEMPLATE_CLASS: &str = "moTemplateSheetMetal_c";
-const GAUGE_TABLE_CLASS: &str = "moSMEnvTableFeat_c";
 const RADIUS_NAME: &str = "D1";
+/// The name of the thickness scalar of a body's sheet-metal feature.
+const BODY_THICKNESS_NAME: &str = "D7";
 
 /// The class declaration of the thickness dimension object: the class marker
 /// `ff ff 01 00`, the u16 length of the name, and the name.
@@ -142,7 +143,7 @@ fn lane_reading(
     let window = lane.native_payload.get(usize::try_from(start).ok()?..end)?;
     Some(Reading {
         thickness: thickness(window).map(f64::to_bits),
-        radius: radius(lane, feature).map(f64::to_bits),
+        radius: scalar(lane, feature, RADIUS_NAME).map(f64::to_bits),
     })
 }
 
@@ -188,26 +189,53 @@ fn cells_at(object: &[u8], at: usize) -> Option<f64> {
         .then_some(value)
 }
 
-fn same_length(a: f64, b: f64) -> bool {
+/// Whether two lengths in metres are one value: equal up to the last bits.
+pub(crate) fn same_length(a: f64, b: f64) -> bool {
     (a - b).abs() <= EPS_CELLS * a.abs().max(b.abs())
 }
 
-/// The value of the one scalar named `D1` that `lane` holds for the template
-/// `feature`. Two such scalars with different values state none.
-fn radius(lane: &FeatureInputLane, feature: &Feature) -> Option<f64> {
+/// The thickness in metres that the scalar `D7` of each body's sheet-metal
+/// feature (`moSheetMetal_c`) of `histories` states, by history record, where
+/// every lane that holds the scalar states one value.
+pub(crate) fn body_thicknesses(
+    histories: &[FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> HashMap<String, f64> {
+    let mut thicknesses = HashMap::new();
+    for feature in histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|feature| feature.input_class.as_deref() == Some(BODY_CLASS))
+    {
+        let mut values = lanes
+            .iter()
+            .filter_map(|lane| scalar(lane, feature, BODY_THICKNESS_NAME).map(f64::to_bits));
+        let Some(first) = values.next() else {
+            continue;
+        };
+        if values.all(|other| other == first) {
+            thicknesses.insert(feature.id.clone(), f64::from_bits(first));
+        }
+    }
+    thicknesses
+}
+
+/// The value of the one scalar named `name` that `lane` holds for `feature`.
+/// Two such scalars with different values state none.
+fn scalar(lane: &FeatureInputLane, feature: &Feature, name: &str) -> Option<f64> {
     let names = lane
         .names
         .iter()
-        .map(|name| (name.id.as_str(), name.value.as_str()))
+        .map(|entry| (entry.id.as_str(), entry.value.as_str()))
         .collect::<HashMap<_, _>>();
     let mut found: Option<u64> = None;
-    for scalar in &lane.scalars {
-        if scalar.feature_ref.as_deref() != Some(feature.id.as_str())
-            || names.get(scalar.name.as_str()) != Some(&RADIUS_NAME)
+    for record in &lane.scalars {
+        if record.feature_ref.as_deref() != Some(feature.id.as_str())
+            || names.get(record.name.as_str()) != Some(&name)
         {
             continue;
         }
-        let bits = scalar.value?.get().to_bits();
+        let bits = record.value?.get().to_bits();
         match found {
             None => found = Some(bits),
             Some(prior) if prior == bits => {}
