@@ -68,11 +68,12 @@ pub(super) fn start_carriers(
 }
 
 /// Name each start from the faces that carry its list. A face of the hole's
-/// input state that the current body still holds supplies the start first, and
-/// the decoder charges `design.hole-start-least-face`. Otherwise a face of one
-/// body of the current geometry that carries the list on the placement
-/// sketch's plane, which no feature after the hole made, supplies it, and the
-/// decoder charges `design.hole-start-current-face`, with
+/// input state that the current body still holds supplies the start first: the
+/// decoder charges `design.hole-start-state-face` when the current body holds
+/// one such face, and `design.hole-start-least-face` when it holds several.
+/// Otherwise a face of one body of the current geometry that carries the list
+/// on the placement sketch's plane, which no feature after the hole made,
+/// supplies it, and the decoder charges `design.hole-start-current-face`, with
 /// `design.hole-start-least-face` when several of them carry it. A start that
 /// already names a face is left as read. Carriers that share no one plane, or
 /// that lie in more than one body, name no start.
@@ -94,7 +95,7 @@ pub(super) fn apply_plane_starts(
             .find(|start| start.feature == &feature.id)
             .map_or(&[][..], |start| start.faces);
         let (face, carriers, from_state) = match held_start(hole, recorded, &indexes) {
-            Some(face) => (face, recorded.len(), true),
+            Some((face, carriers)) => (face, carriers, true),
             None => match current_start(hole, at, current, &indexes) {
                 Some((face, carriers)) => (face, carriers, false),
                 None => continue,
@@ -108,21 +109,18 @@ pub(super) fn apply_plane_starts(
         }
         let id = &feature.id;
         if from_state {
-            notes.push(
-                SldprtLossCode::DesignHoleStartLeastFace.note(if carriers == 1 {
-                    format!(
-                    "{id}: one face of the input state carries the start list, and the current \
-                     body still holds it on the placement sketch's plane; that face supplies the \
-                     start"
-                )
-                } else {
-                    format!(
-                        "{id}: several faces of the input state carry the start list; the face of \
-                     least identity among the faces the current body still holds on the \
-                     placement sketch's plane supplies the start"
-                    )
-                }),
-            );
+            notes.push(if carriers == 1 {
+                SldprtLossCode::DesignHoleStartStateFace.note(format!(
+                    "{id}: the current body holds the start list of the input state on one face of \
+                     the placement sketch's plane; that face supplies the start"
+                ))
+            } else {
+                SldprtLossCode::DesignHoleStartLeastFace.note(format!(
+                    "{id}: the current body holds the start list of the input state on {carriers} \
+                     faces of the placement sketch's plane; the face of least identity among them \
+                     supplies the start"
+                ))
+            });
             continue;
         }
         notes.push(
@@ -220,15 +218,21 @@ fn held_faces(faces: &[Face]) -> HashSet<&FaceId> {
 }
 
 /// The least recorded face that the current body still holds on the placement
-/// sketch's plane.
-fn held_start(hole: &Hole, recorded: &[FaceId], indexes: &Indexes<'_>) -> Option<FaceId> {
+/// sketch's plane, and how many recorded faces the current body holds there.
+fn held_start(hole: &Hole, recorded: &[FaceId], indexes: &Indexes<'_>) -> Option<(FaceId, usize)> {
     start_pick(hole)?;
     let frame = placement_frame(hole, &indexes.sketches, &indexes.frames)?;
     let carriers = recorded
         .iter()
         .filter_map(|face| Some((*indexes.surfaces.get(face)?, face)))
         .collect::<Vec<_>>();
-    one_sketch_plane(&carriers, indexes, frame).and_then(|faces| faces.into_iter().min().cloned())
+    let faces = one_sketch_plane(&carriers, indexes, frame)?;
+    let carriers = faces.len();
+    faces
+        .into_iter()
+        .min()
+        .cloned()
+        .map(|face| (face, carriers))
 }
 
 /// The least face of one body of the current geometry that carries the hole's
@@ -653,21 +657,27 @@ mod tests {
         notes.iter().map(|note| note.code.local_code()).collect()
     }
 
+    /// The note of a start that the input state's list names on two faces the
+    /// current body holds.
     fn charged(notes: &[LossNote]) -> bool {
         notes.len() == 1
             && notes[0].code == SldprtLossCode::DesignHoleStartLeastFace.kind()
             && notes[0].code.local_code() == "design.hole-start-least-face"
             && notes[0]
                 .message
-                .contains("several faces of the input state")
+                .contains("on 2 faces of the placement sketch's plane")
             && notes[0].message.contains("least identity")
     }
 
+    /// The note of a start that the input state's list names on one face the
+    /// current body holds.
     fn single(notes: &[LossNote]) -> bool {
         notes.len() == 1
-            && notes[0].code == SldprtLossCode::DesignHoleStartLeastFace.kind()
-            && notes[0].code.local_code() == "design.hole-start-least-face"
-            && notes[0].message.contains("one face of the input state")
+            && notes[0].code == SldprtLossCode::DesignHoleStartStateFace.kind()
+            && notes[0].code.local_code() == "design.hole-start-state-face"
+            && notes[0]
+                .message
+                .contains("holds the start list of the input state on one face")
     }
 
     fn assumed(notes: &[LossNote]) -> bool {
@@ -969,7 +979,7 @@ mod tests {
             resolved_of(&features[1]).as_deref(),
             Some("synthetic:body:face#z")
         );
-        assert!(charged(&notes));
+        assert!(single(&notes));
     }
 
     #[test]

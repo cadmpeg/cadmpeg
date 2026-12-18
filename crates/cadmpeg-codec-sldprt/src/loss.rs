@@ -872,6 +872,11 @@ pub(crate) enum SldprtLossCode {
     /// that carry the list on that plane supply the start, and no feature
     /// after the hole made one of them.
     DesignHoleStartCurrentFace,
+    /// A hole start whose stored face list one face of the current body holds
+    /// on the placement sketch's plane, read from the hole's input state: that
+    /// face supplies the start. The input state can carry the list on more
+    /// than one face, and the current body can keep one of them.
+    DesignHoleStartStateFace,
     /// Hole positions at which the stored solid shows no face of the hole.
     /// Every point of the position sketch stays a position.
     DesignHolePositionsWitnessed,
@@ -1352,6 +1357,7 @@ impl SldprtLossCode {
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
             Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
+            Self::DesignHoleStartStateFace => "design.hole-start-state-face",
             Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
             Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
             Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
@@ -1683,6 +1689,7 @@ impl SldprtLossCode {
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
+            | Self::DesignHoleStartStateFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -1879,6 +1886,7 @@ impl SldprtLossCode {
             | Self::DesignHoleStartAssumed
             | Self::DesignHoleStartLeastFace
             | Self::DesignHoleStartCurrentFace
+            | Self::DesignHoleStartStateFace
             | Self::DesignHolePositionsWitnessed
             | Self::DesignHolePointTypeAssumed
             | Self::DesignPatternSeedsFromCopies
@@ -2567,6 +2575,7 @@ mod tests {
                 "design.hole-start-assumed",
                 "design.hole-start-least-face",
                 "design.hole-start-current-face",
+                "design.hole-start-state-face",
                 "design.hole-positions-witnessed",
                 "design.hole-point-type-assumed",
                 "design.pattern-seeds-from-copies",
