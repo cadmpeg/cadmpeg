@@ -172,6 +172,7 @@ pub(crate) enum F3dLossCode {
     /// A Coil's Boolean target group whose member count is not one is read as one body selection.
     CoilTargetMembersAssumed,
     CoilShortControlsAssumed,
+    CoilSupportSelectionAssumed,
     /// Design configuration JSON members have no assigned neutral semantics.
     ConfigurationMemberUnassigned,
     /// Design configuration rules have no unambiguous activation target.
@@ -1359,6 +1360,9 @@ pub(crate) enum F3dLossCode {
     KernelHeaderMetadataUnresolved,
     /// A bounded descriptive manifest payload is unreadable.
     ManifestMetadataUnresolved,
+    /// A listed asset base resolves to its plain and its `[Active]` archive
+    /// folder; the folder that holds `Manifest.dat` is the asset folder.
+    ManifestAssetFolderInferred,
     /// A Design `BulkStream` stores a record run after its last indexed
     /// record; the run is not decoded and its bytes are retained natively.
     UnindexedRecordsRetained,
@@ -1502,6 +1506,7 @@ impl F3dLossCode {
             Self::ChamferParameterUnitAssumed => "feature.chamfer-parameter-unit-assumed",
             Self::CoilTargetMembersAssumed => "feature.coil-target-members-assumed",
             Self::CoilShortControlsAssumed => "feature.coil-short-controls-assumed",
+            Self::CoilSupportSelectionAssumed => "feature.coil-support-selection-assumed",
             Self::ConfigurationMemberUnassigned => "configuration.member-unassigned",
             Self::ConfigurationRuleUnbound => "configuration.rule-unbound",
             Self::ConfigurationActiveRowUnbound => "configuration.active-row-unbound",
@@ -2321,6 +2326,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => "brep.header-tolerance-unresolved",
             Self::KernelHeaderMetadataUnresolved => "brep.header-metadata-unresolved",
             Self::ManifestMetadataUnresolved => "source.manifest-metadata-unresolved",
+            Self::ManifestAssetFolderInferred => "source.manifest-asset-folder-inferred",
             Self::UnindexedRecordsRetained => "source.unindexed-records-retained",
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
@@ -2496,6 +2502,7 @@ impl F3dLossCode {
             | Self::ChamferParameterUnitAssumed
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
+            | Self::CoilSupportSelectionAssumed
             | Self::ConfigurationMemberUnassigned
             | Self::ConfigurationRuleUnbound
             | Self::ConfigurationActiveRowUnbound
@@ -2986,6 +2993,7 @@ impl F3dLossCode {
             | Self::KernelHeaderToleranceUnresolved
             | Self::KernelHeaderMetadataUnresolved
             | Self::ManifestMetadataUnresolved
+            | Self::ManifestAssetFolderInferred
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameAmbiguous
@@ -3111,6 +3119,7 @@ impl F3dLossCode {
             | Self::ChamferParameterUnitAssumed
             | Self::CoilTargetMembersAssumed
             | Self::CoilShortControlsAssumed
+            | Self::CoilSupportSelectionAssumed
             | Self::OperationPoseApplied
             | Self::OperationPosePathOrdinalAssumed
             | Self::OperationPoseVersionAssumed
@@ -3686,6 +3695,7 @@ impl F3dLossCode {
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::KernelHeaderMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::ManifestMetadataUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
+            Self::ManifestAssetFolderInferred => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::UnindexedRecordsRetained => LossTaxonomy::RecordNotTyped,
         }
     }
@@ -3867,6 +3877,7 @@ mod tests {
                 "feature.chamfer-parameter-unit-assumed",
                 "feature.coil-target-members-assumed",
                 "feature.coil-short-controls-assumed",
+                "feature.coil-support-selection-assumed",
                 "configuration.member-unassigned",
                 "configuration.rule-unbound",
                 "configuration.active-row-unbound",
@@ -4439,6 +4450,7 @@ mod tests {
                 "brep.header-tolerance-unresolved",
                 "brep.header-metadata-unresolved",
                 "source.manifest-metadata-unresolved",
+                "source.manifest-asset-folder-inferred",
                 "source.unindexed-records-retained",
                 "design.intent-undecoded",
                 "design.intent-unreadable",

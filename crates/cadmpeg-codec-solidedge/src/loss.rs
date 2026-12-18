@@ -46,6 +46,7 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureStorageUnread,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
+    FeatureNavigatorTailUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
     FeatureRollbackUnread,
@@ -83,9 +84,9 @@ pub(crate) enum SolidEdgeLossCode {
     KernelUnverified,
     KernelSchemaFieldsAssumed,
     AttributesPending,
-    WireTopologyUnsupported,
     BodyKindAssumed,
     IntersectionChartReduced,
+    IntersectionSupportDropped,
     EdgeCarrierSampled,
     IntersectionFrameFromSupportsAssumed,
     TopologyToleranceInvalid,
@@ -224,6 +225,10 @@ impl SolidEdgeLossCode {
             Self::FeatureNavigatorAbsent => {
                 ("feature.navigator-absent", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureNavigatorTailUnread => (
+                "feature.navigator-tail-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeatureOperandsPending => {
                 ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
             }
@@ -382,15 +387,15 @@ impl SolidEdgeLossCode {
                 "curve.edge-carrier-sampled",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::IntersectionSupportDropped => (
+                "curve.intersection-support-dropped",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::IntersectionChartReduced => (
                 "curve.intersection-chart-reduced",
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::BodyKindAssumed => ("body.kind-assumed", LossTaxonomy::TopologyGaugeSubstituted),
-            Self::WireTopologyUnsupported => (
-                "topology.wire-unsupported",
-                LossTaxonomy::TopologyNotTransferred,
-            ),
             Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::CurveUnresolved => ("curve.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::TopologyFaceBoundaryUnstated => (

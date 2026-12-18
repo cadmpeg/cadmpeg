@@ -97,6 +97,9 @@ thiserror.workspace = true
 [target.'cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))'.dependencies]
 tikv-jemallocator.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+sigpipe.workspace = true
+
 [dev-dependencies]
 cadmpeg-codec-solidcraft.workspace = true
 cadmpeg-measure = { workspace = true, features = ["test-support"] }
