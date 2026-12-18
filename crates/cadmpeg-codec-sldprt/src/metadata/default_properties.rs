@@ -2,7 +2,7 @@
 //! Saved scalars from the document default-property namespace.
 
 mod oleps;
-mod xml;
+pub(in crate::metadata) mod xml;
 
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
