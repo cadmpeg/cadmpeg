@@ -10375,7 +10375,7 @@ section = "2"
 anchor = "holds the reverse flags"
 size = 6
 endianness = "little"
-note = "Offsets begin at the reverse-flag u32; the first direction's reference follows at +6."
+note = "Offsets begin at the reverse-flag u32; the first direction's reference follows at +6. Where the display objects leave the reader four bytes into the record, the u32 and the two zero bytes precede that position and the separator stands there (§2.3)."
 
 [[record.field]]
 name = "first"
