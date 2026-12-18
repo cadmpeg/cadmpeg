@@ -560,7 +560,7 @@ fn explicit_extrusion_end_conditions_are_stated() {
             (_, Span::Between { end, .. }) => match (condition, &**end) {
                 ("Blind", Limit::Amount(_))
                 | ("ThroughAll", Limit::ThroughAll)
-                | ("ThroughNext", Limit::Native(_))
+                | ("ThroughNext", Limit::Next)
                 | ("ToVertex", Limit::ToPoint(_))
                 | ("Unrecognized", Limit::Unread) => {}
                 ("ToFace" | "OffsetFromFace", Limit::ToGeometry { target, .. }) if matches!(&target.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick] if matches!(pick.target, PickTarget::Native { .. }))) =>
