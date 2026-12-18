@@ -274,7 +274,7 @@ The terminal form ends at EOF. Any bytes after its final field are invalid. A te
 
 The two folder runs list distinct bases, and every listed base is an asset folder. `active_asset_guid` is the first asset GUID of the active asset. The active asset can be the Design asset, a simulation case, an animation, or another asset kind. It does not select the Design folder.
 
-Each listed base resolves to exactly one archive folder: either `<base>` or `<base>[Active]`. That folder contains `Manifest.dat`. A **per-asset manifest** starts with its LP-UTF16 base name, a first asset GUID, a second asset GUID, and an LP-ASCII asset type. A `FusionAssetType` prefix continues with a u32 revision.
+Each listed base resolves to exactly one archive folder: either `<base>` or `<base>[Active]`. That folder contains `Manifest.dat`. When archive entries exist under both names, the folder that holds `Manifest.dat` is the asset folder; the other folder can hold only auxiliary entries such as `Previews/small.png`. The format does not state this rule. The decoder infers it and charges `source.manifest-asset-folder-inferred`. When both folders or neither folder hold `Manifest.dat`, the archive is refused. A **per-asset manifest** starts with its LP-UTF16 base name, a first asset GUID, a second asset GUID, and an LP-ASCII asset type. A `FusionAssetType` prefix continues with a u32 revision.
 
 A CAM tool document occupies `<asset-folder>/Iron.Document/theIronDoc.irondoc`. The asset folder can use the base name or its `[Active]` form. Each matching archive member is a separate document. The member path identifies the document within its archive; an inserted document occurrence supplies a separate identity scope. The document bytes preserve the XML encoding and tool attributes.
 
