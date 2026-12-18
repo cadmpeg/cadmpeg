@@ -759,11 +759,7 @@ fn relation_points_stay_drawn_from_a_listed_curve_with_a_relation_code() {
         let mut curve = marker("listed-curve", None);
         curve = curve.with_test_position(curve.ordinal(), 3);
         curve.reclassify(SketchInputKind::LineOrCircle);
-        curve.listed_curve = Some(crate::records::ListedCurveOverride {
-            form: "line",
-            code: 4,
-            stored,
-        });
+        curve.listed_curve = Some(crate::records::ListedCurveOverride { stored });
         curve.links = crate::records::SketchInputLinks::new(
             0,
             [(1, first.id()), (2, second.id())]
@@ -968,7 +964,6 @@ fn circular_profile_binds_by_unique_diameter_signature() {
         suppressed: false,
         native_ref: format!("native-{id}"),
         role: Role::Sketch(sketch),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

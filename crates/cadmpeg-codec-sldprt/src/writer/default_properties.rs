@@ -151,6 +151,7 @@ fn carrier_scan(
         solidworks: SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     }
 }
 

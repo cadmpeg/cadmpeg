@@ -337,6 +337,10 @@ pub(crate) fn project_planar_sketches(
                 .as_ref()
                 .map(|visibility| visibility.visible),
             frame: resolved,
+            origin: crate::design::face_resolve::placement_origin_kind(
+                placement,
+                foot_origin.is_some_and(|set| set.contains(&placement.id)),
+            ),
             profiles: Vec::new(),
             native_ref: Some(native_ref),
         });

@@ -112,6 +112,7 @@ fn complete_document(
     match reader.ptr(Some(&[DOCUMENT_CLASS])) {
         Ok(Ptr::Obj { .. }) => Ok(true),
         Ok(Ptr::Null | Ptr::Ref { .. }) => Ok(false),
+        Err(Stop::DepthLimit) => Err(crate::carchive::depth_refusal(ctx)),
         Err(Stop::Refused(limit)) => Err(CodecError::ResourceLimit(limit)),
         Err(Stop::Bad(_) | Stop::End(_) | Stop::Unknown(_)) => Ok(false),
     }
@@ -169,6 +170,7 @@ fn cstring_at(
     let mut reader = Reader::new(ctx, payload, at, HashMap::new(), 0, None);
     match reader.cstring() {
         Ok(path) => Ok(Some(path)),
+        Err(Stop::DepthLimit) => Err(crate::carchive::depth_refusal(ctx)),
         Err(Stop::Refused(limit)) => Err(CodecError::ResourceLimit(limit)),
         Err(Stop::Bad(_) | Stop::End(_) | Stop::Unknown(_)) => Ok(None),
     }

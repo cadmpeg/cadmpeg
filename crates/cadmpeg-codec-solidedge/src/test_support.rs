@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 const SECTOR: usize = 512;
@@ -31,15 +32,29 @@ fn chunks(len: usize, size: usize) -> usize {
 /// in a storage). A stream under 4096 bytes lives in the mini stream, so its
 /// length is exact.
 pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    document_with_root(
+        PART,
+        &[("PSMroots", Vec::new()), ("JSitesList", Vec::new())],
+        streams,
+    )
+}
+
+/// As [`document`], with the root class `class` and the root streams `root`
+/// in place of the two that identify an ordinary document.
+pub(crate) fn document_with_root(
+    class: CompoundClassId,
+    root: &[(&str, Vec<u8>)],
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut nodes = vec![Node {
         name: "Root Entry".into(),
         stream: None,
         parent: 0,
     }];
-    for name in ["PSMroots", "JSitesList"] {
+    for (name, data) in root {
         nodes.push(Node {
-            name: name.into(),
-            stream: Some(Vec::new()),
+            name: (*name).into(),
+            stream: Some(data.clone()),
             parent: 0,
         });
     }
@@ -171,7 +186,7 @@ pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
         siblings.sort_by_key(|&other| name_key(&nodes[other].name));
         if index == 0 {
             entry[66] = 5;
-            entry[80..96].copy_from_slice(&PART.to_bytes());
+            entry[80..96].copy_from_slice(&class.to_bytes());
             put_u32(
                 entry,
                 116,
@@ -307,12 +322,21 @@ fn section_header(count: usize) -> Vec<u8> {
 /// A type table whose named declarations are `names` in order and whose
 /// compact records carry the values `links`.
 pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
+    type_table_with_declaration_words(names, links, &vec![0xffff; names.len()])
+}
+
+pub(crate) fn type_table_with_declaration_words(
+    names: &[&str],
+    links: &[u16],
+    words: &[u16],
+) -> Vec<u8> {
+    assert_eq!(names.len(), words.len());
     let mut table = section_header(names.len());
     for (index, name) in names.iter().enumerate() {
         table.extend_from_slice(&[u8::try_from(index).unwrap() ^ 0xa5; 16]);
         table.extend_from_slice(&u32::try_from(index).unwrap().to_le_bytes());
         table.extend_from_slice(&1_u16.to_le_bytes());
-        table.extend_from_slice(&0xffff_u16.to_le_bytes());
+        table.extend_from_slice(&words[index].to_le_bytes());
         table.extend_from_slice(&7_u32.to_le_bytes());
         table.extend_from_slice(&u16::try_from(name.len() + 1).unwrap().to_le_bytes());
         table.extend_from_slice(name.as_bytes());
@@ -574,6 +598,16 @@ pub(crate) fn sketch_document(
 /// A document with one base-plane triple, the feature object 10 with body
 /// `body`, the objects `extra` and a navigator that lists the feature.
 fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
+    feature_with_streams(body, extra, classes, &[])
+}
+
+/// [`feature_with_groups`] with the streams `streams` beside the cluster.
+fn feature_with_streams(
+    body: Vec<u8>,
+    extra: Vec<Object>,
+    classes: &[&str],
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut objects = Vec::new();
     for id in 1..=3 {
         objects.push(Object {
@@ -610,127 +644,13 @@ fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> V
     objects.extend(extra);
     objects.sort_by_key(|object| object.id);
     let (cluster, map) = cluster_and_map(&objects);
-    document(&[
+    let mut all = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
         ("PSMtypetable", type_table(classes, &[])),
-    ])
-}
-
-/// The profile sets of [`sweep_document`]: the path and the section.
-pub(crate) const SWEEP_PATH_SET: u32 = 100;
-pub(crate) const SWEEP_SECTION_SET: u32 = 110;
-
-/// A document with one `JMMultiSweepProtrusionFunction` feature, object 10,
-/// whose path profile (72 bytes after the name) and section profile (104
-/// bytes after the name) are the groups given; a `None` leaves the slot `0`.
-pub(crate) fn sweep_document(
-    path: Option<(&ProfileFrame, &[Member2d])>,
-    section: Option<(&ProfileFrame, &[Member2d])>,
-) -> Vec<u8> {
-    let mut body = part_body("JMMultiSweepProtrusionFunction");
-    let end = body.len();
-    body.resize(end + 104 + 4, 0);
-    let mut extra = Vec::new();
-    if let Some((frame, members)) = path {
-        body[end + 72..end + 76].copy_from_slice(&(SWEEP_PATH_SET + 1).to_le_bytes());
-        extra.extend(profile_group(SWEEP_PATH_SET, frame, 1, 200, members));
-    }
-    if let Some((frame, members)) = section {
-        body[end + 104..end + 108].copy_from_slice(&(SWEEP_SECTION_SET + 1).to_le_bytes());
-        extra.extend(profile_group(SWEEP_SECTION_SET, frame, 1, 500, members));
-    }
-    feature_with_groups(body, extra, &SKETCH_CLASSES)
-}
-
-/// The first profile set of [`loft_document`]: section `k` is the group
-/// `LOFT_SET + 10 * k`.
-pub(crate) const LOFT_SET: u32 = 100;
-
-/// A document with one `JMLoftedProtrusionFunction` feature, object 10, whose
-/// section profiles are the groups given, in loft order. Section `k` is
-/// stored 72 + 20 `k` bytes after the name; the list ends with a word that
-/// names no profile.
-pub(crate) fn loft_document(sections: &[(ProfileFrame, Vec<Member2d>)]) -> Vec<u8> {
-    loft_document_with(sections, &[], None)
-}
-
-/// The class names of [`loft_document_with`], by form.
-const LOFT_CLASSES: [&str; 15] = [
-    "ReferencePlaneObject",
-    "CLSID_JMPart",
-    "CLSID_JMGroup",
-    "CLSID_JMPartOwner",
-    "FeatureNavigatorObject",
-    "CLSID_JProfileSet",
-    "CLSID_JProfile",
-    "CLSID_JProfile2d",
-    "CLSID_JLine2d",
-    "CLSID_JCircle2d",
-    "CLSID_JArc2d",
-    "CLSID_JKeyPoint2d",
-    "CLSID_JConstraint2d",
-    "CLSID_JPatternProfile",
-    "Double Value Object",
-];
-
-/// Bytes after the function name to the guide count of a loft with `n`
-/// sections, and to its two extent slots (§5.3).
-fn loft_guide_count_after(n: usize) -> usize {
-    440 + 20 * n
-}
-fn loft_extent_after(n: usize) -> [usize; 2] {
-    [140 + 20 * n, 224 + 20 * n]
-}
-
-/// The first extent slot object of [`loft_document_with`].
-const LOFT_EXTENT_OBJECT: u32 = 400;
-
-/// As [`loft_document`], with the guide profiles `guides` (stored as the
-/// guide list of §5.3) and, when `extent` is `Some`, both extent slots
-/// holding that value.
-pub(crate) fn loft_document_with(
-    sections: &[(ProfileFrame, Vec<Member2d>)],
-    guides: &[(ProfileFrame, Vec<Member2d>)],
-    extent: Option<f64>,
-) -> Vec<u8> {
-    let n = sections.len();
-    let mut body = part_body("JMLoftedProtrusionFunction");
-    let end = body.len();
-    let size = 72 + 20 * n + 4;
-    let size = size.max(loft_guide_count_after(n) + 8 + 20 * guides.len() + 4);
-    body.resize(end + size.max(loft_extent_after(n)[1] + 4), 0);
-    let mut extra = Vec::new();
-    for (index, (frame, members)) in sections.iter().enumerate() {
-        let step = u32::try_from(index).unwrap();
-        let set = LOFT_SET + 10 * step;
-        let at = end + 72 + 20 * index;
-        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
-        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
-    }
-    let after = end + 72 + 20 * n;
-    body[after..after + 4].copy_from_slice(&0x8000_0010_u32.to_le_bytes());
-    if !guides.is_empty() {
-        let count = end + loft_guide_count_after(n);
-        body[count..count + 4].copy_from_slice(&u32::try_from(guides.len()).unwrap().to_le_bytes());
-        body[count + 4..count + 8].copy_from_slice(&0x8000_0000_u32.to_le_bytes());
-    }
-    for (index, (frame, members)) in guides.iter().enumerate() {
-        let step = u32::try_from(n + index).unwrap();
-        let set = LOFT_SET + 10 * step;
-        let at = end + loft_guide_count_after(n) + 8 + 20 * index;
-        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
-        extra.extend(profile_group(set, frame, 1, 500 + 10 * step, members));
-    }
-    if let Some(value) = extent {
-        for (index, after) in loft_extent_after(n).into_iter().enumerate() {
-            let id = LOFT_EXTENT_OBJECT + u32::try_from(index).unwrap();
-            let at = end + after;
-            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
-            extra.push(slot_object(id, Slot::Double(value)).unwrap());
-        }
-    }
-    feature_with_groups(body, extra, &LOFT_CLASSES)
+    ];
+    all.extend(streams.iter().cloned());
+    document(&all)
 }
 
 /// The class names of [`extent_document`], by form.
@@ -831,6 +751,17 @@ pub(crate) fn extent_document(
     members: &[Member2d],
     slots: Slots,
 ) -> Vec<u8> {
+    extent_document_with_streams(function, frame, members, slots, &[])
+}
+
+/// [`extent_document`] with the streams `streams` beside the cluster.
+pub(crate) fn extent_document_with_streams(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    slots: Slots,
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
     let end = body.len() - 72 - 4;
     body.resize(end + 216 + 4, 0);
@@ -849,7 +780,30 @@ pub(crate) fn extent_document(
             extra.push(object);
         }
     }
-    feature_with_groups(body, extra, &EXTENT_CLASSES)
+    feature_with_streams(body, extra, &EXTENT_CLASSES, streams)
+}
+
+/// A `CustomPropertyVariableInfo` stream that lists `records` as (index,
+/// value) pairs (§15.1). The table states `count` records.
+pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&count.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    for &(index, value) in records {
+        let mut record = [0_u8; 24];
+        let key = if index < 4 {
+            ((index - 1) << 24) | 2
+        } else {
+            index << 24
+        };
+        record[0..4].copy_from_slice(&key.to_le_bytes());
+        record[4..8].copy_from_slice(&index.to_le_bytes());
+        record[8..12].copy_from_slice(&(1000 + index).to_le_bytes());
+        record[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        record[16..24].copy_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&record);
+    }
+    bytes
 }
 
 /// The class names of [`dressup_document`], by form.
@@ -1019,6 +973,10 @@ pub(crate) fn dressup_document(
     feature_with_groups(body, extra, &DRESSUP_CLASSES)
 }
 
+pub(crate) mod sweep;
+
+pub(crate) mod loft;
+
 mod container;
 use container::name;
 pub(crate) use container::{
@@ -1045,10 +1003,16 @@ mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
     assembly_document_with_relations, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, link_stream, plane_pick_bytes,
-    relation_list_body, structure_stream, visibility_stream, OccurrenceSpec, RelationSpec,
-    SiteSpec,
+    assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
+    family_document, family_document_with_streams, family_info, link_stream, member_table,
+    member_table_of, member_table_with_replacements, plane_pick_bytes, relation_list_body,
+    structure_entry, structure_items, structure_node, structure_stream, visibility_stream,
+    AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
+    PATTERN_OBJECT, PATTERN_SITE,
 };
+
+mod flange;
+pub(crate) use flange::{flange_document, FlangeSpec};
 
 mod charts;
 pub(crate) use charts::{chart_partition, drawing_group, drawing_sheet, trimmed_chart_partition};
@@ -1144,549 +1108,26 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
     file
 }
 
-pub(crate) fn sphere_partition() -> Vec<u8> {
-    let description = b": TRANSMIT FILE (partition)";
-    let schema = b"SCH_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
-    bytes.extend_from_slice(&0u32.to_be_bytes());
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    for _ in 0..6 {
-        pointer(&mut bytes, 1);
-    }
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    for _ in 0..3 {
-        pointer(&mut bytes, 1);
-    }
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    for _ in 0..6 {
-        pointer(&mut bytes, 1);
-    }
-    node(&mut bytes, 13, 3);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 2);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 4);
-    for _ in 0..4 {
-        pointer(&mut bytes, 1);
-    }
-    node(&mut bytes, 14, 4);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    real(&mut bytes, 0.0);
-    for _ in 0..3 {
-        pointer(&mut bytes, 1);
-    }
-    pointer(&mut bytes, 3);
-    pointer(&mut bytes, 5);
-    bytes.push(b'+');
-    for _ in 0..5 {
-        pointer(&mut bytes, 1);
-    }
-    node(&mut bytes, 53, 5);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 2);
-    for _ in 0..3 {
-        pointer(&mut bytes, 1);
-    }
-    bytes.push(b'+');
-    for value in [0.0, 0.0, 0.0, 0.007, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] {
-        real(&mut bytes, value);
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
+mod partitions;
+pub(crate) use partitions::{
+    body_entry, cube_partition, disc_partition, intersection_ring_partition,
+    intersection_swept_support_partition, role_partition, role_partition_with_identifier,
+    solid_regions_with_void_shell_partition, solid_with_cavity_partition, sphere_partition,
+    swept_ring_partition, two_solid_regions_partition, uncarried_ring_partition,
+    uncarried_swept_ring_partition, wire_members_partition,
+};
+use partitions::{integer, node, pointer, real};
 
-/// The sphere partition whose body owns one attribute of the definition
-/// named `definition`, with the character value `role`.
-pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
-    role_partition_with_identifier(definition, role, None)
-}
-
-/// [`role_partition`] whose attribute also holds a `REAL_VALUES` node of the
-/// body identifier and the entry ordinal, when `identifier` is set.
-pub(crate) fn role_partition_with_identifier(
-    definition: &str,
-    role: &str,
-    identifier: Option<f64>,
-) -> Vec<u8> {
-    const KEY: u16 = 20;
-    const DEFINITION: u16 = 21;
-    const VALUES: u16 = 22;
-    const ATTRIBUTE: u16 = 23;
-    const IDENTIFIER: u16 = 24;
-    const BODY: u16 = 2;
-    let mut bytes = sphere_partition();
-    bytes.truncate(bytes.len() - 4);
-    for (kind, index, text) in [(79, KEY, definition), (84, VALUES, role)] {
-        bytes.extend_from_slice(&u16::to_be_bytes(kind));
-        integer(&mut bytes, u32::try_from(text.len()).unwrap());
-        pointer(&mut bytes, index);
-        bytes.extend_from_slice(text.as_bytes());
-    }
-    if let Some(identifier) = identifier {
-        bytes.extend_from_slice(&83u16.to_be_bytes());
-        integer(&mut bytes, 2);
-        pointer(&mut bytes, IDENTIFIER);
-        real(&mut bytes, identifier);
-        real(&mut bytes, 1.0);
-    }
-    bytes.extend_from_slice(&80u16.to_be_bytes());
-    integer(&mut bytes, 2);
-    pointer(&mut bytes, DEFINITION);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, KEY);
-    integer(&mut bytes, 9);
-    bytes.extend_from_slice(&[0; 8]);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1; 14]);
-    bytes.extend_from_slice(&[1, 2]);
-    bytes.extend_from_slice(&81u16.to_be_bytes());
-    integer(&mut bytes, if identifier.is_some() { 2 } else { 1 });
-    pointer(&mut bytes, ATTRIBUTE);
-    integer(&mut bytes, 7);
-    pointer(&mut bytes, DEFINITION);
-    pointer(&mut bytes, BODY);
-    for _ in 0..4 {
-        pointer(&mut bytes, 1);
-    }
-    if identifier.is_some() {
-        pointer(&mut bytes, IDENTIFIER);
-    }
-    pointer(&mut bytes, VALUES);
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-/// A `PartsLiteData` body entry (`solidedge.md` §12.2) with the given flag
-/// word, entry kind, body identifier and body name.
-pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {
-    let feature: Vec<u16> = "Feature_1".encode_utf16().chain([0]).collect();
-    let mut bytes = b"QQQQ".to_vec();
-    for word in [
-        8,
-        flags,
-        0,
-        kind,
-        identifier,
-        1,
-        u32::try_from(feature.len()).unwrap(),
-    ] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
-    for unit in feature {
-        bytes.extend_from_slice(&unit.to_le_bytes());
-    }
-    let units: Vec<u16> = name.encode_utf16().collect();
-    bytes.extend([0; crate::layout::parts_lite_body_name::COUNT]);
-    bytes.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
+/// The name and links of an assembly copy definition (§9.16).
+pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {
+    let units: Vec<_> = name.encode_utf16().collect();
+    let mut body = vec![0; 4];
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
     for unit in units {
-        bytes.extend_from_slice(&unit.to_le_bytes());
+        body.extend_from_slice(&unit.to_le_bytes());
     }
-    bytes
-}
-
-/// One solid body holding two solid regions and the void region, each solid
-/// region owning one shell with one face on the shared sphere surface.
-pub(crate) fn two_solid_regions_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', false)
-}
-
-/// One solid body holding a solid region with one face and a void region with
-/// one cavity shell and one face, besides the exterior void region that owns
-/// no shell.
-pub(crate) fn solid_with_cavity_partition() -> Vec<u8> {
-    shell_regions_partition(b'V', false)
-}
-
-/// The two solid regions of [`two_solid_regions_partition`], with a shell that
-/// holds no face under the exterior void region.
-pub(crate) fn solid_regions_with_void_shell_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', true)
-}
-
-/// A body with a region of type `S` owning shell 3 and a region of type
-/// `second` owning shell 6, each shell with one face, then the exterior void
-/// region, which owns shell 11 without a face when `exterior_shell` is set.
-fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1, 1, 1, 8, 1, 1]);
-    for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
-        node(&mut bytes, 13, shell);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, face, 1, 1, region, 1]);
-        node(&mut bytes, 14, face);
-        integer(&mut bytes, 0);
-        pointer(&mut bytes, 1);
-        real(&mut bytes, 0.0);
-        pointers(&mut bytes, &[1, 1, 1, shell, 5]);
-        bytes.push(b'+');
-        pointers(&mut bytes, &[1; 5]);
-    }
-    if exterior_shell {
-        node(&mut bytes, 13, 11);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1, 1, 10, 1]);
-    }
-    node(&mut bytes, 53, 5);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-    bytes.push(b'+');
-    for value in [0.0, 0.0, 0.0, 0.007, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] {
-        real(&mut bytes, value);
-    }
-    for (region, next, previous, shell, kind) in [
-        (8u16, 9u16, 1u16, 3u16, b'S'),
-        (9, 10, 8, 6, second),
-        (10, 1, 9, if exterior_shell { 11 } else { 1 }, b'V'),
-    ] {
-        node(&mut bytes, 19, region);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, next, previous, shell]);
-        bytes.push(kind);
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-fn node(bytes: &mut Vec<u8>, kind: u16, index: u16) {
-    bytes.extend_from_slice(&kind.to_be_bytes());
-    pointer(bytes, index);
-}
-fn pointer(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-fn integer(bytes: &mut Vec<u8>, value: u32) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-fn real(bytes: &mut Vec<u8>, value: f64) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-
-pub(crate) fn cube_partition() -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    let coordinates = [
-        [0.0, 0.0, 0.0],
-        [0.002, 0.0, 0.0],
-        [0.002, 0.002, 0.0],
-        [0.0, 0.002, 0.0],
-        [0.0, 0.0, 0.002],
-        [0.002, 0.0, 0.002],
-        [0.002, 0.002, 0.002],
-        [0.0, 0.002, 0.002],
-    ];
-    let rings = [
-        [0usize, 3, 2, 1],
-        [4, 5, 6, 7],
-        [0, 1, 5, 4],
-        [1, 2, 6, 5],
-        [2, 3, 7, 6],
-        [3, 0, 4, 7],
-    ];
-    let edge_ends = [
-        [0usize, 1],
-        [1, 2],
-        [2, 3],
-        [3, 0],
-        [4, 5],
-        [5, 6],
-        [6, 7],
-        [7, 4],
-        [0, 4],
-        [1, 5],
-        [2, 6],
-        [3, 7],
-    ];
-    let normals = [
-        [0.0, 0.0, -1.0],
-        [0.0, 0.0, 1.0],
-        [0.0, -1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [-1.0, 0.0, 0.0],
-    ];
-    let x_axes = [
-        [1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-    ];
-    let mut incidences = Vec::new();
-    for (face, ring) in rings.iter().enumerate() {
-        for side in 0..4 {
-            let ends = [ring[side], ring[(side + 1) % 4]];
-            let edge = edge_ends
-                .iter()
-                .position(|pair| *pair == ends || *pair == [ends[1], ends[0]])
-                .unwrap();
-            incidences.push((face, side, edge, ends, edge_ends[edge] == ends));
-        }
-    }
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1; 6]);
-    node(&mut bytes, 13, 3);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 4, 1, 1, 1, 1]);
-    for face in 0..6 {
-        node(&mut bytes, 14, wire_id(4, face));
-        integer(&mut bytes, 0);
-        pointer(&mut bytes, 1);
-        real(&mut bytes, 0.0);
-        pointers(
-            &mut bytes,
-            &[
-                if face == 5 { 1 } else { wire_id(5, face) },
-                if face == 0 { 1 } else { wire_id(3, face) },
-                wire_id(16, face),
-                3,
-                wire_id(10, face),
-            ],
-        );
-        bytes.push(b'+');
-        pointers(&mut bytes, &[1; 5]);
-        node(&mut bytes, 50, wire_id(10, face));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(&mut bytes, coordinates[rings[face][0]]);
-        vector(&mut bytes, normals[face]);
-        vector(&mut bytes, x_axes[face]);
-        node(&mut bytes, 15, wire_id(16, face));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, wire_id(62, face * 4), wire_id(4, face), 1]);
-    }
-    for (vertex, position) in coordinates.iter().enumerate() {
-        let point = 37 - u16::try_from(vertex).unwrap();
-        node(&mut bytes, 18, wire_id(22, vertex));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 1, 1, 1, point]);
-        real(&mut bytes, 0.0);
-        pointer(&mut bytes, 2);
-        node(&mut bytes, 29, point);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1]);
-        vector(&mut bytes, *position);
-    }
-    for (edge, [start, end]) in edge_ends.iter().copied().enumerate() {
-        let fin = incidences
-            .iter()
-            .position(|incidence| incidence.2 == edge)
-            .unwrap();
-        node(&mut bytes, 16, wire_id(38, edge));
-        integer(&mut bytes, 0);
-        pointer(&mut bytes, 1);
-        real(&mut bytes, 0.0);
-        pointers(
-            &mut bytes,
-            &[wire_id(62, fin), 1, 1, wire_id(50, edge), 1, 1, 2],
-        );
-        node(&mut bytes, 30, wire_id(50, edge));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(&mut bytes, coordinates[start]);
-        vector(
-            &mut bytes,
-            std::array::from_fn(|axis| (coordinates[end][axis] - coordinates[start][axis]) / 0.002),
-        );
-    }
-    for (fin, (face, side, edge, ends, forward)) in incidences.iter().copied().enumerate() {
-        let other = incidences
-            .iter()
-            .enumerate()
-            .position(|(index, incidence)| index != fin && incidence.2 == edge)
-            .unwrap();
-        node(&mut bytes, 17, wire_id(62, fin));
-        pointers(
-            &mut bytes,
-            &[
-                1,
-                wire_id(16, face),
-                wire_id(62, face * 4 + (side + 1) % 4),
-                wire_id(62, face * 4 + (side + 3) % 4),
-                wire_id(22, ends[1]),
-                wire_id(62, other),
-                wire_id(38, edge),
-                1,
-                1,
-            ],
-        );
-        bytes.push(if forward { b'+' } else { b'-' });
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-/// A planar disc face of radius 5 mm bounded by one ring edge on a circle, with
-/// no vertex: the single fin is its own successor and predecessor.
-pub(crate) fn disc_partition() -> Vec<u8> {
-    ring_face_partition(None)
-}
-
-/// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
-/// ring's circle, swept along +Z with the stated scale.
-pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
-    ring_face_partition(Some(scale))
-}
-
-/// The ring face of `disc_partition` whose edge names no curve and whose fin
-/// names an `SP_CURVE` (type 137, node 10) on no surface: the edge has
-/// neither a vertex nor a carrier.
-pub(crate) fn uncarried_ring_partition() -> Vec<u8> {
-    uncarried(disc_partition())
-}
-
-/// The ring face of `swept_ring_partition` with the edge and fin of
-/// `uncarried_ring_partition`.
-pub(crate) fn uncarried_swept_ring_partition(scale: f64) -> Vec<u8> {
-    uncarried(swept_ring_partition(scale))
-}
-
-fn uncarried(mut bytes: Vec<u8>) -> Vec<u8> {
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&bytes)
-        .unwrap()
-        .unwrap();
-    let curve = |kind: u16| {
-        records
-            .nodes()
-            .find(|node| node.kind() == kind)
-            .unwrap()
-            .field_range("curve")
-            .unwrap()
-    };
-    let (edge, fin) = (curve(16), curve(17));
-    bytes[edge].copy_from_slice(&1u16.to_be_bytes());
-    bytes[fin].copy_from_slice(&10u16.to_be_bytes());
-    bytes.truncate(bytes.len() - 4);
-    node(&mut bytes, 137, 10);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 5]);
-    bytes.push(b'+');
-    pointers(&mut bytes, &[1; 3]);
-    real(&mut bytes, 0.0);
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-fn ring_face_partition(swept: Option<f64>) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1; 6]);
-    node(&mut bytes, 13, 3);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 4, 1, 1, 1, 1]);
-    node(&mut bytes, 14, 4);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    real(&mut bytes, 0.0);
-    pointers(&mut bytes, &[1, 1, 6, 3, 5]);
-    bytes.push(b'+');
-    pointers(&mut bytes, &[1; 5]);
-    if let Some(scale) = swept {
-        node(&mut bytes, 67, 5);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        pointer(&mut bytes, 9);
-        vector(&mut bytes, [0.0, 0.0, 1.0]);
-        real(&mut bytes, scale);
-    } else {
-        node(&mut bytes, 50, 5);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(&mut bytes, [0.0, 0.0, 0.0]);
-        vector(&mut bytes, [0.0, 0.0, 1.0]);
-        vector(&mut bytes, [1.0, 0.0, 0.0]);
-    }
-    node(&mut bytes, 15, 6);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 7, 4, 1]);
-    node(&mut bytes, 16, 8);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    real(&mut bytes, 0.0);
-    pointers(&mut bytes, &[7, 1, 1, 9, 1, 1, 2]);
-    node(&mut bytes, 31, 9);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-    bytes.push(b'+');
-    vector(&mut bytes, [0.0, 0.0, 0.0]);
-    vector(&mut bytes, [0.0, 0.0, 1.0]);
-    vector(&mut bytes, [1.0, 0.0, 0.0]);
-    real(&mut bytes, 0.005);
-    node(&mut bytes, 17, 7);
-    pointers(&mut bytes, &[1, 6, 7, 7, 1, 1, 8, 1, 1]);
-    bytes.push(b'+');
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-fn wire_id(base: u16, index: usize) -> u16 {
-    base + u16::try_from(index).unwrap()
-}
-fn pointers(bytes: &mut Vec<u8>, values: &[u16]) {
-    for value in values {
-        pointer(bytes, *value);
-    }
-}
-fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
-    for value in values {
-        real(bytes, value);
-    }
+    body.extend_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&reference.to_le_bytes());
+    body.extend_from_slice(&plane.to_le_bytes());
+    body
 }

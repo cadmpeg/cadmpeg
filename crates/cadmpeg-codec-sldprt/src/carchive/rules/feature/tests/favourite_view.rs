@@ -1,6 +1,5 @@
-use super::favourite_handle::favourite_handle_head;
-use super::{favhandle, read_object};
-use crate::test_support::carchive::declaration;
+use super::favhandle;
+use crate::test_support::carchive::{declaration, favourite_handle_head, read_object};
 
 fn view_block(rotated: bool) -> Vec<u8> {
     let mut bytes = 1_u32.to_le_bytes().to_vec();
