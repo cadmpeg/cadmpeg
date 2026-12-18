@@ -37,8 +37,8 @@ pub(crate) type AssembledLanes = (
 /// A lane's walked mark records, its `Config-N` class map, its walked
 /// feature patterns, its imported base bodies, its sheet allowances, its
 /// detail cabinet tails, the tag of a chamfer the walk stopped in after
-/// a short-form fillet end, when it did, and whether the walk read its
-/// stream to its end.
+/// a short-form fillet end, when it did, and whether the walk reached the end
+/// of its stream without moving over bytes it did not read.
 type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
@@ -184,16 +184,24 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns, bodies, allowances, tails, stopped_in, ended) =
-                type_scalars_from_archive(
-                    ctx,
-                    scan,
-                    section,
-                    source.payload(),
-                    &mut lane,
-                    &mut exact,
-                    losses,
-                )?;
+            let (
+                marks,
+                configuration,
+                patterns,
+                bodies,
+                allowances,
+                tails,
+                stopped_in,
+                read_to_end_unmoved,
+            ) = type_scalars_from_archive(
+                ctx,
+                scan,
+                section,
+                source.payload(),
+                &mut lane,
+                &mut exact,
+                losses,
+            )?;
             base_bodies.extend(bodies.into_iter().map(|mut body| {
                 body.lane.clone_from(&lane.id);
                 body
@@ -277,7 +285,7 @@ pub(crate) fn lanes(
                     name.to_ascii_lowercase(),
                     crate::rollback::HeldMarks {
                         owners: marks,
-                        complete: ended,
+                        complete: read_to_end_unmoved,
                     },
                 );
             }
@@ -456,11 +464,11 @@ fn type_scalars_from_archive(
             crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
         }
     };
-    let ended = |walk: &crate::carchive::Walk| walk.status == crate::carchive::Status::End;
+    let reached_end = |walk: &crate::carchive::Walk| walk.status == crate::carchive::Status::End;
     let kept = |walk: &crate::carchive::Walk| match compound {
-        None => confirmed || ended(walk),
-        Some(CompoundBasis::Reconciled { tag_at }) => ended(walk) || walk.stop_at > tag_at,
-        Some(_) => ended(walk),
+        None => confirmed || reached_end(walk),
+        Some(CompoundBasis::Reconciled { tag_at }) => reached_end(walk) || walk.stop_at > tag_at,
+        Some(_) => reached_end(walk),
     };
     let Some(mut walk) = walked.filter(|walk| kept(walk)) else {
         if let Some(basis) = compound {
@@ -496,10 +504,10 @@ fn type_scalars_from_archive(
             false,
         ));
     };
-    if compound.is_some() && !confirmed && ended(&walk) {
+    if compound.is_some() && !confirmed && reached_end(&walk) {
         configuration = Some(ConfigurationMap::reconciled(count, &map));
     }
-    if matches!(compound, Some(CompoundBasis::Reconciled { .. })) && !ended(&walk) {
+    if matches!(compound, Some(CompoundBasis::Reconciled { .. })) && !reached_end(&walk) {
         keep_settled_marks(&mut walk);
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
             "the walk of {section} opens at count {count}, which a tag of a class it declares \
