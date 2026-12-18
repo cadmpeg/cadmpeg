@@ -271,8 +271,16 @@ fn node_slot(
         (None, _) => None,
         (Some(_), Some(_)) => return None,
     };
-    let (history, previous_idx, after) = match scope.history_state_id() {
-        Some(state) => {
+    let new_component = scope.combine_operation().is_some_and(|operation| {
+        matches!(
+            operation.destination,
+            crate::records::feature::combine::DesignCombineDestination::NewComponent { .. }
+        )
+    });
+    let entering = scope
+        .history_state_id()
+        .filter(|_| !new_component)
+        .and_then(|state| {
             let previous = body_slots.effective_scope_previous_history_state_id(scope)?;
             let (history, _, prev_idx) = disambiguated_history_state_pair(
                 body_slots,
@@ -283,28 +291,44 @@ fn node_slot(
                 state,
                 previous,
             )?;
-            if bound.is_some_and(|held| *held != history.id) {
+            bound
+                .is_none_or(|held| *held == history.id)
+                .then_some((history, prev_idx))
+        });
+    let fallback = entering.is_none() && scope.history_state_id().is_some();
+    let (history, previous_idx, after) = if let Some((history, prev_idx)) = entering {
+        (history, Some(prev_idx), None)
+    } else {
+        if fallback {
+            scope.combine_operation()?;
+            if !new_component && !scope.tail_flags.is_some_and(|flags| flags.rolled_back) {
                 return None;
             }
-            (history, Some(prev_idx), None)
         }
-        None => {
+        if !(fallback && bound.is_some()) {
             let pair = pair?;
             if !pair.history_only && pair.body.is_none() {
                 return None;
             }
-            let held = bound.and_then(|id| body_slots.find_by_id(id)).or_else(|| {
-                if pair.history_only || pair.body.is_none() {
-                    return None;
-                }
-                body_slots.unique_by_source(pair.blob_name())
-            })?;
-            (
-                held,
-                None,
-                Some(crate::record_ids::neutral_feature_id(creator)),
-            )
         }
+        let mut histories = body_slots.histories.iter().filter(|history| {
+            if let Some(bound) = bound {
+                return *bound == history.id;
+            }
+            pair.is_some_and(|pair| {
+                historical_brep_source(&history.id)
+                    .is_some_and(|source| pair.blob_name().strip_prefix("BREP.") == Some(source))
+                    && pair.body.is_some()
+            })
+        });
+        let (Some(held), None) = (histories.next(), histories.next()) else {
+            return None;
+        };
+        (
+            held,
+            None,
+            Some(crate::record_ids::neutral_feature_id(creator)),
+        )
     };
     let state_idx = history.unique_state(creator_state)?;
     let inserted = history.states[state_idx].inserted.as_slice();
@@ -341,7 +365,7 @@ fn node_slot(
     }
     Some(TailSlot {
         slot,
-        assumed,
+        assumed: assumed || fallback,
         after,
         history: history.id.clone(),
     })
