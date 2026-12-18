@@ -969,6 +969,98 @@ fn a_clearance_hole_from_a_standard_decodes_without_a_thread() {
     assert!(hole["value"]["thread"].is_null());
 }
 
+fn bare_row(kind: &str) -> Value {
+    json!({"parameterId": "standardTappedOrClearance", "value": {"standard": "ISO", "size": "M4",
+        "type": kind, "pitch": "0.7 mm", "engagement": "75%"}})
+}
+
+#[test]
+fn a_tapped_hole_row_without_hand_or_thread_flags_reads_the_usual_defaults() {
+    let bytes = hole_with(5, &["standardTappedOrClearance"], &[bare_row("Tapped")]);
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["value"]["thread"]["hand"], "right");
+    assert_eq!(
+        hole["value"]["thread"]["modeled"],
+        json!({"kind":"literal","value":false})
+    );
+    assert!(report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("the hole record omits a thread hand")));
+}
+
+#[test]
+fn a_clearance_row_without_a_hand_decodes_without_charging_one() {
+    let bytes = hole_with(
+        5,
+        &["standardTappedOrClearance"],
+        &[
+            json!({"parameterId": "standardTappedOrClearance", "value": {"standard": "ISO",
+            "size": "M4", "type": "Clearance", "modeled": false, "cosmetic": false}}),
+        ],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert!(hole["value"]["thread"].is_null());
+    assert!(hole["value"]["native_options"]
+        .get("onshape:hole_hand")
+        .is_none());
+    assert!(!report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("the hole record omits")));
+}
+
+#[test]
+fn a_blind_tapped_hole_without_a_tapped_depth_threads_the_whole_depth() {
+    let bytes = hole_with(5, &["tappedDepth", "isTappedThrough"], &[]);
+    let (model, report) = read(&bytes).unwrap();
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    assert_eq!(hole["value"]["thread"]["length"]["kind"], "full");
+    assert!(report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("the hole record omits")));
+}
+
+#[test]
+fn a_blind_hole_without_drill_point_rows_has_the_default_drill_point() {
+    let bytes = hole_with(5, &["tipAngle", "depthToTip"], &[]);
+    let (model, report) = read(&bytes).unwrap();
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    let bottom = &hole["value"]["shape"]["bottom"];
+    assert_eq!(bottom["kind"], "drill_point");
+    assert_eq!(bottom["value"]["depth_to"], "shoulder");
+    let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
+    assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9, "{angle}");
+    assert!(report
+        .losses()
+        .iter()
+        .any(|l| l.detail.contains("118 degree drill point")));
+}
+
+#[test]
+fn a_blind_clearance_hole_without_drill_point_rows_has_the_default_drill_point() {
+    let bytes = hole_with(
+        5,
+        &["standardTappedOrClearance", "tipAngle", "depthToTip"],
+        &[bare_row("Clearance")],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
+    assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "drill_point");
+    assert_eq!(
+        hole["value"]["shape"]["bottom"]["value"]["depth_to"],
+        "shoulder"
+    );
+}
+
 #[test]
 fn a_counterbored_hole_from_a_standard_keeps_its_stated_sizes() {
     let bytes = hole_with(
@@ -1859,6 +1951,7 @@ fn a_filtered_query_that_is_not_a_region_query_keeps_the_extrude_native() {
 }
 
 mod planes;
+mod tied_regions;
 
 #[test]
 fn schema_version_1_spellings_decode_to_the_same_document() {

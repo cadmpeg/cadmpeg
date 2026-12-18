@@ -17,6 +17,7 @@ fn whole_sketch_test_sketch(profile_count: u32) -> Sketch {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
     };
     sketch.profiles = (0..profile_count)
