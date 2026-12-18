@@ -23,7 +23,7 @@ use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops;
 
 /// The most own words an identity class writes (`sldprt.md` §2.3).
-const MAX_IDENTITY_WORDS: usize = 3;
+const IDENTITY_OWN_WORDS: usize = 3;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
@@ -233,7 +233,7 @@ fn abutting_identity<'a>(
     declared: &BTreeMap<usize, &'a str>,
 ) -> Option<(usize, Option<&'a str>)> {
     let mut unclassified = None;
-    for words in 0..=MAX_IDENTITY_WORDS {
+    for words in 0..=IDENTITY_OWN_WORDS {
         let Some(head) = at.checked_sub(hop::LEN + 4 * words) else {
             continue;
         };
