@@ -2423,6 +2423,13 @@ pub(crate) mod scale_body_reference {
     pub(crate) const IDENTITY: usize = 11;
     /// Offset of `identity_copy` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const IDENTITY_COPY: usize = 15;
+    /// Offset of `zeros` (`bytes[28]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS: usize = 19;
+    /// Stated value of `zeros` (`bytes[28]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS_VALUE: [u8; 28] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
     /// Offset of `sentinel` (`bytes[16]`). Spec §Extrusion feature objects.
     pub(crate) const SENTINEL: usize = 47;
     /// Stated value of `sentinel` (`bytes[16]`). Spec §Extrusion feature objects.

@@ -335,6 +335,16 @@ pub(crate) enum SldprtLossCode {
     FeatureScaleBodiesAssumed,
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
+    /// The interval reader identifies a class tag as `moScale_c` from the
+    /// uniform factor window of its interval, because no source names the
+    /// class of that tag.
+    FeatureScaleTagAssumed,
+    /// A scale interval holds more than one tail with a body list, so the
+    /// factors and the center of that scale stay unread.
+    FeatureScaleIntervalAmbiguous,
+    /// A `Config-N` section of a lane that names `moScale_c` does not read as
+    /// a class map and a name stream, so the scale tails it holds stay unread.
+    FeatureScaleConfigUnread,
     FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer states edge picks that do not name the sketch
     /// entities generating their faces: a pick that keeps its native
@@ -1126,6 +1136,9 @@ impl SldprtLossCode {
             Self::FeatureScaleBodiesUnread => "feature.scale-bodies-unread",
             Self::FeatureScaleBodiesAssumed => "feature.scale-bodies-assumed",
             Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
+            Self::FeatureScaleTagAssumed => "feature.scale-tag-assumed",
+            Self::FeatureScaleIntervalAmbiguous => "feature.scale-interval-ambiguous",
+            Self::FeatureScaleConfigUnread => "feature.scale-config-unread",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
@@ -1544,6 +1557,9 @@ impl SldprtLossCode {
             | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
+            | Self::FeatureScaleTagAssumed
+            | Self::FeatureScaleIntervalAmbiguous
+            | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
@@ -2069,6 +2085,9 @@ impl SldprtLossCode {
             | Self::FeatureScaleBodiesUnread
             | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
+            | Self::FeatureScaleTagAssumed
+            | Self::FeatureScaleIntervalAmbiguous
+            | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
@@ -2382,6 +2401,9 @@ mod tests {
                 "feature.scale-bodies-unread",
                 "feature.scale-bodies-assumed",
                 "feature.scale-name-duplicate",
+                "feature.scale-tag-assumed",
+                "feature.scale-interval-ambiguous",
+                "feature.scale-config-unread",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
                 "feature.surface-class-cell-assumed",

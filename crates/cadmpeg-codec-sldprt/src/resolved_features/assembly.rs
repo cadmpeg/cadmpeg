@@ -174,13 +174,24 @@ pub(crate) fn lanes(
                         .map(|_| other.payload())
                 }) {
                     if config.windows(9).any(|window| window == b"moScale_c") {
-                        let classes = super::names::class_declarations(config, &lane.id)?;
-                        let names = super::names::object_names(ctx, config, &lane.id)?;
-                        let have: std::collections::BTreeSet<String> =
-                            scales.iter().map(|(name, _)| name.clone()).collect();
-                        scales.extend(super::scale_tail::interval_scales(
-                            config, &classes, &names, &have, losses,
-                        ));
+                        let readings = (
+                            super::names::class_declarations(config, &lane.id),
+                            super::names::object_names(ctx, config, &lane.id),
+                        );
+                        match readings {
+                            (Ok(classes), Ok(names))
+                                if !classes.is_empty() && !names.is_empty() =>
+                            {
+                                let have: std::collections::BTreeSet<String> =
+                                    scales.iter().map(|(name, _)| name.clone()).collect();
+                                scales.extend(super::scale_tail::interval_scales(
+                                    config, &classes, &names, &have, losses,
+                                ));
+                            }
+                            _ => losses.push(SldprtLossCode::FeatureScaleConfigUnread.note(format!(
+                                "The {config_name} section of a lane that names moScale_c does not read as a class map and a name stream; the scale tails it holds are unread."
+                            ))),
+                        }
                     }
                 }
             }

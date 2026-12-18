@@ -2591,11 +2591,8 @@ Parsed by:
 | 8 | 3 | `flags` | `bytes[3]` | little | spec | three zero bytes · value `[0, 0, 0]` |
 | 11 | 4 | `identity` | `u32` | little | spec | a nonzero u32 identity |
 | 15 | 4 | `identity_copy` | `u32` | little | spec | the same identity again |
+| 19 | 28 | `zeros` | `bytes[28]` | little | spec | 28 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 47 | 16 | `sentinel` | `bytes[16]` | little | spec | sixteen `ff` bytes · value `[255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]` |
-
-Unstated regions:
-
-- `19..47` (28 B): Zero bytes.
 
 ## `weldment_feature_own_bytes`
 

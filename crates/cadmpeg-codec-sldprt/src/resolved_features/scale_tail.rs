@@ -3,10 +3,11 @@
 //!
 //! The archive walk reads a tail it reaches. Each named scale the walk missed
 //! is read from that object's interval. The first scale is the class
-//! declaration. A later scale is the class tag. The interval runs from the
-//! byte after the name to the next named object. A scale that ends its stream
-//! and scales no body still gives its tail from the stream end when the
-//! interval held no tail.
+//! declaration. A later scale is the class tag, which the uniform factor
+//! window of its own interval identifies. The interval runs from the byte
+//! after the name to the next named object. A scale that ends its stream and
+//! scales no body still gives its tail from the stream end when the interval
+//! held no tail.
 
 use crate::loss::SldprtLossCode;
 use cadmpeg_core::decode::View;
@@ -61,11 +62,19 @@ enum IntervalRead {
         scale: Scale,
         /// The body list is read from references that repeat one class-tag pair.
         assumed: bool,
+        /// The object's uniform factor window identifies it as a scale.
+        tag_assumed: bool,
     },
     /// More than one tail had a body list. The factors stay unread.
-    Several,
+    Several {
+        /// The number of tails that accepted a body list.
+        accepted: usize,
+    },
     /// A tail was present and its body list stayed unread.
-    Unread,
+    Unread {
+        /// The object's uniform factor window identifies it as a scale.
+        tag_assumed: bool,
+    },
 }
 
 /// The scaled bodies of one accepted tail.
@@ -218,7 +227,14 @@ fn record(
         return;
     }
     match read {
-        IntervalRead::One { scale, assumed } => {
+        IntervalRead::One {
+            scale,
+            assumed,
+            tag_assumed,
+        } => {
+            if *tag_assumed {
+                losses.push(tag_assumed_note(&name));
+            }
             if *assumed {
                 losses.push(SldprtLossCode::FeatureScaleBodiesAssumed.note(format!(
                     "Scale name {name:?} body list is read from references that repeat one class-tag pair; factors, center and body identities are stored."
@@ -226,16 +242,29 @@ fn record(
             }
             scales.push((name, scale.clone()));
         }
-        IntervalRead::Several => {
-            ambiguous.insert(name);
+        IntervalRead::Several { accepted } => {
+            losses.push(SldprtLossCode::FeatureScaleIntervalAmbiguous.note(format!(
+                "Scale name {name:?} interval holds {accepted} accepted tails; factors and center are not stored."
+            )));
         }
-        IntervalRead::Unread => {
+        IntervalRead::Unread { tag_assumed } => {
+            if *tag_assumed {
+                losses.push(tag_assumed_note(&name));
+            }
             losses.push(SldprtLossCode::FeatureScaleBodiesUnread.note(format!(
                 "Scale name {name:?} body list is unread; factors and center are not stored."
             )));
             ambiguous.insert(name);
         }
     }
+}
+
+/// The charge for a scale that only the uniform factor window of its interval
+/// identifies.
+fn tag_assumed_note(name: &str) -> LossNote {
+    SldprtLossCode::FeatureScaleTagAssumed.note(format!(
+        "Scale name {name:?} is a moScale_c object by the uniform factor window of its interval; no source names the class of its tag."
+    ))
 }
 
 fn interval_reads(
@@ -247,12 +276,14 @@ fn interval_reads(
     let stream_declares_scale = objects.iter().any(|object| object.declared_scale);
     let mut reads = Vec::new();
     for object in &objects {
-        let later = stream_declares_scale && later_scale_tag(payload, &objects, object);
-        if !object.declared_scale && !later {
+        let tagged_scale = !object.declared_scale
+            && stream_declares_scale
+            && later_scale_tag(payload, &objects, object);
+        if !object.declared_scale && !tagged_scale {
             continue;
         }
         let end = interval_end(&objects, object.body, payload.len());
-        if let Some(read) = read_interval(payload, classes, object.body, end) {
+        if let Some(read) = read_interval(payload, classes, object.body, end, tagged_scale) {
             reads.push((object.name.clone(), read));
         }
     }
@@ -285,8 +316,9 @@ fn named_objects(
 /// A class tag whose own interval holds a uniform lead word `1` inside
 /// `UNIFORM_FACTOR_MIN` through `UNIFORM_FACTOR_MAX`.
 ///
-/// The map counter is not on the lane. A tag is a later scale only when its
-/// own interval holds that tail.
+/// The map counter is not on the lane, so no source names the class of a tag.
+/// A tag is a later scale only when its own interval holds that tail, and the
+/// identification carries [`SldprtLossCode::FeatureScaleTagAssumed`].
 fn later_scale_tag(payload: &[u8], objects: &[NamedObject], object: &NamedObject) -> bool {
     if object.tag.is_none() {
         return false;
@@ -356,6 +388,7 @@ fn read_interval(
     classes: &[FeatureInputClass],
     start: usize,
     end: usize,
+    tag_assumed: bool,
 ) -> Option<IntervalRead> {
     let last = end.checked_sub(layout::LEN - 1)?;
     if start >= last {
@@ -381,7 +414,7 @@ fn read_interval(
         .filter_map(|tail| accept_bodies(payload, classes, tail, end).map(|list| (tail, list)))
         .collect();
     Some(match accepted.as_slice() {
-        [] => IntervalRead::Unread,
+        [] => IntervalRead::Unread { tag_assumed },
         [(tail, list)] => IntervalRead::One {
             scale: Scale {
                 factors: tail.factors,
@@ -392,8 +425,11 @@ fn read_interval(
                 },
             },
             assumed: matches!(list, BodyList::References(_)),
+            tag_assumed,
         },
-        _ => IntervalRead::Several,
+        accepted => IntervalRead::Several {
+            accepted: accepted.len(),
+        },
     })
 }
 
@@ -469,26 +505,26 @@ fn accept_bodies(
 }
 
 /// Body classes that start at the tail and do not pass `end`. The class list
-/// is in stream order. `None` when the bytes there are not an in-place body
-/// class.
+/// carries no order, so the run is counted in offset order. `None` when the
+/// bytes there are not an in-place body class.
 fn inplace_bodies(classes: &[FeatureInputClass], tail_at: usize, end: usize) -> Option<u16> {
     let start = u64::try_from(tail_at.checked_add(layout::LEN)?).ok()?;
     let limit = u64::try_from(end).ok()?;
+    let mut run: Vec<(u64, &str)> = classes
+        .iter()
+        .filter(|class| class.offset >= start && class.offset <= limit)
+        .map(|class| (class.offset, class.name.as_str()))
+        .collect();
+    run.sort_unstable();
     let mut count = 0u16;
     let mut open = false;
-    for class in classes {
-        if class.offset < start {
-            continue;
-        }
-        if class.offset > limit {
-            break;
-        }
+    for (offset, name) in run {
         if !open {
-            if class.offset != start || !BODY_CLASSES.contains(&class.name.as_str()) {
+            if offset != start || !BODY_CLASSES.contains(&name) {
                 return None;
             }
             open = true;
-        } else if !BODY_CLASSES.contains(&class.name.as_str()) {
+        } else if !BODY_CLASSES.contains(&name) {
             break;
         }
         count = count.checked_add(1)?;
@@ -628,9 +664,8 @@ fn reference_at(payload: &[u8], at: usize, end: usize) -> Option<(u16, u16, u32)
         return None;
     }
     let (body_tag, child_tag, id) = head_at(payload, at)?;
-    let pad_start = body_ref::IDENTITY_COPY.checked_add(4)?;
-    let pad = payload.get(at + pad_start..at + body_ref::SENTINEL)?;
-    if pad.iter().any(|byte| *byte != 0) {
+    let zeros = payload.get(at + body_ref::ZEROS..at + body_ref::SENTINEL)?;
+    if zeros != body_ref::ZEROS_VALUE.as_slice() {
         return None;
     }
     let sentinel = payload.get(at + body_ref::SENTINEL..record_end)?;
