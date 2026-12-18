@@ -27,26 +27,59 @@ pub(super) fn map(
     let source = json!({"parameters":[{
         "parameterId":"sketchPlane", "queries":features::queries(feature,"entities")?
     }]});
-    let frame = sketch::frame(
-        &source,
-        &|face| {
-            inputs.load(ordinal, feature)?.face_frame(face)?;
-            Err(Refusal::form(FACE_ORIENTATION_UNPROVEN))
-        },
-        &|native| Ok(history.plane(native)?.json()),
-    )?;
     let distance = features::quantity(features::parameter(feature, "offset")?, false, history)?;
     let distance = if features::enabled(feature, "oppositeDirection")? {
         -distance
     } else {
         distance
     };
+    let native = super::text(feature, "featureId")?;
+    let frame = sketch::frame(
+        &source,
+        &|face| {
+            let support = inputs.load(ordinal, feature)?.face_frame(face)?;
+            let stored = inputs
+                .plane_sketch_attachment(native)?
+                .ok_or_else(|| Refusal::form(FACE_ORIENTATION_UNPROVEN))?;
+            face_support(&support, &stored, distance)
+        },
+        &|native| Ok(history.plane(native)?.json()),
+    )?;
     let plane = OffsetPlane {
         support: sketch::SketchFrame::from_json(&frame)?,
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
     };
     staged.plane = Some(plane);
     Ok(Operation::OffsetPlane)
+}
+
+const SUPPORT_NORMAL_TOLERANCE: f64 = 1e-9;
+const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
+
+/// The support frame of an offset plane on a planar face. A sketch on the offset plane
+/// stores the plane's origin, normal and in-plane axis. The stored normal is the support
+/// normal when the plane lies at the signed offset along it from the face.
+fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value> {
+    let unproven = || Refusal::form(FACE_ORIENTATION_UNPROVEN);
+    let frame = sketch::stored_attachment(stored)?;
+    let read = |row: &Value, key: &str| {
+        topology::vector(row.get(key).ok_or("an attachment datum is missing")?, 1.0)
+    };
+    let (origin, normal) = (read(&frame, "origin")?, read(&frame, "normal")?);
+    let (face_origin, face_normal) = (read(support, "origin")?, read(support, "normal")?);
+    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    if (dot(normal, face_normal).abs() - 1.0).abs() > SUPPORT_NORMAL_TOLERANCE {
+        return Err(unproven());
+    }
+    let along = dot(topology::sub(origin, face_origin), normal);
+    if (along - distance).abs() > SUPPORT_OFFSET_TOLERANCE_MM {
+        return Err(unproven());
+    }
+    Ok(json!({
+        "origin": topology::point(face_origin),
+        "normal": topology::point(normal),
+        "u_axis": frame.get("u_axis").ok_or("the stored sketch x axis is missing")?,
+    }))
 }
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";

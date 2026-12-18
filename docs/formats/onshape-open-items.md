@@ -106,7 +106,7 @@ Need: Build offset planes on planar faces with each orientation value, attach as
 
 Conflict: Reversing the support normal changes the offset side. The surface normal and orientation value leave the in-plane axis unresolved.
 
-Note: A face-supported offset plane retains its feature as Native with `plane.not-supported` until its attachment frame is proved.
+Note: A face-supported offset plane resolves when a sketch on the plane stores an attachment whose normal, taken as the support normal, places the plane at the signed offset from the face. Otherwise the feature stays Native with `plane.not-supported`.
 
 ## ONSHAPE-040 — Face sketch attachment sense against face orientation
 

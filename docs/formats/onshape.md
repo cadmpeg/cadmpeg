@@ -454,8 +454,21 @@ and offset `d`, the constructed plane contains `o + d * n` and retains
 normal `n`.
 The support frame and signed distance define the datum offset plane.
 A sketch-plane creation query with operation suffix `.planeOp` selects the
-created datum plane. The sketch's stored attachment frame remains coplanar
-with that datum plane.
+created datum plane. A `sketchPlane` query of the form
+`dummyQuery(id+"<feature>.planeOp",EntityType.FACE)` names the same plane
+feature, with `Front`, `Top` or `Right` for a default plane. Its
+`deterministicIds` entry is a face id of a plane sheet that body details of
+no rollback index list; the reader resolves the plane through the feature name
+and does not look the id up in body details. The sketch's stored attachment
+frame remains coplanar with that datum plane.
+
+When the support of an `OFFSET` plane is a planar face, the stored attachment
+of a sketch on the plane proves the oriented support frame. The attachment
+normal is the support normal, its x axis is the in-plane axis, and the signed
+offset along that normal from the face surface plane, with `oppositeDirection`
+applied, equals the distance from the face to the attachment origin. When the
+signed offset along the stored normal differs, or no sketch on the plane
+stores an attachment, ONSHAPE-009 stays open for that plane.
 
 Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
 `LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
