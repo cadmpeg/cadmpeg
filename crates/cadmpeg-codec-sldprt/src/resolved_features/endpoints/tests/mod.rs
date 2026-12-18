@@ -13,7 +13,6 @@ use super::equal_index_coordinate_roster_full_circle;
 use super::extended_compact_84_profile_line_uses_point_roster;
 use super::extended_compact_indexed_curve_endpoint_indices;
 use super::extended_marker84_line_uses_point_roster;
-use super::implicit_profile_chain_closure_endpoints;
 use super::indexed_arc_uses_coordinate_center;
 use super::legacy_code_five_or_six_selected_axis_endpoint_indices;
 use super::legacy_compact_84_profile_line_uses_point_roster;

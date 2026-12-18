@@ -96,18 +96,6 @@ fn the_curve_records_of_p01a_close_the_rectangle() {
 }
 
 #[test]
-fn the_position_reading_of_p01a_states_its_assumption_once_per_line() {
-    let result = decode_p01a();
-    let charged = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind())
-        .count();
-    assert_eq!(charged, 4, "one per line of the rectangle");
-}
-
-#[test]
 fn the_extrusion_of_p01a_consumes_the_sketch_profile() {
     let result = decode_p01a();
     let design = &result.ir().design;

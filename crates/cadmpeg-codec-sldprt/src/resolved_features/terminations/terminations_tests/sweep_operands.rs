@@ -49,10 +49,31 @@ fn reference(payload: &mut [u8], prefix: usize, source: u32) {
     payload[at + 48..at + 52].copy_from_slice(&[0xf8, 0x2a, 0, 0]);
 }
 
+/// A sweep cross-section child prefix of the feature-identifier form: seven
+/// zero bytes at prefix +10, a schema word at prefix +17, zero bytes at
+/// prefix +21 through prefix +44, and a source record at prefix +45 whose
+/// reference word holds `identifier`.
+fn identified_reference(payload: &mut [u8], prefix: usize, source: u32, identifier: u32) {
+    payload[prefix..prefix + 10].copy_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+    payload[prefix + 10..prefix + 45].fill(0);
+    payload[prefix + 17..prefix + 21].copy_from_slice(&10018u32.to_le_bytes());
+    let at = prefix + 45;
+    payload[at..at + 52].fill(0);
+    payload[at..at + 4].copy_from_slice(&source.to_le_bytes());
+    payload[at + 4..at + 8].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+    payload[at + 16..at + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    payload[at + 24..at + 28].copy_from_slice(&identifier.to_le_bytes());
+    for offset in [32, 36] {
+        payload[at + offset..at + offset + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    }
+    payload[at + 44..at + 48].copy_from_slice(&[0xf8, 0x2a, 0, 0]);
+}
+
 struct Input {
     history: FeatureHistory,
     lane: FeatureInputLane,
     direct_prefix: usize,
+    section_prefix: usize,
 }
 
 fn input(solid: bool, direct: bool, generated: bool) -> Input {
@@ -154,6 +175,7 @@ fn input(solid: bool, direct: bool, generated: bool) -> Input {
         history,
         lane,
         direct_prefix,
+        section_prefix: section,
     }
 }
 
@@ -358,4 +380,189 @@ fn general_curve_after_wire_contact_supplies_no_cross_section() {
         std::slice::from_ref(&input.lane),
     );
     assert!(!input.history.features[2].properties.contains_key("Profile"));
+}
+
+/// `docs/formats/sldprt.md` §2: a cross-section whose component source record
+/// holds a feature identifier at source +24 states its sketch, and the sweep
+/// says that reading (open item DI-127).
+#[test]
+fn a_section_feature_identifier_states_the_sketch_and_the_loss() {
+    let mut input = input(false, false, false);
+    let prefix = input.section_prefix;
+    identified_reference(&mut input.lane.native_payload, prefix, 19, 0x1f);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(notes
+        .iter()
+        .any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+}
+
+/// The stated reference words read the same section without the loss.
+#[test]
+fn a_stated_section_reference_word_states_no_loss() {
+    for reference in [0u32, u32::MAX] {
+        let mut input = input(false, false, false);
+        let prefix = input.section_prefix;
+        identified_reference(&mut input.lane.native_payload, prefix, 19, reference);
+        let notes = enrich_history_sweep_profiles(
+            std::slice::from_mut(&mut input.history),
+            std::slice::from_ref(&input.lane),
+        );
+        assert_eq!(
+            input.history.features[2]
+                .properties
+                .get("Profile")
+                .map(String::as_str),
+            Some("section"),
+            "{reference}"
+        );
+        assert!(!notes.iter().any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+    }
+}
+
+/// A sweep object that declares a component profile and also stores a section
+/// candidate that states no class at another offset: `sldprt.md` §2 states that
+/// the declaration decides the cross-section, and no stored record states which
+/// of the two is the section, so the sweep says that it preferred the
+/// declaration.
+#[test]
+fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
+    let mut input = input(false, false, false);
+    identified_reference(&mut input.lane.native_payload, 800, 21, 0x1f);
+    // The class token of the candidate, which no compact child prefix carries:
+    // the record of the candidate states the source.
+    input.lane.native_payload[800..802].copy_from_slice(&0x80e1u16.to_le_bytes());
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(notes.iter().any(|note| note.code
+        == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
+    assert!(!notes
+        .iter()
+        .any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+}
+
+/// A sweep object that declares a component profile and stores a compact child
+/// prefix at another offset: that form states no source, so no section
+/// candidate stands beside the declaration and the sweep charges no choice.
+#[test]
+fn a_declared_section_beside_a_compact_child_prefix_charges_no_choice() {
+    let mut input = input(false, false, false);
+    input.lane.native_payload[1006..1016].copy_from_slice(&[0x2b, 0x80, 2, 0, 0, 0, 0, 0, 0, 0]);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(!notes.iter().any(|note| note.code
+        == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
+}
+
+/// The same declaration where no classless candidate stands: the cross-section
+/// is the declared one and the sweep charges nothing.
+#[test]
+fn a_declared_section_alone_charges_no_choice() {
+    let mut input = input(false, false, false);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(!notes.iter().any(|note| note.code
+        == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
+}
+
+/// A sweep object that states no class for its cross-section child: the child
+/// prefix of the feature-identifier form stands before the wire contact body.
+fn classless_section(token: u16, prefix: usize, body: usize) -> Input {
+    let mut input = input(false, false, false);
+    input
+        .lane
+        .classes
+        .retain(|class| class.name != "moGeneralCurveRef_w");
+    input.lane.native_payload = vec![0u8; 1600].into();
+    identified_reference(&mut input.lane.native_payload, prefix, 19, 0x1f);
+    input.lane.native_payload[prefix..prefix + 2].copy_from_slice(&token.to_le_bytes());
+    input.lane.native_payload[body + 28..body + 32].copy_from_slice(&1u32.to_le_bytes());
+    input.lane.native_payload[body + 32..body + 36].copy_from_slice(&(-1i32).to_le_bytes());
+    input.lane.native_payload[body + 36..body + 38].copy_from_slice(&2u16.to_le_bytes());
+    input
+}
+
+#[test]
+fn a_classless_section_prefix_states_the_sketch_and_the_loss() {
+    let mut input = classless_section(0x80e1, 300, 900);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(notes
+        .iter()
+        .any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+}
+
+#[test]
+fn a_section_prefix_after_the_wire_contact_body_states_no_section() {
+    let mut input = classless_section(0x80e1, 900, 300);
+    enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert!(!input.history.features[2].properties.contains_key("Profile"));
+}
+
+#[test]
+fn a_compact_child_prefix_states_no_classless_section() {
+    let mut input = classless_section(0x802b, 300, 900);
+    enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("sldprt:feature-input:general-curve-ref:7:294")
+    );
 }
