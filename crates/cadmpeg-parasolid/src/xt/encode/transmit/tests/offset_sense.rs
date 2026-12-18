@@ -125,3 +125,42 @@ fn a_face_on_an_offset_of_a_reversed_b_surface_composes_the_minus_header() {
         }
     }
 }
+
+#[test]
+fn a_valid_and_an_unchecked_offset_of_a_reversed_b_surface_read_the_same() {
+    for face_sense in [Sense::Forward, Sense::Reversed] {
+        let ir = offset_of_nurbs(true, face_sense);
+        let unchecked = write_transmit_stream(&ir, &transmit_profile()).expect("the offset writes");
+        let at = framed(&unchecked)
+            .nodes()
+            .find(|node| node.kind() == OFFSET_SURF)
+            .and_then(|node| node.field_range("check"))
+            .expect("an OFFSET_SURF check")
+            .start;
+        assert_eq!(unchecked[at], b'U');
+        let mut valid = unchecked.clone();
+        valid[at] = b'V';
+        for stream in [&unchecked, &valid] {
+            let graph = read_back(stream);
+            let read = graph.offset_surfaces();
+            let [offset] = read.as_slice() else {
+                panic!("one offset surface reads back");
+            };
+            assert!(
+                (offset.state.distance().get() - DISTANCE).abs() <= METRE_ROUND_TRIP_TOLERANCE,
+                "{}",
+                offset.state.distance().get()
+            );
+            let fields = graph
+                .of_kind(NodeKind::Face)
+                .next()
+                .and_then(crate::xt::topology::Node::face_fields)
+                .expect("FACE fields");
+            assert_eq!(
+                crate::xt::project::face_sense(&graph, &fields),
+                face_sense,
+                "the check state does not change the model sense"
+            );
+        }
+    }
+}
