@@ -1096,6 +1096,9 @@ pub(crate) use assembly::{
     SiteSpec,
 };
 
+mod flange;
+pub(crate) use flange::{flange_document, FlangeSpec};
+
 mod charts;
 pub(crate) use charts::{chart_partition, drawing_group, drawing_sheet, trimmed_chart_partition};
 
