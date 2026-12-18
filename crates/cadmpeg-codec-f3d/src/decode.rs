@@ -1659,6 +1659,7 @@ impl<'a> F3dDecodeSession<'a> {
             scan,
             Some(&primary_model_brep.name),
             &brep.asm.body_native_keys,
+            &brep.ordinal_blobs,
         )?;
         let (prefetched_act, ir_res) = if cadmpeg_core::parallelism() > 1 {
             crate::scoped::join(
@@ -2128,6 +2129,7 @@ impl<'a> F3dDecodeSession<'a> {
                     self.scan,
                     None,
                     &self.native.body_native_keys,
+                    &std::collections::BTreeSet::new(),
                 )?
             }
         };
@@ -3114,8 +3116,13 @@ fn decode_scanned_document<'a>(
     }
 
     let model_selection = crate::design::decode::body::design_model_selection(scan)?;
-    let unbound_body_bindings =
-        crate::design::decode::body::decode_design_body_bindings(ctx, scan, None, &[])?;
+    let unbound_body_bindings = crate::design::decode::body::decode_design_body_bindings(
+        ctx,
+        scan,
+        None,
+        &[],
+        &std::collections::BTreeSet::new(),
+    )?;
     let model_breps = model_brep_candidates(scan, &model_selection.blob_names)?;
     let only_history_bodies = !unbound_body_bindings.is_empty()
         && unbound_body_bindings
@@ -3140,7 +3147,13 @@ fn decode_scanned_document<'a>(
         let all_body_visibility = crate::design::decode::body::decode_all_body_visibility(scan)?;
         let mut selected_body_keys =
             std::collections::HashMap::<String, std::collections::HashSet<u64>>::new();
+        let mut map_selectors =
+            std::collections::HashMap::<String, std::collections::BTreeSet<u64>>::new();
         for binding in &unbound_body_bindings {
+            map_selectors
+                .entry(binding.blob_name().to_owned())
+                .or_default()
+                .insert(binding.asm_body_key);
             if binding.history_only {
                 selected_body_keys
                     .entry(binding.blob_name().to_owned())
@@ -3157,6 +3170,7 @@ fn decode_scanned_document<'a>(
             solved,
             prereq_mode: prereq_mode(ctx, scan, &report_scope),
             selected_body_keys,
+            map_selectors,
             all_body_visibility,
             qualify_ids,
             only_history_bodies,
@@ -5175,6 +5189,9 @@ struct SelectedBreps {
     solved: std::collections::BTreeMap<String, Box<[u8]>>,
     prereq_mode: prereqs::PrereqMode,
     selected_body_keys: std::collections::HashMap<String, std::collections::HashSet<u64>>,
+    /// Every selector of the Design body maps of each blob, history-only
+    /// pairs included.
+    map_selectors: std::collections::HashMap<String, std::collections::BTreeSet<u64>>,
     all_body_visibility: std::collections::HashMap<
         (String, u64),
         crate::design::decode::body::DecodedBodyVisibility,
@@ -5260,6 +5277,7 @@ impl SelectedBreps {
     ) -> Result<ModelStream, CodecError> {
         let Self {
             selected_body_keys,
+            map_selectors,
             all_body_visibility,
             qualify_ids,
             only_history_bodies,
@@ -5312,6 +5330,18 @@ impl SelectedBreps {
                 .get(blob_name)
                 .map_or(0, std::collections::HashSet::len),
         )?;
+        let reads_ordinals = match (
+            selected_body_keys.get(blob_name),
+            map_selectors.get(blob_name),
+        ) {
+            (Some(live), Some(all)) => {
+                crate::brep::body_map_reads_ordinals(&part.asm.body_native_keys, live, all)
+            }
+            _ => false,
+        };
+        if reads_ordinals {
+            part.ordinal_blobs.insert(blob_name.to_owned());
+        }
         let no_bodies = part.sketch_region_bodies_omitted != 0 && part.asm.bodies.is_empty();
         let holds_geometry = !part.asm.surfaces.is_empty()
             || !part.asm.points.is_empty()
@@ -5320,7 +5350,7 @@ impl SelectedBreps {
             .get(blob_name)
             .filter(|_| !no_bodies && holds_geometry)
         {
-            part.retain_body_keys(ctx, keys)?;
+            part.retain_body_keys(ctx, keys, reads_ordinals)?;
         }
         // The give-up follows the body selection, so that each shell it
         // marks is a shell the document keeps.
@@ -5353,7 +5383,7 @@ impl SelectedBreps {
             });
         }
         let mut body_selectors = match selected_body_keys.get(blob_name) {
-            Some(keys) => part.body_selectors_for(keys)?,
+            Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
             None => part.body_selectors(),
         };
         for body in &mut part.asm.bodies {
@@ -5374,7 +5404,7 @@ impl SelectedBreps {
                 })?;
             part.qualify_ids(ctx, crate::ids::ID_FORMAT, namespace)?;
             body_selectors = match selected_body_keys.get(blob_name) {
-                Some(keys) => part.body_selectors_for(keys)?,
+                Some(keys) => part.body_selectors_for(keys, reads_ordinals)?,
                 None => part.body_selectors(),
             };
         }
@@ -5496,6 +5526,7 @@ fn build_geometry_ir(
         persistent_subentity_tags,
         creation_timestamps,
         sketch_region_bodies_omitted: _,
+        ordinal_blobs: _,
     } = brep;
     let (records, remainder) = transfer_typed(ctx, &mut ir, asm)?;
     let native = F3dNative {
@@ -5649,6 +5680,15 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             format_args!(
                 "{} sketch-region body record(s) of a keyless BREP blob are not model bodies and stay in the BREP stream.",
                 decoded.sketch_region_bodies_omitted
+            ),
+        );
+    }
+    for blob in &decoded.ordinal_blobs {
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::BodyMapSelectorsOrdinalAssumed,
+            format_args!(
+                "The Design body maps of BREP blob {blob} name a body twice when their selectors are read as ASM body keys; their selectors are read as the zero-based ordinals of the blob's bodies."
             ),
         );
     }
