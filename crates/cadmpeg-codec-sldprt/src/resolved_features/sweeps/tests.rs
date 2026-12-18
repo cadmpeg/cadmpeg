@@ -792,3 +792,82 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
     assert!(!charged(lane_with(false, Some(false))));
     assert!(charged(lane_with(false, Some(true))));
 }
+
+/// A cross-section child whose source record sits at prefix +45 behind a
+/// feature identifier is read as the cross-section and states no component
+/// source form, whether or not a class declaration also reaches its prefix.
+#[test]
+fn a_classless_section_child_states_no_short_source_form() {
+    fn classless(bytes: &mut Vec<u8>) -> usize {
+        let prefix = bytes.len();
+        bytes.extend_from_slice(&0x80d4u16.to_le_bytes());
+        bytes.push(0x02);
+        bytes.extend_from_slice(&[0; 7]);
+        bytes.resize(prefix + 17, 0);
+        bytes.extend_from_slice(&31000u32.to_le_bytes());
+        bytes.resize(prefix + 45, 0);
+        bytes.extend_from_slice(&166u32.to_le_bytes());
+        bytes.extend_from_slice(&0x52f8_dda9u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 8]);
+        bytes.extend_from_slice(&0x65u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&0x65u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&4400u32.to_le_bytes());
+        prefix
+    }
+    let sweep = native("sweep", 31, "moSweep_c");
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![sweep.clone()],
+    };
+    let lane_of = |declared: bool| {
+        let mut bytes = Vec::new();
+        let mut classes = Vec::new();
+        if declared {
+            let curve = class(&mut bytes, "moGeneralCurveRef_w");
+            class(&mut bytes, "moCompProfile_c");
+            classes.push(FeatureInputClass {
+                id: "section".into(),
+                parent: "lane".into(),
+                ordinal: 0,
+                offset: u64::try_from(curve).unwrap(),
+                name: "moGeneralCurveRef_w".into(),
+            });
+        }
+        let prefix = classless(&mut bytes);
+        let mut lane = lane(bytes);
+        lane.classes = classes;
+        lane.names.push(FeatureInputName {
+            id: "sweep".into(),
+            parent: lane.id.clone(),
+            ordinal: 0,
+            offset: 0,
+            object_id: ObjectId::from_value(31),
+            value: "sweep".into(),
+        });
+        (lane, prefix)
+    };
+    for declared in [false, true] {
+        let (lane, prefix) = lane_of(declared);
+        assert_eq!(
+            crate::resolved_features::selections::sweep_section_source_at(
+                &lane.native_payload,
+                prefix
+            ),
+            Some((166, true))
+        );
+        assert!(!short_source(
+            &history.features[0],
+            std::slice::from_ref(&history),
+            &[lane],
+        ));
+    }
+}
