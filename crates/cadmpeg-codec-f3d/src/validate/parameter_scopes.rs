@@ -745,10 +745,7 @@ pub(super) fn validate_parameter_scopes(
                                     generation.operand_path_locator_offsets();
                                 let first_start = paths[0].link().locator_byte_offset;
                                 let second_start = paths[1].link().locator_byte_offset;
-                                let registered_assemble =
-                                    design::decode::scopes::assembly_v3::registered(scope, stream_types);
                                 let counted_wrapper = variable_reference || wide_as_built || compact_as_built
-                                    || registered_assemble
                                     || operand_frame_variant.is_some_and(
                                         design::assembly::AssemblyOperandFrameVariant::is_wide_family,
                                     );
@@ -769,7 +766,7 @@ pub(super) fn validate_parameter_scopes(
                                     } else {
                                         0
                                     };
-                                    let stride = if rigid_as_built || compact_as_built || registered_assemble {
+                                    let stride = if rigid_as_built || compact_as_built {
                                         as_built_locator_layout(scope, path, stream_types)?.reference_stride()
                                     } else { 11 };
                                     u64::try_from(path_wrapper::PATH_REFERENCE + stride)

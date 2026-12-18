@@ -37,6 +37,16 @@ where
 /// locator, with its wrapper at record index `wrapper` placed after the last
 /// path record.
 fn path(scope: &DesignParameterScope, records: u64, wrapper: u32) -> DesignAssemblyOperandPath {
+    path_of_class(scope, records, wrapper, "394", Some(TYPED_OCCURRENCE_PATH_TYPE_GUID))
+}
+
+fn path_of_class(
+    scope: &DesignParameterScope,
+    records: u64,
+    wrapper: u32,
+    class_tag: &str,
+    type_guid: Option<&str>,
+) -> DesignAssemblyOperandPath {
     let path_at = LOCATOR_AT + 190;
     let wrapper_at = path_at + records * PATH_RECORD_LENGTH;
     let record_starts = (0..records).map(|ordinal| path_at + ordinal * PATH_RECORD_LENGTH);
@@ -56,13 +66,8 @@ fn path(scope: &DesignParameterScope, records: u64, wrapper: u32) -> DesignAssem
             path_reference_offset: wrapper_at + 27,
         },
         LOCATOR + 1,
-        "394".to_owned().try_into().unwrap(),
-        Some(
-            TYPED_OCCURRENCE_PATH_TYPE_GUID
-                .to_owned()
-                .try_into()
-                .unwrap(),
-        ),
+        class_tag.to_owned().try_into().unwrap(),
+        type_guid.map(|guid| guid.to_owned().try_into().unwrap()),
         path_at,
         record_starts
             .clone()
@@ -114,9 +119,26 @@ fn a_registered_assemble_path_has_its_wrapper_after_its_last_path_record() {
     let mut continuation_untyped = types.clone();
     continuation_untyped.remove(&66);
     assert!(!link(&two_records, &continuation_untyped));
-    let mut continuation_version = types.clone();
-    continuation_version.insert(66, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 3));
-    assert!(!link(&two_records, &continuation_version));
+    for record in [65, 66] {
+        let mut wrong_version = types.clone();
+        wrong_version.insert(record, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 3));
+        assert!(!link(&two_records, &wrong_version), "record {record}");
+    }
+    let mut first_unregistered = types.clone();
+    first_unregistered.remove(&65);
+    assert!(link(&path(&scope, 1, 66), &first_unregistered));
+}
+
+#[test]
+fn an_untyped_path_under_a_registered_assemble_keeps_its_wrapper_after_one_path_record() {
+    let scope = registered_scope();
+    let types = types(&[65, 66]);
+    let link = |path: &DesignAssemblyOperandPath| {
+        valid_assembly_operand_path_link(&scope, path, LOCATOR_MARKER, &types)
+    };
+    let joined = |wrapper| path_of_class(&scope, 2, wrapper, "330", None);
+    assert!(link(&joined(66)));
+    assert!(!link(&joined(67)));
 }
 
 #[test]

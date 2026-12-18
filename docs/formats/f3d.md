@@ -2693,7 +2693,8 @@ independently of owner ordinals and owner count. Locator type GUID
 locator envelope. Its counted wrapper joins consecutive version-4 occurrence
 paths of type GUID `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. A path over
 records `N+1` through `N+n` after the locator at index `N` has its wrapper at
-index `N+n+1` and `4n` identity GUIDs. The ordered
+index `N+n+1`. When `n` is greater than one, each of these records is a
+version-4 typed path record with four identity GUIDs. The ordered
 occurrence GUIDs traverse child occurrences within the selected insertion,
 including child occurrences that insert another document. The scope
 connector belongs to the innermost occurrence in that path.
