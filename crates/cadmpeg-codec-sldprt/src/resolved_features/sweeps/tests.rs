@@ -4,6 +4,7 @@ use crate::records::{
     FeatureInputClass, FeatureInputName, FeatureSource, ObjectId, SketchInputEntity,
     SketchInputKind,
 };
+use crate::resolved_features::terminations::enrich_history_sweep_profiles;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchId, SpatialSketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -793,32 +794,41 @@ fn a_short_source_charges_only_the_used_section_or_path_prefix() {
     assert!(charged(lane_with(false, Some(true))));
 }
 
+/// A cross-section child and the prefix it starts at: the form that states no
+/// class when `classless` holds, and the declared compact form otherwise. Its
+/// source record at prefix +45 holds the feature identifier exactly in the
+/// classless form.
+fn section_child(bytes: &mut Vec<u8>, classless: bool) -> usize {
+    let prefix = bytes.len();
+    if classless {
+        bytes.extend_from_slice(&0x80d4u16.to_le_bytes());
+        bytes.push(0x02);
+    } else {
+        bytes.extend_from_slice(&[0x2b, 0x80, 0x02]);
+    }
+    bytes.extend_from_slice(&[0; 7]);
+    bytes.resize(prefix + 17, 0);
+    bytes.extend_from_slice(&31000u32.to_le_bytes());
+    bytes.resize(prefix + 45, 0);
+    bytes.extend_from_slice(&166u32.to_le_bytes());
+    bytes.extend_from_slice(&0x52f8_dda9u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&0x65u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&if classless { 0x65u32 } else { 0 }.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&4400u32.to_le_bytes());
+    prefix
+}
+
 /// A cross-section child whose source record sits at prefix +45 behind a
 /// feature identifier is read as the cross-section and states no component
 /// source form, whether or not a class declaration also reaches its prefix.
 #[test]
 fn a_classless_section_child_states_no_short_source_form() {
-    fn classless(bytes: &mut Vec<u8>) -> usize {
-        let prefix = bytes.len();
-        bytes.extend_from_slice(&0x80d4u16.to_le_bytes());
-        bytes.push(0x02);
-        bytes.extend_from_slice(&[0; 7]);
-        bytes.resize(prefix + 17, 0);
-        bytes.extend_from_slice(&31000u32.to_le_bytes());
-        bytes.resize(prefix + 45, 0);
-        bytes.extend_from_slice(&166u32.to_le_bytes());
-        bytes.extend_from_slice(&0x52f8_dda9u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 8]);
-        bytes.extend_from_slice(&0x65u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&0x65u32.to_le_bytes());
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-        bytes.extend_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
-        bytes.extend_from_slice(&[0; 4]);
-        bytes.extend_from_slice(&4400u32.to_le_bytes());
-        prefix
-    }
     let sweep = native("sweep", 31, "moSweep_c");
     let history = FeatureHistory {
         id: "history".into(),
@@ -842,7 +852,7 @@ fn a_classless_section_child_states_no_short_source_form() {
                 name: "moGeneralCurveRef_w".into(),
             });
         }
-        let prefix = classless(&mut bytes);
+        let prefix = section_child(&mut bytes, true);
         let mut lane = lane(bytes);
         lane.classes = classes;
         lane.names.push(FeatureInputName {
@@ -864,10 +874,59 @@ fn a_classless_section_child_states_no_short_source_form() {
             ),
             Some((166, true))
         );
+        let names = FeatureObjectNames::new(&lane.names);
+        let (start, end) = object_span(
+            &history.features[0],
+            std::slice::from_ref(&history),
+            &lane,
+            &names,
+        )
+        .expect("the object span");
+        assert_eq!(used_section_prefix(&lane, start, end), Some(prefix));
+        let mut histories = vec![history.clone()];
+        enrich_history_sweep_profiles(&mut histories, std::slice::from_ref(&lane));
+        let profile = histories[0].features[0]
+            .properties
+            .get("Profile")
+            .unwrap_or_else(|| panic!("the section of the object is read: {declared}"));
+        assert!(
+            profile.ends_with(&format!(":{prefix}")),
+            "{profile} names no prefix {prefix}"
+        );
         assert!(!short_source(
             &history.features[0],
             std::slice::from_ref(&history),
             &[lane],
         ));
     }
+}
+
+/// A declared component profile states the cross-section of its object, so a
+/// classless child in the same span does not withdraw it.
+#[test]
+fn a_classless_child_does_not_withdraw_a_declared_section() {
+    let mut bytes = vec![0; 8];
+    let curve = class(&mut bytes, "moGeneralCurveRef_w");
+    class(&mut bytes, "moCompProfile_c");
+    let declared = section_child(&mut bytes, false);
+    let later = section_child(&mut bytes, true);
+    let mut lane = lane(bytes);
+    lane.classes.push(FeatureInputClass {
+        id: "section".into(),
+        parent: "lane".into(),
+        ordinal: 0,
+        offset: u64::try_from(curve).unwrap(),
+        name: "moGeneralCurveRef_w".into(),
+    });
+    lane.names.push(FeatureInputName {
+        id: "sweep".into(),
+        parent: lane.id.clone(),
+        ordinal: 0,
+        offset: 0,
+        object_id: ObjectId::from_value(31),
+        value: "sweep".into(),
+    });
+    let end = lane.native_payload.len();
+    assert_ne!(declared, later);
+    assert_eq!(used_section_prefix(&lane, 0, end), Some(declared));
 }

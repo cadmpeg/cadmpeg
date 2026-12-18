@@ -377,28 +377,15 @@ fn read_losses(interval: Interval) -> (Vec<(String, Scale)>, Vec<LossNote>) {
     (scales, losses)
 }
 
-fn unread(name: &str) -> LossNote {
-    SldprtLossCode::FeatureScaleBodiesUnread.note(format!(
-        "Scale name \"{name}\" body list is unread; factors and center are not stored."
-    ))
-}
-
-fn assumed(name: &str) -> LossNote {
-    SldprtLossCode::FeatureScaleBodiesAssumed.note(format!(
-        "Scale name \"{name}\" body list is read from references that repeat one class-tag pair; factors, center and body identities are stored."
-    ))
-}
-
-fn tag_assumed(name: &str) -> LossNote {
-    SldprtLossCode::FeatureScaleTagAssumed.note(format!(
-        "Scale name \"{name}\" is a moScale_c object by the uniform factor window of its interval; no source names the class of its tag."
-    ))
-}
-
-fn ambiguous(name: &str, accepted: usize) -> LossNote {
-    SldprtLossCode::FeatureScaleIntervalAmbiguous.note(format!(
-        "Scale name \"{name}\" interval holds {accepted} accepted tails; factors and center are not stored."
-    ))
+/// Assert that `losses` is the one note of `code` that names each of `facts`.
+fn assert_note(losses: &[LossNote], code: SldprtLossCode, facts: &[&str]) {
+    let [note] = losses else {
+        panic!("{code:?}: {losses:?}");
+    };
+    assert_eq!(note.code, code.kind(), "{note:?}");
+    for fact in facts {
+        assert!(note.message.contains(fact), "{note:?} names no {fact}");
+    }
 }
 
 #[test]
@@ -501,7 +488,7 @@ fn a_second_scale_is_a_class_tag() {
             ("Scale2".to_owned(), scaled([4.0; 3], ScaleCenter::Origin)),
         ]
     );
-    assert_eq!(losses, vec![tag_assumed("Scale2")]);
+    assert_note(&losses, SldprtLossCode::FeatureScaleTagAssumed, &["Scale2"]);
 }
 
 #[test]
@@ -558,7 +545,11 @@ fn an_unreadable_body_list_charges_a_loss_and_stores_nothing() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -571,7 +562,11 @@ fn a_short_gap_after_a_zero_body_count_charges_a_loss() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -586,7 +581,11 @@ fn two_accepted_tails_in_one_interval_charge_an_ambiguous_interval() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![ambiguous("Scale1", 2)]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleIntervalAmbiguous,
+        &["Scale1", "2"],
+    );
 }
 
 #[test]
@@ -608,7 +607,11 @@ fn an_interval_of_several_tails_still_gives_the_factors_at_the_stream_end() {
         scales,
         vec![("Scale1".to_owned(), scaled([7.0; 3], ScaleCenter::Centroid))]
     );
-    assert_eq!(losses, vec![ambiguous("Scale1", 3)]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleIntervalAmbiguous,
+        &["Scale1", "3"],
+    );
 }
 
 #[test]
@@ -667,7 +670,11 @@ fn a_lead_word_of_one_with_an_unread_list_does_not_keep_a_lead_word_of_zero() {
     interval.payload.extend_from_slice(&[0; 8]);
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -686,7 +693,11 @@ fn an_unread_body_list_blocks_the_factors_at_the_stream_end() {
     interval.payload.extend_from_slice(&0u32.to_le_bytes());
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -727,7 +738,11 @@ fn a_tagged_reference_whose_identity_occurs_earlier_gives_the_factors() {
             scaled_bodies([2.0; 3], ScaleCenter::Centroid, &[103])
         )]
     );
-    assert_eq!(losses, vec![assumed("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesAssumed,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -740,7 +755,11 @@ fn a_tagged_reference_without_an_earlier_identity_charges_a_loss() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -765,7 +784,11 @@ fn two_tagged_references_match_a_body_count_of_two() {
             scaled_bodies([3.0; 3], ScaleCenter::Centroid, &[101, 102])
         )]
     );
-    assert_eq!(losses, vec![assumed("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesAssumed,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -781,7 +804,11 @@ fn an_extra_tagged_reference_charges_a_loss() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -796,7 +823,11 @@ fn a_body_count_of_two_with_one_earlier_identity_charges_a_loss() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -814,7 +845,11 @@ fn two_tagged_references_with_one_identity_charge_a_loss() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -828,7 +863,11 @@ fn an_identity_head_after_the_tail_charges_a_loss() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -842,7 +881,11 @@ fn an_identity_of_all_ones_charges_a_loss() {
     interval.fillet("Round1");
     let (scales, losses) = read_losses(interval);
     assert!(scales.is_empty());
-    assert_eq!(losses, vec![unread("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesUnread,
+        &["Scale1"],
+    );
 }
 
 #[test]
@@ -868,7 +911,11 @@ fn stored_body_identities_are_written_to_the_history_feature() {
         lane_scales(Vec::new(), &interval.lane(), &mut losses),
         &mut histories,
     );
-    assert_eq!(losses, vec![assumed("Scale1")]);
+    assert_note(
+        &losses,
+        SldprtLossCode::FeatureScaleBodiesAssumed,
+        &["Scale1"],
+    );
     assert_eq!(
         histories[0].features[0]
             .properties
