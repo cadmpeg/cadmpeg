@@ -2199,7 +2199,7 @@ Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneDa
 
 Spec §2 · layout: byte offsets · size: 81 B
 
-Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
+Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moConstraintCoincLineParallelPlaneRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
