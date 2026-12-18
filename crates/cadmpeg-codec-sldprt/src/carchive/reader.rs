@@ -587,6 +587,9 @@ pub(crate) struct Reader<'b> {
     /// The `utCharFormat_c` objects read, in stream order.
     pub(crate) char_formats: Vec<WalkedCharFormat>,
     pub(crate) layout_assumptions: Vec<String>,
+    /// The identity rep and edge reference counts of each chamfer surface-identity tail read, in
+    /// stream order.
+    pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
@@ -732,6 +735,7 @@ pub(crate) struct Snapshot {
     texts: usize,
     char_formats: usize,
     layout_assumptions: usize,
+    chamfer_identity_tails: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
     base_bodies: usize,
@@ -786,6 +790,7 @@ impl<'b> Reader<'b> {
             texts: Vec::new(),
             char_formats: Vec::new(),
             layout_assumptions: Vec::new(),
+            chamfer_identity_tails: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
             profile_inputs: Vec::new(),
@@ -887,6 +892,7 @@ impl<'b> Reader<'b> {
             texts: self.texts.len(),
             char_formats: self.char_formats.len(),
             layout_assumptions: self.layout_assumptions.len(),
+            chamfer_identity_tails: self.chamfer_identity_tails.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
             base_bodies: self.base_bodies.len(),
@@ -936,6 +942,8 @@ impl<'b> Reader<'b> {
         self.char_formats.truncate(snapshot.char_formats);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
+        self.chamfer_identity_tails
+            .truncate(snapshot.chamfer_identity_tails);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.short_fillet_end = snapshot.short_fillet_end;
         self.stop_site = None;
@@ -1579,12 +1587,12 @@ impl<'b> Reader<'b> {
 
     /// A pointer that must be an object read here.
     pub(crate) fn obj(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
+        let at = self.p;
         let v = self.ptr(want)?;
         if !v.is_obj() {
             return Err(bad(format!(
-                "{} where an object was expected at +{}",
-                v.kind(),
-                self.p - 2
+                "{} where an object was expected at +{at}",
+                v.kind()
             )));
         }
         Ok(v)

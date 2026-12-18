@@ -98,13 +98,13 @@ fn surface_id_rep() -> Vec<u8> {
     bytes
 }
 
-/// Whether a tail stands in `bytes`, the position after it and the assumptions made.
-fn read_tail(bytes: &[u8]) -> Res<(bool, usize, Vec<String>)> {
+/// Whether a tail stands in `bytes`, the position after it and the tails read.
+fn read_tail(bytes: &[u8]) -> (bool, usize, Vec<(u32, u16)>) {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
-    let found = identity_tail(&mut reader)?;
-    Ok((found, reader.p, reader.layout_assumptions))
+    let found = identity_tail(&mut reader);
+    (found, reader.p, reader.chamfer_identity_tails)
 }
 
 #[test]
@@ -112,18 +112,7 @@ fn a_surface_identity_tail_reads_its_reps_and_edge_references() {
     let mut bytes = identity_lead_bytes(1);
     bytes.extend(surface_id_rep());
     bytes.extend_from_slice(&[0, 0]);
-    assert_eq!(
-        read_tail(&bytes),
-        Ok((
-            true,
-            bytes.len(),
-            [
-                "chamfer: assume the surface-identity tail (identity reps 1, edge references 0)"
-                    .to_owned()
-            ]
-            .to_vec()
-        ))
-    );
+    assert_eq!(read_tail(&bytes), (true, bytes.len(), [(1, 0)].to_vec()));
 }
 
 #[test]
@@ -137,11 +126,7 @@ fn a_surface_identity_lead_needs_two_equal_words_around_u32_1() {
         bytes.extend_from_slice(&1_u32.to_le_bytes());
         bytes.extend(surface_id_rep());
         bytes.extend_from_slice(&[0, 0]);
-        assert_eq!(
-            read_tail(&bytes).map(|(found, _, _)| found),
-            Ok(false),
-            "{word} {one}"
-        );
+        assert!(!read_tail(&bytes).0, "{word} {one}");
     }
 }
 
@@ -175,14 +160,15 @@ fn a_surface_identity_lead_needs_fifty_zero_bytes_a_count_and_an_identity_rep() 
             bytes
         },
     ] {
-        assert_eq!(read_tail(&bytes).map(|(found, _, _)| found), Ok(false));
+        assert!(!read_tail(&bytes).0);
     }
 }
 
 #[test]
-fn a_surface_identity_tail_refuses_more_edge_references_than_it_lists() {
+fn a_surface_identity_tail_of_more_edge_references_than_it_lists_is_not_read() {
     let mut bytes = identity_lead_bytes(1);
     bytes.extend(surface_id_rep());
     bytes.extend_from_slice(&65_u16.to_le_bytes());
-    assert!(read_tail(&bytes).is_err());
+    // The lead stays a lead the edge form can follow: the reader is left at the tail's first word.
+    assert_eq!(read_tail(&bytes), (false, 0, Vec::new()));
 }

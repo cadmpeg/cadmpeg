@@ -2,8 +2,8 @@
 
 use super::super::CLASS_MARKER;
 use super::{
-    configuration_name, edge_mark_spans, keep_settled_marks, legacy_feature_input_section,
-    scalar_archive_classes, stopped_chamfer_operand_loss,
+    chamfer_identity_tail_losses, configuration_name, edge_mark_spans, keep_settled_marks,
+    legacy_feature_input_section, scalar_archive_classes, stopped_chamfer_operand_loss,
 };
 use crate::carchive::reader::{MarkOwner, ParameterRecord, V};
 use crate::carchive::{Status, Walk};
@@ -87,6 +87,7 @@ fn walk_of(parameters: Vec<ParameterRecord>, marks: Vec<MarkOwner>) -> Walk {
         scale_tails: Vec::new(),
         macro_meshes: Vec::new(),
         layout_assumptions: Vec::new(),
+        chamfer_identity_tails: Vec::new(),
         profile_inputs: Vec::new(),
         pattern_seeds: Vec::new(),
         base_bodies: Vec::new(),
@@ -410,6 +411,19 @@ fn a_chamfer_the_walk_stopped_in_does_not_bound_its_edge_references() {
         edge_mark_spans(&marks, None),
         vec![(110, 160), (310, 360), (410, 460)]
     );
+}
+
+#[test]
+fn a_chamfer_surface_identity_tail_is_charged_by_the_counts_it_states() {
+    let notes = chamfer_identity_tail_losses(vec![(1, 0), (2, 3)]);
+    assert_eq!(notes.len(), 2);
+    assert!(notes
+        .iter()
+        .all(|note| { note.code == SldprtLossCode::FeatureChamferSurfaceIdentityAssumed.kind() }));
+    assert!(notes[1]
+        .message
+        .contains("2 identity reps and 3 edge references"));
+    assert!(chamfer_identity_tail_losses(Vec::new()).is_empty());
 }
 
 #[test]

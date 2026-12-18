@@ -71,6 +71,9 @@ pub(crate) struct Walk {
     /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
+    /// The identity rep and edge reference counts of each chamfer surface-identity tail read, in
+    /// stream order.
+    pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -386,6 +389,7 @@ fn read<'b>(
         scale_tails: r.scale_tails,
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
+        chamfer_identity_tails: r.chamfer_identity_tails,
         #[cfg(test)]
         trace: r.trace,
         #[cfg(test)]

@@ -85,7 +85,7 @@ pub(crate) mod hole_wizard_catalog_tail {
 /// Spec §Extrusion feature objects. Record length 12 B.
 ///
 /// ```text
-/// The same prefix where the eight native bytes are absent, below `swVersion` 10000. The next object or the end of the stream follows it at once.
+/// The same prefix where the eight native bytes are absent, in a file that states a `swVersion` below 10000, and the `ff fe ff` string marker of the long form does not follow it. The next object or the end of the stream follows it at once.
 /// ```
 pub(crate) mod hole_wizard_catalog_tail_short {
     /// Record length in bytes. Spec §Extrusion feature objects.
@@ -2355,6 +2355,14 @@ pub(crate) mod sketch_relation_head_before_10000 {
 pub(crate) mod compact_plane_box_lead_before_9000 {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 46;
+    /// Offset of `sentinels` (`bytes[8]`). Spec §Sketch objects.
+    pub(crate) const SENTINELS: usize = 30;
+    /// Stated value of `sentinels` (`bytes[8]`). Spec §Sketch objects.
+    pub(crate) const SENTINELS_VALUE: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+    /// Offset of `zero` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const ZERO: usize = 38;
+    /// Stated value of `zero` (`u32`). Spec §Sketch objects.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
     /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const VERSION: usize = 42;
 }
@@ -5506,6 +5514,16 @@ pub(crate) mod extrusion_vertex_block_head {
 pub(crate) mod named_two_sentinel_sketch_handle_before_9000 {
     /// Record length in bytes. Spec §Sketch objects.
     pub(crate) const LEN: usize = 42;
+    /// Offset of `sentinels` (`bytes[8]`). Spec §Sketch objects.
+    pub(crate) const SENTINELS: usize = 16;
+    /// Stated value of `sentinels` (`bytes[8]`). Spec §Sketch objects.
+    pub(crate) const SENTINELS_VALUE: [u8; 8] = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff];
+    /// Offset of `reserved` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const RESERVED: usize = 24;
+    /// Stated value of `reserved` (`u32`). Spec §Sketch objects.
+    pub(crate) const RESERVED_VALUE: u32 = 0x0000_0000;
+    /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
+    pub(crate) const VERSION: usize = 28;
     /// Offset of `tail` (`bytes[10]`). Spec §Sketch objects.
     pub(crate) const TAIL: usize = 32;
 }
@@ -5520,6 +5538,8 @@ pub(crate) mod named_two_sentinel_sketch_handle {
     pub(crate) const FIRST_SENTINEL: usize = 20;
     /// Offset of `reserved` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const RESERVED: usize = 28;
+    /// Stated value of `reserved` (`u32`). Spec §Sketch objects.
+    pub(crate) const RESERVED_VALUE: u32 = 0x0000_0000;
     /// Offset of `version` (`u32`, little-endian). Spec §Sketch objects.
     pub(crate) const VERSION: usize = 32;
     /// Offset of `tail` (`bytes[18]`). Spec §Sketch objects.
@@ -6039,6 +6059,8 @@ pub(crate) mod fillet_stream_end_zeros {
 pub(crate) mod chamfer_surface_identity_lead {
     /// Record length in bytes. Spec §Extrusion feature objects.
     pub(crate) const LEN: usize = 66;
+    /// Offset of `first_word` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FIRST_WORD: usize = 0;
     /// Offset of `one` (`u32`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const ONE: usize = 4;
     /// Stated value of `one` (`u32`). Spec §Extrusion feature objects.

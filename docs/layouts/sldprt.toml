@@ -184,7 +184,7 @@ section = "Extrusion feature objects"
 anchor = "little-endian u32 `1`, u32 `1` and u32 `0xffffffff`"
 size = 12
 endianness = "little"
-note = "The same prefix where the eight native bytes are absent, below `swVersion` 10000. The next object or the end of the stream follows it at once."
+note = "The same prefix where the eight native bytes are absent, in a file that states a `swVersion` below 10000, and the `ff fe ff` string marker of the long form does not follow it. The next object or the end of the stream follows it at once."
 
 [[record.field]]
 name = "first_one"
@@ -19818,20 +19818,12 @@ size = 16
 note = "Native handle fields."
 
 [[record.field]]
-name = "first_sentinel"
+name = "sentinels"
 offset = 16
-type = "i32"
+type = "bytes[8]"
 source = "spec"
 anchor = "the two i32 `-12345` stand 16 bytes into it"
-value = -12345
-
-[[record.field]]
-name = "second_sentinel"
-offset = 20
-type = "i32"
-source = "spec"
-anchor = "the two i32 `-12345` stand 16 bytes into it"
-value = -12345
+value = [0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff]
 
 [[record.field]]
 name = "reserved"

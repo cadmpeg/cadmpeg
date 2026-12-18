@@ -70,7 +70,7 @@ Parsed by:
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 12 B
 
-The same prefix where the eight native bytes are absent, below `swVersion` 10000. The next object or the end of the stream follows it at once.
+The same prefix where the eight native bytes are absent, in a file that states a `swVersion` below 10000, and the `ff fe ff` string marker of the long form does not follow it. The next object or the end of the stream follows it at once.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/hole_data.rs`
@@ -5850,8 +5850,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 16 | 4 | `first_sentinel` | `i32` | little | spec | the two i32 `-12345` stand 16 bytes into it · value `-12345` |
-| 20 | 4 | `second_sentinel` | `i32` | little | spec | the two i32 `-12345` stand 16 bytes into it · value `-12345` |
+| 16 | 8 | `sentinels` | `bytes[8]` | little | spec | the two i32 `-12345` stand 16 bytes into it · value `[199, 207, 255, 255, 199, 207, 255, 255]` |
 | 24 | 4 | `reserved` | `u32` | little | spec | two little-endian i32 `-12345`, u32 `0`, a version word · value `0` |
 | 28 | 4 | `version` | `u32` | little | spec | The version word can be zero |
 | 32 | 10 | `tail` | `bytes[10]` | little | spec | the version word is followed by ten zero bytes in place of eighteen |
