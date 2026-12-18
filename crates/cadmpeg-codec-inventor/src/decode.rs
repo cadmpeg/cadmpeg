@@ -494,9 +494,7 @@ fn decode_container<'a>(
         &mut admitted_entities,
         "admit Inventor pre-assembly entities",
     )?;
-    let active_design_view = ufrx
-        .representation()
-        .map(|representation| representation.active_design_view.as_str());
+    let active_design_view = ufrx.active_design_view();
     let record_ordinals = crate::rse::RecordReferenceTargets::from_records(
         rse_records
             .iter()
@@ -1684,6 +1682,10 @@ fn decode_container<'a>(
                 )));
             }
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+            losses.extend(suppression_assumed_loss(
+                assembly_projection.suppressed_flagged,
+            ));
+            losses.extend(occurrence_without_block_loss(assembly_projection.unblocked));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
                 if document.extended_lod_table_entries != 0 {
@@ -2829,6 +2831,25 @@ pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
     })
 }
 
+/// The loss for occurrences that an occurrence state record marks as
+/// suppressed.
+pub(crate) fn suppression_assumed_loss(suppressed: usize) -> Option<LossNote> {
+    (suppressed != 0).then(|| {
+        InventorLossCode::AssemblySuppressionAssumed.note(format!(
+            "Read {suppressed} occurrence(s) as suppressed from the suppression bit of their occurrence state record."
+        ))
+    })
+}
+
+/// The loss for occurrence identity records that no `UFRxDoc` occurrence names.
+pub(crate) fn occurrence_without_block_loss(unblocked: usize) -> Option<LossNote> {
+    (unblocked != 0).then(|| {
+        InventorLossCode::AssemblyOccurrenceWithoutBlock.note(format!(
+            "Retained {unblocked} occurrence identity record(s) that no UFRxDoc occurrence names in native records."
+        ))
+    })
+}
+
 /// The loss for an occurrence table whose read ended at a record that does not
 /// match the known layout.
 fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
@@ -2911,6 +2932,7 @@ fn project_ufrx_state(
                 original_file_name: document.original_file_name.clone(),
                 caption: document.caption.clone(),
                 representation,
+                legacy_active_design_view: document.legacy_active_design_view.clone(),
                 model_states,
                 levels_of_detail: project_ufrx_levels_of_detail(&document.levels_of_detail),
                 external_references: references,
@@ -3021,6 +3043,8 @@ fn project_ufrx_external_reference(
         occurrence_count: reference.occurrence_count,
         version: reference.version,
         flags: reference.flags,
+        member_row: reference.member.as_ref().map(|member| member.row.clone()),
+        member_value: reference.member.as_ref().map(|member| member.value),
     });
     let scope = format!("ufrx-external-reference-{ordinal}");
     let record = format!("inventor:ufrx:external-reference#{ordinal}");

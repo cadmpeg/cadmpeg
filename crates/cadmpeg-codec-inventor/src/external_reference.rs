@@ -33,6 +33,9 @@ pub(crate) struct UfrxDocument<'a> {
     pub(crate) caption: String,
     pub(crate) extended_lod_table_entries: usize,
     pub(crate) representation: Option<UfrxRepresentationState>,
+    /// The active design-view name of a schema that stores no design-view
+    /// list beside it.
+    pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelState<'a>>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetail>,
     pub(crate) references: Vec<InventorExternalReference>,
@@ -187,7 +190,20 @@ pub(crate) struct InventorExternalReference {
     pub(crate) occurrence_count: u32,
     pub(crate) version: u32,
     pub(crate) flags: u32,
+    /// The family-table row of a reference entry that names a family member.
+    pub(crate) member: Option<InventorFamilyMember>,
 }
+
+/// The trailer of an external-reference entry that names a family member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InventorFamilyMember {
+    /// The member's row in the family table.
+    pub(crate) row: String,
+    pub(crate) value: u32,
+}
+
+/// The external-reference flag bit that marks an entry as a family member.
+const FAMILY_MEMBER_FLAG: u32 = 0x20;
 
 #[derive(Debug)]
 pub(crate) struct InventorEmbeddedReference<'a> {
@@ -334,6 +350,7 @@ fn parse_stream_grammar<'a>(
             }
         }
     }
+    let mut legacy_active_design_view = None;
     let representation = if schema == 15 {
         let prefix = cursor.u16("representation prefix")?;
         let mut design_views = Vec::new();
@@ -358,7 +375,7 @@ fn parse_stream_grammar<'a>(
         })
     } else {
         if section_versions[2] >= 12 {
-            cursor.utf16(ctx, "active design view", 65_536)?;
+            legacy_active_design_view = Some(cursor.utf16(ctx, "active design view", 65_536)?);
         }
         if section_versions[2] >= 7 {
             cursor.take(4, "secondary active LOD state")?;
@@ -440,6 +457,18 @@ fn parse_stream_grammar<'a>(
         ];
         let document_id = cursor.array("referenced document id")?;
         let database_id = cursor.array("referenced database id")?;
+        let reference_id = cursor.u32("reference id")?;
+        let occurrence_count = cursor.u32("reference occurrence count")?;
+        let version = cursor.u32("reference version")?;
+        let flags = cursor.u32("reference flags")?;
+        let member = if flags & FAMILY_MEMBER_FLAG != 0 {
+            Some(InventorFamilyMember {
+                row: cursor.utf16(ctx, "family member row", 65_536)?,
+                value: cursor.u32("family member value")?,
+            })
+        } else {
+            None
+        };
         references.push(InventorExternalReference {
             path,
             library_id,
@@ -449,10 +478,11 @@ fn parse_stream_grammar<'a>(
             state,
             document_id,
             database_id,
-            reference_id: cursor.u32("reference id")?,
-            occurrence_count: cursor.u32("reference occurrence count")?,
-            version: cursor.u32("reference version")?,
-            flags: cursor.u32("reference flags")?,
+            reference_id,
+            occurrence_count,
+            version,
+            flags,
+            member,
         });
     }
     if section_versions[4] >= 2 && cursor.u8("external-reference terminator")? != 0 {
@@ -488,6 +518,7 @@ fn parse_stream_grammar<'a>(
         caption,
         extended_lod_table_entries: if extended_lod_table { lod_toc_count } else { 0 },
         representation,
+        legacy_active_design_view,
         model_states,
         levels_of_detail,
         references,
