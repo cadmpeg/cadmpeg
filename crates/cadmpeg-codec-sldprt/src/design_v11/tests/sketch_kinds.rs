@@ -926,3 +926,44 @@ fn a_helper_curve_that_stays_is_charged() {
     assert!(note.message.contains(stated.as_str()));
     assert!(!note.message.contains("left-curve"));
 }
+
+/// The loss of the helper records that leave counts the records whose value
+/// the design does not state: a record a curve or a point of the sketch
+/// restates and a point the decoder built leave with no charge.
+#[test]
+fn helper_records_that_leave_charge_only_for_the_value_the_design_lacks() {
+    let left = super::super::sketch::LeftOut {
+        records: vec![
+            entity_id("alone"),
+            entity_id("folded"),
+            entity_id("restated"),
+            entity_id("built"),
+        ],
+        folded: vec![entity_id("folded")],
+        restated: vec![entity_id("restated")],
+        built: vec![entity_id("built")],
+        ..super::super::sketch::LeftOut::default()
+    };
+    let note = super::super::sketch_helper_left_out_note(&left).expect("a record leaves");
+    assert_eq!(
+        note.code,
+        crate::loss::SldprtLossCode::DesignSketchHelperLeftOut.kind()
+    );
+    assert!(note.message.starts_with("1 helper records leave"));
+    assert!(note.message.contains("test:alone"));
+    assert!(!note.message.contains("test:folded"));
+    assert!(!note.message.contains("test:restated"));
+    assert!(!note.message.contains("test:built"));
+    let covered = super::super::sketch::LeftOut {
+        records: vec![
+            entity_id("folded"),
+            entity_id("restated"),
+            entity_id("built"),
+        ],
+        folded: vec![entity_id("folded")],
+        restated: vec![entity_id("restated")],
+        built: vec![entity_id("built")],
+        ..super::super::sketch::LeftOut::default()
+    };
+    assert!(super::super::sketch_helper_left_out_note(&covered).is_none());
+}

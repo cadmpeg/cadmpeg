@@ -162,21 +162,25 @@ pub(crate) struct Projection {
 }
 
 /// The loss for helper records that [`sketch::leave_out`] removes with the
-/// value they state. A helper point record of [`sketch::LeftOut::folded`] is
-/// no such loss: a curve that stays states its place.
+/// value they state. A helper point record of [`sketch::LeftOut::folded`] or
+/// [`sketch::LeftOut::restated`] is no such loss: a curve or a point of the
+/// sketch states its place. So is a point of [`sketch::LeftOut::built`]: the
+/// source states no record for it.
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
     let lost = left
         .records
         .iter()
         .filter(|id| !left.folded.contains(id))
+        .filter(|id| !left.restated.contains(id))
+        .filter(|id| !left.built.contains(id))
         .collect::<Vec<_>>();
     if lost.is_empty() {
         return None;
     }
     Some(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-        "{} helper records leave the design with the value they state: a text record, a line, \
-         arc or circle record of selector 1, 5, 8 or 13, a point record of type 2, 6, 8 or 19, \
-         or a point record of selector 0 and point type 0. No profile loop, feature or name and \
+        "{} helper records leave the design with the value they state: a point record whose \
+         place no point and no curve of its sketch states, a line, arc or circle record of \
+         selector 1, 5, 8 or 13, or a text record. No profile loop, feature or name and \
          no relation with a value names them, and no relation without a value names one of \
          them together with an entity that stays. The {} relations without a value that name \
          only records that left leave with them: {}",
