@@ -898,7 +898,10 @@ pub(crate) mod tests {
         let (unit, losses) = stated(&bytes);
         assert_eq!(unit, Some(UnitSymbol::M));
         assert_eq!(
-            losses.iter().map(|loss| loss.code.clone()).collect::<Vec<_>>(),
+            losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
             [F3dLossCode::SettingsLengthUnitCustomAssumed.kind()]
         );
     }
