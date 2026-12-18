@@ -8095,9 +8095,11 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         let native = hole_data::read_catalog_tail(reader)?;
         reader.cstring()?;
         reader.cstring()?;
-        reader.expect_zeros(4, "hole u32 0")?;
-        reader.f64()?;
-        hole_data::read_record_end(reader)?;
+        if !hole_data::ends_after_catalogue_names(reader) {
+            reader.expect_zeros(4, "hole u32 0")?;
+            reader.f64()?;
+            hole_data::read_record_end(reader)?;
+        }
         native.to_vec()
     };
     Ok(V::map([

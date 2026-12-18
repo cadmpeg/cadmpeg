@@ -18,6 +18,10 @@ pub(super) const SHORT_PREFIX_ASSUMED: &str =
 /// The `swVersion` below which a catalogue prefix can end at its sentinel.
 const SHORT_PREFIX_BELOW: u32 = 10000;
 
+/// The layout assumption a catalogue record whose close its two `CString` values leave out.
+pub(super) const CLOSE_ABSENT_ASSUMED: &str =
+    "hole catalogue: assume the record ends after its two strings where an object opens after them";
+
 /// Reads the face form of a data record in place of the data header, when a little-endian u32
 /// `0` or `1` and a `moSingleFaceRef_w` object stand at the reader: the u32, the face reference and
 /// its in-context support, which is the first 36 bytes of the second data form (the face form of
@@ -109,6 +113,26 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
     }
     reader.skip(tail::LEN);
     Ok(native)
+}
+
+/// Whether the twenty-byte catalogue form ends after its two `CString` values: a declared,
+/// class-tagged or named object follows them at once, or the stream ends, so the record writes no
+/// u32 `0`, f64, closing u32 `1` or zero-byte suffix. The object states the form, and the reader
+/// reports it as a layout assumption ([`CLOSE_ABSENT_ASSUMED`]).
+pub(super) fn ends_after_catalogue_names(reader: &mut Reader<'_>) -> bool {
+    let at = reader.p;
+    let ends = at == reader.len()
+        || super::objat(reader, at)
+        || matches!(
+            super::named_object_start(reader, at + 4, false),
+            Ok(Some(start)) if start == at
+        );
+    if ends {
+        reader
+            .layout_assumptions
+            .push(CLOSE_ABSENT_ASSUMED.to_owned());
+    }
+    ends
 }
 
 /// The bytes that end a record after its f64: little-endian u32 `1` and eight zero bytes.
