@@ -640,6 +640,14 @@ pub(super) fn validate_dependencies(
                     push_unique(&mut identities.feature_ids, native);
                     push_unique(&mut explicit, native);
                 }
+                if let Some(native) = operand
+                    .get("queryString")
+                    .and_then(Value::as_str)
+                    .and_then(sketch::dummy_plane_operation)
+                {
+                    push_unique(&mut identities.operation_ids, &format!("{native}.planeOp"));
+                    push_unique(&mut explicit, &native);
+                }
                 if operand.get("operationId").is_some() {
                     for operation in rows(operand, "operationId")? {
                         let full = operation
