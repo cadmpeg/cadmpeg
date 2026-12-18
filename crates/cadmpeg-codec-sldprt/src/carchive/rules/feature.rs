@@ -172,6 +172,12 @@ const FILLET_END_ZEROS: usize = 14;
 /// The fewest zero bytes that end a fillet's end block.
 const FILLET_END_ZEROS_LEAST: usize = 13;
 
+/// The newest `swVersion` below which a fillet writes the zero block in place of its end block.
+const FILLET_ZERO_BLOCK_UNTIL: u32 = 6000;
+
+/// The most zero bytes that can stand before the head of a fillet's end block.
+const FILLET_END_LEAD_ZEROS: usize = 64;
+
 /// The length of the fillet end block at the reader: the lead, five words below 65536 of which
 /// the first is [`FILLET_END_FIRST_WORD`], and 13 or 14 zero bytes, all of them when 14 stand.
 fn fillet_end_len(r: &Reader<'_>) -> Option<usize> {
@@ -193,6 +199,39 @@ fn fillet_end_len(r: &Reader<'_>) -> Option<usize> {
     } else {
         None
     }
+}
+
+/// The length of the zero block that a fillet of a file below [`FILLET_ZERO_BLOCK_UNTIL`] writes
+/// in place of its end block: a zero lead, a u32 of at most [`FILLET_END_WORD_MAX`] twice and a
+/// zero run, before the next object.
+fn zero_block_end_len(r: &Reader<'_>) -> Option<usize> {
+    if ver_or(r, u32::MAX) >= FILLET_ZERO_BLOCK_UNTIL || !r.zeros(r.p, zero_block::FIRST_WORD) {
+        return None;
+    }
+    let first = r.p + zero_block::FIRST_WORD;
+    let word = r.pu32(first).ok().filter(|&w| w <= FILLET_END_WORD_MAX)?;
+    if r.pu32(first + 4).ok()? != word {
+        return None;
+    }
+    let zeros = r.p + zero_block::ZEROS;
+    let end = r.p + zero_block::LEN;
+    (r.zeros(zeros, end - zeros) && objat(r, end)).then_some(end - r.p)
+}
+
+/// The length of the end that a fillet writes as zero bytes, the head of its end block and, after
+/// them, the next object or the zero bytes that end the stream.
+fn head_end_len(r: &Reader<'_>) -> Option<usize> {
+    let lead = (0..=FILLET_END_LEAD_ZEROS).find(|&z| {
+        r.zeros(r.p, z)
+            && r.eq(r.p + z, &FILLET_END_LEAD)
+            && r.pu32(r.p + z + FILLET_END_WORDS[0]).ok() == Some(FILLET_END_FIRST_WORD)
+    })?;
+    let head = r.p + lead + FILLET_END_HEAD;
+    if objat(r, head) {
+        return Some(lead + FILLET_END_HEAD);
+    }
+    let rest = r.len().checked_sub(head)?;
+    r.zeros(head, rest).then_some(lead + FILLET_END_HEAD + rest)
 }
 
 /// The little-endian bytes of the f64 `1`.
@@ -1245,6 +1284,7 @@ use crate::layout::detail_folder_item_tail as folder_item_tail;
 use crate::layout::display_object_lead as display_lead;
 use crate::layout::extrusion_start_block as extrusion_block_layout;
 use crate::layout::feature_object_block_head as block_head;
+use crate::layout::fillet_zero_block_before_6000 as zero_block;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
@@ -5165,8 +5205,8 @@ const PMARK_ENTRIES: u32 = 4096;
 const PMARK_CLOSE_ZEROS: usize = 14;
 /// The zero bytes of the short closing form.
 const PMARK_SHORT_CLOSE_ZEROS: usize = 10;
-/// The first `swVersion` whose mark record's zero form closes with fourteen zero bytes after its GUID count; below it
-/// the form closes with ten.
+/// The first `swVersion` whose mark record's zero form closes with fourteen zero bytes after its
+/// GUID count; below it the form closes with ten, or with fourteen where ten end at no object.
 const PMARK_LONG_CLOSE_VERSION: u32 = 7000;
 
 /// Where the two identifier lists of an in-place mark record at `at` end: u16 `0`, the zero flag
@@ -5406,13 +5446,13 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
             r.u32()?
         } else if ver_or(r, u32::MAX) < PMARK_LONG_CLOSE_VERSION {
             let short_end = r.p + PMARK_SHORT_CLOSE_ZEROS;
-            let long_end = r.p + PMARK_CLOSE_ZEROS;
             if !(short_end == r.len() || objat(r, short_end))
                 && r.zeros(r.p, PMARK_CLOSE_ZEROS)
-                && objat(r, long_end)
+                && objat(r, r.p + PMARK_CLOSE_ZEROS)
             {
-                // The fourteen zero bytes of a later file close the record.
-                return Err(bad(format!("pmark fourteen zero bytes at +{}", r.p)));
+                // A file of this band that closes with the later form: fourteen zero bytes,
+                // where ten leave neither the end of the stream nor an object.
+                r.skip(PMARK_CLOSE_ZEROS - PMARK_SHORT_CLOSE_ZEROS);
             }
             0
         } else {
@@ -5960,6 +6000,24 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
     }
     if let Some(end) = fillet_end_len(r) {
         r.skip(end);
+        return finished(r, n, false);
+    }
+    if let Some(end) = zero_block_end_len(r) {
+        let at = r.p;
+        r.skip(end);
+        r.layout_assumptions.push(format!(
+            "fillet end block at {at}: assume the end of a file below swVersion \
+             {FILLET_ZERO_BLOCK_UNTIL} is five zero bytes, a u32 twice and twenty-nine zero bytes"
+        ));
+        return finished(r, n, false);
+    }
+    if let Some(end) = head_end_len(r) {
+        let at = r.p;
+        r.skip(end);
+        r.layout_assumptions.push(format!(
+            "fillet end block at {at}: assume zero bytes before the head of the end block, and \
+             after it the next object or the zero bytes that end the stream"
+        ));
         return finished(r, n, false);
     }
     if fillet_tail::stream_end_at(r) {

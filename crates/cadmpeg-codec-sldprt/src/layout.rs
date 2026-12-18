@@ -6056,6 +6056,22 @@ pub(crate) mod fillet_stream_end_zeros {
     pub(crate) const LEN: usize = 22;
 }
 
+/// Byte offsets for the `fillet_zero_block_before_6000` record.
+///
+/// Spec §In-context references. Record length 42 B.
+///
+/// ```text
+/// The zero block that a fillet of a file below swVersion 6000 writes in place of its end block, before the next object.
+/// ```
+pub(crate) mod fillet_zero_block_before_6000 {
+    /// Record length in bytes. Spec §In-context references.
+    pub(crate) const LEN: usize = 42;
+    /// Offset of `first_word` (`u32`, little-endian). Spec §In-context references.
+    pub(crate) const FIRST_WORD: usize = 5;
+    /// Offset of `zeros` (`bytes[29]`). Spec §In-context references.
+    pub(crate) const ZEROS: usize = 13;
+}
+
 /// Byte offsets for the `chamfer_surface_identity_lead` record.
 ///
 /// Spec §Extrusion feature objects. Record length 66 B.
