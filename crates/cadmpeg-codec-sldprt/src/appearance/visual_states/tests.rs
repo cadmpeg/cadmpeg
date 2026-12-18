@@ -302,7 +302,7 @@ fn state_bodies(
 }
 
 #[test]
-fn display_key_requires_one_active_configuration_and_nonempty_display_state() {
+fn display_key_names_one_active_configuration_whatever_display_state_it_states() {
     let mut configurations = vec![
         configuration(3, "Variant_A", true),
         configuration(5, "Variant_B", false),
@@ -321,22 +321,48 @@ fn display_key_requires_one_active_configuration_and_nonempty_display_state() {
     ] {
         assert!(state_bodies(&configurations, &[key]).is_none());
     }
-    assert!(state_bodies(&configurations, &["<Variant_A>_Bright", "<Variant_A>_Dim"]).is_none());
+    // The keys of several display states name one configuration.
+    assert_eq!(
+        state_bodies(&configurations, &["<Variant_A>_Bright", "<Variant_A>_Dim"])
+            .unwrap()
+            .len(),
+        1
+    );
+    // A key that names no configuration adds none, and two configurations
+    // supply no unique scope.
+    assert_eq!(
+        state_bodies(&configurations, &["<Variant_A>_Bright", "Dim"])
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(state_bodies(
+        &configurations,
+        &["<Variant_A>_Bright", "<Variant_B>_Bright"]
+    )
+    .is_none());
     configurations.truncate(1);
     assert!(state_bodies(&configurations, &["<Localized>_Bright"]).is_none());
     assert!(state_bodies(&configurations, &["missing-separator"]).is_none());
 }
 
-/// The record of a face-scope appearance: the identity object that ends at its
-/// first byte, then the 36-byte prefix of its definition.
-fn face_record(producer: u32, timestamp: u32, own: &[u32], packed: u32) -> Vec<u8> {
+/// The record of a face-scope appearance: the identity object that ends before
+/// its first byte, the words between them, then the 36-byte prefix of its
+/// definition.
+fn face_record_with_tail(
+    producer: u32,
+    timestamp: u32,
+    own: &[u32],
+    tail: &[u32],
+    packed: u32,
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(0_u16.to_le_bytes());
     bytes.extend(0x8041_u16.to_le_bytes());
     bytes.extend(0x0044_u16.to_le_bytes());
     bytes.extend(producer.to_le_bytes());
     bytes.extend(timestamp.to_le_bytes());
-    for word in own {
+    for word in own.iter().chain(tail) {
         bytes.extend(word.to_le_bytes());
     }
     for word in [0_u32, 0, 0, 1, 1, 2] {
@@ -346,6 +372,10 @@ fn face_record(producer: u32, timestamp: u32, own: &[u32], packed: u32) -> Vec<u
     bytes.extend([0x09, 0x80]);
     bytes.extend(packed.to_le_bytes());
     bytes
+}
+
+fn face_record(producer: u32, timestamp: u32, own: &[u32], packed: u32) -> Vec<u8> {
+    face_record_with_tail(producer, timestamp, own, &[], packed)
 }
 
 fn record_start(bytes: &[u8]) -> usize {
@@ -434,15 +464,30 @@ fn face_scope_record_names_the_face_its_identity_object_carries() {
         face_scope(&bytes, &BTreeMap::new(), &later, &ir, 0x00ff_ffff),
         face(17).as_str()
     );
-    // A list that carries fewer words than the identity object writes does not
-    // carry them.
+    // The whole run names no face; the longest shorter run of the own words
+    // that names one does.
     let shorter = [NativeIdentity {
         target: face(17),
         values: vec![74, 37, 0x5856_43d3, 0, 2],
     }];
     let three = face_record(37, 0x5856_43d3, &[2, 7, 9], 0x00ff_ffff);
+    assert_eq!(
+        face_scope(&three, &BTreeMap::new(), &shorter, &ir, 0x00ff_ffff),
+        face(17).as_str()
+    );
+    // A list that carries none of the words of any run of them names no face.
+    let disjoint = [
+        NativeIdentity {
+            target: face(17),
+            values: vec![74, 37, 0x5856_43d3, 0, 9],
+        },
+        NativeIdentity {
+            target: face(23),
+            values: vec![74, 37, 0x5856_43d3, 0, 8],
+        },
+    ];
     assert!(
-        face_scope(&three, &BTreeMap::new(), &shorter, &ir, 0x00ff_ffff)
+        face_scope(&three, &BTreeMap::new(), &disjoint, &ir, 0x00ff_ffff)
             .contains("no single current face")
     );
     let wide = [NativeIdentity {
@@ -527,6 +572,39 @@ fn face_scope_record_states_the_colour_the_face_stores() {
     assert_eq!(
         face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ed_e9e4),
         format!("{} unconfirmed", owning.as_str())
+    );
+}
+
+#[test]
+fn face_scope_record_names_the_face_its_words_name_before_a_trailing_word() {
+    use crate::brep::attrib::NativeIdentity;
+    let face = |owner: u32| FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap();
+    let faces = [NativeIdentity {
+        target: face(17),
+        values: vec![74, 37, 0x5856_43d3, 0, 2],
+    }];
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.geometry
+        .faces
+        .push(topology_face(17, Some([0xff, 0xff, 0xff])));
+    // One and two words between the own words and the record name no own word.
+    for tail in [&[0_u32][..], &[0, 0]] {
+        let bytes = face_record_with_tail(37, 0x5856_43d3, &[2], tail, 0x00ff_ffff);
+        assert_eq!(
+            face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
+            face(17).as_str()
+        );
+        let declared = BTreeMap::from([(0, "moFromSktEntSurfIdRep_c")]);
+        assert_eq!(
+            face_scope(&bytes, &declared, &faces, &ir, 0x00ff_ffff),
+            face(17).as_str()
+        );
+    }
+    // The tail of a run of two words names the face its first word names.
+    let bytes = face_record_with_tail(37, 0x5856_43d3, &[2, 7], &[0], 0x00ff_ffff);
+    assert_eq!(
+        face_scope(&bytes, &BTreeMap::new(), &faces, &ir, 0x00ff_ffff),
+        face(17).as_str()
     );
 }
 

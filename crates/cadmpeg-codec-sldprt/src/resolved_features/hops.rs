@@ -54,6 +54,14 @@ pub(crate) struct SelectionHops<'c> {
     pub(crate) classes: HashMap<u16, &'c str>,
 }
 
+/// The own words one identity class writes (`sldprt.md` §2.3).
+pub(crate) fn own_words(class: &str) -> Option<usize> {
+    CLASSES
+        .iter()
+        .find(|(name, _, _)| *name == class)
+        .map(|(_, _, words)| *words)
+}
+
 /// `FACE_ID_2001` list words for one `*IdRep_c` hop (`[code, fid, ts, 0, own...]`).
 pub(crate) fn face_id_list(
     class: &str,
