@@ -211,6 +211,24 @@ fn a_cut_list_item_property_list_reads_after_u32_one_and_its_zero_bytes_alone() 
 }
 
 #[test]
+fn a_cut_list_item_property_probe_retains_no_property_text() {
+    // The probe reads the list of both lead forms from one position. Each of the forty properties
+    // writes five strings of at least one unit, more text than the retained-byte ceiling of this
+    // session, and the probe keeps none of it.
+    let bytes = cut_item_with_last_word_lead(10, 40);
+    let component = bytes.len() - COMPONENT.len();
+    let mut padded = bytes.clone();
+    padded.extend([0; 64]);
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_retained_bytes = 64;
+    let (ctx, _root) = DecodeContext::from_root_bytes(&padded, &arena, &policy).expect("context");
+    let mut reader = Reader::new(&ctx, &padded, 0, HashMap::new(), 0, None);
+    assert_eq!(cut_item_properties(&mut reader), Ok(CutItemLead::LastWord));
+    assert_eq!(reader.p, component);
+}
+
+#[test]
 fn a_cut_list_item_property_list_of_the_last_word_lead_without_a_component_is_absent() {
     let mut bytes = cut_item_with_last_word_lead(10, 2);
     let cut = bytes.len() - COMPONENT.len();

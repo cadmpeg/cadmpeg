@@ -262,22 +262,26 @@ fn faces_with_list(faces: &[NativeIdentity<FaceId>], list: &[u32]) -> BTreeSet<F
 }
 
 /// The faces whose `FACE_ID_2001` list carries `producer`, `timestamp` and the
-/// class fields the identity object writes, whatever class that is.
+/// own words the identity object writes, whatever class that is.
+///
+/// A list that carries further path fields still carries the own words before
+/// them (`sldprt.md` §8).
 fn faces_with_words(
     faces: &[NativeIdentity<FaceId>],
     producer: u32,
     timestamp: u32,
     own: &[u8],
 ) -> BTreeSet<FaceId> {
+    let words = own.len() / 4;
     faces
         .iter()
         .filter(|identity| {
             let values = identity.values.as_slice();
             values.len() > 4
+                && values.len() - 4 >= words
                 && values.get(1) == Some(&producer)
                 && values.get(2) == Some(&timestamp)
-                && values.len() - 4 <= own.len() / 4
-                && (0..values.len() - 4)
+                && (0..words)
                     .all(|field| View::u32_le_at(own, 4 * field) == Some(values[4 + field]))
         })
         .map(|identity| identity.target.clone())

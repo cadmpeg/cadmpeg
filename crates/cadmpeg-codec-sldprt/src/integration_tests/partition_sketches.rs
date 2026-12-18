@@ -6,7 +6,8 @@ use crate::loss::SldprtLossCode;
 use crate::test_support::container::{make_block, sldprt_with_body};
 use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::{
-    owned_triangle_with_kind, parasolid_with_body, triangle_body, triangle_sheet, Triangle,
+    owned_triangle_with_kind, parasolid_with_body, tilted_triangle_body, triangle_body,
+    triangle_sheet, Triangle,
 };
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
@@ -110,30 +111,36 @@ fn nested_solid_transmit_has_feature_input_solid_body_retained_loss() {
     }
 }
 
+/// A support-face snapshot whose face lies off the plane of the profile sketch
+/// keeps its native form. The face is either parallel to that plane at another
+/// offset or at an angle to it, so a comparison of the normals alone and one of
+/// the offsets alone each reject both sheets.
 #[test]
 fn support_face_sheet_off_the_sketch_planes_is_retained() {
     let description = ": TRANSMIT FILE created by modeller version 2400000";
     let schema = "SCH_2400000_20000_13006";
-    let sheet = triangle_sheet(&[Triangle::at(10, [0.0, 0.0, 10.0])]).stream_body();
-    let mut payload = parasolid_with_body("profile", "SCH_SW_33103_11000", &triangle_body());
-    payload.extend(parasolid_with_body(description, schema, &sheet));
-    let mut bytes = sldprt_with_body(&triangle_body());
-    bytes.extend(make_block(
-        0x45,
-        "Contents/Config-0-ResolvedFeatures",
-        &payload,
-    ));
-    let result = decode(bytes);
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == SldprtLossCode::FeatureInputSupportFaceRetained.kind())
-            .count(),
-        1
-    );
-    assert_valid(&result);
+    let parallel = triangle_sheet(&[Triangle::at(10, [0.0, 0.0, 10.0])]).stream_body();
+    for sheet in [parallel, tilted_triangle_body()] {
+        let mut payload = parasolid_with_body("profile", "SCH_SW_33103_11000", &triangle_body());
+        payload.extend(parasolid_with_body(description, schema, &sheet));
+        let mut bytes = sldprt_with_body(&triangle_body());
+        bytes.extend(make_block(
+            0x45,
+            "Contents/Config-0-ResolvedFeatures",
+            &payload,
+        ));
+        let result = decode(bytes);
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == SldprtLossCode::FeatureInputSupportFaceRetained.kind())
+                .count(),
+            1
+        );
+        assert_valid(&result);
+    }
 }
 
 #[test]

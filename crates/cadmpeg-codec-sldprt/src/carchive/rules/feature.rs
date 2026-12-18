@@ -13,6 +13,7 @@ pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod hole_data;
+mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
 
@@ -27,10 +28,10 @@ const BLOCK_END_BEFORE_NAMED_STRING: usize = 60;
 
 /// The classes of a cosmetic thread, whose block tail can be followed by [`THREAD_FRAME_LEAD`]
 /// zero bytes and the first object of the thread's frame.
-const COSMETIC_THREADS: &[&str] = &["moCosmeticThread_c", "moDerivedCosmeticThread_c"];
+pub(super) const COSMETIC_THREADS: &[&str] = &["moCosmeticThread_c", "moDerivedCosmeticThread_c"];
 
 /// The u16 `0` between a cosmetic thread's block tail and the first object of its frame.
-const THREAD_FRAME_LEAD: usize = 2;
+pub(super) const THREAD_FRAME_LEAD: usize = 2;
 
 /// Whether the file declares a `swVersion` below [`NAMED_STRING_VERSION`]. A
 /// stream of no declared version reads as the later layout.
@@ -342,8 +343,9 @@ enum CutItemLead {
 
 /// Reads the lead and the property list of a cut-list item and leaves the reader at the item's
 /// component. For each property the list writes three `CString` values (name, type name,
-/// expression), an eight-byte word, a `CString` value and three u32 words. [`CutItemLead::Absent`]
-/// where the bytes are not such a lead or no component follows its last property.
+/// expression), an eight-byte word, a `CString` value and three u32 words. It tries both lead forms
+/// from one position, which costs no retained bytes. [`CutItemLead::Absent`] where the bytes are not
+/// such a lead or no component follows its last property.
 fn cut_item_properties(r: &mut Reader<'_>) -> Res<CutItemLead> {
     let start = r.p;
     for (short, form) in [(false, CutItemLead::Counted), (true, CutItemLead::LastWord)] {
@@ -402,15 +404,16 @@ fn cut_item_property_count(r: &Reader<'_>, short: bool) -> Res<Option<(usize, u3
 }
 
 /// Reads `properties` properties of a cut-list item from the offset `words` of its count, and
-/// reports whether the item's component follows them.
+/// reports whether the item's component follows them. The probe compares the framing of two lead
+/// forms, so it keeps no property text and retains no bytes.
 fn cut_item_property_values(r: &mut Reader<'_>, words: usize, properties: u32) -> Res<bool> {
     r.p = words + U32_LEN;
     for _ in 0..properties {
         for _ in 0..CUT_PROPERTY_LEADING_STRINGS {
-            r.cstring()?;
+            r.skip_cstring()?;
         }
         r.u64()?;
-        r.cstring()?;
+        r.skip_cstring()?;
         for _ in 0..CUT_PROPERTY_TRAILING_WORDS {
             r.u32()?;
         }
@@ -1288,7 +1291,6 @@ use crate::layout::fillet_zero_block_before_6000 as zero_block;
 use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
-use crate::layout::folder_block_own_word as folder_own;
 use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::revolution_end_spec as rev_end;
 use axis::axistail;
@@ -1897,7 +1899,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         selected = Some(BLOCK_END + folder_item_tail::LEN);
     }
     let length = selected.unwrap_or(preferred);
-    let confirmed = selected.is_none() && own_tail_at(reader, class, kind + length);
+    let confirmed = selected.is_none() && own_bytes::own_tail_at(reader, class, kind + length);
     if (length != preferred || selected.is_none()) && !confirmed {
         reader.layout_assumptions.push(format!(
             "{class}: assume feature block tail length {length}"
@@ -1911,150 +1913,6 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
 /// The bytes from the end of a feature block's inputs to its +55 string: the
 /// twelve bytes that hold the suppression flag and the fixed bytes.
 const INPUTS_END_TO_STRING: usize = block_head::LEN - block_head::INPUT_WORD;
-
-/// The ten zero bytes a sketch feature writes after its block, before its `sgSketch` object
-/// (§2.3).
-const PROFILE_OWN_LEAD: usize = 10;
-
-/// The reference plane's own bytes after its block: 34 zero bytes, then u32 `1` (§2.3).
-const REF_PLANE_OWN_LEAD: usize = 34;
-
-/// The sixteen zero bytes of a reference plane's own bytes after that u32 `1`.
-const REF_PLANE_OWN_GAP: usize = 16;
-
-/// The second u32 `1` of a reference plane's own bytes.
-const REF_PLANE_OWN_SECOND: usize = 54;
-
-/// The ten zero bytes a body folder writes after its block below `swVersion` 10000, and the
-/// twelve it writes from it (§2.3).
-const BODY_FOLDER_OWN_LEAD: usize = 10;
-const BODY_FOLDER_OWN_LEAD_LATER: usize = 12;
-
-/// The `swVersion` from which a folder class writes u32 `0` after its block tail, before its own
-/// bytes (§2.3).
-const FOLDER_OWN_WORD_VERSION: u32 = 11000;
-
-/// Whether the bytes after a feature block confirm that its tail ends at `at`: the class's own
-/// bytes stand there and the object after them opens (§2.3).
-fn own_tail_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
-    match class {
-        "moProfileFeature_c" | "mo3DProfileFeature_c" => {
-            reader.zeros(at, PROFILE_OWN_LEAD) && objat(reader, at + PROFILE_OWN_LEAD)
-        }
-        "moRefPlane_c" => {
-            reader.zeros(at, REF_PLANE_OWN_LEAD)
-                && reader
-                    .pu32(at + REF_PLANE_OWN_LEAD)
-                    .is_ok_and(|one| one == 1)
-                && reader.zeros(at + REF_PLANE_OWN_LEAD + 4, REF_PLANE_OWN_GAP)
-                && reader
-                    .pu32(at + REF_PLANE_OWN_SECOND)
-                    .is_ok_and(|one| one == 1)
-        }
-        "moSolidBodyFolder_c"
-        | "moSurfaceBodyFolder_c"
-        | "moFeatSolidBodyFolder_c"
-        | "moFeatSurfaceBodyFolder_c" => body_folder_tail(reader, at),
-        "moExtrusion_c" | "moHoleWzd_c" | "moLPattern_c" | "moMirrorPattern_c" => {
-            body_head_at(reader, class, at)
-        }
-        "moMaterialFolder_c" => material_folder_tail(reader, at),
-        "moFavoriteFolder_c" => favourite_folder_tail(reader, at),
-        "moHistoryFolder_c" => history_folder_tail(reader, at),
-        "moDocsFolder_c" | "moCommentsFolder_c" | "moEqnFolder_c" | "moSensorFolder_c" => {
-            folder_word_then_object(reader, at)
-        }
-        _ => false,
-    }
-}
-
-/// Whether a body folder's own bytes stand at `at`: ten zero bytes below `swVersion` 10000 and
-/// twelve from it, then a reference to an object already written, u32 `0`, or the object itself
-/// (§2.3).
-fn body_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let lead = if before_named_string(reader) {
-        BODY_FOLDER_OWN_LEAD
-    } else {
-        BODY_FOLDER_OWN_LEAD_LATER
-    };
-    if !reader.zeros(at, lead) {
-        return false;
-    }
-    let at = at + lead;
-    objat(reader, at)
-        || (reader.zeros(at, 4) && objat(reader, at + 4))
-        || reader
-            .pu16(at)
-            .is_ok_and(|index| index < 0x8000 && objat(reader, at + 2))
-}
-
-/// Whether the feature body head of `class` parses at `at` (§2.3). The reader keeps its position,
-/// its object map and its counters.
-fn body_head_at(reader: &mut Reader<'_>, class: &str, at: usize) -> bool {
-    let snapshot = reader.snapshot();
-    reader.p = at;
-    let parsed = bodyhead(reader, class).is_ok();
-    reader.restore(snapshot);
-    parsed
-}
-
-/// The offset of the own bytes of the folder whose block tail ends at `at`, after the u32 `0`
-/// that a file from [`FOLDER_OWN_WORD_VERSION`] writes there (§2.3).
-fn after_folder_own_word(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    if ver_or(reader, u32::MAX) < FOLDER_OWN_WORD_VERSION {
-        return Some(at);
-    }
-    (reader.pu32(at).ok()? == folder_own::WORD_VALUE).then_some(at + folder_own::LEN)
-}
-
-/// Whether a folder without own bytes writes its u32 `0` at `at` and then the next object (§2.3).
-fn folder_word_then_object(reader: &Reader<'_>, at: usize) -> bool {
-    after_folder_own_word(reader, at).is_some_and(|own| own != at && objat(reader, own))
-}
-
-/// Whether a material folder's own bytes stand at `at`: the folder's u32 `0`, a `CString`, a u32
-/// and the object that follows (§2.3).
-fn material_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let Some(own) = after_folder_own_word(reader, at) else {
-        return false;
-    };
-    let Some(length) = cstring_at(reader, own) else {
-        return false;
-    };
-    let after = own + length;
-    reader.pu32(after).is_ok() && objat(reader, after + 4)
-}
-
-/// Whether a favourite folder's own bytes stand at `at`: u32 `0` and u32 `1`, or a u16 count from
-/// `0` and the object that follows it (§2.3).
-fn favourite_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    (reader.pu32(at).is_ok_and(|word| word == 0) && reader.pu32(at + 4).is_ok_and(|one| one == 1))
-        || (reader.pu16(at).is_ok_and(|count| count == 0) && objat(reader, at + 2))
-}
-
-/// Whether a history folder's own bytes stand at `at`: the folder's u32 `0` and a u16 count of
-/// history items, then the first item (§2.3).
-fn history_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
-    let Some(own) = after_folder_own_word(reader, at) else {
-        return false;
-    };
-    reader.pu16(own).is_ok() && objat(reader, own + 2)
-}
-
-/// The length of the `CString` at `at`: `ff fe ff`, its count and two bytes for each unit (§2.2).
-fn cstring_at(reader: &Reader<'_>, at: usize) -> Option<usize> {
-    if !reader.eq(at, &[0xff, 0xfe, 0xff]) {
-        return None;
-    }
-    let count = usize::from(reader.byte(at + 3).ok()?);
-    let (count, head) = if count == 0xff {
-        (usize::from(reader.pu16(at + 4).ok()?), 6)
-    } else {
-        (count, 4)
-    };
-    let length = head + 2 * count;
-    (at + length <= reader.len()).then_some(length)
-}
 
 /// The offset of the suppression flag of the feature block whose inputs end
 /// at `inputs_end`: a u16 `0` (built) or `1` (suppressed) followed by u16 `0`.

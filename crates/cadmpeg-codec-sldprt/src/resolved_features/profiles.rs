@@ -1725,7 +1725,9 @@ impl<'a> TerminalRelationCarriers<'a> {
 /// has bit 3 set. Another reading's geometry is construction when the marker
 /// is a selected construction line, a selected compact roster axis, or a list
 /// curve with selector bit 3. A full circle with profile role `1` is never
-/// construction.
+/// construction, also where selector bit 3 is set: the decoder reads such a
+/// circle as profile geometry on every projection path and states no loss for
+/// that reading, and open item DI-77 asks what its construction state is.
 fn marker_is_construction(
     payload: &[u8],
     record_lists: &SketchRecordLists,

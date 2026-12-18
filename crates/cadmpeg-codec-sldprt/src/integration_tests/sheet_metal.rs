@@ -458,9 +458,10 @@ fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
     assert!(messages[0].contains("DR-1261"), "{}", messages[0]);
 }
 
-/// The fixture states no profile sketch for the flange, so the flange stays
-/// native either way: the equal thickness is not what stops it
-/// (`sldprt.md` §2, sheet metal, open item DR-1261).
+/// The fixture states no side of the flange's thickness, so the flange stays
+/// native either way: the equal body thickness is not what stops it, and the
+/// flange reaches the step after the thickness comparison (`sldprt.md` §2,
+/// sheet metal, open item DR-1261).
 #[test]
 fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
     let decoded = super::decode(sheet_part(0.0013, 0.0013));
@@ -478,5 +479,10 @@ fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
     let messages = wall_messages(&decoded);
     assert_eq!(messages.len(), 1, "{messages:?}");
     assert!(messages[0].contains(flange.id.as_str()), "{}", messages[0]);
+    assert!(
+        messages[0].contains("the flange's flag words state no side of its thickness"),
+        "{}",
+        messages[0]
+    );
     assert!(!messages[0].contains("DR-1261"), "{}", messages[0]);
 }

@@ -725,12 +725,6 @@ fn geometry_locus_arcs_and_circles_keep_point_record_readings() {
                 counterclockwise: true,
             })
         );
-        let loss = point_record_index_basis_loss(&sample.payload, offset).unwrap();
-        assert_eq!(
-            loss.code,
-            SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind()
-        );
-        assert!(loss.message.contains("zero-based point-record positions"));
         assert!(read(&sample.payload, offset, &millimetres)
             .and_then(Result::ok)
             .is_some());
@@ -747,7 +741,6 @@ fn geometry_locus_arcs_and_circles_keep_point_record_readings() {
             radius: Length::new(10.0).unwrap()
         })
     );
-    assert!(point_record_index_basis_loss(&sample.payload, sample.line).is_none());
 }
 
 /// A framed 92-byte selector-4 line on locus `05 00 01 00` reads by
@@ -768,12 +761,6 @@ fn current_prefix_92_byte_selector_four_geometry_locus_line_uses_point_record_po
     assert_eq!(
         curve_form(&sample.payload, sample.line),
         Some(CurveForm::Line { start: 1, end: 2 })
-    );
-    assert_eq!(
-        point_record_index_basis_loss(&sample.payload, sample.line)
-            .unwrap()
-            .code,
-        SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind()
     );
 }
 
@@ -808,12 +795,6 @@ fn geometry_locus_lines_rejected_by_object_index_gate_keep_point_record_readings
                 end: Point2::new(0.0, 10.0),
             })
         );
-        assert_eq!(
-            point_record_index_basis_loss(&sample.payload, sample.line)
-                .unwrap()
-                .code,
-            SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind()
-        );
     }
 }
 
@@ -840,7 +821,6 @@ fn geometry_locus_lines_of_other_sizes_selectors_and_prefixes_keep_their_reading
                 end: Point2::new(0.0, 10.0),
             })
         );
-        assert!(point_record_index_basis_loss(&sample.payload, sample.line).is_some());
     }
 }
 

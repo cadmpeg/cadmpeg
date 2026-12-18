@@ -27,9 +27,10 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SldprtLossCode {
     /// Part root scalar prefix has no supported class-specific reading.
     MetadataPartRootUnsupported,
-    /// CAM member fields have no supported semantic reader.
+    /// A CAM member holds records outside the readers that carry them.
     CamMemberUnsupported,
-    /// Class declarations select records without a complete object walk.
+    /// A member declares a class more than once, so its declaration
+    /// selects one record of it.
     CamClassAnchorAssumed,
     /// A stock length exceeds the model range.
     CamStockValueUnsupported,
@@ -37,13 +38,14 @@ pub(crate) enum SldprtLossCode {
     CamStockRecordUnread,
     /// Setup frame references and evaluated placement are unread.
     CamSetupFrameNative,
-    /// Post selection references and selector fields are unread.
+    /// Post data has no NC program to carry it, and its selector words are
+    /// unread.
     CamPostNative,
     /// Toolpath classes have unread record counts and extents.
     CamToolpathsNative,
     /// Operation classes have unread order and tool references.
     CamOperationsNative,
-    /// Tool classes have unread membership and cutter bodies.
+    /// Tool classes have unread membership, numbers, and cutter class.
     CamToolsNative,
     /// Crib identity has no typed tool-library record.
     CamCribNative,
@@ -211,9 +213,6 @@ pub(crate) enum SldprtLossCode {
     /// feature-input reference names, the only frame of its legacy
     /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
-    /// A geometry-locus curve of a spatial sweep path uses zero-based
-    /// point-record indices that no entity list confirms.
-    SketchPointRecordIndexBasisAssumed,
     /// A sketch handle takes the arc of its `sgSketch` curve record although
     /// the arc, placed in the sketch, ends off its endpoint point records.
     SketchArcRecordOffChord,
@@ -245,9 +244,9 @@ pub(crate) enum SldprtLossCode {
     /// picking feature.
     SketchRecordsUnread,
     /// A curve record of a sketch's profile heads a word that no reader reads
-    /// (`18 00`, `19 00` or `1b 00`): the curve it states joins no sketch
-    /// curve (open item EV-16). The note names the lane, the words and the
-    /// record offsets.
+    /// (`18 00`, `19 00` or `1b 00`): no curve list holds the record, so it is
+    /// no helper either, and the curve it states joins no sketch curve (open
+    /// item EV-16). The note names the lane, the words and the record offsets.
     SketchRecordHeadUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
@@ -342,8 +341,9 @@ pub(crate) enum SldprtLossCode {
     /// uniform factor window of its interval, because no source names the
     /// class of that tag.
     FeatureScaleTagAssumed,
-    /// A scale interval holds more than one tail with a body list, so the
-    /// factors and the center of that scale stay unread.
+    /// A scale interval holds more than one accepted tail, so the interval
+    /// states no factors; the stream end states them where the object is the
+    /// last declared class and the last named object of its stream.
     FeatureScaleIntervalAmbiguous,
     /// A `Config-N` section of a lane that names `moScale_c` does not read as
     /// a class map and a name stream, so the scale tails it holds stay unread.
@@ -960,20 +960,21 @@ pub(crate) enum SldprtLossCode {
     /// coincidence: the point states the coincidence, and the design holds
     /// no relation record for it.
     DesignSketchRelationSinglePoint,
-    /// Sketch records that state a helper (a text's record, a line, arc or
-    /// circle record of selector 1, 5 or 13, a point record of type 2, 6, 8
-    /// or 19, or a point record of selector 0 and point type 0) that the
-    /// design leaves out with the value they state. Such a record leaves
-    /// where no profile loop uses it, no feature or name names it, and every
-    /// relation that names it has no value and names only records that leave.
-    /// A point record whose place a curve that stays states as its start, end
-    /// or center is no such loss, and neither is one whose place a point
-    /// entity of the sketch states: that curve or that point states the
-    /// place. Nor is a point the decoder built on such a record, which the
-    /// source states no record of. A point of type 6 or 8 stays where an
-    /// operation that keeps the type picks its whole sketch, and a helper
-    /// curve where a rib, a sweep, a sheet metal flange or an operation with a
-    /// thin-wall or sheet result does.
+    /// Sketch records that state a helper (a text record, a point record
+    /// whose selector has bit 0 set, a line, arc or circle record of selector
+    /// 1, 5, 8 or 13, a point record of type 2, 6, 8 or 19, or a point record
+    /// of selector 0 and point type 0), and the points the decoder derived on
+    /// such records, that the design leaves out with the value they state.
+    /// Such a record leaves where no profile loop uses it, no feature or name
+    /// names it, and every relation that names it has no value and names only
+    /// records that leave. A point record whose place a curve that stays
+    /// states as its start, end or center is no such loss, and neither is one
+    /// whose place a point entity of the sketch states: that curve or that
+    /// point states the place. Nor is a point the decoder built on such a
+    /// record, which the source states no record of. A point of type 6 or 8
+    /// stays where an operation that keeps the type picks its whole sketch,
+    /// and a helper curve where a rib, a sweep, a sheet metal flange or an
+    /// operation with a thin-wall or sheet result does.
     DesignSketchHelperLeftOut,
     /// A helper point record that stays a point of its sketch, which holds no
     /// separate sketch point for such a record: a relation with a value or
@@ -1138,7 +1139,6 @@ impl SldprtLossCode {
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
-            Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
@@ -1561,7 +1561,6 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
-            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
@@ -2100,7 +2099,6 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
-            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
@@ -2413,7 +2411,6 @@ mod tests {
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
-                "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",

@@ -5,22 +5,81 @@ use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;
 use cadmpeg_core::decode::View;
 
-pub(super) fn declared_body<'a>(bytes: &'a [u8], name: &str, schema: u16) -> Option<&'a [u8]> {
-    memchr::memmem::find_iter(bytes, name.as_bytes()).find_map(|at| {
-        let header = at.checked_sub(declaration::LEN)?;
-        if View::u16_le_at(bytes, header + declaration::TAG)? == u16::MAX
-            && View::u16_le_at(bytes, header + declaration::SCHEMA)? == schema
-            && usize::from(View::u16_le_at(bytes, header + declaration::NAME_LENGTH)?) == name.len()
-        {
-            bytes.get(at + name.len()..)
-        } else {
-            None
+/// One class declaration of a CAM member: the schema the class stores, and
+/// the body that the next declaration bounds.
+pub(super) struct Declared<'a> {
+    pub(super) schema: u16,
+    pub(super) body: &'a [u8],
+}
+
+/// The class a declaration at `at` states: its schema and its name.
+fn declaration_at(bytes: &[u8], at: usize) -> Option<(u16, &str)> {
+    if View::u16_le_at(bytes, at + declaration::TAG)? != u16::MAX {
+        return None;
+    }
+    let schema = View::u16_le_at(bytes, at + declaration::SCHEMA)?;
+    let name_length = usize::from(View::u16_le_at(bytes, at + declaration::NAME_LENGTH)?);
+    let start = at + declaration::LEN;
+    let name = bytes.get(start..start.checked_add(name_length)?)?;
+    if name.is_empty()
+        || !name
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+    {
+        return None;
+    }
+    std::str::from_utf8(name).ok().map(|name| (schema, name))
+}
+
+/// The first declaration of `name`: its schema, the offset of its body, the
+/// offset where the next declaration bounds that body, and whether the member
+/// declares `name` again.
+fn locate(bytes: &[u8], name: &str) -> Option<(u16, usize, usize, bool)> {
+    let last = bytes.len().checked_sub(declaration::LEN)?;
+    let mut first: Option<(u16, usize)> = None;
+    let mut end = None;
+    let mut again = false;
+    for at in 0..=last {
+        let Some((schema, declared)) = declaration_at(bytes, at) else {
+            continue;
+        };
+        if first.is_none() {
+            if declared == name {
+                first = Some((schema, at + declaration::LEN + name.len()));
+            }
+            continue;
         }
+        end.get_or_insert(at);
+        again |= declared == name;
+    }
+    let (schema, start) = first?;
+    Some((schema, start, end.unwrap_or(bytes.len()), again))
+}
+
+/// The body of the declaration of `name`. The schema it stores belongs to the
+/// class and differs between saves, so the class name selects the record.
+pub(super) fn declared<'a>(bytes: &'a [u8], name: &str) -> Option<Declared<'a>> {
+    let (schema, start, end, _) = locate(bytes, name)?;
+    Some(Declared {
+        schema,
+        body: bytes.get(start..end)?,
     })
 }
 
+/// Whether the member declares `name` more than once, so that its declaration
+/// selects one record of the class and no other.
+pub(super) fn declares_twice(bytes: &[u8], name: &str) -> bool {
+    locate(bytes, name).is_some_and(|(_, _, _, again)| again)
+}
+
+/// The workpiece box record body: the six bounds and no other bytes.
+const BOX_RECORD_BODY: usize = box_layout::Z_MAX + std::mem::size_of::<f64>();
+
 pub(super) fn box_bounds(bytes: &[u8]) -> Option<[f64; 6]> {
-    let body = declared_body(bytes, "MWBoundingBoxGeometry", 1)?;
+    let record = declared(bytes, "MWBoundingBoxGeometry")?;
+    if record.body.len() != BOX_RECORD_BODY {
+        return None;
+    }
     let mut bounds = [0.; 6];
     for (offset, value) in [
         box_layout::X_MIN,
@@ -33,7 +92,7 @@ pub(super) fn box_bounds(bytes: &[u8]) -> Option<[f64; 6]> {
     .into_iter()
     .zip(bounds.iter_mut())
     {
-        *value = View::f64_le_at(body, offset)?;
+        *value = View::f64_le_at(record.body, offset)?;
         if !value.is_finite() {
             return None;
         }
@@ -48,15 +107,15 @@ pub(super) fn crib(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<(u32, String)>, cadmpeg_core::CodecError> {
-    let Some(body) = declared_body(bytes, "CToolCribStruct", 4) else {
+    let Some(record) = declared(bytes, "CToolCribStruct") else {
         return Ok(None);
     };
-    let Some(identity) = View::u32_le_at(body, crib_prefix::IDENTITY) else {
+    let Some(identity) = View::u32_le_at(record.body, crib_prefix::IDENTITY) else {
         return Ok(None);
     };
     let mut reader = crate::carchive::reader::Reader::new(
         ctx,
-        body,
+        record.body,
         crib_prefix::LEN,
         std::collections::HashMap::new(),
         1,
@@ -73,10 +132,10 @@ pub(super) fn crib(
 
 pub(super) fn stock_offsets(bytes: &[u8]) -> Option<[f64; 6]> {
     use crate::layout::cam_workpiece_offset as layout;
-    let body = declared_body(bytes, "MWWorkpieceOffset", 1)?;
+    let record = declared(bytes, "MWWorkpieceOffset")?;
     let mut offsets = [0.; 6];
     for (index, value) in offsets.iter_mut().enumerate() {
-        *value = View::f64_le_at(body, layout::OFFSETS + index * 8)?;
+        *value = View::f64_le_at(record.body, layout::OFFSETS + index * 8)?;
         if !value.is_finite() {
             return None;
         }
@@ -88,10 +147,11 @@ pub(super) fn machine_label(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<String>, cadmpeg_core::CodecError> {
-    for (class, schema) in [("MWBaseMachine", 8), ("MWConfiguration", 3)] {
-        let Some(body) = declared_body(bytes, class, schema) else {
+    for class in ["MWBaseMachine", "MWConfiguration"] {
+        let Some(record) = declared(bytes, class) else {
             continue;
         };
+        let body = record.body;
         let head = &body[..body.len().min(machine_label_layout::LEN)];
         let Some(at) = memchr::memmem::find(head, &[0xff, 0xfe, 0xff]) else {
             continue;
@@ -117,14 +177,14 @@ pub(super) fn machine_label(
 
 /// The declared classes that may carry the machine label, in reading order.
 pub(super) fn label_declarations(bytes: &[u8]) -> Vec<&'static str> {
-    let declared: Vec<_> = [("MWBaseMachine", 8), ("MWConfiguration", 3)]
+    let classes: Vec<_> = ["MWBaseMachine", "MWConfiguration"]
         .into_iter()
-        .filter_map(|(class, schema)| declared_body(bytes, class, schema).map(|_| class))
+        .filter(|class| declared(bytes, class).is_some())
         .collect();
-    if declared.is_empty() {
+    if classes.is_empty() {
         vec!["MWMachine"]
     } else {
-        declared
+        classes
     }
 }
 
@@ -132,12 +192,12 @@ pub(super) fn mill_dimensions(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<(u32, [f64; 3])>, cadmpeg_core::CodecError> {
-    let Some(body) = declared_body(bytes, "CMillcStruct", 15) else {
+    let Some(record) = declared(bytes, "CMillcStruct") else {
         return Ok(None);
     };
     let mut reader = crate::carchive::reader::Reader::new(
         ctx,
-        body,
+        record.body,
         0,
         std::collections::HashMap::new(),
         1,
@@ -167,12 +227,12 @@ pub(super) fn mill_tail(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
 ) -> Result<Option<MillTail>, cadmpeg_core::CodecError> {
-    let Some(body) = declared_body(bytes, "CMillcStruct", 15) else {
+    let Some(record) = declared(bytes, "CMillcStruct") else {
         return Ok(None);
     };
     let mut reader = crate::carchive::reader::Reader::new(
         ctx,
-        body,
+        record.body,
         0,
         std::collections::HashMap::new(),
         1,
@@ -205,7 +265,7 @@ pub(super) fn mill_tail(
 
 #[cfg(test)]
 mod tests {
-    use super::{box_bounds, declared_body};
+    use super::{box_bounds, declared, declares_twice};
 
     fn declaration(name: &str, schema: u16, body: &[u8]) -> Vec<u8> {
         let mut bytes = u16::MAX.to_le_bytes().to_vec();
@@ -356,8 +416,37 @@ mod tests {
     }
 
     #[test]
-    fn class_name_without_a_matching_declaration_is_not_a_record() {
-        assert!(declared_body(b"MWBoundingBoxGeometry", "MWBoundingBoxGeometry", 1).is_none());
-        assert!(box_bounds(&declaration("MWBoundingBoxGeometry", 2, &[0; 48])).is_none());
+    fn class_name_without_a_declaration_prefix_is_not_a_record() {
+        assert!(declared(b"MWBoundingBoxGeometry", "MWBoundingBoxGeometry").is_none());
+        assert!(declared(&declaration("MWBoundingBoxGeometry", 1, &[0; 48]), "MWBox").is_none());
+    }
+
+    #[test]
+    fn a_box_record_is_read_where_its_body_holds_the_six_bounds() {
+        let bounds = [0.0_f64, 0.4, 0.0, 0.004, -0.35, 0.0];
+        let body: Vec<u8> = bounds.into_iter().flat_map(f64::to_le_bytes).collect();
+        assert_eq!(
+            box_bounds(&declaration("MWBoundingBoxGeometry", 1, &body)),
+            Some(bounds)
+        );
+        assert_eq!(
+            box_bounds(&declaration("MWBoundingBoxGeometry", 9, &body)),
+            Some(bounds)
+        );
+        let mut longer = body.clone();
+        longer.extend([0; 8]);
+        assert!(box_bounds(&declaration("MWBoundingBoxGeometry", 1, &longer)).is_none());
+    }
+
+    #[test]
+    fn a_class_declared_twice_keeps_the_body_before_the_second_declaration() {
+        let mut bytes = declaration("MWPost", 5, &[0x11; 4]);
+        bytes.extend(declaration("MWPost", 6, &[0x22; 4]));
+        assert_eq!(
+            declared(&bytes, "MWPost").map(|record| (record.schema, record.body.to_vec())),
+            Some((5, vec![0x11; 4]))
+        );
+        assert!(declares_twice(&bytes, "MWPost"));
+        assert!(!declares_twice(&bytes[..10], "MWPost"));
     }
 }

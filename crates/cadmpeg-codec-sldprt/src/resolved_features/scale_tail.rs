@@ -244,7 +244,7 @@ fn record(
         }
         IntervalRead::Several { accepted } => {
             losses.push(SldprtLossCode::FeatureScaleIntervalAmbiguous.note(format!(
-                "Scale name {name:?} interval holds {accepted} accepted tails; factors and center are not stored."
+                "Scale name {name:?} interval holds {accepted} accepted tails and states no factors of its own; the stream end states them where the object is the last of its stream."
             )));
         }
         IntervalRead::Unread { tag_assumed } => {
