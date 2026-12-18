@@ -478,6 +478,22 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** The construction meaning of mode values 2 and 3, the field that `control` = 1 changes, the role of each tail Boolean, and the sign of the turn in a form that survives a rebuild. A record whose mode value is 2 and one whose mode value is 3 in the same part, with the stored copies of each, would separate the two values. A part with a flagged tail whose copies are asymmetric about the seed would settle the flag.
 
+### DE-50. Rectangular-pattern direction controls 1, 2, and 3
+
+**Question.** What do direction controls 1, 2, and 3 of a rectangular-pattern direction select?
+
+**Known.** Section 13.6 states the slot of each control and the meaning of control 0. A pattern whose control 1, 2, or 3 is true does not fit the fixed-spacing construction this decoder states, so it stays native with `feature.rectangular-pattern-operands-native`. Where such a pattern carries one extra copy per place, its stored solid places the copies one stored spacing apart, so the spacing is the step between neighbours in that case.
+
+**Need.** The reference each control selects, and a stored-solid check that the copies follow from it, over at least three distinct designs and two releases.
+
+### DE-51. Parameter-driven instance counts
+
+**Question.** How does a neutral linear pattern bind a count that a parameter drives?
+
+**Known.** Section 13.6 defines the count binding record. A direction count whose integer variable a binding record references is driven by a parameter of type `264d8790d011f8d10008cabc0663dc09`. Such a parameter is dimensionless, its model value equals the count, and its identity is stable. The neutral count dimension binds a parameter of integer kind, and this decoder states every Inventor parameter as a quantity, so the count is stated as its value and the parameter identity is retained as the native option `inventor:count-parameter`.
+
+**Need.** A neutral statement that a count dimension may bind a dimensionless quantity whose value is integral, or a parameter kind that a count admits. Then state the count as that parameter and drop the native option.
+
 ### DE-37. Feature-label class `0009faf4d1110b2e60008eb801f31bb0` family and operands
 
 **Question.** Which construction does feature-label class `0009faf4d1110b2e60008eb801f31bb0` record, and which of its 21 property slots hold its faces, pull direction, fixed geometry, and draft angle?

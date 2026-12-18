@@ -674,6 +674,18 @@ pub(crate) mod pm_dc_pattern_suppression_prefix {
     pub(crate) const MARKER_KIND_VALUE: u16 = 0x3000;
 }
 
+/// Byte offsets for the `pm_dc_pattern_count_binding_body` record.
+///
+/// Spec §13.6. Record length 12 B.
+///
+/// ```text
+/// Offsets are relative to the end of the content header, which stores no stamps.
+/// ```
+pub(crate) mod pm_dc_pattern_count_binding_body {
+    /// Stated value of `marker` (`u32`). Spec §13.6.
+    pub(crate) const MARKER_VALUE: u32 = 0xffff_ffff;
+}
+
 /// Byte offsets for the `pm_dc_pattern_suppression_pair` record.
 ///
 /// Spec §13.6. Record length 8 B.

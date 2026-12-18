@@ -1039,6 +1039,30 @@ pub(crate) fn inventory(
             })
             .collect::<HashSet<_>>();
         for record in &table.records {
+            if record.type_id == pattern::COUNT_BINDING_TYPE {
+                if let Err(error) = inventory.pattern_operands.read_count_binding(
+                    ctx,
+                    segment.pair.token.as_str(),
+                    record.payload,
+                    version,
+                ) {
+                    if matches!(error, CodecError::ResourceLimit(_)) {
+                        return Err(error);
+                    }
+                    ctx.charge_entities(1, "admit Inventor PmDc feature issue")?;
+                    inventory.issues.push(RecordIssue {
+                        family: RecordIssueFamily::Feature {
+                            type_id: crate::record_identity::RecordTypeId::from_bytes(
+                                record.type_id,
+                            ),
+                        },
+                        segment_token: segment.pair.token.key().clone(),
+                        record_ordinal: record.ordinal,
+                        detail: crate::issue_detail(error)?,
+                    });
+                }
+                continue;
+            }
             if !operand_references.contains(&record.ordinal) || !pattern::is_operand(record.type_id)
             {
                 continue;

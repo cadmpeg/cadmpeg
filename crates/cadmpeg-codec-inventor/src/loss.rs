@@ -165,6 +165,8 @@ pub(crate) enum InventorLossCode {
     FeatureCircularPatternModeUnread,
     /// Circular patterns leave out copies that the record counts as places along the ring.
     FeatureCircularPatternOmissionsAssumed,
+    /// A direction of a rectangular pattern stores the distance from its first instance to its last; the instances are assumed to split that distance evenly (DE-50).
+    FeatureRectangularPatternWholeLengthAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,
     /// Thicken selections, construction controls, or thickness side remain native.
@@ -526,6 +528,8 @@ impl InventorLossCode {
             Self::FeatureCircularPatternModeUnread => "feature.circular-pattern-mode-unread",
             Self::FeatureCircularPatternOmissionsAssumed => {
                 "feature.circular-pattern-omissions-assumed"
+            Self::FeatureRectangularPatternWholeLengthAssumed => {
+                "feature.rectangular-pattern-whole-length-assumed"
             }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
@@ -814,6 +818,7 @@ impl InventorLossCode {
             | Self::FeatureCircularPatternAngleStepAssumed
             | Self::FeatureCircularPatternModeUnread
             | Self::FeatureCircularPatternOmissionsAssumed
+            | Self::FeatureRectangularPatternWholeLengthAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenAutomaticBlendingNative
@@ -1074,6 +1079,7 @@ mod tests {
                 "feature.circular-pattern-angle-step-assumed",
                 "feature.circular-pattern-mode-unread",
                 "feature.circular-pattern-omissions-assumed",
+                "feature.rectangular-pattern-whole-length-assumed",
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",

@@ -576,14 +576,18 @@ fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
             direction: Some(direction(-1.0, 0.0, 0.0)),
             spacing: positive(3.0),
             count: 4,
+            count_parameter: None,
             symmetric: false,
             second: Some(operation::LinearAxis {
                 direction: direction(0.0, 1.0, 0.0),
                 spacing: positive(5.0),
                 count: 2,
+                count_parameter: None,
                 symmetric: false,
+                whole_length: false,
             }),
             omitted: vec![[2, 1]],
+            whole_length: false,
         },
     }) else {
         panic!("pattern");
@@ -1465,9 +1469,11 @@ fn unsupported_symmetric_indices_stay_native() {
             direction: Some(direction(1.0, 0.0, 0.0)),
             spacing: positive(3.0),
             count: 3,
+            count_parameter: None,
             symmetric: true,
             second: None,
             omitted: Vec::new(),
+            whole_length: false,
         },
     };
     let (ir, losses) = projected(&recorded);
@@ -1845,6 +1851,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
 }
 
 mod pattern_pitches;
+mod pattern_runs;
 mod review;
 mod shell;
 

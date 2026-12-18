@@ -5058,6 +5058,37 @@ source = "spec"
 anchor = "stores the u16 pair `4, 0x3000` and a u32 count"
 
 [[record]]
+name = "pm_dc_pattern_count_binding_body"
+kind = "byte"
+section = "13.6"
+anchor = "binds an instance count to a parameter"
+size = 12
+note = "Offsets are relative to the end of the content header, which stores no stamps."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/pattern.rs"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "binds an instance count to a parameter"
+value = 0xFFFFFFFF
+
+[[record.field]]
+name = "parameter"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a reference to a parameter of type `264d8790d011f8d10008cabc0663dc09`"
+
+[[record.field]]
+name = "count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a reference to the integer variable `dfd51dbbd1116e72000817bd0663dc09`"
+
+[[record]]
 name = "pm_dc_pattern_suppression_pair"
 kind = "byte"
 section = "13.6"
