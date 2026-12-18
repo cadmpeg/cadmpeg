@@ -197,10 +197,24 @@ fn part_with_marks(keywords: &[u8], class: &str, record_mark: u32) -> Marked {
 
 /// [`part_with_marks`] with `config` as its `Contents/Config-0` stream.
 fn part_with_marks_stream(keywords: &[u8], config: &[u8], record_mark: u32) -> Marked {
+    use crate::test_support::carchive::held_mark_record_stream;
+
+    let resolved = held_mark_record_stream(record_mark, "Boss");
+    part_decoded(keywords, config, Some(&resolved))
+}
+
+/// [`part_decoded`] with `resolved` as its `Config-0-ResolvedFeatures` stream.
+fn part_with_marks_stream_parts(keywords: &[u8], config: &[u8], resolved: &[u8]) -> Marked {
+    part_decoded(keywords, config, Some(resolved))
+}
+
+/// [`part_with_marks_stream`] with `resolved` as its
+/// `Config-0-ResolvedFeatures` stream, or with no such stream where it is
+/// `None`: the configuration then holds its feature-input objects itself.
+fn part_decoded(keywords: &[u8], config: &[u8], resolved: Option<&[u8]>) -> Marked {
     use cadmpeg_parasolid::test_support::test_pmarks;
 
     use crate::loss::SldprtLossCode;
-    use crate::test_support::carchive::held_mark_record_stream;
     use crate::test_support::container::outer_header;
     use crate::test_support::parasolid::parasolid_with_body;
 
@@ -211,11 +225,13 @@ fn part_with_marks_stream(keywords: &[u8], config: &[u8], record_mark: u32) -> M
     source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
     source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
     source.extend(make_block(0x20, "Contents/Config-0", config));
-    source.extend(make_block(
-        0x21,
-        "Contents/Config-0-ResolvedFeatures",
-        &held_mark_record_stream(record_mark, "Boss"),
-    ));
+    if let Some(resolved) = resolved {
+        source.extend(make_block(
+            0x21,
+            "Contents/Config-0-ResolvedFeatures",
+            resolved,
+        ));
+    }
     let result = SldprtCodec
         .decode(
             &mut Cursor::new(native_envelope_fixture(&source)),
@@ -252,6 +268,25 @@ fn a_current_mark_at_the_last_feature_mark_reads_the_end() {
     let marked = part_with_marks(MARKED_KEYWORDS, "moPMarkRecord_c", CURRENT_MARK);
     assert_eq!(marked.unread, Vec::<String>::new());
     assert!(marked.inferred.is_empty(), "{:#?}", marked.inferred);
+    assert_eq!(timeline_rollback(&marked.ir), Some(&Rollback::End));
+}
+
+#[test]
+fn a_record_a_walk_read_to_the_end_names_its_position_without_a_class_index() {
+    use crate::test_support::carchive::declared_held_mark_record_stream;
+
+    let resolved = declared_held_mark_record_stream(CURRENT_MARK, "Boss");
+    let marked = part_with_marks_stream_parts(
+        MARKED_KEYWORDS,
+        &crate::test_support::carchive::config_object_stream_declaring("moOtherRecord_c"),
+        &resolved,
+    );
+    assert_eq!(marked.unread, Vec::<String>::new());
+    assert!(
+        marked.inferred.is_empty(),
+        "the walk read the record and its class, so no class index is inferred: {:#?}",
+        marked.inferred
+    );
     assert_eq!(timeline_rollback(&marked.ir), Some(&Rollback::End));
 }
 
