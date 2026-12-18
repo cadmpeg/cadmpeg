@@ -955,6 +955,22 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_record_zero_preset_without_its_zero_prefix_states_the_unit_with_the_prefix_loss() {
+        let (mut bytes, _) = settings_stream("meter", 0, "InchImperial");
+        let system_at = IndexedRecordOffsets::build(&bytes).offsets(30)[0];
+        bytes[system_at + 20] = 1;
+        let (unit, losses) = stated(&bytes);
+        assert_eq!(unit, Some(UnitSymbol::In));
+        assert_eq!(
+            losses
+                .iter()
+                .map(|loss| loss.code.clone())
+                .collect::<Vec<_>>(),
+            [F3dLossCode::SettingsLengthUnitPrefixAssumed.kind()]
+        );
+    }
+
+    #[test]
     fn a_conforming_collection_without_settings_states_its_custom_unit_with_the_loss() {
         let bytes = stream(["centimeter", "millimeter", "meter", "inch", "foot", "meter"]);
         let (unit, losses) = stated(&bytes);
