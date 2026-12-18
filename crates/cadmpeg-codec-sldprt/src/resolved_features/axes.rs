@@ -1422,7 +1422,8 @@ pub(crate) struct PlacedProfile<'a> {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum AxisSource {
     /// The chord of the one construction line of the sketch that its markers
-    /// mark as selected, whose ends the sketch stores, in millimetres.
+    /// mark as selected: its ends as the frame of the sketch projects them
+    /// into model space, in millimetres.
     SelectedChord([cadmpeg_ir::units::FinitePoint3; 2]),
     /// The sketch's origin together with an unreferenced point of its profile,
     /// a principal axis of the sketch, or the surfaces that the solid shares:

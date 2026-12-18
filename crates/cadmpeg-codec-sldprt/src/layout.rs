@@ -2592,7 +2592,7 @@ pub(crate) mod revolution_end_spec {
 /// Spec §2. Record length 6 B.
 ///
 /// ```text
-/// Offsets begin at the reverse-flag u32; the first direction's reference follows at +6.
+/// Offsets begin at the reverse-flag u32; the first direction's reference follows at +6. Where the display objects leave the reader four bytes into the record, the u32 and the two zero bytes precede that position and the separator stands there (§2.3).
 /// ```
 pub(crate) mod linear_pattern_reverse_flags {
     /// Record length in bytes. Spec §2.

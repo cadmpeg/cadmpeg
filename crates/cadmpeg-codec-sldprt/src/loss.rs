@@ -376,12 +376,22 @@ pub(crate) enum SldprtLossCode {
     /// Selected path curves form one chain or one cycle whose stored
     /// directions are not already one open chain, or the path is one full circle.
     FeatureSweepPathOrientationAssumed,
+    /// A sweep path in a spatial sketch reads the endpoint indices of a curve
+    /// record of a curve list as point-record positions, the basis that the
+    /// curve lists of a planar sketch establish. No stored result tests that
+    /// basis in a spatial sketch (open item EV-27).
+    FeatureSweepPathPointBasisAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
     /// A sweep cross-section comes from the source ID of a section component
     /// source record whose reference word at source +24 holds a feature
     /// identifier, not zero and not `ff ff ff ff` (open item DI-127).
     FeatureSweepSectionSourceAssumed,
+    /// A sweep object declares a `moGeneralCurveRef_w` whose child prefix reads
+    /// as a component profile and stores a section candidate that states no
+    /// class at another offset: the cross-section comes from the declared
+    /// reference, and no stored record states which of the two is the section.
+    FeatureSweepSectionDeclarationPreferred,
     /// An addressed Draft takes its operand roles from the wrapper order
     /// alone.
     FeatureDraftAddressedRolesAssumed,
@@ -1206,8 +1216,12 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepPathOrientationAssumed => "feature.sweep-path-orientation-assumed",
+            Self::FeatureSweepPathPointBasisAssumed => "feature.sweep-path-point-basis-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
             Self::FeatureSweepSectionSourceAssumed => "feature.sweep-section-source-assumed",
+            Self::FeatureSweepSectionDeclarationPreferred => {
+                "feature.sweep-section-declaration-preferred"
+            }
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
@@ -1635,8 +1649,10 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureSweepSectionSourceAssumed
+            | Self::FeatureSweepSectionDeclarationPreferred
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
@@ -2176,8 +2192,10 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
             | Self::FeatureSweepSectionSourceAssumed
+            | Self::FeatureSweepSectionDeclarationPreferred
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
@@ -2487,8 +2505,10 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-path-orientation-assumed",
+                "feature.sweep-path-point-basis-assumed",
                 "feature.sweep-merge-assumed",
                 "feature.sweep-section-source-assumed",
+                "feature.sweep-section-declaration-preferred",
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",

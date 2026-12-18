@@ -868,7 +868,6 @@ impl Reader<'_, '_> {
         let mut depth = u64::from(matches!(end.base, StateBase::Evaluation(_)));
         let mut chain = None;
         let mut identities = Cow::Borrowed(&[][..]);
-        let mut base_lists = None;
         let mut generated = None;
         for (index, delta) in line.deltas().iter().enumerate() {
             if joined.states.is_empty() {
@@ -946,13 +945,12 @@ impl Reader<'_, '_> {
                 let chain = match &mut chain {
                     Some(chain) => chain,
                     None => {
+                        identities = end.held.identities(self.names);
                         chain.insert(ChainBack::new(end.base.clone(), end.held.state(self.ctx)?))
                     }
                 };
                 let content = chain.push(id.clone(), state.held);
-                let base_lists =
-                    base_lists.get_or_insert_with(|| end.held.identities(self.names).into_owned());
-                identities = Cow::Owned(state_identities(base_lists, state.faces));
+                identities = Cow::Owned(state_identities(&identities, state.faces));
                 annotate_losses(&id, mark, state.losses, output.losses)?;
                 changed = false;
                 generated = None;

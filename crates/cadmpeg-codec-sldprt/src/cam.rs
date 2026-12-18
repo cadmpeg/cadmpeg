@@ -48,16 +48,16 @@ const READ_CLASSES: &[&str] = &[
 ];
 
 /// The charge for one CAM member, naming what its payload leaves native.
-fn member_loss(name: &str, bytes: &[u8]) -> Option<LossNote> {
+fn member_loss(name: &str, declarations: &records::Declarations<'_>) -> Option<LossNote> {
     let unread = match name {
         "ThirdPty/GSSLCAMWorksPDM" => {
             "the member states a product version and a build stamp and no CAM record, so both remain native"
                 .to_owned()
         }
-        "ThirdPty/GSSLMachineWorks" if records::declared(bytes, "MWSetup").is_some() => {
+        "ThirdPty/GSSLMachineWorks" if declarations.declared("MWSetup").is_some() => {
             "the owner objects and classes that no reader covers remain native".to_owned()
         }
-        "ThirdPty/GSSLMachineWorks" => match records::box_bounds(bytes) {
+        "ThirdPty/GSSLMachineWorks" => match records::box_bounds(declarations) {
             Some(bounds) => format!(
                 "the member states no setup record, so its workpiece box in metres {bounds:?} and its machine remain native"
             ),
@@ -68,10 +68,10 @@ fn member_loss(name: &str, bytes: &[u8]) -> Option<LossNote> {
         },
         _ => return None,
     };
-    Some(
-        SldprtLossCode::CamMemberUnsupported
-            .note(format!("{name}: {} payload bytes; {unread}", bytes.len())),
-    )
+    Some(SldprtLossCode::CamMemberUnsupported.note(format!(
+        "{name}: {} payload bytes; {unread}",
+        declarations.payload_len()
+    )))
 }
 
 pub(crate) fn losses(
@@ -83,36 +83,50 @@ pub(crate) fn losses(
         let Some(name) = section.name() else {
             continue;
         };
-        let bytes = section.payload();
-        losses.extend(member_loss(name, bytes));
+        if !matches!(
+            name,
+            "ThirdPty/GSSLCAMWorksPDM" | "ThirdPty/GSSLMachineWorks"
+        ) {
+            continue;
+        }
+        let declarations = records::Declarations::of(section.payload());
+        losses.extend(member_loss(name, &declarations));
         if name != "ThirdPty/GSSLMachineWorks" {
             continue;
         }
-        notes_for_unread_records(bytes, &mut losses);
-        if let Some(record) = records::declared(bytes, "CMillcStruct") {
+        notes_for_unread_records(&declarations, &mut losses);
+        if let Some(record) = declarations.declared("CMillcStruct") {
             let schema = record.schema;
             let mut read = Vec::new();
-            if let Some((selector, values)) = records::mill_dimensions(ctx, bytes)? {
+            if let Some((selector, values)) = records::mill_dimensions(ctx, &declarations)? {
                 read.push(format!(
                     "its prefix holds selector {selector} and three positive lengths in metres {values:?}"
                 ));
             }
-            if let Some((selectors, values)) = records::mill_tail(ctx, bytes)? {
+            if let Some((selectors, values)) = records::mill_tail(ctx, &declarations)? {
                 read.push(format!(
                     "its continuation holds selectors {selectors:?} and four finite scalars {values:?}"
                 ));
             }
-            if !read.is_empty() {
-                losses.push(SldprtLossCode::CamToolsNative.note(format!(
-                    "CMillcStruct schema {schema}: {}; field roles, repeated tools, corner radius, and station assignments remain unresolved",
-                    read.join("; ")
-                )));
-            }
-        }
-        if let Some((identity, crib_name)) = records::crib(ctx, bytes)? {
-            losses.push(SldprtLossCode::CamCribNative.note(format!(
-                "CToolCribStruct identity {identity}, name {crib_name}; the tools the crib holds are unread"
+            let read = if read.is_empty() {
+                "no field of it reads, so its selector, label, lengths, and scalars remain native"
+                    .to_owned()
+            } else {
+                read.join("; ")
+            };
+            losses.push(SldprtLossCode::CamToolsNative.note(format!(
+                "CMillcStruct schema {schema}: {read}; field roles, repeated tools, corner radius, and station assignments remain unresolved"
             )));
+        }
+        if declarations.declared("CToolCribStruct").is_some() {
+            let note = match records::crib(ctx, &declarations)? {
+                Some((identity, crib_name)) => format!(
+                    "CToolCribStruct identity {identity}, name {crib_name}; the tools the crib holds are unread"
+                ),
+                None => "CToolCribStruct identity and name do not read, so the tools the crib holds and their numbers remain native"
+                    .to_owned(),
+            };
+            losses.push(SldprtLossCode::CamCribNative.note(note));
         }
     }
     Ok(losses)
@@ -145,12 +159,13 @@ fn transfer_member(
     use cadmpeg_ir::process::stock::{BoxOffsets, StockRule, Wcs};
     use cadmpeg_ir::process::Choice;
     use cadmpeg_ir::scalar::Length;
-    if records::declared(bytes, "MWSetup").is_none() {
+    let declarations = records::Declarations::of(bytes);
+    if declarations.declared("MWSetup").is_none() {
         return Ok(());
     }
     let mut machine = None;
-    if records::declared(bytes, "MWMachine").is_some() {
-        let name = records::machine_label(ctx, bytes)?;
+    if declarations.declared("MWMachine").is_some() {
+        let name = records::machine_label(ctx, &declarations)?;
         let id = MachineId::mint(format!("sldprt:process:machine#{ordinal}")).map_err(|error| {
             cadmpeg_core::CodecError::malformed(format_args!("CAM machine identity: {error}"))
         })?;
@@ -162,7 +177,7 @@ fn transfer_member(
         } else {
             SldprtLossCode::CamMachineSelectionAssumed.note(format!(
                 "CAM setup selects the first declared machine; its name is unread because no label was found in {}; selection references and tool assignments remain unread",
-                records::label_declarations(bytes).join(", ")
+                records::label_declarations(&declarations).join(", ")
             ))
         });
         ir.process
@@ -181,7 +196,7 @@ fn transfer_member(
         machine = Some(id);
     }
 
-    let stock = match records::stock_offsets(bytes) {
+    let stock = match records::stock_offsets(&declarations) {
         Some(offsets) => {
             let dimensions =
                 offsets.map(|value| Length::new(value * 1000.).map(Dimension::Literal));
@@ -247,37 +262,37 @@ fn transfer_member(
     Ok(())
 }
 
-fn notes_for_unread_records(bytes: &[u8], notes: &mut Vec<LossNote>) {
+fn notes_for_unread_records(declarations: &records::Declarations<'_>, notes: &mut Vec<LossNote>) {
     append_unread_classes(
-        bytes,
+        declarations,
         notes,
         SldprtLossCode::CamSetupFrameNative,
         SETUP_FRAME_CLASSES,
         "the evaluated placement of the setup frame and the rotation about its axis are unread",
     );
     append_unread_classes(
-        bytes,
+        declarations,
         notes,
         SldprtLossCode::CamPostNative,
         POST_CLASSES,
         "the post-processor path and two label strings stay native because the member states no NC program that carries a post; the record's two selector words are unread",
     );
     append_unread_classes(
-        bytes,
+        declarations,
         notes,
         SldprtLossCode::CamToolsNative,
         TOOL_CLASSES,
         "tool membership, the tool and station numbers, and the cutter class are unread",
     );
     append_unread_classes(
-        bytes,
+        declarations,
         notes,
         SldprtLossCode::CamOperationsNative,
         OPERATION_CLASSES,
         "operation order and tool references are unread",
     );
     append_unread_classes(
-        bytes,
+        declarations,
         notes,
         SldprtLossCode::CamToolpathsNative,
         TOOLPATH_CLASSES,
@@ -291,7 +306,7 @@ fn notes_for_unread_records(bytes: &[u8], notes: &mut Vec<LossNote>) {
         .chain(TOOLPATH_CLASSES)
         .chain(READ_CLASSES)
         .copied()
-        .filter(|class| records::declares_twice(bytes, class))
+        .filter(|class| declarations.declares_twice(class))
         .collect();
     if !again.is_empty() {
         notes.push(SldprtLossCode::CamClassAnchorAssumed.note(format!(
@@ -302,7 +317,7 @@ fn notes_for_unread_records(bytes: &[u8], notes: &mut Vec<LossNote>) {
 }
 
 fn append_unread_classes(
-    bytes: &[u8],
+    declarations: &records::Declarations<'_>,
     notes: &mut Vec<LossNote>,
     code: SldprtLossCode,
     classes: &[&str],
@@ -311,7 +326,7 @@ fn append_unread_classes(
     let declared: Vec<_> = classes
         .iter()
         .copied()
-        .filter(|class| records::declared(bytes, class).is_some())
+        .filter(|class| declarations.declared(class).is_some())
         .collect();
     if !declared.is_empty() {
         notes.push(code.note(format!(
@@ -323,14 +338,16 @@ fn append_unread_classes(
 
 #[cfg(test)]
 mod tests {
-    use super::member_loss;
+    use super::{member_loss, records::Declarations};
 
     #[test]
     fn exact_cam_members_report_what_they_leave_native() {
-        let version = member_loss("ThirdPty/GSSLCAMWorksPDM", &[0; 284]).expect("version note");
+        let version = member_loss("ThirdPty/GSSLCAMWorksPDM", &Declarations::of(&[0; 284]))
+            .expect("version note");
         assert!(version.message.contains("product version"));
         assert!(version.message.contains("no CAM record"));
-        let archive = member_loss("ThirdPty/GSSLMachineWorks", &[0; 60]).expect("archive note");
+        let archive = member_loss("ThirdPty/GSSLMachineWorks", &Declarations::of(&[0; 60]))
+            .expect("archive note");
         assert!(archive.message.contains("no setup record"));
     }
 
@@ -338,8 +355,50 @@ mod tests {
     fn a_member_that_states_a_setup_names_its_other_classes() {
         let mut bytes = declaration("MWSetup", 5, &[0; 8]);
         bytes.extend(declaration("MWPost", 5, &[0; 8]));
-        let note = member_loss("ThirdPty/GSSLMachineWorks", &bytes).expect("archive note");
+        let note = member_loss("ThirdPty/GSSLMachineWorks", &Declarations::of(&bytes))
+            .expect("archive note");
         assert!(note.message.contains("owner objects and classes"));
+    }
+
+    /// The losses a part whose `GSSLMachineWorks` member is `member` reports.
+    fn tool_and_crib_notes(member: &[u8]) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        use crate::test_support::container::{make_block, native_envelope_fixture, outer_header};
+        use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
+        use cadmpeg_ir::codec::{Codec, DecodeOptions};
+        let partition =
+            parasolid_with_body("partition body", "SCH_SW_33103_11000", &triangle_body());
+        let mut source = outer_header();
+        source.extend(make_block(0x20, "Contents/Config-0-Partition", &partition));
+        source.extend(make_block(0x20, "ThirdPty/GSSLMachineWorks", member));
+        let decoded = crate::SldprtCodec
+            .decode(
+                &mut std::io::Cursor::new(native_envelope_fixture(&source)),
+                &DecodeOptions::default(),
+            )
+            .expect("the CAM member decodes");
+        decoded.report().losses.clone()
+    }
+
+    #[test]
+    fn a_declared_tool_record_that_does_not_read_keeps_its_charge() {
+        let notes = tool_and_crib_notes(&declaration("CMillcStruct", 15, &[0; 4]));
+        let tools: Vec<_> = notes
+            .iter()
+            .filter(|note| note.code == super::SldprtLossCode::CamToolsNative.note("").code)
+            .collect();
+        assert_eq!(tools.len(), 1, "{notes:#?}");
+        assert!(tools[0].message.contains("no field of it reads"));
+    }
+
+    #[test]
+    fn a_declared_crib_record_that_does_not_read_keeps_its_charge() {
+        let notes = tool_and_crib_notes(&declaration("CToolCribStruct", 3, &[0x11; 3]));
+        let crib: Vec<_> = notes
+            .iter()
+            .filter(|note| note.code == super::SldprtLossCode::CamCribNative.note("").code)
+            .collect();
+        assert_eq!(crib.len(), 1, "{notes:#?}");
+        assert!(crib[0].message.contains("do not read"));
     }
 
     #[test]
@@ -356,7 +415,7 @@ mod tests {
             bytes.extend(declaration(name, schema, &[]));
         }
         let mut notes = Vec::new();
-        super::notes_for_unread_records(&bytes, &mut notes);
+        super::notes_for_unread_records(&Declarations::of(&bytes), &mut notes);
         let expected = [
             super::SldprtLossCode::CamSetupFrameNative,
             super::SldprtLossCode::CamPostNative,
@@ -375,7 +434,7 @@ mod tests {
         let mut bytes = declaration("MWPost", 5, &[]);
         bytes.extend(b"private-selector-path");
         let mut notes = Vec::new();
-        super::notes_for_unread_records(&bytes, &mut notes);
+        super::notes_for_unread_records(&Declarations::of(&bytes), &mut notes);
         assert_eq!(notes.len(), 1);
         assert_eq!(
             notes[0],
@@ -396,7 +455,10 @@ mod tests {
         ] {
             for schema in [1_u16, 4, 5, 6, 40] {
                 let mut notes = Vec::new();
-                super::notes_for_unread_records(&declaration(name, schema, &[]), &mut notes);
+                super::notes_for_unread_records(
+                    &Declarations::of(&declaration(name, schema, &[])),
+                    &mut notes,
+                );
                 assert_eq!(notes.len(), 1, "{name} schema {schema}");
                 assert_eq!(notes[0].code, expected.note("").code);
             }
@@ -408,7 +470,10 @@ mod tests {
         for name in ["MWActiveToolSet", "MWToolStation", "MWTool"] {
             for schema in [2_u16, 3, 8, 12, 13, 18] {
                 let mut notes = Vec::new();
-                super::notes_for_unread_records(&declaration(name, schema, &[]), &mut notes);
+                super::notes_for_unread_records(
+                    &Declarations::of(&declaration(name, schema, &[])),
+                    &mut notes,
+                );
                 assert_eq!(notes.len(), 1, "{name} schema {schema}");
                 assert_eq!(
                     notes[0],
@@ -425,7 +490,7 @@ mod tests {
         let mut bytes = declaration("MWPost", 5, &[]);
         bytes.extend(declaration("MWPost", 5, &[]));
         let mut notes = Vec::new();
-        super::notes_for_unread_records(&bytes, &mut notes);
+        super::notes_for_unread_records(&Declarations::of(&bytes), &mut notes);
         assert_eq!(notes.len(), 2);
         assert_eq!(
             notes[1],
@@ -442,7 +507,7 @@ mod tests {
             "ThirdPty/GSSLMachineWorksNote",
             "ThirdPty/GSSLMach",
         ] {
-            assert!(member_loss(name, &[0; 284]).is_none());
+            assert!(member_loss(name, &Declarations::of(&[0; 284])).is_none());
         }
     }
 

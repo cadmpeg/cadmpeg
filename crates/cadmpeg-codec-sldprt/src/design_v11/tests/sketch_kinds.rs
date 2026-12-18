@@ -949,7 +949,7 @@ fn helper_records_that_leave_charge_only_for_the_value_the_design_lacks() {
         note.code,
         crate::loss::SldprtLossCode::DesignSketchHelperLeftOut.kind()
     );
-    assert!(note.message.starts_with("1 helper records leave"));
+    assert!(note.message.starts_with("1 helper record leaves"));
     assert!(note.message.contains("test:alone"));
     assert!(!note.message.contains("test:folded"));
     assert!(!note.message.contains("test:restated"));

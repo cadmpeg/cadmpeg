@@ -1167,6 +1167,27 @@ fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_a
 }
 
 #[test]
+fn a_jump_that_passes_over_bytes_records_that_the_walk_passed_them_over() {
+    let mut bytes = declaration_bytes("mxAhead_c");
+    bytes.extend_from_slice(&tagged_word());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    assert!(!reader.jumped);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert!(reader.jumped, "the walk passed over bytes it did not read");
+
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.p = 4;
+    reader.jump(4).expect("the jump stays");
+    assert!(
+        !reader.jumped,
+        "a jump to the read position passes over nothing"
+    );
+}
+
+#[test]
 fn a_jump_to_or_before_the_read_position_counts_nothing() {
     let mut bytes = declaration_bytes("mxBack_c");
     bytes.extend_from_slice(&tagged_word());

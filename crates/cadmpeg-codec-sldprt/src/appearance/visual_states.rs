@@ -301,10 +301,12 @@ fn faces_with_words(
         .collect()
 }
 
-/// The words of an identity object's own-word run, longest first. The object
-/// can end up to two words before the record it targets (`sldprt.md` §8).
+/// The words of an identity object's own-word run, longest first, at least one
+/// word. The object can end up to two words before the record it targets
+/// (`sldprt.md` §8). A run that compares no word names a face on the producer
+/// and the timestamp alone, which the record does not state.
 fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
-    (0..=own.len() / 4)
+    (1..=own.len() / 4)
         .rev()
         .map(move |words| &own[..4 * words])
 }

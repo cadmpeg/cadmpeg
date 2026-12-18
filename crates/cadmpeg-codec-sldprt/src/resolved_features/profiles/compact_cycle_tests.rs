@@ -144,6 +144,43 @@ fn a_replaced_sketch_takes_its_crossing_charge_with_it() {
     assert!(losses[0].message.contains(marker.as_str()));
 }
 
+/// A sketch id that is the prefix of another id: forgetting the shorter one
+/// keeps the charge of the longer, which is another sketch of the document.
+#[test]
+fn a_replaced_sketch_keeps_the_charges_of_a_sketch_whose_id_extends_its_own() {
+    let shorter =
+        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:3").unwrap();
+    let longer =
+        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
+    let crossing = |sketch: &cadmpeg_ir::design::ids::SketchId| {
+        crate::loss::SldprtLossCode::SketchProfileCrossingKept.note(format!(
+            "Sketch {sketch} profile crosses itself and is kept"
+        ))
+    };
+    let mut losses = vec![crossing(&shorter), crossing(&longer)];
+    super::forget_sketch_notes(&mut losses, &shorter);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].message, crossing(&longer).message);
+}
+
+/// Every charge that names the replaced sketch goes, not the crossing charge
+/// alone.
+#[test]
+fn a_replaced_sketch_takes_every_charge_that_names_it() {
+    let sketch =
+        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#compact:1:30").unwrap();
+    let mut losses = vec![
+        crate::loss::SldprtLossCode::SketchPlaneBindingAssumed.note(format!(
+            "Sketch {sketch} takes the plane of the face it lies on"
+        )),
+        crate::loss::SldprtLossCode::SketchCurveRecordUnread.note(format!(
+            "Sketch {sketch} holds a curve record that reads no curve"
+        )),
+    ];
+    super::forget_sketch_notes(&mut losses, &sketch);
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
 #[test]
 fn compact_cycle_projection_admits_a_simple_closed_trapezoid() {
     let (history, mut lane, feature) =

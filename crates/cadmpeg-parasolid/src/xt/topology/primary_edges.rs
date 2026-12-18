@@ -515,8 +515,9 @@ impl Graph {
 ///
 /// The list follows `docs/formats/parasolid.md` §4.3: the assembly, key,
 /// procedural surface, procedural curve, and helix families. The LIST,
-/// `POINTER_LIS_BLOCK`, WORLD, and `GEOMETRIC_OWNER` families hold links and
-/// counters alone, so they state no model content and report no fact.
+/// `POINTER_LIS_BLOCK`, WORLD, and `GEOMETRIC_OWNER` records name nodes that
+/// keep their own records and hold no coordinate, no name, and no count of
+/// model content, so they report no fact.
 const UNREAD_PRIMARY_FAMILIES: [u16; 9] = [10, 11, 102, 120, 121, 122, 130, 163, 184];
 
 /// Counts the framed unread-family nodes of one stream by node type.

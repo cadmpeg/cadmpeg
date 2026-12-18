@@ -445,3 +445,30 @@ fn a_cosmetic_thread_block_tail_without_its_frame_object_charges_the_layout() {
     assert!(result.is_ok());
     assert_eq!(assumptions, 1);
 }
+
+#[test]
+fn a_cosmetic_thread_block_tail_before_11000_is_confirmed_by_an_edge_object() {
+    for version in [9000, 10000] {
+        let mut own = vec![0_u8; 2];
+        own.extend(b"\xff\xff\x01\x00\x0c\x00moCompEdge_c".to_vec());
+        let bytes = feature_with_own(version, &own);
+        let object = bytes.len() - own.len() + 2;
+        let (result, at, assumptions) =
+            read_block_tail(&bytes, Some(version), "moCosmeticThread_c");
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(at, object, "{version}");
+        assert_eq!(assumptions, 0, "{version}");
+    }
+}
+
+#[test]
+fn a_cosmetic_thread_block_tail_before_11000_with_another_object_charges_the_layout() {
+    for version in [9000, 10000] {
+        let mut own = vec![0_u8; 2];
+        own.extend(next_object());
+        let bytes = feature_with_own(version, &own);
+        let (result, _, assumptions) = read_block_tail(&bytes, Some(version), "moCosmeticThread_c");
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(assumptions, 1, "{version}");
+    }
+}

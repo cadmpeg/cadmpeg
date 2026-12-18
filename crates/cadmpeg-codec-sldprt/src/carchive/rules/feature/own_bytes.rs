@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The confirmation of a feature block's tail end from the class's own bytes (§2.3).
 
-use super::{bodyhead, folder_zeros, objat, ver_or, THREAD_FRAME_LEAD};
+use super::{bodyhead, folder_zeros, isclass, objat, ver_or, THREAD_FRAME_LEAD};
 use crate::carchive::reader::Reader;
 use crate::layout::{
     fillet_own_bytes as own, fillet_own_tail as rest_table, folder_block_own_word as folder_own,
@@ -12,6 +12,10 @@ use crate::layout::{
 /// The `swVersion` from which a folder class writes u32 `0` after its block tail, before its own
 /// bytes (§2.3).
 const FOLDER_OWN_WORD_VERSION: u32 = 11000;
+
+/// The `swVersion` from which the first object of a cosmetic thread's frame is of any class the
+/// file declares; below it that object is a `moCompEdge_c` edge (§2.3).
+const THREAD_FRAME_ANY_CLASS_VERSION: u32 = 11000;
 
 /// Whether the bytes after a feature block confirm that its tail ends at `at`: the class's own
 /// bytes stand there and the object after them opens (§2.3).
@@ -155,10 +159,17 @@ fn selection_set_folder_tail(reader: &Reader<'_>, at: usize) -> bool {
 }
 
 /// Whether a cosmetic thread's block end is followed by the u16 `0` of [`THREAD_FRAME_LEAD`] and
-/// the first object of the thread's frame (§2.3). The object is a `moCompEdge_c` edge below
-/// `swVersion` 11000 and a frame object of any class from it.
+/// the first object of the thread's frame (§2.3). Below [`THREAD_FRAME_ANY_CLASS_VERSION`] that
+/// object is a `moCompEdge_c` edge; from it, a frame object of any class the file declares.
 fn thread_frame_tail(reader: &Reader<'_>, at: usize) -> bool {
-    reader.zeros(at, THREAD_FRAME_LEAD) && objat(reader, at + THREAD_FRAME_LEAD)
+    if !reader.zeros(at, THREAD_FRAME_LEAD) {
+        return false;
+    }
+    let frame = at + THREAD_FRAME_LEAD;
+    if ver_or(reader, u32::MAX) < THREAD_FRAME_ANY_CLASS_VERSION {
+        return isclass(reader, frame, &["moCompEdge_c"]).is_ok_and(|edge| edge);
+    }
+    objat(reader, frame)
 }
 
 /// The u32 `3` that names a fillet in its own bytes; a chamfer writes `0` there (§2.3).

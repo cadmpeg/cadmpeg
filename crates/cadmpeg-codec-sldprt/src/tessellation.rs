@@ -1181,9 +1181,9 @@ fn bounded_metadata_end(payload: &[u8], face: &DisplayFace, next: Option<&Displa
 
 /// The nonzero face key `K` at `M+0x64` of table `index`, in either header form (spec §8).
 ///
-/// The Boolean word at `M+0x60` states no part of the join, so a table keeps
-/// its key under either value. A word outside the Boolean range says the
-/// interval is no supported metadata block.
+/// The Boolean word `S` at `M+0x60` states no part of the join, so a table
+/// keeps its key under either value. A word outside the values of a Boolean
+/// cell states no supported metadata block, so the table carries no key.
 pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usize) -> Option<u32> {
     let face = faces.get(index)?;
     let start = face.metadata.start();

@@ -20,6 +20,11 @@ pub(super) enum Assumption {
     /// An unframed spatial line with an identifier trailer, read by one-based
     /// position in the primary-point roster.
     Roster,
+    /// The endpoint indices of a curve record of a curve list of a spatial
+    /// sketch, read as point-record positions by the basis that the curve
+    /// lists of a planar sketch establish. No stored result tests that basis
+    /// in a spatial sketch.
+    PointBasis,
     /// The selected curves form one chain or one cycle, but their stored
     /// directions are not already one open chain. A path of one full circle
     /// uses the same reading.
@@ -301,9 +306,10 @@ pub(super) fn spatial(
         };
         // The endpoint indices of a curve record of a curve list are
         // point-record positions in a spatial sketch as in a planar one
-        // (`docs/formats/sldprt.md` §2.3), so this branch states no assumption.
+        // (`docs/formats/sldprt.md` §2.3), and no stored result tests that
+        // basis in a spatial sketch.
         let assumed = if sketch.is_some() {
-            None
+            Some(Assumption::PointBasis)
         } else {
             identifier_trailer_line(payload, offset).then_some(Assumption::Roster)
         };

@@ -177,15 +177,25 @@ fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
     if lost.is_empty() {
         return None;
     }
+    let (record, stated, them) = if lost.len() == 1 {
+        ("record leaves", "it states", "it")
+    } else {
+        ("records leave", "they state", "them")
+    };
+    let (relation, names, leave) = if left.relations.len() == 1 {
+        ("relation", "names", "leaves")
+    } else {
+        ("relations", "name", "leave")
+    };
     Some(SldprtLossCode::DesignSketchHelperLeftOut.note(format!(
-        "{} helper records leave the design with the value they state: a point record whose \
-         place no point and no curve of its sketch states (of selector bit 0 set, of point \
-         type 2, 6, 8 or 19, or of selector 0 and point type 0), a line, arc or circle record of \
-         selector 1, 5, 8 or 13, a text record, or a curve handle whose slot selects a record \
-         that its sketch's curve list does not hold. No profile loop, feature or name and \
-         no relation with a value names them, and no relation without a value names one of \
-         them together with an entity that stays. The {} relations without a value that name \
-         only records that left leave with them: {}",
+        "{} helper {record} the design with the value {stated}: a point record whose place no \
+         point and no curve of its sketch states, whether it is of point type 2, 6, 8 or 19, of \
+         selector 0 and point type 0, or of a selector that has bit 0 set; a line, arc or circle \
+         record of selector 1, 5, 8 or 13; a text record; or a curve handle whose slot selects \
+         a record that its sketch's curve list does not hold. No profile loop, feature or name \
+         and no relation with a value names {them}, and no relation without a value names \
+         {them} together with an entity that stays. The {} {relation} without a value that \
+         {names} only records that left {leave} with {them}: {}",
         lost.len(),
         left.relations.len(),
         typed::listed(lost.iter().map(|id| id.as_str().to_owned())),
