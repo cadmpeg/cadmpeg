@@ -9970,6 +9970,31 @@ source = "spec"
 anchor = "the version at +42"
 
 [[record]]
+name = "box_plane_value_tail"
+kind = "byte"
+section = "Sketch objects"
+anchor = "A box form can instead write eleven f64 values and then a zero byte before the next object"
+size = 89
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
+note = "The bytes a box-form plane writes after the f64 `1` of its frame. No field of the plane states how many values follow, so a decoder that reads the record asserts the count."
+
+[[record.field]]
+name = "values"
+offset = 0
+type = "f64[11]"
+source = "spec"
+anchor = "eleven f64 values"
+
+[[record.field]]
+name = "zero"
+offset = 88
+type = "u8"
+source = "spec"
+anchor = "a zero byte before the next object"
+value = 0
+
+[[record]]
 name = "sketch_dimension_tail_before_8000"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs"
 kind = "byte"
