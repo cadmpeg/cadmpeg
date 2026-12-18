@@ -177,6 +177,29 @@ fn a_pointer_that_names_the_wrong_class_is_refused() {
     assert!(matches!(reader.obj(None), Err(Stop::Bad(_))));
 }
 
+/// A pointer that fills no object names the bytes the pointer starts at, for the six-byte long
+/// back-reference as for the one-word forms.
+#[test]
+fn a_pointer_that_fills_no_object_names_the_pointer_position() {
+    for bytes in [
+        vec![0xff, 0x7f, 0x05, 0x00, 0x00, 0x00],
+        vec![0x05, 0x00],
+        vec![0x00, 0x00],
+    ] {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert!(
+            matches!(
+                reader.obj(None),
+                Err(Stop::Bad(ref message)) if message.ends_with("at +0")
+            ),
+            "{bytes:?}"
+        );
+    }
+}
+
 /// The walk that types lane scalars reads `value_at`, the offset of the
 /// parameter's value, and the parameter's class. Each parameter class carries
 /// it at the same offset: tag, name object, named-object header, u16 `0`.

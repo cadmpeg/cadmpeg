@@ -7950,7 +7950,6 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     reader.cstring()?;
     hole_data::read_catalog_words(reader)?;
     let catalog_data = if hole_data::take_short_catalog_prefix(reader) {
-        hole_data::read_zero_suffix(reader, "hole short catalogue suffix")?;
         Vec::new()
     } else {
         let native = hole_data::read_catalog_tail(reader)?;

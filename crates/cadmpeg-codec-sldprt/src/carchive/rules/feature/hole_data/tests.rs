@@ -271,7 +271,7 @@ fn a_record_end_without_its_word_is_bytes_of_zero_and_one_before_the_next_object
 }
 
 #[test]
-fn a_record_end_without_its_word_refuses_a_far_object_an_other_byte_and_a_missing_object() {
+fn a_record_end_without_its_word_refuses_a_far_object_another_byte_and_a_missing_object() {
     // The next object stands farther than the record's lead can reach.
     let far = record_lead(&[0; 64], &[1, 128]);
     assert!(record_end_from(&far).is_err());

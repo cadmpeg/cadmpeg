@@ -76,6 +76,15 @@ fn dimension_head() -> Vec<u8> {
     bytes
 }
 
+/// The bytes a dimension writes after its parameter block where no handle run ends it: the later
+/// layout reads them to the next object, the layout below swVersion 8000 reads [`short_tail`].
+const LATER_TAIL: usize = 34;
+
+/// The end of a dimension in the later layout: its parameter block and [`LATER_TAIL`] bytes.
+fn later_end() -> usize {
+    dimension_head().len() + LATER_TAIL
+}
+
 /// The tail of a dimension below swVersion 8000, then u16 `7`.
 fn short_tail() -> Vec<u8> {
     vec![1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 7, 0]
@@ -111,8 +120,7 @@ fn a_dimension_at_swversion_8000_does_not_read_the_short_tail() {
         pntpntdist(reader).expect("dimension");
         reader.p
     });
-    // The later layout reads the 34 bytes after the parameter block.
-    assert_eq!(end, 74);
+    assert_eq!(end, later_end());
 }
 
 /// A point handle and an entity handle that declare their classes (indices 1 to 4), a point
@@ -145,7 +153,7 @@ fn a_handle_below_swversion_7000_writes_six_bytes_after_its_class() {
     bytes.extend(0x8001_u16.to_le_bytes());
     bytes.extend(&handle_body()[..6]);
     bytes.extend(short_tail());
-    for (version, end) in [(6000, bytes.len() - 2), (7000, 74)] {
+    for (version, end) in [(6000, bytes.len() - 2), (7000, later_end())] {
         let read = with_reader(&bytes, 0, version, |reader| {
             pntpntdist(reader).expect("dimension");
             reader.p
@@ -223,8 +231,7 @@ fn a_short_tail_with_a_word_outside_one_to_three_is_not_read() {
             pntpntdist(reader).expect("dimension");
             reader.p
         });
-        // The later layout reads the 34 bytes after the parameter block.
-        assert_eq!(end, 74, "{words:?}");
+        assert_eq!(end, later_end(), "{words:?}");
     }
 }
 
