@@ -1198,6 +1198,9 @@ pub(crate) fn enrich_history_sweep_profiles(
             let declared = stated
                 .iter()
                 .filter_map(|(_, prefix)| *prefix)
+                .filter(|prefix| {
+                    component_profile_source_at(&lane.native_payload[..end], *prefix).is_some()
+                })
                 .collect::<Vec<_>>();
             let mut profile_offset = None;
             let mut ambiguous_offset = false;
@@ -1218,7 +1221,9 @@ pub(crate) fn enrich_history_sweep_profiles(
                 }
             };
             for (offset, prefix) in stated {
-                observe_offset(offset);
+                // The child prefix is the subject of the retained identity, in
+                // the declared form and the classless form alike.
+                observe_offset(prefix.unwrap_or(offset));
                 if let Some((value, identifier)) = prefix
                     .and_then(|prefix| sweep_section_source_at(&lane.native_payload[..end], prefix))
                 {
@@ -1228,45 +1233,49 @@ pub(crate) fn enrich_history_sweep_profiles(
                     }
                 }
             }
-            if let Some(scan_end) = end.checked_sub(16) {
-                for offset in start..scan_end {
-                    if compact_general_curve_ref_at(&lane.native_payload[..end], offset) {
-                        observe_offset(offset);
-                    }
-                    if compact_profile_general_curve_ref_at(&lane.native_payload[..end], offset) {
-                        observe_offset(offset);
-                        let stated =
-                            sweep_section_source_at(&lane.native_payload[..end], offset + 6);
-                        if let Some((value, identifier)) = stated {
-                            observe_source(value);
-                            if identifier {
-                                identified.insert(feature_id.clone());
+            // A declared class states the section of its object. The forms that
+            // state no class are read only where no declaration states a
+            // prefix, so a second candidate cannot withdraw a stated section.
+            if declared.is_empty() {
+                if let Some(scan_end) = end.checked_sub(16) {
+                    for offset in start..scan_end {
+                        if compact_general_curve_ref_at(&lane.native_payload[..end], offset) {
+                            observe_offset(offset);
+                        }
+                        if compact_profile_general_curve_ref_at(&lane.native_payload[..end], offset)
+                        {
+                            observe_offset(offset);
+                            let stated =
+                                sweep_section_source_at(&lane.native_payload[..end], offset + 6);
+                            if let Some((value, identifier)) = stated {
+                                observe_source(value);
+                                if identifier {
+                                    identified.insert(feature_id.clone());
+                                }
                             }
                         }
                     }
                 }
-            }
-            let section_end = super::sweeps::read::first_wire_contact_body(
-                &lane.native_payload[..end],
-                start,
-                end,
-            )
-            .unwrap_or(end)
-            .min(end);
-            for offset in start..section_end {
-                if compact_child_prefix_at(&lane.native_payload[..end], offset)
-                    || declared.contains(&offset)
-                {
-                    continue;
-                }
-                if identified_section_prefix_at(&lane.native_payload[..end], offset) {
-                    observe_offset(offset);
-                    if let Some((value, identifier)) =
-                        sweep_section_source_at(&lane.native_payload[..end], offset)
-                    {
-                        observe_source(value);
-                        if identifier {
-                            identified.insert(feature_id.clone());
+                let section_end = super::sweeps::read::first_wire_contact_body(
+                    &lane.native_payload[..end],
+                    start,
+                    end,
+                )
+                .unwrap_or(end)
+                .min(end);
+                for offset in start..section_end {
+                    if compact_child_prefix_at(&lane.native_payload[..end], offset) {
+                        continue;
+                    }
+                    if identified_section_prefix_at(&lane.native_payload[..end], offset) {
+                        observe_offset(offset);
+                        if let Some((value, identifier)) =
+                            sweep_section_source_at(&lane.native_payload[..end], offset)
+                        {
+                            observe_source(value);
+                            if identifier {
+                                identified.insert(feature_id.clone());
+                            }
                         }
                     }
                 }

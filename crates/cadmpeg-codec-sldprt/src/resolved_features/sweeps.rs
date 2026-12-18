@@ -266,13 +266,17 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
         if offset < start || offset >= contact {
             continue;
         }
-        let prefix = declared_general_curve_profile_prefix(scoped, offset)
-            .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
-        stated.push((offset, prefix));
+        stated.push((
+            offset,
+            declared_general_curve_profile_prefix(scoped, offset),
+        ));
     }
+    // A declaration states the section of its object where its source record
+    // reads as a component profile.
     let declared = stated
         .iter()
         .filter_map(|(_, prefix)| *prefix)
+        .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some())
         .collect::<Vec<_>>();
     let mut seen_offset = None;
     let mut seen_prefix = None;
@@ -293,31 +297,38 @@ fn used_section_prefix(lane: &FeatureInputLane, start: usize, end: usize) -> Opt
         }
     };
     for (offset, prefix) in stated {
-        observe(offset, prefix);
+        // A declaration and the classless form at its child prefix name the
+        // same child, so a declaration that states a prefix is observed at it.
+        observe(prefix.unwrap_or(offset), prefix);
     }
-    if let Some(scan_end) = contact.checked_sub(16) {
-        let scan_end = scan_end.min(scoped.len());
-        for offset in start..scan_end {
-            if compact_general_curve_ref_at(scoped, offset) {
-                observe(offset, None);
-            }
-            if compact_profile_general_curve_ref_at(scoped, offset) {
-                let prefix = offset.checked_add(6);
-                let resolved =
-                    prefix.filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
-                observe(offset, resolved);
+    // A declared class states the section of its object. The forms that state
+    // no class are read only where no declaration states a prefix, so a second
+    // candidate cannot withdraw a section the object states.
+    if declared.is_empty() {
+        if let Some(scan_end) = contact.checked_sub(16) {
+            let scan_end = scan_end.min(scoped.len());
+            for offset in start..scan_end {
+                if compact_general_curve_ref_at(scoped, offset) {
+                    observe(offset, None);
+                }
+                if compact_profile_general_curve_ref_at(scoped, offset) {
+                    let prefix = offset.checked_add(6);
+                    let resolved = prefix
+                        .filter(|prefix| component_profile_source_at(scoped, *prefix).is_some());
+                    observe(offset, resolved);
+                }
             }
         }
-    }
-    let section_end = read::first_wire_contact_body(scoped, start, contact)
-        .unwrap_or(contact)
-        .min(scoped.len());
-    for offset in start..section_end {
-        if compact_child_prefix_at(scoped, offset) || declared.contains(&offset) {
-            continue;
-        }
-        if identified_section_prefix_at(scoped, offset) {
-            observe(offset, Some(offset));
+        let section_end = read::first_wire_contact_body(scoped, start, contact)
+            .unwrap_or(contact)
+            .min(scoped.len());
+        for offset in start..section_end {
+            if compact_child_prefix_at(scoped, offset) {
+                continue;
+            }
+            if identified_section_prefix_at(scoped, offset) {
+                observe(offset, Some(offset));
+            }
         }
     }
     (!ambiguous).then_some(seen_prefix).flatten()

@@ -2192,6 +2192,9 @@ pub(crate) fn emit_topology(
         } else {
             false
         };
+        // A cut the chain of this FACE reaches stays reported beside the give-up
+        // of the LOOP it stops at: the two issues name different records, and
+        // the FACE loses the loops after the cut either way.
         if let Some(cut @ FaceLoopFailure::LoopChainCut { .. }) = later_cuts.remove(&pending.xmt) {
             projection_issues.push(XtProjectIssue::FaceLoopUnresolved {
                 stream: stream_index,

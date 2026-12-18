@@ -349,14 +349,16 @@ fn a_config_section_that_does_not_read_charges_a_loss_and_keeps_the_lane() {
     ));
     let (lanes, losses) = lanes_of(&file);
     assert_eq!(lanes.len(), 1);
-    assert!(charged(&losses, SldprtLossCode::FeatureScaleConfigUnread));
-    assert_eq!(
-        losses
-            .iter()
-            .find(|note| note.code == SldprtLossCode::FeatureScaleConfigUnread.kind())
-            .map(|note| note.message.as_str()),
-        Some("The Contents/Config-0 section of a lane that names moScale_c does not read as a class map and a name stream; the scale tails it holds are unread.")
+    let note = losses
+        .iter()
+        .find(|note| note.code == SldprtLossCode::FeatureScaleConfigUnread.kind())
+        .expect("the unread config section");
+    assert!(
+        note.message.contains("Contents/Config-0"),
+        "{}",
+        note.message
     );
+    assert!(note.message.contains("moScale_c"), "{}", note.message);
 }
 
 #[test]

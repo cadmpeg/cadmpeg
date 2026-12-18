@@ -342,8 +342,9 @@ pub(crate) enum SldprtLossCode {
     /// uniform factor window of its interval, because no source names the
     /// class of that tag.
     FeatureScaleTagAssumed,
-    /// A scale interval holds more than one tail with a body list, so the
-    /// factors and the center of that scale stay unread.
+    /// A scale interval holds more than one accepted tail, so the interval
+    /// states no factors; the stream end states them where the object is the
+    /// last declared class and the last named object of its stream.
     FeatureScaleIntervalAmbiguous,
     /// A `Config-N` section of a lane that names `moScale_c` does not read as
     /// a class map and a name stream, so the scale tails it holds stay unread.

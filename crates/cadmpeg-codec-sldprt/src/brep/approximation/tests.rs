@@ -13,6 +13,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM;
 
 /// An intersection chart curve with the stored fit tolerance `tolerance`.
@@ -456,8 +457,8 @@ fn rising_departure() -> f64 {
 fn departure_note(count: usize, largest: f64) -> String {
     format!(
         "{count} intersection support pcurve(s) depart from the model-space curve between chart \
-         parameters by more than the fit tolerance their chart states, and above the \
-         {SAMPLED_DEVIATION_MM} mm sampled-deviation threshold; largest sampled departure \
+         parameters by more than the fit tolerance their chart states, and not less than the \
+         {LINEAR_RESOLUTION_MM} mm linear resolution; largest sampled departure \
          {largest} mm; the support surfaces and lanes are retained."
     )
 }
@@ -530,7 +531,7 @@ fn a_support_lane_above_the_stated_tolerance_states_the_departure_of_the_curved_
 }
 
 #[test]
-fn a_chart_without_a_stated_tolerance_states_the_departure_against_the_sampled_threshold() {
+fn a_chart_without_a_stated_tolerance_states_the_departure_against_the_linear_resolution() {
     let model = measured_model(domed_chart(0.5), one_measured_side(), None);
     assert_eq!(
         measured_messages(&model),
@@ -539,8 +540,8 @@ fn a_chart_without_a_stated_tolerance_states_the_departure_against_the_sampled_t
 }
 
 #[test]
-fn a_departure_under_the_sampled_threshold_adds_no_note_without_a_stated_tolerance() {
-    let model = measured_model(domed_chart(SAMPLED_DEVIATION_MM), one_measured_side(), None);
+fn a_departure_under_the_linear_resolution_adds_no_note_without_a_stated_tolerance() {
+    let model = measured_model(domed_chart(LINEAR_RESOLUTION_MM), one_measured_side(), None);
     assert!(measured_messages(&model).is_empty());
 }
 
@@ -661,8 +662,8 @@ fn support_messages(model: &Topology) -> Vec<String> {
 fn support_note(count: usize, largest: f64) -> String {
     format!(
         "{count} intersection chart curve(s) have sampled support projection distances above the \
-         fit tolerance their chart states, and above the {SAMPLED_DEVIATION_MM} mm \
-         sampled-deviation threshold; largest sampled deviation {largest} mm; the stored support \
+         fit tolerance their chart states, and not less than the {LINEAR_RESOLUTION_MM} mm \
+         linear resolution; largest sampled deviation {largest} mm; the stored support \
          surfaces are retained."
     )
 }
@@ -681,7 +682,7 @@ fn a_support_surface_distance_inside_the_stated_tolerance_adds_no_note() {
 }
 
 #[test]
-fn a_support_surface_distance_over_the_sampled_threshold_states_the_deviation() {
+fn a_support_surface_distance_over_the_linear_resolution_states_the_deviation() {
     let model = measured_model(levelled_chart(LEVELLED_HEIGHT), one_surface_side(), None);
     assert_eq!(support_messages(&model), [support_note(1, LEVELLED_HEIGHT)]);
 }
