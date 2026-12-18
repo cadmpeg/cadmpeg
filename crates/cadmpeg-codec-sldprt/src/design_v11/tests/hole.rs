@@ -1559,24 +1559,36 @@ fn hole_start_stays_unread_when_no_face_or_datum_is_stated() {
     assert!(unread(feature, &typed).contains("the start face of a hole"));
 }
 
-/// The hole of a part whose history is `keywords` and whose position
-/// reference names the sketch `named`, with the sketch of its positions and
-/// the diameter of its bore.
-fn positioned_hole(keywords: &str, named: &str) -> (Option<PickTarget>, bool) {
-    let classes = &[
-        ("moProfileFeature_c", "Sketch1", 10),
-        ("moHoleWzd_c", "Hole1", 11),
-        ("moProfileFeature_c", "Sketch2", 12),
-    ];
-    let (ir, native) = hole_case_setup(keywords, classes);
+/// The hole `Hole1` of a part whose history is `keywords`, with the features
+/// `features` in history order, and whose position reference names the sketch
+/// `named`, with the sketch of its positions and the diameter of its bore.
+fn positioned_hole(keywords: &str, features: &[&str], named: &str) -> (Option<PickTarget>, bool) {
+    let classes: Vec<_> = (10..)
+        .zip(features)
+        .map(|(id, &name)| {
+            let class = if name == "Hole1" {
+                "moHoleWzd_c"
+            } else {
+                "moProfileFeature_c"
+            };
+            (class, name, id)
+        })
+        .collect();
+    let (ir, native) = hole_case_setup(keywords, &classes);
     let mut lane = EdgeLane::new().lane();
     lane.configuration = Some("0".into());
     lane.native_payload = vec![0; 512].into();
-    lane.names = vec![
-        hole_name_record(&lane.id, 0, 100, "Sketch1", 10),
-        hole_name_record(&lane.id, 1, 300, "Hole1", 11),
-        hole_name_record(&lane.id, 2, 400, "Sketch2", 12),
-    ];
+    lane.names = (0..)
+        .zip(&classes)
+        .map(|(ordinal, &(_, name, id))| {
+            hole_name_record(&lane.id, ordinal, 100 * u64::from(ordinal + 1), name, id)
+        })
+        .collect();
+    let sketches: Vec<_> = features
+        .iter()
+        .copied()
+        .filter(|&name| name != "Hole1")
+        .collect();
     let exact = crate::resolved_features::profiles::ExactProfiles::default();
     let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
     let planes = crate::resolved_features::compact_reference_planes::PlaneBindings::default();
@@ -1591,7 +1603,7 @@ fn positioned_hole(keywords: &str, named: &str) -> (Option<PickTarget>, bool) {
         lane,
         &[],
         witnessed,
-        (named, &["Sketch1", "Sketch2"]),
+        (named, &sketches),
     );
     let FeatureOperation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
     else {
@@ -1622,7 +1634,26 @@ fn a_position_reference_to_the_profile_of_the_hole_names_its_profile() {
         </Sketch>
     </Keywords>"#;
     assert_eq!(
-        positioned_hole(keywords, "Sketch2"),
+        positioned_hole(keywords, &["Sketch1", "Hole1", "Sketch2"], "Sketch2"),
+        (Some(sketch1.clone()), true)
+    );
+    // A sketch after the profile does not hold the positions.
+    let keywords = r#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="12"/>
+        <Sketch Name="Sketch2" Type="ProfileFeature" id="12">
+            <Dimension Name="Hole Dia.">&lt;MOD-DIAM&gt;9mm</Dimension>
+            <Dimension Name="Hole Depth">19.75mm</Dimension>
+            <Dimension Name="Drill Angle">118°</Dimension>
+        </Sketch>
+        <Sketch Name="Sketch3" Type="ProfileFeature" id="13"/>
+    </Keywords>"#;
+    assert_eq!(
+        positioned_hole(
+            keywords,
+            &["Sketch1", "Hole1", "Sketch2", "Sketch3"],
+            "Sketch2"
+        ),
         (Some(sketch1.clone()), true)
     );
     // Of two children, the other one holds the positions.
@@ -1637,7 +1668,10 @@ fn a_position_reference_to_the_profile_of_the_hole_names_its_profile() {
             <Dimension Name="Thru Hole Depth">35mm</Dimension>
         </Sketch>
     </Keywords>"#;
-    assert_eq!(positioned_hole(keywords, "Sketch2"), (Some(sketch1), true));
+    assert_eq!(
+        positioned_hole(keywords, &["Sketch1", "Hole1", "Sketch2"], "Sketch2"),
+        (Some(sketch1), true)
+    );
 }
 
 #[test]
