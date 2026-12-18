@@ -467,6 +467,46 @@ fn one_query_that_unions_a_holed_region_and_its_island_selects_both() {
     review::validate(result);
 }
 
+/// Makes every sketch point of the response a non-construction entity; gives their count.
+fn solid_points(value: &mut Value) -> usize {
+    match value {
+        Value::Object(object) => {
+            let point = object.get("btType").and_then(Value::as_str) == Some("BTMSketchPoint-158");
+            if point {
+                object.insert("isConstruction".into(), Value::Bool(false));
+            }
+            usize::from(point) + object.values_mut().map(solid_points).sum::<usize>()
+        }
+        Value::Array(items) => items.iter_mut().map(solid_points).sum(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn a_region_query_that_omits_a_boundary_edge_closes_beside_a_non_construction_point() {
+    let bytes = changed(|response| {
+        assert!(solid_points(response) > 0);
+        let [mut overlap, _] = overlap_faces(response, 0.004);
+        let entities = overlap["disambiguationData"][0]["entities"]
+            .as_array_mut()
+            .unwrap();
+        entities.remove(2);
+        replace_query(selected(response), &overlap);
+    });
+    let result = review::decode(&bytes);
+    assert_region_picks(&result, &[4]);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}
+
 #[test]
 fn a_region_query_that_omits_a_boundary_edge_closes_along_the_curve_its_vertices_name() {
     let bytes = changed(|response| {

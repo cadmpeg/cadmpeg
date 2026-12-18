@@ -809,7 +809,10 @@ fn close_boundary(
             if closing.iter().any(|own| own.id == entity.id) {
                 continue;
             }
-            let mut other = Edge::new(entity.id.clone(), &entity.wire(&solved.id))?;
+            // A point, a text or a curve without a resolved parameter range has no edge to cross.
+            let Ok(mut other) = Edge::new(entity.id.clone(), &entity.wire(&solved.id)) else {
+                continue;
+            };
             if let Some(edge_peers) = peers.get(&other.id) {
                 other.tangent_peers.clone_from(edge_peers);
             }
