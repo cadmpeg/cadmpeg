@@ -2616,8 +2616,9 @@ fn push_cut(cuts: &mut [Vec<[f64; 2]>], line: usize, point: [f64; 2]) -> Mapping
 }
 
 /// The number of bounded faces of the arrangement of the non-construction sketch lines. Lines split
-/// where another line crosses, meets or overlaps them. The net must be one connected piece with no
-/// dangling end, so that every bounded face is a simple region without holes.
+/// where another line crosses, meets or overlaps them. The net must be one connected piece in which
+/// each line piece bounds a face. A net with a line piece that bounds no face can join an inner
+/// loop to an outer loop, and the face of the inner loop then lies inside another face.
 fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<usize> {
     let mut segments: Vec<([f64; 2], [f64; 2])> = Vec::new();
     budget.work(entity_count(sketches))?;
@@ -2756,6 +2757,33 @@ fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget)
     let components: BTreeSet<usize> = component.iter().copied().collect();
     if components.len() != 1 {
         return Err("tied source loops that form separate nets are not supported yet".into());
+    }
+    let links: Vec<(usize, usize)> = nets.iter().copied().collect();
+    for skip in 0..links.len() {
+        budget.work(links.len().checked_mul(vertices.len()).ok_or(BUDGET_LOSS)?)?;
+        let mut reached = vec![false; vertices.len()];
+        let mut stack = vec![0usize];
+        *reached.first_mut().ok_or(BUDGET_LOSS)? = true;
+        while let Some(at) = stack.pop() {
+            for (index, &(from, to)) in links.iter().enumerate() {
+                let next = match (index != skip, from == at, to == at) {
+                    (true, true, _) => to,
+                    (true, _, true) => from,
+                    _ => continue,
+                };
+                let seen = reached.get_mut(next).ok_or(BUDGET_LOSS)?;
+                if !*seen {
+                    *seen = true;
+                    stack.push(next);
+                }
+            }
+        }
+        if reached.contains(&false) {
+            return Err(
+                "a tied source loop has a line that bounds no face, so a face can be nested in another"
+                    .into(),
+            );
+        }
     }
     (nets.len() + components.len())
         .checked_sub(vertices.len())

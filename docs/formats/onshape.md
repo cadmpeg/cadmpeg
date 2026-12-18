@@ -1294,12 +1294,14 @@ vertex, as where rectangles share a corner and overlap along a line. The
 curves then form no separate rings. A query `qSketchRegion(sketch, true)` that
 stores deterministic ids reads such a sketch as follows. All non-construction
 curves must be lines. Lines split where another line crosses, meets or overlaps
-them. The resulting net must be one connected piece, and no line end may lie
-free. A connected net has no island, so every bounded face is one simple
-region and the filter removes none. The query selects the whole sketch when the
+them. The resulting net must be one connected piece, no line end may lie
+free, and each line piece must bound a face. A line piece that bounds no
+face can join an inner loop to an outer loop, and the filter then removes the
+face of the inner loop. The query selects the whole sketch when the
 count of stored ids equals the count of bounded faces, `edges - vertices + 1`. A
-different count, a curve other than a line, a free line end, several separate
-nets, or no stored ids keep the feature native. The count is the only check of
+different count, a curve other than a line, a free line end, a line piece that
+bounds no face, several separate nets, or no stored ids keep the feature
+native. The count is the only check of
 the reading, so the decoder charges `sketch.region-tied-loops-assumed`. The
 decoder does not map a single id to a face.
 

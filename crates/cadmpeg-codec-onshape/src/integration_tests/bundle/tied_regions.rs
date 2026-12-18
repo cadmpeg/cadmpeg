@@ -131,3 +131,41 @@ fn tied_source_loops_in_separate_nets_keep_the_extrude_native() {
         report.losses()
     );
 }
+
+#[test]
+fn tied_source_loops_bridged_to_an_inner_loop_keep_the_extrude_native() {
+    let bytes = filtered_region_bytes(|value| {
+        let entities = value["features"][0]["entities"].as_array_mut().unwrap();
+        entities.pop();
+        let side = 0.01;
+        let diagonal = 0.005 * std::f64::consts::SQRT_2;
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        for (i, (x, y, dx, dy, length)) in [
+            (0.005, 0.005, 1.0, 0.0, side),
+            (0.015, 0.005, 0.0, 1.0, side),
+            (0.015, 0.015, -1.0, 0.0, side),
+            (0.005, 0.015, 0.0, -1.0, side),
+            (0.0, 0.0, half, half, diagonal),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            entities.push(json!({"btType":"BTMSketchCurveSegment-155",
+                "entityId":format!("inner{i}"),"startParam":0.0,"endParam":length,
+                "geometry":{"btType":"BTCurveGeometryLine-117",
+                "pntX":x,"pntY":y,"dirX":dx,"dirY":dy}}));
+        }
+        value["features"][1]["parameters"][2]["queries"][0]["deterministicIds"] =
+            json!(["region0", "region1"]);
+    });
+    let (_, report) = read(&bytes).unwrap();
+    assert!(
+        filtered_refusal(&report, "bounds no face"),
+        "{:?}",
+        report.losses()
+    );
+    assert!(!report
+        .losses()
+        .iter()
+        .any(|loss| loss.code.as_deref() == Some("onshape/sketch.region-tied-loops-assumed")));
+}
