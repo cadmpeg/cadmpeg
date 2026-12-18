@@ -64,7 +64,7 @@ checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 
 [[package]]
 name = "cadmpeg-asm"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-alibre"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-catia"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-creo"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-edrawings"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-f3d"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -136,7 +136,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-freecad"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -153,7 +153,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-iges"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-inventor"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -181,7 +181,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-ironcad"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-container",
@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-nx"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-pvz"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-rhino"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-sat"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-core",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-sldprt"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-solidcraft"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -276,17 +276,18 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-solidedge"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-parasolid",
+ "serde",
 ]
 
 [[package]]
 name = "cadmpeg-codec-step"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "base64",
  "cadmpeg-container",
@@ -302,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-usd"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -314,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-codec-xt"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -323,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-container"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "crc32fast",
@@ -333,11 +334,12 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-core"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-derive",
  "flate2",
  "memchr",
+ "rayon-core",
  "roxmltree",
  "ruzstd",
  "self_cell",
@@ -350,7 +352,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-derive"
-version = "0.7.7"
+version = "0.7.9"
 
 [[package]]
 name = "cadmpeg-fuzz"
@@ -389,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-ir"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "base64",
  "cadmpeg-core",
@@ -404,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-parasolid"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-derive",
@@ -415,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-protein"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-container",
  "cadmpeg-core",
@@ -429,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "cadmpeg-tessellate"
-version = "0.7.7"
+version = "0.7.9"
 dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
@@ -497,6 +499,31 @@ checksum = "9481c1c90cbf2ac953f07c8d4a58aa3945c425b7185c9154d67a65e4230da511"
 dependencies = [
  "cfg-if",
 ]
+
+[[package]]
+name = "crossbeam-deque"
+version = "0.8.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "622f3fc73690be383c7214310406f28a90e6edeadc3cea882f9d71e495b9711a"
+dependencies = [
+ "crossbeam-epoch",
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-epoch"
+version = "0.9.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc74980687109a3b14c72fd458107bf0baa1da1a1a805e178d15501ba9b86d9d"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
+name = "crossbeam-utils"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
 name = "crypto-common"
@@ -700,6 +727,16 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
+
+[[package]]
+name = "rayon-core"
+version = "1.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+dependencies = [
+ "crossbeam-deque",
+ "crossbeam-utils",
+]
 
 [[package]]
 name = "regex"
