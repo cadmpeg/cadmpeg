@@ -135,7 +135,7 @@ pub(super) fn feature(
         if source_query
             .get("queryString")
             .and_then(Value::as_str)
-            .is_some_and(|query| query.contains("qCompressed("))
+            .is_some_and(super::query::is_expression)
         {
             let query = super::query::resolved(source_query)?;
             let [operation] = rows(&query, "operationId")? else {
