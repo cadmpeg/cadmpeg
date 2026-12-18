@@ -386,6 +386,21 @@ A compressed region query whose expanded form is a `UNION` of `FACE`
 `IMPRINT` queries selects each face as one region. It stores one
 deterministic id for each face, and the expanded faces name the sketch
 operations that the extrude depends on.
+A stored query string can state the same query object in plain text. The
+text holds `var` bindings and a last statement `query = <expression>;`, in
+braces or not. An expression is `sketchEntityQuery(id + "<operation>",
+EntityType.<type>, "<entity>")`, `makeQuery(id + "<operation>", "<query type>",
+EntityType.<type>, {<fields>})`, `topologyDisambiguation([[<query>, <side>],
+...])`, `dummyQuery(id + "<operation>", EntityType.<type>)`, a bound name, a string, a number or an array or map of these. The
+reader gives the plain form the same reading as the compressed form of that
+object, and a whole number such as `1.0` reads as the integer `1`. An unbound
+name, a call outside these four, a repeated field, a field that repeats one
+that the call sets, or text after the last statement leaves the query unread.
+A plain query that the reader cannot state remains a selection by its
+deterministic ids. A feature parameter can hold several region queries of one
+sketch, each with its own deterministic id. Queries that share an id agree
+when their resolved boundaries agree and refuse when they differ; queries with
+different ids and the same boundary refuse.
 Loop closure follows stored curve endpoints and parameter intervals. Analytic
 intersection and containment of closed boundaries establish hole nesting.
 Directed carrier turns establish loop sense.
@@ -421,6 +436,15 @@ equal to `false` the selection is every region of the sketch. With `true`
 it excludes each region fully contained in another region. A selected region retains the loops directly inside it as hole
 boundaries.
 
+A `BTMIndividualQuery-138` whose `queryString` is exactly
+`query = qSketchRegion(id + "<featureId>", <true or false>);` selects as the
+`BTMIndividualSketchRegionQuery-140` of that feature with that
+`filterInnerLoops` value; white space between tokens is free. Any other string
+of a `BTMIndividualQuery-138` that carries deterministic ids stays a refused
+region subset. A plain `sketchEntityQuery` selects a sketch entity as the
+compressed `SKETCH_ENTITY` query does, for hole locations, revolve axes and
+other sketch entity picks.
+
 A sketch's optional `plane` object stores its attachment frame and is the
 frame of that sketch whenever it is present. `origin` uses
 metres; `normal` and `x` store its normal and x axis. The axes are orthogonal.
@@ -454,8 +478,24 @@ and offset `d`, the constructed plane contains `o + d * n` and retains
 normal `n`.
 The support frame and signed distance define the datum offset plane.
 A sketch-plane creation query with operation suffix `.planeOp` selects the
-created datum plane. The sketch's stored attachment frame remains coplanar
-with that datum plane.
+created datum plane. A `sketchPlane` query of the form
+`dummyQuery(id+"<feature>.planeOp",EntityType.FACE)` names the same plane
+feature, with `Front`, `Top` or `Right` for a default plane. Its
+`deterministicIds` entry is a face id of a plane sheet that body details of
+no rollback index list; the reader resolves the plane through the feature name
+and does not look the id up in body details. The sketch's stored attachment
+frame remains coplanar with that datum plane.
+
+When the support of an `OFFSET` plane is a planar face, the stored attachment
+of a sketch on the plane proves the support origin and normal. The attachment
+normal is the support normal, and the signed offset along that normal from the
+face surface plane, with `oppositeDirection` applied, equals the distance from
+the face to the attachment origin. The stored attachment x axis retains the
+sketch's in-plane rotation, so it does not prove the in-plane axis of the
+plane. The decoder takes that x axis as the in-plane axis of the support and
+charges `plane.in-plane-axis-assumed` (ONSHAPE-009). When the signed offset
+along the stored normal differs, or no sketch on the plane stores an
+attachment, the feature stays Native with `plane.not-supported`.
 
 Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
 `LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
@@ -534,8 +574,13 @@ A `UP_TO_NEXT` extrude with a nonempty `booleanScope` list has no settled target
 
 A present `booleanScope` or `scope` parameter has a `queries` array. A nonempty
 scope list identifies target bodies at the consuming rollback. An empty
-list retains the implicit scope. `endStyle` selects the bore termination.
-`isTappedThrough` selects thread termination: `true` uses the bore depth;
+list retains the implicit scope. A scope that names several bodies is typed when
+every deterministic id is distinct and names a body of the bodydetails state at
+the feature's rollback index. The decoder projects the bodies as
+`targets.selected` picks and the producing features as dependencies. A scope
+that is empty, repeats an id, or names an id absent from that state refuses the
+feature to the history loss `onshape/history.not-supported`. `endStyle` selects
+the bore termination. `isTappedThrough` selects thread termination: `true` uses the bore depth;
 `false` uses the finite `tappedDepth` quantity.
 
 The `standardTappedOrClearance` value is a lookup path. Its `standard`,
@@ -546,6 +591,22 @@ can select `FLAT`, `DEGREE118` or `DEGREE135` instead. Boolean `depthToTip`
 selects the tip rather than the shoulder as the depth reference. A stored
 thread `pitch` that cannot be read as a finite positive millimetre pitch
 charges `record.malformed`; the thread stays without a pitch.
+
+A standard value that omits `hand`, `modeled` or `cosmetic` states no value
+for it. A `Clearance` entry needs no hand. A `Tapped` entry without `hand`
+reads as right-handed, and an omitted `modeled` or `cosmetic` field reads as
+`false`. A blind hole whose record holds none of `tipAngleStyle`, `tipAngle`
+and `tipAngleV2` reads as the Onshape default drill point of 118 degrees with
+the depth measured to the shoulder, which needs no `depthToTip`. The stored
+body details of such holes show this reading: the hole adds a cylinder that
+ends at the stated depth and a cone with half-angle 59 degrees whose apex lies
+`radius / tan(59 degrees)` beyond that depth. When the stated depth passes
+through the body, the hole adds no cone. A blind hole without `tappedDepth`
+reads as a thread over the whole hole depth. Each of these readings charges
+`history.hole-default-assumed` (ONSHAPE-005). A `hand` value other than `left`
+or `right`, a `CUSTOM` `tipAngleStyle` without `tipAngle`, and a drill point
+other than flat or the omitted-row default without `depthToTip` still refuse
+the construction.
 
 ### Versioned hole rows
 
@@ -561,6 +622,15 @@ store tap drill diameter, major diameter, and tapped depth. The
 `isTappedThrough` control selects a full thread in a through hole. The
 `standardTappedOrClearance` or `isoHoleTableEx` parameter carries the resolved
 table entry.
+
+A hole can carry more than one lookup row whose id starts with `standard`, for
+example `standardTappedOrClearance` and `standardBlindInLast`. The reader resolves
+the hole from `standardTappedOrClearance` when it holds a value, and otherwise from
+the first other such row. The reader builds no hole table. It keeps the standard,
+size, and pitch as native text and takes diameters and depths from the stated
+dimension rows. Another lookup row whose standard, size, type, or pitch differs from
+the row in use charges `record.malformed`. A missing dimension row that the hole
+needs leaves the operation unresolved with `history.not-supported`.
 
 A V3 marker with V2 rows uses the V2 dimensions. A V3 dimension row leaves the
 operation unresolved with `hole.version-unsupported`.
@@ -586,7 +656,7 @@ fields and uppercase tags. A signed field can start with `-`.
 
 | Tag | Payload | Meaning |
 | --- | --- | --- |
-| `S` | `<first>[.<second>]$<bytes>` | One string or a dotted pair of fragments |
+| `S` | `<size>[.<size>]*$<bytes>` | One string or up to 16 dotted fragments |
 | `D` | Signed hexadecimal integer | Integer value |
 | `T`, `F` | Empty | Boolean value |
 | `A` | Count followed by values | Ordered array |
@@ -597,9 +667,10 @@ fields and uppercase tags. A signed field can start with `-`.
 
 For a string fragment, a nonnegative size counts literal UTF-8 bytes after
 `$`. A negative size references the string dictionary at the size's
-absolute value. Two sizes select two fragments, joined with `.`. Each
-literal fragment enters the string dictionary. A dotted result also enters
-that dictionary. Type names share the string dictionary. Admitted type
+absolute value. Several sizes select fragments, joined with `.`; a string
+joins at most 16. Each literal fragment enters the string dictionary in stream
+order. A dotted result also enters that dictionary, once, after its last
+fragment. Type names share the string dictionary. Admitted type
 names are `Query`, `QueryType`, `EntityType` and `Id`.
 
 Each completed scalar, array or map enters the value dictionary after its
@@ -1215,6 +1286,43 @@ ambiguous intersections and overlapping interiors are refused. Repeated region
 deterministic IDs deduplicate when their resolved boundary loops agree and
 refuse when they conflict. Canonical circle-angle `ORDER` crossing selection
 records `sketch.region-crossing-order-assumed`.
+
+An `INTERSECT` vertex of a line boundary edge can name more than two sketch
+curves, as at a point where a mirrored copy and its source meet. The edge
+curve must appear once among the names. Every other named line must cross the
+edge at one common parameter; a named line parallel to the edge must touch the
+edge at that point. A mixed vertex with a conic keeps the `ORDER` rule over the
+points that all named curves share. Curves that share no point refuse.
+
+A region query can list only part of the region boundary. After the listed
+edges chain, the walk can leave exactly one open end and one open start. The
+vertices there name the sketch curves through them. The boundary closes along
+one line that both vertices name, along the two named lines that meet between
+the vertices, or along the two named lines and one further sketch line that
+crosses both. The closure applies only when exactly one such choice exists and
+no non-construction sketch curve crosses the interior of a closing segment. The
+reader records `sketch.region-boundary-inferred`. More than one gap, no choice,
+several choices and a crossing curve refuse. Regions from more than one sketch
+stay unsupported.
+
+Source loops can tie: more than two non-construction curves end at one
+vertex, as where rectangles share a corner and overlap along a line. The
+curves then form no separate rings. A query `qSketchRegion(sketch, true)` that
+stores deterministic ids reads such a sketch as follows. All non-construction
+curves must be lines. Lines split where another line crosses, meets or overlaps
+them. The resulting net must be one connected piece, no line end may lie
+free, and each line piece must bound a face. A line piece that bounds no
+face can join an inner loop to an outer loop, and the filter then removes the
+face of the inner loop. The query selects the whole sketch when the
+count of stored ids equals the count of bounded faces, `edges - vertices + 1`. A
+different count, a curve other than a line, a free line end, a line piece that
+bounds no face, several separate nets, or no stored ids keep the feature
+native. The count is the only check of
+the reading, so the decoder charges `sketch.region-tied-loops-assumed`. The
+decoder does not map a single id to a face.
+
+A revolve axis can be any solved sketch line, including a line a sketch mirror
+produced; a construction flag is not required.
 
 ### Captured variable tables and references
 

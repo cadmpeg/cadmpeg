@@ -376,6 +376,7 @@ fn project_sketch(
             mode: None,
             resolved_in: BTreeMap::new(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

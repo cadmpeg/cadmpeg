@@ -6,6 +6,7 @@ use super::parameter_classes::ConfigurationMap;
 use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
+use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
@@ -34,8 +35,10 @@ pub(crate) type AssembledLanes = (
 );
 
 /// A lane's walked mark records, its `Config-N` class map, its walked
-/// feature patterns, its imported base bodies, its sheet allowances, and its
-/// detail cabinet tails.
+/// feature patterns, its imported base bodies, its sheet allowances, its
+/// detail cabinet tails, the tag of a chamfer the walk stopped in after
+/// a short-form fillet end, when it did, and whether the walk reached the end
+/// of its stream without moving over bytes it did not read.
 type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
@@ -43,6 +46,8 @@ type ArchiveReadings = (
     Vec<crate::carchive::reader::BaseBody>,
     Vec<(String, [u8; 5])>,
     ArchiveTails,
+    Option<usize>,
+    bool,
 );
 
 /// The detail cabinet tails and the scale factors a lane's archive walk read.
@@ -59,6 +64,72 @@ pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
 /// The stream extents of the `moPMarkRecord_c` records the archive walk of
 /// each lane read, by lane id: each record's body start and end.
 pub(crate) type MarkSpans = HashMap<String, Vec<(u64, u64)>>;
+
+/// Extents of the mark records that decide which edge vectors are operands.
+/// `stopped_in` is the chamfer open at a stop that follows a short-form fillet
+/// end. That chamfer's records stay rollback marks and its edge vectors stay
+/// operands. `None` keeps every record, including a record with no holder.
+fn edge_mark_spans(
+    marks: &[crate::carchive::reader::MarkOwner],
+    stopped_in: Option<usize>,
+) -> Vec<(u64, u64)> {
+    marks
+        .iter()
+        .filter(|mark| stopped_in.is_none_or(|at| mark.holder != Some(at)))
+        .filter_map(|mark| Some((u64::try_from(mark.at).ok()?, u64::try_from(mark.end).ok()?)))
+        .collect()
+}
+
+/// The loss for a chamfer whose mark span `stopped_in` drops. The note names
+/// that chamfer. A stop that drops no span charges no loss.
+fn stopped_chamfer_operand_loss(
+    marks: &[crate::carchive::reader::MarkOwner],
+    stopped_in: Option<usize>,
+) -> Option<LossNote> {
+    let at = stopped_in?;
+    let mut omitted = marks.iter().filter(|mark| mark.holder == Some(at));
+    let first = omitted.next()?;
+    let name = std::iter::once(first)
+        .chain(omitted)
+        .find_map(|mark| mark.owner.clone())
+        .unwrap_or_else(|| "Chamfer_c".to_string());
+    Some(
+        SldprtLossCode::FeatureChamferStoppedOperandsKept.note(format!(
+        "chamfer {name}: its edge vectors were kept as operands because the walk stopped inside it"
+    )),
+    )
+}
+
+/// The loss for each chamfer surface-identity tail a walk read: the tail's counts stand where the
+/// chamfer's edge lead does, and the decoder reads the tail there.
+fn chamfer_identity_tail_losses(tails: Vec<(u32, u16)>) -> Vec<LossNote> {
+    tails
+        .into_iter()
+        .map(|(reps, refs)| {
+            SldprtLossCode::FeatureChamferSurfaceIdentityAssumed.note(format!(
+                "chamfer surface-identity tail: {reps} identity reps and {refs} edge references \
+                 stand in place of the edge lead, so the decoder reads the tail as the chamfer's \
+                 edges"
+            ))
+        })
+        .collect()
+}
+
+/// The loss for each zero block that a fillet of a file below `swVersion`
+/// [`FILLET_ZERO_BLOCK_UNTIL`] writes in place of its end block: the block states one u32 twice,
+/// and what the u32 counts is open item EV-12.
+fn fillet_zero_block_losses(blocks: Vec<(usize, u32)>) -> Vec<LossNote> {
+    blocks
+        .into_iter()
+        .map(|(at, word)| {
+            SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
+                "fillet end block at {at}: a file below swVersion {FILLET_ZERO_BLOCK_UNTIL} writes \
+                 five zero bytes, the u32 {word} twice and twenty-nine zero bytes, so the decoder \
+                 reads that end; what the u32 counts is open item EV-12"
+            ))
+        })
+        .collect()
+}
 
 /// Mark the compact edge-selection vectors of `lanes` that lie inside a
 /// `moPMarkRecord_c`: they are the record's edge references, not operands of
@@ -113,22 +184,59 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns, bodies, allowances, tails) =
-                type_scalars_from_archive(
-                    ctx,
-                    scan,
-                    section,
-                    source.payload(),
-                    &mut lane,
-                    &mut exact,
-                    losses,
-                )?;
+            let (
+                marks,
+                configuration,
+                patterns,
+                bodies,
+                allowances,
+                tails,
+                stopped_in,
+                read_to_end_unmoved,
+            ) = type_scalars_from_archive(
+                ctx,
+                scan,
+                section,
+                source.payload(),
+                &mut lane,
+                &mut exact,
+                losses,
+            )?;
             base_bodies.extend(bodies.into_iter().map(|mut body| {
                 body.lane.clone_from(&lane.id);
                 body
             }));
             sheet_allowances.extend(allowances);
-            let scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            let mut scales = super::scale_tail::lane_scales(tails.scales, &lane, losses);
+            if let Some(config_name) = configuration_name(section) {
+                if let Some(config) = scan.sections().find_map(|other| {
+                    other
+                        .name()
+                        .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
+                        .map(|_| other.payload())
+                }) {
+                    if config.windows(9).any(|window| window == b"moScale_c") {
+                        let readings = (
+                            super::names::class_declarations(config, &lane.id),
+                            super::names::object_names(ctx, config, &lane.id),
+                        );
+                        match readings {
+                            (Ok(classes), Ok(names))
+                                if !classes.is_empty() && !names.is_empty() =>
+                            {
+                                let have: std::collections::BTreeSet<String> =
+                                    scales.iter().map(|(name, _)| name.clone()).collect();
+                                scales.extend(super::scale_tail::interval_scales(
+                                    config, &classes, &names, &have, losses,
+                                ));
+                            }
+                            _ => losses.push(SldprtLossCode::FeatureScaleConfigUnread.note(format!(
+                                "The {config_name} section of a lane that names moScale_c does not read as a class map and a name stream; the scale tails it holds are unread."
+                            ))),
+                        }
+                    }
+                }
+            }
             super::scale_tail::store_scales(scales, histories);
             for cabinet in tails.cabinets {
                 let mut features = histories
@@ -168,17 +276,18 @@ pub(crate) fn lanes(
                     "the detail cabinet tail values remain native; the u16 word is read as a link before the next object"
                 ));
             }
-            mark_spans.insert(
-                lane.id.clone(),
-                marks
-                    .iter()
-                    .filter_map(|mark| {
-                        Some((u64::try_from(mark.at).ok()?, u64::try_from(mark.end).ok()?))
-                    })
-                    .collect(),
-            );
+            if let Some(note) = stopped_chamfer_operand_loss(&marks, stopped_in) {
+                losses.push(note);
+            }
+            mark_spans.insert(lane.id.clone(), edge_mark_spans(&marks, stopped_in));
             if let Some(name) = configuration_name(section) {
-                mark_owners.insert(name.to_ascii_lowercase(), marks);
+                mark_owners.insert(
+                    name.to_ascii_lowercase(),
+                    crate::rollback::HeldMarks {
+                        owners: marks,
+                        complete: read_to_end_unmoved,
+                    },
+                );
             }
             if let Some(configuration) = configuration {
                 configuration_maps.insert(lane.id.clone(), configuration);
@@ -186,6 +295,10 @@ pub(crate) fn lanes(
             if !patterns.is_empty() {
                 walked_patterns.insert(lane.id.clone(), patterns);
             }
+        }
+        if !has_explicit_lanes {
+            let scales = super::scale_tail::lane_scales(Vec::new(), &lane, losses);
+            super::scale_tail::store_scales(scales, histories);
         }
         super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
@@ -227,6 +340,8 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             ArchiveTails::default(),
+            None,
+            false,
         ));
     };
     let Some(config) = scan.sections().find_map(|other| {
@@ -242,9 +357,142 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             ArchiveTails::default(),
+            None,
+            false,
         ));
     };
-    let Some(count) = crate::archive::resolved_count(resolved) else {
+    let version =
+        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
+    let (map, confirmed, count, compound) =
+        if let Some(count) = crate::archive::resolved_count(resolved) {
+            match crate::carchive::configuration_map(ctx, config, resolved, version)? {
+                Some(Ok((map, confirmed))) => {
+                    for assumption in map.assumptions {
+                        losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
+                    }
+                    (map.classes, confirmed, count, None)
+                }
+                Some(Err(reached)) => {
+                    losses.push(
+                        SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(
+                            "the class-index scan of {config_name} ended at map counter {reached} \
+                         where {section} states {count}, so its archive walk did not run and \
+                         its scalars keep no parameter class"
+                        )),
+                    );
+                    return Ok((
+                        Vec::new(),
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        ArchiveTails::default(),
+                        None,
+                        false,
+                    ));
+                }
+                None => {
+                    return Ok((
+                        Vec::new(),
+                        None,
+                        Vec::new(),
+                        Vec::new(),
+                        Vec::new(),
+                        ArchiveTails::default(),
+                        None,
+                        false,
+                    ))
+                }
+            }
+        } else {
+            let Some(CompoundMap {
+                classes: map,
+                count,
+                basis,
+            }) = compound_map(
+                ctx,
+                config,
+                section,
+                &config_name,
+                resolved,
+                version,
+                losses,
+            )?
+            else {
+                return Ok((
+                    Vec::new(),
+                    None,
+                    Vec::new(),
+                    Vec::new(),
+                    Vec::new(),
+                    ArchiveTails::default(),
+                    None,
+                    false,
+                ));
+            };
+            (
+                map,
+                matches!(basis, CompoundBasis::Reconciled { .. }),
+                count,
+                Some(basis),
+            )
+        };
+    let mut configuration = confirmed.then(|| ConfigurationMap::reconciled(count, &map));
+    let Some(version) = version else {
+        losses.push(version_unstated(section, false));
+        return Ok((
+            Vec::new(),
+            configuration,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            ArchiveTails::default(),
+            None,
+            false,
+        ));
+    };
+    let walked = match compound {
+        Some(_) => Some(crate::carchive::walk_configuration_from(
+            ctx,
+            &map,
+            resolved,
+            crate::carchive::Opening::compound(count),
+            Some(version),
+            &lane.names,
+        )?),
+        None => {
+            crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
+        }
+    };
+    let reached_end = |walk: &crate::carchive::Walk| walk.status == crate::carchive::Status::End;
+    let kept = |walk: &crate::carchive::Walk| match compound {
+        None => keep_archive_walk(confirmed, &walk.status),
+        Some(CompoundBasis::Reconciled { tag_at }) => reached_end(walk) || walk.stop_at > tag_at,
+        Some(_) => reached_end(walk),
+    };
+    let Some(mut walk) = walked.filter(|walk| kept(walk)) else {
+        if let Some(basis) = compound {
+            let basis = match basis {
+                CompoundBasis::Reconciled { .. } => format!(
+                    "a tag of a class it declares pins count {count}, at which the class-index \
+                     scan of {config_name} ends, and its walk from that count stops at or before \
+                     that tag"
+                ),
+                CompoundBasis::Pinned => format!(
+                    "a tag of a class it declares pins count {count}, which the class-index \
+                     scans of {config_name} do not confirm, and its walk from that count stops"
+                ),
+                CompoundBasis::Scanned => format!(
+                    "no tag of a class it declares pins a count, the class-index scan of \
+                     {config_name} ends at {count}, and its walk from that count stops"
+                ),
+            };
+            losses.push(SldprtLossCode::FeatureInputMapCountUnstated.note(format!(
+                "{section} states no map count at which {config_name} ends: {basis}. The walk \
+                 is not kept, so its scalars keep no class from the walk{TOKEN_CLASSES}"
+            )));
+        }
+        // The lane keeps no class map, so its tokens take assumed classes.
         return Ok((
             Vec::new(),
             None,
@@ -252,70 +500,23 @@ fn type_scalars_from_archive(
             Vec::new(),
             Vec::new(),
             ArchiveTails::default(),
+            None,
+            false,
         ));
     };
-    let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(scan), config);
-    let (map, confirmed) = match crate::carchive::configuration_map(ctx, config, resolved, version)?
-    {
-        Some(Ok((map, confirmed))) => {
-            for assumption in map.assumptions {
-                losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
-            }
-            (map.classes, confirmed)
-        }
-        Some(Err(reached)) => {
-            losses.push(
-                SldprtLossCode::FeatureInputClassMapUnreconciled.note(format!(
-                    "the class-index scan of {config_name} ended at map counter {reached} \
-                     where {section} states {count}, so its archive walk did not run and \
-                     its scalars keep no parameter class"
-                )),
-            );
-            return Ok((
-                Vec::new(),
-                None,
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                ArchiveTails::default(),
-            ));
-        }
-        None => {
-            return Ok((
-                Vec::new(),
-                None,
-                Vec::new(),
-                Vec::new(),
-                Vec::new(),
-                ArchiveTails::default(),
-            ))
-        }
-    };
-    let configuration = confirmed.then(|| ConfigurationMap::reconciled(count, &map));
-    let Some(version) = version else {
-        return Ok((
-            Vec::new(),
-            configuration,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            ArchiveTails::default(),
-        ));
-    };
-    let Some(mut walk) =
-        crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
-            .filter(|walk| confirmed || walk.status == crate::carchive::Status::End)
-    else {
-        return Ok((
-            Vec::new(),
-            configuration,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            ArchiveTails::default(),
-        ));
-    };
+    if compound.is_some() && !confirmed && reached_end(&walk) {
+        configuration = Some(ConfigurationMap::reconciled(count, &map));
+    }
+    if matches!(compound, Some(CompoundBasis::Reconciled { .. })) && !reached_end(&walk) {
+        keep_settled_marks(&mut walk);
+        losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
+            "the walk of {section} opens at count {count}, which a tag of a class it declares \
+             pins and the class-index scan of {config_name} reconciles; the walk stops, so no \
+             walk to the end of the stream confirms the count, and only what it read before \
+             the stop is kept, without the mark records that the objects open at the stop \
+             hold"
+        )));
+    }
     let bodies = std::mem::take(&mut walk.base_bodies);
     let allowances = std::mem::take(&mut walk.sheet_allowances);
     if !walk.native_body_lists.is_empty() {
@@ -335,6 +536,12 @@ fn type_scalars_from_archive(
     for assumption in std::mem::take(&mut walk.layout_assumptions) {
         losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
     }
+    losses.extend(chamfer_identity_tail_losses(std::mem::take(
+        &mut walk.chamfer_identity_tails,
+    )));
+    losses.extend(fillet_zero_block_losses(std::mem::take(
+        &mut walk.fillet_zero_blocks,
+    )));
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),
@@ -342,15 +549,22 @@ fn type_scalars_from_archive(
     exact
         .inputs
         .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
+    exact.insert_flag_fields(&lane.id, std::mem::take(&mut walk.block_flags));
     let marks = std::mem::take(&mut walk.marks);
+    let stopped_in = walk.stopped_in;
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     exact.insert_planes(&lane.id, std::mem::take(&mut walk.sketch_planes));
+    exact
+        .texts
+        .insert(lane.id.clone(), std::mem::take(&mut walk.texts));
+    exact.insert_hole_scopes(&lane.id, std::mem::take(&mut walk.hole_scopes));
     exact.insert_face_details(
         &lane.id,
         std::mem::take(&mut walk.face_refs),
         std::mem::take(&mut walk.plane_face_refs),
         std::mem::take(&mut walk.known_tags),
     );
+    exact.insert_walk_stop(&lane.id, walk.stop());
     if walk.status == crate::carchive::Status::End {
         exact.insert(&lane.id, std::mem::take(&mut walk.sketch_profiles));
     }
@@ -359,17 +573,165 @@ fn type_scalars_from_archive(
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
     if let Some(stopped) = walk.stop_description() {
+        let mut marks = marks;
+        if let Some(site) = walk.stop_site.as_ref() {
+            empty_unfinished_marks(&mut marks, site.at);
+        }
         losses.push(SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
              scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((marks, configuration, patterns, bodies, allowances, tails));
+        return Ok((
+            marks,
+            configuration,
+            patterns,
+            bodies,
+            allowances,
+            tails,
+            stopped_in,
+            false,
+        ));
     }
     let classes = scalar_archive_classes(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
-    Ok((marks, configuration, patterns, bodies, allowances, tails))
+    Ok((
+        marks,
+        configuration,
+        patterns,
+        bodies,
+        allowances,
+        tails,
+        stopped_in,
+        !walk.jumped,
+    ))
+}
+
+/// Drop the `moPMarkRecord_c` records of a stopped walk whose holding object was still open at
+/// the stop: the stop leaves that object's read unconfirmed (§2.2).
+fn keep_settled_marks(walk: &mut crate::carchive::Walk) {
+    let open = std::mem::take(&mut walk.open_at_stop);
+    walk.marks
+        .retain(|mark| mark.holder.is_none_or(|holder| !open.contains(&holder)));
+}
+
+/// What confirms the opening count of a compound-file lane (§2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompoundBasis {
+    /// A class tag at `tag_at` pins the count, and the class-index scan of
+    /// `Config-N` reconciles with it ([`reconciled_map`]).
+    Reconciled {
+        /// The offset of the tag that pins the count.
+        tag_at: usize,
+    },
+    /// A class tag pins the count, and the class-index scans of `Config-N`
+    /// do not reconcile with it.
+    Pinned,
+    /// No class tag pins a count; the count is where the class-index scan of
+    /// `Config-N` ends without a bound.
+    Scanned,
+}
+
+/// A compound-file lane's class map, the map count it opens at, and what
+/// gives that count.
+struct CompoundMap {
+    classes: std::collections::BTreeMap<u32, String>,
+    count: u32,
+    basis: CompoundBasis,
+}
+
+/// The class map a compound-file part's `ResolvedFeatures` stream continues,
+/// the map count it opens at and what gives that count (§2.2). The map is
+/// that of the class-index scan of `Config-N` that ends at the pinned count,
+/// else that of the scan without a bound; the count is the pinned one or,
+/// where the walk reads no tag of a class the stream declares, the count at
+/// which the scan without a bound ends. `None`, with a loss, where the file
+/// states no `swVersion`, the stream does not open as in a compound-file
+/// part, the scan gives no end count, or no count can be pinned.
+fn compound_map(
+    ctx: &DecodeContext<'_>,
+    config: &[u8],
+    section: &str,
+    config_name: &str,
+    resolved: &[u8],
+    version: Option<u32>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<CompoundMap>, cadmpeg_core::CodecError> {
+    let unstated = |losses: &mut Vec<LossNote>, reason: &str| {
+        losses.push(SldprtLossCode::FeatureInputMapCountUnstated.note(format!(
+            "{section} states no map count at which {config_name} ends, and {reason}, so its \
+             archive walk did not run and its scalars keep no class from the walk{TOKEN_CLASSES}"
+        )));
+    };
+    if version.is_none() {
+        losses.push(version_unstated(section, true));
+        return Ok(None);
+    }
+    if !crate::archive::compound_opening(resolved) {
+        unstated(
+            losses,
+            "it does not open with a u16 and a class declaration",
+        );
+        return Ok(None);
+    }
+    let Some((scanned, end)) = crate::archive::unbounded_class_index_map(config, resolved, ctx)?
+    else {
+        unstated(losses, "its class-index scan gives no end count");
+        return Ok(None);
+    };
+    let counted =
+        crate::carchive::compound_count(ctx, &scanned.classes, resolved, version, |ctx, count| {
+            Ok(crate::archive::class_index_scan(config, count, resolved, ctx)?.ok())
+        })?;
+    let (map, count, basis) = match counted {
+        crate::carchive::CompoundCount::Reconciled { count, map, tag_at } => {
+            (map, count, CompoundBasis::Reconciled { tag_at })
+        }
+        crate::carchive::CompoundCount::Pinned(count) => (scanned, count, CompoundBasis::Pinned),
+        crate::carchive::CompoundCount::Unreferenced => {
+            losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
+                "the walk of {section} opens at count {end}, where the class-index scan \
+                     of {config_name} ends: no tag of a class the stream declares pins the count"
+            )));
+            (scanned, end, CompoundBasis::Scanned)
+        }
+        crate::carchive::CompoundCount::Unpinned(reason) => {
+            unstated(losses, &reason.to_string());
+            return Ok(None);
+        }
+    };
+    for assumption in map.assumptions {
+        losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
+    }
+    Ok(Some(CompoundMap {
+        classes: map.classes,
+        count,
+        basis,
+    }))
+}
+
+/// The end of a note on a lane whose scalars keep no class from the walk.
+const TOKEN_CLASSES: &str = "; a class assumed from the stream's class tokens is charged as \
+                             design.parameter-class-assumed";
+
+/// The loss of a lane whose file states no `swVersion`; the tokens of a
+/// compound-file lane then take assumed classes.
+fn version_unstated(section: &str, compound: bool) -> LossNote {
+    let tokens = if compound { TOKEN_CLASSES } else { "" };
+    SldprtLossCode::FeatureInputArchiveVersionUnstated.note(format!(
+        "the file states no swVersion that selects the object layouts of {section}, so its \
+         archive walk did not run and its scalars keep no class from the walk{tokens}"
+    ))
+}
+
+/// Empty the extents of the mark records read at or after `stopped_at`, the
+/// object a walk stopped in: the walk did not finish that object, so its mark
+/// records state no edge references.
+fn empty_unfinished_marks(marks: &mut [crate::carchive::reader::MarkOwner], stopped_at: usize) {
+    for mark in marks.iter_mut().filter(|mark| mark.at >= stopped_at) {
+        mark.end = mark.at;
+    }
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.
@@ -543,3 +905,8 @@ fn legacy_sketch_object_stream(payload: &[u8]) -> Result<bool, cadmpeg_core::Cod
 
 #[cfg(test)]
 mod assembly_tests;
+
+fn keep_archive_walk(confirmed: bool, status: &crate::carchive::Status) -> bool {
+    use crate::carchive::{reader::Stop, Status};
+    confirmed || matches!(status, Status::End | Status::Stop(Stop::DepthLimit))
+}

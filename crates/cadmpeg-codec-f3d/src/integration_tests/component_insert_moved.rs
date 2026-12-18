@@ -92,3 +92,32 @@ fn component_insert_binds_the_occurrence_a_joint_moved() {
         }
     }
 }
+
+/// A cut `Revolve` whose angle parameter is a wide frame with family
+/// discriminator 2 reads as a revolve with its span.
+#[test]
+fn a_revolve_with_a_discriminator_2_angle_parameter_is_a_revolve() {
+    let result = decode(
+        include_bytes!("../../../../corpus/f3d/component_insert_moved_by_joint.f3z").to_vec(),
+    );
+    let revolve = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            feature
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Revolve3")
+        })
+        .expect("the Revolve3 feature");
+    let FeatureOperation::Revolve(revolve) = &revolve.definition.operation else {
+        panic!("Revolve3 reads as a revolve");
+    };
+    assert!(revolve.span.is_some(), "the full-turn span");
+    assert!(result.report().losses.iter().all(|loss| {
+        loss.code != F3dLossCode::FeatureNativeValueOmitted.kind()
+            || !loss.message.contains("Revolve3")
+    }));
+}

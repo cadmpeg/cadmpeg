@@ -286,6 +286,7 @@ impl Projection<'_> {
                 resolved: Some(frame_value(&sketch.frame)?),
                 ..empty_construction()
             })),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

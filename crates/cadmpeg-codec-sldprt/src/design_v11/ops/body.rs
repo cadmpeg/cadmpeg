@@ -12,17 +12,20 @@ use cadmpeg_ir::design::ops::body::{
     ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TransformBodies, TransformMode,
     TransformStep, Transformation,
 };
+use cadmpeg_ir::design::ops::shared::Locus;
 use cadmpeg_ir::design::options::{NativeOptions, ProjectionDirection};
 use cadmpeg_ir::design::selection::{
-    MemberOrder, Members, NativeOwner, PickTarget, Picks, Selection, SetSelection,
+    MemberOrder, Members, NativeOwner, PickTarget, Picks, PrincipalEntity, Selection, SetSelection,
 };
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
 use cadmpeg_ir::units::UnitVector3;
 
+use super::super::operation::principal;
 use super::super::sketch::pick;
 use super::picks::{named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
+use crate::carchive::reader::ScaleCenter;
 use crate::classification::{classify, FeatureClass};
 use crate::history::project::modify::body_retention_mode;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
@@ -112,7 +115,7 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
         .unwrap_or_else(|| reader.unread_picks("the tool bodies of a combine"));
     let op = match super::swept::source_boolean(reader.record) {
         Some(super::swept::SourceBoolean::Apply(op)) => Some(op),
-        _ => stored.and_then(|stored| stored.operation.clone()),
+        _ => None,
     };
     if op.is_none() {
         reader.unread("the combination of a combine");
@@ -130,7 +133,24 @@ pub(super) fn combine(mut reader: Reader<'_>) -> FeatureOperation {
 
 pub(super) fn split(mut reader: Reader<'_>) -> FeatureOperation {
     let read = reader.context.read;
+    let body_split =
+        reader.record.input_class.as_deref() == Some(super::super::operation::BODY_SPLIT_CLASS);
+    if body_split {
+        super::native_parents(reader.context, reader.feature, reader.record);
+    }
     let mode = match classify(reader.record) {
+        _ if body_split => {
+            reader.unread("the pieces of a body split");
+            SplitMode::ByTools {
+                targets: Some(reader.unread_picks("the bodies of a body split")),
+                tools: SplitTool::Geometry {
+                    tools: reader.unread_picks("the tools of a body split"),
+                    extend: None,
+                },
+                method: None,
+                kept: None,
+            }
+        }
         Some(FeatureClass::SplitFace) => {
             let tool = read.objects.split_lines.get(&reader.record.id);
             if tool.is_none() {
@@ -316,6 +336,20 @@ fn scale_factors(record: &records::Feature) -> Option<ScaleFactors> {
     })
 }
 
+/// The center of a scale that the archive walk stored in the record's
+/// `ScaleCenter` property: the centroid of the scaled bodies or the model
+/// origin.
+fn scale_center(record: &records::Feature) -> Option<Locus> {
+    let text = record.properties.get("ScaleCenter")?;
+    let center = [ScaleCenter::Centroid, ScaleCenter::Origin]
+        .into_iter()
+        .find(|center| center.property() == text.as_str())?;
+    Some(match center {
+        ScaleCenter::Centroid => Locus::Centroid,
+        ScaleCenter::Origin => Locus::Point(Box::new(principal(PrincipalEntity::Origin))),
+    })
+}
+
 pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     let mode = match reader.record.properties.get("Copies") {
         Some(value) if value.trim().parse::<u32>() == Ok(0) => Some(TransformMode::Move),
@@ -327,17 +361,19 @@ pub(super) fn transform(mut reader: Reader<'_>) -> FeatureOperation {
     };
     let stored = reader.body_selection().cloned();
     let step = if classify(reader.record) == Some(FeatureClass::Scale) {
-        reader.unread("the center of a scale");
+        let center = scale_center(reader.record);
+        match &center {
+            None => reader.unread("the center of a scale"),
+            Some(Locus::Centroid) => reader.out.centroid_centers.push(reader.feature.id.clone()),
+            Some(Locus::Point(_)) => reader.out.origin_centers.push(reader.feature.id.clone()),
+        }
         let factors = scale_factors(reader.record);
         match &factors {
             None => reader.unread("the factors of a scale"),
             Some(ScaleFactors::PerAxis { .. }) => reader.unread("the frame of a per-axis scale"),
             Some(ScaleFactors::Uniform(_)) => {}
         }
-        TransformStep::Scale {
-            center: None,
-            factors,
-        }
+        TransformStep::Scale { center, factors }
     } else {
         match reader
             .context
