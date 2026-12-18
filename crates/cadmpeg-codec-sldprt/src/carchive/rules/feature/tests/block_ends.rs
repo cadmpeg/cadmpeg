@@ -1,6 +1,6 @@
 use crate::carchive::reader::Reader;
 use crate::carchive::rules::feature::{
-    block, fillet_end_len, geo_frame, head_end_len, short_block_behind, zero_block_end_len,
+    block, fillet_end_len, geo_frame, head_end_len, short_block_behind, zero_block_end,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
@@ -33,13 +33,14 @@ fn zero_block(word: u32, lead: usize, tail: usize) -> Vec<u8> {
     bytes
 }
 
-/// The length of the zero block at the start of `bytes`, in a file of `version`.
-fn zero_block_len(bytes: &[u8], version: Option<u32>) -> Option<usize> {
+/// The length of the zero block at the start of `bytes` and the u32 it states, in a file of
+/// `version`.
+fn zero_block_end_at(bytes: &[u8], version: Option<u32>) -> Option<(usize, u32)> {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    zero_block_end_len(&reader)
+    zero_block_end(&reader)
 }
 
 /// The length of the fillet end block at the start of `bytes`.
@@ -89,27 +90,43 @@ fn a_fillet_end_block_needs_its_lead_words_and_zero_bytes() {
 fn a_fillet_end_below_6000_is_five_zero_bytes_a_u32_twice_and_twenty_nine() {
     let bytes = zero_block(107, 5, 29);
     for version in [Some(4700), Some(5000)] {
-        assert_eq!(zero_block_len(&bytes, version), Some(42), "{version:?}");
+        assert_eq!(
+            zero_block_end_at(&bytes, version),
+            Some((42, 107)),
+            "{version:?}"
+        );
     }
-    assert_eq!(zero_block_len(&bytes, Some(6000)), None);
-    assert_eq!(zero_block_len(&bytes, None), None);
+    assert_eq!(zero_block_end_at(&bytes, Some(6000)), None);
+    assert_eq!(zero_block_end_at(&bytes, None), None);
+}
+
+#[test]
+fn a_fillet_end_below_6000_keeps_both_the_length_and_the_u32_it_states() {
+    for word in [0, 105, 0xffff] {
+        let bytes = zero_block(word, 5, 29);
+        assert_eq!(
+            zero_block_end_at(&bytes, Some(5000)),
+            Some((42, word)),
+            "{word}"
+        );
+    }
 }
 
 #[test]
 fn a_fillet_end_below_6000_needs_its_lead_the_same_u32_twice_and_zero_bytes() {
-    assert_eq!(zero_block_len(&zero_block(107, 4, 29), Some(5000)), None);
-    assert_eq!(zero_block_len(&zero_block(107, 6, 29), Some(5000)), None);
-    assert_eq!(zero_block_len(&zero_block(107, 5, 28), Some(5000)), None);
+    assert_eq!(zero_block_end_at(&zero_block(107, 4, 29), Some(5000)), None);
+    assert_eq!(zero_block_end_at(&zero_block(107, 6, 29), Some(5000)), None);
+    assert_eq!(zero_block_end_at(&zero_block(107, 5, 28), Some(5000)), None);
     let mut other = zero_block(107, 5, 29);
     other[9] = 0x6c;
-    assert_eq!(zero_block_len(&other, Some(5000)), None);
+    assert_eq!(zero_block_end_at(&other, Some(5000)), None);
     assert_eq!(
-        zero_block_len(&zero_block(0x1_0000, 5, 29), Some(5000)),
+        zero_block_end_at(&zero_block(0x1_0000, 5, 29), Some(5000)),
         None
     );
     let mut bare = zero_block(107, 5, 29);
     bare.truncate(42);
-    assert_eq!(zero_block_len(&bare, Some(5000)), None);
+    assert_eq!(zero_block_end_at(&bare, Some(5000)), None);
 }
 
 /// The end that a fillet writes as `lead` zero bytes, the head of its end block and `rest` zero

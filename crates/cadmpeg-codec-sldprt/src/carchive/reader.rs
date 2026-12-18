@@ -590,6 +590,9 @@ pub(crate) struct Reader<'b> {
     /// The identity rep and edge reference counts of each chamfer surface-identity tail read, in
     /// stream order.
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    /// The position and the u32 of each zero block that a fillet below the zero-block version
+    /// writes in place of its end block, in stream order.
+    pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
@@ -736,6 +739,7 @@ pub(crate) struct Snapshot {
     char_formats: usize,
     layout_assumptions: usize,
     chamfer_identity_tails: usize,
+    fillet_zero_blocks: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
     base_bodies: usize,
@@ -791,6 +795,7 @@ impl<'b> Reader<'b> {
             char_formats: Vec::new(),
             layout_assumptions: Vec::new(),
             chamfer_identity_tails: Vec::new(),
+            fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
             profile_inputs: Vec::new(),
@@ -893,6 +898,7 @@ impl<'b> Reader<'b> {
             char_formats: self.char_formats.len(),
             layout_assumptions: self.layout_assumptions.len(),
             chamfer_identity_tails: self.chamfer_identity_tails.len(),
+            fillet_zero_blocks: self.fillet_zero_blocks.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
             base_bodies: self.base_bodies.len(),
@@ -944,6 +950,8 @@ impl<'b> Reader<'b> {
             .truncate(snapshot.layout_assumptions);
         self.chamfer_identity_tails
             .truncate(snapshot.chamfer_identity_tails);
+        self.fillet_zero_blocks
+            .truncate(snapshot.fillet_zero_blocks);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.short_fillet_end = snapshot.short_fillet_end;
         self.stop_site = None;

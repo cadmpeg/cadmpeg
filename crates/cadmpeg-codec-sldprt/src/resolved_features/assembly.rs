@@ -6,6 +6,7 @@ use super::parameter_classes::ConfigurationMap;
 use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
+use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
@@ -107,6 +108,22 @@ fn chamfer_identity_tail_losses(tails: Vec<(u32, u16)>) -> Vec<LossNote> {
                 "chamfer surface-identity tail: {reps} identity reps and {refs} edge references \
                  stand in place of the edge lead, so the decoder reads the tail as the chamfer's \
                  edges"
+            ))
+        })
+        .collect()
+}
+
+/// The loss for each zero block that a fillet of a file below `swVersion`
+/// [`FILLET_ZERO_BLOCK_UNTIL`] writes in place of its end block: the block states one u32 twice,
+/// and what the u32 counts is open item EV-12.
+fn fillet_zero_block_losses(blocks: Vec<(usize, u32)>) -> Vec<LossNote> {
+    blocks
+        .into_iter()
+        .map(|(at, word)| {
+            SldprtLossCode::FeatureArchiveLayoutAssumed.note(format!(
+                "fillet end block at {at}: a file below swVersion {FILLET_ZERO_BLOCK_UNTIL} writes \
+                 five zero bytes, the u32 {word} twice and twenty-nine zero bytes, so the decoder \
+                 reads that end; what the u32 counts is open item EV-12"
             ))
         })
         .collect()
@@ -498,6 +515,9 @@ fn type_scalars_from_archive(
     }
     losses.extend(chamfer_identity_tail_losses(std::mem::take(
         &mut walk.chamfer_identity_tails,
+    )));
+    losses.extend(fillet_zero_block_losses(std::mem::take(
+        &mut walk.fillet_zero_blocks,
     )));
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),

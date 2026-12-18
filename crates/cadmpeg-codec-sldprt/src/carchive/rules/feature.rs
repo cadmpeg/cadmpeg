@@ -53,20 +53,13 @@ pub(crate) fn is_handle_block_version(r: &Reader<'_>, p: usize) -> bool {
         .is_ok_and(|x| (HANDLE_BLOCK_VERSION_MIN..=40000).contains(&x) && x % 100 == 0)
 }
 
-/// The zero bytes a body folder writes after its block, in a file whose
-/// `swVersion` is [`NAMED_STRING_VERSION`] or above.
-const FOLDER_ZEROS: usize = 12;
-
-/// The zero bytes a body folder writes after its block, in a file whose
-/// `swVersion` is below [`NAMED_STRING_VERSION`].
-const FOLDER_ZEROS_BEFORE_NAMED_STRING: usize = 10;
-
-/// The zero bytes a body folder writes after its block.
+/// The zero bytes a body folder writes after its block: ten in a file whose
+/// `swVersion` is below [`NAMED_STRING_VERSION`], twelve from it.
 fn folder_zeros(r: &Reader<'_>) -> usize {
     if before_named_string(r) {
-        FOLDER_ZEROS_BEFORE_NAMED_STRING
+        body_zeros_before_10000::LEN
     } else {
-        FOLDER_ZEROS
+        body_zeros::LEN
     }
 }
 
@@ -174,7 +167,7 @@ const FILLET_END_ZEROS: usize = 14;
 const FILLET_END_ZEROS_LEAST: usize = 13;
 
 /// The newest `swVersion` below which a fillet writes the zero block in place of its end block.
-const FILLET_ZERO_BLOCK_UNTIL: u32 = 6000;
+pub(crate) const FILLET_ZERO_BLOCK_UNTIL: u32 = 6000;
 
 /// The most zero bytes that can stand before the head of a fillet's end block.
 const FILLET_END_LEAD_ZEROS: usize = 64;
@@ -203,9 +196,9 @@ fn fillet_end_len(r: &Reader<'_>) -> Option<usize> {
 }
 
 /// The length of the zero block that a fillet of a file below [`FILLET_ZERO_BLOCK_UNTIL`] writes
-/// in place of its end block: a zero lead, a u32 of at most [`FILLET_END_WORD_MAX`] twice and a
-/// zero run, before the next object.
-fn zero_block_end_len(r: &Reader<'_>) -> Option<usize> {
+/// in place of its end block, and the u32 that the block states twice: a zero lead, a u32 of at
+/// most [`FILLET_END_WORD_MAX`] twice and a zero run, before the next object.
+fn zero_block_end(r: &Reader<'_>) -> Option<(usize, u32)> {
     if ver_or(r, u32::MAX) >= FILLET_ZERO_BLOCK_UNTIL || !r.zeros(r.p, zero_block::FIRST_WORD) {
         return None;
     }
@@ -216,7 +209,7 @@ fn zero_block_end_len(r: &Reader<'_>) -> Option<usize> {
     }
     let zeros = r.p + zero_block::ZEROS;
     let end = r.p + zero_block::LEN;
-    (r.zeros(zeros, end - zeros) && objat(r, end)).then_some(end - r.p)
+    (r.zeros(zeros, end - zeros) && objat(r, end)).then_some((end - r.p, word))
 }
 
 /// The length of the end that a fillet writes as zero bytes, the head of its end block and, after
@@ -1275,6 +1268,8 @@ use crate::layout::bend_table_axes_lead as table_axes_lead;
 use crate::layout::bend_table_axis as table_axis;
 use crate::layout::bend_table_values_lead as table_values;
 use crate::layout::bend_table_values_tail as table_tail;
+use crate::layout::body_folder_own_zeros as body_zeros;
+use crate::layout::body_folder_own_zeros_before_10000 as body_zeros_before_10000;
 use crate::layout::byref_end_point_handle as end_handle;
 use crate::layout::byref_end_point_handle_tail as end_handle_tail;
 use crate::layout::corner_relief_tail as relief_tail;
@@ -5858,13 +5853,10 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         r.skip(end);
         return finished(r, n, false);
     }
-    if let Some(end) = zero_block_end_len(r) {
+    if let Some((end, word)) = zero_block_end(r) {
         let at = r.p;
+        r.fillet_zero_blocks.push((at, word));
         r.skip(end);
-        r.layout_assumptions.push(format!(
-            "fillet end block at {at}: assume the end of a file below swVersion \
-             {FILLET_ZERO_BLOCK_UNTIL} is five zero bytes, a u32 twice and twenty-nine zero bytes"
-        ));
         return finished(r, n, false);
     }
     if let Some(end) = head_end_len(r) {
