@@ -827,7 +827,12 @@ fn read_listed_entity(
         }))
     };
     let (start, end, center, counterclockwise) = match curve_form(payload, offset) {
-        None => return unread_form_conflict(payload, offset).map(Err),
+        None => {
+            if let Some(geometry) = spline_curve(payload, offset, project) {
+                return entity(geometry, None, None);
+            }
+            return unread_form_conflict(payload, offset).map(Err);
+        }
         Some(CurveForm::Line { start, end }) => {
             let start = sketch.point(start).filter(|&at| owns(at))?;
             let end = sketch.point(end).filter(|&at| owns(at))?;
@@ -1020,6 +1025,82 @@ fn arc_geometry(
         end_angle: Angle::new(end_angle)?,
     })
     .ok()
+}
+
+/// Where a spline record's u32 `2` stands.
+const SPLINE_KIND: usize = 80;
+/// The u32 at [`SPLINE_KIND`] of a spline record.
+const SPLINE_KIND_VALUE: u32 = 2;
+/// Where a spline record's control-point list object starts.
+const SPLINE_LIST: usize = 86;
+/// How far past [`SPLINE_LIST`] a spline's knot block can start.
+const SPLINE_REACH: usize = 1024;
+/// The most knots a spline's knot block holds.
+const SPLINE_MAX_KNOTS: usize = 4096;
+/// The highest degree a spline's knot block gives.
+const SPLINE_MAX_DEGREE: usize = 7;
+
+/// The curve of a spline record at `offset`: f64 `-1` at +72, u32 `2` at
+/// +80 and, after its control-point list object, its knot block (u16 `1`, a
+/// little-endian u32 knot count, the f64 knots, a u32 pole count and the
+/// poles as three f64 in metres in the sketch plane). The degree is the knot
+/// count less the pole count less one.
+fn spline_curve(
+    payload: &[u8],
+    offset: usize,
+    project: &impl Fn([f64; 2]) -> Option<Point2>,
+) -> Option<SketchGeometry> {
+    if payload.get(offset + arc::MINUS_ONE..offset + arc::MINUS_ONE + 8) != Some(&F64_MINUS_ONE[..])
+        || View::u32_le_at(payload, offset + SPLINE_KIND)? != SPLINE_KIND_VALUE
+    {
+        return None;
+    }
+    let from = offset + SPLINE_LIST;
+    (from..from + SPLINE_REACH).find_map(|at| knot_block(payload, at, project))
+}
+
+fn knot_block(
+    payload: &[u8],
+    at: usize,
+    project: &impl Fn([f64; 2]) -> Option<Point2>,
+) -> Option<SketchGeometry> {
+    if View::u16_le_at(payload, at)? != 1 {
+        return None;
+    }
+    let knot_count = usize::try_from(View::u32_le_at(payload, at + 2)?).ok()?;
+    if !(4..=SPLINE_MAX_KNOTS).contains(&knot_count) {
+        return None;
+    }
+    let knots = (0..knot_count)
+        .map(|index| View::f64_le_at(payload, at + 6 + 8 * index).filter(|knot| knot.is_finite()))
+        .collect::<Option<Vec<_>>>()?;
+    if knots.windows(2).any(|pair| pair[1] < pair[0]) || knots[0] >= knots[knot_count - 1] {
+        return None;
+    }
+    let poles_at = at + 6 + 8 * knot_count;
+    let pole_count = usize::try_from(View::u32_le_at(payload, poles_at)?).ok()?;
+    let degree = knot_count.checked_sub(pole_count + 1)?;
+    if !(1..=SPLINE_MAX_DEGREE).contains(&degree) {
+        return None;
+    }
+    let poles = (0..pole_count)
+        .map(|index| {
+            let base = poles_at + 4 + 24 * index;
+            let [x, y, z] = [0, 8, 16].map(|step| View::f64_le_at(payload, base + step));
+            let (x, y, z) = (x?, y?, z?);
+            (z.abs() <= EPS_PLANE_OFFSET_M).then_some(())?;
+            project([x, y])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        u32::try_from(degree).ok()?,
+        knots,
+        poles,
+        None,
+        false,
+    )
+    .ok()?;
+    Some(SketchGeometry::nurbs(curve))
 }
 
 #[cfg(test)]
