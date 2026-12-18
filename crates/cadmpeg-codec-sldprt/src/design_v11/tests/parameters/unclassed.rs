@@ -166,13 +166,26 @@ fn a_length_kind_without_a_value_takes_the_length_its_named_scalar_states() {
 }
 
 #[test]
-fn an_unclassed_scalar_that_shows_the_display_gives_the_length() {
+fn an_unclassed_scalar_whose_real_shows_the_display_in_one_reading_gives_the_length() {
     // A full turn under the same name shows no length near the display.
     let (parameter, notes) = depth(&[
         unclassed(std::f64::consts::TAU, None),
         unclassed(DEPTH_M, None),
     ]);
     assert!((number(&parameter, Quantity::LENGTH) - DEPTH_M * 1000.0).abs() <= EPS_VALUE);
+    assert_eq!(charged(&notes), (false, false), "{notes:#?}");
+}
+
+#[test]
+fn an_unclassed_zero_whose_display_every_reading_shows_keeps_the_class_unread_note() {
+    // The display `0` shows a zero real in metres, in degrees and as itself, so
+    // the cell states no one class.
+    let (parameter, notes) = dimension(
+        "0",
+        Stored::Length(Length::new(0.0).unwrap()),
+        &[unclassed(0.0, None)],
+    );
+    assert_eq!(number(&parameter, Quantity::LENGTH), 0.0);
     assert_eq!(charged(&notes), (false, true), "{notes:#?}");
     let unread = note_of(&notes, SldprtLossCode::DesignParameterClassUnread).unwrap();
     assert!(
@@ -225,7 +238,7 @@ fn an_unclassed_scalar_that_shows_an_angle_display_gives_its_radians() {
     let radians = 12.51_f64.to_radians();
     let (parameter, notes) = angle("12.5", 12.5, &[unclassed(radians, None)]);
     assert!((number(&parameter, Quantity::ANGLE) - radians).abs() <= EPS_VALUE);
-    assert_eq!(charged(&notes), (false, true), "{notes:#?}");
+    assert_eq!(charged(&notes), (false, false), "{notes:#?}");
 }
 
 #[test]
@@ -235,7 +248,7 @@ fn an_angle_display_without_decimals_takes_only_its_exact_number() {
     assert_eq!(charged(&notes), (true, false), "{notes:#?}");
     let (parameter, notes) = angle("45", 45.0, &[unclassed(std::f64::consts::FRAC_PI_4, None)]);
     assert!((number(&parameter, Quantity::ANGLE) - std::f64::consts::FRAC_PI_4).abs() <= EPS_VALUE);
-    assert_eq!(charged(&notes), (false, true), "{notes:#?}");
+    assert_eq!(charged(&notes), (false, false), "{notes:#?}");
 }
 
 #[test]

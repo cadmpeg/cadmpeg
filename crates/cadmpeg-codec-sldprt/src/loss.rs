@@ -783,7 +783,8 @@ pub(crate) enum SldprtLossCode {
     DesignParameterValueUnread,
     /// Model parameters whose owner is a feature-tree node outside the
     /// timeline (the annotations node, a detail folder), which no design
-    /// feature restates, state no design parameter.
+    /// feature restates, state no design parameter. The record's own fields
+    /// state no parameter and carry no note (open item DI-133).
     DesignParameterOwnerOutsideTimeline,
     /// Configurations of a part whose active configuration does not resolve
     /// to one of them state no design configuration: a scope with
@@ -845,7 +846,8 @@ pub(crate) enum SldprtLossCode {
     DesignParameterClassAssumed,
     /// Length and angle dimensions whose value is the real of the scalar
     /// under their name that shows their display, where no record states a
-    /// parameter class of that scalar that the decoder reads.
+    /// parameter class of that scalar that the decoder reads and that real
+    /// shows the display in more than one class reading.
     DesignParameterClassUnread,
     /// Declaration-order hop classes contradict the face-list join.
     DesignHopClassJoinContradicted,
