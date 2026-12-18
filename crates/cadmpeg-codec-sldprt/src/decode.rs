@@ -1294,6 +1294,15 @@ fn appearance_assignment_loss_message(
     Some(message)
 }
 
+/// The diagnostic of one face-scope appearance record whose target face stores
+/// no colour (`sldprt.md` §8).
+fn assumed_face_target_message(assumed: &crate::appearance::AssumedFaceTarget) -> String {
+    format!(
+        "assumed appearance target: owner_class={} identity={} reason=the face it names stores no colour source_offset={} packed_hex={}",
+        assumed.owner_class, assumed.identity, assumed.source_offset, assumed.packed_hex
+    )
+}
+
 /// Collect the available Parasolid body streams, excluding auxiliary sites.
 fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSite<'a>> {
     let mut streams = Vec::new();
@@ -3551,6 +3560,11 @@ fn build_ir(
             &mut push.display_appearances,
         );
     }
+    for assumed in &native_appearance_plan.assumed {
+        pmi_losses.push(
+            SldprtLossCode::AppearanceFaceTargetAssumed.note(assumed_face_target_message(assumed)),
+        );
+    }
     if solid {
         if let Some(message) = appearance_assignment_loss_message(
             &feature_appearance_sources,
@@ -3611,13 +3625,6 @@ fn build_ir(
         };
         let face = &ir.geometry.faces[idx];
         if face.color.is_some() && choice.rank < 4 {
-            continue;
-        }
-        if face.color.is_some_and(|color| color != definition.color) && choice.rank == 4 {
-            pmi_losses.push(
-                SldprtLossCode::NativeAppearanceScopeUnresolved
-                    .note("Conflicting face appearances remain unresolved."),
-            );
             continue;
         }
         let appearance = ensure_display_appearance(
