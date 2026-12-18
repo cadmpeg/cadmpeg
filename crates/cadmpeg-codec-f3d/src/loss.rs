@@ -104,6 +104,9 @@ pub(crate) enum F3dLossCode {
     OperationPoseNative,
     /// Payload-bearing Design dimension companions have no typed locus frame.
     DimensionCompanionUntyped,
+    /// A typed-reference dimension frame stores paired flag byte `1`, whose
+    /// meaning is not read.
+    DimensionPairedFlagUnread,
     /// A whole-body reference tail has no admitted standard reference-run frame.
     BodyReferenceTailUntyped,
     BodyRecipeSerializationFormAssumed,
@@ -1465,6 +1468,7 @@ impl F3dLossCode {
             Self::OperationPoseDisagrees => "assembly.operation-table-pose-disagrees",
             Self::OperationPoseNative => "assembly.operation-table-pose-native",
             Self::DimensionCompanionUntyped => "dimension.companion-untyped",
+            Self::DimensionPairedFlagUnread => "dimension.paired-flag-unread",
             Self::BodyReferenceTailUntyped => "body-reference.tail-untyped",
             Self::BodyRecipeSerializationFormAssumed => "body-recipe.serialization-form-assumed",
             Self::PlacementConstructionUntyped => "placement.construction-untyped",
@@ -2388,6 +2392,7 @@ impl F3dLossCode {
             | Self::FeatureFaceRecipePriorFeatureAssumed
             | Self::UnfoldSettingsRuleReferenceAssumed => Severity::Warning,
             Self::SceneOverrideAmbiguous | Self::SceneOverrideUnbound => Severity::Info,
+            Self::DimensionPairedFlagUnread => Severity::Info,
             Self::ScopeOutputOwnerMismatch | Self::ScopeSketchOwnerMismatch => Severity::Warning,
             Self::WriterAppearancePropertiesOmitted => Severity::Warning,
             Self::WriterProceduralReduced => Severity::Warning,
@@ -3085,6 +3090,7 @@ impl F3dLossCode {
             Self::WriterIntegerAsReal => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterDesignRecordOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterAppearanceGuidAllocated => LossTaxonomy::MetadataNotTransferred,
+            Self::DimensionPairedFlagUnread => LossTaxonomy::MetadataNotTransferred,
             Self::DimensionCompanionUntyped
             | Self::BodyReferenceTailUntyped
             | Self::PlacementConstructionUntyped
@@ -3831,6 +3837,7 @@ mod tests {
                 "assembly.operation-table-pose-disagrees",
                 "assembly.operation-table-pose-native",
                 "dimension.companion-untyped",
+                "dimension.paired-flag-unread",
                 "body-reference.tail-untyped",
                 "body-recipe.serialization-form-assumed",
                 "placement.construction-untyped",

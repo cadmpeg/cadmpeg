@@ -2361,5 +2361,7 @@ fn parse_dimension_locus_group(
     })
 }
 
+pub(crate) mod typed;
+
 #[cfg(test)]
 mod tests;

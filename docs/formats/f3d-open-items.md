@@ -4631,3 +4631,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder reads no flag byte of a timeline group.
+
+### DR-1280. Paired flag byte of a typed-reference dimension frame
+
+**Question.** What does the byte after the f32 `1.0` of the paired part of a typed-reference dimension frame record?
+
+**Known.** `f3d.md` §3.1 "A dimension frame of the container generation that writes typed references" gives the frame. Such frames occur in segments whose `MetaStream` serializer magic is from `134220853` to `134223247`, in documents whose B-rep blobs carry ASM builds 222 to 224. The paired part stores the paired indexed header, eight zero bytes, a typed sketch container reference, twelve zero bytes, the f32 `1.0`, the flag byte, a zero byte, and the same typed sketch container reference. The flag byte is `0` in most frames and `1` in some frames of a few documents. The eleven-byte form stores two zero bytes at that position. Frames of both values store linear and diameter measurements, and their operands, owners, and paired references have the same form.
+
+**Need.** A document saved by a Fusion build that writes typed references, with one sketch dimension: save it, change the display of that dimension (driven, text position, then visibility), and save after each change. Compare the paired flag byte of the dimension frame in each save.
+
+**Conflict.** None.
+
+**Note.** The decoder reads frames of both values and keeps the byte in the frame record. A frame whose flag byte is `1` charges `f3d/dimension.paired-flag-unread`. A frame with another value keeps the native dimension.
