@@ -395,6 +395,25 @@ const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// The length of a class tag word.
 const TAG_LEN: usize = 2;
 
+/// The bytes of a class's body opening that identify the class: the six bytes after the name of its
+/// declaration, and after the tag of an object of it.
+const OPENING_BYTES: usize = 6;
+
+/// The most indices a class tag lies above the index its declaration took: the objects the walk
+/// passed, uncounted, between the two.
+const PASSED_INDICES: u32 = 4;
+
+/// Whether a class tag that lies above the index its declaration took names that class
+/// (sldprt.md §2.3).
+#[derive(PartialEq, Eq)]
+enum PassedIndices {
+    /// It names the class.
+    Names,
+    /// It names no class: a walk that tests a candidate opening count (§2.2) reads no class that
+    /// the tested count did not give it.
+    Unread,
+}
+
 /// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
 const DECLARATION_HEAD: usize = 6;
 
@@ -599,6 +618,11 @@ pub(crate) struct Reader<'b> {
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
+    /// The opening of the body of each class this stream declared, by the map index its declaration
+    /// took.
+    declared_openings: HashMap<u32, [u8; OPENING_BYTES]>,
+    /// Whether a class tag above the index its declaration took names that class.
+    passed_indices: PassedIndices,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
@@ -712,6 +736,7 @@ pub(crate) struct Snapshot {
     counter: u32,
     objs: HashMap<u32, Arc<str>>,
     known: HashMap<u32, Arc<str>>,
+    declared_openings: HashMap<u32, [u8; OPENING_BYTES]>,
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
     mates: Vec<V>,
@@ -803,6 +828,8 @@ impl<'b> Reader<'b> {
             fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
+            declared_openings: HashMap::new(),
+            passed_indices: PassedIndices::Names,
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
             base_bodies: Vec::new(),
@@ -873,6 +900,7 @@ impl<'b> Reader<'b> {
             counter: self.counter,
             objs: self.objs.clone(),
             known: self.known.clone(),
+            declared_openings: self.declared_openings.clone(),
             trace: self.trace.clone(),
             parameters: self.parameters.clone(),
             mates: self.mates.clone(),
@@ -919,6 +947,7 @@ impl<'b> Reader<'b> {
         self.counter = snapshot.counter;
         self.objs = snapshot.objs;
         self.known = snapshot.known;
+        self.declared_openings = snapshot.declared_openings;
         self.trace = snapshot.trace;
         self.parameters = snapshot.parameters;
         self.mates = snapshot.mates;
@@ -1292,6 +1321,7 @@ impl<'b> Reader<'b> {
                             "retain SLDPRT archive class name",
                         )
                         .map_err(stopped)?;
+                    self.note_declared_opening(self.counter, end);
                     self.known.insert(self.counter, class.clone());
                     self.bump_counter()?;
                     self.count_skipped_object(class, at)?;
@@ -1331,6 +1361,93 @@ impl<'b> Reader<'b> {
         }
         self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT))
             || self.eq(at + TAG_LEN, &CSTRING_MARKER)
+    }
+
+    /// Gives no class to a class tag above its declaration's index, so a walk that tests a
+    /// candidate counter (§2.2) reads no class that the tested count did not give it.
+    pub(crate) fn without_passed_indices(&mut self) {
+        self.passed_indices = PassedIndices::Unread;
+    }
+
+    /// Records the opening of the body of the class that the declaration whose body starts at
+    /// `body` opens, at the index the declaration takes.
+    fn note_declared_opening(&mut self, index: u32, body: usize) {
+        let Some(bytes) = self.b.get(body..body + OPENING_BYTES) else {
+            return;
+        };
+        let mut opening = [0_u8; OPENING_BYTES];
+        opening.copy_from_slice(bytes);
+        self.declared_openings.insert(index, opening);
+    }
+
+    /// The class that the class tag at `at`, which names `index`, opens where the map holds no class
+    /// at that index: a class this stream declared below it whose body opening the six bytes after
+    /// the tag are. The walk passed objects that its rules do not count, so the class takes the
+    /// tag's index and every index from the one the declaration took moves by the difference
+    /// (sldprt.md §2.3). `None` where the map holds no class below the tag whose body opening those
+    /// bytes are, or where two of them state them.
+    fn passed_class(&mut self, index: u32, at: usize) -> Option<Arc<str>> {
+        if self.passed_indices == PassedIndices::Unread {
+            return None;
+        }
+        let bytes = self.b.get(at + TAG_LEN..at + TAG_LEN + OPENING_BYTES)?;
+        let mut opening = [0_u8; OPENING_BYTES];
+        opening.copy_from_slice(bytes);
+        let mut found = None;
+        for passed in 1..=PASSED_INDICES {
+            let Some(below) = index.checked_sub(passed) else {
+                break;
+            };
+            if self.declared_openings.get(&below) != Some(&opening) {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = Some(below);
+        }
+        let below = found?;
+        let class = self.known.get(&below).cloned()?;
+        if !self.shift_passed(below, index) {
+            return None;
+        }
+        self.layout_assumptions.push(format!(
+            "the class tag at +{at} names the class that its declaration placed at map index \
+             {below}, so the walk passed {} object(s) whose bytes no rule of the enclosing classes \
+             counts",
+            index - below
+        ));
+        Some(class)
+    }
+
+    /// Moves every map index from `below` up by `index - below`, and the counter with them.
+    /// `false` where the counter would pass its largest value.
+    fn shift_passed(&mut self, below: u32, index: u32) -> bool {
+        let Some(shift) = index.checked_sub(below).filter(|shift| *shift > 0) else {
+            return false;
+        };
+        let Some(counter) = self.counter.checked_add(shift) else {
+            return false;
+        };
+        let raise = |kept: u32| if kept >= below { kept + shift } else { kept };
+        self.known = std::mem::take(&mut self.known)
+            .into_iter()
+            .map(|(kept, name)| (raise(kept), name))
+            .collect();
+        self.objs = std::mem::take(&mut self.objs)
+            .into_iter()
+            .map(|(kept, name)| (raise(kept), name))
+            .collect();
+        self.positions = std::mem::take(&mut self.positions)
+            .into_iter()
+            .map(|(kept, at)| (raise(kept), at))
+            .collect();
+        self.declared_openings = std::mem::take(&mut self.declared_openings)
+            .into_iter()
+            .map(|(kept, opening)| (raise(kept), opening))
+            .collect();
+        self.counter = counter;
+        true
     }
 
     /// Gives the next map index to the object that the class tag at the read position opens, and moves past the tag,
@@ -1492,6 +1609,7 @@ impl<'b> Reader<'b> {
                 .collect::<String>()
                 .into();
             self.p = end;
+            self.note_declared_opening(self.counter, end);
             self.known.insert(self.counter, class.clone());
             self.bump_counter()?;
             class
@@ -1509,16 +1627,17 @@ impl<'b> Reader<'b> {
                 .cloned()
                 .ok_or_else(|| bad(format!("unknown long class index {}", v & 0x7fff_ffff)))?
         } else if w & 0x8000 != 0 {
-            self.known
-                .get(&u32::from(w & 0x7fff))
-                .cloned()
-                .ok_or_else(|| {
+            let index = u32::from(w & 0x7fff);
+            match self.known.get(&index).cloned() {
+                Some(class) => class,
+                None => self.passed_class(index, at).ok_or_else(|| {
                     bad(format!(
                         "unknown class index {} at {}",
                         w & 0x7fff,
                         self.p - 2
                     ))
-                })?
+                })?,
+            }
         } else {
             let index = u32::from(w);
             self.note_ref_pointer(index);

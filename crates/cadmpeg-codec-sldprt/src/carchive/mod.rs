@@ -258,6 +258,9 @@ fn sketch_profiles(
 pub(crate) struct Opening {
     pub(crate) counter: u32,
     pub(crate) at: usize,
+    /// Whether the walk names a class from a tag that lies above the index its declaration took
+    /// (§2.3).
+    passed_indices: bool,
 }
 
 /// Bytes before the first object of a stream that states its map count: the
@@ -271,6 +274,7 @@ impl Opening {
         Some(Self {
             counter: View::u32_le_at(stream, 0)?,
             at: STATED_OPENING_LEN,
+            passed_indices: true,
         })
     }
 
@@ -281,6 +285,17 @@ impl Opening {
         Self {
             counter,
             at: crate::archive::COMPOUND_OPENING_LEN,
+            passed_indices: true,
+        }
+    }
+
+    /// The opening of a walk that tests a candidate counter: it names no class from a tag above the
+    /// index its declaration took, so that reading cannot move the counter a probe chooses.
+    fn probe(counter: u32) -> Self {
+        Self {
+            counter,
+            at: crate::archive::COMPOUND_OPENING_LEN,
+            passed_indices: false,
         }
     }
 }
@@ -323,6 +338,9 @@ fn read<'b>(
         .map(|(&index, name)| (index, Arc::<str>::from(name.as_str())))
         .collect::<HashMap<_, _>>();
     let mut r = reader::Reader::new(ctx, resolved, opening.at, known, opening.counter, ver);
+    if !opening.passed_indices {
+        r.without_passed_indices();
+    }
     #[cfg(test)]
     let mut tops = 0;
     let mut status = loop {
@@ -699,14 +717,7 @@ fn pin(
         return Ok(Pin::Unpinned(Unpinned::MapPastProbe));
     }
     let first = i64::from(last) + crate::archive::DECLARATION_INDICES;
-    let (probe, rest) = read(
-        ctx,
-        map,
-        resolved,
-        Opening::compound(PROBE_COUNTER),
-        ver,
-        &[],
-    );
+    let (probe, rest) = read(ctx, map, resolved, Opening::probe(PROBE_COUNTER), ver, &[]);
     let probe = refusal_as_error(probe)?;
     if probe.status == Status::End {
         return Ok(Pin::Unreferenced);
@@ -734,8 +745,7 @@ fn pin(
     }
     let mut scored = Vec::new();
     for counter in candidates {
-        let walk =
-            refusal_as_error(read(ctx, map, resolved, Opening::compound(counter), ver, &[]).0)?;
+        let walk = refusal_as_error(read(ctx, map, resolved, Opening::probe(counter), ver, &[]).0)?;
         if at < walk.stop_at && walk.stop_at <= resolved.len() {
             let ended = walk.status == Status::End;
             let reach = if ended { resolved.len() } else { walk.stop_at };

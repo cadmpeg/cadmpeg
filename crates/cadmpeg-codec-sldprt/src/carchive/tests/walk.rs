@@ -3,7 +3,7 @@
 
 use super::super::reader::{Reader, Stop};
 use super::super::Status;
-use super::{known, put_cstring, stream, walk_with, walk_with_known};
+use super::{cstring, known, put_cstring, stream, walk_with, walk_with_known};
 use crate::test_support::carchive::{
     config_object_stream, inline_declaration, integer_parameter_body, name_body,
     named_feature_object, put_f64s, put_u32, reader_over, real_parameter_body,
@@ -1572,4 +1572,109 @@ fn a_favourite_handle_before_9000_without_minus_one_stops() {
     let walk = walk_with_known(&favourite_handle_stream(&tail), &known(), 8000);
     let description = walk.stop_description().expect("the walk stops");
     assert!(description.contains("favourite handle -1"), "{description}");
+}
+
+/// The map index the declaration of the passing tests takes, and the count the
+/// stream opens with.
+const DECLARED_INDEX: u16 = 40;
+
+/// A stream that declares one `moNodeName_c` object and then tags an object of
+/// it `deficit` indices above the index its declaration took.
+fn name_declared_below_its_tag(deficit: u16) -> Vec<u8> {
+    let mut rest = declaration_bytes(NODE_NAME);
+    rest.extend(cstring("A"));
+    rest.extend_from_slice(&(0x8000 | (DECLARED_INDEX + deficit)).to_le_bytes());
+    rest.extend(cstring("A"));
+    stream(u32::from(DECLARED_INDEX), &rest)
+}
+
+#[test]
+fn a_class_tag_above_its_declaration_index_names_the_class_and_moves_the_counter() {
+    let walk = walk_with_known(&name_declared_below_its_tag(1), &known(), 17000);
+    assert_eq!(walk.status, Status::End);
+    let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+    assert_eq!(classes, [NODE_NAME, NODE_NAME]);
+    // The tag states the index after its declaration, so the class takes 41 and
+    // every index from 41 moves up by one; the tag's object then takes 43.
+    assert_eq!(walk.counter, 44);
+    assert_eq!(walk.layout_assumptions.len(), 1);
+    assert!(
+        walk.layout_assumptions[0].contains("passed 1 object"),
+        "{:?}",
+        walk.layout_assumptions
+    );
+}
+
+#[test]
+fn a_class_tag_of_its_own_index_takes_the_next_index_without_an_assumption() {
+    let walk = walk_with_known(&name_declared_below_its_tag(0), &known(), 17000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.counter, 43);
+    assert!(walk.layout_assumptions.is_empty());
+}
+
+#[test]
+fn a_class_tag_more_than_four_indices_above_its_declaration_stops() {
+    let walk = walk_with_known(&name_declared_below_its_tag(5), &known(), 17000);
+    let description = walk.stop_description().expect("the walk stops");
+    assert!(
+        description.contains(&format!("unknown class index {}", DECLARED_INDEX + 5)),
+        "{description}"
+    );
+}
+
+#[test]
+fn a_class_tag_that_two_declared_classes_state_the_body_opening_of_stops() {
+    let mut rest = declaration_bytes(NODE_NAME);
+    rest.extend(cstring("A"));
+    rest.extend(declaration_bytes(NODE_NAME));
+    rest.extend(cstring("A"));
+    rest.extend_from_slice(&(0x8000 | (DECLARED_INDEX + 3)).to_le_bytes());
+    rest.extend(cstring("A"));
+    let bytes = stream(u32::from(DECLARED_INDEX), &rest);
+    let walk = walk_with_known(&bytes, &known(), 17000);
+    let description = walk.stop_description().expect("the walk stops");
+    assert!(
+        description.contains(&format!("unknown class index {}", DECLARED_INDEX + 3)),
+        "{description}"
+    );
+}
+
+/// A tag one index above its declaration states its class to the walk of a
+/// lane, and no class to a walk that tests a candidate opening count (§2.2).
+#[test]
+fn a_walk_that_tests_a_candidate_opening_count_reads_no_such_class() {
+    let mut bytes = vec![0_u8; crate::archive::COMPOUND_OPENING_LEN];
+    bytes.extend(declaration_bytes(NODE_NAME));
+    bytes.extend(cstring("A"));
+    bytes.extend_from_slice(&(0x8000 | (DECLARED_INDEX + 1)).to_le_bytes());
+    bytes.extend(cstring("A"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let count = u32::from(DECLARED_INDEX);
+    let (lane, _) = super::super::read(
+        &ctx,
+        &known(),
+        &bytes,
+        super::super::Opening::compound(count),
+        Some(17000),
+        &[],
+    );
+    assert_eq!(lane.status, Status::End);
+    assert_eq!(lane.counter, count + 4);
+    assert_eq!(lane.layout_assumptions.len(), 1);
+    let (probe, _) = super::super::read(
+        &ctx,
+        &known(),
+        &bytes,
+        super::super::Opening::probe(count),
+        Some(17000),
+        &[],
+    );
+    let description = probe.stop_description().expect("the probe stops");
+    assert!(
+        description.contains(&format!("unknown class index {}", DECLARED_INDEX + 1)),
+        "{description}"
+    );
 }
