@@ -1564,6 +1564,63 @@ pub(crate) fn disc_partition() -> Vec<u8> {
     ring_face_partition(None)
 }
 
+/// The ring face of `disc_partition` whose edge names an `INTERSECTION` of the
+/// face's plane and a cylinder (node 10) that no face uses.
+pub(crate) fn intersection_ring_partition() -> Vec<u8> {
+    intersection_ring_with(|bytes| {
+        node(bytes, 51, 10);
+        integer(bytes, 0);
+        pointers(bytes, &[1, 2, 1, 1, 1]);
+        bytes.push(b'+');
+        vector(bytes, [0.0, 0.0, 0.0]);
+        vector(bytes, [0.0, 0.0, 1.0]);
+        real(bytes, 0.005);
+        vector(bytes, [1.0, 0.0, 0.0]);
+    })
+}
+
+/// `intersection_ring_partition` with a `SWEPT_SURF` (node 10) as the unused
+/// support: a line section (node 11) swept along +Z with a null scale.
+pub(crate) fn intersection_swept_support_partition() -> Vec<u8> {
+    intersection_ring_with(|bytes| {
+        node(bytes, 67, 10);
+        integer(bytes, 0);
+        pointers(bytes, &[1, 2, 1, 1, 1]);
+        bytes.push(b'+');
+        pointer(bytes, 11);
+        vector(bytes, [0.0, 0.0, 1.0]);
+        real(bytes, -3.14158e13);
+        node(bytes, 30, 11);
+        integer(bytes, 0);
+        pointers(bytes, &[1, 2, 1, 1, 1]);
+        bytes.push(b'+');
+        vector(bytes, [0.005, 0.0, 0.0]);
+        vector(bytes, [0.0, 1.0, 0.0]);
+    })
+}
+
+fn intersection_ring_with(support: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
+    let mut bytes = disc_partition();
+    let circle = cadmpeg_parasolid::records::PrimaryRecords::read(&bytes)
+        .unwrap()
+        .unwrap()
+        .nodes()
+        .find(|node| node.kind() == 31)
+        .unwrap()
+        .range();
+    let mut curve = Vec::new();
+    node(&mut curve, 38, 9);
+    integer(&mut curve, 0);
+    pointers(&mut curve, &[1, 2, 1, 1, 1]);
+    curve.push(b'+');
+    pointers(&mut curve, &[5, 10, 1, 1, 1]);
+    bytes.splice(circle, curve);
+    bytes.truncate(bytes.len() - 4);
+    support(&mut bytes);
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
 /// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
 /// ring's circle, swept along +Z with the stated scale.
 pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
@@ -1689,4 +1746,63 @@ fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     for value in values {
         real(bytes, value);
     }
+}
+
+/// A wire shell with a line edge and a free vertex, in metres.
+pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
+    let sphere = sphere_partition();
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
+        .unwrap()
+        .unwrap();
+    let mut bytes = sphere[..records.nodes().next().unwrap().range().start].to_vec();
+    node(&mut bytes, 12, 2);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1; 6]);
+    real(&mut bytes, 1.0e-8);
+    real(&mut bytes, 1.0e-8);
+    pointers(&mut bytes, &[1; 3]);
+    bytes.push(0);
+    pointer(&mut bytes, 1);
+    bytes.extend_from_slice(&[2, 0]);
+    pointer(&mut bytes, 3);
+    pointers(&mut bytes, &[1; 6]);
+    node(&mut bytes, 13, 3);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, 2, 1, 1, 4, 10, 1, 1]);
+    node(&mut bytes, 16, 4);
+    integer(&mut bytes, 0);
+    pointer(&mut bytes, 1);
+    real(&mut bytes, 0.0);
+    pointers(
+        &mut bytes,
+        &[5, 1, if broken_chain { 99 } else { 1 }, 7, 1, 1, 2],
+    );
+    for (fin, vertex, other, sense) in [(5, 9, 6, b'+'), (6, 8, 5, b'-')] {
+        node(&mut bytes, 17, fin);
+        pointers(&mut bytes, &[1, 1, 1, 1, vertex, other, 4, 1, 1]);
+        bytes.push(sense);
+    }
+    node(&mut bytes, 30, 7);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
+    bytes.push(b'+');
+    vector(&mut bytes, [0.0, 0.0, 0.0]);
+    vector(&mut bytes, [1.0, 0.0, 0.0]);
+    for (vertex, point, position) in [
+        (8, 11, [0.0, 0.0, 0.0]),
+        (9, 12, [0.002, 0.0, 0.0]),
+        (10, 13, [0.0, 0.003, 0.0]),
+    ] {
+        node(&mut bytes, 18, vertex);
+        integer(&mut bytes, 0);
+        pointers(&mut bytes, &[1, 1, 1, 1, point]);
+        real(&mut bytes, 0.0);
+        pointer(&mut bytes, 2);
+        node(&mut bytes, 29, point);
+        integer(&mut bytes, 0);
+        pointers(&mut bytes, &[1, 2, 1, 1]);
+        vector(&mut bytes, position);
+    }
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
 }

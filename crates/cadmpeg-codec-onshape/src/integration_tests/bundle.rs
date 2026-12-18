@@ -790,10 +790,6 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
             "hole standard type is not supported yet",
         ),
         (
-            json!({"parameterId": "standardBlindInLast", "value": {"standard": "ISO"}}),
-            "hole standard table is not supported yet",
-        ),
-        (
             json!({"parameterId": "tipAngle", "expression": "200 deg"}),
             "drill point angle is not supported yet",
         ),
@@ -824,6 +820,125 @@ fn hole_standards_and_drill_points_outside_the_mapping_name_their_loss() {
     let hole = review::design_operation(&model.ir, "Tapped");
     assert_eq!(hole["kind"], "hole", "{:?}", report.losses());
     assert_eq!(hole["value"]["shape"]["bottom"]["kind"], "flat");
+}
+
+/// Replace the parameters of feature `index` in the `hole-forms` fixture.
+fn hole_with(index: usize, drop: &[&str], add: &[Value]) -> Vec<u8> {
+    changed(&fixture("hole-forms"), |path, value| {
+        if path.ends_with("features.json") {
+            let params = value["features"][index]["parameters"]
+                .as_array_mut()
+                .unwrap();
+            params.retain(|p| !drop.iter().any(|d| p["parameterId"] == *d));
+            params.extend(add.iter().cloned());
+        }
+    })
+}
+
+fn standard_row(id: &str, size: &str, kind: &str) -> Value {
+    json!({"parameterId": id, "value": {"standard": "ISO", "size": size, "type": kind,
+        "pitch": "0.7 mm", "engagement": "75%", "hand": "right", "modeled": false, "cosmetic": true}})
+}
+
+fn hole_kinds(model: &Model) -> usize {
+    design_kinds(model)
+        .iter()
+        .filter(|k| k.as_str() == "hole")
+        .count()
+}
+
+#[test]
+fn a_tapped_hole_from_a_second_standard_row_decodes_from_the_stated_values() {
+    let bytes = hole_with(
+        5,
+        &["standardTappedOrClearance"],
+        &[standard_row("standardBlindInLast", "M4", "Tapped")],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
+    let tapped = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(tapped["value"]["shape"]["diameter"]["value"], 3.3);
+    assert_eq!(tapped["value"]["thread"]["standard"]["standard"], "ISO");
+    assert_eq!(tapped["value"]["thread"]["standard"]["size"]["value"], "M4");
+    assert!(report.losses().is_empty(), "{:?}", report.losses());
+}
+
+#[test]
+fn a_second_standard_row_that_differs_from_the_one_in_use_names_a_loss() {
+    let bytes = hole_with(
+        5,
+        &[],
+        &[standard_row("standardBlindInLast", "M5", "Tapped")],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3);
+    let tapped = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(tapped["value"]["thread"]["standard"]["size"]["value"], "M4");
+    assert!(
+        report.losses().iter().any(|l| l
+            .detail
+            .contains("standardBlindInLast names another table entry")),
+        "{:?}",
+        report.losses()
+    );
+}
+
+#[test]
+fn a_clearance_hole_from_a_standard_decodes_without_a_thread() {
+    let bytes = hole_with(
+        5,
+        &["standardTappedOrClearance"],
+        &[
+            standard_row("standardTappedOrClearance", "M4", "Clearance"),
+            standard_row("standardBlindInLast", "M4", "Clearance"),
+        ],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
+    let hole = review::design_operation(&model.ir, "Tapped");
+    assert_eq!(hole["value"]["shape"]["diameter"]["value"], 3.3);
+    assert!(hole["value"]["thread"].is_null());
+}
+
+#[test]
+fn a_counterbored_hole_from_a_standard_keeps_its_stated_sizes() {
+    let bytes = hole_with(
+        3,
+        &[],
+        &[
+            standard_row("standardTappedOrClearance", "M3", "Clearance"),
+            standard_row("standardBlindInLast", "M3", "Clearance"),
+        ],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 3, "{:?}", report.losses());
+    let hole = review::design_operation(&model.ir, "Counterbore");
+    assert_eq!(hole["value"]["shape"]["head"]["kind"], "counterbore");
+    assert_eq!(
+        hole["value"]["shape"]["head"]["value"]["diameter"]["value"],
+        6.0
+    );
+    assert_eq!(hole["value"]["shape"]["diameter"]["value"], 3.0);
+}
+
+#[test]
+fn a_hole_standard_without_a_stated_diameter_names_a_loss() {
+    let bytes = hole_with(
+        5,
+        &[
+            "standardTappedOrClearance",
+            "tapDrillDiameter",
+            "holeDiameter",
+        ],
+        &[standard_row("standardBlindInLast", "M4", "Tapped")],
+    );
+    let (model, report) = read(&bytes).unwrap();
+    assert_eq!(hole_kinds(&model), 2);
+    assert!(
+        report.losses().iter().any(|l| l.detail.contains("Tapped")),
+        "{:?}",
+        report.losses()
+    );
 }
 
 #[test]
