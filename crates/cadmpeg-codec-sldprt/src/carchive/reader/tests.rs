@@ -45,10 +45,12 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
         value: V::List(Vec::new()),
     });
     let axis = [0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0];
-    reader.note_pattern_axis(&V::List(axis.into_iter().map(V::F).collect()), 1);
+    reader.note_pattern_axis(&V::List(axis.into_iter().map(V::F).collect()), 1, true);
     assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
-    reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0);
+    assert!(reader.pattern_seeds[0].axis_line);
+    reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0, false);
     assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
+    assert!(reader.pattern_seeds[0].axis_line);
 }
 
 /// An `sgSketch` plane pointer records the `moCompRefPlane_c` object it
@@ -240,6 +242,50 @@ fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
     }
     reader.restore(snapshot);
     assert_eq!(reader.pattern_seeds[0].mirror_plane, None);
+}
+
+#[test]
+fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+
+    reader.note_refused_class("Chamfer_c", 80);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
+
+    reader.note_fillet_end(FilletEnd::Entries);
+    reader.note_refused_class("Chamfer_c", 80);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
+
+    // A refusal inside the chamfer names the chamfer, not the refused object.
+    reader.open.push(("Chamfer_c".into(), 80));
+    reader.note_refused_class("moUnknown_c", 120);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
+    reader.open.clear();
+    reader.note_refused_class("Fillet_c", 40);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
+
+    // A speculative read that is undone loses the note. One taken after the note keeps it,
+    // and undoing the read clears the chamfer named at the stop.
+    let mut rolled = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let before = rolled.snapshot();
+    rolled.note_fillet_end(FilletEnd::Entries);
+    rolled.restore(before);
+    rolled.note_refused_class("Chamfer_c", 80);
+    assert_eq!(rolled.stopped_chamfer_after_short_end(), None);
+
+    reader.note_fillet_end(FilletEnd::Entries);
+    reader.note_refused_class("Chamfer_c", 80);
+    reader.stop_site = Some(StopSite {
+        class: Some("Chamfer_c".into()),
+        at: 80,
+        tag: 0,
+    });
+    let kept = reader.snapshot();
+    reader.restore(kept);
+    assert!(reader.stop_site.is_none());
+    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
+    reader.note_refused_class("Chamfer_c", 80);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
 }
 
 #[test]
