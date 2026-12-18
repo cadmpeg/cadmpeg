@@ -117,6 +117,19 @@ fn ring_then_loop(field: usize, value: F) -> Vec<Node> {
     nodes
 }
 
+/// [`ring_then_loop`] with LOOP 11 last in the stream, so that the records the
+/// ring of LOOP 6 needs precede it.
+fn ring_then_loop_last(field: usize, value: F) -> Vec<Node> {
+    let mut nodes = ring_then_loop(field, value);
+    let at = nodes
+        .iter()
+        .position(|(kind, index, _)| *kind == 15 && *index == 11)
+        .expect("LOOP 11");
+    let last = nodes.remove(at);
+    nodes.push(last);
+    nodes
+}
+
 /// FACE 5 keeps the ring `kept` as a loop of coedges.
 fn assert_ring_stated(ir: &CadIr, kept: &str) {
     let loop_ = ir
@@ -275,7 +288,7 @@ fn a_vertex_loop_give_up_does_not_cut_the_chain() {
 }
 
 #[test]
-fn a_loop_another_give_up_already_holds_does_not_cut_the_chain() {
+fn a_loop_another_give_up_already_holds_cuts_the_chain_too() {
     let mut nodes = two_loop_face_nodes(true);
     set_field(&mut nodes, 15, 6, 4, F::P(40));
     nodes.retain(|(_, index, _)| !matches!(*index, 11..=14));
@@ -290,11 +303,7 @@ fn a_loop_another_give_up_already_holds_does_not_cut_the_chain() {
         "{stated:?} {losses:#?}"
     );
     assert!(!has_loop(&ir, "loop#40"));
-    assert_eq!(loss_count(&losses, SldprtLossCode::TopologyLoopChainCut), 0);
-    assert!(losses.iter().any(|loss| {
-        loss.code == SldprtLossCode::TopologyNotTransferred.kind()
-            || loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
-    }));
+    assert_eq!(loss_count(&losses, SldprtLossCode::TopologyLoopChainCut), 1);
 }
 
 #[test]
@@ -318,10 +327,18 @@ fn a_following_loop_with_a_null_face_pointer_cuts_the_chain() {
 }
 
 #[test]
-fn a_following_loop_with_a_zero_face_pointer_leaves_the_chain_unresolved() {
-    let (ir, losses) = decode_nodes(&ring_then_loop(3, F::P(0)));
-    assert_chain_unresolved(&ir, &losses);
-    assert!(!has_loop(&ir, "loop#6"));
+fn a_following_loop_with_a_zero_face_pointer_cuts_the_chain() {
+    let (ir, losses) = decode_nodes(&ring_then_loop_last(3, F::P(0)));
+    let face = face(&ir, "face#5");
+    assert!(face.loops.is_partial());
+    let stated = loop_ids(face);
+    assert!(
+        matches!(stated.as_slice(), [only] if only.ends_with("loop#6")),
+        "{stated:?} {losses:#?}"
+    );
+    assert_ring_stated(&ir, "loop#6");
+    assert!(!has_loop(&ir, "loop#11"));
+    assert_eq!(loss_count(&losses, SldprtLossCode::TopologyLoopChainCut), 1);
 }
 
 #[test]
