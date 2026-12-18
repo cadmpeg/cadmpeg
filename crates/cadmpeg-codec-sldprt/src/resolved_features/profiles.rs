@@ -3865,7 +3865,29 @@ fn final_definition<'a>(
 /// Removes the notes that name `sketch`, whose reading another reading of the
 /// same feature replaces.
 fn forget_sketch_notes(losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>, sketch: &SketchId) {
-    losses.retain(|loss| !loss.message.contains(sketch.as_str()));
+    losses.retain(|loss| !names_sketch(&loss.message, sketch.as_str()));
+}
+
+/// Whether `message` names the identity `sketch` as a whole: the text on
+/// either side of it continues no identity.
+fn names_sketch(message: &str, sketch: &str) -> bool {
+    message.match_indices(sketch).any(|(at, _)| {
+        let before = message.get(..at).and_then(|head| head.chars().next_back());
+        let after = message
+            .get(at + sketch.len()..)
+            .and_then(|tail| tail.chars().next());
+        !before.is_some_and(continues_identity) && !after.is_some_and(continues_identity)
+    })
+}
+
+/// Whether `character` can continue an identity: an identity holds no
+/// whitespace, so a space or sentence punctuation ends one.
+fn continues_identity(character: char) -> bool {
+    !character.is_whitespace()
+        && !matches!(
+            character,
+            '.' | ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '`'
+        )
 }
 
 /// Removes the losses charged from index `from` on that name `sketch`, a
@@ -3879,7 +3901,7 @@ fn forget_projection_notes(
     losses.extend(
         charged
             .into_iter()
-            .filter(|loss| !loss.message.contains(sketch.as_str())),
+            .filter(|loss| !names_sketch(&loss.message, sketch.as_str())),
     );
 }
 

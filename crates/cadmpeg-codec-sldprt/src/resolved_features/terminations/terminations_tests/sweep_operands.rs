@@ -431,6 +431,54 @@ fn a_stated_section_reference_word_states_no_loss() {
     }
 }
 
+/// A sweep object that declares a component profile and also stores a section
+/// candidate that states no class at another offset: `sldprt.md` §2 states that
+/// the declaration decides the cross-section, and no stored record states which
+/// of the two is the section, so the sweep says that it preferred the
+/// declaration.
+#[test]
+fn a_declared_section_is_preferred_over_a_classless_candidate_and_charges_it() {
+    let mut input = input(false, false, false);
+    identified_reference(&mut input.lane.native_payload, 800, 21, 0x1f);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(notes.iter().any(|note| note.code
+        == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
+    assert!(!notes
+        .iter()
+        .any(|note| note.code
+            == crate::loss::SldprtLossCode::FeatureSweepSectionSourceAssumed.kind()));
+}
+
+/// The same declaration where no classless candidate stands: the cross-section
+/// is the declared one and the sweep charges nothing.
+#[test]
+fn a_declared_section_alone_charges_no_choice() {
+    let mut input = input(false, false, false);
+    let notes = enrich_history_sweep_profiles(
+        std::slice::from_mut(&mut input.history),
+        std::slice::from_ref(&input.lane),
+    );
+    assert_eq!(
+        input.history.features[2]
+            .properties
+            .get("Profile")
+            .map(String::as_str),
+        Some("section")
+    );
+    assert!(!notes.iter().any(|note| note.code
+        == crate::loss::SldprtLossCode::FeatureSweepSectionDeclarationPreferred.kind()));
+}
+
 /// A sweep object that states no class for its cross-section child: the child
 /// prefix of the feature-identifier form stands before the wire contact body.
 fn classless_section(token: u16, prefix: usize, body: usize) -> Input {

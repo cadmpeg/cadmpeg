@@ -361,6 +361,17 @@ fn a_config_section_that_does_not_read_charges_a_loss_and_keeps_the_lane() {
         note.message
     );
     assert!(note.message.contains("moScale_c"), "{}", note.message);
+    assert!(
+        note.message
+            .contains("does not read as a class map and a name stream"),
+        "{}",
+        note.message
+    );
+    assert!(
+        note.message.contains("the scale tails it holds are unread"),
+        "{}",
+        note.message
+    );
 }
 
 #[test]

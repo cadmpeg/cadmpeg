@@ -1144,6 +1144,7 @@ pub(crate) fn enrich_history_sweep_profiles(
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let mut profiles = HashMap::<String, Vec<Option<String>>>::new();
     let mut identified = HashSet::<String>::new();
+    let mut preferring = HashSet::<String>::new();
     for lane in lanes {
         let objects = history_object_offsets(histories, lane);
         for &(start, ref feature_id) in &objects {
@@ -1235,50 +1236,25 @@ pub(crate) fn enrich_history_sweep_profiles(
             }
             // A declared class states the section of its object. The forms that
             // state no class are read only where no declaration states a
-            // prefix, so a second candidate cannot withdraw a stated section.
-            if declared.is_empty() {
-                if let Some(scan_end) = end.checked_sub(16) {
-                    for offset in start..scan_end {
-                        if compact_general_curve_ref_at(&lane.native_payload[..end], offset) {
-                            observe_offset(offset);
-                        }
-                        if compact_profile_general_curve_ref_at(&lane.native_payload[..end], offset)
-                        {
-                            observe_offset(offset);
-                            let stated =
-                                sweep_section_source_at(&lane.native_payload[..end], offset + 6);
-                            if let Some((value, identifier)) = stated {
-                                observe_source(value);
-                                if identifier {
-                                    identified.insert(feature_id.clone());
-                                }
-                            }
+            // prefix, so a second candidate cannot withdraw a stated section:
+            // a candidate at another offset charges that choice.
+            let candidates = classless_section_candidates(&lane.native_payload[..end], start, end);
+            let mut preferred = false;
+            for candidate in &candidates {
+                if declared.is_empty() {
+                    observe_offset(candidate.offset);
+                    if let Some((value, identifier)) = candidate.source {
+                        observe_source(value);
+                        if identifier {
+                            identified.insert(feature_id.clone());
                         }
                     }
+                } else if !declared.contains(&candidate.section) {
+                    preferred = true;
                 }
-                let section_end = super::sweeps::read::first_wire_contact_body(
-                    &lane.native_payload[..end],
-                    start,
-                    end,
-                )
-                .unwrap_or(end)
-                .min(end);
-                for offset in start..section_end {
-                    if compact_child_prefix_at(&lane.native_payload[..end], offset) {
-                        continue;
-                    }
-                    if identified_section_prefix_at(&lane.native_payload[..end], offset) {
-                        observe_offset(offset);
-                        if let Some((value, identifier)) =
-                            sweep_section_source_at(&lane.native_payload[..end], offset)
-                        {
-                            observe_source(value);
-                            if identifier {
-                                identified.insert(feature_id.clone());
-                            }
-                        }
-                    }
-                }
+            }
+            if preferred {
+                preferring.insert(feature_id.clone());
             }
             let retained = || {
                 profile_offset.map(|offset| {
@@ -1341,9 +1317,73 @@ pub(crate) fn enrich_history_sweep_profiles(
                     )),
                 );
             }
+            if preferring.contains(&feature.id) {
+                notes.push(
+                    SldprtLossCode::FeatureSweepSectionDeclarationPreferred.note(format!(
+                        "{} reads its cross-section from the reference its object declares where a \
+                         section candidate that states no class stands at another offset.",
+                        feature.id
+                    )),
+                );
+            }
         }
     }
     notes
+}
+
+/// A pre-contact cross-section candidate of a sweep object that states no
+/// class for it.
+struct SectionCandidate {
+    /// The offset of the candidate record.
+    offset: usize,
+    /// The offset of its ten-byte child prefix.
+    section: usize,
+    /// The source ID the record states, and whether its reference word holds a
+    /// feature identifier.
+    source: Option<(u32, bool)>,
+}
+
+/// The pre-contact cross-section candidates of a sweep object that state no
+/// class, in byte order: the compact forms, and the bare child prefix of the
+/// feature-identifier form before the wire contact body.
+fn classless_section_candidates(payload: &[u8], start: usize, end: usize) -> Vec<SectionCandidate> {
+    let mut candidates = Vec::new();
+    if let Some(scan_end) = end.checked_sub(16) {
+        let scan_end = scan_end.min(payload.len());
+        for offset in start..scan_end {
+            if compact_general_curve_ref_at(payload, offset) {
+                candidates.push(SectionCandidate {
+                    offset,
+                    section: offset + 6,
+                    source: None,
+                });
+            }
+            if compact_profile_general_curve_ref_at(payload, offset) {
+                candidates.push(SectionCandidate {
+                    offset,
+                    section: offset + 6,
+                    source: sweep_section_source_at(payload, offset + 6),
+                });
+            }
+        }
+    }
+    let section_end = super::sweeps::read::first_wire_contact_body(payload, start, end)
+        .unwrap_or(end)
+        .min(end)
+        .min(payload.len());
+    for offset in start..section_end {
+        if compact_child_prefix_at(payload, offset) {
+            continue;
+        }
+        if identified_section_prefix_at(payload, offset) {
+            candidates.push(SectionCandidate {
+                offset,
+                section: offset,
+                source: sweep_section_source_at(payload, offset),
+            });
+        }
+    }
+    candidates
 }
 
 fn sweep_object_end(

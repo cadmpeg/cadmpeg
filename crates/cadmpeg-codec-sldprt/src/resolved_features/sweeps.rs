@@ -511,6 +511,12 @@ pub(crate) fn sweeps<'map>(
                         node.id
                     ))
                 }
+                paths::Assumption::PointBasis => SldprtLossCode::FeatureSweepPathPointBasisAssumed
+                    .note(format!(
+                        "{} reads the endpoints of a curve record of a spatial path sketch as \
+                         point-record positions.",
+                        node.id
+                    )),
                 paths::Assumption::Orientation => {
                     SldprtLossCode::FeatureSweepPathOrientationAssumed.note(format!(
                         "{} reads a path whose stored curve directions are not one open chain.",
