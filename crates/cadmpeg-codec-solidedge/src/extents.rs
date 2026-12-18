@@ -474,7 +474,7 @@ fn extrude(
     end: usize,
     cut: bool,
     run: &ProfileRun<'_>,
-) -> Result<FeatureOperation, String> {
+) -> Result<(FeatureOperation, bool), String> {
     let ProfileRun {
         sketches: profiles,
         geometry: profile_geometry,
@@ -487,16 +487,20 @@ fn extrude(
     let end = end
         .checked_add(shift)
         .ok_or("the parameter offset overflows")?;
-    if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
-        double_slot(
-            cluster,
-            types,
-            object,
-            end,
-            multi_profile_slots::PROFILE_SIDE,
-            "profile side",
-        )?;
-    }
+    let profile_side_unread = (|| -> Result<(), String> {
+        if stored > 1 && slot(object, end, multi_profile_slots::PROFILE_SIDE)? != 0 {
+            double_slot(
+                cluster,
+                types,
+                object,
+                end,
+                multi_profile_slots::PROFILE_SIDE,
+                "profile side",
+            )?;
+        }
+        Ok(())
+    })()
+    .is_err();
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if is(kind, KIND_FROM_TO) {
         let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
@@ -522,7 +526,7 @@ fn extrude(
             .map_err(|reason| {
                 format!("the limiting planes of extent kind 15 do not read: {reason}")
             })?;
-        return extrusion(profiles, span, false, cut);
+        return Ok((extrusion(profiles, span, false, cut)?, profile_side_unread));
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
     let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
@@ -579,7 +583,10 @@ fn extrude(
     } else {
         return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
-    extrusion(profiles, span, against, cut)
+    Ok((
+        extrusion(profiles, span, against, cut)?,
+        profile_side_unread,
+    ))
 }
 
 fn extrusion(
@@ -923,7 +930,14 @@ pub(crate) fn project(
                     geometry: &geometry,
                     stored: profiles.len(),
                 };
-                let operation = extrude(cluster, types, &object, end, cut, &run)?;
+                let (operation, profile_side_unread) =
+                    extrude(cluster, types, &object, end, cut, &run)?;
+                if profile_side_unread {
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "feature object {:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated",
+                        entry.object
+                    )));
+                }
                 unread = profiles.len() - sketches.len();
                 if unread > 0 {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -970,6 +984,7 @@ pub(crate) fn project(
                         format!("feature object {:#x}: consecutive profiles are assumed to form one combined region set", entry.object)
                     ));
                 }
+                unread += usize::from(profile_side_unread);
                 Ok(operation)
             })(),
             Shape::Revolve => {
@@ -988,11 +1003,16 @@ pub(crate) fn project(
                     }
                 }
             }
-            Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                "the extent of feature object {:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved",
-                entry.object
-            ))),
+            Err(reason) => {
+                if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "the extent of feature object {:#x} ({function}) does not read: {reason}; the \
+                     feature stays unresolved",
+                    entry.object
+                )));
+            }
         }
     }
 }
