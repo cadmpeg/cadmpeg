@@ -5,7 +5,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::{GenerationRole, NameKind, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::dressup::{
-    Along, ChamferSize, FilletSet, FilletSize, RoundSide, StationAt,
+    Along, ChamferSize, ConicShape, FilletProfile, FilletSet, FilletSize, RoundSide, StationAt,
 };
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picked, Picks};
@@ -42,7 +42,16 @@ fn rim(producer: u32, local: u32, ends: [u32; 2]) -> Vec<Vec<u32>> {
 /// The lane `slot` with one vector of the record `record` for each edge of
 /// `edges`: its hops, and the record whose result holds it.
 fn lane(slot: &str, record: &str, edges: &[(Vec<Vec<u32>>, Option<&str>)]) -> FeatureInputLane {
-    let mut lane = EdgeLane::new();
+    lane_from(EdgeLane::new(), slot, record, edges)
+}
+
+/// The lane `slot` that `lane` opens, with the vectors of [`lane`].
+fn lane_from(
+    mut lane: EdgeLane,
+    slot: &str,
+    record: &str,
+    edges: &[(Vec<Vec<u32>>, Option<&str>)],
+) -> FeatureInputLane {
     for (local, (lists, owner)) in (1..).zip(edges) {
         let hops = lists
             .iter()
@@ -337,14 +346,22 @@ pub(super) fn named_natively(feature: &Feature, typed: &super::super::typed::Typ
 const FILLET: (&str, &str) = ("Fillet", "Fillet_c");
 const CHAMFER: (&str, &str) = ("Chamfer", "Chamfer_c");
 
-fn fillet_size(feature: &Feature) -> Option<&FilletSize> {
+fn fillet_section(feature: &Feature) -> &cadmpeg_ir::design::ops::dressup::FilletSection {
     let FeatureOperation::Fillet(fillet) = &feature.definition.operation else {
         panic!("expected fillet")
     };
     let [FilletSet::Edges { section, .. }] = fillet.sets.as_slice() else {
         panic!("expected one edge set")
     };
-    section.size.as_ref()
+    section
+}
+
+fn fillet_size(feature: &Feature) -> Option<&FilletSize> {
+    fillet_section(feature).size.as_ref()
+}
+
+fn fillet_profile(feature: &Feature) -> Option<&FilletProfile> {
+    fillet_section(feature).profile.as_ref()
 }
 
 fn chamfer_size(feature: &Feature) -> Option<&ChamferSize> {
@@ -401,13 +418,114 @@ fn a_fillet_whose_edges_are_not_stored_states_an_unread_selection() {
     );
 }
 
-/// A conic fillet lists its rho beside its radius.
+/// A dimension beside the radius, with no conic-ratio marker, stays unread.
 #[test]
 fn a_fillet_with_a_radius_and_other_dimensions_states_the_radius_alone() {
     let dimensions = [("D1", "2mm"), ("D3", "0.5")];
     dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
         let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
         assert_eq!(fillet_size(feature), Some(&radius));
+        assert_eq!(fillet_profile(feature), None);
+        assert!(unread(feature, typed).contains("a dimension that no operand holds"));
+    });
+}
+
+/// A fillet dimension whose text is the conic-ratio marker is the section rho.
+#[test]
+fn a_fillet_states_a_conic_ratio_beside_its_radius() {
+    let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        let rho = FilletProfile::Conic(ConicShape::Rho {
+            rho: Some(Dimension::Parameter(id("D3"))),
+        });
+        assert_eq!(fillet_profile(feature), Some(&rho));
+        assert_eq!(
+            typed.bound.get(&id("D1")),
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        );
+        assert_eq!(
+            typed.bound.get(&id("D3")),
+            Some(&ValueKind::Quantity(Quantity::REAL))
+        );
+        assert_eq!(feature.unstated, None);
+        assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+    });
+}
+
+/// The radius display on a fillet's only dimension is the radius.
+#[test]
+fn a_fillet_whose_only_dimension_is_a_radius_display_states_that_radius() {
+    dressed(
+        FILLET,
+        &[("D1", "&lt;MOD-RHO&gt;0.5")],
+        one_edge,
+        |feature, id, typed| {
+            let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+            assert_eq!(fillet_size(feature), Some(&radius));
+            assert_eq!(fillet_profile(feature), None);
+            assert_eq!(
+                typed.bound.get(&id("D1")),
+                Some(&ValueKind::Quantity(Quantity::LENGTH))
+            );
+            assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+        },
+    );
+}
+
+/// A radius display on `D1` stays the radius beside another length.
+#[test]
+fn a_fillet_radius_display_on_d1_stays_the_radius() {
+    let dimensions = [("D1", "&lt;MOD-RHO&gt;0.5"), ("D3", "2mm")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        assert_eq!(fillet_profile(feature), None);
+        assert_eq!(
+            typed.bound.get(&id("D1")),
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        );
+        assert!(!typed.bound.contains_key(&id("D3")));
+        assert!(unread(feature, typed).contains("a dimension that no operand holds"));
+    });
+}
+
+/// A fillet that names no `D1` states its radius in the remaining dimension.
+#[test]
+fn a_fillet_that_names_no_d1_states_its_radius_in_the_remaining_dimension() {
+    let dimensions = [("Bend", "R2mm"), ("D3", "&lt;MOD-RHO&gt;0.5")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("Bend")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        let rho = FilletProfile::Conic(ConicShape::Rho {
+            rho: Some(Dimension::Parameter(id("D3"))),
+        });
+        assert_eq!(fillet_profile(feature), Some(&rho));
+        assert_eq!(
+            typed.bound.get(&id("Bend")),
+            Some(&ValueKind::Quantity(Quantity::LENGTH))
+        );
+        assert_eq!(
+            typed.bound.get(&id("D3")),
+            Some(&ValueKind::Quantity(Quantity::REAL))
+        );
+        assert!(noted(
+            &typed.operations,
+            SldprtLossCode::DesignFilletRadiusFromRemaining
+        )
+        .is_some());
+    });
+}
+
+/// A rho marker whose number is outside (0, 1) is not the conic ratio.
+#[test]
+fn a_fillet_rho_marker_outside_the_open_unit_interval_stays_unread() {
+    let dimensions = [("D1", "2mm"), ("D3", "&lt;MOD-RHO&gt;1.5")];
+    dressed(FILLET, &dimensions, one_edge, |feature, id, typed| {
+        let radius = FilletSize::Radius(Dimension::Parameter(id("D1")));
+        assert_eq!(fillet_size(feature), Some(&radius));
+        assert_eq!(fillet_profile(feature), None);
         assert!(unread(feature, typed).contains("a dimension that no operand holds"));
     });
 }
@@ -419,6 +537,38 @@ fn a_fillet_of_several_radii_whose_edges_are_not_established_states_none() {
         assert_eq!(fillet_size(feature), None);
         assert!(unread(feature, typed).contains("the radius of a fillet"));
     });
+}
+
+#[test]
+fn a_variable_fillet_of_several_radii_leaves_the_law_of_its_controls_unread() {
+    let controls = |record: &str| {
+        let mut lanes = one_edge(record);
+        let edge = &mut lanes[0].edge_selections[0];
+        edge.local_edge_ids = vec![28, 36, 4];
+        edge.references = edge
+            .local_edge_ids
+            .iter()
+            .map(|&local| {
+                vec![FeatureInputComponentPathEntry {
+                    instance: Some(0x81a5),
+                    type_signature: [0x38, 0x80, 0x3b, 0, 20, 0, 0, 0, 100, 0, 0, 0].into(),
+                    local_id: Some(local),
+                }]
+            })
+            .collect();
+        lanes
+    };
+    dressed(
+        ("VarFillet", "VarFillet_c"),
+        &[("D0", "R50"), ("D01", "R5"), ("D02", "R4")],
+        controls,
+        |feature, _, typed| {
+            assert_eq!(fillet_size(feature), None);
+            let unread = unread(feature, typed);
+            assert!(unread.contains("the radius at each control of a variable-radius fillet"));
+            assert!(!unread.contains("the radius of a fillet"));
+        },
+    );
 }
 
 #[test]
@@ -661,27 +811,61 @@ fn a_chamfer_of_one_length_states_its_distance() {
 }
 
 #[test]
-fn a_chamfer_of_two_lengths_states_its_distances_and_an_unread_reference() {
-    let lengths = [("D1", "2mm"), ("D3", "3mm")];
-    dressed(CHAMFER, &lengths, one_edge, |feature, id, typed| {
-        let distances = ChamferSize::Distances {
-            first: Some(Dimension::Parameter(id("D1"))),
-            second: Some(Dimension::Parameter(id("D3"))),
-        };
-        assert_eq!(chamfer_size(feature), Some(&distances));
-        assert!(unread(feature, typed).contains("reference face and the flip"));
-    });
+fn a_chamfer_of_two_lengths_states_them_in_the_order_of_their_numbers() {
+    let orders = [
+        [("D1", "2mm"), ("D3", "3mm")],
+        [("D3", "3mm"), ("D1", "2mm")],
+    ];
+    for lengths in orders {
+        dressed(CHAMFER, &lengths, one_edge, |feature, id, typed| {
+            let distances = ChamferSize::Distances {
+                first: Some(Dimension::Parameter(id("D1"))),
+                second: Some(Dimension::Parameter(id("D3"))),
+            };
+            assert_eq!(chamfer_size(feature), Some(&distances));
+            assert!(unread(feature, typed).contains("reference face and the flip"));
+            let order = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureChamferDistanceOrderAssumed,
+            );
+            assert!(order.is_none());
+        });
+    }
+}
+
+#[test]
+fn a_chamfer_of_two_lengths_without_numbered_names_keeps_their_record_order() {
+    for lengths in [
+        [("Second", "3mm"), ("First", "2mm")],
+        [("D3", "3mm"), ("Width", "2mm")],
+    ] {
+        let names = lengths.map(|(name, _)| name);
+        dressed(CHAMFER, &lengths, one_edge, |feature, id, typed| {
+            let distances = ChamferSize::Distances {
+                first: Some(Dimension::Parameter(id(names[0]))),
+                second: Some(Dimension::Parameter(id(names[1]))),
+            };
+            assert_eq!(chamfer_size(feature), Some(&distances));
+            let order = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureChamferDistanceOrderAssumed,
+            )
+            .expect("the record order is charged");
+            assert!(order.message.contains(feature.id.as_str()));
+        });
+    }
 }
 
 #[test]
 fn a_chamfer_of_a_length_and_an_angle_tells_them_apart_by_their_text() {
     let orders = [
         [("D1", "2mm"), ("D2", "45\u{b0}")],
+        [("D2", "45\u{b0}"), ("D1", "2mm")],
         [("Angle", "45\u{b0}"), ("Length", "2mm")],
     ];
     for dimensions in orders {
         let mut names = dimensions.map(|(name, _)| name);
-        if names[0] == "Angle" {
+        if names[0] == "Angle" || names[0] == "D2" {
             names.reverse();
         }
         dressed(CHAMFER, &dimensions, one_edge, |feature, id, typed| {
@@ -701,6 +885,148 @@ fn a_chamfer_of_a_length_and_an_angle_tells_them_apart_by_their_text() {
             assert!(unread(feature, typed).contains("reference face and the flip"));
         });
     }
+}
+
+/// The lane of a chamfer `record` whose mark records hold four edges
+/// `copies` times, whose edge list holds no vectors and whose end block holds
+/// the first edge again. A compound-file stream opens with a u16 and a class
+/// declaration; a block-container stream opens with a u32 count.
+fn record_edge_lane(record: &str, compound: bool, copies: usize) -> Vec<FeatureInputLane> {
+    let mut opening = EdgeLane::new();
+    if compound {
+        opening.compound_opening("suObList");
+    }
+    let sides = (1..=4)
+        .map(|side| (rim(5, side, [side + 10, side + 20]), None))
+        .collect::<Vec<(_, Option<&str>)>>();
+    let mut edges = (0..copies)
+        .flat_map(|_| sides.iter().cloned())
+        .collect::<Vec<_>>();
+    edges.push(sides[0].clone());
+    let mut lane = lane_from(opening, "0", record, &edges);
+    let (records, repeated) = lane.edge_selections.split_at_mut(sides.len());
+    for (index, vector) in (sides.len()..).zip(repeated) {
+        vector.local_edge_ids = records[index % sides.len()].local_edge_ids.clone();
+    }
+    let end = edges.len() - 1;
+    for vector in &mut lane.edge_selections[..end] {
+        vector.mark_reference = true;
+    }
+    vec![lane]
+}
+
+/// The picks of the one edge set of a chamfer.
+fn chamfer_picks(feature: &Feature) -> &[Picked] {
+    let FeatureOperation::Chamfer(chamfer) = &feature.definition.operation else {
+        panic!("expected chamfer")
+    };
+    let [set] = chamfer.sets.as_slice() else {
+        panic!("expected one set")
+    };
+    let Picks::Named(picks) = &set.edges.picks else {
+        panic!("expected named edges")
+    };
+    picks.as_slice()
+}
+
+#[test]
+fn a_chamfer_whose_end_edge_repeats_a_record_edge_takes_the_record_edges() {
+    for compound in [true, false] {
+        let lanes = |record: &str| record_edge_lane(record, compound, 1);
+        dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, typed| {
+            assert_eq!(chamfer_picks(feature).len(), 4);
+            let note = noted(
+                &typed.operations,
+                SldprtLossCode::FeatureChamferRecordEdgesAssumed,
+            )
+            .expect("the record edges are charged");
+            assert!(note.message.contains(feature.id.as_str()));
+            assert!(note
+                .message
+                .contains("can name further edges that it does not blend"));
+        });
+    }
+}
+
+#[test]
+fn a_chamfer_whose_mark_records_repeat_their_edges_takes_each_edge_once() {
+    let lanes = |record: &str| record_edge_lane(record, false, 2);
+    dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, _| {
+        assert_eq!(chamfer_picks(feature).len(), 4);
+    });
+}
+
+#[test]
+fn a_chamfer_whose_mark_records_name_one_edge_keeps_its_end_edge() {
+    let lanes = |record: &str| {
+        let side = (rim(5, 1, [11, 21]), None);
+        let edges = [side.clone(), side.clone(), side];
+        let mut lane = lane_from(EdgeLane::new(), "0", record, &edges);
+        let ids = lane.edge_selections[0].local_edge_ids.clone();
+        for vector in &mut lane.edge_selections {
+            vector.local_edge_ids = ids.clone();
+        }
+        for vector in &mut lane.edge_selections[..2] {
+            vector.mark_reference = true;
+        }
+        vec![lane]
+    };
+    dressed(CHAMFER, &[("D1", "2mm")], lanes, |feature, _, typed| {
+        assert_eq!(chamfer_picks(feature).len(), 1);
+        let note = noted(
+            &typed.operations,
+            SldprtLossCode::FeatureChamferRecordEdgesAssumed,
+        );
+        assert!(note.is_none());
+    });
+}
+
+#[test]
+fn a_chamfer_whose_mark_records_share_a_path_takes_the_edges_their_hops_name() {
+    let ir = part_with_history(
+        br#"<Keywords Name="Part"><Extrusion Name="Boss1" id="5"/><Chamfer Name="Chamfer1" id="9"><Dimension Name="D1">2mm</Dimension></Chamfer></Keywords>"#,
+        &[("moExtrusion_c", "Boss1", 5), (CHAMFER.1, "Chamfer1", 9)],
+    );
+    let mut native = crate::test_support::native::load_under(
+        ir.native.namespace("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let id = |source| {
+        native.feature_histories[0]
+            .features
+            .iter()
+            .find(|record| record.source_value() == Some(source))
+            .unwrap()
+            .id
+            .clone()
+    };
+    let producer = id(5);
+    let first = (rim(5, 1, [11, 21]), Some(producer.as_str()));
+    let second = (rim(5, 2, [12, 22]), Some(producer.as_str()));
+    let mut lane = lane("0", &id(9), &[first.clone(), second, first]);
+    let ids = lane.edge_selections[0].local_edge_ids.clone();
+    for vector in &mut lane.edge_selections {
+        vector.local_edge_ids = ids.clone();
+    }
+    for vector in &mut lane.edge_selections[..2] {
+        vector.mark_reference = true;
+    }
+    native.feature_input_lanes = vec![lane];
+    let (timeline, _, typed) = typed_timeline_of(&ir, &native, None);
+    let feature = timeline_feature(&timeline, "Chamfer1");
+    let picks = chamfer_picks(feature);
+    assert_eq!(picks.len(), 2);
+    assert!(picks
+        .iter()
+        .all(|pick| matches!(&pick.target, PickTarget::Entity(TopoName::Bounded { .. }))));
+    let note = noted(
+        &typed.operations,
+        SldprtLossCode::FeatureChamferRecordEdgesAssumed,
+    )
+    .expect("the record edges are charged");
+    assert!(note.message.contains(feature.id.as_str()));
 }
 
 #[test]

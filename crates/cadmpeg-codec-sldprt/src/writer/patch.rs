@@ -22,6 +22,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{ArenaName, CadIr};
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -408,7 +409,21 @@ impl Patcher<'_> {
             if reversal(before, extrude.direction.as_ref()) == Some(true)
                 && reversal(feature, edited.direction.as_ref()) == Some(false)
             {
-                let written = self.clear_reversal(before);
+                let cut = matches!(
+                    extrude.output.boolean,
+                    Some(Boolean::Apply {
+                        op: BooleanOp::Cut,
+                        ..
+                    })
+                );
+                let written =
+                    if cut {
+                        Err("the side of a cut rests on the stored face around its opening and its \
+                         stored travel as well as its flag, and the writer rewrites neither"
+                        .into())
+                    } else {
+                        self.clear_reversal(before)
+                    };
                 if written.is_ok() {
                     if let FeatureOperation::Extrude(extrude) =
                         &mut self.replayed.design.features[at].definition.operation

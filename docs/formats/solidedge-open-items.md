@@ -74,11 +74,19 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Question.** Where does a thin wall with several open faces store the faces after the first?
 
-**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens. An 827-byte proxy selects the open faces of a thin wall.
 
 **Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
 
 **Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
+
+### DR-1261. Topology proxy creating feature
+
+**Question.** Does the `CLSID_JMPart` feature identifier in a topology proxy name the feature that created the selected edge?
+
+**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
+
+**Need.** A chamfer on an edge that a cut created.
 
 ### DR-1025. Round set kinds
 
@@ -178,13 +186,13 @@ references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
 
-### DR-1055. Bend relief length and shape
+### DR-1034. Flange constants and options
 
-**Question.** Which dimension of a bend relief does the relief length (§15.1) set, and where is the relief shape stored?
+**Question.** Which options set the flange object slots that hold the same value in every stored flange, and which values can the offset kind, the dimension side and the corner relief take?
 
-**Known.** The relief width and relief length variables hold the values set as the document defaults. A document with no flange has no bend relief to measure.
+**Known.** The `Double Value Object` slots at offsets 268, 352 and 460 of §15.3, the constants that follow the relief type, and the zero-valued `CLSID_JDim` that follows them hold the same value in every stored flange. The field that selects the 8-byte header extension of a 563-byte edge proxy (§7.6) is not established.
 
-**Need.** A flange with a bend relief at two relief lengths, and a copy with each relief shape.
+**Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
 
 ### DR-1260. Drawing view frame and document reference
 
