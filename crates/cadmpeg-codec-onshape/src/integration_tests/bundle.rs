@@ -668,6 +668,75 @@ fn boolean_scopes_must_resolve_to_the_sole_rollback_body() {
     }
 }
 
+/// A plate-fillet bundle whose feature 2 is an extrude with a nonempty scope,
+/// and whose rollback state holds a second body.
+fn two_body_scope(operation: &str, scope: &[&str]) -> Vec<u8> {
+    changed(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("features.json") {
+            value["features"][2] = json!({"btType": "BTMFeature-134", "featureType": "extrude", "featureId": "scoped", "name": "Scoped extrude", "parameters": [
+                {"parameterId": "bodyType", "value": "SOLID"}, {"parameterId": "operationType", "value": operation},
+                {"parameterId": "entities", "queries": [{"btType": "BTMIndividualSketchRegionQuery-140", "featureId": "Base sketch"}]},
+                {"parameterId": "endBound", "value": "THROUGH_ALL"},
+                {"parameterId": "defaultScope", "value": false},
+                {"parameterId": "booleanScope", "queries": [{"btType": "BTMIndividualQuery-138", "deterministicIds": scope}]}
+            ]});
+        }
+        if path.ends_with("bodydetails/2.json") {
+            let mut second = value["bodies"][0].clone();
+            second["id"] = json!("second");
+            second["edges"][0]["id"] = json!("second-upright");
+            value["bodies"].as_array_mut().unwrap().push(second);
+        }
+    })
+}
+
+#[test]
+fn boolean_scopes_keep_every_selected_body_when_the_rollback_state_has_several() {
+    for (operation, scope) in [
+        ("REMOVE", ["body", "second"]),
+        ("ADD", ["second", "body"]),
+        ("REMOVE", ["second", "second-absent"]),
+    ] {
+        let proved = scope.iter().all(|id| ["body", "second"].contains(id));
+        let bytes = two_body_scope(operation, &scope);
+        let (model, report) = read(&bytes).unwrap();
+        let refused = report
+            .losses()
+            .iter()
+            .any(|loss| loss.detail.contains("Boolean scope does not select"));
+        assert_eq!(
+            refused,
+            !proved,
+            "{operation} {scope:?}: {:?}",
+            report.losses()
+        );
+        if !proved {
+            continue;
+        }
+        let feature = review::design_operation(&model.ir, "scoped");
+        let boolean = &feature["value"]["output"]["boolean"];
+        assert_eq!(boolean["kind"], "apply");
+        let picks = boolean["targets"]["picks"]["value"].as_array().unwrap();
+        assert_eq!(picks.len(), 2, "{boolean}");
+    }
+}
+
+#[test]
+fn a_boolean_scope_that_repeats_or_misses_a_body_stays_refused() {
+    for scope in [vec!["body", "body"], vec!["body", "elsewhere"]] {
+        let bytes = two_body_scope("REMOVE", &scope);
+        let (_, report) = read(&bytes).unwrap();
+        assert!(
+            report.losses().iter().any(|loss| {
+                loss.code.as_deref() == Some("onshape/history.not-supported")
+                    && (loss.detail.contains("Boolean scope"))
+            }),
+            "{scope:?}: {:?}",
+            report.losses()
+        );
+    }
+}
+
 #[test]
 fn diameter_dimensions_use_the_length_parameter() {
     let bytes = changed(&fixture("hole"), |path, value| {

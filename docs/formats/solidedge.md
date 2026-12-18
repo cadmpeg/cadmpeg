@@ -247,6 +247,9 @@ and `Q` the flags of its space-map item. The class is declaration `f` when
 `V` = `0xFFFF`. Otherwise the class is declaration `V` of compact record
 `f`. Form numbers differ between documents; class names identify classes.
 
+The legacy class names `PartObject` and `JMPartOwner` identify feature
+storage. `Feature Navigator View` identifies the legacy navigator view.
+
 ## 4. Feature order
 
 ### 4.1 Feature navigator object
@@ -304,6 +307,7 @@ byte. The function names are:
 | `JMThinwallAssocFunctionNew` | thin wall |
 | `JMBaseTabFunction` | sheet-metal base tab |
 | `JMFlangeFunction` | sheet-metal flange |
+| `JMMultiFlangeFunction` | sheet-metal flange |
 | `JMBodyStateToggleAssocFunction` | conversion of a construction body to a design body |
 
 A `CLSID_JMGroup` feature is a mirror copy or a pattern.
@@ -1070,7 +1074,21 @@ Primary partition node indices identify bodies, regions, shells, faces,
 loops, fins, edges, vertices, and their carriers. References are local to
 the partition. Topology ownership and carrier fields use the Parasolid
 schema named in the binary header. Kernel model-space lengths are in metres.
-Direction vectors are dimensionless. A line's distance
+Direction vectors are dimensionless.
+
+After topology is complete, a spindle torus receives a
+`DegenerateTorus` construction when the boundary vertices and interior
+edge samples of every face select the same sheet. Existing constructions
+are retained. A sample outside its tolerance of both sheets selects the
+nearer sheet when the other sheet is at least ten times farther, and
+charges `surface.torus-sheet-assumed`. Faces on different sheets, a face
+with samples on both sheets, a boundary only at the poles, or an
+out-of-tolerance sample without a clearly nearer sheet leave the plain torus and charge `surface.torus-sheet-unresolved` with the
+reason. Ring tori are unchanged. Parasolid can store a negative major
+radius. The shared Parasolid reader maps it to a positive radius; sheet
+selection uses geometry and does not use the stored sign.
+
+A line's distance
 parameter has the model-space length unit. A body's `res_linear` field is
 its positive linear resolution in metres. The part's linear and angular
 tolerances follow [`parasolid.md`](parasolid.md) §8 over
@@ -1483,3 +1501,111 @@ The decoder charges an ownership assumption for the direct route. An unknown
 kind ends the readable sequence because its record length is unresolved.
 The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.
+
+## 15. Sheet metal
+
+### 15.1 Variable table
+
+The stream `CustomPropertyVariableInfo` lists the document variables that
+the software defines. It starts with a `u32` record count `n` and a `u32`
+version `1`. `n` records of 24 bytes follow:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `u32` key |
+| 4 | `u32` index |
+| 8 | `u32` identifier of the cluster-0 `Double Value Object` that holds the variable |
+| 12 | `u16` unit type: `1` length in metres, `16` density, `58` unitless |
+| 14 | `u16` zero |
+| 16 | `f64` value, equal to the value of the referenced object |
+
+The key is `(i - 1) << 24 | 2` for index `i` 2 or 3, and `i << 24` for the
+other indices. A part document (`.par`) lists indices 2 and 3. A sheet-metal
+document (`.psm`) lists indices 2 to 13. An assembly document lists no
+record. The indices are:
+
+| Index | Variable |
+| ---: | --- |
+| 2 | density |
+| 3 | accuracy |
+| 4 | material thickness |
+| 5 | bend radius |
+| 6 | relief width |
+| 7 | relief length |
+| 8 | neutral factor |
+| 9 | minimum arc length |
+| 10 | deviational tolerance |
+| 11 | bend deduction |
+| 12 | bend allowance |
+| 13 | bend method: `0` neutral factor, `1` bend deduction, `2` bend allowance |
+
+The referenced object of a variable also stores the variable name as
+UTF-16 text. The neutral factor is the K-factor: the distance of the neutral
+surface from the inside of a bend, as a fraction of the thickness.
+
+The decoder states a positive relief width as the relief width of the rule. It
+assumes that the relief length is the depth of the relief (DR-1055): a positive
+relief length becomes the relief depth of the rule and adds
+`sheet-metal.relief-depth-assumed`. A relief width or a relief length of zero
+has no field in the relief of the IR. The decoder keeps it as a native option
+of the rule and adds `sheet-metal.relief-unstated`.
+
+The bend method selects the variable that sets the flat length of a bend:
+method `0` the neutral factor, method `1` the bend deduction and method `2`
+the bend allowance. The three variables keep their values under every
+method. The bend method and the three values do not depend on a flange angle
+or the material thickness. The referenced object of the bend method stores the
+UTF-16 text `0=Neutral Factor; 1=Bend Deduction; 2=Bend Allowance`.
+
+A bend of inside radius `r` in material of thickness `t` and bend sweep
+angle `theta` (radians) has the outside setback `ossb = (r + t) * tan(theta / 2)`.
+The bend sweep angle is 180 degrees minus the flange angle, the angle between
+the flange and the tab. Let `a` and `b` be the lengths of the two faces that
+meet at the bend, each measured on the outer surface to the intersection of the
+two outer surfaces. The flat length `L` along the bend direction is
+`a + b - 2 * ossb + B`, where the flat length `B` of the bend zone is:
+
+| Method | `B` |
+| ---: | --- |
+| 0 | `theta * (r + K * t)`, with `K` the neutral factor |
+| 1 | `2 * (r + t) - D`, with `D` the bend deduction |
+| 2 | the bend allowance |
+
+### 15.2 Base tab
+
+A `CLSID_JMPart` feature with function `JMBaseTabFunction` stores its
+profile at the §5.3 position, the identifier of the material-thickness
+variable object (§15.1) 100 bytes after the end of its function name, and a
+side `Double Value Object` 128 bytes after the end of its function name.
+The base tab is a flat sheet of the material thickness over the region of
+its profile. Side `2` puts the material along the profile normal `A`
+(§5.1) and side `1` against it.
+
+### 15.3 Flange variables
+
+A `CLSID_JMPart` feature with function `JMMultiFlangeFunction` stores the
+identifiers of its own variable objects as `u32` values after the end of its
+function name (§4.2):
+
+| Bytes after the name | Variable |
+| ---: | --- |
+| 296 | bend radius |
+| 324 | neutral factor |
+| 832 | bend method |
+| 860 | bend deduction |
+| 888 | bend allowance |
+
+Each is a `Double Value Object` that holds the value of the flange. The
+bend-method object stores the same UTF-16 text as the document bend-method
+object (§15.1).
+
+A flange variable follows the document variable of the same name when an
+`Assoc subsystem Standard Relation implementation` object relates them. The
+relation object stores the identifier of the flange variable as the `u32` at
+object offset 99 and the identifier of the document variable as the `u32` at
+object offset 127. A followed flange variable holds the value of the document
+variable. A flange with its own bend method has no relation object for its
+bend-method variable and none for the variable of that method (neutral factor,
+bend deduction or bend allowance); the relation objects of its other variables
+remain. Its variable of the selected method holds the value of the flange, and
+the document variable keeps its own value.

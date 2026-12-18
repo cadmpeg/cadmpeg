@@ -65,12 +65,20 @@ pub(crate) enum SolidEdgeLossCode {
     AssemblyOccurrenceOrderAssumed,
     AssemblyReferenceUnread,
     AssemblyVisibilityUnread,
+    SheetMetalRuleUnread,
+    SheetMetalBendMethodUnread,
+    SheetMetalBendValueUnstated,
+    SheetMetalReliefUnstated,
+    SheetMetalReliefDepthAssumed,
+    SheetMetalBaseTabUnread,
     AssemblyRelationUnread,
     AssemblyRatioUnread,
     AssemblyRelationNotTyped,
     AssemblyGroundDisagrees,
     PartitionIncomplete,
     PrimaryStateAssumed,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     SurfaceUnsupported,
     SurfaceSweptScaleAssumed,
     SurfaceSweptScaleUnsupported,
@@ -280,6 +288,26 @@ impl SolidEdgeLossCode {
                 "assembly.visibility-unread",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::SheetMetalRuleUnread => ("sheet-metal.rule-unread", LossTaxonomy::RecordNotTyped),
+            Self::SheetMetalBendMethodUnread => (
+                "sheet-metal.bend-method-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalBendValueUnstated => (
+                "sheet-metal.bend-value-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalReliefUnstated => (
+                "sheet-metal.relief-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalReliefDepthAssumed => (
+                "sheet-metal.relief-depth-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SheetMetalBaseTabUnread => {
+                ("sheet-metal.base-tab-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::AssemblyRelationUnread => {
                 ("assembly.relation-unread", LossTaxonomy::DecodeDiagnostic)
             }
@@ -308,6 +336,14 @@ impl SolidEdgeLossCode {
             Self::PartitionIncomplete => {
                 ("partition.incomplete", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceTorusSheetUnresolved => (
+                "surface.torus-sheet-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceTorusSheetAssumed => (
+                "surface.torus-sheet-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }

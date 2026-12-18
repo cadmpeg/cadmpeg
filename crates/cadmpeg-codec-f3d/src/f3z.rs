@@ -543,6 +543,7 @@ fn finalize_result(
         };
         let shared_picks_base = (!jobs.is_empty())
             .then(|| crate::design_v11::state_picks::SharedBaseGeometry::new(&ir.geometry));
+        let mut cleared = std::collections::BTreeSet::new();
         let mut commit_job = |ir_mut: &mut cadmpeg_ir::CadIr,
                               job: &MemberHistoryJob,
                               result: Result<crate::design_v11::states::PreparedScope, String>|
@@ -565,7 +566,7 @@ fn finalize_result(
                         body_tails: &[],
                         bound_move_faces: &projected.bound_move_faces,
                     };
-                    if let Some(base) = shared_picks_base.as_ref() {
+                    let resolved = if let Some(base) = shared_picks_base.as_ref() {
                         crate::design_v11::state_picks::resolve_with_base(
                             ir_mut,
                             base,
@@ -574,7 +575,7 @@ fn finalize_result(
                             &pick_inputs,
                             &mut projected.marks,
                             &mut body.losses,
-                        )?;
+                        )?
                     } else {
                         crate::design_v11::state_picks::resolve(
                             ir_mut,
@@ -583,8 +584,9 @@ fn finalize_result(
                             &pick_inputs,
                             &mut projected.marks,
                             &mut body.losses,
-                        )?;
-                    }
+                        )?
+                    };
+                    cleared.extend(resolved);
                 }
                 Err(error) => body
                     .losses
@@ -626,6 +628,13 @@ fn finalize_result(
             let result = run_job(ctx, &ir, job, workers).map_err(|error| error.to_string());
             commit_job(&mut ir, job, result)?;
         }
+        crate::design_v11::restate_incomplete(
+            &records,
+            &ir.design,
+            (&projected.incomplete, &mut projected.native_incomplete),
+            &cleared,
+            &mut body.losses,
+        );
     }
     if projected.modeling_history_omitted {
         body.omit(Product::ModelingHistory);
