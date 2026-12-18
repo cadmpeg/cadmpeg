@@ -714,67 +714,7 @@
             }
           },
           "name": "Depth2",
-          "native_options": {
-            "alibre:dimension-placements": {
-              "kind": "list",
-              "value": [
-                {
-                  "kind": "list",
-                  "value": [
-                    {
-                      "kind": "frame",
-                      "value": {
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "x_axis": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "y_axis": {
-                          "x": -1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "z_axis": {
-                          "x": 0.0,
-                          "y": -1.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    {
-                      "kind": "point",
-                      "value": {
-                        "x": 0.0,
-                        "y": 10.0,
-                        "z": 0.0
-                      }
-                    },
-                    {
-                      "kind": "point",
-                      "value": {
-                        "x": 10.0,
-                        "y": 10.0,
-                        "z": 0.0
-                      }
-                    },
-                    {
-                      "kind": "point",
-                      "value": {
-                        "x": 5.0,
-                        "y": 20.0,
-                        "z": 0.0
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          },
+          "native_options": {},
           "owner": {
             "kind": "feature",
             "value": "alibre:m0@step:feature#193"
@@ -4677,7 +4617,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component P01a: state Extrude2 holds a dimension annotation, which the history does not map",
         "severity": "warning"
       },
       {
@@ -5476,7 +5416,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "0e69085a23598688dc9d0ba0e145ab8f119069d19f5e1978c19f87c6a2f7d5d6",
+    "content_digest": "00a9ac1fc6aa7190370e759f2a12a0e926e787d61579322f73c8f2fa56178f69",
     "decode_digest": "1788996a638e08ac9a00c1d6fb571d0684fe62cf4af103eaa67135618126bcc9",
     "file_digests": {},
     "retained_records": {},
