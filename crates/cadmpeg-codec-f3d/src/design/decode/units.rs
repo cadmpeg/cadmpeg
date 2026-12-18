@@ -170,10 +170,9 @@ fn assumption_note(read: &LengthUnitRead) -> Option<LossNote> {
             )),
         UnitAssumption::CollectionCustom => {
             F3dLossCode::SettingsLengthUnitCustomAssumed.note(format!(
-                "neither the registered AssetSettings record nor record 0 names a unit system \
-                 whose display length unit the decoder reads; assume the modelingLengthName \
-                 `{unit}` of the Custom system of the UnitSystems collection is the display \
-                 length unit"
+                "no AssetSettings record that the decoder reads names a unit system whose \
+                 display length unit it reads; assume the modelingLengthName `{unit}` of the \
+                 Custom system of the UnitSystems collection is the display length unit"
             ))
         }
     })
@@ -223,7 +222,7 @@ fn decode_modeling_length_unit_with_offsets(
         offsets
             .offsets(record_index)
             .iter()
-            .filter_map(|at| unit_record_key(*at))
+            .filter_map(|at| zero_prefixed_key(bytes, *at))
     };
     for count_at in counts {
         let Some(systems) = references::<{ index_from_u32(UNIT_SYSTEM_COUNT) }>(bytes, count_at)
@@ -283,20 +282,29 @@ fn custom_length_unit(
     offsets: &IndexedRecordOffsets,
     system_at: usize,
 ) -> Option<&'static str> {
-    let (_, entries) = unit_system(bytes, unit_record_key(system_at)?)?;
+    let (_, entries) = unit_system(bytes, zero_prefixed_key(bytes, system_at)?)?;
     entries.iter().find_map(|entry| {
         offsets.offsets(*entry).iter().find_map(|entry_at| {
-            let (property, value) = unit_entry(bytes, unit_record_key(*entry_at)?)?;
+            let (property, value) = unit_entry(bytes, zero_prefixed_key(bytes, *entry_at)?)?;
             (property == MODELING_LENGTH_PROPERTY).then_some(value)
         })
     })
 }
 
-/// The offset of the key of the unit-system or unit-entry record at `at`,
-/// after its indexed header and its ten zero bytes.
+/// The offset of the key of the unit-system record, or the `ModelingLength`
+/// or `ModelingMass` entry, at `at`: after its indexed header and its
+/// ten-byte prefix.
 fn unit_record_key(at: usize) -> Option<usize> {
     use crate::layout::unit_record_prefix as prefix;
     at.checked_add(prefix::ZERO + prefix::ZERO_VALUE.len())
+}
+
+/// [`unit_record_key`] for a record whose ten-byte prefix holds zero bytes.
+fn zero_prefixed_key(bytes: &[u8], at: usize) -> Option<usize> {
+    use crate::layout::unit_record_prefix as prefix;
+    let zero = at.checked_add(prefix::ZERO)?;
+    let key = unit_record_key(at)?;
+    (bytes.get(zero..key)? == prefix::ZERO_VALUE).then_some(key)
 }
 
 fn active_system_at(bytes: &[u8], offsets: &IndexedRecordOffsets, record: u32) -> ActiveSystem {
@@ -368,9 +376,9 @@ enum UnitAssumption {
     /// The registered `AssetSettings` record names no readable unit system,
     /// and record 0 names one.
     RecordZero { record: u32 },
-    /// Neither the registered `AssetSettings` record nor record 0 names a
-    /// readable unit system, and the unit is the `Custom` value of the
-    /// `UnitSystems` collection.
+    /// No `AssetSettings` record that the decoder reads (the registered record,
+    /// then record 0) names a readable unit system, and the unit is the
+    /// `Custom` value of the `UnitSystems` collection.
     CollectionCustom,
 }
 
@@ -849,9 +857,9 @@ pub(crate) mod tests {
         );
         assert_eq!(
             custom.message,
-            "neither the registered AssetSettings record nor record 0 names a unit system whose \
-             display length unit the decoder reads; assume the modelingLengthName `meter` of the \
-             Custom system of the UnitSystems collection is the display length unit"
+            "no AssetSettings record that the decoder reads names a unit system whose display \
+             length unit it reads; assume the modelingLengthName `meter` of the Custom system of \
+             the UnitSystems collection is the display length unit"
         );
     }
 
@@ -914,6 +922,46 @@ pub(crate) mod tests {
                 .map(|loss| loss.code.clone())
                 .collect::<Vec<_>>(),
             [F3dLossCode::SettingsLengthUnitCustomAssumed.kind()]
+        );
+    }
+
+    #[test]
+    fn a_referenced_custom_record_with_a_nonzero_prefix_byte_falls_back_to_the_collection_unit() {
+        let mut bytes = referenced_custom_stream("millimeter", "inch", "unit");
+        let system_at = IndexedRecordOffsets::build(&bytes).offsets(30)[0];
+        bytes[system_at + 20] = 1;
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("millimeter", COLLECTION))
+        );
+    }
+
+    #[test]
+    fn every_preset_system_names_its_fixed_unit() {
+        for (key, unit) in [
+            ("CmMKS", "centimeter"),
+            ("MmMKS", "millimeter"),
+            ("MMKS", "meter"),
+            ("InchImperial", "inch"),
+            ("Imperial", "foot"),
+        ] {
+            let (bytes, _) = settings_stream("furlong", 4, key);
+            assert_eq!(
+                unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+                Some(read(unit, None)),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_typed_unit_system_reference_gives_no_unit_from_its_record() {
+        use crate::layout::base_feature_asset_settings as settings;
+        let (mut bytes, settings_at) = settings_stream("meter", 4, "InchImperial");
+        bytes[settings_at + settings::UNIT_SYSTEM] = 2;
+        assert_eq!(
+            unit_read(&bytes, AssetSettingsRegistration::Record(4)),
+            Some(read("meter", COLLECTION))
         );
     }
 

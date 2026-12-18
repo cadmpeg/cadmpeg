@@ -64,9 +64,9 @@ pub(crate) enum F3dLossCode {
     ContourSettingsRuleReferenceAssumed,
     ContourRuleFirstRadiusAssumed,
     ContourMaterialScalarFactorAssumed,
-    /// Neither the registered `AssetSettings` record nor record 0 names a
-    /// unit system whose display length unit the decoder reads, and the
-    /// `Custom` system of the `UnitSystems` collection supplies it.
+    /// No `AssetSettings` record that the decoder reads names a unit system
+    /// whose display length unit it reads, and the `Custom` system of the
+    /// `UnitSystems` collection supplies it.
     SettingsLengthUnitCustomAssumed,
     /// The registered `AssetSettings` record names no unit system whose
     /// display length unit the decoder reads, and record 0 supplies it.
