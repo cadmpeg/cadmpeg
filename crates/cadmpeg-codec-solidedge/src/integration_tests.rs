@@ -1997,3 +1997,5 @@ fn part_copy_linked_stored_and_wrong_class() {
         );
     }
 }
+
+mod standalone_profiles;

@@ -1885,3 +1885,4 @@ fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
 
 mod reference_planes;
 pub(crate) use reference_planes::reference_plane_document;
+pub(crate) mod standalone_profiles;

@@ -159,6 +159,10 @@ pub(crate) mod folder_object {
 /// Byte offsets for the `profile` record.
 ///
 /// Spec §5.1. Record length 304 B.
+///
+/// ```text
+/// A navigator profile uses the same frame and member-list fields as a consumed profile; trailing bytes are not interpreted.
+/// ```
 pub(crate) mod profile {
     /// Offset of `origin` (`f64[3]`, little-endian). Spec §5.1.
     pub(crate) const ORIGIN: usize = 26;
