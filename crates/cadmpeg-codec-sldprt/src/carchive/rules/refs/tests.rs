@@ -151,3 +151,93 @@ fn a_reference_with_a_null_last_hop_ends_before_fewer_than_four_zero_bytes() {
 fn a_face_reference_below_10000_with_a_null_last_hop_ends_before_four_zero_bytes() {
     ends_after_its_hops(&reference("moFaceRef_c", 2, 4), Some(9000), 4);
 }
+
+/// A Unicode `CString` holding `text`.
+fn cstring(text: &str) -> Vec<u8> {
+    let mut bytes = vec![
+        0xff,
+        0xfe,
+        0xff,
+        u8::try_from(text.len()).expect("length fits u8"),
+    ];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+/// A declared `moFaceRef_c` with no counted hops, its twelve trailer zero bytes, `tail` and
+/// `AFTER`.
+fn face_reference_tail(tail: &[u8]) -> Vec<u8> {
+    let mut bytes = reference("moFaceRef_c", 0, 0);
+    let after = bytes.split_off(bytes.len() - AFTER.len());
+    bytes.resize(bytes.len() + 12, 0);
+    bytes.extend_from_slice(tail);
+    bytes.extend_from_slice(&after);
+    bytes
+}
+
+/// A GUID the face references state.
+const GUID: &str = "8F5B2443-5859-4d24-9B66-7D7C06B48FA4";
+
+#[test]
+fn a_face_reference_reads_the_guid_that_follows_its_trailer() {
+    for lead in [0, 2, 4] {
+        let mut tail = vec![0; lead];
+        tail.extend_from_slice(&cstring(GUID));
+        let bytes = face_reference_tail(&tail);
+        let (value, end) = read(&bytes, Some(7000)).expect("the reference reads");
+        assert_eq!(value.get("guid"), &V::from(GUID), "lead {lead}");
+        assert_eq!(end, bytes.len() - AFTER.len(), "lead {lead}");
+    }
+}
+
+#[test]
+fn a_face_reference_leaves_a_guid_that_stands_before_its_trailer_ends() {
+    let mut tail = vec![0; 3];
+    tail.extend_from_slice(&cstring(GUID));
+    let bytes = face_reference_tail(&tail);
+    let (value, end) = read(&bytes, Some(7000)).expect("the reference reads");
+    assert_eq!(value.get("guid"), &V::None);
+    assert_eq!(end, bytes.len() - AFTER.len() - tail.len());
+}
+
+#[test]
+fn a_face_reference_inside_a_mark_record_states_no_guid() {
+    let mut tail = vec![0, 0];
+    tail.extend_from_slice(&cstring(GUID));
+    let bytes = face_reference_tail(&tail);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
+    reader.open.push(("moPMarkRecord_c".into(), 0));
+    let Ptr::Obj { value, .. } = reader.ptr(None).expect("the reference reads") else {
+        panic!("an object");
+    };
+    assert_eq!(value.get("guid"), &V::None);
+}
+
+#[test]
+fn a_face_reference_leaves_a_string_that_is_no_guid() {
+    let mut tail = vec![0];
+    tail.extend_from_slice(&cstring("Face A"));
+    let bytes = face_reference_tail(&tail);
+    let (value, end) = read(&bytes, Some(7000)).expect("the reference reads");
+    assert_eq!(value.get("guid"), &V::None);
+    assert_eq!(end, bytes.len() - AFTER.len() - tail.len());
+}
+
+#[test]
+fn an_edge_reference_reads_no_guid_after_its_trailer() {
+    let mut tail = vec![0, 0];
+    tail.extend_from_slice(&cstring(GUID));
+    let mut bytes = reference("moEdgeRef_c", 0, 0);
+    let after = bytes.split_off(bytes.len() - AFTER.len());
+    bytes.resize(bytes.len() + 8, 0);
+    bytes.extend_from_slice(&tail);
+    bytes.extend_from_slice(&after);
+    let (value, end) = read(&bytes, Some(7000)).expect("the reference reads");
+    assert_eq!(value.get("guid"), &V::None);
+    assert_eq!(end, bytes.len() - AFTER.len() - tail.len());
+}
