@@ -263,18 +263,29 @@ fn missing_thin_scope_side_thickness_or_direction_refuses_with_named_loss() {
         );
         validate(result);
     }
-    let bytes = edit(
-        &thin_after_producer(false, false, "ADD", None),
-        |path, response| {
-            if path.ends_with("bodydetails/2.json") {
-                response["bodies"]
-                    .as_array_mut()
-                    .unwrap()
-                    .push(json!({"id":"another-body","faces":[],"edges":[],"vertices":[]}));
-            }
-        },
-    );
-    let result = decode(&bytes);
+    let with_second_body = |scope: &'static str| {
+        edit(
+            &thin_after_producer(false, false, "ADD", None),
+            move |path, response| {
+                if path.ends_with("bodydetails/2.json") {
+                    response["bodies"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"id":"another-body","faces":[],"edges":[],"vertices":[]}));
+                }
+                if path.ends_with("features.json") {
+                    for feature in response["features"].as_array_mut().unwrap() {
+                        for row in feature["parameters"].as_array_mut().into_iter().flatten() {
+                            if row["parameterId"] == "booleanScope" {
+                                row["queries"][0]["deterministicIds"] = json!([scope]);
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    };
+    let result = decode(&with_second_body("absent-body"));
     assert_eq!(
         crate::test_support::review::family(&crate::test_support::review::design_operation(
             result.ir(),
@@ -283,6 +294,9 @@ fn missing_thin_scope_side_thickness_or_direction_refuses_with_named_loss() {
         Some("extrude")
     );
     assert!(has_loss(&result, "onshape/extrude.thin-not-supported"));
+    validate(result);
+    let result = decode(&with_second_body("body"));
+    assert!(!has_loss(&result, "onshape/extrude.thin-not-supported"));
     validate(result);
 }
 

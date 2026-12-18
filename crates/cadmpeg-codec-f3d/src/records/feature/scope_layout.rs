@@ -16,6 +16,19 @@ pub(crate) fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)
     }
 }
 
+/// The tail offset of the preceding history-state identity of an unlabeled
+/// `Assemble` tail in the short closing form: the 77-byte tail with two
+/// associated references and a closing reference. The extended form with one
+/// associated reference has the same tail length and its own offset.
+pub(crate) fn assemble_short_closing_previous_history_offset(tail_length: usize) -> Option<usize> {
+    use crate::layout::named_parameter_scope_tail as named_tail;
+    const ASSOCIATED: usize = 2;
+    let width = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
+    let short = named_tail::LEN - 1;
+    (tail_length == short + ASSOCIATED * width + width - 1)
+        .then_some(named_tail::PREVIOUS_HISTORY_STATE_ID + ASSOCIATED * width)
+}
+
 pub(crate) fn parameter_scope_tail_length_is_valid(
     kind: impl AsRef<str>,
     tail_length: usize,
@@ -435,5 +448,23 @@ mod tests {
                 !expected.is_empty()
             );
         }
+    }
+
+    #[test]
+    fn the_short_closing_assemble_tail_has_two_associated_references_and_a_closing_reference() {
+        // 77 + 2 * 11 + 10 bytes; the preceding history state follows the
+        // associated references at 31 + 2 * 11. The extended form of the same
+        // length keeps its own offset 41 + 11.
+        for (length, expected) in [(108, None), (109, Some(53)), (110, None)] {
+            assert_eq!(
+                super::assemble_short_closing_previous_history_offset(length),
+                expected,
+                "{length}"
+            );
+        }
+        assert_eq!(
+            super::fixed_tail_previous_history_offset("Assemble", 109, false),
+            Some(52)
+        );
     }
 }

@@ -1251,6 +1251,26 @@ fn project_hole_with_witnessed<'a>(
     persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
     witnessed: crate::design_v11::Witnessed<'_>,
 ) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
+    project_hole_positioned(
+        ir,
+        histories,
+        lane,
+        persistent_faces,
+        witnessed,
+        ("Sketch1", &["Sketch1"]),
+    )
+}
+
+/// [`project_hole_with_witnessed`], with the hole's position reference naming
+/// the sketch `named` and a sketch bound for each of `sketches`.
+fn project_hole_positioned<'a>(
+    ir: &cadmpeg_ir::document::CadIr,
+    histories: &[crate::records::FeatureHistory],
+    lane: crate::records::FeatureInputLane,
+    persistent_faces: &'a [crate::brep::attrib::NativeIdentity<cadmpeg_ir::ids::FaceId>],
+    witnessed: crate::design_v11::Witnessed<'_>,
+    (named, sketches): (&str, &[&str]),
+) -> (super::super::tree::Timeline, super::super::typed::Typed<'a>) {
     let lanes = [lane];
     let persistent = crate::design_v11::Persistent {
         faces: persistent_faces,
@@ -1263,16 +1283,19 @@ fn project_hole_with_witnessed<'a>(
         parameters: crate::history::parameters::project_parameters(&ctx, histories).unwrap(),
         ..Default::default()
     };
-    if let Some(node) = stated
-        .nodes
-        .iter_mut()
-        .find(|node| node.name.as_deref() == Some("Sketch1"))
-    {
-        let sketch_id = SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap();
+    for &name in sketches {
+        let Some(node) = stated
+            .nodes
+            .iter_mut()
+            .find(|node| node.name.as_deref() == Some(name))
+        else {
+            continue;
+        };
+        let sketch_id = SketchId::mint(format!("sldprt:model:sketch#test:{name}")).unwrap();
         node.role = crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone()));
         stated.sketches.push(crate::design_read::sketches::Sketch {
             id: sketch_id,
-            name: Some("Sketch1".into()),
+            name: Some(name.into()),
             configuration: Some("0".into()),
             placement: crate::design_read::sketches::SketchPlacement::Unresolved {},
             profiles: crate::design_read::sketches::SketchProfiles::default(),
@@ -1300,7 +1323,7 @@ fn project_hole_with_witnessed<'a>(
             .unwrap();
     if let (Some(hole_rec), Some(pos_rec)) = (
         histories[0].features.iter().find(|f| f.name == "Hole1"),
-        histories[0].features.iter().find(|f| f.name == "Sketch1"),
+        histories[0].features.iter().find(|f| f.name == named),
     ) {
         objects.hole_positions.insert(hole_rec.id.clone(), pos_rec);
     }
@@ -1534,6 +1557,121 @@ fn hole_start_stays_unread_when_no_face_or_datum_is_stated() {
     };
     assert!(hole.start.is_none());
     assert!(unread(feature, &typed).contains("the start face of a hole"));
+}
+
+/// The hole `Hole1` of a part whose history is `keywords`, with the features
+/// `features` in history order, and whose position reference names the sketch
+/// `named`, with the sketch of its positions and the diameter of its bore.
+fn positioned_hole(keywords: &str, features: &[&str], named: &str) -> (Option<PickTarget>, bool) {
+    let classes: Vec<_> = (10..)
+        .zip(features)
+        .map(|(id, &name)| {
+            let class = if name == "Hole1" {
+                "moHoleWzd_c"
+            } else {
+                "moProfileFeature_c"
+            };
+            (class, name, id)
+        })
+        .collect();
+    let (ir, native) = hole_case_setup(keywords, &classes);
+    let mut lane = EdgeLane::new().lane();
+    lane.configuration = Some("0".into());
+    lane.native_payload = vec![0; 512].into();
+    lane.names = (0..)
+        .zip(&classes)
+        .map(|(ordinal, &(_, name, id))| {
+            hole_name_record(&lane.id, ordinal, 100 * u64::from(ordinal + 1), name, id)
+        })
+        .collect();
+    let sketches: Vec<_> = features
+        .iter()
+        .copied()
+        .filter(|&name| name != "Hole1")
+        .collect();
+    let exact = crate::resolved_features::profiles::ExactProfiles::default();
+    let patterns = crate::resolved_features::walked_patterns::WalkedPatterns::default();
+    let planes = crate::resolved_features::compact_reference_planes::PlaneBindings::default();
+    let witnessed = crate::design_v11::Witnessed {
+        patterns: &patterns,
+        planes: &planes,
+        exact_profiles: &exact,
+    };
+    let (timeline, _) = project_hole_positioned(
+        &ir,
+        &native.feature_histories,
+        lane,
+        &[],
+        witnessed,
+        (named, &sketches),
+    );
+    let FeatureOperation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+    else {
+        panic!("hole");
+    };
+    let HolePositions::Points { points, .. } = &hole.positions else {
+        panic!("expected points")
+    };
+    let position = match &points.picks {
+        Picks::Named(picks) => Some(picks.as_slice()[0].target.clone()),
+        _ => None,
+    };
+    (position, bore(hole).diameter.is_some())
+}
+
+#[test]
+fn a_position_reference_to_the_profile_of_the_hole_names_its_profile() {
+    let sketch1 = PickTarget::Sketch(SketchId::mint("sldprt:model:sketch#test:Sketch1").unwrap());
+    // The one child of the hole carries its diameter: the sketch just before
+    // the hole holds its positions.
+    let keywords = r#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="12"/>
+        <Sketch Name="Sketch2" Type="ProfileFeature" id="12">
+            <Dimension Name="Hole Dia.">&lt;MOD-DIAM&gt;9mm</Dimension>
+            <Dimension Name="Hole Depth">19.75mm</Dimension>
+            <Dimension Name="Drill Angle">118°</Dimension>
+        </Sketch>
+    </Keywords>"#;
+    assert_eq!(
+        positioned_hole(keywords, &["Sketch1", "Hole1", "Sketch2"], "Sketch2"),
+        (Some(sketch1.clone()), true)
+    );
+    // A sketch after the profile does not hold the positions.
+    let keywords = r#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10"/>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="12"/>
+        <Sketch Name="Sketch2" Type="ProfileFeature" id="12">
+            <Dimension Name="Hole Dia.">&lt;MOD-DIAM&gt;9mm</Dimension>
+            <Dimension Name="Hole Depth">19.75mm</Dimension>
+            <Dimension Name="Drill Angle">118°</Dimension>
+        </Sketch>
+        <Sketch Name="Sketch3" Type="ProfileFeature" id="13"/>
+    </Keywords>"#;
+    assert_eq!(
+        positioned_hole(
+            keywords,
+            &["Sketch1", "Hole1", "Sketch2", "Sketch3"],
+            "Sketch2"
+        ),
+        (Some(sketch1.clone()), true)
+    );
+    // Of two children, the other one holds the positions.
+    let keywords = r#"<Keywords Name="Part">
+        <Sketch Name="Sketch1" Type="ProfileFeature" id="10">
+            <Dimension Name="D1">25mm</Dimension>
+            <Dimension Name="D2">25mm</Dimension>
+        </Sketch>
+        <HoleWizard Name="Hole1" Type="HoleWizard" id="11" DissectableChildren="10,12"/>
+        <Sketch Name="Sketch2" Type="ProfileFeature" id="12">
+            <Dimension Name="Thru Hole Dia.">&lt;MOD-DIAM&gt;8.4mm</Dimension>
+            <Dimension Name="Thru Hole Depth">35mm</Dimension>
+        </Sketch>
+    </Keywords>"#;
+    assert_eq!(
+        positioned_hole(keywords, &["Sketch1", "Hole1", "Sketch2"], "Sketch2"),
+        (Some(sketch1), true)
+    );
 }
 
 #[test]
