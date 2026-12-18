@@ -2141,7 +2141,7 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Conflict.** A modeled Thread can store side flag `0` and class `6H` while its decoded final minor cylinder has radius `2.117` mm and a forward declared normal. The measurement of that face has an undetermined loop normal because its procedural boundary curves lack a derivative evaluator. The declared normal and the internal-side reading require reconciliation.
 
-**Note.** `feature.thread-detail-native` records native retention of side controls, hand outside the extended prefix, flank angle, and the exact groove profile. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
+**Note.** `feature.thread-detail-native` records that a Thread scope outside the extended prefix states neither its side nor its hand. The designation, class, profile name, pitch, diameters, and modeled flag enter the thread specification, and the flank angle enters the `f3d:flank_angle` native option; the scope stores no further groove table. A scope whose marker combination no admitted form accepts stays an unresolved Thread operation, and `feature.thread-construction-unresolved` names the refused stage.
 
 ### DR-152. Mirror selection run with role 0x10
 
