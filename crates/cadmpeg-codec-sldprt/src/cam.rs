@@ -7,55 +7,112 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::container::ContainerScan;
 use crate::loss::SldprtLossCode;
 
-fn member_loss(name: Option<&str>, size: usize) -> Option<LossNote> {
-    let name = name?;
-    matches!(
-        name,
-        "ThirdPty/GSSLMachineWorks" | "ThirdPty/GSSLCAMWorksPDM"
+/// The classes a member declares that hold a setup frame.
+const SETUP_FRAME_CLASSES: &[&str] = &["MWOpSetupOrigin", "MWOpSetupAxis"];
+/// The classes a member declares that hold post data.
+const POST_CLASSES: &[&str] = &["MWPost"];
+/// The classes a member declares that hold tool data.
+const TOOL_CLASSES: &[&str] = &[
+    "MWActiveToolSet",
+    "MWToolStation",
+    "MWTool",
+    "MWTlMillc",
+    "MWTlCenterDrill",
+    "MWTlDrills",
+    "MWTlBores",
+    "MWTlCounterSink",
+    "MWTlFaceMill",
+    "MWTlProbeTool",
+    "MWTlBarrelc",
+];
+/// The classes a member declares that hold operations.
+const OPERATION_CLASSES: &[&str] = &[
+    "MWFaceMillOp",
+    "MWMillRoughOp",
+    "MWMillFinishOp",
+    "MWCenterDrillOp",
+    "MWDrillOp",
+];
+/// The classes a member declares that hold toolpaths.
+const TOOLPATH_CLASSES: &[&str] = &["MWToolPath"];
+/// The classes a member declares whose records the decoder reads.
+const READ_CLASSES: &[&str] = &[
+    "MWSetup",
+    "MWWorkpieceOffset",
+    "MWBoundingBoxGeometry",
+    "MWMachine",
+    "MWBaseMachine",
+    "MWConfiguration",
+    "CToolCribStruct",
+    "CMillcStruct",
+];
+
+/// The charge for one CAM member, naming what its payload leaves native.
+fn member_loss(name: &str, bytes: &[u8]) -> Option<LossNote> {
+    let unread = match name {
+        "ThirdPty/GSSLCAMWorksPDM" => {
+            "the member states a product version and a build stamp and no CAM record, so both remain native"
+                .to_owned()
+        }
+        "ThirdPty/GSSLMachineWorks" if records::declared(bytes, "MWSetup").is_some() => {
+            "the owner objects and classes that no reader covers remain native".to_owned()
+        }
+        "ThirdPty/GSSLMachineWorks" => match records::box_bounds(bytes) {
+            Some(bounds) => format!(
+                "the member states no setup record, so its workpiece box in metres {bounds:?} and its machine remain native"
+            ),
+            None => {
+                "the member states no setup record, so its workpiece and machine remain native"
+                    .to_owned()
+            }
+        },
+        _ => return None,
+    };
+    Some(
+        SldprtLossCode::CamMemberUnsupported
+            .note(format!("{name}: {} payload bytes; {unread}", bytes.len())),
     )
-    .then(|| {
-        SldprtLossCode::CamMemberUnsupported.note(format!(
-            "{name}: {size} payload bytes; CAM fields outside supported prefixes remain unread"
-        ))
-    })
 }
 
 pub(crate) fn losses(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan<'_>,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
-    let mut losses: Vec<_> = scan.sections()
-        .filter_map(|section| {
-            let bytes = section.payload();
-            if section.name() == Some("ThirdPty/GSSLMachineWorks") {
-                if let Some(bounds) = records::box_bounds(bytes) {
-                    return Some(SldprtLossCode::CamMemberUnsupported.note(format!(
-                        "GSSLMachineWorks stock bounds in metres: {bounds:?}; CAM fields outside supported prefixes remain unread"
-                    )));
-                }
-            }
-            member_loss(section.name(), bytes.len())
-        })
-        .collect();
+    let mut losses = Vec::new();
     for section in scan.sections() {
-        if section.name() == Some("ThirdPty/GSSLMachineWorks") {
-            let bytes = section.payload();
-            notes_for_unread_records(bytes, &mut losses);
+        let Some(name) = section.name() else {
+            continue;
+        };
+        let bytes = section.payload();
+        losses.extend(member_loss(name, bytes));
+        if name != "ThirdPty/GSSLMachineWorks" {
+            continue;
+        }
+        notes_for_unread_records(bytes, &mut losses);
+        if let Some(record) = records::declared(bytes, "CMillcStruct") {
+            let schema = record.schema;
+            let mut read = Vec::new();
             if let Some((selector, values)) = records::mill_dimensions(ctx, bytes)? {
-                losses.push(SldprtLossCode::CamToolsNative.note(format!(
-                    "CMillcStruct schema 15 first declared prefix: selector {selector}, candidate diameter, flute length, overall length in metres {values:?}; field roles, repeated tools, corner radius, and station assignments remain unresolved"
-                )));
+                read.push(format!(
+                    "its prefix holds selector {selector} and three positive lengths in metres {values:?}"
+                ));
             }
             if let Some((selectors, values)) = records::mill_tail(ctx, bytes)? {
+                read.push(format!(
+                    "its continuation holds selectors {selectors:?} and four finite scalars {values:?}"
+                ));
+            }
+            if !read.is_empty() {
                 losses.push(SldprtLossCode::CamToolsNative.note(format!(
-                    "CMillcStruct schema 15 first declared continuation: selectors {selectors:?}, finite scalars {values:?}; field roles and corner-radius interpretation remain unresolved"
+                    "CMillcStruct schema {schema}: {}; field roles, repeated tools, corner radius, and station assignments remain unresolved",
+                    read.join("; ")
                 )));
             }
-            if let Some((identity, name)) = records::crib(ctx, section.payload())? {
-                losses.push(SldprtLossCode::CamCribNative.note(format!(
-                    "CToolCribStruct identity {identity}, name {name}; membership is unread"
-                )));
-            }
+        }
+        if let Some((identity, crib_name)) = records::crib(ctx, bytes)? {
+            losses.push(SldprtLossCode::CamCribNative.note(format!(
+                "CToolCribStruct identity {identity}, name {crib_name}; the tools the crib holds are unread"
+            )));
         }
     }
     Ok(losses)
@@ -88,11 +145,11 @@ fn transfer_member(
     use cadmpeg_ir::process::stock::{BoxOffsets, StockRule, Wcs};
     use cadmpeg_ir::process::Choice;
     use cadmpeg_ir::scalar::Length;
-    if records::declared_body(bytes, "MWSetup", 5).is_none() {
+    if records::declared(bytes, "MWSetup").is_none() {
         return Ok(());
     }
     let mut machine = None;
-    if records::declared_body(bytes, "MWMachine", 5).is_some() {
+    if records::declared(bytes, "MWMachine").is_some() {
         let name = records::machine_label(ctx, bytes)?;
         let id = MachineId::mint(format!("sldprt:process:machine#{ordinal}")).map_err(|error| {
             cadmpeg_core::CodecError::malformed(format_args!("CAM machine identity: {error}"))
@@ -195,66 +252,52 @@ fn notes_for_unread_records(bytes: &[u8], notes: &mut Vec<LossNote>) {
         bytes,
         notes,
         SldprtLossCode::CamSetupFrameNative,
-        &[("MWOpSetupOrigin", 6), ("MWOpSetupAxis", 4)],
-        "evaluated setup placement, frame rotation, and setup references are unread",
+        SETUP_FRAME_CLASSES,
+        "the evaluated placement of the setup frame and the rotation about its axis are unread",
     );
     append_unread_classes(
         bytes,
         notes,
         SldprtLossCode::CamPostNative,
-        &[("MWPost", 5)],
-        "post selector and machine or program references are unread",
+        POST_CLASSES,
+        "the post-processor path and two label strings stay native because the member states no NC program that carries a post; the record's two selector words are unread",
     );
     append_unread_classes(
         bytes,
         notes,
         SldprtLossCode::CamToolsNative,
-        &[
-            ("MWActiveToolSet", 3),
-            ("MWToolStation", 18),
-            ("MWTool", 13),
-            ("MWTlMillc", 2),
-            ("MWTlCenterDrill", 1),
-            ("MWTlDrills", 2),
-            ("MWTlBores", 2),
-            ("MWTlCounterSink", 1),
-            ("MWTlFaceMill", 1),
-            ("MWTlProbeTool", 1),
-            ("MWTlBarrelc", 1),
-        ],
-        "tool membership, dimensions, and NC numbers are unread",
+        TOOL_CLASSES,
+        "tool membership, the tool and station numbers, and the cutter class are unread",
     );
     append_unread_classes(
         bytes,
         notes,
         SldprtLossCode::CamOperationsNative,
-        &[
-            ("MWFaceMillOp", 1),
-            ("MWMillRoughOp", 4),
-            ("MWMillFinishOp", 5),
-            ("MWCenterDrillOp", 1),
-            ("MWDrillOp", 3),
-        ],
+        OPERATION_CLASSES,
         "operation order and tool references are unread",
     );
     append_unread_classes(
         bytes,
         notes,
         SldprtLossCode::CamToolpathsNative,
-        &[("MWToolPath", 11)],
+        TOOLPATH_CLASSES,
         "toolpath record count, byte extent, and motions are unread",
     );
-    if [
-        ("MWSetup", 5),
-        ("MWBoundingBoxGeometry", 1),
-        ("CToolCribStruct", 4),
-    ]
-    .iter()
-    .any(|(class, schema)| records::declared_body(bytes, class, *schema).is_some())
-    {
-        notes.push(SldprtLossCode::CamClassAnchorAssumed.note(
-            "CAM records use class-declaration anchors; object references, repeated instances, and setup frames are unread",
-        ));
+    let again: Vec<_> = SETUP_FRAME_CLASSES
+        .iter()
+        .chain(POST_CLASSES)
+        .chain(TOOL_CLASSES)
+        .chain(OPERATION_CLASSES)
+        .chain(TOOLPATH_CLASSES)
+        .chain(READ_CLASSES)
+        .copied()
+        .filter(|class| records::declares_twice(bytes, class))
+        .collect();
+    if !again.is_empty() {
+        notes.push(SldprtLossCode::CamClassAnchorAssumed.note(format!(
+            "CAM declares {} more than once, so a declaration selects one record of the class; the other objects of the class are unread",
+            again.join(", ")
+        )));
     }
 }
 
@@ -262,12 +305,13 @@ fn append_unread_classes(
     bytes: &[u8],
     notes: &mut Vec<LossNote>,
     code: SldprtLossCode,
-    classes: &[(&str, u16)],
+    classes: &[&str],
     unread: &str,
 ) {
     let declared: Vec<_> = classes
         .iter()
-        .filter_map(|(name, schema)| records::declared_body(bytes, name, *schema).map(|_| *name))
+        .copied()
+        .filter(|class| records::declared(bytes, class).is_some())
         .collect();
     if !declared.is_empty() {
         notes.push(code.note(format!(
@@ -282,11 +326,20 @@ mod tests {
     use super::member_loss;
 
     #[test]
-    fn exact_cam_members_report_unread_fields() {
-        for name in ["ThirdPty/GSSLMachineWorks", "ThirdPty/GSSLCAMWorksPDM"] {
-            assert!(member_loss(Some(name), 0).is_some());
-            assert!(member_loss(Some(name), 284).is_some());
-        }
+    fn exact_cam_members_report_what_they_leave_native() {
+        let version = member_loss("ThirdPty/GSSLCAMWorksPDM", &[0; 284]).expect("version note");
+        assert!(version.message.contains("product version"));
+        assert!(version.message.contains("no CAM record"));
+        let archive = member_loss("ThirdPty/GSSLMachineWorks", &[0; 60]).expect("archive note");
+        assert!(archive.message.contains("no setup record"));
+    }
+
+    #[test]
+    fn a_member_that_states_a_setup_names_its_other_classes() {
+        let mut bytes = declaration("MWSetup", 5, &[0; 8]);
+        bytes.extend(declaration("MWPost", 5, &[0; 8]));
+        let note = member_loss("ThirdPty/GSSLMachineWorks", &bytes).expect("archive note");
+        assert!(note.message.contains("owner objects and classes"));
     }
 
     #[test]
@@ -300,10 +353,7 @@ mod tests {
             ("MWFaceMillOp", 1),
             ("MWToolPath", 11),
         ] {
-            bytes.extend(u16::MAX.to_le_bytes());
-            bytes.extend(schema.to_le_bytes());
-            bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
-            bytes.extend(name.as_bytes());
+            bytes.extend(declaration(name, schema, &[]));
         }
         let mut notes = Vec::new();
         super::notes_for_unread_records(&bytes, &mut notes);
@@ -321,12 +371,8 @@ mod tests {
     }
 
     #[test]
-    fn native_post_note_contains_only_the_class_and_unread_field_names() {
-        let name = "MWPost";
-        let mut bytes = u16::MAX.to_le_bytes().to_vec();
-        bytes.extend(5_u16.to_le_bytes());
-        bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
-        bytes.extend(name.as_bytes());
+    fn native_post_note_names_the_class_and_the_unread_fields() {
+        let mut bytes = declaration("MWPost", 5, &[]);
         bytes.extend(b"private-selector-path");
         let mut notes = Vec::new();
         super::notes_for_unread_records(&bytes, &mut notes);
@@ -334,63 +380,69 @@ mod tests {
         assert_eq!(
             notes[0],
             super::SldprtLossCode::CamPostNative.note(
-                "CAM declared classes: MWPost; post selector and machine or program references are unread",
+                "CAM declared classes: MWPost; the post-processor path and two label strings stay native because the member states no NC program that carries a post; the record's two selector words are unread",
             ),
         );
     }
 
     #[test]
-    fn unsupported_frame_and_post_schemas_do_not_select_known_readings() {
-        for (name, schema) in [
-            ("MWOpSetupOrigin", 7_u16),
-            ("MWOpSetupAxis", 5),
-            ("MWPost", 6),
+    fn a_declaration_selects_its_class_whatever_schema_it_stores() {
+        for (name, expected) in [
+            (
+                "MWOpSetupOrigin",
+                super::SldprtLossCode::CamSetupFrameNative,
+            ),
+            ("MWPost", super::SldprtLossCode::CamPostNative),
         ] {
-            let mut bytes = u16::MAX.to_le_bytes().to_vec();
-            bytes.extend(schema.to_le_bytes());
-            bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
-            bytes.extend(name.as_bytes());
-            let mut notes = Vec::new();
-            super::notes_for_unread_records(&bytes, &mut notes);
-            assert!(notes.is_empty());
+            for schema in [1_u16, 4, 5, 6, 40] {
+                let mut notes = Vec::new();
+                super::notes_for_unread_records(&declaration(name, schema, &[]), &mut notes);
+                assert_eq!(notes.len(), 1, "{name} schema {schema}");
+                assert_eq!(notes[0].code, expected.note("").code);
+            }
         }
     }
 
     #[test]
-    fn tool_membership_classes_report_unread_parameters_without_a_cutter_declaration() {
-        for (name, schema) in [
-            ("MWActiveToolSet", 3_u16),
-            ("MWToolStation", 18),
-            ("MWTool", 13),
-        ] {
-            let mut bytes = u16::MAX.to_le_bytes().to_vec();
-            bytes.extend(schema.to_le_bytes());
-            bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
-            bytes.extend(name.as_bytes());
-            let mut notes = Vec::new();
-            super::notes_for_unread_records(&bytes, &mut notes);
-            assert_eq!(notes.len(), 1);
-            assert_eq!(
-                notes[0],
-                super::SldprtLossCode::CamToolsNative.note(format!(
-                    "CAM declared classes: {name}; tool membership, dimensions, and NC numbers are unread"
-                )),
-            );
-            bytes[2..4].copy_from_slice(&(schema + 1).to_le_bytes());
-            notes.clear();
-            super::notes_for_unread_records(&bytes, &mut notes);
-            assert!(notes.is_empty());
+    fn tool_classes_are_reported_by_name_with_the_unread_parameters() {
+        for name in ["MWActiveToolSet", "MWToolStation", "MWTool"] {
+            for schema in [2_u16, 3, 8, 12, 13, 18] {
+                let mut notes = Vec::new();
+                super::notes_for_unread_records(&declaration(name, schema, &[]), &mut notes);
+                assert_eq!(notes.len(), 1, "{name} schema {schema}");
+                assert_eq!(
+                    notes[0],
+                    super::SldprtLossCode::CamToolsNative.note(format!(
+                        "CAM declared classes: {name}; tool membership, the tool and station numbers, and the cutter class are unread"
+                    )),
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_class_declared_twice_reports_the_anchor_assumption() {
+        let mut bytes = declaration("MWPost", 5, &[]);
+        bytes.extend(declaration("MWPost", 5, &[]));
+        let mut notes = Vec::new();
+        super::notes_for_unread_records(&bytes, &mut notes);
+        assert_eq!(notes.len(), 2);
+        assert_eq!(
+            notes[1],
+            super::SldprtLossCode::CamClassAnchorAssumed.note(
+                "CAM declares MWPost more than once, so a declaration selects one record of the class; the other objects of the class are unread",
+            ),
+        );
     }
 
     #[test]
     fn other_members_have_no_cam_loss() {
         for name in [
-            None,
-            Some("ThirdPty"),
-            Some("ThirdPty/GSSLMachineWorksNote"),
+            "ThirdPty",
+            "ThirdPty/GSSLMachineWorksNote",
+            "ThirdPty/GSSLMach",
         ] {
-            assert!(member_loss(name, 284).is_none());
+            assert!(member_loss(name, &[0; 284]).is_none());
         }
     }
 

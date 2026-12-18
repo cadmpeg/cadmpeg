@@ -27,9 +27,10 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SldprtLossCode {
     /// Part root scalar prefix has no supported class-specific reading.
     MetadataPartRootUnsupported,
-    /// CAM member fields have no supported semantic reader.
+    /// A CAM member holds records outside the readers that carry them.
     CamMemberUnsupported,
-    /// Class declarations select records without a complete object walk.
+    /// A member declares a class more than once, so its declaration
+    /// selects one record of it.
     CamClassAnchorAssumed,
     /// A stock length exceeds the model range.
     CamStockValueUnsupported,
@@ -37,13 +38,14 @@ pub(crate) enum SldprtLossCode {
     CamStockRecordUnread,
     /// Setup frame references and evaluated placement are unread.
     CamSetupFrameNative,
-    /// Post selection references and selector fields are unread.
+    /// Post data has no NC program to carry it, and its selector words are
+    /// unread.
     CamPostNative,
     /// Toolpath classes have unread record counts and extents.
     CamToolpathsNative,
     /// Operation classes have unread order and tool references.
     CamOperationsNative,
-    /// Tool classes have unread membership and cutter bodies.
+    /// Tool classes have unread membership, numbers, and cutter class.
     CamToolsNative,
     /// Crib identity has no typed tool-library record.
     CamCribNative,

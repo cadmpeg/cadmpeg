@@ -4533,72 +4533,88 @@ The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) hold
 The CAM member names are `ThirdPty/GSSLMachineWorks` and
 `ThirdPty/GSSLCAMWorksPDM`. These names select distinct payload readers.
 
-`MWBoundingBoxGeometry` schema 1 has six little-endian f64 bounds after its
-class name: x minimum, x maximum, y minimum, y maximum, z minimum, and z
-maximum. Each maximum exceeds its minimum. The bounds use metres.
+A CAM member is a class archive. Each class declaration begins with the 6-byte
+declaration prefix: a u16 tag of `0xffff`, a u16 schema, and a u16 name length
+in bytes. The class name follows in ASCII. The schema belongs to the class and
+to the save that wrote it, so the class name selects a record and the schema
+states only the form the class is stored in. A declaration body ends where the
+next declaration begins, and a member declares each class once. Where a member
+declares a class twice, the decoder reads the first declaration and charges
+`cam.class-anchor-assumed`, because the other objects of that class are unread.
 
-`CToolCribStruct` schema 4 starts with a u32 identity and an MFC Unicode
-`CString` name. The name uses the archive string length encoding.
+`GSSLCAMWorksPDM` holds a product version and a build stamp and no CAM record.
+Both remain native with `cam.member-unsupported`.
 
-`MWWorkpieceOffset` schema 1 starts with an archive reference word followed
-by six little-endian f64 face offsets in metres. The first four values are
-side-face offsets; the last two values are the top and bottom offsets.
+`MWBoundingBoxGeometry` has six little-endian f64 bounds after its class name:
+x minimum, x maximum, y minimum, y maximum, z minimum, and z maximum. Each
+maximum exceeds its minimum. The bounds use metres. The record body is these
+six values and no other bytes: a declaration whose body holds another length
+states no workpiece box.
+
+`CToolCribStruct` starts with a u32 identity, and a counted name follows that
+prefix. The name uses the archive string length encoding.
+
+`MWWorkpieceOffset` starts with an archive reference word followed by six
+little-endian f64 face offsets in metres. The first four values are side-face
+offsets; the last two values are the top and bottom offsets.
 
 The decoder applies the side-face offsets in +x, -x, +y, -y order with loss
 `cam.stock-side-order-assumed`. The top and bottom offsets map to +z and -z.
-The offsets map to `StockRule::Relative`. The decoder keeps the evaluated
-box bounds in a native note. The setup remains unstated for its unread frame,
+The offsets map to `StockRule::Relative`. A setup whose `MWWorkpieceOffset`
+record is absent, cut short, or not finite has no stock and charges
+`cam.stock-record-unread`. The setup remains unstated for its unread frame,
 workpieces, and steps.
 
-`MWBaseMachine` schema 8 carries the machine name as a counted Unicode string.
-The label `CString` begins with `ff fe ff` within the
-first 32 bytes of the declared body. The decoder reads this name for `Machine`
-and uses the first `MWConfiguration` label when the machine name is unread. The partial setup
+`MWBaseMachine` carries the machine name as a counted Unicode string. The label
+`CString` begins with `ff fe ff` within the first 32 bytes of the declared
+body. The decoder reads this name for `Machine` and uses the first
+`MWConfiguration` label when the machine name is unread. The partial setup
 selects the first declared machine with loss `cam.machine-selection-assumed`.
 When no label is found in that window, the machine is still emitted with no
 name and the same loss names the declaration whose label was unread.
 
-A setup that declares `MWSetup` schema 5 stays in the decode when its
-`MWWorkpieceOffset` schema 1 record is absent, cut short, or holds a
-non-finite offset. It then has no stock and carries loss
-`cam.stock-record-unread`.
-The crib identity and name remain native with loss `cam.crib-native`.
-Tool, operation, and toolpath class declarations remain native notes with
-losses `cam.tools-native`, `cam.operations-native`, and `cam.toolpaths-native`.
-Class declarations state class schemas; object references state repeated
-instances. The partial reader uses declaration anchors with loss
-`cam.class-anchor-assumed`.
+A member states a setup only where it declares `MWSetup`. A member that
+declares no `MWSetup` states no setup, so the decoder emits no setup, machine,
+or stock for it. The member head states a product version, a build date, and a
+version year; the workpiece box and the machine remain native with
+`cam.member-unsupported`.
 
-The 6-byte declaration prefix has a u16 declaration tag (`0xffff`), a u16
-schema, and a u16 name length. ASCII name bytes follow. The crib identity
-prefix is one u32; its counted name follows that prefix.
+`MWOpSetupOrigin` and `MWOpSetupAxis` declare setup placement records. Class
+declarations identify classes and schemas; setup references select evaluated
+instances. These records remain native with loss `cam.setup-frame-native`;
+`Setup.wcs` remains unset. The evaluated placement and the rotation about the
+axis remain unread.
 
-`MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 declare setup
-placement records. Class declarations identify classes and schemas; setup
-references select evaluated instances. These records remain native with
-loss `cam.setup-frame-native`; `Setup.wcs` remains unset. The rotation
-about the axis remains unread.
+`MWPost` declares post data. Its body holds a u32, a u16, three counted Unicode
+strings, and two u32 words. The first string is the post-processor file path;
+the other two are labels. CADIR states a post processor on an NC program, and a
+member that declares no program record has nothing to carry it, so the path and
+the labels remain native with loss `cam.post-native` and `Program.post` remains
+unset. The two selector words remain unread, and which of them selects a post
+among several is open item EV-87.
 
-`MWPost` schema 5 declares post data. Its selector and its machine or program
-references remain native with loss `cam.post-native`; `Program.post` remains
-unset. Crib membership, pocket numbers, operation order, tool links, and motion
-record extents remain unread. The reader keeps class declarations in native
-notes. Instance counts and motion coordinates remain unread.
+`MWActiveToolSet`, `MWToolStation`, and `MWTool` select `cam.tools-native` even
+when a cutter class declaration is absent. Their declarations state the tool
+membership records. The tool number, the station assignment, and the cutter
+class remain unread. The crib identity and name remain native with loss
+`cam.crib-native`.
 
-`MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool`
-schema 13 select `cam.tools-native` even when a cutter class declaration is
-absent. Their declarations identify tool membership records. The list count,
-station assignment, and cutter parameters remain unread.
+`CMillcStruct` starts with a u32 selector and a counted `CString` label, then
+three little-endian f64 values. The partial reader keeps finite positive values
+in `cam.tools-native`. It reads the first class-declared prefix. Field roles,
+repeated instances, and station links remain unresolved; the prefix does not
+create a typed tool.
 
-`CMillcStruct` schema 15 starts with a u32 selector and a counted
-`CString` label, then three little-endian f64 values. The partial reader
-keeps finite positive values in `cam.tools-native`. It reads the first
-class-declared prefix. Field roles, repeated instances, and station links
-remain unresolved; the prefix does not create a typed tool.
+The mill prefix continues with a u32 selector, a counted `CString`, two u32
+selectors, one f64 scalar, a counted `CString`, and three f64 scalars. The
+reader keeps the three selectors and four finite scalars in `cam.tools-native`,
+in stream order. Zero and signed scalar values are retained. The prefix and
+continuation are read independently; a truncated continuation does not discard
+the prefix.
 
-The mill prefix continues with a u32 selector, a counted `CString`,
-two u32 selectors, one f64 scalar, a counted `CString`, and three f64
-scalars. The reader keeps the three selectors and four finite scalars in
-`cam.tools-native`, in stream order. Zero and signed scalar values are
-retained. The prefix and continuation are read independently; a truncated
-continuation does not discard the prefix.
+The operation classes and the toolpath class select their own native losses.
+`MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`, and
+`MWDrillOp` report `cam.operations-native`: operation order and tool references
+remain unread. `MWToolPath` reports `cam.toolpaths-native`: record count, byte
+extent, and motions remain unread. A member that declares no class of a family
+charges no loss for that family.
