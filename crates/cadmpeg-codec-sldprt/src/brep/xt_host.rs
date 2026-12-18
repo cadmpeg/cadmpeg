@@ -975,20 +975,13 @@ fn derive_boundaries(
         &mut Admission(ctx),
     )?;
     let cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion {
-        refined,
         blends,
         fitted,
         derived,
         approximations,
+        ..
     } = completion;
     let model = &decode.ir.geometry;
-    if refined > 0 {
-        extras
-            .losses
-            .push(crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{refined} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports."
-            )));
-    }
     extras
         .losses
         .extend(blends.issues.iter().map(blend_cache_loss));
