@@ -702,11 +702,10 @@ pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
         let word = reader.pu32(at - lead)?;
         let bytes = word.to_le_bytes();
         if bytes[flags::FIRST] <= 1 && bytes[flags::SECOND] <= 1 {
-            reader.layout_assumptions.push(
-                "linear pattern: assume the reverse-flags record starts four bytes before the \
+            reader.layout_assumptions.push(format!(
+                "linear pattern: assume the reverse-flags record starts {lead} bytes before the \
                  position its display objects leave"
-                    .to_owned(),
-            );
+            ));
             reader.skip(flags::SEPARATOR_VALUE.len());
             return Ok(word);
         }

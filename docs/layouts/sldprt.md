@@ -2696,7 +2696,7 @@ Parsed by:
 
 Spec §2 · layout: byte offsets · size: 6 B
 
-Offsets begin at the reverse-flag u32; the first direction's reference follows at +6.
+Offsets begin at the reverse-flag u32; the first direction's reference follows at +6. Where the display objects leave the reader four bytes into the record, the u32 and the two zero bytes precede that position and the separator stands there (§2.3).
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/patterns.rs`

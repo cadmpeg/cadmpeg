@@ -192,6 +192,14 @@ fn a_surface_identity_tail_of_more_edge_references_than_the_stream_holds_is_not_
     assert_eq!(read_tail(&bytes, HashMap::new()), (false, 0, Vec::new()));
 }
 
+#[test]
+fn a_surface_identity_tail_of_more_reps_than_the_stream_holds_is_not_read() {
+    let mut bytes = identity_lead_bytes(u32::MAX);
+    bytes.extend(surface_id_rep());
+    bytes.extend_from_slice(&[0, 0]);
+    assert_eq!(read_tail(&bytes, HashMap::new()), (false, 0, Vec::new()));
+}
+
 /// The declaration of a `moCompEdge_c` object.
 const EDGE: &[u8] = b"\xff\xff\x01\x00\x0c\x00moCompEdge_c";
 

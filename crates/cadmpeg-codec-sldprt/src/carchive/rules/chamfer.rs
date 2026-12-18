@@ -104,10 +104,13 @@ fn identity_lead(r: &Reader<'_>) -> Option<u32> {
 }
 
 /// The edge references that the counts of a chamfer's surface-identity tail list, where both counts
-/// and the objects they list read. The counts are field widths: a count that names more objects than
-/// the stream holds leaves the tail unread.
+/// and the objects they list read. The counts are field widths, and each listed object costs at least
+/// the u16 tag of its pointer, so a count that names more objects than the unread stream holds leaves
+/// the tail unread before the first object is read.
 fn read_identity_tail(r: &mut Reader<'_>, count: u32) -> Option<u16> {
     r.skip(identity::LEN);
+    let remaining = r.len().checked_sub(r.p)?;
+    let count = cadmpeg_core::decode::bounded_len(u64::from(count), 2, remaining)?;
     for _ in 0..count {
         r.ptr(None).ok()?;
     }
