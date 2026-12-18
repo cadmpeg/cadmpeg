@@ -159,6 +159,10 @@ pub(crate) struct MarkRecord {
 enum MarkClass {
     /// The configuration's class map names the class at this index.
     Mapped(u32),
+    /// The class map of a class-index scan that ended before the count its
+    /// `ResolvedFeatures` stream states names the class at this index, which
+    /// is also the index whose records name the main-line marks.
+    Confirmed(u32),
     /// The class token whose records name the most main-line marks.
     Scanned(u32),
 }
@@ -335,15 +339,19 @@ fn site_marks<'s>(
         return Ok(Err(Unread::NoFeatureStreams));
     };
     let count = crate::archive::resolved_count(resolved);
-    let map = match count {
-        Some(count) => crate::archive::class_index_map(config, count, resolved, ctx)?,
-        None => None,
+    let (map, early) = match count {
+        Some(count) => match crate::archive::scan_class_index(config, count, resolved, ctx)? {
+            crate::archive::ClassIndexScan::Reconciled(map) => (Some(map.classes), None),
+            crate::archive::ClassIndexScan::Ended { classes, .. } => (None, Some(classes)),
+        },
+        None => (None, None),
     };
-    let (index, inferred) = match mark_class_index(map.as_ref(), count, resolved, chain) {
-        Ok(MarkClass::Mapped(index)) => (index, false),
-        Ok(MarkClass::Scanned(index)) => (index, true),
-        Err(unread) => return Ok(Err(unread)),
-    };
+    let (index, inferred) =
+        match mark_class_index(map.as_ref(), early.as_ref(), count, resolved, chain) {
+            Ok(MarkClass::Mapped(index) | MarkClass::Confirmed(index)) => (index, false),
+            Ok(MarkClass::Scanned(index)) => (index, true),
+            Err(unread) => return Ok(Err(unread)),
+        };
     Ok(Ok(SiteMarks {
         records: mark_records(resolved, index),
         configuration,
@@ -356,7 +364,7 @@ fn site_marks<'s>(
 pub(crate) fn mark_class_inferred(configuration: &str) -> LossNote {
     SldprtLossCode::HistoryRollbackMarkClassInferred.note(format!(
         "The {MARK_CLASS} class of {configuration} is the class token whose records name the \
-         most main-line marks; the configuration's class map does not state it."
+         most main-line marks; the configuration's class map gives no such index."
     ))
 }
 
@@ -403,30 +411,38 @@ fn mark_chain(records: &DeltasRecords<'_>) -> Option<MarkChain> {
 }
 
 /// The class index of `moPMarkRecord_c` in a configuration's feature stream:
-/// the class map's entry where the map reconciles and names the class, else
-/// the token scan's index. A reconciled map bounds the token scan as an
-/// unreconciled one does: a token at or past the count names no class of the
-/// configuration.
+/// the class map's entry where the map names the class, else the token scan's
+/// index. A class map that a scan ended before the stream's count still gives
+/// keeps the indices it gave the classes it declared: where that map names
+/// the class at the token scan's index, two readings give the index. A
+/// reconciled map bounds the token scan as an unreconciled one does: a token
+/// at or past the count names no class of the configuration.
 fn mark_class_index(
     map: Option<&BTreeMap<u32, String>>,
+    early: Option<&BTreeMap<u32, String>>,
     count: Option<u32>,
     resolved: &[u8],
     chain: &MarkChain,
 ) -> Result<MarkClass, Unread> {
-    let mapped = map.and_then(|map| {
-        map.iter()
-            .find_map(|(index, name)| (name == MARK_CLASS).then_some(*index))
-    });
-    if let Some(index) = mapped {
+    if let Some(index) = mark_class_in(map) {
         return Ok(MarkClass::Mapped(index));
     }
-    token_naming_marks(resolved, count, chain)
-        .map(MarkClass::Scanned)
-        .ok_or(if map.is_some() {
-            Unread::NoMarkClass
-        } else {
-            Unread::ClassMapUnreconciled
-        })
+    let scanned = token_naming_marks(resolved, count, chain).ok_or(if map.is_some() {
+        Unread::NoMarkClass
+    } else {
+        Unread::ClassMapUnreconciled
+    })?;
+    Ok(if mark_class_in(early) == Some(scanned) {
+        MarkClass::Confirmed(scanned)
+    } else {
+        MarkClass::Scanned(scanned)
+    })
+}
+
+/// The index a class map gives `moPMarkRecord_c`.
+fn mark_class_in(map: Option<&BTreeMap<u32, String>>) -> Option<u32> {
+    map?.iter()
+        .find_map(|(index, name)| (name == MARK_CLASS).then_some(*index))
 }
 
 /// The class index of `moPMarkRecord_c` where the class map does not name it:
