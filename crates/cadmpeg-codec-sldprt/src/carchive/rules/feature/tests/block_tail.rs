@@ -230,12 +230,44 @@ fn a_material_folder_block_tail_before_8000_is_confirmed_by_its_cstring_and_next
     let object = next_object();
     let mut own = empty_cstring();
     own.extend(object.clone());
-    let bytes = feature_with_own(9000, &own);
+    let bytes = feature_with_own(7000, &own);
     let end = bytes.len() - object.len();
-    let (result, at, assumptions) = read_block_tail(&bytes, Some(9000), "moMaterialFolder_c");
+    let (result, at, assumptions) = read_block_tail(&bytes, Some(7000), "moMaterialFolder_c");
     assert!(result.is_ok());
     assert_eq!(at, end);
     assert_eq!(assumptions, 0);
+}
+
+#[test]
+fn a_material_folder_block_tail_from_8000_without_its_u32_charges_the_layout() {
+    for version in [8000, 9000] {
+        let object = next_object();
+        let mut own = empty_cstring();
+        own.extend(object.clone());
+        let bytes = feature_with_own(version, &own);
+        let object_at = bytes.len() - object.len();
+        let (result, at, assumptions) =
+            read_block_tail(&bytes, Some(version), "moMaterialFolder_c");
+        assert!(result.is_ok(), "{version}");
+        assert_eq!(at, object_at, "{version}");
+        assert_eq!(assumptions, 1, "{version}");
+    }
+}
+
+#[test]
+fn a_folder_with_no_own_bytes_is_confirmed_behind_its_u32_zero() {
+    for class in [
+        "moConfigTableFolder_c",
+        "moRefAxisFtrFolder_c",
+        "moMateReferenceGroupFolder_c",
+        "moFoldUpDownSketchFolder_c",
+    ] {
+        let mut own = folder_own_word();
+        own.extend(next_object());
+        assert!(confirmed(&own, 15000, class, 0), "{class}");
+        assert!(!confirmed(&next_object(), 15000, class, 0), "{class}");
+        assert!(!confirmed(&own, 10000, class, 0), "{class}");
+    }
 }
 
 #[test]

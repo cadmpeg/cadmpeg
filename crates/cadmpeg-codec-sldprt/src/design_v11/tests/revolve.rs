@@ -34,6 +34,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, Sketc
 use crate::resolved_features::axes::RevolutionInput;
 use crate::resolved_features::turn_sense::TurnSense;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const SKETCH: &str = "sldprt:model:sketch#spin";
 
@@ -996,8 +997,39 @@ fn a_derived_axis_on_the_selected_construction_line_states_that_line_and_its_cho
         .expect("the chord is the axis");
     let origin = resolved.origin.get();
     let direction = *resolved.direction.as_raw();
-    assert_eq!((origin.x, origin.z), (0.0, 0.0));
-    assert!(direction.x == 0.0 && direction.z == 0.0 && direction.y.abs() == 1.0);
+    let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
+    // The centreline of `with_centreline` runs from (0, -5) to (0, 25) in the
+    // sketch: the chord starts at one of its ends and runs along the line.
+    let origin = Vector3::new(origin.x, origin.y, origin.z);
+    let (start, end) = if at(origin, Vector3::new(0.0, -5.0, 0.0)) {
+        (Vector3::new(0.0, -5.0, 0.0), Vector3::new(0.0, 25.0, 0.0))
+    } else {
+        assert!(
+            at(origin, Vector3::new(0.0, 25.0, 0.0)),
+            "the axis starts at an end of the marked centreline: {origin:?}"
+        );
+        (Vector3::new(0.0, 25.0, 0.0), Vector3::new(0.0, -5.0, 0.0))
+    };
+    let along = (end - start).unit().expect("the chord has a direction");
+    assert!(
+        at(direction, along),
+        "the axis runs along the chord of the marked centreline: {direction:?}"
+    );
+}
+
+/// A second construction line lies on the axis and comes before the marked
+/// centreline in record order: the axis picks the marked line, not the other
+/// one, and charges nothing.
+#[test]
+fn a_derived_axis_picks_the_marked_construction_line_before_another_on_it() {
+    let mut lines = vec![centreline("decoy", (0.0, 0.0), (0.0, 10.0))];
+    lines.extend(with_centreline());
+    let part = part(FULL, &lines, vec![derived(about_y())]);
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisDerived)
+        .is_none());
 }
 
 #[test]

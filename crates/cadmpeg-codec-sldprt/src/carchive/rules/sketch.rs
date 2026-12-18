@@ -294,6 +294,7 @@ use super::feature::{before_named_string, is_handle_block_version, FIRST_BLOCK_C
 use super::feature::{feature, isclass, isver, objat, ver_or, FFFEFF, M12345, TWO_HANDLE_RUN, UCS};
 use super::refs::refblock;
 use crate::layout::block_definition_identity as block_identity;
+use crate::layout::box_plane_value_tail as value_tail;
 use crate::layout::compact_mirror_plane_tail as compact_plane;
 use crate::layout::compact_plane_box_lead_before_9000 as plane_box_9000;
 use crate::layout::context_vertex_name_tail as name_tail;
@@ -6183,6 +6184,14 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         {
             // Zero bytes up to the mate's sixteen bytes and its two empty strings.
             r.skip(z - MATE_TAIL_GAP);
+        } else if r.zeros(r.p, value_tail::LEN) && objat(r, r.p + value_tail::LEN) {
+            // The plane's zero bytes run past the zero-byte scan to the next object.
+            r.skip(value_tail::LEN);
+        } else if plane_value_tail_at(r, r.p) {
+            // Eleven f64 values and a zero byte before the next object, which no field counts.
+            r.layout_assumptions
+                .push(PLANE_VALUE_TAIL_ASSUMED.to_owned());
+            r.skip(value_tail::LEN);
         } else {
             return Err(bad(format!("box plane tail at +{}", r.p)));
         }
@@ -6484,6 +6493,29 @@ fn plane_flag_value_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
 const PLANE_FLAG_TAIL_REACH: usize = 16;
 /// The most zero bytes after a box-form plane's scale.
 const PLANE_BOX_TAIL_REACH: usize = 64;
+
+/// The values of a box-form plane's value tail, from the layout record.
+const PLANE_VALUE_TAIL_VALUES: usize = value_tail::ZERO / 8;
+
+/// The count that no field of a box-form plane states.
+const PLANE_VALUE_TAIL_ASSUMED: &str =
+    "a box-form plane writes eleven f64 values and a zero byte after its frame, and no field states how many values follow";
+
+/// Whether a box-form plane's value tail stands at `at`: one value of at least
+/// [`PLANE_VALUE_MIN`], every value within the plane's value range, and the next
+/// object at once behind the zero byte.
+fn plane_value_tail_at(r: &Reader<'_>, at: usize) -> bool {
+    let mut valued = false;
+    (0..PLANE_VALUE_TAIL_VALUES).all(|i| {
+        r.pf64(at + 8 * i).is_ok_and(|v| {
+            let magnitude = v.abs();
+            valued |= magnitude >= PLANE_VALUE_MIN;
+            v.is_finite() && magnitude <= PLANE_VALUE_MAX
+        })
+    }) && valued
+        && r.zeros(at + value_tail::ZERO, 1)
+        && objat(r, at + value_tail::LEN)
+}
 
 /// The bytes before a plane's second frame.
 const SECOND_FRAME_LEAD: [u8; 3] = [0, 1, 0];

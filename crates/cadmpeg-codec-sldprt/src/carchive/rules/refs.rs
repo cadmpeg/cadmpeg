@@ -91,11 +91,10 @@ const WORDED_FACE_TAIL: usize = 6;
 /// The zero bytes after the trailer of an edge reference whose last hop
 /// is followed by that word or by u32 `1`.
 const WORDED_EDGE_TAIL: usize = 4;
-/// The zero bytes that stand before the face GUID that follows a reference's
-/// trailer: its eight zero bytes and its four optional ones.
-const GUID_SEPARATOR: usize = 12;
-/// The most zero bytes between a reference's trailer and that GUID.
-const GUID_LEAD: usize = 16;
+/// The most zero bytes between the last word of a reference's tail and the face GUID that follows
+/// it: the four optional zero bytes, the u16 `0` that opens the GUID's `CString` and fourteen
+/// further zero bytes (§2.3).
+const GUID_LEAD: usize = 20;
 /// The class that writes the GUID of each of its faces itself.
 const MARK_RECORD: &str = "moPMarkRecord_c";
 /// The UTF-16 code units of a GUID: eight, four, four, four and twelve
@@ -278,7 +277,6 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         }
         return Err(bad("trailer zeros"));
     }
-    let trailer = r.p;
     r.skip(8);
     if let Some(gap) = VERSION_GAPS
         .into_iter()
@@ -315,13 +313,14 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut guid = V::None;
     if r.st.face && !r.open.iter().any(|(class, _)| &**class == MARK_RECORD) {
-        // The face's GUID stands beyond the trailer's zero bytes. A mark record writes the
-        // GUID of each of its faces itself.
-        if let Some(z) = (GUID_SEPARATOR..=GUID_LEAD)
+        // The face's GUID stands behind the tail bytes this reference wrote, its version among
+        // them. A mark record writes the GUID of each of its faces itself.
+        if let Some(z) = (0..=GUID_LEAD)
             .step_by(2)
-            .find(|&z| r.zeros(trailer, z) && guid_at(r, trailer + z))
+            .find(|&z| r.zeros(r.p, z) && guid_at(r, r.p + z))
         {
-            r.jump(trailer + z)?;
+            let at = r.p + z;
+            r.jump(at)?;
             guid = V::from(r.cstring()?);
         }
     }

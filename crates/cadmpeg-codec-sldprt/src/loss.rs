@@ -166,9 +166,9 @@ pub(crate) enum SldprtLossCode {
     /// wrote into the part, which is not read.
     HistorySummaryIgnored,
     /// A sketch line, circle, or arc handle keeps its marker role because no
-    /// geometry was admitted for it, although its slot selects a record of its
-    /// sketch's curve list. A handle whose slot selects no listed record states
-    /// no curve and is a helper instead.
+    /// geometry was admitted for it, although a curve record stands at its
+    /// slot. A handle whose slot holds no curve record states no curve and is a
+    /// helper instead.
     SketchHandleUnresolved,
     /// A sketch has no decoded placement frame.
     SketchPlacementUnread,
@@ -521,10 +521,10 @@ pub(crate) enum SldprtLossCode {
     /// A face-scope appearance states its colour on the one face its identity
     /// object names, and that face stores no colour to confirm the join.
     AppearanceFaceTargetAssumed,
-    /// `DisplayLists` tessellation does not resolve to its B-rep face owners:
-    /// the table's face key names no current FACE, or its keyed face is a
-    /// stored body's, and no incidence or bounded-trim join owns it either
-    /// (open item AL-12).
+    /// `DisplayLists` tessellation does not resolve to its B-rep face owner: no
+    /// support carries every table position alone, and neither the stored face
+    /// key nor the bounded-face relation selects one face among the supports
+    /// that do (open item AL-12).
     TessellationFaceOwnershipUnresolved,
     /// Surface-owner assignment ran out of its local work cap.
     TessellationOwnerWorkCapped,
@@ -972,8 +972,9 @@ pub(crate) enum SldprtLossCode {
     /// not compare with the stored profile loops.
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
-    /// out, its dimension naming the stored curve they lie on, or states
-    /// construction where no face of the solid witnesses them.
+    /// out or states construction. A circle that exactly one stored circle or
+    /// arc of its sketch states, which every relation naming the circle names
+    /// instead, charges nothing (open item DI-83).
     DesignSketchDimensionCircle,
     /// Sketch relations on an end of a closed or unbounded curve, the center
     /// of a curve that has none, or a point whose minted id another entity

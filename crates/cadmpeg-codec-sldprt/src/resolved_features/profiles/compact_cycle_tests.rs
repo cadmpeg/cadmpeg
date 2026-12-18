@@ -181,6 +181,29 @@ fn a_replaced_sketch_takes_every_charge_that_names_it() {
     assert!(losses.is_empty(), "{losses:?}");
 }
 
+/// The notes that name a replaced sketch before a colon go with it, and a note
+/// that names only a record of the sketch keeps the identity of that record.
+#[test]
+fn a_replaced_sketch_takes_a_charge_that_names_it_before_a_colon() {
+    let sketch =
+        cadmpeg_ir::design::ids::SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap();
+    let mut losses = vec![
+        crate::loss::SldprtLossCode::SketchMarkerRecordUnread.note(format!(
+            "sketch {sketch}: marker sldprt:model:marker#7, which the marker layouts skip, \
+             gives no entity: its record states no point"
+        )),
+        crate::loss::SldprtLossCode::SketchArcRecordConflict.note(format!(
+            "the record of {sketch}:entity:3 states an arc where its marker reading gives a line"
+        )),
+    ];
+    super::forget_sketch_notes(&mut losses, &sketch);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        crate::loss::SldprtLossCode::SketchArcRecordConflict.kind()
+    );
+}
+
 #[test]
 fn compact_cycle_projection_admits_a_simple_closed_trapezoid() {
     let (history, mut lane, feature) =

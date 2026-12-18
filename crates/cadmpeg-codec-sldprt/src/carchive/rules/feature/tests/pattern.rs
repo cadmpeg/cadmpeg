@@ -73,7 +73,7 @@ fn field_start(bytes: &[u8], class: &str, version: Option<u32>, at: usize) -> Op
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
     let known = HashMap::from([(2, Arc::<str>::from("suObList"))]);
     let reader = Reader::new(&ctx, bytes, at, known, 20, version);
-    super::super::pattern::pattern_field_start(&reader, class).unwrap()
+    super::super::pattern::pattern_field_start(&reader, class)
 }
 
 #[test]
@@ -82,9 +82,12 @@ fn a_pattern_below_10000_opens_its_fields_at_the_first_display_object() {
     bytes.extend([0; 24]);
     let at = bytes.len();
     bytes.extend(declaration("moDisplayDim_c"));
-    for version in [Some(9000), None] {
-        assert_eq!(field_start(&bytes, "moLPattern_c", version, 0), Some(at));
-    }
+    assert_eq!(field_start(&bytes, "moLPattern_c", Some(9000), 0), Some(at));
+    assert_eq!(
+        field_start(&bytes, "moLPattern_c", None, 0),
+        None,
+        "a stream of no declared version reads as the later layout"
+    );
 }
 
 #[test]
@@ -124,9 +127,19 @@ fn a_pattern_below_10000_reads_on_to_its_fields_behind_the_third_list() {
     let mut bytes = pattern_head_below_10000();
     let third_list_end = bytes.len();
     bytes.extend(BELOW_10000_INTERVAL);
+    let fields = bytes.len();
     bytes.extend(declaration("moDisplayDim_c"));
+    assert_eq!(
+        field_start(&bytes, "moLPattern_c", Some(9000), third_list_end),
+        Some(fields),
+        "the fields open at the display object behind the interval"
+    );
     read_pattern(&bytes, "moLPattern_c", |reader| {
         assert!(super::super::pattern::featpattern(reader).is_err());
+        assert!(
+            reader.p >= fields,
+            "the walk stands in the object the interval ends at"
+        );
         assert!(reader.p > third_list_end, "the walk read past the interval");
         assert!(reader
             .layout_assumptions
@@ -140,13 +153,21 @@ fn a_pattern_of_10000_keeps_its_fourth_list_reading_behind_the_third() {
     let mut bytes = pattern_head_below_10000();
     bytes.extend(BELOW_10000_INTERVAL);
     bytes.extend(declaration("moDisplayDim_c"));
-    read_pattern_of_version(&bytes, "moLPattern_c", Some(10000), |reader| {
-        assert!(super::super::pattern::featpattern(reader).is_err());
-        assert!(!reader
-            .layout_assumptions
-            .iter()
-            .any(|assumption| assumption.starts_with("feature pattern: assume")));
-    });
+    for version in [Some(10000), None] {
+        read_pattern_of_version(&bytes, "moLPattern_c", version, |reader| {
+            assert!(
+                super::super::pattern::featpattern(reader).is_err(),
+                "{version:?}"
+            );
+            assert!(
+                !reader
+                    .layout_assumptions
+                    .iter()
+                    .any(|assumption| assumption.starts_with("feature pattern: assume")),
+                "{version:?}"
+            );
+        });
+    }
 }
 
 #[test]

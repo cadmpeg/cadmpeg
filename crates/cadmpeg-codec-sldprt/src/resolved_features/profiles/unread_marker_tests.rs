@@ -19,6 +19,9 @@ use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputLane, FeatureSource, SketchInputEntity,
     SketchInputKind, SketchInputLink, SketchInputLinks, SketchRelationKind,
 };
+use crate::resolved_features::sketch_lists::{
+    ARC_POINTS_DO_NOT_DEFINE_CIRCLE, CURVE_RECORD_NOT_LISTED,
+};
 use crate::test_support::sketch_records::{
     framed_line_sketch, framed_line_sketch_with_states, sketch_record_head,
 };
@@ -226,7 +229,7 @@ fn a_line_or_circle_marker_without_coordinates_keeps_its_role_and_identity() {
     assert_eq!(
         entities[curve].helper,
         Some(Helper::Unlisted),
-        "a curve handle whose slot selects no listed record states no curve of the sketch"
+        "a curve handle whose slot holds no curve record states no curve of the sketch"
     );
     assert!(
         losses.is_empty(),
@@ -335,7 +338,7 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
 
     // The end lies 1e-12 mm from the start: distinct when read, one point at
     // the sketch quantum, so center and endpoints define no minor arc.
-    let (mut entities, held) = projected_entities(
+    let (entities, held) = projected_entities(
         markers(),
         inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
     );
@@ -351,11 +354,23 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
     assert_eq!(held_arc.native_ref.as_deref(), Some("arc"));
     let id = held_arc.id().clone();
 
-    // A listed record whose points define no minor arc: the handle keeps its
-    // marker role and charges.
-    let mut held = held;
+    // The sketch's curve lists hold no curve at the handle's slot, so the
+    // handle states no curve of the sketch and its entity leaves with the
+    // helpers.
+    assert_eq!(
+        held.unresolved_reasons.get("arc").copied(),
+        Some(CURVE_RECORD_NOT_LISTED)
+    );
+
+    // A slot whose record is listed and whose points define no minor arc: the
+    // handle keeps its marker role and charges. The verdict is an input of
+    // `finalize_unread_marker_entities`.
+    let (mut entities, mut held) = projected_entities(
+        markers(),
+        inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
+    );
     held.unresolved_reasons
-        .insert("arc".to_owned(), "arc-points-do-not-define-circle");
+        .insert("arc".to_owned(), ARC_POINTS_DO_NOT_DEFINE_CIRCLE);
     let mut losses = Vec::new();
     finalize_unread_marker_entities(&mut entities, held, &mut losses);
     let arc = entities

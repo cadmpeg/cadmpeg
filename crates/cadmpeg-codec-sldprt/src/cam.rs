@@ -453,7 +453,7 @@ mod tests {
             ),
             ("MWPost", super::SldprtLossCode::CamPostNative),
         ] {
-            for schema in [1_u16, 4, 5, 6, 40] {
+            for schema in [1_u16, 4, 5, 6, 40, 0x100, 0x1234] {
                 let mut notes = Vec::new();
                 super::notes_for_unread_records(
                     &Declarations::of(&declaration(name, schema, &[])),
