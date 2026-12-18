@@ -189,14 +189,21 @@ pub(super) fn rules(
         })
         .filter_map(|feature| {
             let owner = timeline.features_by_record.get(&feature.id)?;
-            let (thickness, unused) = thickness_parameter(entries, owner);
-            let thickness = thickness.cloned();
-            if let Some(unused) = unused {
-                losses.push(SldprtLossCode::DesignSheetThicknessNameConflict.note(format!(
-                    "{}: the template states both Thickness and Dicke; Thickness is bound and the Dicke parameter {} is not",
-                    feature.id, unused
-                )));
-            }
+            let thickness = match sheet_thickness_name(feature)
+                .and_then(|name| entries.owned(owner, name))
+            {
+                Some(named) => Some(named.clone()),
+                None => {
+                    let (bound, unused) = thickness_parameter(entries, owner);
+                    if let Some(unused) = unused {
+                        losses.push(SldprtLossCode::DesignSheetThicknessNameConflict.note(format!(
+                            "{}: the template states both Thickness and Dicke; Thickness is bound and the Dicke parameter {} is not",
+                            feature.id, unused
+                        )));
+                    }
+                    bound.cloned()
+                }
+            };
             let radius = entries.owned(owner, "D1").cloned();
             if thickness.is_none() && radius.is_none() {
                 return None;

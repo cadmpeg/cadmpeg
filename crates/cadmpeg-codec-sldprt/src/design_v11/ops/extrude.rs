@@ -273,7 +273,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(SourceBoolean::Apply(op)) => Some(op),
         _ => None,
     };
-    let stated = lane_op.is_some() || explicit.is_some();
+    let stated_by_trailer = explicit.is_some();
     let op = if new_body {
         None
     } else {
@@ -288,7 +288,8 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let feature = reader.feature.id.clone();
         reader.out.extrudes.operation_assumed.push(feature);
     }
-    if !stated && op == Some(BooleanOp::Cut) && objects.form_11_cuts.contains(&record.id) {
+    if !stated_by_trailer && op == Some(BooleanOp::Cut) && objects.form_11_cuts.contains(&record.id)
+    {
         reader
             .out
             .extrudes

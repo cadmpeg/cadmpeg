@@ -539,6 +539,15 @@ pub(crate) struct ProfileBody {
     pub(crate) owner: usize,
 }
 
+/// The end a fillet of `swVersion` 6000 to 9000 was read through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilletEnd {
+    /// Its radius entries.
+    Entries,
+    /// Its short end block.
+    EndBlock,
+}
+
 /// The reader over one stream.
 pub(crate) struct Reader<'b> {
     /// The stream (`r.b`).
@@ -640,9 +649,9 @@ pub(crate) struct Reader<'b> {
     pub(crate) stop_open: Vec<usize>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
-    /// A fillet of `swVersion` 6000 to 9000 has been read through its radius entries or its
-    /// short end block. A speculative read restores the previous value.
-    short_fillet_end: bool,
+    /// The end a fillet of `swVersion` 6000 to 9000 was read through, or `None` while no such
+    /// fillet has ended. A speculative read restores the previous value.
+    fillet_end: Option<FilletEnd>,
     /// Tag of the `Chamfer_c` open at the stop, or of the refused object when that object is
     /// the chamfer. Cleared with [`Self::stop_site`].
     stop_chamfer: Option<usize>,
@@ -779,7 +788,7 @@ pub(crate) struct Snapshot {
     pattern_seeds: usize,
     base_bodies: usize,
     sheet_allowances: usize,
-    short_fillet_end: bool,
+    fillet_end: Option<FilletEnd>,
 }
 
 impl<'b> Reader<'b> {
@@ -844,16 +853,15 @@ impl<'b> Reader<'b> {
             stop_site: None,
             stop_open: Vec::new(),
             last_tag: None,
-            short_fillet_end: false,
+            fillet_end: None,
             stop_chamfer: None,
             checkpoints: Vec::new(),
         }
     }
 
-    /// The fillet rule calls this after a short-form fillet has been read through its radius
-    /// entries or its short end block.
-    pub(crate) fn note_short_fillet_end(&mut self) {
-        self.short_fillet_end = true;
+    /// The fillet rule calls this once it has read a short-form fillet through `end`.
+    pub(crate) fn note_fillet_end(&mut self, end: FilletEnd) {
+        self.fillet_end = Some(end);
     }
 
     /// Records the chamfer open around a refused object. `class` is that object's class and
@@ -875,7 +883,7 @@ impl<'b> Reader<'b> {
     /// was not kept, or the stop is outside a chamfer. Read this before profile recovery:
     /// recovery clears the stop.
     pub(crate) fn stopped_chamfer_after_short_end(&self) -> Option<usize> {
-        if self.short_fillet_end {
+        if self.fillet_end.is_some() {
             self.stop_chamfer
         } else {
             None
@@ -946,7 +954,7 @@ impl<'b> Reader<'b> {
             pattern_seeds: self.pattern_seeds.len(),
             base_bodies: self.base_bodies.len(),
             sheet_allowances: self.sheet_allowances.len(),
-            short_fillet_end: self.short_fillet_end,
+            fillet_end: self.fillet_end,
         }
     }
 
@@ -999,7 +1007,7 @@ impl<'b> Reader<'b> {
         self.fillet_zero_blocks
             .truncate(snapshot.fillet_zero_blocks);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
-        self.short_fillet_end = snapshot.short_fillet_end;
+        self.fillet_end = snapshot.fillet_end;
         self.stop_site = None;
         self.stop_chamfer = None;
     }

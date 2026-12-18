@@ -2,7 +2,7 @@
 //! The radius entries of a fillet and the end forms that differ by file version.
 
 use super::{fillet_end_at, objat, ver_or, EF};
-use crate::carchive::reader::{bad, Reader, Res};
+use crate::carchive::reader::{bad, FilletEnd, Reader, Res};
 use crate::layout::{
     fillet_end_block_before_10000 as short_end, fillet_entry_tail_before_10000 as short_tail,
     fillet_stream_end_zeros as stream_end,
@@ -32,8 +32,13 @@ fn short_form(r: &Reader<'_>) -> bool {
 /// A short-form fillet has been read through an end its radius entries reach, or through its
 /// short end block (`short_end`). A later stop inside a chamfer keeps that chamfer's edges.
 pub(super) fn note_finished(r: &mut Reader<'_>, entries: u32, short_end: bool) {
-    if short_form(r) && (entries > 0 || short_end) {
-        r.note_short_fillet_end();
+    if !short_form(r) {
+        return;
+    }
+    if entries > 0 {
+        r.note_fillet_end(FilletEnd::Entries);
+    } else if short_end {
+        r.note_fillet_end(FilletEnd::EndBlock);
     }
 }
 

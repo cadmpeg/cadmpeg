@@ -252,7 +252,7 @@ fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
     reader.note_refused_class("Chamfer_c", 80);
     assert_eq!(reader.stopped_chamfer_after_short_end(), None);
 
-    reader.note_short_fillet_end();
+    reader.note_fillet_end(FilletEnd::Entries);
     reader.note_refused_class("Chamfer_c", 80);
     assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
 
@@ -268,12 +268,12 @@ fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
     // and undoing the read clears the chamfer named at the stop.
     let mut rolled = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
     let before = rolled.snapshot();
-    rolled.note_short_fillet_end();
+    rolled.note_fillet_end(FilletEnd::Entries);
     rolled.restore(before);
     rolled.note_refused_class("Chamfer_c", 80);
     assert_eq!(rolled.stopped_chamfer_after_short_end(), None);
 
-    reader.note_short_fillet_end();
+    reader.note_fillet_end(FilletEnd::Entries);
     reader.note_refused_class("Chamfer_c", 80);
     reader.stop_site = Some(StopSite {
         class: Some("Chamfer_c".into()),

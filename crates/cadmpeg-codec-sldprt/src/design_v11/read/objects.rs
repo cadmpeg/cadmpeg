@@ -120,6 +120,11 @@ impl<'a> Objects<'a> {
             .iter()
             .flat_map(|history| history.features.iter().map(move |record| (history, record)))
         {
+            let form_11 = classify(record) == Some(FeatureClass::Extrude)
+                && extrusion_form_11_cut(record, &lane_names, form_padding);
+            if form_11 {
+                form_11_cuts.insert(record.id.clone());
+            }
             let operation = match classify(record) {
                 Some(FeatureClass::Extrude) => {
                     extrusion_operation_of(record, &history.features, &lane_names, form_padding)
@@ -129,14 +134,7 @@ impl<'a> Objects<'a> {
                 }
                 _ => None,
             };
-            let operation = operation.or_else(|| {
-                let cut = classify(record) == Some(FeatureClass::Extrude)
-                    && extrusion_form_11_cut(record, &lane_names, form_padding);
-                cut.then(|| {
-                    form_11_cuts.insert(record.id.clone());
-                    BooleanOp::Cut
-                })
-            });
+            let operation = operation.or(form_11.then_some(BooleanOp::Cut));
             operations.extend(operation.map(|operation| (record.id.clone(), operation)));
             if classify(record) == Some(FeatureClass::Extrude) {
                 if let Some((operation, assumed)) = extrusion_lane_operation_of(

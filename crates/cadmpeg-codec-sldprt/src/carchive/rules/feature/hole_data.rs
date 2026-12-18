@@ -210,7 +210,7 @@ fn record_end_lead(reader: &Reader<'_>, at: usize) -> bool {
             && flags(pitch + 12, at)
             && reader
                 .pf64(pitch)
-                .is_ok_and(|value| value > 0.0 && value < PITCH_MAX_M)
+                .is_ok_and(|value| (PITCH_MIN_M..PITCH_MAX_M).contains(&value))
             && reader.pu32(pitch + 8).is_ok_and(|word| word <= 1)
     })
 }
@@ -274,6 +274,9 @@ const LIST_FLAG_ONE: [u8; 4] = [1, 0, 0, 0];
 const PITCH_LEAD: usize = 8;
 /// A thread pitch is less than this many metres.
 const PITCH_MAX_M: f64 = 1.0;
+/// The least length in metres that a thread pitch among the bytes of `0` and `1` can state. A
+/// record's leading word read as an f64 is far below it.
+const PITCH_MIN_M: f64 = 1.0e-5;
 
 /// A Hole Wizard's instance list: a u32 word (`0`, or `2` for the flagged
 /// list), a u32 count, that many u32 keys each with an f64, and the
