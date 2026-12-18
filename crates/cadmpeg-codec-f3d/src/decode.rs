@@ -2905,7 +2905,11 @@ fn standalone(
     decoded.body.losses.extend(owned);
     let root_identity = crate::tree::state_root_definition(ctx, &mut decoded.ir)?;
     decoded.body.losses.extend(root_identity);
-    crate::design::decode::units::state_document_units(scan, &mut decoded.ir);
+    crate::design::decode::units::state_document_units(
+        scan,
+        &mut decoded.ir,
+        &mut decoded.body.losses,
+    );
     Ok(decoded)
 }
 
@@ -4298,7 +4302,7 @@ fn decode_result(
         report
             .losses
             .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
-        crate::design::decode::units::state_document_units(scan, &mut ir);
+        crate::design::decode::units::state_document_units(scan, &mut ir, &mut report.losses);
     }
     crate::cam::project::collect(ctx, scan, &mut ir, &mut report.losses)?;
     let source = crate::report::classify_document(

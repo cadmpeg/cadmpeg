@@ -85,6 +85,7 @@ fn binding_with_regions(
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: sketch_entities
             .iter()
             .map(|entity| {

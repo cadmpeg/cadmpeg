@@ -61,6 +61,15 @@ pub struct Sketch {
     pub name: Option<String>,
     /// The placement.
     pub plane: SketchPlane,
+    /// The point of the plane that the sketch coordinates start from, as the
+    /// source states it. The resolved frame origin of a `Placed` plane is
+    /// that point in both arms. `None`: not stated.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_origin"
+    )]
+    pub origin: Option<SketchOrigin>,
     /// The solve state and the status of the solved values.
     pub solve: SketchSolve,
     /// The source's profile loops of the sketch, in source order, including
@@ -98,6 +107,19 @@ pub enum SketchLoop {
     Unread,
     /// The boundary uses of the loop, in the order they join.
     Boundary(Vec<BoundaryUse>),
+}
+
+/// The point of its plane that a planar sketch's coordinates start from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
+pub enum SketchOrigin {
+    /// The origin of the frame that the source stores for the sketch.
+    Stored,
+    /// The foot of the perpendicular from the design origin to the sketch
+    /// plane, where the frame that the source stores has another origin.
+    DesignOriginFoot,
 }
 
 /// The placement of a planar sketch.
@@ -1749,6 +1771,7 @@ cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native<T>, T, "native");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_oblique<T>, T, "oblique");
+cadmpeg_core::named_optional_field!(deserialize_origin<T>, T, "origin");
 cadmpeg_core::named_optional_field!(deserialize_piece<T>, T, "piece");
 cadmpeg_core::named_optional_field!(deserialize_placement<T>, T, "placement");
 cadmpeg_core::named_optional_field!(deserialize_range<T>, T, "range");
