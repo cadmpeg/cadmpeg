@@ -686,10 +686,12 @@ impl Reader<'_, '_> {
         }
         if primary_bytes > HEAVY_PRIMARY_PARTITION_BYTES {
             let workers = self.workers.min(HEAVY_STATE_WORKERS);
-            let capacity = (workers * STATES_PER_WORKER).min(HEAVY_PENDING_STATES);
+            let capacity = (workers + LOOKAHEAD_STATES)
+                .min(HEAVY_PENDING_STATES)
+                .min(MAX_PENDING_STATES);
             (workers, capacity, HEAVY_DONE_STATES_CAP)
         } else {
-            let capacity = (self.workers * STATES_PER_WORKER)
+            let capacity = (self.workers + LOOKAHEAD_STATES)
                 .min(MEDIUM_PENDING_STATES)
                 .min(MAX_PENDING_STATES);
             (self.workers, capacity, MEDIUM_DONE_STATES_CAP)
@@ -1098,8 +1100,8 @@ struct Ahead<'q, 'a, 'r> {
     issued: BTreeSet<usize>,
 }
 
-/// States each worker may hold, queued, read or waiting to be taken.
-const STATES_PER_WORKER: usize = 2;
+/// Extra states the scout keeps pre-written ahead of the active workers.
+const LOOKAHEAD_STATES: usize = 2;
 /// Threads that read states at once. Each holds the decode of a whole
 /// state, so more threads add memory faster than they save time.
 // resource-cap: MAX_STATE_WORKERS = N
@@ -1114,13 +1116,13 @@ const HEAVY_STATE_WORKERS: usize = 10;
 const HEAVY_PENDING_STATES: usize = 10;
 const MEDIUM_PENDING_STATES: usize = 14;
 /// Maximum completed state outcomes buffered in `shared.done` for heavy parts.
-const HEAVY_DONE_STATES_CAP: usize = 20;
+const HEAVY_DONE_STATES_CAP: usize = 16;
 /// Maximum completed state outcomes buffered in `shared.done` for medium parts.
-const MEDIUM_DONE_STATES_CAP: usize = 24;
-/// Cap approximate heap bytes of completed outcomes buffered in `shared.done` at 96 MiB.
-const DONE_RESULTS_BYTES_CAP: usize = 96 * 1024 * 1024;
-/// Cap queued written transmit buffers at 64 MiB across pending jobs.
-const PENDING_WRITTEN_BYTES_CAP: usize = 64 * 1024 * 1024;
+const MEDIUM_DONE_STATES_CAP: usize = 20;
+/// Cap approximate heap bytes of completed outcomes buffered in `shared.done` at 64 MiB.
+const DONE_RESULTS_BYTES_CAP: usize = 64 * 1024 * 1024;
+/// Cap queued written transmit buffers at 40 MiB across pending jobs.
+const PENDING_WRITTEN_BYTES_CAP: usize = 40 * 1024 * 1024;
 
 impl Ahead<'_, '_, '_> {
     /// Step the scout by one delta and enqueue a job if the mark is pending
@@ -1207,7 +1209,7 @@ impl Ahead<'_, '_, '_> {
     /// its operations apply to `ctx`.
     fn take(&mut self, ctx: &DecodeContext<'_>, index: usize) -> Option<ReadResult> {
         self.issued = self.issued.split_off(&index);
-        {
+        let ready = {
             let mut shared = lock(&self.queue.shared);
             let mut dropped_bytes = 0usize;
             let mut dropped_jobs = 0usize;
@@ -1229,24 +1231,39 @@ impl Ahead<'_, '_, '_> {
                     .in_flight
                     .fetch_sub(dropped_jobs, Ordering::Relaxed);
             }
-            let kept = shared.done.split_off(&index);
-            let dropped_done_bytes: usize = shared.done.values().map(|(_, bytes)| *bytes).sum();
+            let mut kept = shared.done.split_off(&index);
+            let mut dropped_done_bytes: usize = shared.done.values().map(|(_, bytes)| *bytes).sum();
+            let ready = if self.issued.contains(&index) {
+                kept.remove(&index).map(|(outcome, bytes)| {
+                    dropped_done_bytes += bytes;
+                    outcome
+                })
+            } else {
+                None
+            };
             if dropped_done_bytes > 0 {
                 self.queue
                     .done_bytes
                     .fetch_sub(dropped_done_bytes, Ordering::Relaxed);
             }
             shared.done = kept;
-        }
-        self.issue(ctx);
+            ready
+        };
         if !self.issued.remove(&index) {
+            self.issue(ctx);
             return None;
         }
-        let outcome = loop {
-            let can_refill = self.scout.is_some() && self.issued.len() < self.done_cap;
-            match self.queue.wait_or_refill(index, can_refill, self.capacity) {
-                WaitStep::Done(outcome) => break *outcome,
-                WaitStep::Refill => self.issue(ctx),
+        let outcome = match ready {
+            Some(outcome) => outcome,
+            None => {
+                self.issue(ctx);
+                loop {
+                    let can_refill = self.scout.is_some() && self.issued.len() < self.done_cap;
+                    match self.queue.wait_or_refill(index, can_refill, self.capacity) {
+                        WaitStep::Done(outcome) => break *outcome,
+                        WaitStep::Refill => self.issue(ctx),
+                    }
+                }
             }
         };
         self.issue(ctx);

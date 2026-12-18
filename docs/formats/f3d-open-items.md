@@ -1839,6 +1839,18 @@ A Form scope that fails a condition keeps the membership that the other cage rul
 
 **Note.** `feature.shell-removed-faces-assumed` names differing recipe and wall-derived face sets and retains the recipe faces. Keep a group native when both its recipes and wall comparison are unresolved. Unequal inside and outside offsets project as a neutral Shell with `BothSides` and absent total thickness. The design states both offsets.
 
+### DR-3805. `Shell` scopes with several removed-face groups
+
+**Question.** Does a `Shell` scope store more than one role-`0x0000001000000000` construction group that has members, and which faces does the shell remove when it does?
+
+**Known.** A `Shell` scope with one role-`0x0000001000000000` group that has members removes the faces of that group. A `Shell` scope with a role-`0x0000000400000000` group and no role-`0x0000001000000000` group that has members removes no face. A `Shell` that removes two faces with no common edge stores both faces in one role-`0x0000001000000000` group. The decoder leaves the removed faces of a scope with several such groups unread and charges `feature.design-operand-omitted`.
+
+**Need.** A save whose `Shell` scope stores more than one role-`0x0000001000000000` group, read back with its removed faces.
+
+**Conflict.** None.
+
+**Note.** Keep the empty removed-face selection for the closed shell only.
+
 ### DR-126. Auxiliary references of a Move scope
 
 **Question.** How do the ordered references beyond the body group, its members, and the transform record affect the motion of a `Move` scope?
@@ -4619,3 +4631,15 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder reads no flag byte of a timeline group.
+
+### DR-3813. Face recipes of a `Loft` section whose Design references name no tag
+
+**Question.** How does a `Loft` section that selects a face by a counted bounded-face recipe bind that face when none of the Design references of the recipe occurs in the persistent-subentity tags of the preceding topology?
+
+**Known.** `f3d.md` §3.1 gives the counted bounded-face recipe and its binding to one complete face boundary. A `Loft` section face operand can carry a recipe whose prefix references all hold positive Design references that no persistent-subentity tag of the preceding topology holds. The persistent tokens of those references occur on several live faces of that topology, so each reference selects several faces without its Design reference. Reading the tokens without the Design reference and binding the counted nodes then gives several complete face boundaries, not one. The preceding state chain of the scope changes no face, so the transition cannot select among them. A recipe can also carry prefix tokens that no live face tag holds, and a recipe can state zero prefix references with four nodes. A recipe whose program is not counted stores no nodes.
+
+**Need.** Loft between two faces of an existing body and save. Edit the earlier feature that created those faces so its Design reference changes, add a feature that moves one of the faces, and save again. Compare the recipe references of the section operand with the persistent-subentity tags of the preceding state in both saves.
+
+**Conflict.** None.
+
+**Note.** The decoder binds a `Loft` section face when its recipe binds one complete boundary under the ordinary reading. Other section faces stay native.

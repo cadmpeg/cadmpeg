@@ -26,14 +26,17 @@ mod geometry;
 mod intersection;
 mod isocurve;
 mod layout;
+mod lofts;
 mod loss;
 mod partition;
 mod parts_lite;
 mod patterns;
+mod proxy;
 mod psm;
 mod settings;
 mod sketches;
 mod sp_curve;
+mod sweeps;
 mod trace;
 
 use cadmpeg_core::decode::{DecodeContext, View};
