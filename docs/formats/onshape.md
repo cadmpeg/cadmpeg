@@ -1289,6 +1289,19 @@ reader records `sketch.region-boundary-inferred`. More than one gap, no choice,
 several choices and a crossing curve refuse. Regions from more than one sketch
 stay unsupported.
 
+Source loops can tie: more than two non-construction curves end at one
+vertex, as where rectangles share a corner and overlap along a line. The
+curves then form no separate rings. A query `qSketchRegion(sketch, true)` that
+stores deterministic ids reads such a sketch as follows. All non-construction
+curves must be lines. Lines split where another line crosses, meets or overlaps
+them. The resulting net must be one connected piece, and no line end may lie
+free. A connected net has no island, so every bounded face is one simple
+region and the filter removes none. The query selects the whole sketch when the
+count of stored ids equals the count of bounded faces, `edges - vertices + 1`. A
+different count, a curve other than a line, a free line end, several separate
+nets, or no stored ids keep the feature native. The count is the only check of
+the reading. The decoder does not map a single id to a face.
+
 A revolve axis can be any solved sketch line, including a line a sketch mirror
 produced; a construction flag is not required.
 

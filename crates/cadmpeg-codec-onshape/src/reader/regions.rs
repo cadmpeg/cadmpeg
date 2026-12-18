@@ -14,6 +14,7 @@ use super::{id, query, rows, text, topology, Mapping};
 const WORK_LIMIT: usize = 1_000_000;
 const OUTPUT_LIMIT: usize = 20_000;
 const OUTPUT_BYTES: usize = 8 << 20;
+const TIED_LOOPS: &str = "the outside sketch region has tied source-loop connections";
 const BUDGET_LOSS: &str = "the sketch region recovery work or boundary output budget is exhausted; simplify the sketch or split the bundle";
 
 fn entity_count(sketches: &[SolvedSketch]) -> usize {
@@ -411,8 +412,13 @@ pub(super) fn single_region(sketch: &SketchId, inputs: &topology::Inputs<'_>) ->
 /// region, each with the loops directly inside it as holes. The whole sketch when no loop is
 /// contained. Two crossing loops keep the whole sketch; crossing loops among three or more, and
 /// loops nested more than one level, are refused.
+///
+/// Source loops that share vertices or overlap along a line have no separate rings. `stored` is the
+/// count of region ids the query lists; straight curves whose arrangement is one connected net with
+/// that many bounded faces select the whole sketch.
 pub(super) fn filtered_profile(
     sketch: &SketchId,
+    stored: usize,
     inputs: &topology::Inputs<'_>,
 ) -> Mapping<Profile> {
     let sketches = inputs.sketches.borrow();
@@ -421,11 +427,23 @@ pub(super) fn filtered_profile(
         .try_borrow_mut()
         .map_err(|_| "the sketch-region recovery state is already in use")?;
     let Recovery { budget, loops } = &mut *recovery;
-    let topology = loops
+    let cached = loops
         .entry(sketch.as_str().to_owned())
-        .or_insert_with(|| source_loops(sketch.as_str(), &sketches, budget))
-        .as_ref()
-        .map_err(Clone::clone)?;
+        .or_insert_with(|| source_loops(sketch.as_str(), &sketches, budget));
+    if cached.as_ref().err().is_some_and(|e| e == TIED_LOOPS) {
+        if stored == 0 {
+            return Err(TIED_LOOPS.into());
+        }
+        let faces = tied_line_faces(sketch.as_str(), &sketches, budget)?;
+        if faces != stored {
+            return Err(
+                "the sketch region ids do not match the bounded faces of the tied source loops"
+                    .into(),
+            );
+        }
+        return Ok(Profile::Sketch(sketch.clone()));
+    }
+    let topology = cached.as_ref().map_err(Clone::clone)?;
     if topology.open.is_empty() {
         if let [first, second] = topology.rings.as_slice() {
             if has_exterior_vertex(first, second, budget)?
@@ -2559,7 +2577,7 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
                 if candidates.is_empty() {
                     break;
                 }
-                return Err("the outside sketch region has tied source-loop connections".into());
+                return Err(TIED_LOOPS.into());
             };
             let edge = edges.remove(*index);
             end = if *reverse { edge.a } else { edge.b };
@@ -2585,6 +2603,158 @@ fn source_loops(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) ->
         }
     }
     Ok(Loops { rings, open })
+}
+
+fn push_cut(cuts: &mut [Vec<[f64; 2]>], line: usize, point: [f64; 2]) -> Mapping<()> {
+    cuts.get_mut(line).ok_or(BUDGET_LOSS)?.push(point);
+    Ok(())
+}
+
+/// The number of bounded faces of the arrangement of the non-construction sketch lines. Lines split
+/// where another line crosses, meets or overlaps them. The net must be one connected piece with no
+/// dangling end, so that every bounded face is a simple region without holes.
+fn tied_line_faces(sketch: &str, sketches: &[SolvedSketch], budget: &mut Budget) -> Mapping<usize> {
+    let mut segments: Vec<([f64; 2], [f64; 2])> = Vec::new();
+    budget.work(entity_count(sketches))?;
+    if let Some(solved) = sketch::find(sketches, sketch) {
+        for entity in &solved.entities {
+            if entity.construction || entity.geometry.kind() == "point" {
+                continue;
+            }
+            let edge = Edge::new(entity.id.clone(), &entity.wire(&solved.id))?;
+            if text(&edge.geometry, "kind")? != "line" {
+                return Err(
+                    "tied source loops that include a curve other than a line are not supported yet"
+                        .into(),
+                );
+            }
+            segments.push((edge.a, edge.b));
+        }
+    }
+    let scale = segments
+        .iter()
+        .flat_map(|(start, end)| start.iter().chain(end))
+        .map(|n| n.abs())
+        .fold(1.0_f64, f64::max);
+    let roundoff = ROUNDOFF_FACTOR * f64::EPSILON * scale;
+    let count = segments.len();
+    budget.work(count.checked_mul(count).ok_or(BUDGET_LOSS)?)?;
+    let sub = |p: [f64; 2], q: [f64; 2]| [p[0] - q[0], p[1] - q[1]];
+    let mut cuts: Vec<Vec<[f64; 2]>> = segments
+        .iter()
+        .map(|(start, end)| vec![*start, *end])
+        .collect();
+    for (i, &(start, end)) in segments.iter().enumerate() {
+        let along = sub(end, start);
+        if along[0].hypot(along[1]) <= roundoff {
+            return Err("a tied source loop has a line of zero length".into());
+        }
+        for (j, &(other_start, other_end)) in segments.iter().enumerate().skip(i + 1) {
+            let across = sub(other_end, other_start);
+            let (along_length, across_length) =
+                (along[0].hypot(along[1]), across[0].hypot(across[1]));
+            if across_length <= roundoff {
+                return Err("a tied source loop has a line of zero length".into());
+            }
+            let det = cross(along, across);
+            if det.abs() <= ROUNDOFF_FACTOR * f64::EPSILON * along_length * across_length {
+                if cross(along, sub(other_start, start)).abs() / along_length > roundoff {
+                    continue;
+                }
+                let within =
+                    |origin: [f64; 2], direction: [f64; 2], length: f64, point: [f64; 2]| {
+                        let gap = sub(point, origin);
+                        cross(direction, gap).abs() / length <= roundoff
+                            && (-roundoff..=length + roundoff)
+                                .contains(&(dot(gap, direction) / length))
+                    };
+                for p in [other_start, other_end] {
+                    if within(start, along, along_length, p) {
+                        push_cut(&mut cuts, i, p)?;
+                    }
+                }
+                for p in [start, end] {
+                    if within(other_start, across, across_length, p) {
+                        push_cut(&mut cuts, j, p)?;
+                    }
+                }
+                continue;
+            }
+            let offset = sub(other_start, start);
+            let at = cross(offset, across) / det;
+            let other_at = cross(offset, along) / det;
+            let (slack_t, slack_s) = (roundoff / along_length, roundoff / across_length);
+            if at < -slack_t
+                || at > 1.0 + slack_t
+                || other_at < -slack_s
+                || other_at > 1.0 + slack_s
+            {
+                continue;
+            }
+            let point = if at.abs() <= slack_t {
+                start
+            } else if (at - 1.0).abs() <= slack_t {
+                end
+            } else if other_at.abs() <= slack_s {
+                other_start
+            } else if (other_at - 1.0).abs() <= slack_s {
+                other_end
+            } else {
+                [start[0] + at * along[0], start[1] + at * along[1]]
+            };
+            push_cut(&mut cuts, i, point)?;
+            push_cut(&mut cuts, j, point)?;
+        }
+    }
+    let mut vertices: Vec<[f64; 2]> = Vec::new();
+    let mut nets: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for (&(start, end), points) in segments.iter().zip(&mut cuts) {
+        let along = sub(end, start);
+        points.sort_by(|p, q| dot(sub(*p, start), along).total_cmp(&dot(sub(*q, start), along)));
+        let mut previous: Option<usize> = None;
+        for &point in points.iter() {
+            budget.work(vertices.len().max(1))?;
+            let index = match vertices
+                .iter()
+                .position(|known| distance(*known, point) <= roundoff)
+            {
+                Some(index) => index,
+                None => {
+                    vertices.push(point);
+                    vertices.len() - 1
+                }
+            };
+            if let Some(from) = previous.filter(|from| *from != index) {
+                nets.insert((from.min(index), from.max(index)));
+            }
+            previous = Some(index);
+        }
+    }
+    let mut degree = vec![0usize; vertices.len()];
+    let mut component: Vec<usize> = (0..vertices.len()).collect();
+    for &(from, to) in &nets {
+        budget.work(vertices.len())?;
+        for vertex in [from, to] {
+            *degree.get_mut(vertex).ok_or(BUDGET_LOSS)? += 1;
+        }
+        let keep = *component.get(from).ok_or(BUDGET_LOSS)?;
+        let drop = *component.get(to).ok_or(BUDGET_LOSS)?;
+        for label in &mut component {
+            if *label == drop {
+                *label = keep;
+            }
+        }
+    }
+    if degree.iter().any(|count| *count < 2) {
+        return Err("a tied source loop has a line end that no other line meets".into());
+    }
+    let components: BTreeSet<usize> = component.iter().copied().collect();
+    if components.len() != 1 {
+        return Err("tied source loops that form separate nets are not supported yet".into());
+    }
+    (nets.len() + components.len())
+        .checked_sub(vertices.len())
+        .ok_or_else(|| "a tied source loop net has no face".into())
 }
 
 fn exterior_region(

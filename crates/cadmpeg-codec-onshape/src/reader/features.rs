@@ -217,7 +217,11 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
         {
             return Err("filtered inner sketch regions are not supported yet".into());
         }
-        return Ok(super::regions::filtered_profile(&sketch, inputs)?);
+        let stored = query
+            .get("deterministicIds")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        return Ok(super::regions::filtered_profile(&sketch, stored, inputs)?);
     }
     Ok(Profile::Sketch(sketch))
 }
