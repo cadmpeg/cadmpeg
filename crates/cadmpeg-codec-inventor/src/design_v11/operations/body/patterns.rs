@@ -10,7 +10,10 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::names::InstanceIndex;
 use cadmpeg_ir::design::ops::{
     body as new,
-    shared::{LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides, Spacing},
+    shared::{
+        CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, RunSides,
+        Spacing,
+    },
 };
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
@@ -135,6 +138,48 @@ pub(in crate::design_v11::operations) fn from_record(
                     })
                     .transpose()?,
                 seed_only: second.as_ref().map(|_| Dimension::Literal(false)),
+            })
+        }
+        PatternLaw::Circular {
+            origin,
+            direction,
+            angle,
+            count,
+            step,
+            omitted,
+        } => {
+            for index in omitted {
+                overrides.push(new::InstanceOverride {
+                    index: InstanceIndex(vec![i32::try_from(*index)
+                        .map_err(|_| "the pattern index is outside the v11 range")?]),
+                    change: new::InstanceChange::Skipped,
+                });
+            }
+            let spacing = if *step {
+                Spacing::Pitch {
+                    count: Some(Dimension::Literal(*count)),
+                    pitch: Some(Dimension::Literal(*angle)),
+                }
+            } else if crate::feature::circpat::is_whole_turn(*angle) {
+                Spacing::Fit {
+                    count: Some(Dimension::Literal(*count)),
+                }
+            } else {
+                Spacing::Span {
+                    count: Some(Dimension::Literal(*count)),
+                    span: Some(Dimension::Literal(*angle)),
+                }
+            };
+            PatternLayout::Circular(CircularLayout {
+                axis: swept::axis(*origin, *direction)?,
+                angular: PatternRun {
+                    spacing,
+                    sides: Some(RunSides::One),
+                    seed: None,
+                    increments: Vec::new(),
+                },
+                radial: None,
+                orientation: None,
             })
         }
         PatternLaw::Mirror { origin, normal } => PatternLayout::Mirror(MirrorLayout {

@@ -5080,6 +5080,30 @@ source = "spec"
 anchor = "pairs of u32 coordinates"
 
 [[record]]
+name = "pm_dc_circular_pattern_mode"
+kind = "byte"
+section = "13.6"
+anchor = "and from zero to three u32 values after offset 4"
+size = 4
+note = "Offsets are relative to the end of the versioned content header. From zero to three u32 values follow this record."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature.rs"
+
+[[record.field]]
+name = "type_value"
+offset = 0
+type = "i16"
+source = "spec"
+anchor = "and from zero to three u32 values after offset 4"
+value = 3
+
+[[record.field]]
+name = "value"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "and from zero to three u32 values after offset 4"
+
+[[record]]
 name = "pm_dc_sheet_metal_face_plate_body_v29"
 kind = "byte"
 section = "13"

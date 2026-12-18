@@ -1107,6 +1107,7 @@ fn validate_features_with_raw(
             PmDcFeaturePropertyKind::Mirror { .. }
             | PmDcFeaturePropertyKind::Enumeration { .. }
             | PmDcFeaturePropertyKind::WideEnumeration { .. }
+            | PmDcFeaturePropertyKind::CircularPatternMode { .. }
             | PmDcFeaturePropertyKind::Boolean { .. }
             | PmDcFeaturePropertyKind::RdxVariable { .. }
             | PmDcFeaturePropertyKind::EdgeItem { .. }

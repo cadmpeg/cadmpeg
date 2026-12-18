@@ -157,6 +157,14 @@ pub(crate) enum InventorLossCode {
     FeatureRectangularPatternOperandsNative,
     /// A rectangular pattern with the Adjust or Optimized option is read as translated copies of its seeds.
     FeatureRectangularPatternComputationAssumed,
+    /// Circular patterns retain construction operands outside the fixed-angle feature form.
+    FeatureCircularPatternOperandsNative,
+    /// A circular pattern states that its angle is the step between its instances.
+    FeatureCircularPatternAngleStepAssumed,
+    /// The mode enumeration of a circular pattern has no construction meaning.
+    FeatureCircularPatternModeUnread,
+    /// Circular patterns leave out copies that the record counts as places along the ring.
+    FeatureCircularPatternOmissionsAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,
     /// Thicken selections, construction controls, or thickness side remain native.
@@ -503,6 +511,16 @@ impl InventorLossCode {
             Self::FeatureRectangularPatternComputationAssumed => {
                 "feature.rectangular-pattern-computation-assumed"
             }
+            Self::FeatureCircularPatternOperandsNative => {
+                "feature.circular-pattern-operands-native"
+            }
+            Self::FeatureCircularPatternAngleStepAssumed => {
+                "feature.circular-pattern-angle-step-assumed"
+            }
+            Self::FeatureCircularPatternModeUnread => "feature.circular-pattern-mode-unread",
+            Self::FeatureCircularPatternOmissionsAssumed => {
+                "feature.circular-pattern-omissions-assumed"
+            }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
             Self::FeatureSheetMetalCutLayoutAssumed => "feature.sheet-metal-cut-layout-assumed",
@@ -784,6 +802,10 @@ impl InventorLossCode {
             | Self::FeatureExtrusionTargetFaceNative
             | Self::FeatureRectangularPatternOperandsNative
             | Self::FeatureRectangularPatternComputationAssumed
+            | Self::FeatureCircularPatternOperandsNative
+            | Self::FeatureCircularPatternAngleStepAssumed
+            | Self::FeatureCircularPatternModeUnread
+            | Self::FeatureCircularPatternOmissionsAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenAutomaticBlendingNative
@@ -1039,6 +1061,10 @@ mod tests {
                 "feature.extrusion-target-face-native",
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
+                "feature.circular-pattern-operands-native",
+                "feature.circular-pattern-angle-step-assumed",
+                "feature.circular-pattern-mode-unread",
+                "feature.circular-pattern-omissions-assumed",
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",

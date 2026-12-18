@@ -301,6 +301,12 @@ pub(super) fn project(
                     pattern,
                     property_records,
                 ));
+            } else {
+                bind_circular_angle(
+                    &mut definition.operation,
+                    crate::feature::circpat::tail_slots(pattern),
+                    &binding,
+                );
             }
         }
         target.definition = definition;
@@ -530,6 +536,33 @@ fn bind_pattern_pitches(
         }
     }
     true
+}
+
+/// Binds the angular run of a circular pattern to the first parameter its tail
+/// names. A whole-turn run states no angle dimension, so it keeps none.
+fn bind_circular_angle(
+    operation: &mut FeatureOperation,
+    mut slots: impl Iterator<Item = usize>,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
+) {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return;
+    };
+    let PatternLayout::Circular(layout) = &mut pattern.layout else {
+        return;
+    };
+    let Some(id) = slots.find_map(binding) else {
+        return;
+    };
+    match &mut layout.angular.spacing {
+        Spacing::Span {
+            span: Some(span), ..
+        } => *span = Dimension::Parameter(id),
+        Spacing::Pitch {
+            pitch: Some(pitch), ..
+        } => *pitch = Dimension::Parameter(id),
+        _ => {}
+    }
 }
 
 type Projected<T> = Result<T, &'static str>;

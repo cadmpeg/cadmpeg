@@ -1465,6 +1465,12 @@ fn decode_container<'a>(
                 read,
                 &feature_inventory.properties,
             ));
+            losses.extend(crate::feature::circpat::losses(
+                feature_inventory.pattern_features.iter(),
+                read,
+                &feature_inventory.properties,
+                &feature_inventory.circular_suppressions,
+            ));
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
             read,
