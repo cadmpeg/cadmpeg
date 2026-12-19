@@ -353,8 +353,10 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
             if radial > tolerance {
                 return false;
             }
+            // The parametric speed of an ellipse never exceeds its major
+            // radius, so this angular slack stays within the linear tolerance.
             let angle = along_minor.atan2(along_major);
-            angle_within(angle, *start, *end, tolerance / *minor_radius)
+            angle_within(angle, *start, *end, tolerance / *major_radius)
         }
         (
             CurveShape::Point(point),

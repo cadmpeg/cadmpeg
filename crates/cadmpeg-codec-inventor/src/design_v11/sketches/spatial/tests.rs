@@ -82,6 +82,26 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         &ellipse,
         tolerance
     ));
+
+    // Past the minor-axis end of a flat ellipse arc the carrier moves at the
+    // major radius: an angle of 5e-7 beyond the end is 5e-5 mm past it.
+    let flat = CurveShape::Ellipse {
+        center: Point3::new(0.0, 0.0, 0.0),
+        major_direction: Vector3::new(1.0, 0.0, 0.0),
+        minor_direction: Vector3::new(0.0, 1.0, 0.0),
+        major_radius: 100.0,
+        minor_radius: 10.0,
+        start: 0.0,
+        end: std::f64::consts::FRAC_PI_2,
+        start_point: Point3::new(100.0, 0.0, 0.0),
+        end_point: Point3::new(0.0, 10.0, 0.0),
+    };
+    let beyond = std::f64::consts::FRAC_PI_2 + 5e-7;
+    assert!(!point_on_curve_agrees(
+        &point(100.0 * beyond.cos(), 10.0 * beyond.sin(), 0.0),
+        &flat,
+        tolerance
+    ));
 }
 
 #[test]

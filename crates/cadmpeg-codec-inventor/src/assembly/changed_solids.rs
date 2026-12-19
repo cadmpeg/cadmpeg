@@ -408,8 +408,8 @@ pub(crate) fn participant_body(
 /// The transfer moves the bodies only when every decoded body carries a
 /// nonnegative key, no two bodies share a key, and the set of keys equals the
 /// set of entity ids the joined solids and weld beads name. A duplicate descriptor then
-/// transfers the one body it names; an extra body or a null key keeps the
-/// stream native.
+/// transfers the one body it names; an extra body, a null key, or an entity
+/// id named both as a changed solid and as a weld bead keeps the stream native.
 fn transferable_bodies(
     body_keys: &[(Option<u64>, BodyId)],
     solids: &[ChangedSolid],
@@ -422,11 +422,17 @@ fn transferable_bodies(
             return None;
         }
     }
-    let named = solids
+    let mut named = solids
         .iter()
         .map(|solid| u64::from(solid.entity_id))
-        .chain(beads.iter().map(|entity| u64::from(*entity)))
         .collect::<HashSet<_>>();
+    // A body named both as a changed solid and as a weld bead would be placed
+    // twice: on its occurrence and on the root definition.
+    for bead in beads {
+        if !named.insert(u64::from(*bead)) {
+            return None;
+        }
+    }
     (bodies.keys().copied().collect::<HashSet<_>>() == named).then_some(bodies)
 }
 
@@ -909,6 +915,12 @@ mod tests {
         let bodies = transferable_bodies(&keys, &[solid(7)], &[9]).expect("transfer");
         assert_eq!(bodies.len(), 2);
         assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
+    }
+
+    #[test]
+    fn a_body_named_as_changed_solid_and_weld_bead_keeps_the_stream_native() {
+        let keys = [(Some(7), body("7"))];
+        assert!(transferable_bodies(&keys, &[solid(7)], &[7]).is_none());
     }
 
     #[test]
