@@ -385,13 +385,21 @@ pub(crate) fn inventory(
         });
     }
     for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
+        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
             continue;
         }
         let Some(version) = segment.registry.map(|join| join.version_major) else {
             continue;
         };
         if !crate::pmdc::record_version_supported(version) {
+            continue;
+        }
+        // The class-offset words of segment major versions 10 and 13 are
+        // removed from `PmDc` records only; an `AmDc` segment of those
+        // versions keeps its stored bytes and is not read.
+        if segment.kind == SegmentKind::AmDc
+            && crate::pmdc::class_offsets::stores_class_offsets(version)
+        {
             continue;
         }
         let SegmentBulkState::Framed(bulk) = &segment.bulk else {
@@ -461,7 +469,9 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc expression record",
                     )
                 })
-            } else if record.type_id == scope::PARAMETER_TABLE_TYPE {
+            } else if record.type_id == scope::PARAMETER_TABLE_TYPE
+                && segment.kind == SegmentKind::PmDc
+            {
                 scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
                     push_record(
                         ctx,
@@ -473,7 +483,8 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc parameter table record",
                     )
                 })
-            } else if record.type_id == scope::MODEL_ROOT_TYPE {
+            } else if record.type_id == scope::MODEL_ROOT_TYPE && segment.kind == SegmentKind::PmDc
+            {
                 scope::parse_model_root(ctx, record.payload, version).and_then(|value| {
                     push_record(
                         ctx,
@@ -2087,11 +2098,11 @@ mod tests {
         base_unit, bounded_expression_loss, close_parameter_graph, inventory, metre_unit,
         parse_binary_expression, parse_function_expression, parse_parameter, parse_text_parameter,
         parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
-        project_text_parameters, BaseUnitScale, DesignInventory, ExpressionRenderer,
-        ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind, PmDcExpressionPayload,
-        PmDcParameterPayload, PmDcTextParameterPayload, PmDcUnaryOperation, PmDcUnitDimension,
-        PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE, DIMENSIONLESS_TYPE,
-        EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
+        project_text_parameters, ratio_parameter_records, scope, BaseUnitScale, DesignInventory,
+        ExpressionRenderer, ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind,
+        PmDcExpressionPayload, PmDcParameterPayload, PmDcTextParameterPayload, PmDcUnaryOperation,
+        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE,
+        DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
         EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE,
         TEXT_PARAMETER_TYPE, UNIT_TYPE,
     };
@@ -2100,7 +2111,10 @@ mod tests {
     use crate::pmdc::{PmDcContentHeader, PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
     use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
-    use crate::test_support::test_fixtures::primary_envelope_fixture;
+    use crate::test_support::test_fixtures::{
+        acis_sphere_kernel_stream, primary_envelope_fixture_with,
+        primary_envelope_fixture_with_design_version, EnvelopeDeclarations,
+    };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::serde_erase::json;
@@ -2132,7 +2146,23 @@ mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<DesignInventory, CodecError> {
-        let bytes = primary_envelope_fixture();
+        inventory_with_record_in_segment(
+            SegmentKind::PmDc,
+            type_id,
+            payload,
+            policy,
+            EnvelopeDeclarations::default(),
+        )
+    }
+
+    fn inventory_with_record_in_segment(
+        kind: SegmentKind,
+        type_id: [u8; 16],
+        payload: &[u8],
+        policy: DecodePolicy,
+        declarations: EnvelopeDeclarations,
+    ) -> Result<DesignInventory, CodecError> {
+        let bytes = primary_envelope_fixture_with(declarations);
         let payload = payload.to_vec();
         let arena = DecodeArena::new();
         let (setup_ctx, source) =
@@ -2140,7 +2170,7 @@ mod tests {
                 .expect("envelope view");
         let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
         let segment = &mut container.rse.segments[0];
-        segment.kind = SegmentKind::PmDc;
+        segment.kind = kind;
         let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
             panic!("framed bulk fixture");
         };
@@ -2163,6 +2193,79 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn amdc_parameter_record_is_admitted() {
+        let payload = [0_u8; 58];
+        let admitted = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            PARAMETER_FULL_TYPE,
+            &payload,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly parameter is admitted");
+        assert_eq!(admitted.parameters.len(), 1);
+        assert!(admitted.issues.is_empty());
+    }
+
+    #[test]
+    fn amdc_segment_reads_at_its_registry_major() {
+        let bytes = primary_envelope_fixture_with_design_version(
+            &acis_sphere_kernel_stream(21_800),
+            &[(PARAMETER_FULL_TYPE, vec![0_u8; 58])],
+            15,
+        );
+        let arena = DecodeArena::new();
+        let (setup_ctx, source) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                .expect("envelope view");
+        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
+        let segment = container
+            .rse
+            .segments
+            .iter_mut()
+            .find(|segment| segment.kind == SegmentKind::PmDc)
+            .expect("design segment");
+        segment.kind = SegmentKind::AmDc;
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+            .expect("input view");
+        let admitted = inventory(&ctx, &container.rse).expect("inventory");
+        assert_eq!(admitted.parameters.len(), 1);
+        assert!(admitted.issues.is_empty());
+    }
+
+    #[test]
+    fn amdc_segment_reads_no_parameter_table_or_model_root() {
+        let records = ratio_parameter_records();
+        let table = &records[5];
+        assert_eq!(table.0, scope::PARAMETER_TABLE_TYPE);
+        let root = &records[4];
+        assert_eq!(root.0, scope::MODEL_ROOT_TYPE);
+        for (type_id, payload) in [table, root] {
+            let amdc = inventory_with_record_in_segment(
+                SegmentKind::AmDc,
+                *type_id,
+                payload,
+                DecodePolicy::service(),
+                EnvelopeDeclarations::default(),
+            )
+            .expect("assembly segment skips the record");
+            assert!(amdc.parameter_tables.is_empty());
+            assert!(amdc.model_roots.is_empty());
+            assert!(amdc.issues.is_empty());
+            let pmdc = inventory_with_record_in_segment(
+                SegmentKind::PmDc,
+                *type_id,
+                payload,
+                DecodePolicy::service(),
+                EnvelopeDeclarations::default(),
+            )
+            .expect("part segment reads the record");
+            assert!(!pmdc.parameter_tables.is_empty() || !pmdc.model_roots.is_empty());
+            assert!(pmdc.issues.is_empty());
+        }
     }
 
     #[test]

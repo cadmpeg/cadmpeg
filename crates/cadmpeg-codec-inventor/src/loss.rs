@@ -400,7 +400,7 @@ pub(crate) enum InventorLossCode {
     ParameterExpressionNative,
     /// Parameter records whose root literal has a base-unit type read by record layout only carry their value and no expression text.
     ParameterUnitLayoutAssumed,
-    /// Parameter records whose parameter table has no established owning model.
+    /// Parameter records whose parameter table has no established owning model. An assembly's `AmDc` segment stores no model root, so every parameter of the segment is here (AS-05).
     ParameterScopeUnresolved,
     /// Parameter records whose stored formula does not reproduce their stored
     /// value carry that value as a literal expression.
