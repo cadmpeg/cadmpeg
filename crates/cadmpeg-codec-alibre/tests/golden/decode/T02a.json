@@ -6398,15 +6398,14 @@
           "extra": [
             {
               "admission": {
-                "kind": "unverified",
-                "using": "save-format-217"
+                "kind": "admitted"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-binary-other"
+              "dialect": "acis:save-format-33"
             }
           ],
           "primary": {
@@ -6441,15 +6440,14 @@
         "extra": [
           {
             "admission": {
-              "kind": "unverified",
-              "using": "save-format-217"
+              "kind": "admitted"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-binary-other"
+            "dialect": "acis:save-format-33"
           }
         ],
         "primary": {
@@ -6485,18 +6483,6 @@
           }
         },
         "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.kernel-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -7837,7 +7823,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "69261290eb6fc73685f0c61069dd2681b93611f2944b9fd02905893b234fa0a6",
+    "content_digest": "2189f8c5ad5888e8ac34d6c0b8f84c1661514a1755a46f8e220894723ebb8480",
     "decode_digest": "d10487368c55365573865e910194860b1534b9db1adb2c9415162ccd7e8ae09f",
     "file_digests": {},
     "retained_records": {},

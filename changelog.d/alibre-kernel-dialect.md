@@ -1,0 +1,1 @@
+Alibre save format 33.0 is admitted as the kernel dialect `acis:save-format-33` on the Alibre host, on the evidence of the 28 committed parts and 16 assemblies. Decode no longer reports `alibre/source.kernel-dialect-unverified` or `alibre/assembly.member-dialect-unverified` for them. Any other save format stays unverified and reported.
