@@ -9199,13 +9199,21 @@ pub(crate) fn moveface(reader: &mut Reader<'_>) -> Res<V> {
 /// `moLineAxisData_c`.
 pub(crate) fn lineaxis(r: &mut Reader<'_>) -> Res<V> {
     let v = f64s(r, 14)?;
-    r.ptr(None)?;
-    if !objat(r, r.p) {
-        // A temporary axis reference reads the axis itself, up to the next
-        // object.
+    let reference = r.ptr(None)?;
+    if !holds_axis(&reference) {
         axistail(r)?;
     }
     Ok(list(v))
+}
+
+/// Whether `reference` is a `moTempAxisRef_w` that read the axis values and no
+/// name, up to the next object.
+fn holds_axis(reference: &Ptr) -> bool {
+    reference.obj_class() == Some("moTempAxisRef_w")
+        && matches!(
+            reference.value(),
+            Some(V::List(items)) if matches!(items.as_slice(), [_, V::List(_)])
+        )
 }
 
 /// `moStringParameter_c`: a named head, u16 `0` and the value as a Unicode
