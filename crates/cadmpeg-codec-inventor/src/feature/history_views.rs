@@ -87,6 +87,11 @@ pub(crate) trait ResultStates {
     /// holds a body record with `key` and the next older state holds none.
     fn introduces(&self, source_index: u32, key: i64) -> bool;
 
+    /// The closed chain behind the views, when the source is a history chain.
+    fn chain(&self) -> Option<&Closed<'_>> {
+        None
+    }
+
     /// The model of the state before the one `after` selects, which is the
     /// next older state. `Unavailable` when no state lists `source_index` or
     /// the listing state is the oldest.
@@ -365,6 +370,10 @@ impl ResultStates for StateViews<'_, '_> {
             return Ok(Rc::new(StateModel::Unavailable));
         };
         self.model_at(ctx, header, ordinal)
+    }
+
+    fn chain(&self) -> Option<&Closed<'_>> {
+        Some(self.closed)
     }
 
     fn introduces(&self, source_index: u32, key: i64) -> bool {

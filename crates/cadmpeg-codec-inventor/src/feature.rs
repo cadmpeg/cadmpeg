@@ -3047,7 +3047,7 @@ pub(crate) fn project(
     feature_options.retain(|id, _| admitted.contains(id));
     edge_selection::bind_generated(&nodes, &mut operations, &mut results);
     sheet_metal::inputs::project(ctx, &nodes, &mut operations, inventory)?;
-    edge_selection::historical::project(ctx, &nodes, &mut operations, inventory)?;
+    edge_selection::historical::project(ctx, &nodes, &mut operations, inventory, result_states)?;
     face_selection::project(ctx, &nodes, &mut operations, inventory)?;
     chamfer::oriented::project(
         ctx,

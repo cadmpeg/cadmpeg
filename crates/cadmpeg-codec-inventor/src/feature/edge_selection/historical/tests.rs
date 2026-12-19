@@ -33,7 +33,7 @@ fn project(
         .iter()
         .map(|feature| feature.node.clone())
         .collect::<Vec<_>>();
-    super::project(ctx, &nodes, &mut operations, inventory)?;
+    super::project(ctx, &nodes, &mut operations, inventory, None)?;
     let mut groups = Vec::new();
     for feature in features {
         feature.operation = operations.remove(&feature.node.record).expect("operation");
@@ -1139,13 +1139,16 @@ fn matched_input_edges_report_the_unresolved_body_state() {
             .expect("context");
     for chamfer in [false, true] {
         let (inventory, mut feature) = fixture(&ctx, chamfer);
-        assert!(super::input_state_losses(&operations(std::slice::from_ref(&feature))).is_empty());
+        assert!(
+            super::input_state_losses(&inventory, &operations(std::slice::from_ref(&feature)))
+                .is_empty()
+        );
         let groups =
             project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
         assert_eq!(groups.len(), 1);
         let mut second = feature.clone();
         second.node.record.push_str("-second");
-        let losses = super::input_state_losses(&operations(&[feature, second]));
+        let losses = super::input_state_losses(&inventory, &operations(&[feature, second]));
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code.local_code(),
