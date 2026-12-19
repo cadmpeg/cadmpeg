@@ -1702,3 +1702,30 @@ fn fc05_reads_the_banded_positive_dict_heads() {
         assert_eq!(fc05_scalar(&token, 0), Some((value, 7)));
     }
 }
+
+#[test]
+fn complete_curve_row_linkage_accepts_extended_compact_links() {
+    use super::super::complete_curve_row_linkage;
+    // Saved Creo rows close with linkage links in the packed c0..df tier or
+    // the extended ea (3 bytes) and eb (4 bytes) forms after the row close.
+    assert!(complete_curve_row_linkage(&[
+        0x91, 0xc1, 0xeb, 0x6a, 0x8d, 0x69, 0x74
+    ]));
+    assert!(complete_curve_row_linkage(&[0xcb, 0xed, 0x2a]));
+    assert!(complete_curve_row_linkage(&[0xea, 0x83, 0x8e, 0xce]));
+    assert!(complete_curve_row_linkage(&[
+        0xf7, 0x15, 0xeb, 0x6a, 0x8d, 0x69, 0x8c
+    ]));
+    // Truncated extended links and control bytes are still rejected.
+    assert!(!complete_curve_row_linkage(&[0xeb, 0x6a, 0x8d, 0x69]));
+    assert!(!complete_curve_row_linkage(&[0xea, 0x83, 0x8e]));
+    assert!(!complete_curve_row_linkage(&[0xff]));
+    // The counted list keeps a standard compact count and takes extended links.
+    assert!(complete_curve_row_linkage(&[
+        0xf8, 0x02, 0xeb, 0x6a, 0x8d, 0x69, 0x74, 0xea, 0x83, 0x8e, 0xce
+    ]));
+    // An extended count is not a standard compact integer.
+    assert!(!complete_curve_row_linkage(&[
+        0xf8, 0xea, 0x01, 0x00, 0x00, 0x15
+    ]));
+}

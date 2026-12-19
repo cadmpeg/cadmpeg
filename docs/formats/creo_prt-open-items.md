@@ -470,6 +470,14 @@ extrema.
 reproduce the same envelope. Those assignments need an independent chart
 witness to select a frame.
 
+### GS-39. Curve-row extended linkage link values
+
+**Question.** What integer values do the extended curve-row `<compact-link>` forms `ea XX YY ZZ` (4 bytes) and `eb XX YY ZZ WW` (5 bytes) encode?
+
+**Known.** `creo_prt.md` §2.1 and §4.1 record the extended link forms and their lengths. The packed `c0..df XX YY` form has value `((head - 0xc0) << 16) | (XX << 8) | YY`. The linkage check validates only the extent of each link and keeps its value as an opaque linkage identifier. The payload byte order of `ea` and `eb` is not established in this lane; the little-endian `ea XX YY ZZ` rule in §5 applies to solver integer fields, not here.
+
+**Need.** An owner-qualified consumer of the curve-row linkage identifiers before their values can join records.
+
 ### GS-25. Post-frame linkage identity
 
 **Question.** Which namespace and owner does the canonical reference after a
