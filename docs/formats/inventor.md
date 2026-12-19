@@ -10,11 +10,11 @@ An IPT, IAM, or IDW document is a Compound File Binary container. The container 
 
 The last DIFAT sector's next-sector link is ENDOFCHAIN (`0xfffffffe`). Some Inventor documents store FREESECT (`0xffffffff`) in that link instead. That link is a chain terminator only when the header DIFAT count equals `ceil((fat_count - 109) / (sector_size / 4 - 1))`, the walk visits exactly that many DIFAT sectors, and the walk collects exactly `fat_count` FAT sector identifiers. Such a document decodes and reports `inventor/container.noncanonical` ("CFB DIFAT chain ended with FREESECT instead of ENDOFCHAIN"). A FREESECT link under any other count, an empty DIFAT whose start is not ENDOFCHAIN, and a FREESECT terminator on any FAT chain are malformed.
 
-The database storage-band number `<n>` and the database schema are independent values. A segment stream is a direct child of `RSeStorage` or a child of an `RSeStorage/V<n>` band storage. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are children of the same storage and their nonempty `<token>` suffixes are byte-equal. A database of schema 26 keeps its segment streams and its `RSeDbRevisionInfo` stream in the band storage that holds its `RSeDb` stream. Schemas 30 and 31 keep them as direct children of `RSeStorage`. A stream in a band storage whose `RSeDb` stream does not declare schema 26 is not a segment stream. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
+The database storage-band number `<n>` and the database schema are independent values. A segment stream is a direct child of `RSeStorage` or a child of an `RSeStorage/V<n>` band storage. An `M<token>` metadata stream and a `B<token>` bulk stream are one segment pair only when both are children of the same storage and their nonempty `<token>` suffixes are byte-equal. A database of schema 26 keeps its segment streams and its `RSeDbRevisionInfo` stream in the band storage that holds its `RSeDb` stream. Schemas 29, 30, and 31 keep them as direct children of `RSeStorage`. A stream in a band storage whose `RSeDb` stream does not declare schema 26 is not a segment stream. The reader gives up a metadata or bulk stream without a partner as an `rse-metadata` or `rse-bulk` part over the whole stream.
 
 ## 2. RSe database and indexes
 
-An `RSeDb` stream starts with a 16-byte database identifier, a u32 schema, an 8-byte creation-version tuple, a u64 creation FILETIME, an 8-byte save-version tuple, a u64 save FILETIME, and a u32-counted UTF-16LE note. A version tuple contains `revision`, `minor`, `major`, and five state bytes. The schema selects the registry grammar. In schemas 30 and 31, the stream ends after the note.
+An `RSeDb` stream starts with a 16-byte database identifier, a u32 schema, an 8-byte creation-version tuple, a u64 creation FILETIME, an 8-byte save-version tuple, a u64 save FILETIME, and a u32-counted UTF-16LE note. A version tuple contains `revision`, `minor`, `major`, and five state bytes. The schema selects the registry grammar. In schemas 29, 30, and 31, the stream ends after the note.
 
 In schema 26, the band extension follows the note and the stream ends after it:
 
@@ -50,13 +50,13 @@ values           u32[3]
 
 `index` is not zero. The entries store the indexes 1 through n in order, and `end_index` ends the table. Both `values` of the extension header equal n + 1. `database_id` is the 16-byte identifier at the start of the `RSeDb` stream of the referenced document, `path` is the path of that document, `label` is a decimal number, and `name` is the file name of that document. A part stores no reference entry. The registry in the extension has the registry grammar below. A schema-26 document has no `RSeStorage/RSeSegInfo` stream.
 
-`RSeStorage/RSeSegInfo` contains the segment registry of schemas 30 and 31. The registry starts with a u32 segment count. Each registry entry contains counted UTF-16LE display and type names, segment and revision identifiers, state words, an 8-byte version tuple, object records, and node records. The last object record's u32 node count stores the number of node records plus one; a stored zero, like an entry without object records, is followed by no node records. A node record contains a u32 index, two i16 segment-list indexes, `value_count` u16 values, and a u16 number. `value_count` is 4 in schema 26 and 6 in schemas 30 and 31. Two u16 registry state values follow the entries. Two key lists follow the state values. Each list is a u32 count and that many keys. A key is a u32-counted UTF-16LE class name in schemas 26 and 30 and a 16-byte identifier in schema 31. The registry ends after the second list. A segment metadata identifier resolves to exactly one registry entry. The registry type name selects the segment family.
+`RSeStorage/RSeSegInfo` contains the segment registry of schemas 29, 30, and 31. The registry starts with a u32 segment count. Each registry entry contains counted UTF-16LE display and type names, segment and revision identifiers, state words, an 8-byte version tuple, object records, and node records. The last object record's u32 node count stores the number of node records plus one; a stored zero, like an entry without object records, is followed by no node records. A node record contains a u32 index, two i16 segment-list indexes, `value_count` u16 values, and a u16 number. `value_count` is 4 in schemas 26 and 29 and 6 in schemas 30 and 31. Two u16 registry state values follow the entries. Two key lists follow the state values. Each list is a u32 count and that many keys. A key is a u32-counted UTF-16LE class name in schemas 26, 29, and 30 and a 16-byte identifier in schema 31. The registry ends after the second list. A segment metadata identifier resolves to exactly one registry entry. The registry type name selects the segment family.
 
 `RSeStorage/RSeDbRevisionInfo` starts with u32 version 3 and a u32 record count. Each record contains a 16-byte identifier, u32 flags, and a u16 kind. Kind `0xffff` is followed by a one-byte selector and an 8-byte value when the selector is nonzero or a 16-byte value when it is zero. Other kinds have no value payload. The stream ends after the declared records.
 
 ## 3. RSe metadata stream
 
-An `M<token>` stream starts with a u32 byte count and that many UTF-8 marker bytes. The markers are `RSe Meta Stream Version 5`, `RSe Meta Stream Version 7`, and `RSe Meta Stream Version 8`. The marker is followed by a u16 version equal to the marker digit, eight u16 header values, a u32-counted UTF-16LE display name, a 16-byte segment identifier, three u32 state words, two u32-counted UTF-8 timestamp strings, and a one-byte body form. In version 5, a u32 value precedes each timestamp string. Header values 4 through 7 contain the version tuple of the segment's registry entry. The body form selects compression: method 1 is zlib and method 2 is Zstandard. Other methods are invalid. The compressed body occupies the remainder of the stream. Method 1 contains one complete zlib member with no trailing bytes. Method 2 contains one complete Zstandard frame with no trailing bytes. Concatenated frames and skippable frames are invalid. Truncated frames are invalid.
+An `M<token>` stream starts with a u32 byte count and that many UTF-8 marker bytes. The markers are `RSe Meta Stream Version 5`, `RSe Meta Stream Version 6`, `RSe Meta Stream Version 7`, and `RSe Meta Stream Version 8`. The marker is followed by a u16 version equal to the marker digit, eight u16 header values, a u32-counted UTF-16LE display name, a 16-byte segment identifier, three u32 state words, two u32-counted UTF-8 timestamp strings, and a one-byte body form. In versions 5 and 6, a u32 value precedes each timestamp string. Header values 4 through 7 contain the version tuple of the segment's registry entry. The body form selects compression: method 1 is zlib and method 2 is Zstandard. Other methods are invalid. The compressed body occupies the remainder of the stream. Method 1 contains one complete zlib member with no trailing bytes. Method 2 contains one complete Zstandard frame with no trailing bytes. Concatenated frames and skippable frames are invalid. Truncated frames are invalid.
 
 The inflated body starts with seven u16 values and contains 11 sections plus a terminal 16-byte identifier. Sections 1 through 4 use a forward counted frame:
 
@@ -111,17 +111,15 @@ Two u32 metadata values and `list_count` ordered pairs `(source_index:u32, name_
 
 ## 5. Active part kernel carrier
 
-The active part kernel carrier is the sole record with type identifier `5c5945f6d5113313100060a6bba647b5` in the sole `PmBRep` segment. The record payload starts with u32 header state, u16 header kind, u32 header value, and u32 schema. The carrier schema selects the header and footer layout.
+The active part kernel carrier is the sole record with type identifier `5c5945f6d5113313100060a6bba647b5` in the sole `PmBRep` segment. The same record type also appears in the `PmDc` segment of a part (a profile kernel carrier) and in the assembly segments of an assembly. The record payload starts with one of two heads, selected by the segment major version of the segment that holds the record.
 
-Carrier schema 29 has a 22-byte header and a 16-byte footer. Two u32 header values follow the schema, and the kernel bytes start at payload offset 22. The footer contains u32 kernel end, u32 selected key, i32 delta state, and u32 history reference. The kernel end is the payload offset of the footer. The footer has no Boolean byte and no terminator, and it ends at the record boundary.
+In segment major versions 10, 11, 12, and 13, the versions whose records store class-offset words (section 12), the carrier head is the class-offset head. Its fields are `header_state:u32`, `header_kind:u16`, `first_class_offset:u32`, `header_value:u32`, `second_class_offset:u32`, and `schema:u32`, in that order. Each class-offset word equals its own payload offset: the first word is 6 and the second word is 14. The kernel bytes start at payload offset 22. The carrier schema is 17 in segment major version 10, 20 in version 11, 24 in version 12, and 30 in version 13. The 16-byte footer contains u32 kernel end, u32 selected key, i32 delta state, and u32 history reference. The kernel end is the payload offset of the footer. The footer has no Boolean byte and no terminator, and it ends at the record boundary. Class-offset carriers keep their class-offset words.
 
-At other carrier schemas, the kernel bytes start at payload offset 14. Segment major versions 15 through 22 use a 17-byte footer. Segment major versions 23 and later use an 18-byte footer with one additional zero byte. The footer contains a u32 selected key, a Boolean byte, an i32 delta state, the optional zero byte, a u32 history reference, and u32 `0xffffffff`. The footer ends at the record boundary.
+At segment major versions 15 and later the carrier head is the plain head. The record payload starts with u32 header state, u16 header kind, u32 header value, and u32 schema, and the kernel bytes start at payload offset 14. Segment major versions 15 through 22 use a 17-byte footer. Segment major versions 23 and later use an 18-byte footer with one additional zero byte. The footer contains a u32 selected key, a Boolean byte, an i32 delta state, the optional zero byte, a u32 history reference, and u32 `0xffffffff`. The footer ends at the record boundary.
 
 Kernel bytes beginning with `ASM BinaryFile4` or `ASM BinaryFile8` use the ASM header and SAB grammar in [asm.md](asm.md). Kernel bytes beginning with `ACIS BinaryFile` use the 32-bit ACIS header and SAB grammar in [asm.md](asm.md) at every save format. Save-format majors 217 and 218 are the verified bands. The `NamingMatching` attribute records of a save-format 21100 kernel can contain the untagged naming block of [asm.md §2.5](asm.md#25-untagged-naming-block). A kernel signature validates the already typed record. It is not a record locator.
 
 The reader gives up a carrier that it cannot read. When the record envelope does not parse, the part is an `rse-record` part over the record payload. When the kernel header or the kernel stream does not decode, the part is a `kernel-carrier` part over the kernel bytes. Each part is in the expanded bulk stream of its segment, and its stub links to the RSe record that frames the carrier. The give-up is the one loss of the carrier's geometry. The loss `geometry.kernel-carrier-not-transferred` records a part whose geometry is not transferred and whose carrier is not given up.
-
-In PmDc segment major versions 10 and 13, a profile kernel carrier has a 22-byte class-offset header. Its fields are `header_state:u32`, `header_kind:u16`, `first_class_offset:u32`, `header_value:u32`, `second_class_offset:u32`, and `schema:u32`, in that order. Each class-offset word equals its own payload offset. The kernel bytes follow this header. The 16-byte footer has the schema-29 footer grammar of section 5, including the kernel-end offset measured in the stored payload. The carrier schema is 17 in segment major version 10 and 30 in segment major version 13. Profile kernel carriers keep their class-offset words.
 
 ### 5.1 Which stored bodies are the part
 
@@ -601,7 +599,7 @@ An assembly stores its own design records in its `AmDc` segment under the type i
 
 ## 12. Sketches
 
-PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 31. Segment major version 24 uses the content header of version 23 and the sketch point tail of version 25. Segment major versions 26 and 27 use the content header and record forms of version 25. In segment major versions 10, 12, and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. A PmDc segment of any other segment major version has no record grammar. The decoder keeps its records as stored bytes and reports `rse.pmdc-version-unread` with the segment token and the version. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
+PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 31. Segment major version 24 uses the content header of version 23 and the sketch point tail of version 25. Segment major versions 26 and 27 use the content header and record forms of version 25. In segment major versions 10, 11, 12, and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. A PmDc segment of any other segment major version has no record grammar. The decoder keeps its records as stored bytes and reports `rse.pmdc-version-unread` with the segment token and the version. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
 
 ```text
 header_value u32
@@ -626,22 +624,22 @@ source_index u32
 
 Records whose body starts with a state value store no stamps: planar sketches, sketch constraints, features, pattern features, and end-of-features records. A stamp is −1 or a nonnegative value. Model roots and parameter tables, which have no context and source fields, store `flags_extension` after `flags` from version 28.
 
-In PmDc and PmBRep segment major versions 10, 12, and 13, each class layer of a record stores one u32 class-offset word. The value of a class-offset word is its own byte offset in the record payload. The words of a record type occupy fixed positions. A position counts from the payload start, or it is a distance from the payload end to the start of the word. A record without its class-offset words has the segment-major-15 layout of its type. The reference rule of section 4 for segment major versions 15 and below applies.
+In PmDc and PmBRep segment major versions 10, 11, 12, and 13, each class layer of a record stores one u32 class-offset word. The value of a class-offset word is its own byte offset in the record payload. The words of a record type occupy fixed positions. A position counts from the payload start, or it is a distance from the payload end to the start of the word. A record without its class-offset words has the segment-major-15 layout of its type. The reference rule of section 4 for segment major versions 15 and below applies.
 
 | Record type | Versions | Word offsets from the start | Distances from the end |
 |---|---|---|---|
-| `914d8790d011f8d10008cabc0663dc09` feature | 10, 12, 13 | 6, 18, 30, 38, 42 | 8 |
-| `2ba4482bd2115864600074b79b49ebb0` feature label | 10, 12, 13 | 6, 18, 34 | |
-| `24fd418fd211ac6e00082aab32a3dc09` end of features | 10, 12, 13 | 6, 18, 30, 38, 42 | |
+| `914d8790d011f8d10008cabc0663dc09` feature | 10, 11, 12, 13 | 6, 18, 30, 38, 42 | 8 |
+| `2ba4482bd2115864600074b79b49ebb0` feature label | 10, 11, 12, 13 | 6, 18, 34 | |
+| `24fd418fd211ac6e00082aab32a3dc09` end of features | 10, 11, 12, 13 | 6, 18, 30, 38, 42 | |
 | `28be9a72d111440900084eba32a3dc09`, `297d6392d1113cb9000831bd0663dc09`, `117ccd43d2119658a00021803603c8c9`, `3200aa7dd2112b836000f3a89dccefb0`, `7339fdce7a4e4011bee343897908ba92`, `4a374949d211001d00083bab1b14dc09` enumerations | 10, 12, 13 | 6, 18, 30, 34, 38, 46 | |
 | `2788f278c54dd7be4313b3986039b52e` fillet form | 12, 13 | 6, 18, 30, 34, 38, 46 | |
-| `474d8790d011f8d10008cabc0663dc09` body reference | 10, 12, 13 | 6, 18, 30, 34 | |
-| `42df52ced011d0d20008ccbc0663dc09` work plane | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 58, 62 | |
-| `896cf08ed1113c0460007cb801f31bb0` work axis | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 58, 70 | |
-| `3edf52ced011d0d20008ccbc0663dc09` work point | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 58 | |
+| `474d8790d011f8d10008cabc0663dc09` body reference | 10, 11, 12, 13 | 6, 18, 30, 34 | |
+| `42df52ced011d0d20008ccbc0663dc09` work plane | 10, 11, 12, 13 | 6, 18, 30, 34, 38, 46, 58, 62 | |
+| `896cf08ed1113c0460007cb801f31bb0` work axis | 10, 11, 12, 13 | 6, 18, 30, 34, 38, 46, 58, 70 | |
+| `3edf52ced011d0d20008ccbc0663dc09` work point | 10, 11, 12, 13 | 6, 18, 30, 34, 38, 46, 58 | |
 | `1641d6aad211db2c00083eab1b14dc09` fillet edge set | 10, 12, 13 | 6, 18, 30, 34, 38 | |
 | `dae9481bd211dc2c00083eab1b14dc09`, `82695c37d111516b0008a1ba32a3dc09`, `ccb59f50d1114f6b0008a1ba32a3dc09` fillet edge sets, edge item, face item | 10, 12, 13 | 6, 18, 30, 34, 38 | |
-| `21750fccd1112780e38619962259017a` kernel-entity link | 10, 12, 13 | 6 | |
+| `21750fccd1112780e38619962259017a` kernel-entity link | 10, 11, 12, 13 | 6 | |
 | `bc204162d2119b0b60006ab760fec3b0`, `f0cd305cd2113f0d60006ab760fec3b0`, `f6cd305cd2113f0d60006ab760fec3b0` base units | 10, 12, 13 | 6, 10, 30, 34 | |
 | `f679a7f8d2118f09c0005a9a2378d04f` inch base unit | 10, 13 | 6, 10, 30, 34 | |
 | `23009d5fd2118e09c0005a9a2378d04f` dimensionless base unit | 10, 12 | 6, 10, 30, 34 | |
@@ -649,7 +647,7 @@ In PmDc and PmBRep segment major versions 10, 12, and 13, each class layer of a 
 | `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 10, 12, 13 | 6, 10 | |
 | `164d8790d011f8d10008cabc0663dc09` model root | 13 | 6, 18 | 106, 94, 74, 50 |
 | `164d8790d011f8d10008cabc0663dc09` model root | 10 | 6, 18 | 170, 162, 142, 50 |
-| `164d8790d011f8d10008cabc0663dc09` model root | 12 | 6, 18 | 170, 162, 142, 54 |
+| `164d8790d011f8d10008cabc0663dc09` model root | 11, 12 | 6, 18 | 170, 162, 142, 54 |
 | `114d8790d011f8d10008cabc0663dc09` planar sketch | 10, 12, 13 | 6, 18, 30, 38, 42, 46 | 20 |
 | `184d8790d011f8d10008cabc0663dc09` sketch transform | 10, 12, 13 | 6, 18, 30, 34 | |
 | `35df52ced011d0d20008ccbc0663dc09` planar point | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 54 | |
@@ -660,7 +658,7 @@ In PmDc and PmBRep segment major versions 10, 12, and 13, each class layer of a 
 | `514d8790d011f8d10008cabc0663dc09` edge collection | 10, 12, 13 | 6, 18, 30, 34, 38 | |
 | `b1226593d2115359a00021803603c8c9` hole center-point selection | 10, 12, 13 | 6, 18, 30, 34, 38 | |
 | `2c9256724d4d6d709427fd964d84df16` hole placement | 10 | 6, 18, 30, 34 | |
-| `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 12, 13 | 6, 18 | |
+| `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 11, 12, 13 | 6, 18 | |
 | `264d8790d011f8d10008cabc0663dc09` parameter | 10, 12, 13 | 6, 18, 30, 34, 38 | 32 |
 | `284d8790d011f8d10008cabc0663dc09` Boolean | 10, 12, 13 | 6, 18, 30, 34, 38 | |
 | `9f8f2a40d21120e66000aaabc8433cb0` Boolean | 10 | 6, 18, 30, 34, 38 | 4 |
@@ -668,7 +666,7 @@ In PmDc and PmBRep segment major versions 10, 12, and 13, each class layer of a 
 | `71f23ed8d2115094a00049803603c8c9` feature dimensions | 10, 12, 13 | 6, 18, 30, 34 | |
 | `b1377779d2116794a00049803603c8c9` feature parameter dimension | 10, 12, 13 | 6 | |
 | `40df52ced011d0d20008ccbc0663dc09` direction | 10, 12, 13 | 6, 18, 30, 34, 38, 46 | 28 |
-| `dfd51dbbd1116e72000817bd0663dc09` RDx variable | 10, 12, 13 | 6, 18, 30, 34, 38 | 12 |
+| `dfd51dbbd1116e72000817bd0663dc09` RDx variable | 10, 11, 12, 13 | 6, 18, 30, 34, 38 | 12 |
 | `047aa7f8d2118f09c0005a9a2378d04f` value expression | 10, 12, 13 | 6, 14 | |
 | `057aa7f8d2118f09c0005a9a2378d04f` parameter-reference expression | 10, 12 | 6, 14 | |
 | `0c7aa7f8d2118f09c0005a9a2378d04f` unary-minus expression | 10, 12 | 6, 14, 22 | |
@@ -686,7 +684,7 @@ In a content record, the first two class-offset words follow `header_id` and `fl
 
 Some fields of the segment-major-15 layout are not present in these versions. A parameter has no `name_value` field; its name value is 0. An RDx variable has no name value; its two u32 values after `name` are the nominal value and the model value, and its name value is 0. A value expression has no `value_state` field; its state is 0. A Boolean of type `284d8790d011f8d10008cabc0663dc09` or `9f8f2a40d21120e66000aaabc8433cb0` stores no name and no name value: the value byte follows the content header, and the Boolean has an empty name and name value 0. In segment major version 10, a fillet edge set stores the edge-collection, radius, and selection-mode references and no continuity reference. In segment major version 10, a planar sketch stores `count_value` as a u16, and an entity-style link stores `value` and `associative_id` as u16 values. A planar sketch of these versions stores no trailing type-2 list. An extent enumeration stores type value 10. In segment major version 10, a hole-form enumeration stores type value 2. The enumeration values have the segment-major-15 meanings.
 
-In segment major version 10, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then five u32 values. The segment name, the scale, and the terminal value follow as in the segment-major-15 layout. Value 4 is the parameter-table reference, and value 9 is null or repeats it. In segment major version 12, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then four u32 values. The segment name, the scale, and the terminal value follow, then one further u32 whose role is not established (DE-05). Value 4 is the parameter-table reference, and value 9 is null or repeats it.
+In segment major version 10, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then five u32 values. The segment name, the scale, and the terminal value follow as in the segment-major-15 layout. Value 4 is the parameter-table reference, and value 9 is null or repeats it. In segment major versions 11 and 12, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then four u32 values. The segment name, the scale, and the terminal value follow, then one further u32 whose role is not established (DE-05). Value 4 is the parameter-table reference, and value 9 is null or repeats it.
 
 In these versions, a reference counts the stored records of its segment (section 4). A PmDc record of a type or version that the table does not list, or whose listed positions do not hold their own offsets, has no grammar in this specification. Its stored bytes are retained, and a reference to it selects no typed record. A PmBRep record of these versions is read through the same word removal; of its types, only the `21750fccd1112780e38619962259017a` kernel-entity link has a table row, and its other records keep their stored bytes. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major versions 10 and 12. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
 

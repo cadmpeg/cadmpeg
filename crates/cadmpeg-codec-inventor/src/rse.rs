@@ -104,8 +104,8 @@ impl MetaStreamDeclaration {
     pub(crate) const VERIFIED_MARKER: &'static str = "RSe Meta Stream Version 8";
     /// The one version word this codec implements a segment metadata grammar for.
     pub(crate) const VERIFIED_VERSION: u16 = 8;
-    /// The version whose header stores a `u32` value before each timestamp.
-    pub(crate) const STAMPED_TIMESTAMP_VERSION: u16 = 5;
+    /// The versions whose header stores a `u32` value before each timestamp.
+    pub(crate) const STAMPED_TIMESTAMP_VERSIONS: [u16; 2] = [5, 6];
 
     pub(crate) fn is_verified(&self) -> bool {
         self.marker == Self::VERIFIED_MARKER && self.version == Self::VERIFIED_VERSION
@@ -921,9 +921,10 @@ fn parse_meta_stream_v8<'a>(
     let mut segment_id = [0; 16];
     segment_id.copy_from_slice(cursor.take(16, "segment id")?);
     let state_words = cursor.u32_array("state words")?;
-    // A version-5 header stores a `u32` value before each timestamp string.
-    // The values have no native field; the reader frames them and goes on.
-    let stamped = declared.version == MetaStreamDeclaration::STAMPED_TIMESTAMP_VERSION;
+    // A version-5 or version-6 header stores a `u32` value before each
+    // timestamp string. The values have no native field; the reader frames
+    // them and goes on.
+    let stamped = MetaStreamDeclaration::STAMPED_TIMESTAMP_VERSIONS.contains(&declared.version);
     if stamped {
         cursor.u32("creation timestamp value")?;
     }
@@ -1387,7 +1388,7 @@ mod tests {
     #[test]
     fn class_offset_profile_carriers_reach_their_own_reader() {
         let payload = vec![0x35; 48];
-        for major in [10, 12, 13] {
+        for major in [10, 11, 12, 13] {
             let records = [
                 (crate::kernel::KERNEL_RECORD_TYPE_ID, payload.clone()),
                 ([0x39; 16], vec![0x27; 24]),
@@ -1448,7 +1449,7 @@ mod tests {
         marked.extend_from_slice(&plain[..6]);
         marked.extend_from_slice(&6u32.to_le_bytes());
         marked.extend_from_slice(&plain[6..]);
-        for major in [10, 12, 13] {
+        for major in [10, 11, 12, 13] {
             let bytes =
                 crate::test_support::test_fixtures::primary_envelope_fixture_with_brep_records(
                     &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
@@ -1610,6 +1611,24 @@ mod tests {
     }
 
     #[test]
+    fn meta_stream_v6_frames_a_value_before_each_timestamp() {
+        let bytes = meta_v6_fixture();
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic metadata stream fits policy");
+        let SegmentMetaState::Parsed(meta) =
+            parse_meta_stream(&ctx, root).expect("synthetic metadata stream parses")
+        else {
+            panic!("version-six metadata state")
+        };
+        assert_eq!(meta.declared.version, 6);
+        assert_eq!(meta.state_words, [5, 6, 7]);
+        assert_eq!(meta.created, "created");
+        assert_eq!(meta.modified, "modified");
+        assert_eq!(meta.tables.blocks.len(), 2);
+    }
+
+    #[test]
     fn segment_streams_are_rse_or_band_storage_children() {
         assert_eq!(
             segment_stream_child("RSeStorage/Mseg"),
@@ -1734,9 +1753,17 @@ mod tests {
     }
 
     fn meta_v5_fixture() -> Vec<u8> {
+        stamped_meta_fixture(5, b"RSe Meta Stream Version 5")
+    }
+
+    fn meta_v6_fixture() -> Vec<u8> {
+        stamped_meta_fixture(6, b"RSe Meta Stream Version 6")
+    }
+
+    fn stamped_meta_fixture(version: u16, marker: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::new();
-        push_bytes(&mut bytes, b"RSe Meta Stream Version 5");
-        bytes.extend_from_slice(&5_u16.to_le_bytes());
+        push_bytes(&mut bytes, marker);
+        bytes.extend_from_slice(&version.to_le_bytes());
         for value in 1_u32..=4 {
             bytes.extend_from_slice(&value.to_le_bytes());
         }

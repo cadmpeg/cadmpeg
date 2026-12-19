@@ -82,22 +82,44 @@ fn segment_major_versions_25_through_27_read_the_two_stamp_header() {
 
 #[test]
 fn a_pmdc_segment_version_without_a_grammar_reports_its_unread_records() {
-    for version in [11, 14] {
-        let decoded = decode_at(version, &[-1, -1]);
-        assert!(parameter_names(&decoded).is_empty(), "version {version}");
-        let unread = version_unread_losses(&decoded);
-        let [loss] = unread.as_slice() else {
-            panic!(
-                "version {version}: one version loss: {:#?}",
-                decoded.report().losses
-            )
-        };
-        assert!(
-            loss.message
-                .contains(&format!("segment major version {version}"))
-                && loss.message.contains("6 stored record(s)"),
-            "version {version}: {}",
-            loss.message
-        );
-    }
+    let version = 14;
+    let decoded = decode_at(version, &[-1, -1]);
+    assert!(parameter_names(&decoded).is_empty(), "version {version}");
+    let unread = version_unread_losses(&decoded);
+    let [loss] = unread.as_slice() else {
+        panic!(
+            "version {version}: one version loss: {:#?}",
+            decoded.report().losses
+        )
+    };
+    assert!(
+        loss.message
+            .contains(&format!("segment major version {version}"))
+            && loss.message.contains("6 stored record(s)"),
+        "version {version}: {}",
+        loss.message
+    );
+}
+
+#[test]
+fn a_version_11_segment_without_class_offset_words_retains_its_records() {
+    let decoded = decode_at(11, &[-1, -1]);
+    assert!(parameter_names(&decoded).is_empty(), "version 11");
+    assert!(
+        version_unread_losses(&decoded).is_empty(),
+        "version 11 has a record grammar: {:#?}",
+        decoded.report().losses
+    );
+    let retained = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == InventorLossCode::RsePmDcRecordUnread.kind())
+        .count();
+    assert_eq!(
+        retained,
+        1,
+        "version 11: one retained-records loss: {:#?}",
+        decoded.report().losses
+    );
 }

@@ -185,18 +185,10 @@ pub(crate) mod kernel_carrier_header {
     pub(crate) const SCHEMA: usize = 10;
 }
 
-/// Byte offsets for the `kernel_carrier_header_schema_29` record.
-///
-/// Spec §5. Record length 22 B.
-pub(crate) mod kernel_carrier_header_schema_29 {
-    /// Record length in bytes. Spec §5.
-    pub(crate) const LEN: usize = 22;
-}
-
-/// Byte offsets for the `kernel_carrier_footer_schema_29` record.
+/// Byte offsets for the `kernel_carrier_footer_class_offsets` record.
 ///
 /// Spec §5. Record length 16 B.
-pub(crate) mod kernel_carrier_footer_schema_29 {
+pub(crate) mod kernel_carrier_footer_class_offsets {
     /// Record length in bytes. Spec §5.
     pub(crate) const LEN: usize = 16;
     /// Offset of `kernel_end` (`u32`, little-endian). Spec §5.
@@ -948,10 +940,10 @@ pub(crate) mod long_meta_reference_prefix {
     pub(crate) const LEN: usize = 48;
 }
 
-/// Byte offsets for the `profile_carrier_header_class_offsets` record.
+/// Byte offsets for the `kernel_carrier_header_class_offsets` record.
 ///
 /// Spec §5. Record length 22 B.
-pub(crate) mod profile_carrier_header_class_offsets {
+pub(crate) mod kernel_carrier_header_class_offsets {
     /// Record length in bytes. Spec §5.
     pub(crate) const LEN: usize = 22;
     /// Offset of `header_state` (`u32`, little-endian). Spec §5.

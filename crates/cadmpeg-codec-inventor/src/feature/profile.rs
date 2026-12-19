@@ -177,7 +177,7 @@ fn decode_profile_body(
     payload_offset: u64,
     version: u8,
 ) -> Result<Result<ProfileBody, ResourceLimit>, CodecError> {
-    let carrier = crate::kernel::parse_profile_carrier(
+    let carrier = crate::kernel::parse_carrier(
         payload,
         segment_token,
         record_ordinal,

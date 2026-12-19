@@ -64,11 +64,12 @@ fn the_layout_table_identifiers_round_trip() {
 }
 
 #[test]
-fn only_segment_majors_10_12_and_13_store_class_offsets() {
+fn only_segment_majors_10_through_13_store_class_offsets() {
     assert!(stores_class_offsets(10));
+    assert!(stores_class_offsets(11));
     assert!(stores_class_offsets(12));
     assert!(stores_class_offsets(13));
-    for version in [9, 11, 14, 15, 16, 31] {
+    for version in [9, 14, 15, 16, 31] {
         assert!(!stores_class_offsets(version));
     }
 }
