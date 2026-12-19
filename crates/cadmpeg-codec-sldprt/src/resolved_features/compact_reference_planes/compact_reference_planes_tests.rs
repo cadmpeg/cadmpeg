@@ -406,6 +406,22 @@ fn a_rotated_second_frame_can_translate_within_the_sketch_plane() {
     assert_eq!(placed(&record(&[-0.11, 0.0, 0.0])), (None, false));
 }
 
+/// The rotated second frame of a principal-plane component record stores a
+/// zero translation (`sldprt.md` §2): a record with a translation within the
+/// sketch plane places no profile.
+#[test]
+fn a_principal_rotated_second_frame_with_a_translation_reads_no_record() {
+    use crate::layout::compact_principal_plane_component_second_rotation as layout;
+    let mut record = principal_record_bytes(2, TOP_TURNED, Second::Rotation(QUARTER_TURN));
+    assert!(CompactReferencePlaneIndex::new(&record)
+        .principal_profile_plane(0, record.len())
+        .is_some());
+    record[layout::SECOND_TRANSLATION..layout::SECOND_TRANSLATION + 8]
+        .copy_from_slice(&0.01f64.to_le_bytes());
+    let index = CompactReferencePlaneIndex::new(&record);
+    assert_eq!(index.principal_profile_plane(0, record.len()), None);
+}
+
 /// Two profiles on the same frame, one whose record turns it by a half turn
 /// and one whose record does not, each read the mark of their own record.
 #[test]
