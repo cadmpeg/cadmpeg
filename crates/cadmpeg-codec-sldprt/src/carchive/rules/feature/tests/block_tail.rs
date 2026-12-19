@@ -541,3 +541,24 @@ fn a_cosmetic_thread_block_tail_before_11000_with_another_object_charges_the_lay
         assert_eq!(assumptions, 1, "{version}");
     }
 }
+
+/// The byte before a block tail's `ff ff 00 00` can be `1` in place of `0`;
+/// another value is no tail.
+#[test]
+fn a_block_tail_string_can_be_followed_by_byte_one() {
+    use super::super::tailat;
+    let tail = |flag: u8| {
+        let mut bytes = vec![0xff, 0xfe, 0xff, 0x00, flag, 0xff, 0xff, 0x00, 0x00];
+        bytes.resize(4 + 54, 0);
+        bytes.extend([0x02, 0x00]);
+        bytes
+    };
+    for (flag, read) in [(0, true), (1, true), (2, false)] {
+        let bytes = tail(flag);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert_eq!(tailat(&reader, 0), Ok(read.then_some(4)), "{flag}");
+    }
+}

@@ -2006,7 +2006,7 @@ The tail of the block has offsets from the end of the +55 string:
 
 | Offset | Field |
 | --- | --- |
-| +0 | `00 ff ff 00 00` |
+| +0 | a byte `0` or `1`, then `ff ff 00 00` |
 | +5 | one byte, `01` or `03` |
 | +6 | eight `ff` bytes |
 | +14 | little-endian f32 `-1` |
