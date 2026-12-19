@@ -84,6 +84,7 @@ const fn stores_component_instances(version: u8) -> bool {
 }
 
 pub(crate) mod constraints;
+pub(crate) mod work_geometry;
 
 #[derive(Debug)]
 pub(crate) struct AssemblyInventory<'a> {

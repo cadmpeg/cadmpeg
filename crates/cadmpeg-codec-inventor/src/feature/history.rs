@@ -44,7 +44,7 @@ pub(crate) enum HistoryNodeKind {
 pub(crate) enum WorkGeometryHolder {
     /// A work item of the user, listed at the top or inside a feature.
     User,
-    /// The part's own planes, axes, and point, held by the origin folder.
+    /// The document's own planes, axes, and point, held by the origin folder.
     OriginFolder,
     /// An item of a user coordinate system.
     CoordinateSystem,

@@ -1658,7 +1658,10 @@ fn f64_triple(
     Ok([cursor.f64(field)?, cursor.f64(field)?, cursor.f64(field)?])
 }
 
-fn parse_work_plane(source: View<'_>, version: u8) -> Result<PmDcWorkPlanePayload, CodecError> {
+pub(crate) fn parse_work_plane(
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcWorkPlanePayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = content_header(&mut cursor, version)?;
     let entity_flags = cursor.u32("work plane entity flags")?;
@@ -1690,7 +1693,7 @@ fn parse_work_plane(source: View<'_>, version: u8) -> Result<PmDcWorkPlanePayloa
     })
 }
 
-fn parse_work_axis(
+pub(crate) fn parse_work_axis(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
@@ -1729,7 +1732,7 @@ fn parse_work_axis(
     ))
 }
 
-fn parse_work_point(
+pub(crate) fn parse_work_point(
     _: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
@@ -2009,7 +2012,7 @@ fn linked_header(cursor: &mut Cursor<'_>, version: u8) -> Result<PmDcLinkedHeade
     })
 }
 
-fn parse_label(
+pub(crate) fn parse_label(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
@@ -5593,6 +5596,7 @@ pub(crate) mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
         };
         let sketch = crate::sketch::SketchInventory {
             projection_links: Vec::new(),

@@ -967,6 +967,14 @@ fn decode_container<'a>(
     let nodes = projected
         .as_ref()
         .map_or(&[][..], |projected| projected.nodes.as_slice());
+    let mut history_nodes = nodes.to_vec();
+    if document_kind == DocumentKind::Assembly && delivered >= DecodeDepth::Design {
+        history_nodes.extend(crate::assembly::work_geometry::nodes(
+            ctx,
+            &design_inventory,
+            &mut losses,
+        )?);
+    }
     let mut stored_body_losses = Vec::new();
     let mut stored_options = BTreeMap::new();
     if delivered >= DecodeDepth::Design && (!body_keys.is_empty() || result_states.is_some()) {
@@ -1527,8 +1535,8 @@ fn decode_container<'a>(
         losses.extend(unresolved.bend_part_losses);
         losses.extend(unresolved.plate_losses);
         losses.extend(unresolved.mirror_losses);
-        losses.extend(crate::feature::work_plane::native_losses(read.nodes));
-        losses.extend(crate::feature::work_geometry::native_losses(read.nodes));
+        losses.extend(crate::feature::work_plane::native_losses(&history_nodes));
+        losses.extend(crate::feature::work_geometry::native_losses(&history_nodes));
         if delivered >= DecodeDepth::Design {
             losses.extend(crate::feature::pattern::native_losses(
                 feature_inventory.pattern_features.iter(),
@@ -2249,7 +2257,7 @@ fn decode_container<'a>(
                         text_parameters: &projected.text_parameters,
                         sketches: &projected.sketches.reads,
                         nodes: Nodes {
-                            nodes,
+                            nodes: &history_nodes,
                             operations: &projected_operations,
                         },
                     };
@@ -2288,7 +2296,7 @@ fn decode_container<'a>(
                     text_parameters: &projected.text_parameters,
                     sketches: &projected.sketches.reads,
                     nodes: Nodes {
-                        nodes,
+                        nodes: &history_nodes,
                         operations: &projected_operations,
                     },
                 },

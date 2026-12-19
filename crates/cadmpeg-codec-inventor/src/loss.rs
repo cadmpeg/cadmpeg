@@ -416,7 +416,9 @@ pub(crate) enum InventorLossCode {
     ParameterExpressionNative,
     /// Parameter records whose root literal has a base-unit type read by record layout only carry their value and no expression text.
     ParameterUnitLayoutAssumed,
-    /// Parameter records whose parameter table has no established owning model. An assembly's `AmDc` segment stores no model root, so every parameter of the segment is here (AS-05).
+    /// Parameter records whose parameter table has no established owning
+    /// model. An assembly parameter whose table node does not name the
+    /// segment's browser root is here (AS-05).
     ParameterScopeUnresolved,
     /// Parameter records whose stored formula does not reproduce their stored
     /// value carry that value as a literal expression.
@@ -488,6 +490,10 @@ pub(crate) enum InventorLossCode {
     /// by the occurrences the decode transferred; the constraint stays in
     /// the native records.
     AssemblyConstraintNotSatisfied,
+    /// An assembly feature item of the browser tree stays in the native
+    /// records: the join that states the occurrence the feature changes and
+    /// the coordinates of its changed solid is not established.
+    AssemblyFeatureNative,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -845,6 +851,7 @@ impl InventorLossCode {
             Self::AssemblyConstraintGeometryNative => "assembly.constraint-geometry-native",
             Self::AssemblyConstraintLimitsNative => "assembly.constraint-limits-native",
             Self::AssemblyConstraintNotSatisfied => "assembly.constraint-not-satisfied",
+            Self::AssemblyFeatureNative => "assembly.feature-native",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -1125,7 +1132,8 @@ impl InventorLossCode {
             Self::AssemblyConstraintPathNative => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintKindNative
             | Self::AssemblyConstraintOperandsNative
-            | Self::AssemblyConstraintLimitsNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::AssemblyConstraintLimitsNative
+            | Self::AssemblyFeatureNative => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblySuppressionAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -1393,6 +1401,7 @@ mod tests {
                 "assembly.constraint-geometry-native",
                 "assembly.constraint-limits-native",
                 "assembly.constraint-not-satisfied",
+                "assembly.feature-native",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
