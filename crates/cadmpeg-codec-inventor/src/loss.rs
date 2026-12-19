@@ -103,8 +103,6 @@ pub(crate) enum InventorLossCode {
     SketchEllipseCurveNative,
     /// A midpoint relation retains unresolved curve locus semantics.
     SketchMidpointCurveNative,
-    /// The unqualified midpoint header parameter word 16 is read as naming no parameter.
-    SketchMidpointParameterAssumed,
     /// A spatial sketch member record has a kind that is not read, did not
     /// parse exactly, resolves to no transferable curve, or carries a role
     /// whose point position disagrees with its curve; it stays native.
@@ -630,7 +628,6 @@ impl InventorLossCode {
             Self::SketchSplineCurveNative => "sketch.spline-curve-native",
             Self::SketchEllipseCurveNative => "sketch.ellipse-curve-native",
             Self::SketchMidpointCurveNative => "sketch.midpoint-curve-native",
-            Self::SketchMidpointParameterAssumed => "sketch.midpoint-parameter-assumed",
             Self::SketchSpatialMemberNative => "sketch.spatial-member-native",
             Self::SketchSpatialConstraintNative => "sketch.spatial-constraint-native",
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
@@ -1097,7 +1094,6 @@ impl InventorLossCode {
             | Self::SketchSplineCurveNative
             | Self::SketchEllipseCurveNative
             | Self::SketchMidpointCurveNative
-            | Self::SketchMidpointParameterAssumed
             | Self::SketchSpatialMemberNative
             | Self::SketchSpatialConstraintNative
             | Self::FeatureStateUnresolved
@@ -1254,7 +1250,6 @@ mod tests {
                 "sketch.spline-curve-native",
                 "sketch.ellipse-curve-native",
                 "sketch.midpoint-curve-native",
-                "sketch.midpoint-parameter-assumed",
                 "sketch.spatial-member-native",
                 "sketch.spatial-constraint-native",
                 "feature.profile-body-undecoded",

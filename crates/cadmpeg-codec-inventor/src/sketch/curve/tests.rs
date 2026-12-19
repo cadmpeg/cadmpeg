@@ -351,7 +351,7 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             matches!(design.design.relation, SketchRelation::Midpoint { .. }),
             admitted
         );
-        let mut inventory = SketchInventory {
+        let inventory = SketchInventory {
             projection_links: Vec::new(),
             edge_items: Vec::new(),
             selector_sources: Vec::new(),
@@ -364,25 +364,8 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             issues: Vec::new(),
         };
         let losses = relation_losses(&inventory);
-        let assumed = admitted && parameter == 16;
-        assert_eq!(losses.len(), usize::from(!admitted || assumed));
-        if assumed {
-            assert_eq!(
-                losses[0].code.local_code(),
-                InventorLossCode::SketchMidpointParameterAssumed.code()
-            );
-            assert!(losses[0].message.contains(
-                "unqualified midpoint constraint-header parameter word 16 as naming no parameter"
-            ));
-            let mut second = inventory.constraints[0].clone();
-            second.identity.record_ordinal += 1;
-            inventory.constraints.push(second);
-            let losses = relation_losses(&inventory);
-            assert_eq!(losses.len(), 2);
-            assert!(losses.iter().all(|loss| {
-                loss.code.local_code() == InventorLossCode::SketchMidpointParameterAssumed.code()
-            }));
-        } else if !admitted {
+        assert_eq!(losses.len(), usize::from(!admitted));
+        if !admitted {
             let loss = &losses[0];
             assert_eq!(
                 loss.code.local_code(),
