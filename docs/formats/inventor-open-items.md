@@ -342,7 +342,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Which records join an extrusion's stored planar termination surface to its selected input-body face and history revision? What roles do the other surface reference, state, and value forms have?
 
-**Known.** The zero-control face-surface form in section 13 stores three null references and a complete plane frame. The target source distinguishes this stored face surface from a work plane or work point. Its body-face identity stays native with `feature.extrusion-target-face-native`, once per face-surface start or termination. A zero-control parametric surface of form 29 or 73 in the termination slot terminates an extent-7 or extent-6 extrusion at a native face selection of the surface record. Extent 6 retains its independent stored start plane. A face item's selector joins a stored face revision by the rule of section 13.
+**Known.** The zero-control face-surface form in section 13 stores three null references and a complete plane frame. The target source distinguishes this stored face surface from a work plane or work point. Its body-face identity stays native with `feature.extrusion-target-face-native`, once per face-surface start or termination. A zero-control parametric surface of form 29 or 73 in the termination slot terminates an extent-7 or extent-6 extrusion at a native face selection of the surface record. Extent 6 retains its independent stored start plane. A face item stores one nonzero index value and no carrier; the record that joins that value to the selected face is not decoded. A value-0 termination flag with a face item in slot 12 and no surface terminates an extent-7 extrusion at a native face selection of that item, and its body-face identity stays native with `feature.extrusion-target-face-native` as well.
 
 **Need.** A face identity for the stored termination surface requires its selector and the input-body revision of the selected face. A parametric termination surface requires the record that identifies its face; its class parameters do not. Other surface controls require their selection, frame, and polarity roles.
 
@@ -597,6 +597,14 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** The word follows `value:f64` and precedes a current-version `value_state:u32`. Values 0, 1, 2, 3, 4, 6, 8, 14, and `0xffff` occur, and 0 is the common value. The word does not state a count of decimals: numbers of the degree base unit carry 1 with a whole-degree value. It changes neither a parameter's model value nor the text of the literal it belongs to.
 
 **Need.** Save a part with one parameter whose formula is one number. Change only the unit the number is typed in between saves, and then only the displayed decimal count of the same value. Compare the word with the number's unit definition and with the text the program shows.
+
+### DE-53. Extent-12 start record that is not a plane, and its slot-30 Boolean
+
+**Question.** How does an extent-12 side start and end when its start record is not a plane, and what does the Boolean in slot 30 state?
+
+**Known.** An extent-12 side starts at the work plane in slot 8 or at the model face of the termination flag in slot 10 and the plane surface in slot 17, and runs the slot-4 length along the travel direction of slot 2 with the slot-3 reversal. The reader resolves a start record only through a work plane or a form-25 plane surface; a start record of another surface form leaves the extent unread. A Boolean in slot 30 occurs on extent-12 records only. Its construction meaning is not established: it is true and false on records that start at a stored face or at a work plane under either slot-3 value, so it states neither the start form nor the polarity. The reader charges `feature.extrusion-start-control-unread` once per extent-12 record.
+
+**Need.** Save an extent-12 side whose start face is a curved face, and the same body with slot 30 set to each value, then compare the walls of the stored solid. The start face of such a side would also show whether its offset follows the sketch normal.
 
 ## 5. Adjacent envelopes
 

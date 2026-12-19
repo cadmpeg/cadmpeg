@@ -73,9 +73,10 @@ fn a_parametric_face_target_is_a_native_face_termination() {
         let Extent::One(side) = extent else {
             panic!("one-sided extrusion");
         };
-        let Termination::ToFace { native } = &side.termination else {
+        let Termination::ToFace { native, source } = &side.termination else {
             panic!("native face termination")
         };
+        assert_eq!(*source, crate::feature::operation::FaceSelection::Surface);
         assert_eq!(*native, parametric_surface(21, form).id());
         let definition = &feature;
         assert_eq!(
@@ -281,7 +282,7 @@ fn from_plane_to_parametric_face_retains_both_targets() {
                 panic!("one-sided extent")
             };
             assert!(
-                matches!(&side.termination, Termination::ToFace { native } if *native == target.id())
+                matches!(&side.termination, Termination::ToFace { native, source } if *native == target.id() && *source == crate::feature::operation::FaceSelection::Surface)
             );
         }
     }

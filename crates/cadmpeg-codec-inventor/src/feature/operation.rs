@@ -84,6 +84,16 @@ pub(crate) struct PlaneTarget {
     pub(crate) source: PlaneSource,
 }
 
+/// The stored record that names a face termination.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum FaceSelection {
+    /// A parametric surface record whose class parameters do not identify the
+    /// selected face.
+    Surface,
+    /// A face item that names the selected face by its stored selector.
+    Item,
+}
+
 /// Where one side of an extrusion stops.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Termination {
@@ -92,7 +102,10 @@ pub(crate) enum Termination {
     Blind(NonZeroLength),
     ThroughAll,
     ToPlane(PlaneTarget),
-    ToFace { native: String },
+    ToFace {
+        native: String,
+        source: FaceSelection,
+    },
 }
 
 /// One extrusion side: where it stops, and the draft the record stores.

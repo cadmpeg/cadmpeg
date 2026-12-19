@@ -153,6 +153,8 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceExtrusionSolidBoundAssumed,
     /// An extrusion target face retains its stored surface record without a resolved body-face identity.
     FeatureExtrusionTargetFaceNative,
+    /// The start-plane Boolean of a length-from-a-start-plane extent has no established construction meaning.
+    FeatureExtrusionStartControlUnread,
     /// Rectangular patterns retain construction operands outside the fixed-spacing feature form.
     FeatureRectangularPatternOperandsNative,
     /// A rectangular pattern with the Adjust or Optimized option is read as translated copies of its seeds.
@@ -549,6 +551,7 @@ impl InventorLossCode {
                 "feature.surface-extrusion-solid-bound-assumed"
             }
             Self::FeatureExtrusionTargetFaceNative => "feature.extrusion-target-face-native",
+            Self::FeatureExtrusionStartControlUnread => "feature.extrusion-start-control-unread",
             Self::FeatureOperationGraphOpen => "feature.operation-graph-open",
             Self::FeatureEdgeSelectionEmptyItemsNative => {
                 "feature.edge-selection-empty-items-native"
@@ -821,6 +824,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceExtrusionPolarityAssumed
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
+            | Self::FeatureExtrusionStartControlUnread
             | Self::FeatureRectangularPatternOperandsNative
             | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureCircularPatternOperandsNative
@@ -1084,6 +1088,7 @@ mod tests {
                 "feature.surface-extrusion-polarity-assumed",
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
+                "feature.extrusion-start-control-unread",
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
                 "feature.circular-pattern-operands-native",
