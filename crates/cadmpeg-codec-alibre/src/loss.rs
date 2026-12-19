@@ -128,7 +128,7 @@ pub(crate) enum AlibreLossCode {
     AssemblyUnitUnverified,
     /// The origin datums of the assembly are missing or are not the standard frame at the origin.
     AssemblyDatumsUnread,
-    /// A component states document tolerances that differ from those of the assembly, which keeps its own.
+    /// A component states a tighter document tolerance than the assembly, which states the largest of its components.
     AssemblyMemberToleranceUnmerged,
     /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the solved placements do not hold the value of the mate.
     AssemblyConstraintUnresolved,
