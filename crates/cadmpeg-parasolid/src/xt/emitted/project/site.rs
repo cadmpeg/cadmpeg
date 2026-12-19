@@ -4492,6 +4492,7 @@ pub fn complete_boundaries(
     let refined = refined?;
     let blends = blends?;
     let derived = derived?;
+    crate::xt::driver::complete_blend_boundaries(ctx, decode)?;
     Ok(BoundaryCompletion {
         refined,
         blends,
