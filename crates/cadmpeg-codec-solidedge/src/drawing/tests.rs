@@ -49,7 +49,7 @@ fn group_order_and_missing_target_keep_resolved_sheets() {
     .unwrap();
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    transfer(&cluster, &types, &mut ir, &mut losses);
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
     assert_eq!(ir.model.drawings.len(), 3);
     let DrawingDefinition::Set(set) = &ir.model.drawings[2].definition else {
         panic!("set")
@@ -110,7 +110,7 @@ fn reordered_group_sets_tab_numbers() {
     );
     let types = TypeTable::parse(&table).unwrap();
     let mut ir = CadIr::empty();
-    transfer(&cluster, &types, &mut ir, &mut Vec::new());
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut Vec::new());
     let DrawingDefinition::Set(set) = &ir.model.drawings[3].definition else {
         panic!("set")
     };
@@ -225,7 +225,7 @@ fn transfer_view_form_at(
     let types = TypeTable::parse(&table).expect("type table");
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    transfer(&cluster, &types, &mut ir, &mut losses);
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
     (ir, losses)
 }
 
@@ -414,7 +414,7 @@ fn transfer_owned_views(lists: &[&[u32]]) -> (CadIr, Vec<LossNote>) {
     let types = TypeTable::parse(&table).expect("type table");
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    transfer(&cluster, &types, &mut ir, &mut losses);
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
     (ir, losses)
 }
 
@@ -689,7 +689,7 @@ fn transfer_attached_dimension_table(
     let types = TypeTable::parse(&table).expect("type table");
     let mut ir = CadIr::empty();
     let mut losses = Vec::new();
-    transfer(&cluster, &types, &mut ir, &mut losses);
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
     (ir, losses)
 }
 
@@ -830,7 +830,7 @@ fn view_table_lines_circle_and_unknown() {
             (cl::X, 0.1f64),
             (cl::Y, 0.2),
             (cl::DX, 1.0),
-            (cl::LENGTH, 0.3),
+            (cl::PARAMETER_END, 0.3),
         ] {
             body[at + offset..at + offset + 8].copy_from_slice(&value.to_le_bytes());
         }
@@ -875,7 +875,8 @@ fn curve_owners_pair_counts_and_keep_direct_route() {
         table[ct::COUNT..ct::COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
         table[ct::LEN] = 0x67;
         table[ct::LEN + cl::DX..ct::LEN + cl::DX + 8].copy_from_slice(&1f64.to_le_bytes());
-        table[ct::LEN + cl::LENGTH..ct::LEN + cl::LENGTH + 8].copy_from_slice(&1f64.to_le_bytes());
+        table[ct::LEN + cl::PARAMETER_END..ct::LEN + cl::PARAMETER_END + 8]
+            .copy_from_slice(&1f64.to_le_bytes());
         let mut objects = vec![Object {
             id: 9,
             form: 1,
@@ -908,6 +909,8 @@ fn curve_owners_pair_counts_and_keep_direct_route() {
             &cluster,
             &types,
             &std::collections::BTreeMap::default(),
+            &BTreeMap::new(),
+            None,
             &mut ir,
             &mut losses,
         );
@@ -995,6 +998,8 @@ fn view_table_orientation_transfers_model_axes() {
             &cluster,
             &types,
             &std::collections::BTreeMap::default(),
+            &BTreeMap::new(),
+            None,
             &mut ir,
             &mut losses,
         );
@@ -1050,6 +1055,7 @@ fn conics_preserve_radius_ratio_and_signed_sweep() {
     assert!(range.is_none());
     for end in [1.2f64, -1.2] {
         let mut raw = synthetic_conic(0x74, 1.0, ca::LEN);
+        raw[cp::FLAG] = u8::from(end > 0.0);
         raw[ca::END..ca::END + 8].copy_from_slice(&end.to_le_bytes());
         let (size, entries) = curve_record(&raw).expect("arc");
         assert_eq!(size, ca::LEN);
@@ -1129,7 +1135,8 @@ fn secondary_list_keeps_hidden_silhouette() {
     let at = ct::LEN + 4;
     body[at] = 0x67;
     body[at + cl::DX..at + cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
-    body[at + cl::LENGTH..at + cl::LENGTH + 8].copy_from_slice(&0.012f64.to_le_bytes());
+    body[at + cl::PARAMETER_END..at + cl::PARAMETER_END + 8]
+        .copy_from_slice(&0.012f64.to_le_bytes());
     body[at + cl::FLAG] = 2;
     let entries = table_curves(&body, &mut Vec::new());
     assert_eq!(entries.len(), 1);
@@ -1164,7 +1171,8 @@ fn truncated_secondary_list_keeps_its_readable_prefix() {
     let at = ct::LEN + 4;
     body[at] = 0x67;
     body[at + cl::DX..at + cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
-    body[at + cl::LENGTH..at + cl::LENGTH + 8].copy_from_slice(&0.012f64.to_le_bytes());
+    body[at + cl::PARAMETER_END..at + cl::PARAMETER_END + 8]
+        .copy_from_slice(&0.012f64.to_le_bytes());
     let mut losses = Vec::new();
     assert_eq!(table_curves(&body, &mut losses).len(), 1);
     assert_eq!(loss_count(&losses, "drawing.curve-unread"), 1);
@@ -1235,6 +1243,470 @@ fn non_linear_dimensions_keep_view_and_model_edge_targets() {
 }
 
 #[test]
+fn secondary_list_accepts_short_conic_records() {
+    for kind in [0x73, 0x74] {
+        let size = if kind == 0x73 { cc::LEN } else { ca::LEN };
+        let mut raw = synthetic_conic(kind, 1.0, size);
+        if kind == 0x74 {
+            raw[ca::END..ca::END + 8].copy_from_slice(&1.2f64.to_le_bytes());
+        }
+        let mut body = vec![0; ct::LEN];
+        body.extend_from_slice(&1u32.to_le_bytes());
+        body.extend_from_slice(&raw);
+        body.extend_from_slice(&[0, 0]);
+        let entries = table_curves(&body, &mut Vec::new());
+        assert_eq!(entries.len(), 1);
+        assert!(matches!(
+            entries[0].geometry,
+            DrawingCurveGeometry::Circle { .. } | DrawingCurveGeometry::Arc { .. }
+        ));
+    }
+}
+
+#[test]
+fn extended_prefix_uses_sentinel_before_curve_count() {
+    let mut body = vec![0; ct::LEN];
+    body[ct::COUNT..ct::COUNT + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    body.extend_from_slice(&[7; 19]);
+    body.extend_from_slice(&u32::MAX.to_le_bytes());
+    body.extend_from_slice(&1u32.to_le_bytes());
+    body.extend_from_slice(&synthetic_conic(0x73, 1.0, cc::LEN));
+    let mut losses = Vec::new();
+    let entries = table_curves(&body, &mut losses);
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(
+        entries[0].geometry,
+        DrawingCurveGeometry::Circle { .. }
+    ));
+    assert_eq!(charged(&losses, Loss::DrawingCurveAssumed), 2);
+}
+
+#[test]
+fn segmented_line_keeps_both_display_states_and_following_record() {
+    let mut raw = vec![0; cl::LEN - 4];
+    raw[0] = 0x67;
+    raw[cl::DX..cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    raw[cl::PARAMETER_END..cl::PARAMETER_END + 8].copy_from_slice(&0.04f64.to_le_bytes());
+    raw[cl::FLAG] = 6;
+    raw.extend_from_slice(&2u32.to_le_bytes());
+    raw.extend_from_slice(&[0, 1]);
+    raw.extend_from_slice(&0.01f64.to_le_bytes());
+    raw.extend_from_slice(&17u32.to_le_bytes());
+    let size = raw.len();
+    raw.extend_from_slice(&synthetic_conic(0x73, 1.0, cc::LEN));
+    let (read, curves) = curve_record(&raw).expect("segmented line");
+    assert_eq!(read, size);
+    assert_eq!(curves.len(), 2);
+    assert_eq!(curves[0].displayed, Some(true));
+    assert_eq!(curves[1].displayed, Some(false));
+    let DrawingCurveGeometry::Line { start, end } = curves[1].geometry else {
+        panic!("line")
+    };
+    assert_eq!(start.get(), [10.0, 0.0]);
+    assert_eq!(end.get(), [40.0, 0.0]);
+    assert_eq!(
+        curve_record(&raw[size..]).expect("following circle").0,
+        cc::LEN
+    );
+    assert!(curve_record(&raw[..size - 1]).is_none());
+}
+
+#[test]
+fn segmented_polynomial_keeps_exact_quadratic_halves() {
+    let mut raw = vec![0; sp::LEN];
+    raw[0] = 0x7f;
+    raw[sp::COUNT..][..4].copy_from_slice(&3u32.to_le_bytes());
+    for [x, y] in [[0.0f64, 0.0], [0.02, 0.02], [0.04, 0.0]] {
+        raw.extend_from_slice(&x.to_le_bytes());
+        raw.extend_from_slice(&y.to_le_bytes());
+    }
+    raw.extend_from_slice(&0u32.to_le_bytes());
+    raw.extend_from_slice(&6u32.to_le_bytes());
+    for knot in [0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0] {
+        raw.extend_from_slice(&knot.to_le_bytes());
+    }
+    let tail = raw.len();
+    raw.resize(tail + st::LEN - 4, 0);
+    raw[tail + st::ORDER] = 3;
+    raw[tail + st::POLYNOMIAL] = 1;
+    raw[tail + st::LEN - 5] = 6;
+    raw.extend_from_slice(&2u32.to_le_bytes());
+    raw.extend_from_slice(&[0, 1]);
+    raw.extend_from_slice(&0.5f64.to_le_bytes());
+    raw.extend_from_slice(&7u32.to_le_bytes());
+    let (size, curves) = curve_record(&raw).expect("segmented quadratic");
+    assert_eq!(size, raw.len());
+    assert_eq!(curves.len(), 2);
+    for (index, expected) in [
+        [[0.0, 0.0], [10.0, 10.0], [20.0, 10.0]],
+        [[20.0, 10.0], [30.0, 10.0], [40.0, 0.0]],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let DrawingCurveGeometry::Nurbs { nurbs } = &curves[index].geometry else {
+            panic!("NURBS")
+        };
+        assert_eq!(nurbs.degree(), 2);
+        let points = nurbs.control_points();
+        assert_eq!(points.len(), expected.len());
+        for (point, [u, v]) in points.iter().map(|p| p.get()).zip(expected) {
+            assert!((point.u - u).abs() < 1e-9 && (point.v - v).abs() < 1e-9);
+        }
+        assert_eq!(curves[index].displayed, Some(index == 0));
+    }
+}
+
+#[test]
+fn line_parameters_select_both_endpoints() {
+    let mut raw = vec![0; cl::LEN];
+    raw[0] = 0x67;
+    raw[cl::DX..cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    raw[cl::PARAMETER_START..cl::PARAMETER_START + 8].copy_from_slice(&(-0.01f64).to_le_bytes());
+    raw[cl::PARAMETER_END..cl::PARAMETER_END + 8].copy_from_slice(&0.02f64.to_le_bytes());
+    let (_, curves) = curve_record(&raw).expect("line interval");
+    let DrawingCurveGeometry::Line { start, end } = curves[0].geometry else {
+        panic!("line")
+    };
+    assert_eq!(start.get(), [-10.0, 0.0]);
+    assert_eq!(end.get(), [20.0, 0.0]);
+}
+
+#[test]
+fn segmented_arc_retains_clockwise_parameter_order() {
+    let mut raw = synthetic_conic(0x74, 1.0, ca::LEN - 4);
+    raw[ca::START..ca::START + 8].copy_from_slice(&1.2f64.to_le_bytes());
+    raw[ca::LEN - 5] = 6;
+    raw.extend_from_slice(&2u32.to_le_bytes());
+    raw.extend_from_slice(&[0, 1]);
+    raw.extend_from_slice(&0.7f64.to_le_bytes());
+    raw.extend_from_slice(&9u32.to_le_bytes());
+    let (size, curves) = curve_record(&raw).expect("clockwise segments");
+    assert_eq!(size, raw.len());
+    assert_eq!(curves.len(), 2);
+    let DrawingCurveGeometry::Arc {
+        start, middle, end, ..
+    } = curves[0].geometry
+    else {
+        panic!("arc")
+    };
+    assert!((start.get()[0] - 32.0 * 1.2f64.cos()).abs() < 1e-10);
+    assert!((middle.get()[0] - 32.0 * 0.95f64.cos()).abs() < 1e-10);
+    assert!((end.get()[0] - 32.0 * 0.7f64.cos()).abs() < 1e-10);
+}
+
+#[test]
+fn arc_header_direction_unwraps_the_zero_angle_boundary() {
+    for (flag, first, last, unwrapped) in [
+        (1, 5.5f64, 0.5f64, 0.5 + std::f64::consts::TAU),
+        (0, 0.5f64, 5.5f64, 5.5 - std::f64::consts::TAU),
+    ] {
+        let mut raw = synthetic_conic(0x74, 1.0, ca::LEN);
+        raw[cp::FLAG] = flag;
+        raw[ca::START..ca::START + 8].copy_from_slice(&first.to_le_bytes());
+        raw[ca::END..ca::END + 8].copy_from_slice(&last.to_le_bytes());
+        let (_, curves) = curve_record(&raw).expect("wrapped arc");
+        let DrawingCurveGeometry::Arc { middle, .. } = curves[0].geometry else {
+            panic!("arc")
+        };
+        let angle = f64::midpoint(first, unwrapped);
+        assert!((middle.get()[0] - 32.0 * angle.cos()).abs() < 1e-10);
+        assert!((middle.get()[1] - 32.0 * angle.sin()).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn undrawn_selector_keeps_the_complete_line() {
+    let mut raw = vec![0; cl::LEN];
+    raw[0] = 0x67;
+    raw[cl::DX..cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    raw[cl::PARAMETER_END..cl::PARAMETER_END + 8].copy_from_slice(&0.02f64.to_le_bytes());
+    raw[cl::FLAG] = 4;
+    let (size, curves) = curve_record(&raw).expect("undrawn line");
+    assert_eq!(size, cl::LEN);
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].displayed, Some(false));
+    let DrawingCurveGeometry::Line { start, end } = curves[0].geometry else {
+        panic!("line")
+    };
+    assert_eq!(start.get(), [0.0, 0.0]);
+    assert_eq!(end.get(), [20.0, 0.0]);
+}
+
+#[test]
+fn unread_segments_keep_the_carrier_and_following_curve() {
+    let mut line = vec![0; cl::LEN - 4];
+    line[0] = 0x67;
+    line[cl::DX..cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    line[cl::PARAMETER_END..cl::PARAMETER_END + 8].copy_from_slice(&0.02f64.to_le_bytes());
+    line[cl::FLAG] = 6;
+    line.extend_from_slice(&u32::MAX.to_le_bytes());
+    let mut body = vec![0; ct::LEN];
+    body[ct::COUNT..ct::COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    body.extend_from_slice(&line);
+    body.extend_from_slice(&synthetic_conic(0x73, 1.0, cc::LEN));
+    let mut losses = Vec::new();
+    let curves = table_curves(&body, &mut losses);
+    assert_eq!(curves.len(), 2);
+    let DrawingCurveGeometry::Line { start, end } = curves[0].geometry else {
+        panic!("line")
+    };
+    assert_eq!(start.get(), [0.0, 0.0]);
+    assert_eq!(end.get(), [20.0, 0.0]);
+    assert!(matches!(
+        curves[1].geometry,
+        DrawingCurveGeometry::Circle { .. }
+    ));
+    assert_eq!(charged(&losses, Loss::DrawingCurveSegmentsUnread), 1);
+    assert_eq!(charged(&losses, Loss::DrawingCurveUnread), 0);
+}
+
+fn projection_record(value: u32) -> Vec<u8> {
+    let mut name: Vec<u8> = "JDV_ThirdAngleProjectionOnOff\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    name.extend([0; 12]);
+    let mut body = u32::try_from(name.len()).unwrap().to_le_bytes().to_vec();
+    body.extend(name);
+    for word in [0u32, 0, 6, value] {
+        body.extend(word.to_le_bytes());
+    }
+    body
+}
+
+#[test]
+fn projection_preference_reads_both_angles_and_zero_padding() {
+    assert_eq!(
+        projection_preference(&projection_record(0)),
+        Some(ProjectionAngle::First)
+    );
+    assert_eq!(
+        projection_preference(&projection_record(1)),
+        Some(ProjectionAngle::Third)
+    );
+}
+
+#[test]
+fn projection_preference_rejects_bad_bounds_types_values_and_conflicts() {
+    let valid = projection_record(1);
+    for end in 0..valid.len() {
+        assert_eq!(projection_preference(&valid[..end]), None);
+    }
+    let mut invalid = valid.clone();
+    invalid[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(projection_preference(&invalid), None);
+    let mut invalid = valid.clone();
+    let suffix = invalid.len() - preference::LEN;
+    invalid[suffix - 1] = 1;
+    assert_eq!(projection_preference(&invalid), None);
+    let mut invalid = valid.clone();
+    invalid[suffix + preference::KIND..suffix + preference::KIND + 4]
+        .copy_from_slice(&4u32.to_le_bytes());
+    assert_eq!(projection_preference(&invalid), None);
+    assert_eq!(projection_preference(&projection_record(2)), None);
+    let mut repeated = valid.clone();
+    repeated.extend(&valid);
+    assert_eq!(
+        projection_preference(&repeated),
+        Some(ProjectionAngle::Third)
+    );
+    repeated.extend(projection_record(0));
+    assert_eq!(projection_preference(&repeated), None);
+}
+
+#[test]
+fn typed_relations_keep_unique_models_and_class_qualify_endpoints() {
+    let relation = |id, source: u32, target: u32| {
+        let mut body = vec![0; typed_relation::LEN];
+        body[typed_relation::SOURCE..typed_relation::SOURCE + 4]
+            .copy_from_slice(&source.to_le_bytes());
+        body[typed_relation::TARGET..typed_relation::TARGET + 4]
+            .copy_from_slice(&target.to_le_bytes());
+        Object {
+            id,
+            form: 2,
+            flags: 0,
+            body,
+        }
+    };
+    let objects = [
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![0; model_occurrence::LEN],
+        },
+        Object {
+            id: 2,
+            form: 0,
+            flags: 0,
+            body: vec![0; model_occurrence::LEN],
+        },
+        Object {
+            id: 3,
+            form: 1,
+            flags: 0,
+            body: vec![0; header::LEN],
+        },
+        Object {
+            id: 4,
+            form: 1,
+            flags: 0,
+            body: vec![0; header::LEN],
+        },
+        relation(5, 1, 3),
+        relation(6, 1, 3),
+        relation(7, 1, 4),
+        relation(8, 2, 4),
+        relation(9, 3, 1),
+        relation(10, 1, 99),
+        relation(11, 99, 3),
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(
+        &[
+            "CLSID_JModelOccurrence",
+            "CLSID_JDrawingView3d",
+            "CLSID_JDraftTypedRelation",
+        ],
+        &[],
+    ))
+    .unwrap();
+    let models = view_model_occurrences(&cluster, &types);
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[&3], BTreeSet::from([1]));
+    assert_eq!(models[&4], BTreeSet::from([1, 2]));
+}
+
+#[test]
+fn document_projection_is_transferred_to_working_sheets() {
+    let objects = [
+        Object {
+            id: 4,
+            form: 0,
+            flags: 0,
+            body: vec![0; 28],
+        },
+        drawing_sheet(1, 1, 0, "Sheet"),
+        drawing_group(&[1]),
+        Object {
+            id: 5,
+            form: 3,
+            flags: 0,
+            body: projection_record(1),
+        },
+        Object {
+            id: 6,
+            form: 3,
+            flags: 0,
+            body: Vec::new(),
+        },
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(
+        &[
+            "JSheets Object",
+            "JSheet Object",
+            "CLSID_JSheetGroup",
+            "JPrefPersist",
+        ],
+        &[],
+    ))
+    .unwrap();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    transfer(&cluster, &types, &BTreeMap::new(), &mut ir, &mut losses);
+    assert_eq!(charged(&losses, Loss::DrawingViewProjectionAssumed), 1);
+    let projection = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|drawing| match &drawing.definition {
+            DrawingDefinition::Sheet(sheet) => sheet.projection,
+            _ => None,
+        });
+    assert_eq!(projection, Some(ProjectionAngle::Third));
+}
+
+#[test]
+fn view_keeps_model_target_when_document_path_is_unread() {
+    let objects = [Object {
+        id: 1,
+        form: 0,
+        flags: 0,
+        body: vec![0; header::LEN],
+    }];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JDrawingView3d"], &[])).unwrap();
+    let product = ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
+        2u32,
+    );
+    for path_read in [false, true] {
+        let models = BTreeMap::from([(1, (product.clone(), path_read))]);
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        views(
+            &cluster,
+            &types,
+            &BTreeMap::new(),
+            &models,
+            Some(ProjectionAngle::Third),
+            &mut ir,
+            &mut losses,
+        );
+        let DrawingDefinition::View(view) = &ir.model.drawings[0].definition else {
+            panic!("view");
+        };
+        assert_eq!(
+            view.shows,
+            vec![InstanceTarget::new(PmiTarget::Product {
+                product: product.clone()
+            })]
+        );
+        assert_eq!(
+            charged(&losses, Loss::DrawingViewModelUnread),
+            usize::from(!path_read)
+        );
+    }
+}
+
+#[test]
+fn shortened_linear_prefix_preserves_value_members_and_definition_points() {
+    let mut body = vec![0; 400];
+    body[..2].copy_from_slice(&257u16.to_le_bytes());
+    body[legacy_dim::COUNT..legacy_dim::COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    body[legacy_dim::MEMBER..legacy_dim::MEMBER + 4].copy_from_slice(&17u32.to_le_bytes());
+    body[dh::REFERENCE_COUNT..dh::REFERENCE_COUNT + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let at = legacy_dim::LEN + 2 * dr::LEN;
+    for (offset, value) in [
+        (0, 0.125f64),
+        (dv::ANCHOR_X, 0.01),
+        (dv::ANCHOR_Y, 0.02),
+        (legacy_end::X, 0.135),
+        (legacy_end::Y, 0.02),
+    ] {
+        body[at + offset..at + offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    let (kind, value, base) = dimension(&body).unwrap();
+    assert_eq!(kind, PmiDimensionKind::Linear);
+    assert_eq!(value, PmiValue::new(125.0, PmiQuantity::Length).unwrap());
+    assert_eq!(base, at);
+    assert_eq!(dimension_members(&body).unwrap()[0], 17);
+    assert_eq!(text_offset(&body), None);
+    assert_eq!(View::f64_le_at(&body, base + legacy_end::X), Some(0.135));
+    body[legacy_dim::COUNT..legacy_dim::COUNT + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(dimension(&body).is_none());
+}
+
+#[test]
 fn dimension_targets_use_unique_primary_curve_indices() {
     use crate::layout::{drawing_curve_line as cl, drawing_curve_table as ct};
     for edges in [vec![52_u32, 24], vec![52, 24, 52]] {
@@ -1245,7 +1717,8 @@ fn dimension_targets_use_unique_primary_curve_indices() {
             let mut line = vec![0; cl::LEN];
             line[0] = 0x67;
             line[cl::DX..cl::DX + 8].copy_from_slice(&1.0_f64.to_le_bytes());
-            line[cl::LENGTH..cl::LENGTH + 8].copy_from_slice(&0.125_f64.to_le_bytes());
+            line[cl::PARAMETER_END..cl::PARAMETER_END + 8]
+                .copy_from_slice(&0.125_f64.to_le_bytes());
             line[cl::EDGE..cl::EDGE + 4].copy_from_slice(&edge.to_le_bytes());
             table.extend(line);
         }

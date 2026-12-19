@@ -478,8 +478,7 @@
                 "feature": "alibre:step:feature#202",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:BF"
+                  "kind": "end"
                 }
               }
             },
@@ -504,8 +503,7 @@
                 "feature": "alibre:step:feature#202",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:FF"
+                  "kind": "start"
                 }
               }
             },
@@ -6564,7 +6562,6 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
-          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
@@ -7017,7 +7014,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -7988,7 +7985,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "8a5a7aa0cf72da2a8e7bf98c10560758d09634e237990cfa52ef0d69e395e57a",
+    "content_digest": "98054f96ab564a58b5348abd6e8340ac723f037589200b10b628f18bee0caf20",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

@@ -35,6 +35,7 @@ mod parts_lite;
 mod patterns;
 mod proxy;
 mod psm;
+mod reference_planes;
 mod settings;
 mod sheet_metal;
 mod sketches;
