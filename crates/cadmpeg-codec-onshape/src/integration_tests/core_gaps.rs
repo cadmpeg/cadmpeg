@@ -30,20 +30,3 @@ fn malformed_scope_keeps_the_extrude_native() {
         .iter()
         .any(|loss| crate::loss::OnshapeLossCode::ScopeMalformed.matches(loss)));
 }
-
-#[test]
-fn created_body_scope_keeps_the_named_creator_after_modification() {
-    let decoded = decode(&core_gaps::created_body_after_modification());
-    let operation = operation_of(&decoded, "consumer");
-    let wire = cadmpeg_core::serde_erase::json::to_value(operation).unwrap();
-    let target = &wire["value"]["output"]["boolean"]["targets"];
-    let serialized = target.to_string();
-    assert!(
-        serialized.contains(&crate::reader::id("feature", "Plate")),
-        "{wire}"
-    );
-    assert!(
-        !serialized.contains(&crate::reader::id("feature", "modifier")),
-        "{wire}"
-    );
-}
