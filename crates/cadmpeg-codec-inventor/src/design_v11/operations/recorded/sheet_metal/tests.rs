@@ -39,6 +39,8 @@ fn node(key: &str) -> Node {
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("sheet_metal".to_owned()),
     }
 }

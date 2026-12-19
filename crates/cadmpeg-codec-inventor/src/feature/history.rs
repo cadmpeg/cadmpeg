@@ -26,6 +26,9 @@ use crate::record_identity::RecordIdentity;
 /// Content-header flag bit of a suppressed feature or sketch record.
 pub(crate) const SUPPRESSED_FLAG: u32 = 0x0000_0004;
 
+/// Content-header flag bit of a shown work-plane, work-axis, or work-point record.
+pub(crate) const SHOWN_FLAG: u32 = 0x0000_4000;
+
 /// Kind of a record that occupies a history position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HistoryNodeKind {

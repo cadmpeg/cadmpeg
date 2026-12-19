@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
@@ -368,13 +368,25 @@ fn project_history(
                 node.id
             )));
         }
+        let operation = node_operation(node, reads.nodes, &ir.tolerances)?;
+        if let FeatureOperation::Datum(datum) = &operation {
+            if datum
+                .native_options
+                .contains_key(&cadmpeg_ir::codec_name!("inventor:work_item_shown"))
+            {
+                losses.push(InventorLossCode::FeatureWorkItemShownAssumed.note(format!(
+                    "Work item {} reads its shown state from content-header flag 0x4000; no stored state confirms the reading.",
+                    node.id
+                )));
+            }
+        }
         ir.design.features.push(Feature {
             unstated: None,
             id: node.id.clone(),
             name: node.name.clone(),
             suppressed: node.suppressed.map(Dimension::Literal),
             definition: FeatureDefinition {
-                operation: node_operation(node, reads.nodes, &ir.tolerances)?,
+                operation,
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -457,9 +469,10 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
-/// The native options that state the folder holding a work-geometry datum.
-fn holder_options(holder: WorkGeometryHolder) -> NativeOptions {
-    match holder {
+/// The native options that state the folder holding a work-geometry datum
+/// and its shown state.
+fn holder_options(holder: WorkGeometryHolder, shown: Option<bool>) -> NativeOptions {
+    let mut options = match holder {
         WorkGeometryHolder::User => BTreeMap::new(),
         WorkGeometryHolder::OriginFolder => BTreeMap::from([(
             cadmpeg_ir::codec_name!("inventor:origin_folder"),
@@ -469,15 +482,37 @@ fn holder_options(holder: WorkGeometryHolder) -> NativeOptions {
             cadmpeg_ir::codec_name!("inventor:coordinate_system"),
             NativeOption::Bool(Dimension::Literal(true)),
         )]),
+    };
+    if let Some(shown) = shown {
+        options.insert(
+            cadmpeg_ir::codec_name!("inventor:work_item_shown"),
+            NativeOption::Bool(Dimension::Literal(shown)),
+        );
     }
+    options
 }
 
-/// A datum feature whose construction states its stored value and no inputs.
-fn stored_datum(element: DatumElement, holder: WorkGeometryHolder) -> FeatureOperation {
+/// The construction inputs of a work item: a pick on each datum feature its
+/// label lists as the work geometry it is built from, with no determined role.
+fn work_inputs(
+    ids: &[cadmpeg_ir::design::ids::FeatureId],
+) -> Result<Vec<ConstructionInput>, CodecError> {
+    ids.iter()
+        .map(|id| operations::datum_feature(id).map_err(CodecError::malformed))
+        .collect()
+}
+
+/// A datum feature whose construction states its stored value, the work
+/// geometry its label lists as inputs, and its shown state.
+fn stored_datum(
+    element: DatumElement,
+    holder: WorkGeometryHolder,
+    shown: Option<bool>,
+) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
         element,
         link: None,
-        native_options: holder_options(holder),
+        native_options: holder_options(holder, shown),
         source_settings: BTreeMap::default(),
     }))
 }
@@ -499,7 +534,7 @@ fn node_operation(
         NodeKind::Sketch => Ok(FeatureOperation::unresolved(OperationFamily::Sketch)),
         NodeKind::WorkPlane(Some(plane)) if plane.is_orthonormal(tolerances) => Ok(stored_datum(
             DatumElement::Plane(Construction {
-                inputs: Vec::new(),
+                inputs: work_inputs(&node.inputs)?,
                 after: Vec::new(),
                 solution: None,
                 mode: None,
@@ -507,11 +542,12 @@ fn node_operation(
                 resolved_in: BTreeMap::default(),
             }),
             node.holder,
+            node.shown,
         )),
         NodeKind::WorkPlane(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
         NodeKind::WorkAxis(Some(axis)) => Ok(stored_datum(
             DatumElement::Axis(Construction {
-                inputs: Vec::new(),
+                inputs: work_inputs(&node.inputs)?,
                 after: Vec::new(),
                 solution: None,
                 mode: None,
@@ -519,11 +555,12 @@ fn node_operation(
                 resolved_in: BTreeMap::default(),
             }),
             node.holder,
+            node.shown,
         )),
         NodeKind::WorkAxis(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
         NodeKind::WorkPoint(Some(point)) => Ok(stored_datum(
             DatumElement::Points(vec![Construction {
-                inputs: Vec::new(),
+                inputs: work_inputs(&node.inputs)?,
                 after: Vec::new(),
                 solution: None,
                 mode: None,
@@ -531,6 +568,7 @@ fn node_operation(
                 resolved_in: BTreeMap::default(),
             }]),
             node.holder,
+            node.shown,
         )),
         NodeKind::WorkPoint(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
         NodeKind::WorkFrame(Some(frame)) if frame.is_orthonormal(tolerances) => Ok(stored_datum(
@@ -543,6 +581,7 @@ fn node_operation(
                 resolved_in: BTreeMap::default(),
             }),
             node.holder,
+            None,
         )),
         NodeKind::WorkFrame(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
         NodeKind::Feature(family) if family == crate::feature::face_draft::KIND => {

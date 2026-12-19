@@ -85,6 +85,8 @@ pub(crate) fn stateless_history(
             below_end: false,
             flat_pattern: false,
             holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Sketch,
         });
     }
@@ -458,6 +460,8 @@ mod tests {
             below_end: false,
             flat_pattern: false,
             holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::WorkPlane(Some(cadmpeg_ir::design::construction::PlaneValue {
                 origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("origin"),
@@ -586,6 +590,8 @@ mod tests {
             below_end: false,
             flat_pattern: false,
             holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Feature("other".into()),
         };
         let nodes = [other.clone()];
