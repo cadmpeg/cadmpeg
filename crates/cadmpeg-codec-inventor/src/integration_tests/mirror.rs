@@ -89,6 +89,7 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
         brep_segments: Vec::new(),
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
+        display_units: crate::design::DocumentDisplayUnits::default(),
     };
     let sketch = crate::sketch::SketchInventory {
         projection_links: Vec::new(),

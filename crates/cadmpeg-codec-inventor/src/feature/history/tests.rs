@@ -73,6 +73,7 @@ fn design() -> DesignInventory {
         ],
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
+        display_units: crate::design::DocumentDisplayUnits::default(),
     }
 }
 

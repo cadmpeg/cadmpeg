@@ -407,6 +407,13 @@ pub(crate) enum InventorLossCode {
     ParameterFormulaValueMismatch,
     /// Text parameter records are read by their record layout only (DE-56).
     ParameterTextLayoutAssumed,
+    /// A parameter or expression literal takes a display unit no settled
+    /// document statement gives: the document states no unit code for the
+    /// dimension, a code no rule maps, or a code whose unit is not settled.
+    ParameterDisplayUnitAssumed,
+    /// A parameter or expression literal takes the document's stated display
+    /// unit against a unit record that states a different display unit.
+    ParameterDisplayUnitConflict,
     /// Sketch, entity, or constraint records have a neutral graph that is not closed.
     SketchGraphOpen,
     /// OLE property-set streams are malformed.
@@ -790,6 +797,8 @@ impl InventorLossCode {
             Self::ParameterScopeUnresolved => "parameter.scope-unresolved",
             Self::ParameterFormulaValueMismatch => "parameter.formula-value-mismatch",
             Self::ParameterTextLayoutAssumed => "parameter.text-layout-assumed",
+            Self::ParameterDisplayUnitAssumed => "parameter.display-unit-assumed",
+            Self::ParameterDisplayUnitConflict => "parameter.display-unit-conflict",
             Self::SketchGraphOpen => "sketch.graph-open",
             Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
@@ -1076,6 +1085,8 @@ impl InventorLossCode {
             | Self::ParameterScopeUnresolved
             | Self::ParameterFormulaValueMismatch
             | Self::ParameterTextLayoutAssumed
+            | Self::ParameterDisplayUnitAssumed
+            | Self::ParameterDisplayUnitConflict
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
@@ -1330,6 +1341,8 @@ mod tests {
                 "parameter.scope-unresolved",
                 "parameter.formula-value-mismatch",
                 "parameter.text-layout-assumed",
+                "parameter.display-unit-assumed",
+                "parameter.display-unit-conflict",
                 "sketch.graph-open",
                 "property-set.stream-malformed",
                 "property-set.code-page-assumed",
