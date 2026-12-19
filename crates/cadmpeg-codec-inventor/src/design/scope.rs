@@ -438,6 +438,7 @@ pub(crate) fn project_model_nodes(
             placed: false,
             below_end: false,
             flat_pattern: true,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: NodeKind::FlatPattern,
         });
         ordinal = ordinal

@@ -212,6 +212,7 @@ fn feature_with_generated_group() -> (Vec<Node>, Operations) {
         placed: false,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
         kind: NodeKind::Feature("InventorFeature".into()),
     };
     let producer = node(0, "test-1");

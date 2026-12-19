@@ -875,6 +875,7 @@ fn plain_feature(name: &str, ordinal: u64, suppressed: Option<bool>) -> Node {
         placed: suppressed.is_some(),
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
         kind: NodeKind::Feature("InventorFeature".into()),
     }
 }

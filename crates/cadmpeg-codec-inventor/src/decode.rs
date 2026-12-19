@@ -885,6 +885,7 @@ fn decode_container<'a>(
                 placed: false,
                 below_end: false,
                 flat_pattern: false,
+                holder: crate::feature::history::WorkGeometryHolder::User,
                 kind: crate::feature::node::NodeKind::Sketch,
             });
         }
@@ -1482,6 +1483,7 @@ fn decode_container<'a>(
         losses.extend(unresolved.plate_losses);
         losses.extend(unresolved.mirror_losses);
         losses.extend(crate::feature::work_plane::native_losses(read.nodes));
+        losses.extend(crate::feature::work_geometry::native_losses(read.nodes));
         if delivered >= DecodeDepth::Design {
             losses.extend(crate::feature::pattern::native_losses(
                 feature_inventory.pattern_features.iter(),

@@ -770,6 +770,7 @@ fn part(_recorded: &operation::Operation) -> Fixture {
             placed: false,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: NodeKind::Feature("InventorFeature".to_owned()),
         },
     }

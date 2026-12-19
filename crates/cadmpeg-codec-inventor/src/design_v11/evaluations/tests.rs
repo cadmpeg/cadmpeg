@@ -31,6 +31,7 @@ fn feature(key: &str, ordinal: u64, kind: NodeKind, operation: Option<Operation>
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind,
         },
         operation,

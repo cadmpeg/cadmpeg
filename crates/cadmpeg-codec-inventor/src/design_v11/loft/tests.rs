@@ -20,6 +20,7 @@ fn partial_projection_keeps_options_and_other_native_families() {
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: NodeKind::Feature("Loft".to_owned()),
         };
         let mut other = node.clone();
@@ -538,6 +539,7 @@ fn partial_projection_emits_guides_spine_and_retained_control_losses() {
         placed: true,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
         kind: NodeKind::Feature("Loft".to_owned()),
     };
     let nodes = [node.clone()];

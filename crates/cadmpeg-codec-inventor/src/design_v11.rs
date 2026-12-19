@@ -12,12 +12,14 @@ use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
+use crate::feature::history::WorkGeometryHolder;
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
@@ -315,6 +317,13 @@ fn project_history(
                 node.id
             )));
         }
+        if matches!(&node.kind, NodeKind::WorkFrame(Some(frame)) if !frame.is_orthonormal(&ir.tolerances))
+        {
+            losses.push(InventorLossCode::FeatureWorkFrameAxesNative.note(format!(
+                "User coordinate system {} {AXES_REFUSED}; it states no frame.",
+                node.id
+            )));
+        }
         ir.design.features.push(Feature {
             unstated: None,
             id: node.id.clone(),
@@ -404,10 +413,35 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
+/// The native options that state the folder holding a work-geometry datum.
+fn holder_options(holder: WorkGeometryHolder) -> NativeOptions {
+    match holder {
+        WorkGeometryHolder::User => BTreeMap::new(),
+        WorkGeometryHolder::OriginFolder => BTreeMap::from([(
+            cadmpeg_ir::codec_name!("inventor:origin_folder"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        )]),
+        WorkGeometryHolder::CoordinateSystem => BTreeMap::from([(
+            cadmpeg_ir::codec_name!("inventor:coordinate_system"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        )]),
+    }
+}
+
+/// A datum feature whose construction states its stored value and no inputs.
+fn stored_datum(element: DatumElement, holder: WorkGeometryHolder) -> FeatureOperation {
+    FeatureOperation::Datum(Box::new(Datum {
+        element,
+        link: None,
+        native_options: holder_options(holder),
+        source_settings: BTreeMap::default(),
+    }))
+}
+
 /// The operation of a history node that its own record states: a work plane,
-/// or the native family of a record without read operands. A sketch takes its
-/// statement from the sketch read, and a feature with an operation record from
-/// that record.
+/// work axis, work point, or user coordinate system, or the native family of
+/// a record without read operands. A sketch takes its statement from the
+/// sketch read, and a feature with an operation record from that record.
 fn node_operation(
     node: &Node,
     nodes: Nodes<'_>,
@@ -419,22 +453,54 @@ fn node_operation(
     }
     match &node.kind {
         NodeKind::Sketch => Ok(FeatureOperation::unresolved(OperationFamily::Sketch)),
-        NodeKind::WorkPlane(Some(plane)) if plane.is_orthonormal(tolerances) => {
-            Ok(FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(Construction {
-                    inputs: Vec::new(),
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved: Some(plane.clone()),
-                    resolved_in: BTreeMap::default(),
-                }),
-                link: None,
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
-            })))
-        }
+        NodeKind::WorkPlane(Some(plane)) if plane.is_orthonormal(tolerances) => Ok(stored_datum(
+            DatumElement::Plane(Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(plane.clone()),
+                resolved_in: BTreeMap::default(),
+            }),
+            node.holder,
+        )),
         NodeKind::WorkPlane(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::WorkAxis(Some(axis)) => Ok(stored_datum(
+            DatumElement::Axis(Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(axis.clone()),
+                resolved_in: BTreeMap::default(),
+            }),
+            node.holder,
+        )),
+        NodeKind::WorkAxis(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::WorkPoint(Some(point)) => Ok(stored_datum(
+            DatumElement::Points(vec![Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(*point),
+                resolved_in: BTreeMap::default(),
+            }]),
+            node.holder,
+        )),
+        NodeKind::WorkPoint(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::WorkFrame(Some(frame)) if frame.is_orthonormal(tolerances) => Ok(stored_datum(
+            DatumElement::Frame(Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(frame.clone()),
+                resolved_in: BTreeMap::default(),
+            }),
+            node.holder,
+        )),
+        NodeKind::WorkFrame(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
         NodeKind::Feature(family) if family == crate::feature::face_draft::KIND => {
             Ok(FeatureOperation::unresolved(OperationFamily::Draft))
         }

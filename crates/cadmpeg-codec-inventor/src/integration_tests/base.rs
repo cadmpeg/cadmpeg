@@ -63,6 +63,7 @@ fn project_base(
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: crate::feature::node::NodeKind::Feature("Base".into()),
         })
         .collect::<Vec<_>>();

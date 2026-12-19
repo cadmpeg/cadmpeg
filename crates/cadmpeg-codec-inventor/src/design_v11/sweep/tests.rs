@@ -236,6 +236,7 @@ fn partial_projection_emits_unread_selections_and_losses() {
         placed: true,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
         kind: NodeKind::Feature("Sweep".to_owned()),
     };
     let mut other = node.clone();

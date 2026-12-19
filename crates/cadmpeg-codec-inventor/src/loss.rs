@@ -308,6 +308,13 @@ pub(crate) enum InventorLossCode {
     FeatureBodySelectionNative,
     /// A history work plane's stored in-plane axes are not orthonormal.
     FeatureWorkPlaneFrameNative,
+    /// A history work axis stores a zero span and states no direction.
+    FeatureWorkAxisSpanNative,
+    /// A history work point stores an origin outside the finite model space.
+    FeatureWorkPointOriginNative,
+    /// A user coordinate system's stored axes are not a right-handed
+    /// orthonormal frame.
+    FeatureWorkFrameAxesNative,
     /// Revolve extents retain unresolved angular termination operands.
     FeatureRevolveExtentNative,
     /// Fixed-angle revolutions retain an unresolved direction control.
@@ -729,6 +736,9 @@ impl InventorLossCode {
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
             Self::FeatureWorkPlaneFrameNative => "feature.work-plane-frame-native",
+            Self::FeatureWorkAxisSpanNative => "feature.work-axis-span-native",
+            Self::FeatureWorkPointOriginNative => "feature.work-point-origin-native",
+            Self::FeatureWorkFrameAxesNative => "feature.work-frame-axes-native",
             Self::FeatureFilletOperandsNative => "feature.fillet-operands-native",
             Self::FeatureChamferOperandsNative => "feature.chamfer-operands-native",
             Self::FeatureRevolveOperandsNative => "feature.revolve-operands-native",
@@ -977,6 +987,9 @@ impl InventorLossCode {
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
             | Self::FeatureWorkPlaneFrameNative
+            | Self::FeatureWorkAxisSpanNative
+            | Self::FeatureWorkPointOriginNative
+            | Self::FeatureWorkFrameAxesNative
             | Self::FeatureFilletOperandsNative
             | Self::FeatureChamferOperandsNative
             | Self::FeatureRevolveOperandsNative
@@ -1263,6 +1276,9 @@ mod tests {
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",
                 "feature.work-plane-frame-native",
+                "feature.work-axis-span-native",
+                "feature.work-point-origin-native",
+                "feature.work-frame-axes-native",
                 "feature.revolve-extent-native",
                 "feature.revolve-direction-native",
                 "feature.revolve-direction-assumed",

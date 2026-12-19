@@ -725,3 +725,13 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** The ten-slot solid Bend Part vector has a boundary patch in slot 0, radius in slot 1, angle in slot 2 or arc length in slot 3, side in slot 5, body selection in slot 8, and dimensions in slot 9. Slots 4 and 6 are false; slot 7 is true. Side false selects positive and true selects negative. The boundary patch contains a profile selection of type `3b2477a4d1118f96000826bd0663dc09`. The body selection contains a surface-body wrapper. The size-mode selector is the null pattern of slots 2 and 3.
 
 **Need.** Save a solid bend with each remaining control changed separately. Reverse the sketch line and sketch plane separately. Compare the property vector, profile entity link and fixed material region. Vary the radius reference surface independently.
+
+## 9. Work geometry
+
+### DE-55. Work-item definitions
+
+**Question.** How was a browser work plane, work axis, or work point defined (offset from a plane, angle about an axis, through an edge, on a vertex), and which records state the definition?
+
+**Known.** Section 13.1 defines the history position of a work item and its stored value. The label of a work item lists the work geometry it is built from, up to three deep. The definition itself, the offset value, angle, edge, or vertex that the item follows, is not read: no record that states it is identified. The decoder states the stored value of the item as a fixed datum value with no construction inputs.
+
+**Need.** Save one part with a work plane offset from a plane by a parameter, a work axis through a circular edge, and a work point on a vertex, each defined twice with different inputs. Compare the records of the two saves to identify the definition records and their grammars. Then state each item as a construction on its inputs instead of a fixed value.
