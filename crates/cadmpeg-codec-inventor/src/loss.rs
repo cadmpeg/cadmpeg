@@ -153,6 +153,8 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceExtrusionSolidBoundAssumed,
     /// An extrusion target face retains its stored surface record without a resolved body-face identity.
     FeatureExtrusionTargetFaceNative,
+    /// An extrusion to a plane keeps the stored reverse direction because the plane lies on no resolved side of the profile plane.
+    FeatureExtrusionPlaneSideAssumed,
     /// Rectangular patterns retain construction operands outside the fixed-spacing feature form.
     FeatureRectangularPatternOperandsNative,
     /// A rectangular pattern with the Adjust or Optimized option is read as translated copies of its seeds.
@@ -514,6 +516,7 @@ impl InventorLossCode {
                 "feature.surface-extrusion-solid-bound-assumed"
             }
             Self::FeatureExtrusionTargetFaceNative => "feature.extrusion-target-face-native",
+            Self::FeatureExtrusionPlaneSideAssumed => "feature.extrusion-plane-side-assumed",
             Self::FeatureOperationGraphOpen => "feature.operation-graph-open",
             Self::FeatureEdgeSelectionEmptyItemsNative => {
                 "feature.edge-selection-empty-items-native"
@@ -782,6 +785,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceExtrusionPolarityAssumed
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
+            | Self::FeatureExtrusionPlaneSideAssumed
             | Self::FeatureRectangularPatternOperandsNative
             | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureThreadDefinitionPartial
@@ -1037,6 +1041,7 @@ mod tests {
                 "feature.surface-extrusion-polarity-assumed",
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
+                "feature.extrusion-plane-side-assumed",
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
                 "feature.thread-definition-partial",

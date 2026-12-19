@@ -634,6 +634,7 @@ fn extrude_record() -> crate::feature::operation::Operation {
         })),
         op: BodyBoolean::NewBody,
         solid: true,
+        bodies: crate::feature::maps::BodyOperand::set(Vec::new()),
     }
 }
 

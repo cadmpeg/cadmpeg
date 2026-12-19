@@ -289,6 +289,7 @@ fn project(
             extent,
             op,
             solid,
+            bodies,
         } => {
             return extrude(
                 profile,
@@ -297,6 +298,7 @@ fn project(
                 extent,
                 *op,
                 *solid,
+                bodies,
                 sketches,
             );
         }
@@ -492,6 +494,7 @@ fn project(
     Ok((value, Vec::new()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn extrude(
     profile: &ProfileRead,
     direction: (UnitVector3, Option<bool>),
@@ -499,6 +502,7 @@ fn extrude(
     extent: &Extent,
     op: BodyBoolean,
     solid: bool,
+    bodies: &crate::feature::maps::BodyOperand,
     sketches: SketchData<'_>,
 ) -> Projected<(FeatureOperation, Vec<String>)> {
     let mut reasons = Vec::new();
@@ -546,7 +550,7 @@ fn extrude(
             fit: None,
             outside: None,
             sheet_cut: None,
-            output: swept::output(op, Some(solid)),
+            output: swept::output_over_bodies(op, Some(solid), bodies)?,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
