@@ -1204,6 +1204,18 @@ fn helix_flag(reader: &mut Reader<'_>) -> Res<u32> {
     }
 }
 
+/// Whether the bytes from the reader's position to the component of a cut-list item at `end` are whole
+/// little-endian u32 words, each at most `0xffff` or i32 `-1`: identifiers and counts, among which no
+/// object stands.
+pub(crate) fn cut_item_lead_words(r: &Reader<'_>, end: usize) -> bool {
+    end > r.p
+        && (end - r.p).is_multiple_of(U32_LEN)
+        && (r.p..end).step_by(U32_LEN).all(|at| {
+            r.pu32(at)
+                .is_ok_and(|word| u16::try_from(word).is_ok() || word == u32::MAX)
+        })
+}
+
 /// Whether the bytes from the reader's position to the component of a cut-list item at `end` are the item's lead:
 /// bytes that hold an i32 `-1`, or zero bytes, a u32 count *n*, *n* u32 identifiers, three u32 words, u32 `1` and
 /// zero bytes. The three words are i32 `-1` and two u32 `0` in the lead's null form.
@@ -6791,7 +6803,12 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
                 r.p
             ));
         }
-        r.jump(k)?;
+        if cut_item_lead_words(r, k) {
+            // A lead of whole u32 words holds no object, so its bytes take no map index.
+            r.p = k;
+        } else {
+            r.jump(k)?;
+        }
         items.push(r.ptr(None)?);
     }
     let tail_word = r.pu32(r.p + cut_tail::WORD)?;
