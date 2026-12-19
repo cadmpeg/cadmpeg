@@ -132,8 +132,8 @@ fn stating_record_against_the_document_unit_charges_a_conflict() {
     let display = DocumentDisplayUnits::from_codes(Some(11272), Some(11279));
     let projection = project_inventory_display(&inventory, &display);
     assert_eq!(projection.reads[0].symbol.as_deref(), Some("in"));
-    assert_eq!(projection.reads[0].expression, "1 in");
-    assert_eq!(projection.display_conflicts, (1, 1));
+    assert_eq!(projection.reads[0].expression, "25.4 mm");
+    assert_eq!(projection.display_conflicts, (1, 0));
     assert_eq!(projection.display_assumed, (0, 0));
 }
 
@@ -186,6 +186,6 @@ fn a_stating_record_under_an_unsettled_code_takes_its_own_unit() {
     let projection = project_inventory_display(&inventory, &display);
     assert_eq!(projection.reads[0].symbol.as_deref(), Some("in"));
     assert_eq!(projection.reads[0].expression, "1 in");
-    assert_eq!(projection.display_assumed, (1, 1));
+    assert_eq!(projection.display_assumed, (1, 0));
     assert_eq!(projection.display_conflicts, (0, 0));
 }

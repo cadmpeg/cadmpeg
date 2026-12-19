@@ -445,12 +445,15 @@ pub(crate) enum InventorLossCode {
     /// Parameter records whose stored formula does not reproduce their stored
     /// value carry that value as a literal expression.
     ParameterFormulaValueMismatch,
-    /// A parameter or expression literal takes a display unit no settled
-    /// document statement gives: the document states no unit code for the
-    /// dimension, a code no rule maps, or a code whose unit is not settled.
+    /// A parameter, or a literal whose unit record does not state a display
+    /// unit, takes a display unit no settled document statement gives: the
+    /// document states no unit code for the dimension, a code no rule maps,
+    /// or a code whose unit is not settled. A literal whose unit record
+    /// states a display unit uses that unit and is not counted here.
     ParameterDisplayUnitAssumed,
-    /// A parameter or expression literal takes the document's stated display
-    /// unit against a unit record that states a different display unit.
+    /// A parameter takes the document's stated display unit against a unit
+    /// record that states a different display unit. A literal whose unit
+    /// record states a display unit uses that unit and is not counted here.
     ParameterDisplayUnitConflict,
     /// Sketch, entity, or constraint records have a neutral graph that is not closed.
     SketchGraphOpen,
