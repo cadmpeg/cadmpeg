@@ -174,7 +174,8 @@ pub(crate) enum Open {
     Reference,
     /// The body is not a solid body with faces.
     Kind,
-    /// An edge with a carrier does not join two coedges.
+    /// An edge with a carrier joins other than two coedges or one
+    /// self-partnered coedge on an edge collapsed to a point.
     Edge,
 }
 
@@ -631,7 +632,8 @@ fn reach<'a>(
 }
 
 /// Whether the body is a solid body with faces whose every edge joins exactly
-/// two coedges, apart from edges that have no carrier.
+/// two coedges, or one coedge that is its own radial partner on an edge
+/// collapsed to a point, apart from edges that have no carrier.
 fn closed(
     body: &cadmpeg_ir::topology::Body,
     geometry: &Topology,
@@ -642,12 +644,23 @@ fn closed(
         return Err(Open::Kind);
     }
     let mut uses = HashMap::<&str, usize>::new();
+    let mut self_partnered = HashSet::<&str>::new();
     for coedge in in_body(&geometry.coedges, reached) {
         *uses.entry(coedge.edge.as_str()).or_default() += 1;
+        if coedge.radial_next == coedge.id {
+            self_partnered.insert(coedge.edge.as_str());
+        }
     }
     let sound = in_body(&geometry.edges, reached).all(|edge| {
         let count = uses.get(edge.id.as_str()).copied().unwrap_or(0);
-        count == 2 || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
+        count == 2
+            || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
+            || (count == 1
+                && self_partnered.contains(edge.id.as_str())
+                && edge
+                    .ends
+                    .as_ref()
+                    .is_some_and(|ends| ends.start == ends.end))
     });
     if sound {
         Ok(())

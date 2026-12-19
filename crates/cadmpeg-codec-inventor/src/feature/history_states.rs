@@ -1096,7 +1096,7 @@ fn body_given_up(
         ),
         Unbuilt::NotClosed(Open::Edge) => (
             InventorLossCode::FeatureHistoryBodyNotClosed,
-            "the body has an edge that does not join two coedges",
+            "the body has an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point",
         ),
         Unbuilt::Unlinked => (
             InventorLossCode::FeatureHistoryBodyUnlinked,
@@ -1142,7 +1142,7 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     if outcome.not_closed() > 0 {
         let [reference, kind, edge] = outcome.open;
         notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed manifold solids in their history state ({reference} with a reference outside the body, {kind} not solid bodies, {edge} with an edge that does not join two coedges); those bodies have no history body.",
+            "{} body(ies) of Split and Base features are not closed manifold solids in their history state ({reference} with a reference outside the body, {kind} not solid bodies, {edge} with an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point); those bodies have no history body.",
             outcome.not_closed()
         )));
     }

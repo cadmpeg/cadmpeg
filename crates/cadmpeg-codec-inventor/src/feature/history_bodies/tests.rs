@@ -233,6 +233,65 @@ fn an_edge_that_joins_one_coedge_is_not_closed() {
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
+/// Move the second coedge of the first edge to a new free edge, so the first
+/// coedge is alone on its edge, and return the first coedge's index.
+fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
+    let edge = geometry.edges[0].id.clone();
+    let members = geometry
+        .coedges
+        .iter()
+        .enumerate()
+        .filter(|(_, coedge)| coedge.edge == edge)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(members.len(), 2);
+    let free: cadmpeg_ir::ids::EdgeId = "inventor:brep:entity#free".try_into().expect("identity");
+    geometry.coedges[members[1]].edge = free.clone();
+    geometry.edges.push(cadmpeg_ir::topology::Edge {
+        id: free,
+        carrier: EdgeCarrier::Free,
+        ends: None,
+        tolerance: None,
+    });
+    members[0]
+}
+
+/// Collapse the first edge to one point at its start vertex.
+fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
+    let start = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
+    geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds {
+        start: start.clone(),
+        end: start,
+    });
+}
+
+#[test]
+fn a_point_loop_on_an_edge_collapsed_to_a_point_is_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    collapse_first_edge(&mut geometry);
+    assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
+}
+
+#[test]
+fn a_self_partnered_coedge_on_an_edge_that_is_not_collapsed_is_not_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_collapsed_edge_whose_coedge_is_not_its_own_partner_is_not_closed() {
+    let mut geometry = cube();
+    alone_on_first_edge(&mut geometry);
+    collapse_first_edge(&mut geometry);
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
 #[test]
 fn records_of_other_bodies_are_not_counted() {
     let mut geometry = cube();
