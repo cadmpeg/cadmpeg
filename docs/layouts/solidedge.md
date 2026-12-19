@@ -635,8 +635,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `object` | `u32` | little | spec | bytes. An entry is a `u32` identifier of a relation object and one zero byte. |
-| 4 | 1 | `mark` | `u8` | little | spec | bytes. An entry is a `u32` identifier of a relation object and one zero byte. · value `0` |
+| 0 | 4 | `object` | `u32` | little | spec | bytes. An entry is a `u32` relation identifier and one zero byte. |
+| 4 | 1 | `mark` | `u8` | little | spec | bytes. An entry is a `u32` relation identifier and one zero byte. · value `0` |
 
 ## `constraints_collection`
 
@@ -855,13 +855,13 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `operand_first` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 12 | 4 | `pick_first` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 16 | 1 | `selector_first` | `u8` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 17 | 4 | `operand_second` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 21 | 4 | `pick_second` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 25 | 1 | `selector_second` | `u8` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
-| 30 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmPointConstraint` object is 62 bytes long. |
+| 8 | 4 | `operand_first` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 12 | 4 | `pick_first` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 16 | 1 | `selector_first` | `u8` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 17 | 4 | `operand_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 21 | 4 | `pick_second` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 25 | 1 | `selector_second` | `u8` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
+| 30 | 4 | `flags` | `u32` | little | spec | An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. |
 
 Unstated regions:
 
@@ -878,15 +878,15 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 8 | 4 | `operand_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 12 | 4 | `operand_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 16 | 4 | `pick_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 20 | 4 | `pick_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 24 | 4 | `ratio_first` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 28 | 4 | `ratio_second` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 32 | 4 | `one` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 36 | 4 | `flags` | `u32` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
-| 40 | 1 | `mode` | `u8` | little | spec | A `CLSID_JAsmGearConstraint` object is 41 bytes long. |
+| 8 | 4 | `operand_first` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 12 | 4 | `operand_second` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 16 | 4 | `pick_first` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 20 | 4 | `pick_second` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 24 | 4 | `ratio_first` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 28 | 4 | `ratio_second` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 32 | 4 | `one` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 36 | 4 | `flags` | `u32` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
+| 40 | 1 | `mode` | `u8` | little | spec | An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. |
 
 Unstated regions:
 
@@ -1715,6 +1715,93 @@ Unstated regions:
 - `0..600` (600 B): Unstated fields after the section list.
 - `604..628` (24 B): Unstated fields between scale references.
 
+## `assembly_planar_short`
+
+Spec §9.7 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| identifier of the first operand `CLSID_JAsmReference` object (§9.2) \| |
+| 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
+| 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
+| 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header.
+- `24..40` (16 B): Control bytes kept without interpretation.
+
+## `assembly_axial_short`
+
+Spec §9.7 · layout: byte offsets · size: 32 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| identifier of the first operand `CLSID_JAsmReference` object (§9.2) \| |
+| 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
+| 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
+| 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header.
+- `24..32` (8 B): Control bytes kept without interpretation.
+
+## `assembly_axial_intermediate`
+
+Spec §9.7 · layout: byte offsets · size: 52 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `operand_first` | `u32` | little | spec | \| 8 \| identifier of the first operand `CLSID_JAsmReference` object (§9.2) \| |
+| 12 | 4 | `operand_second` | `u32` | little | spec | \| 12 \| identifier of the second operand `CLSID_JAsmReference` object \| |
+| 16 | 4 | `pick_first` | `u32` | little | spec | \| 16 \| identifier of the `CLSID_JMembassy` pick object of the first operand \| |
+| 20 | 4 | `pick_second` | `u32` | little | spec | \| 20 \| identifier of the `CLSID_JMembassy` pick object of the second operand \| |
+
+Unstated regions:
+
+- `0..8` (8 B): Object header.
+- `24..52` (28 B): Control bytes kept without interpretation.
+
+## `old_constraints_collection`
+
+Spec §9.5 · layout: byte offsets · size: 24 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | The old collection header stores a marker |
+| 4 | 4 | `self_reference` | `u32` | little | spec | The old collection header stores a marker |
+| 8 | 4 | `document_reference` | `u32` | little | spec | The old collection header stores a marker |
+| 12 | 1 | `tag` | `u8` | little | spec | The old collection header stores a marker |
+| 13 | 2 | `type_word` | `u16` | little | spec | The old collection header stores a marker |
+| 15 | 1 | `form` | `u8` | little | spec | The old collection header stores a marker |
+| 16 | 4 | `count` | `u32` | little | spec | The old collection header stores a marker |
+| 20 | 4 | `control` | `u32` | little | spec | The old collection header stores a marker |
+
+## `old_constraint_entry`
+
+Spec §9.5 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `object` | `u32` | little | spec | Each eight-byte entry stores a relation identifier and an entry control word. |
+| 4 | 4 | `control` | `u32` | little | spec | Each eight-byte entry stores a relation identifier and an entry control word. |
+
 ## `scale_body`
 
 Spec §7.7 · layout: byte offsets · size: 260 B
@@ -1907,6 +1994,263 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 44 | `inserted` | `bytes[44]` | little | spec | and 44 bytes later where the extent kind is |
+
+## `helix_options`
+
+Spec §6.5 · layout: byte offsets · size: 720 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/helix.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `axis` | `u32` | little | spec | \| 68 \| `CLSID_JMRefAxis` helix axis (§6.4) \| |
+| 96 | 4 | `start_end` | `u32` | little | spec | \| 96 \| `Double Value Object` start-end \| |
+| 128 | 4 | `profile` | `u32` | little | spec | \| 128 \| the profile (§5.3) \| |
+| 156 | 4 | `extent_kind` | `u32` | little | spec | \| 156 \| `Double Value Object` extent kind \| |
+| 184 | 4 | `height` | `u32` | little | spec | \| 184 \| `Double Value Object` height \| |
+| 212 | 4 | `pitch` | `u32` | little | spec | \| 212 \| `Double Value Object` pitch \| |
+| 240 | 4 | `turns` | `u32` | little | spec | \| 240 \| `Double Value Object` revolution count \| |
+| 268 | 4 | `hand` | `u32` | little | spec | \| 268 \| `Double Value Object` hand \| |
+| 296 | 4 | `first_limit` | `u32` | little | spec | \| 296 \| `ReferencePlaneObject` first limit \| |
+| 324 | 4 | `second_limit` | `u32` | little | spec | \| 324 \| `ReferencePlaneObject` second limit \| |
+| 352 | 4 | `taper_angle` | `u32` | little | spec | \| 352 \| `Double Value Object` |
+| 380 | 4 | `taper_side` | `u32` | little | spec | \| 380 \| `Double Value Object` taper side \| |
+| 408 | 4 | `end_pitch` | `u32` | little | spec | \| 408 \| `Double Value Object` |
+| 436 | 4 | `pitch_increment` | `u32` | little | spec | DeltaPitch is a dimensionless pitch ratio per turn. Axial distance is quadratic in turns. |
+| 464 | 4 | `start_radius` | `u32` | little | spec | \| 464 \| `Double Value Object` |
+| 492 | 4 | `end_radius` | `u32` | little | spec | \| 492 \| `Double Value Object` |
+| 520 | 4 | `option_selector` | `u32` | little | spec | \| 520 \| `Double Value Object` |
+| 636 | 4 | `thin_wall_enabled` | `u32` | little | spec | \| 636 \| thin-wall enabled object \| |
+| 656 | 4 | `thin_wall_end_caps` | `u32` | little | spec | \| 656 \| thin-wall end-cap object \| |
+| 676 | 4 | `thin_wall_remove_inside` | `u32` | little | spec | \| 676 \| thin-wall remove-inside object \| |
+| 696 | 4 | `thin_wall_thickness` | `u32` | little | spec | \| 696 \| thin-wall thickness object \| |
+| 716 | 4 | `thin_wall_side` | `u32` | little | spec | \| 716 \| thin-wall side object \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..128` (28 B): Other feature fields.
+- `132..156` (24 B): Other feature fields.
+- `160..184` (24 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+- `216..240` (24 B): Other feature fields.
+- `244..268` (24 B): Other feature fields.
+- `272..296` (24 B): Other feature fields.
+- `300..324` (24 B): Other feature fields.
+- `328..352` (24 B): Other feature fields.
+- `356..380` (24 B): Other feature fields.
+- `384..408` (24 B): Other feature fields.
+- `412..436` (24 B): Other feature fields.
+- `440..464` (24 B): Other feature fields.
+- `468..492` (24 B): Other feature fields.
+- `496..520` (24 B): Other feature fields.
+- `524..636` (112 B): Other feature fields.
+- `640..656` (16 B): Other feature fields.
+- `660..676` (16 B): Other feature fields.
+- `680..696` (16 B): Other feature fields.
+- `700..716` (16 B): Other feature fields.
+
+## `helix_first_limit`
+
+Spec §6.5 · layout: byte offsets · size: 29 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/helix.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 8 | `offset` | `f64` | little | spec | The first limit object stores the `f64` at offset 21 |
+
+Unstated regions:
+
+- `0..21` (21 B): §6.5 states no field before the offset distance.
+
+## `extent_slots`
+
+Spec §6.1 · layout: byte offsets · size: 188 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 72 | 4 | `profile` | `u32` | little | spec | \| 72 \| the profile (§5.3) \| |
+| 100 | 4 | `kind` | `u32` | little | spec | \| 100 \| the extent kind \| |
+| 128 | 4 | `side` | `u32` | little | spec | \| 128 \| the side \| |
+| 184 | 4 | `depth` | `u32` | little | spec | \| 184 \| the depth of an extruded feature, or the axis of a revolved feature \| |
+
+Unstated regions:
+
+- `0..72` (72 B): Other feature fields.
+- `76..100` (24 B): Other feature fields.
+- `104..128` (24 B): Other feature fields.
+- `132..184` (52 B): Other feature fields.
+
+## `revolve_slots`
+
+Spec §6.1 · layout: byte offsets · size: 216 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 184 | 4 | `axis` | `u32` | little | spec | \| 184 \| the depth of an extruded feature, or the axis of a revolved feature \| |
+| 212 | 4 | `angle` | `u32` | little | spec | \| 212 \| the sweep angle of a revolved feature \| |
+
+Unstated regions:
+
+- `0..184` (184 B): Other feature fields.
+- `188..212` (24 B): Other feature fields.
+
+## `hole_slots`
+
+Spec §7.2 · layout: byte offsets · size: 268 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `profile` | `u32` | little | spec | \| 68 \| the profile (§5) \| |
+| 96 | 4 | `properties` | `u32` | little | spec | \| 96 \| the `CLSID_JMHolePropData` object \| |
+| 124 | 4 | `counterbore_depth` | `u32` | little | spec | \| 124 \| the counterbore depth, a `CLSID_JDim`, or `0` \| |
+| 152 | 4 | `sink_angle` | `u32` | little | spec | \| 152 \| the countersink angle, a `CLSID_JDim`, or `0` \| |
+| 208 | 4 | `kind` | `u32` | little | spec | \| 208 \| the extent kind (§6.2) \| |
+| 236 | 4 | `side` | `u32` | little | spec | \| 236 \| the side (§6.2) \| |
+| 264 | 4 | `depth` | `u32` | little | spec | \| 264 \| the depth of a finite hole, a `CLSID_JDim`, or `0` \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..124` (24 B): Other feature fields.
+- `128..152` (24 B): Other feature fields.
+- `156..208` (52 B): Other feature fields.
+- `212..236` (24 B): Other feature fields.
+- `240..264` (24 B): Other feature fields.
+
+## `chamfer_slots`
+
+Spec §7.4 · layout: byte offsets · size: 188 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `kind` | `u32` | little | spec | \| 68 \| the chamfer type, a `Double Value Object` \| |
+| 96 | 4 | `reference` | `u32` | little | spec | \| 96 \| the `CLSID_JMTopologyProxy` of the reference face, or `0` \| |
+| 128 | 4 | `edges` | `u32` | little | spec | \| 128 \| the `CLSID_JMTopologyProxy` of the edges \| |
+| 156 | 4 | `first` | `u32` | little | spec | \| 156 \| the first setback, a `CLSID_JDim` \| |
+| 184 | 4 | `second` | `u32` | little | spec | \| 184 \| the second setback or the angle, a `CLSID_JDim`, or `0` \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..128` (28 B): Other feature fields.
+- `132..156` (24 B): Other feature fields.
+- `160..184` (24 B): Other feature fields.
+
+## `thin_wall_slots`
+
+Spec §7.5 · layout: byte offsets · size: 128 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/dressup.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `kind` | `u32` | little | spec | \| 68 \| the thin-wall type, a `Double Value Object` \| |
+| 96 | 4 | `thickness` | `u32` | little | spec | \| 96 \| the wall thickness, a `CLSID_JDim` \| |
+| 124 | 4 | `faces` | `u32` | little | spec | \| 124 \| the `CLSID_JMTopologyProxy` of the open faces \| |
+
+Unstated regions:
+
+- `0..68` (68 B): Other feature fields.
+- `72..96` (24 B): Other feature fields.
+- `100..124` (24 B): Other feature fields.
+
+## `loft_slots`
+
+Spec §5.3 · layout: byte offsets · size: 444 B
+
+Offsets are relative to the end of the function name, plus 20 bytes for each section.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/lofts.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 140 | 4 | `first_extent` | `u32` | little | spec | Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes |
+| 224 | 4 | `second_extent` | `u32` | little | spec | Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes |
+| 440 | 4 | `guide_count` | `u32` | little | spec | The guide count `g` is the `u32` 440 + 20·`n` bytes after |
+
+Unstated regions:
+
+- `0..140` (140 B): Other feature fields.
+- `144..224` (80 B): Other feature fields.
+- `228..440` (212 B): Other feature fields.
+
+## `link_stream_header`
+
+Spec §9.3 · layout: byte offsets · size: 12 B
+
+The first file moniker follows the header.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 12 | `header` | `bytes[12]` | little | spec | then a file moniker at offset 12 |
+
+## `visibility_header`
+
+Spec §9.12 · layout: byte offsets · size: 108 B
+
+The hidden-occurrence records follow the header.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 104 | 4 | `count` | `u32` | little | spec | The `u32` `m` is at offset 104 |
+
+Unstated regions:
+
+- `0..104` (104 B): Header bytes.
+
+## `visibility_record`
+
+Spec §9.12 · layout: byte offsets · size: 12 B
+
+One record per hidden occurrence.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | \| 0 \| `u32` `0x40000002` \| · value `1073741826` |
+| 4 | 4 | `zero` | `u32` | little | spec | \| 4 \| `u32` `0` \| · value `0` |
+| 8 | 4 | `occurrence` | `u32` | little | spec | \| 8 \| `u32` identifier of a hidden `CLSID_JAsmReference` object (§9.2) \| |
 
 ## `family_member_header`
 

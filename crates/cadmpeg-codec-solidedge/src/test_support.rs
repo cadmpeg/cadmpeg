@@ -1083,17 +1083,20 @@ pub(crate) use patterns::{
 mod assembly;
 pub(crate) use assembly::{
     assembly_document, assembly_document_unprefixed, assembly_document_with_list,
-    assembly_document_with_relations, assembly_document_with_structure,
-    assembly_document_with_table, assembly_document_with_visibility, assembly_pattern_document,
-    family_document, family_document_with_streams, family_info, link_stream, member_table,
-    member_table_of, member_table_with_replacements, plane_pick_bytes, relation_list_body,
-    structure_entry, structure_items, structure_node, structure_stream, visibility_stream,
-    AssemblyPatternSpec, MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec,
-    PATTERN_OBJECT, PATTERN_SITE,
+    assembly_document_with_relation_classes, assembly_document_with_relations,
+    assembly_document_with_structure, assembly_document_with_table,
+    assembly_document_with_visibility, assembly_pattern_document, family_document,
+    family_document_with_streams, family_info, link_stream, member_table, member_table_of,
+    member_table_with_replacements, plane_pick_bytes, relation_list_body, structure_entry,
+    structure_items, structure_node, structure_stream, visibility_stream, AssemblyPatternSpec,
+    MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
 };
 
 mod flange;
 pub(crate) use flange::{flange_document, FlangeSpec};
+
+mod helix;
+pub(crate) use helix::{helix_document, HelixSpec};
 
 mod charts;
 pub(crate) use charts::{chart_partition, drawing_group, drawing_sheet, trimmed_chart_partition};
