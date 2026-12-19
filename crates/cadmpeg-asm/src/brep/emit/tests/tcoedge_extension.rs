@@ -228,6 +228,14 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::Empty { target: None }),
             (0, 0),
         ),
+        // Save format 225 on the base layout that has no reserved integer:
+        // the parameters sit at chunks 10 and 11, and the extension follows them.
+        (
+            legacy(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
+            225,
+            Some(TolerantCoedgeExtension::Empty { target: None }),
+            (0, 0),
+        ),
         (
             embedded(&[Token::False, Token::False, Token::Long(0)]),
             230,

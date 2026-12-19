@@ -4917,9 +4917,11 @@ pub(super) fn emit_coedges_dense(
                             parameter_start + 2,
                             ExtensionTail::RecordEnd,
                         ),
-                        Some(major) if major > 224 => {
-                            tolerant_coedge_extension(r, 13, ExtensionTail::LongZero)
-                        }
+                        Some(major) if major > 224 => tolerant_coedge_extension(
+                            r,
+                            parameter_start + 2,
+                            ExtensionTail::LongZero,
+                        ),
                         Some(214 | 216..=217) => match view.chunk(pos, r, parameter_start + 2) {
                             Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
                                 target: (*target >= 0).then_some(*target),
