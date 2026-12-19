@@ -9305,7 +9305,7 @@ section = "2"
 anchor = "The 81-byte frame has byte `0` at `+48`"
 size = 81
 endianness = "little"
-note = "Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object."
+note = "Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moConstraintCoincLineParallelPlaneRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object."
 
 [[record.field]]
 name = "origin"

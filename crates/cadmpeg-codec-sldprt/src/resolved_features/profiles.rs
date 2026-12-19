@@ -2216,6 +2216,24 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 )
             }
             .or_else(|| feature_frames.get(native_feature.id.as_str()).copied());
+            // A sketch that holds no plane record and follows a plane object
+            // lies on that plane, not on the plane's own reference.
+            let support = match support {
+                Some(SupportFrame {
+                    binding: PlaneBinding::Borrowed { own_records: false },
+                    ..
+                }) => object_index
+                    .checked_sub(1)
+                    .and_then(|index| objects.get(index))
+                    .and_then(|(_, preceding)| names.of(preceding)?.object_id?.value())
+                    .and_then(|source| plane_frames.get(&source))
+                    .map(|plane| SupportFrame {
+                        frame: plane.as_tuple(),
+                        binding: PlaneBinding::Stored,
+                    })
+                    .or(support),
+                support => support,
+            };
             let binding = support.map_or(PlaneBinding::Stored, |support| support.binding);
             let inward = support.is_some_and(|support| {
                 plane_index.inward_normal([context_start, start, end], support.frame)
