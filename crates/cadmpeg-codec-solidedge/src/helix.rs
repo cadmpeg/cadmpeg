@@ -467,7 +467,13 @@ pub(crate) fn project(
                 )));
             }
         }
-        let read = match profile_of(ir, &id) {
+        let sketch = ir
+            .design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.owner == id)
+            .map(|sketch| sketch.id.clone());
+        let read = match sketch.and_then(|sketch| profile_of(ir, &sketch)) {
             Some(profile) => helix(cluster, types, &object, end, &profile),
             None => Err("the profile is not a stated sketch".to_owned()),
         };

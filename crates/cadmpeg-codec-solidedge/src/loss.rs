@@ -112,6 +112,10 @@ pub(crate) enum SolidEdgeLossCode {
     SurfaceTorusSheetUnresolved,
     SurfaceTorusSheetAssumed,
     SurfaceUnsupported,
+    SurfaceSpunUnsupported,
+    SurfaceBlendSubtypeAssumed,
+    SurfaceSpunDirectionAssumed,
+    SurfaceSpunLimitsAssumed,
     SurfaceSweptScaleAssumed,
     SurfaceSweptScaleUnsupported,
     SurfaceSweptSectionUnsupported,
@@ -125,6 +129,7 @@ pub(crate) enum SolidEdgeLossCode {
     IntersectionChartReduced,
     IntersectionSupportDropped,
     EdgeCarrierSampled,
+    EdgeBlendParameterAssumed,
     IntersectionFrameFromSupportsAssumed,
     TopologyToleranceInvalid,
     BodyResolutionInvalid,
@@ -475,6 +480,22 @@ impl SolidEdgeLossCode {
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceBlendSubtypeAssumed => (
+                "surface.blend-subtype-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSpunDirectionAssumed => (
+                "surface.spun-direction-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSpunLimitsAssumed => (
+                "surface.spun-limits-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSpunUnsupported => (
+                "surface.spun-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::SurfaceSweptScaleAssumed => (
                 "surface.swept-scale-assumed",
                 LossTaxonomy::CarrierAxisInferred,
@@ -534,6 +555,10 @@ impl SolidEdgeLossCode {
             Self::EdgeToleranceWidened => (
                 "edge.tolerance-widened",
                 LossTaxonomy::GeometryAgreementSampled,
+            ),
+            Self::EdgeBlendParameterAssumed => (
+                "curve.blend-parameter-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::EdgeCarrierSampled => (
                 "curve.edge-carrier-sampled",

@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -23,7 +22,7 @@ use crate::psm::{Cluster, TypeTable};
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
-    snapshot: &CompoundSnapshot<'_>,
+    snapshot: &crate::container::DocStreams<'_, '_>,
     cluster: &Cluster<'_>,
     types: &TypeTable,
     listed: &[Listed],
