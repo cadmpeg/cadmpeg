@@ -283,6 +283,37 @@ pub(crate) fn primary_envelope_fixture_with_design_version(
     )
 }
 
+/// The assembly's own design segment identity.
+const AMDC_SEGMENT: SegmentIdentity = SegmentIdentity {
+    display_name: "AmDcSegment",
+    segment_id: [0x5c; 16],
+    type_name: "AmDcSegmentType",
+};
+
+/// The primary envelope carrying `kernel` beside an `AmDc` segment whose
+/// records are `design`, framed in order at ordinals 0, 1, ... and each under
+/// its own type index, with the segment registry at major version
+/// `design_version`.
+pub(crate) fn primary_envelope_fixture_with_amdc_design_version(
+    kernel: &[u8],
+    design: &[([u8; 16], Vec<u8>)],
+    design_version: u8,
+) -> Vec<u8> {
+    assert!(!design.is_empty(), "an AmDc segment carries a record");
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations {
+            design_version,
+            ..EnvelopeDeclarations::default()
+        },
+        &kernel_carrier_fixture(kernel),
+        (&AMDC_SEGMENT, design),
+        false,
+        false,
+        [1, 1],
+        None,
+    )
+}
+
 /// The primary envelope whose `PmBRep` segment carries `brep` records beside
 /// the kernel carrier and whose design segment carries `design`, with both
 /// segment registries at major version `design_version`.
@@ -799,7 +830,9 @@ fn registry_fixture(
         push_u32(&mut bytes, 11);
         push_version(
             &mut bytes,
-            if segment.type_name == DESIGN_SEGMENT.type_name {
+            if segment.type_name == DESIGN_SEGMENT.type_name
+                || segment.type_name == AMDC_SEGMENT.type_name
+            {
                 design_version
             } else if segment.type_name == BREP_SEGMENT.type_name {
                 brep_version

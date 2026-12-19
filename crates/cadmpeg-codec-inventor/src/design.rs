@@ -240,6 +240,9 @@ pub(crate) struct AssemblyDesignRecords {
     /// The parameter-table nodes of the segment. Their context names the
     /// browser root node, not a model root.
     pub(crate) tables: Vec<scope::PmDcParameterTable>,
+    /// The face-placement records of the segment, which name the transform
+    /// record of a sketch placed on a face of a body.
+    pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
     /// The feature items of the browser tree, counted.
     pub(crate) feature_items: usize,
 }
@@ -543,7 +546,7 @@ pub(crate) fn inventory(
         if !crate::pmdc::record_version_supported(version) {
             continue;
         }
-        // The class-offset words of segment major versions 10 and 13 are
+        // The class-offset words of segment major versions 10 through 13 are
         // removed from `PmDc` records only; an `AmDc` segment of those
         // versions keeps its stored bytes and is not read.
         if segment.kind == SegmentKind::AmDc
@@ -739,6 +742,20 @@ pub(crate) fn inventory(
                         segment.pair.token.key(),
                         record.ordinal,
                         "admit Inventor AmDc parameter table node record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::sketch::FACE_PLACEMENT_TYPE
+            {
+                crate::sketch::parse_face_placement(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.face_placements,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc face placement record",
                     )
                 })
             } else if record.type_id == EXPRESSION_VALUE_TYPE {
@@ -2594,6 +2611,34 @@ mod tests {
         .expect("part segment reads the record");
         assert!(!pmdc.parameter_tables.is_empty());
         assert!(pmdc.assembly.tables.is_empty());
+        assert!(pmdc.issues.is_empty());
+    }
+
+    #[test]
+    fn amdc_face_placement_record_is_admitted_and_pmdc_skips_it() {
+        // The version-18 content header (22 bytes) and one transform reference.
+        let mut payload = vec![0_u8; 22];
+        payload.extend_from_slice(&7u32.to_le_bytes());
+        let amdc = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            crate::sketch::FACE_PLACEMENT_TYPE,
+            &payload,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly segment reads the face placement");
+        assert_eq!(amdc.assembly.face_placements.len(), 1);
+        assert_eq!(amdc.assembly.face_placements[0].transform.index(), 7);
+        assert!(amdc.issues.is_empty());
+        let pmdc = inventory_with_record_in_segment(
+            SegmentKind::PmDc,
+            crate::sketch::FACE_PLACEMENT_TYPE,
+            &payload,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("part segment keeps the face placement native");
+        assert!(pmdc.assembly.face_placements.is_empty());
         assert!(pmdc.issues.is_empty());
     }
 
