@@ -698,22 +698,22 @@ pub(crate) fn section_five_type_indexes(
     if section.number != MetaSectionNumber::Five || type_count == 0 {
         return None;
     }
-    let bytes = section.payload.window();
-    if bytes.len() < 2 || bytes.len() % 2 != 0 || bytes.len() / 2 < type_count {
+    let mut view = section.payload;
+    if view.window().len() < 2 || view.window().len() / 2 < type_count {
         return None;
     }
-    let mut seen = vec![false; type_count];
-    let mut indexes = Vec::with_capacity(bytes.len() / 2);
-    for pair in bytes.chunks_exact(2) {
-        let stored = u16::from_le_bytes([pair[0], pair[1]]);
+    let mut seen = std::collections::HashSet::new();
+    let mut indexes = Vec::new();
+    while !view.is_empty() {
+        let stored = crate::reader::u16(&mut view, "metadata section 5 type index").ok()?;
         let index = usize::from(stored);
         if index >= type_count {
             return None;
         }
-        seen[index] = true;
+        seen.insert(index);
         indexes.push(u32::from(stored));
     }
-    if seen.contains(&false) {
+    if seen.len() != type_count {
         return None;
     }
     Some(indexes)
