@@ -138,6 +138,39 @@ fn a_parallel_profile_line_outside_kernel_tolerance_keeps_the_sketch_open() {
 }
 
 #[test]
+fn a_parallel_endpoint_inside_kernel_tolerance_lies_on_the_carrier() {
+    // Span 2 cm, offset 1e-8 cm. The scale-free ratio is 5e-9.
+    assert!(super::super::line_carrier_matches(
+        [0.0, 1.0e-8],
+        [1.0, 0.0],
+        [0.0, 0.0],
+        [2.0, 0.0],
+    ));
+    assert!(!super::super::line_carrier_matches(
+        [0.0, 1.0e-4],
+        [1.0, 0.0],
+        [0.0, 0.0],
+        [2.0, 0.0],
+    ));
+    // A right angle stays a disagreement when the segment is shorter than
+    // the kernel tolerance.
+    assert!(!super::super::line_carrier_matches(
+        [0.0, 0.0],
+        [1.0, 0.0],
+        [0.0, 0.0],
+        [0.0, 1.0e-8],
+    ));
+    // A parallel copy displaced by its own length stays a disagreement when
+    // the whole figure is smaller than the kernel tolerance.
+    assert!(!super::super::line_carrier_matches(
+        [0.0, 0.0],
+        [5.0e-11, 0.0],
+        [0.0, 5.0e-11],
+        [5.0e-11, 5.0e-11],
+    ));
+}
+
+#[test]
 fn an_inconsistent_line_without_a_construction_bit_keeps_the_sketch_open() {
     let (mut inventory, _) = closed_square_inventory();
     edit_first_side(&mut inventory, PROFILE_FLAG, true);

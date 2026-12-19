@@ -3860,8 +3860,10 @@ fn read_placed_geometry(
 }
 
 /// Whether both endpoints are within the kernel linear tolerance of the
-/// infinite carrier. A non-finite or overflowing distance does not agree;
-/// the scale-free test remains the check at those magnitudes.
+/// infinite carrier, and closer to it than the endpoint span is long.
+/// A displacement at least as long as the span is a different segment at
+/// every scale. A non-finite or overflowing distance does not agree; the
+/// scale-free test remains the check at those magnitudes.
 fn endpoints_lie_on_carrier(
     origin: [f64; 2],
     direction: [f64; 2],
@@ -3876,6 +3878,15 @@ fn endpoints_lie_on_carrier(
     let dy = direction[1] / scale;
     let length = dx.hypot(dy);
     if !length.is_finite() || length == 0.0 {
+        return false;
+    }
+    let span_x = end[0] - start[0];
+    let span_y = end[1] - start[1];
+    if !span_x.is_finite() || !span_y.is_finite() {
+        return false;
+    }
+    let span = span_x.hypot(span_y);
+    if !span.is_finite() || span == 0.0 {
         return false;
     }
     let distance = |point: [f64; 2]| -> Option<f64> {
@@ -3893,7 +3904,10 @@ fn endpoints_lie_on_carrier(
     };
     match (distance(start), distance(end)) {
         (Some(start), Some(end)) => {
-            start <= EPS_SKETCH_LINE_ON_CARRIER_CM && end <= EPS_SKETCH_LINE_ON_CARRIER_CM
+            start <= EPS_SKETCH_LINE_ON_CARRIER_CM
+                && end <= EPS_SKETCH_LINE_ON_CARRIER_CM
+                && start < span
+                && end < span
         }
         _ => false,
     }
@@ -3922,9 +3936,11 @@ fn line_carrier_matches(
     if parallel_error > EPS_SKETCH_LINE_CARRIER_MATCHES_E10 {
         return false;
     }
-    // A parallel span whose endpoints lie inside the kernel linear tolerance
-    // is the same segment as the carrier. The scale-free ratio below rejects
-    // that segment when the span is short relative to a still-tiny offset.
+    // A parallel span whose endpoints lie inside the kernel linear tolerance,
+    // and closer than the span is long, is the same segment as the carrier.
+    // The scale-free ratio below rejects that segment when the span is short
+    // relative to a still-tiny offset, and it rejects a parallel copy
+    // displaced by its own length at every scale.
     if endpoints_lie_on_carrier(origin, direction, start, end) {
         return true;
     }
@@ -6529,31 +6545,6 @@ pub(crate) mod tests {
                 .prefix_present
         );
     }
-    #[test]
-    fn a_parallel_endpoint_inside_kernel_tolerance_lies_on_the_carrier() {
-        // Span 2 cm, offset 1e-8 cm. The scale-free ratio is 5e-9.
-        assert!(super::line_carrier_matches(
-            [0.0, 1.0e-8],
-            [1.0, 0.0],
-            [0.0, 0.0],
-            [2.0, 0.0],
-        ));
-        assert!(!super::line_carrier_matches(
-            [0.0, 1.0e-4],
-            [1.0, 0.0],
-            [0.0, 0.0],
-            [2.0, 0.0],
-        ));
-        // A right angle stays a disagreement when the segment is shorter than
-        // the kernel tolerance.
-        assert!(!super::line_carrier_matches(
-            [0.0, 0.0],
-            [1.0, 0.0],
-            [0.0, 0.0],
-            [0.0, 1.0e-8],
-        ));
-    }
-
     #[test]
     fn large_collinear_sketch_carrier_matches() {
         assert!(super::line_carrier_matches(
