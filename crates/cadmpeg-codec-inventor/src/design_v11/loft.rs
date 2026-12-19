@@ -13,7 +13,10 @@ use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use super::operations::selections::{path_read, state_profile, SketchData};
+use super::Reads;
 use crate::design::{PmDcParameter, PmDcUnitDimension, ReadParameter};
+use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -25,9 +28,16 @@ pub(super) fn project(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     parameters: &[PmDcParameter],
-    reads: &[ReadParameter],
+    reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let sketches = SketchData {
+        sketches: &reads.sketches.sketches,
+        entities: &reads.sketches.entities,
+        arrangements: None,
+    };
+    let reads = reads.parameters;
     let sources = unique_index(
         inventory
             .features
@@ -153,10 +163,12 @@ pub(super) fn project(
             }
         }
         let mut sections = Vec::with_capacity(partial.sections.len());
+        let mut unread_sections = 0_usize;
         for (record, condition) in partial.sections.iter().zip(&partial.conditions) {
-            let Some(profile) = selection(record) else {
+            let Some((profile, read)) = profile_selection(record, selection_reads, sketches) else {
                 continue;
             };
+            unread_sections += usize::from(!read);
             sections.push(Section {
                 form: SectionForm::Profile(profile),
                 flip: None,
@@ -170,10 +182,12 @@ pub(super) fn project(
             continue;
         }
         let mut guides = Vec::with_capacity(partial.rails.len());
+        let mut read_rails = 0_usize;
         for rail in &partial.rails {
-            let Some(path) = selection(rail) else {
+            let Some((path, read)) = path_selection(rail, selection_reads) else {
                 continue;
             };
+            read_rails += usize::from(read);
             guides.push(Guide {
                 path,
                 tangency: None,
@@ -183,11 +197,13 @@ pub(super) fn project(
         if guides.len() != partial.rails.len() {
             continue;
         }
+        let mut centerline_read = false;
         let spine = match partial.centerline {
             Some(record) => {
-                let Some(path) = selection(record) else {
+                let Some((path, read)) = path_selection(record, selection_reads) else {
                     continue;
                 };
+                centerline_read = read;
                 Some(Spine::Centerline {
                     path,
                     sections: None,
@@ -222,19 +238,44 @@ pub(super) fn project(
             native_options: options,
             source_settings: settings,
         }));
-        losses.push(InventorLossCode::FeatureLoftDefinitionPartial.note("Loft section order and parameter bindings are retained; section members, correspondence, shape controls, and result-body joins remain unresolved."));
-        if !partial.rails.is_empty() {
+        let retained = if unread_sections == 0 {
+            format!("Loft {} reads its section selections", source.id())
+        } else {
+            format!(
+                "Loft {} retains {} of its section selections as unread",
+                source.id(),
+                unread_sections
+            )
+        };
+        losses.push(InventorLossCode::FeatureLoftDefinitionPartial.note(format!(
+            "{retained}; section order and parameter bindings are retained, and section members, correspondence, shape controls, and result-body joins remain unresolved."
+        )));
+        if read_rails != 0 {
+            losses.push(InventorLossCode::FeatureLoftGuideRailsEffectUnresolved.note(format!(
+                "Loft {} reads {} guide-rail selection(s) as sketch curves; the rail effect on the lofted surface is unresolved (DE-54).",
+                source.id(),
+                read_rails
+            )));
+        }
+        if read_rails != partial.rails.len() {
             losses.push(InventorLossCode::FeatureLoftGuideRailsNative.note(format!(
                 "Loft {} retains {} guide-rail selection(s) as unread paths; the rail effect on the lofted surface is unresolved.",
                 source.id(),
-                partial.rails.len()
+                partial.rails.len() - read_rails
             )));
         }
         if partial.centerline.is_some() {
-            losses.push(InventorLossCode::FeatureLoftCenterlineNative.note(format!(
-                "Loft {} retains its centre-line selection as an unread spine path; the centre-line effect on the sections is unresolved.",
-                source.id()
-            )));
+            if centerline_read {
+                losses.push(InventorLossCode::FeatureLoftCenterlineEffectUnresolved.note(format!(
+                    "Loft {} reads its centre-line selection as sketch curves; the centre-line effect on the sections is unresolved (DE-54).",
+                    source.id()
+                )));
+            } else {
+                losses.push(InventorLossCode::FeatureLoftCenterlineNative.note(format!(
+                    "Loft {} retains its centre-line selection as an unread spine path; the centre-line effect on the sections is unresolved.",
+                    source.id()
+                )));
+            }
         }
         if partial.closed {
             losses.push(InventorLossCode::FeatureLoftClosedLoopAssumed.note(format!(
@@ -274,7 +315,38 @@ fn parameter_option(read: &ReadParameter) -> NativeOption {
     }
 }
 
-fn selection(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
+/// The section selection of a partial loft: the resolved sketch profile
+/// where the profile joins hold, otherwise the unread selection that names
+/// the record. The flag states whether the read resolved.
+fn profile_selection(
+    record: &PmDcFeatureProperty,
+    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
+    sketches: SketchData<'_>,
+) -> Option<(OrderedSelection, bool)> {
+    if let Some(ResolvedSelection::Profile(read)) = selection_reads.get(record.id().as_str()) {
+        if let Ok(selection) = state_profile(Some(read), sketches) {
+            return Some((selection, true));
+        }
+    }
+    unread(record).map(|selection| (selection, false))
+}
+
+/// The guide or centre-line selection of a partial loft: the resolved sketch
+/// curves where the path join holds, otherwise the unread selection that
+/// names the record. The flag states whether the read resolved.
+fn path_selection(
+    record: &PmDcFeatureProperty,
+    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
+) -> Option<(OrderedSelection, bool)> {
+    if let Some(ResolvedSelection::Path(read)) = selection_reads.get(record.id().as_str()) {
+        if let Ok(selection) = path_read(read) {
+            return Some((selection, true));
+        }
+    }
+    unread(record).map(|selection| (selection, false))
+}
+
+fn unread(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
     Some(Selection {
         at: Anchor::Input,
         picks: Picks::Unread,

@@ -939,6 +939,10 @@ fn decode_container<'a>(
         .as_mut()
         .map(|projected| std::mem::take(&mut projected.operations))
         .unwrap_or_default();
+    let projected_selection_reads = projected
+        .as_mut()
+        .map(|projected| std::mem::take(&mut projected.selection_reads))
+        .unwrap_or_default();
     let mut results = projected
         .as_mut()
         .map(|projected| std::mem::take(&mut projected.results))
@@ -2153,14 +2157,17 @@ fn decode_container<'a>(
             crate::design_v11::project(
                 ctx,
                 ir,
-                &feature_inventory,
-                &spatial_inventory,
+                crate::design_v11::Inventories {
+                    features: &feature_inventory,
+                    spatial: &spatial_inventory,
+                },
                 crate::design_v11::ParameterRecords {
                     parameters: &design_inventory.parameters,
                     text_parameters: &design_inventory.text_parameters,
                     tables: &design_inventory.parameter_tables,
                 },
                 reads,
+                &projected_selection_reads,
                 losses,
             )?;
             if let Some(projected) = &projected {
@@ -2366,6 +2373,7 @@ struct ProjectedDesign {
     text_parameters: Vec<crate::design::ReadTextParameter>,
     sketches: crate::sketch::SketchProjection,
     operations: crate::feature::operation::Operations,
+    selection_reads: BTreeMap<String, crate::feature::loft_sweep::ResolvedSelection>,
     nodes: Vec<crate::feature::node::Node>,
     results: Vec<crate::feature::result::FeatureResult>,
     feature_options:
@@ -2466,6 +2474,7 @@ fn project_design(
         text_parameters: text_parameters.reads,
         sketches,
         operations: features.operations,
+        selection_reads: features.selection_reads,
         nodes,
         results: features.results,
         feature_options: features.feature_options,

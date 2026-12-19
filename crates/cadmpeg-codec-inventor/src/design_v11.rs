@@ -69,22 +69,41 @@ impl Reads<'static> {
     };
 }
 
+/// The feature and spatial-sketch inventories of one design segment.
+#[derive(Clone, Copy)]
+pub(crate) struct Inventories<'a> {
+    pub(crate) features: &'a crate::feature::FeatureInventory,
+    pub(crate) spatial: &'a crate::sketch::spatial::Inventory,
+}
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    features: &crate::feature::FeatureInventory,
-    spatial: &crate::sketch::spatial::Inventory,
+    inventories: Inventories<'_>,
     records: ParameterRecords<'_>,
     reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<
+        String,
+        crate::feature::loft_sweep::ResolvedSelection,
+    >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
+    let Inventories { features, spatial } = inventories;
     let parameters = records.parameters;
     let has_rules = !features.sheet_metal_styles.is_empty();
     project_history(ctx, ir, reads, has_rules, losses)?;
     parameters::project(ctx, ir, reads.parameters, reads.text_parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
-    finish(ctx, ir, features, parameters, reads, losses)
+    finish(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )
 }
 
 fn finish(
@@ -93,6 +112,10 @@ fn finish(
     features: &crate::feature::FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
     reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<
+        String,
+        crate::feature::loft_sweep::ResolvedSelection,
+    >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
@@ -108,8 +131,24 @@ fn finish(
         reads,
         losses,
     )?;
-    loft::project(ctx, ir, features, parameters, reads.parameters, losses)?;
-    sweep::project(ctx, ir, features, parameters, reads.parameters, losses)?;
+    loft::project(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )?;
+    sweep::project(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,

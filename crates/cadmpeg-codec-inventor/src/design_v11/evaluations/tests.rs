@@ -231,10 +231,13 @@ fn project_with_evidence(
     super::super::project(
         &ctx,
         &mut ir.ir,
-        &crate::feature::FeatureInventory::default(),
-        &crate::sketch::spatial::Inventory::default(),
+        super::super::Inventories {
+            features: &crate::feature::FeatureInventory::default(),
+            spatial: &crate::sketch::spatial::Inventory::default(),
+        },
         super::super::ParameterRecords::default(),
         reads,
+        &std::collections::BTreeMap::new(),
         &mut losses,
     )
     .expect("projection");

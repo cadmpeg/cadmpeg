@@ -13,7 +13,10 @@ use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks, Selection};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use super::operations::selections::{path_read, state_profile, SketchData};
+use super::Reads;
 use crate::design::{PmDcParameter, PmDcUnitDimension, ReadParameter};
+use crate::feature::loft_sweep::ResolvedSelection;
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -25,9 +28,16 @@ pub(super) fn project(
     ir: &mut CadIr,
     inventory: &FeatureInventory,
     parameters: &[PmDcParameter],
-    reads: &[ReadParameter],
+    reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let sketches = SketchData {
+        sketches: &reads.sketches.sketches,
+        entities: &reads.sketches.entities,
+        arrangements: None,
+    };
+    let reads = reads.parameters;
     let sources = unique_index(
         inventory
             .features
@@ -122,15 +132,21 @@ pub(super) fn project(
             }
         }
         let settings = source_settings.clone();
-        let (Some(profile), Some(path)) = (selection(partial.profile), selection(partial.path))
+        let Some((profile, profile_resolved)) =
+            profile_selection(partial.profile, selection_reads, sketches)
         else {
             continue;
         };
+        let Some((path, path_resolved)) = path_selection(partial.path, selection_reads) else {
+            continue;
+        };
         let mut guides = Vec::new();
+        let mut rail_read = false;
         if let Some(rail) = partial.rail {
-            let Some(path) = selection(rail) else {
+            let Some((path, read)) = path_selection(rail, selection_reads) else {
                 continue;
             };
+            rail_read = read;
             guides.push(SweepGuide { path, extent: None });
         }
         feature.definition.operation = FeatureOperation::Sweep(Box::new(Sweep {
@@ -156,15 +172,50 @@ pub(super) fn project(
             native_options: options,
             source_settings: settings,
         }));
+        let unread = [profile_resolved, path_resolved]
+            .iter()
+            .filter(|read| !**read)
+            .count();
+        let wire_path = path_resolved
+            && matches!(
+                selection_reads.get(partial.path.id().as_str()),
+                Some(ResolvedSelection::Path(
+                    crate::feature::operation::PathRead::Wire { .. }
+                ))
+            );
+        let retained = if unread == 0 {
+            format!(
+                "Sweep {} reads its section and path selections",
+                source.id()
+            )
+        } else {
+            format!(
+                "Sweep {} retains {} of its section and path selections as unread",
+                source.id(),
+                unread
+            )
+        };
         losses.push(InventorLossCode::FeatureSweepDefinitionPartial.note(format!(
-            "Sweep {} retains its section and path as unread selections; the path law, orientation, controls, and result topology remain unresolved.",
-            source.id()
+            "{retained}; the path law, orientation, controls, and result topology remain unresolved."
         )));
-        if partial.rail.is_some() {
-            losses.push(InventorLossCode::FeatureSweepGuideRailNative.note(format!(
-                "Sweep {} retains its guide-rail path as an unread guide; the rail effect on the section is unresolved.",
+        if wire_path {
+            losses.push(InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
+                "Sweep {} keeps its path as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06).",
                 source.id()
             )));
+        }
+        if partial.rail.is_some() {
+            if rail_read {
+                losses.push(InventorLossCode::FeatureSweepGuideRailEffectUnresolved.note(format!(
+                    "Sweep {} reads its guide-rail path as sketch curves; the rail effect on the section is unresolved (DE-06).",
+                    source.id()
+                )));
+            } else {
+                losses.push(InventorLossCode::FeatureSweepGuideRailNative.note(format!(
+                    "Sweep {} retains its guide-rail path as an unread guide; the rail effect on the section is unresolved.",
+                    source.id()
+                )));
+            }
         }
     }
     Ok(())
@@ -180,7 +231,39 @@ fn parameter_option(read: &ReadParameter) -> NativeOption {
     }
 }
 
-fn selection(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
+/// The section selection of a partial sweep: the resolved sketch profile
+/// where the profile joins hold, otherwise the unread selection that names
+/// the record. The flag states whether the read resolved.
+fn profile_selection(
+    record: &PmDcFeatureProperty,
+    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
+    sketches: SketchData<'_>,
+) -> Option<(OrderedSelection, bool)> {
+    if let Some(ResolvedSelection::Profile(read)) = selection_reads.get(record.id().as_str()) {
+        if let Ok(selection) = state_profile(Some(read), sketches) {
+            return Some((selection, true));
+        }
+    }
+    unread(record).map(|selection| (selection, false))
+}
+
+/// The path selection of a partial sweep: the resolved sketch curves or
+/// stored wire edges where the path join holds, otherwise the unread
+/// selection that names the record. The flag states whether the read
+/// resolved.
+fn path_selection(
+    record: &PmDcFeatureProperty,
+    selection_reads: &std::collections::BTreeMap<String, ResolvedSelection>,
+) -> Option<(OrderedSelection, bool)> {
+    if let Some(ResolvedSelection::Path(read)) = selection_reads.get(record.id().as_str()) {
+        if let Ok(selection) = path_read(read) {
+            return Some((selection, true));
+        }
+    }
+    unread(record).map(|selection| (selection, false))
+}
+
+fn unread(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
     Some(Selection {
         at: Anchor::Input,
         picks: Picks::Unread,

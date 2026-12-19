@@ -56,7 +56,16 @@ fn partial_projection_keeps_options_and_other_native_families() {
         let mut inventory = FeatureInventory::default();
         inventory.features.push(source);
         inventory.properties.extend(properties);
-        project(&ctx, &mut ir, &inventory, &[], &[], &mut losses).expect("partial projection");
+        project(
+            &ctx,
+            &mut ir,
+            &inventory,
+            &[],
+            reads,
+            &std::collections::BTreeMap::new(),
+            &mut losses,
+        )
+        .expect("partial projection");
         let feature = ir
             .design
             .features
@@ -265,10 +274,15 @@ fn loft_keeps_section_order_and_unknown_construction() {
     assert!(partial.centerline.is_none());
     assert!(!partial.closed);
     assert!(!partial.point_map);
+    let reads = std::collections::BTreeMap::new();
     let selections = partial
         .sections
         .iter()
-        .map(|record| selection(record).expect("native section"))
+        .map(|record| {
+            profile_selection(record, &reads, SketchData::default())
+                .expect("native section")
+                .0
+        })
         .collect::<Vec<_>>();
     assert_eq!(selections.len(), 2);
     assert!(selections
@@ -559,7 +573,16 @@ fn partial_projection_emits_guides_spine_and_retained_control_losses() {
     let mut inventory = FeatureInventory::default();
     inventory.features.push(source);
     inventory.properties.extend(properties);
-    project(&ctx, &mut ir, &inventory, &[], &[], &mut losses).expect("partial projection");
+    project(
+        &ctx,
+        &mut ir,
+        &inventory,
+        &[],
+        reads,
+        &std::collections::BTreeMap::new(),
+        &mut losses,
+    )
+    .expect("partial projection");
     let feature = ir
         .design
         .features
@@ -591,5 +614,133 @@ fn partial_projection_emits_guides_spine_and_retained_control_losses() {
     ] {
         assert!(codes.contains(&expected), "missing loss {expected}");
     }
+    assert!(!codes.contains(&"feature.loft-centerline-native"));
+}
+
+#[test]
+fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
+    use crate::feature::maps::ProfileRead;
+    use crate::feature::node::{Node, NodeKind, Nodes};
+    use crate::feature::operation::PathRead;
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    let (_, mut properties) = loft_fixture();
+    // One centre-line entry under construction value 1.
+    properties.push(test_property(
+        20,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[21]),
+        },
+    ));
+    properties.push(test_property(21, section_kind(201)));
+    prop_mut(&mut properties, 21).identity.type_id =
+        crate::record_identity::RecordTypeId::from_bytes(crate::feature::loft_sweep::SECTION_TYPE);
+    set_enum(
+        &mut properties,
+        4,
+        crate::feature::PmDcFeatureEnumFamily::Auxiliary,
+        2,
+        1,
+    );
+    let source = test_feature(
+        20,
+        14,
+        &[(0, 0), (1, 1), (2, 2), (7, 20), (9, 3), (10, 4), (13, 5)],
+    );
+    let node = Node {
+        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
+        record: source.id(),
+        ordinal: 0,
+        name: None,
+        suppressed: Some(false),
+        placed: true,
+        below_end: false,
+        flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
+        kind: NodeKind::Feature("Loft".to_owned()),
+    };
+    let nodes = [node.clone()];
+    let reads = crate::design_v11::Reads {
+        nodes: Nodes {
+            nodes: &nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..crate::design_v11::Reads::EMPTY
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut ir = crate::test_support::root_part_ir();
+    let mut losses = Vec::new();
+    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
+    let mut inventory = FeatureInventory::default();
+    inventory.features.push(source);
+    inventory.properties.extend(properties);
+    let sketch = SketchId::mint("inventor:design:sketch#synthetic").expect("sketch");
+    let curve = SketchEntityId::mint("inventor:design:sketch-entity#synthetic").expect("curve");
+    let mut resolved = std::collections::BTreeMap::new();
+    for ordinal in [6, 7] {
+        let record = property_at(&inventory.properties, ordinal).expect("section record");
+        resolved.insert(
+            record.id(),
+            ResolvedSelection::Profile(ProfileRead::Entities {
+                sketch: sketch.clone(),
+                entities: vec![curve.clone()],
+            }),
+        );
+    }
+    let centre = property_at(&inventory.properties, 21).expect("centre-line record");
+    resolved.insert(
+        centre.id(),
+        ResolvedSelection::Path(PathRead::Curves {
+            curves: vec![curve.clone()],
+        }),
+    );
+    project(
+        &ctx,
+        &mut ir,
+        &inventory,
+        &[],
+        reads,
+        &resolved,
+        &mut losses,
+    )
+    .expect("partial projection");
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == node.id)
+        .expect("part feature");
+    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+        panic!("typed partial feature")
+    };
+    let named_curve = |selection: &OrderedSelection| match &selection.picks {
+        Picks::Named(members) => members
+            .as_slice()
+            .iter()
+            .all(|pick| matches!(&pick.target, PickTarget::SketchEntity(_))),
+        _ => false,
+    };
+    assert_eq!(loft.sections.len(), 2);
+    for section in &loft.sections {
+        let SectionForm::Profile(profile) = &section.form else {
+            panic!("profile section")
+        };
+        assert!(named_curve(profile));
+    }
+    let Some(Spine::Centerline { path, .. }) = &loft.spine else {
+        panic!("centre-line spine")
+    };
+    assert!(named_curve(path));
+    let codes = losses
+        .iter()
+        .map(|note| note.code.local_code())
+        .collect::<Vec<_>>();
+    assert!(codes.contains(&"feature.loft-definition-partial"));
+    assert!(codes.contains(&"feature.loft-centerline-effect-unresolved"));
     assert!(!codes.contains(&"feature.loft-centerline-native"));
 }

@@ -229,10 +229,13 @@ fn attached_plate(parent: Flange) -> CadIr {
     crate::design_v11::project(
         &ctx,
         &mut ir,
-        &inventory,
-        &crate::sketch::spatial::Inventory::default(),
+        crate::design_v11::Inventories {
+            features: &inventory,
+            spatial: &crate::sketch::spatial::Inventory::default(),
+        },
         crate::design_v11::ParameterRecords::default(),
         reads,
+        &std::collections::BTreeMap::new(),
         &mut Vec::new(),
     )
     .expect("projection");

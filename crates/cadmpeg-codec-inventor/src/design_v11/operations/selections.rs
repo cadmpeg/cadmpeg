@@ -21,10 +21,10 @@ use crate::sketch::read::{ReadEntity, ReadSketch};
 /// The sketches read from the part and their entities, and the arrangements
 /// built from them so far. Without a cache, each use builds its own.
 #[derive(Clone, Copy, Default)]
-pub(super) struct SketchData<'a> {
-    pub(super) sketches: &'a [ReadSketch],
-    pub(super) entities: &'a [ReadEntity],
-    pub(super) arrangements: Option<&'a regions::Arrangements>,
+pub(in crate::design_v11) struct SketchData<'a> {
+    pub(in crate::design_v11) sketches: &'a [ReadSketch],
+    pub(in crate::design_v11) entities: &'a [ReadEntity],
+    pub(in crate::design_v11) arrangements: Option<&'a regions::Arrangements>,
 }
 
 impl SketchData<'_> {
@@ -227,7 +227,9 @@ pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSele
     }
 }
 
-pub(super) fn path_read(path: &crate::feature::operation::PathRead) -> Projected<OrderedSelection> {
+pub(in crate::design_v11) fn path_read(
+    path: &crate::feature::operation::PathRead,
+) -> Projected<OrderedSelection> {
     match path {
         crate::feature::operation::PathRead::Native(text) => native(text),
         crate::feature::operation::PathRead::Curves { curves, .. } => selection(
@@ -260,7 +262,7 @@ fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {
         .collect()
 }
 
-pub(super) fn state_profile(
+pub(in crate::design_v11) fn state_profile(
     read: Option<&ProfileRead>,
     data: SketchData<'_>,
 ) -> Projected<OrderedSelection> {

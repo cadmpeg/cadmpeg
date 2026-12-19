@@ -272,6 +272,9 @@ pub(crate) struct FeatureProjection {
     pub(crate) mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Operation records, before the body map resolves their operands.
     pub(crate) operations: BTreeMap<String, operation::Operation>,
+    /// The selections of refused lofts and sweeps that the profile joins
+    /// resolved, by the id of the selection record that states each.
+    pub(crate) selection_reads: BTreeMap<String, loft_sweep::ResolvedSelection>,
     /// The history nodes, in history order.
     pub(crate) nodes: Vec<node::Node>,
 }
@@ -2398,6 +2401,9 @@ pub(crate) struct ProjectionIndex<'a> {
     plate_sketches: HashMap<(&'a str, u32), u32>,
     /// Operation records, before the body map resolves their operands.
     operations: std::cell::RefCell<BTreeMap<String, operation::Operation>>,
+    /// The selections of refused lofts and sweeps that the profile joins
+    /// resolved, by the id of the selection record that states each.
+    selection_reads: std::cell::RefCell<BTreeMap<String, loft_sweep::ResolvedSelection>>,
 }
 
 /// The sketch reads that features consume.
@@ -2472,6 +2478,7 @@ pub(crate) fn project(
             ),
             nodes: Vec::new(),
             operations: BTreeMap::new(),
+            selection_reads: BTreeMap::new(),
         });
     }
 
@@ -2637,6 +2644,7 @@ pub(crate) fn project(
         ),
         plate_sketches: plate_sketches(inventory, sketch),
         operations: std::cell::RefCell::new(BTreeMap::new()),
+        selection_reads: std::cell::RefCell::new(BTreeMap::new()),
     };
     // The label owner is a one-based reference. Keying on the optional record
     // ordinal keeps the null reference out of the ordinal space, so a label
@@ -3212,6 +3220,7 @@ pub(crate) fn project(
         });
     }
     let mut operations = index.operations.take();
+    let selection_reads = index.selection_reads.take();
     apply_history(&mut projected, &history)?;
     let mut unresolved_states = projected
         .iter()
@@ -3305,6 +3314,8 @@ pub(crate) fn project(
         unresolved_states += usize::from(history.placement(item.record).is_none());
     }
     operations.extend(index.operations.take());
+    let mut selection_reads = selection_reads;
+    selection_reads.extend(index.selection_reads.take());
     projected.sort_unstable_by_key(|item| item.node.ordinal);
     // A record counts only where its feature is still the one it states.
     let stated = projected
@@ -3393,6 +3404,7 @@ pub(crate) fn project(
         mirror_losses: mirror::native_losses(&inventory.pattern_features, read, &mirror_refusals),
         results,
         operations,
+        selection_reads,
         nodes,
     })
 }
@@ -6213,6 +6225,7 @@ pub(crate) mod tests {
             profiles: super::profile::ProfileIndex::new(&[], &[], entity_style_links, &[], &[]),
             plate_sketches: std::collections::HashMap::new(),
             operations: std::cell::RefCell::new(BTreeMap::new()),
+            selection_reads: std::cell::RefCell::new(BTreeMap::new()),
         }
     }
 
