@@ -95,11 +95,22 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) vertices: Option<[String; 2]>,
 }
 
+/// The analytic frame of one face of a stored state, in millimetres: a point
+/// of its surface and the direction that fixes its orientation. A plane gives
+/// its origin and normal; a cylinder gives a point of its axis and the axis.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct FaceSample {
+    pub(in crate::reader) face: String,
+    pub(in crate::reader) origin: [f64; 3],
+    pub(in crate::reader) direction: [f64; 3],
+}
+
 /// The stored state before one feature.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
+    pub(in crate::reader) faces: Vec<FaceSample>,
 }
 
 pub(crate) struct State {
@@ -936,16 +947,60 @@ fn load_response(
         }
     }
     text(feature, "featureId")?;
+    let faces_sampled = faces
+        .iter()
+        .filter_map(|(id, face)| {
+            if face.get("surface").is_some_and(|surface| {
+                surface.get("type").and_then(Value::as_str) == Some("CYLINDER")
+            }) {
+                let (code, message) = if face["surface"].get("axis").is_some() {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisAssumed,
+                        "the cylinder axis is read from the `axis` field, which no recorded sample settles",
+                    )
+                } else {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisMissing,
+                        "cylinder surface axis is missing; omitted the face witness direction",
+                    )
+                };
+                report.push_coded(
+                    id,
+                    code,
+                    format!("rollback index {ordinal}: {message}"),
+                );
+            }
+            face_sample(id, face)
+        })
+        .collect();
     Ok(State {
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
+            faces: faces_sampled,
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
         vertices,
+    })
+}
+
+/// The witness frame of a face whose surface is a plane or a cylinder. Any
+/// other surface, or a surface with a missing or non-finite frame, has none.
+fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
+    let surface = face.get("surface")?;
+    let origin = vector(surface.get("origin")?, 1000.0).ok()?;
+    let direction = match text(surface, "type").ok()? {
+        "PLANE" => surface.get("normal")?,
+        "CYLINDER" => surface.get("axis")?,
+        _ => return None,
+    };
+    Some(FaceSample {
+        face: id.to_owned(),
+        origin,
+        direction: unit(vector(direction, 1.0).ok()?).ok()?,
     })
 }
 
@@ -1330,6 +1385,7 @@ impl State {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
+                faces: Vec::new(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),

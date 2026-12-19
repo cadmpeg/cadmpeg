@@ -231,6 +231,18 @@ resolve uniquely in that response. Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
+A face selection that names a face of the consuming feature's rollback
+response carries the face surface as a witness. The surface `origin` in
+metres is the witness point in millimetres. A `PLANE` surface gives its unit
+`normal` as the witness direction. For a `CYLINDER` surface, the decoder assumes that `axis` gives the
+witness direction, normalizes it, and charges
+`topology.cylinder-axis-assumed`. A
+plane has no stored in-plane axis and a cylinder has no stored reference
+direction, so the witness holds no frame and no surface. A face with another
+surface type, a missing or non-finite origin or direction, or an id that is
+absent from the response has no witness. A cylinder surface with no `axis`
+charges `topology.cylinder-axis-missing`. Other omitted witnesses have no loss.
+
 A feature with a nonblank `namespace` is a custom feature. Its stored
 parameters do not state the operation it performs. The decoder states it as
 `Native` of kind `onshape:<featureType>`, or as `Unresolved` of the family that
@@ -1358,6 +1370,18 @@ open curve that touches no other sketch curve is clear. An open line that does
 not enter that face is clear: it meets the loop only at its own ends and lies
 outside it, or it lies inside a hole. Any other open curve refuses. A vertex that stores order data keeps the trimming
 refusal.
+
+A boundary that lists whole untrimmed lines, with no trimming vertices, closes
+by a walk when the listed edges chain to one open end and one open start and
+the whole-loop-edge rule above names no face. The walk also applies when the
+source loops of the sketch tie. The region lies on the side of the directed
+listed edges. At each vertex the walk takes the sketch line that turns furthest
+toward that side, and a line that repeats another line through the same two
+vertices counts once. The closure applies only when no two lines tie for that
+turn, the walk reaches the open start, no sketch curve crosses a walked line,
+and no other sketch curve has an end point inside the closed boundary. The
+reader records `sketch.region-boundary-inferred`. A walk through an arc,
+through a listed line, or into a dead end leaves the boundary open.
 
 A query string that is a script outside the stated query forms, such as a
 face of an earlier body, refuses with its own reason.
