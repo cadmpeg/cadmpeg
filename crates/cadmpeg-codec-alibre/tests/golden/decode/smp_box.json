@@ -324,6 +324,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -4258,6 +4261,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -4637,7 +4643,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4668,24 +4674,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -5472,7 +5466,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c801c57212e5b99d64981481ace85753f7e919a886df41095caef4074b51e746",
+    "content_digest": "ed1709973400abbc598f5b3417cb13d6f382cdfe111570b428991653897a51df",
     "decode_digest": "2c59fb42c87dfd04875a8ad95fa7a20d0594d308525482bbba21893a894b7d2e",
     "file_digests": {},
     "retained_records": {},

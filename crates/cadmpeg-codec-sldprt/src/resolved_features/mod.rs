@@ -140,6 +140,8 @@ pub(crate) mod feature_sources;
 
 pub(crate) mod scalars;
 
+pub(crate) mod sheet_classes;
+
 pub(crate) mod scale_tail;
 
 pub(crate) mod selections;
@@ -163,6 +165,8 @@ pub(crate) mod template_dimensions;
 pub(crate) mod terminations;
 
 pub(crate) mod walked_patterns;
+
+pub(crate) mod suppression;
 
 pub(crate) mod sweeps;
 

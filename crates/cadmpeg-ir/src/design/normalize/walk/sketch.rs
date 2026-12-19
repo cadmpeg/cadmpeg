@@ -102,6 +102,7 @@ impl Walk for Sketch {
             owner: _,
             name: _,
             plane,
+            origin: _,
             solve: _,
             loops: _,
             native_options,

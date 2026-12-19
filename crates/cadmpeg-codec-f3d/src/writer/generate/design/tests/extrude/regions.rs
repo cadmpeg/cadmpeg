@@ -314,6 +314,16 @@ fn line(start: (f64, f64), end: (f64, f64)) -> PlanarCurve {
     }
 }
 
+/// A parabola about `center` that `regions` does not read.
+fn parabola(center: (f64, f64)) -> PlanarCurve {
+    PlanarCurve::Parabola {
+        vertex: point2(center.0, center.1),
+        axis: UnitVector2::new([1.0, 0.0]).expect("a direction"),
+        focal: PositiveLength::new(0.1 * SIDE).expect("a focal length"),
+        range: None,
+    }
+}
+
 /// An ellipse about `center` within a tenth of the square's side.
 fn ellipse(center: (f64, f64)) -> PlanarCurve {
     PlanarCurve::Ellipse {
@@ -326,19 +336,45 @@ fn ellipse(center: (f64, f64)) -> PlanarCurve {
 
 #[test]
 fn a_picked_region_is_written_whatever_curve_its_sketch_does_not_write() {
-    const UNREAD: &str = "the sketch holds a curve that is not a line, arc, or circle";
+    const UNREAD: &str = "the sketch holds a curve that is not a line, arc, circle, or ellipse";
     let whole = [PickTarget::Sketch(sketch_id("profile"))];
-    // Beside the square and inside it.
+    // An unread curve beside the square and inside it.
     for center in [(3.0 * SIDE, 0.0), (SIDE / 2.0, SIDE / 2.0)] {
         let drawn = || {
             let mut sketch = square();
-            sketch.entity("ellipse", ellipse(center), &[]);
+            sketch.entity("parabola", parabola(center), &[]);
             sketch
         };
         writes_the_square(&selecting(drawn(), &[region(&whole_lines())]));
         writes_the_square(&selecting(drawn(), &entities(&LINES)));
         charges(&selecting(drawn(), &whole), UNREAD);
     }
+    // An ellipse is not written by F3D, so a picked region beside it writes the
+    // square while one inside it is divided, as for a circle.
+    let beside = || {
+        let mut sketch = square();
+        sketch.entity("ellipse", ellipse((3.0 * SIDE, 0.0)), &[]);
+        sketch
+    };
+    writes_the_square(&selecting(beside(), &[region(&whole_lines())]));
+    writes_the_square(&selecting(beside(), &entities(&LINES)));
+    charges(
+        &selecting(beside(), &whole),
+        "its profile has several regions",
+    );
+    let inside = || {
+        let mut sketch = square();
+        sketch.entity("ellipse", ellipse((SIDE / 2.0, SIDE / 2.0)), &[]);
+        sketch
+    };
+    charges(
+        &selecting(inside(), &[region(&whole_lines())]),
+        "other curves of its sketch divide its profile",
+    );
+    charges(
+        &selecting(inside(), &whole),
+        "a curve of its profile is not written",
+    );
     let text = |targets: &[PickTarget]| {
         let mut sketch = square();
         sketch.entity("text", circle((0.0, 0.0), SIDE), &[]);

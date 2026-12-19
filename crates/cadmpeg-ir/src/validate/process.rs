@@ -19,7 +19,7 @@ mod scope;
 mod unread;
 mod walk;
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::report::check::Ruled;
 use cadmpeg_core::decode::DecodeContext;
@@ -45,7 +45,7 @@ pub(super) fn check_design_and_process(
     let matchers = Matchers::shared(std::sync::Arc::new(super::design::states::States::new(ir)));
     check_design_and_process_with(
         ctx,
-        Rc::new(DesignRecords::new(ir)),
+        Arc::new(DesignRecords::new(ir)),
         ids,
         &matchers,
         findings,
@@ -54,7 +54,7 @@ pub(super) fn check_design_and_process(
 
 pub(super) fn check_design_and_process_with<'a>(
     ctx: &DecodeContext<'_>,
-    design: Rc<DesignRecords<'a>>,
+    design: Arc<DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
@@ -65,7 +65,7 @@ pub(super) fn check_design_and_process_with<'a>(
     let process = if is_empty(ir) {
         None
     } else {
-        records = ProcessRecords::new(Rc::clone(&design));
+        records = ProcessRecords::new(Arc::clone(&design));
         walked = walk::walk_records(&records);
         Some((&records, walked.as_slice()))
     };

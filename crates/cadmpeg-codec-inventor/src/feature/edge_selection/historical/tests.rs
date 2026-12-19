@@ -358,10 +358,11 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
                 edges[&9].geometry.interior.as_raw(),
                 &cadmpeg_ir::math::Point3::new(70.0, 0.0, 0.0)
             );
-            let edge_tokens = std::sync::Arc::make_mut(&mut records[0].tokens);
-            edge_tokens[4] = Token::Double(-1.0);
-            edge_tokens[6] = Token::Double(-5.0);
-            edge_tokens[9] = Token::True;
+            records[0].tokens.with_mut(|edge_tokens| {
+                edge_tokens[4] = Token::Double(-1.0);
+                edge_tokens[6] = Token::Double(-5.0);
+                edge_tokens[9] = Token::True;
+            });
             let selector = parse(View::over_retained(&bytes), 29)
                 .expect("framed")
                 .expect("selector");
@@ -401,10 +402,13 @@ fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
     for schema in [38, 44] {
         let mut records = records(schema, &[31, 37]);
         let half = std::f64::consts::FRAC_PI_2;
-        let edge = std::sync::Arc::make_mut(&mut records[0].tokens);
-        edge[4] = Token::Double(0.0);
-        edge[6] = Token::Double(half);
-        std::sync::Arc::make_mut(&mut records[4].tokens)[3] = Token::Position([0.0, 3.0, 0.0]);
+        records[0].tokens.with_mut(|edge| {
+            edge[4] = Token::Double(0.0);
+            edge[6] = Token::Double(half);
+        });
+        records[4].tokens.with_mut(|tokens| {
+            tokens[3] = Token::Position([0.0, 3.0, 0.0]);
+        });
         records[5] = record(
             6,
             "ellipse",
@@ -436,7 +440,9 @@ fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
             &cadmpeg_ir::math::Point3::new(0.0, 30.0, 0.0)
         );
         // The same edge on a carrier that ends elsewhere stays native.
-        std::sync::Arc::make_mut(&mut records[4].tokens)[3] = Token::Position([0.0, 2.0, 0.0]);
+        records[4].tokens.with_mut(|tokens| {
+            tokens[3] = Token::Position([0.0, 2.0, 0.0]);
+        });
         let selector = parse(View::over_retained(&bytes), 29)
             .expect("framed")
             .expect("selector");
@@ -455,8 +461,9 @@ fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
         let mut records = records(38, &[31, 37]);
         match change {
             0 => {
-                let tokens = std::sync::Arc::make_mut(&mut records[6].tokens);
-                tokens[9] = Token::Long(8);
+                records[6].tokens.with_mut(|tokens| {
+                    tokens[9] = Token::Long(8);
+                });
             }
             1 => records[0].name = "face".into(),
             2 => records.push(attribute(
@@ -467,12 +474,14 @@ fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
                 &[1, 9, -1, 7, 0],
             )),
             3 => {
-                let tokens = std::sync::Arc::make_mut(&mut records[7].tokens);
-                tokens[7] = Token::Long(41);
+                records[7].tokens.with_mut(|tokens| {
+                    tokens[7] = Token::Long(41);
+                });
             }
             4 => {
-                let tokens = std::sync::Arc::make_mut(&mut records[6].tokens);
-                tokens[5] = Token::Long(40);
+                records[6].tokens.with_mut(|tokens| {
+                    tokens[5] = Token::Long(40);
+                });
             }
             5 => records[5].name = "ellipse".into(),
             8 => records[5].name = "intcurve".into(),

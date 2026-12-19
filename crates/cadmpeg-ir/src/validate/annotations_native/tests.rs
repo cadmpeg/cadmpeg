@@ -539,3 +539,109 @@ fn a_field_path_at_a_definition_id_names_a_field_of_the_definition_or_its_scope(
         "{findings:?}"
     );
 }
+
+#[test]
+fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
+    use crate::design::evaluation::{
+        Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
+    };
+
+    let mut ir = unit_cube().expect("valid unit cube fixture");
+    let vertex = ir.geometry.vertices[0].clone();
+    let vertex_id = vertex.id.clone();
+    let mut eval_ids = Vec::new();
+    for idx in 0..5 {
+        let id = crate::design::ids::EvaluationId::mint(format!("test:design:evaluation#{idx}"))
+            .unwrap();
+        let mut records = crate::document::Topology::default();
+        records.vertices.push(vertex.clone());
+        if idx == 0 {
+            // Duplicate vertex in the first delta tests first-record precedence.
+            let mut duplicate = vertex.clone();
+            duplicate.point = ir.geometry.points[1].id.clone();
+            records.vertices.push(duplicate);
+        }
+        ir.design.evaluations.push(Evaluation {
+            id: id.clone(),
+            scope: crate::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+            configuration: None,
+            of: crate::design::refs::Evaluated::Tool(
+                crate::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
+            ),
+            status: EvaluationStatus::Current,
+            content: Some(StateContent {
+                base: StateBase::Empty,
+                delta: StateDelta {
+                    records,
+                    ..StateDelta::default()
+                },
+            }),
+            native_ref: None,
+        });
+        eval_ids.push(id);
+    }
+
+    let mut builder = crate::AnnotationBuilder::new();
+    for (idx, eval_id) in eval_ids.iter().enumerate() {
+        let key = crate::annotations::AnnotationKey::in_delta(eval_id, &vertex_id);
+        builder.derived(&key, "point").unwrap();
+        if idx % 2 == 1 {
+            builder.derived(&key, "missing_delta_field").unwrap();
+        }
+    }
+    let annotations = builder.build();
+    let index = crate::index::ModelIndex::build(&ir);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut findings = Vec::new();
+    crate::validate::validate_annotations(
+        &ctx,
+        &index,
+        &annotations,
+        std::iter::empty(),
+        &mut findings,
+    )
+    .unwrap();
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    for idx in [1_usize, 3] {
+        let expected_entity =
+            crate::annotations::AnnotationKey::in_delta(&eval_ids[idx], &vertex_id).to_string();
+        assert!(
+            findings.iter().any(|finding| {
+                finding.entity.as_deref() == Some(expected_entity.as_str())
+                    && finding.message.contains("`missing_delta_field`")
+            }),
+            "{findings:?}"
+        );
+    }
+
+    // Tight max_recursion_depth must propagate the exact ResourceLimit refusal.
+    let mut tight_policy = cadmpeg_core::decode::DecodePolicy::service();
+    tight_policy.limits.max_recursion_depth = 1;
+    let tight_arena = cadmpeg_core::decode::DecodeArena::new();
+    let (tight_ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &tight_arena, &tight_policy)
+            .unwrap();
+    let mut tight_findings = Vec::new();
+    let err = crate::validate::validate_annotations(
+        &tight_ctx,
+        &index,
+        &annotations,
+        std::iter::empty(),
+        &mut tight_findings,
+    )
+    .expect_err("tight recursion depth must refuse delta projection");
+    assert!(
+        matches!(
+            err,
+            cadmpeg_core::CodecError::ResourceLimit(limit)
+                if limit.dimension == cadmpeg_core::decode::ResourceDimension::RecursionDepth
+        ),
+        "{err:?}"
+    );
+}

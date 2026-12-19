@@ -270,9 +270,10 @@ pub(crate) fn covers(
     let Some((parameters, extent)) = projections(ctx, &spine, points)? else {
         return Ok(None);
     };
+    let mut preferred_seed = 0_usize;
     for (point, parameter) in points.iter().zip(parameters) {
         let along = spine.within(parameter, extent);
-        if point_miss(ctx, cache, *point, along, allowed)? > allowed {
+        if point_miss_hinted(ctx, cache, *point, along, allowed, &mut preferred_seed)? > allowed {
             return Ok(Some(false));
         }
     }
@@ -312,8 +313,9 @@ fn passes_through(
     extent: [f64; 2],
     vertices: &[Point3],
 ) -> Result<bool, CodecError> {
-    let miss = largest_miss(ctx, cache, spine, extent, vertices, None)?;
-    Ok(miss <= cache.fit_tolerance + VERTEX_ALLOWANCE)
+    let threshold = cache.fit_tolerance + VERTEX_ALLOWANCE;
+    let miss = largest_miss_within(ctx, cache, spine, extent, vertices, None, Some(threshold))?;
+    Ok(miss <= threshold)
 }
 
 /// The largest distance of a vertex from `cache`.
@@ -325,34 +327,63 @@ fn largest_miss(
     vertices: &[Point3],
     projected: Option<&[f64]>,
 ) -> Result<f64, CodecError> {
+    largest_miss_within(ctx, cache, spine, extent, vertices, projected, None)
+}
+
+fn largest_miss_within(
+    ctx: &DecodeContext<'_>,
+    cache: &BlendCache,
+    spine: &Spine<'_>,
+    extent: [f64; 2],
+    vertices: &[Point3],
+    projected: Option<&[f64]>,
+    stop_above: Option<f64>,
+) -> Result<f64, CodecError> {
+    let enough = stop_above.unwrap_or(f64::NEG_INFINITY);
     let mut largest: f64 = 0.0;
+    let mut preferred_seed = 0_usize;
     for (index, vertex) in vertices.iter().enumerate() {
         let parameter = match projected {
             Some(parameters) => Some(parameters[index]),
             None => spine.project(ctx, to3(*vertex))?,
         };
         let along = parameter.map_or(lerp(extent, 0.5), |value| spine.within(value, extent));
-        largest = largest.max(point_miss(ctx, cache, *vertex, along, f64::NEG_INFINITY)?);
+        let miss = point_miss_hinted(ctx, cache, *vertex, along, enough, &mut preferred_seed)?;
+        largest = largest.max(miss);
+        if let Some(threshold) = stop_above {
+            if miss > threshold {
+                break;
+            }
+        }
     }
     Ok(largest)
 }
 
 /// The distance of `vertex` from `cache`, searched from the spine parameter
 /// `along`; the search ends once a foot lies within `enough`.
-fn point_miss(
+fn point_miss_hinted(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
     vertex: Point3,
     along: f64,
     enough: f64,
+    preferred_seed: &mut usize,
 ) -> Result<f64, CodecError> {
     let point = to3(vertex);
-    let seeds = VERTEX_SEEDS_V
-        .map(|across| Some(Point2::new(along, across)))
-        .into_iter()
-        .chain([None]);
+    let first = (*preferred_seed).min(VERTEX_SEEDS_V.len() - 1);
+    let mut order = [None; 4];
+    let mut pos = 0_usize;
+    order[pos] = Some((Some(first), Some(Point2::new(along, VERTEX_SEEDS_V[first]))));
+    pos += 1;
+    for (idx, &across) in VERTEX_SEEDS_V.iter().enumerate() {
+        if idx != first {
+            order[pos] = Some((Some(idx), Some(Point2::new(along, across))));
+            pos += 1;
+        }
+    }
+    order[pos] = Some((None, None));
     let mut nearest = f64::INFINITY;
-    for seed in seeds {
+    for (seed_idx, seed) in order.into_iter().flatten() {
         let Some(parameters) =
             evaluate::nurbs_surface_parameter_near_point(ctx, &cache.surface, vertex, seed)?
         else {
@@ -362,8 +393,12 @@ fn point_miss(
         if let Some(foot) =
             evaluate::nurbs_surface_point(ctx, &cache.surface, parameters.u, parameters.v)?
         {
-            nearest = nearest.min(norm(sub(to3(foot.get()), point)));
+            let distance = norm(sub(to3(foot.get()), point));
+            nearest = nearest.min(distance);
             if nearest <= enough {
+                if let Some(idx) = seed_idx {
+                    *preferred_seed = idx;
+                }
                 break;
             }
         }
@@ -573,6 +608,9 @@ impl<'a> Spine<'a> {
         for _ in 0..PROJECTION_STEPS {
             let left = high - ratio * (high - low);
             let right = low + ratio * (high - low);
+            if left == low && right == high {
+                break;
+            }
             let distance = |parameter: f64| {
                 if let Some((bits, distance)) = kept {
                     if parameter.to_bits() == bits {

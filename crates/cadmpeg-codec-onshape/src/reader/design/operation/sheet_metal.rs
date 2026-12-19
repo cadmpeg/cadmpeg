@@ -109,7 +109,11 @@ pub(super) fn project<'a>(
             }
         }
         Some("sheetMetalStart") if source.tag("process") == Some("CONVERT") => {
-            SheetMetalKind::Convert(conversion(source, rule_id.clone())?)
+            SheetMetalKind::Convert(conversion(
+                source,
+                context.state(source).as_deref(),
+                rule_id.clone(),
+            )?)
         }
         Some("sheetMetalFlange") => {
             if source.tag("limitType") != Some("BLIND")
@@ -180,9 +184,13 @@ pub(super) fn project<'a>(
             })
         }
         Some("sheetMetalCornerBreak") => corner_break(source, &positive)?,
-        Some("sheetMetalUnfold") => unfold(source)?,
+        Some("sheetMetalUnfold") => unfold(source, context)?,
         Some("sheetMetalRefold") => SheetMetalKind::Refold {
-            bends: Some(BendSet::Selected(picks::selected(source, "toRefold")?)),
+            bends: Some(BendSet::Selected(picks::selected_in(
+                source,
+                "toRefold",
+                context.state(source).as_deref(),
+            )?)),
         },
         _ => {
             return Err("sheet-metal process or operation has no exact construction mapping".into())
@@ -268,12 +276,16 @@ fn corner_break(
 
 /// An unfold of every bend of the part about its held face. The part
 /// parameter `partToUnfold` has no IR field and stays a native option.
-fn unfold(source: &Source<'_>) -> Reading<SheetMetalKind> {
+fn unfold(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<SheetMetalKind> {
     if !required_flag(source, "unfoldAll")? {
         return Err("unfoldAll is false; no stored parameter names the bends to unfold".into());
     }
     Ok(SheetMetalKind::Unfold {
-        fixed: Some(picks::selected(source, "holdEntity")?),
+        fixed: Some(picks::selected_in(
+            source,
+            "holdEntity",
+            context.state(source).as_deref(),
+        )?),
         bends: Some(BendSet::All),
     })
 }
@@ -568,11 +580,12 @@ fn extrusion_span(source: &Source<'_>) -> Reading<cadmpeg_ir::design::ops::share
 
 fn conversion(
     source: &Source<'_>,
+    state: Option<&crate::reader::topology::InputState>,
     rule: Option<cadmpeg_ir::design::ids::SheetMetalRuleId>,
 ) -> Reading<Convert> {
     Ok(Convert {
         body: picks::selected(source, "parts")?,
-        fixed: picks::selected(source, "faces")?,
+        fixed: picks::selected_in(source, "faces", state)?,
         thickness: Some(bound(
             owned(source, "Thickness"),
             source.quantity("thickness", PositiveLength::new)?,
@@ -678,7 +691,7 @@ mod shared_tests {
                 end: Box::new(Limit::Amount(bound(None, Length::new(10.0).unwrap()))),
             }
         );
-        let converted = conversion(&source, Some(rule_id(&source).unwrap())).unwrap();
+        let converted = conversion(&source, None, Some(rule_id(&source).unwrap())).unwrap();
         assert_eq!(converted.from, ConvertFrom::ThinSolid);
         assert_eq!(converted.rule, Some(rule_id(&source).unwrap()));
         assert_eq!(

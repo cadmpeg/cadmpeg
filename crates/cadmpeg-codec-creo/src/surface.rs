@@ -3694,9 +3694,13 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
     }
     result.retain(|row| id_counts.get(&row.id) == Some(&1));
     let mut prototype_parameter_spans = Vec::new();
+    let mut prototype_parameter_gap_spans = Vec::new();
     for frame in named_prototype_frames(payload) {
         for parameter in frame.parameters {
             prototype_parameter_spans.push((parameter.value_offset, parameter.value_end));
+            if parameter.filter_end > parameter.value_end {
+                prototype_parameter_gap_spans.push((parameter.value_offset, parameter.filter_end));
+            }
         }
     }
     result.retain(|row| {
@@ -3704,6 +3708,37 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
+    // A truncated prototype field can be followed by bytes before the next
+    // named field that match a row header by accident. Retire those candidates
+    // only when the containing counted frame would otherwise be overfull (which
+    // makes framed_rows discard the whole frame); a normal frame keeps them.
+    if !prototype_parameter_gap_spans.is_empty() {
+        let mut retire = vec![false; result.len()];
+        for frame in &frames {
+            let inside = result
+                .iter()
+                .filter(|row| row.offset >= frame.start && row.offset < frame.end)
+                .count();
+            if inside <= frame.count {
+                continue;
+            }
+            for (index, row) in result.iter().enumerate() {
+                if row.offset >= frame.start
+                    && row.offset < frame.end
+                    && prototype_parameter_gap_spans
+                        .iter()
+                        .any(|(start, end)| row.offset >= *start && row.offset < *end)
+                {
+                    retire[index] = true;
+                }
+            }
+        }
+        result = result
+            .into_iter()
+            .zip(retire)
+            .filter_map(|(row, retire)| (!retire).then_some(row))
+            .collect();
+    }
     result
 }
 
@@ -4061,6 +4096,28 @@ struct NamedPrototypeParameterRange<'a> {
     offset: usize,
     value_offset: usize,
     value_end: usize,
+    /// End of this prototype field's byte region when it is cut at a compound
+    /// close: the bytes before the next named field are still prototype data,
+    /// but only retired when a counted frame would otherwise be overfull.
+    filter_end: usize,
+}
+
+/// The start of the next named-record header at or after `from`, before `end`.
+fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
+    let limit = end.min(payload.len());
+    let mut cursor = from;
+    while cursor < limit {
+        let offset = payload
+            .get(cursor..limit)?
+            .iter()
+            .position(|byte| *byte == psb::token::NAMED_RECORD)?;
+        let at = cursor + offset;
+        if named_record_length(payload, at).is_some_and(|length| at + length <= limit) {
+            return Some(at);
+        }
+        cursor = at + 1;
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -4182,6 +4239,7 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
             let mut value_end = named
                 .get(position + 1)
                 .map_or(record_end, |(next, _)| *next);
+            let mut truncated_at_close = false;
             if let Some(length) = named_vector_scalar_body_len(
                 &family,
                 name,
@@ -4193,17 +4251,24 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
                 .find(|token| token.kind == psb::TokenKind::CompoundClose)
             {
                 value_end = value_offset + compound_close.offset;
+                truncated_at_close = true;
             }
             if payload.get(value_offset) == Some(&psb::token::SCALAR_BODY) {
                 if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
                     value_end = value_offset + close;
                 }
             }
+            let filter_end = if truncated_at_close {
+                next_named_record_header(payload, value_end, record_end).unwrap_or(value_end)
+            } else {
+                value_end
+            };
             parameters.push(NamedPrototypeParameterRange {
                 name,
                 offset: token_offset,
                 value_offset,
                 value_end,
+                filter_end,
             });
         }
         frames.push(NamedPrototypeFrame {

@@ -30,6 +30,7 @@ pub mod fuzz;
 mod history;
 mod loss;
 mod merge;
+mod parameter_stream;
 mod part21;
 mod selections;
 

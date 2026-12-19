@@ -413,6 +413,7 @@
             },
             "resolved_in": {}
           },
+          "origin": "stored",
           "solve": {
             "status": "current"
           },
