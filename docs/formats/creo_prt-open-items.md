@@ -939,6 +939,22 @@ retain native geometry instead of selecting a same-valued datum or class ID.
 
 **Need.** Save a model that deletes one default datum plane after a sketch references it. Compare the reference row, the parent table of the generated datum, and the sketch placement with the same model before the deletion. Rotate the section orientation while holding its support datum fixed; compare the fields that retain the missing orientation plane.
 
+### DE-54. Placement of an offset-identified section with no orientation reference
+
+**Question.** Which stored fields place a section definition that has no feature-section identifier, no orientation-reference row, no reference-plane datum geometry identifier, and no section-location frame?
+
+**Known.** Such a definition has no frame candidate: the reference-derived rule of `creo_prt.md` §6 "In `gsec3d` placement, the reference-derived section frame follows" needs one orientation plane, and a plane normal alone fixes the sketch normal but not the in-plane axes or origin. The decoder leaves the sketch unplaced and states the reference as unread. The stored fields that could still fix a frame, and why each fails:
+
+- A `local_sys` or `transf` field in the definition body belongs to the record that encloses it. In the observed forms the enclosing record is a coordinate-system entity (`sys_type`, `ref_csys_type`, `radius`, `local_sys`) or a spline data record (`data(...)`, `trf_arr`, `backup_ents(spline)`), not the section. `SP-08` retains the owner problem. The section-location frame of §8.2 is absent in these definitions.
+- A sketch-plane identifier that joins no datum, model plane, outline plane, or plane envelope states no plane equation.
+- The generated-entity table of the owner feature can hold cap planes and side planes with equations. The generated-planar fit of `placement::resolve` needs the table shape `204, 203, 200...` with a source entity on every side entry, a complete segment table, and at least two non-parallel side planes. A table of another shape, or one whose only stored plane equation is a single cap, fixes the normal at most.
+- A standalone sketch feature has no owner feature, no generated-entity table, and no generated faces; a profile of its section entities has nothing to fit against.
+- A section whose entities are not decoded into a segment table (a positional entity list without the segment table) supplies no profile coordinates. A fit of profile coordinates to side faces cannot start.
+
+No reading that the bytes prove selects the in-plane axes. A reading that takes a coordinate axis from the first, last, or nearest candidate plane, or that adopts the enclosing record's frame, is not admitted.
+
+**Need.** Save one model for each case with a single changed control: (1) a blind extrusion on a standard datum, with the orientation reference set to each of the three standard datums in turn, saved with and without the reference (the "default" orientation); compare the section record, the placement record, and the reference rows; (2) the same extrusion on a sketch created by choosing no orientation reference explicitly; (3) a standalone sketch on a standard datum, rotated by 90 degrees about its normal between saves, with no feature consuming it. Compare the section header, every `local_sys` and `transf` field, and the saved entity coordinates between saves. The save pair that changes a stored field with the rotation names the orientation field.
+
 ### SP-24. `ActDatums` outline tokens
 
 **Question.** What scalar value does each `5c` and `45` token encode in an `ActDatums` outline?
