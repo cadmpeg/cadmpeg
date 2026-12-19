@@ -61,7 +61,9 @@ pub(crate) enum InventorLossCode {
     FeatureRecordMalformed,
     /// A feature's output bodies or result-topology members are not stated.
     /// A current body whose only ASM body key equals the bound history
-    /// state's `result_key` is stated.
+    /// state's `result_key` is stated. A current body whose only ASM body
+    /// key equals the part's one part-solid key is stated when the feature
+    /// records no `result_key`.
     FeatureOutputNotStated,
     /// A non-part document has design records without a design projection.
     DesignRecordsNotStated,

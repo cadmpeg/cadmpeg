@@ -454,6 +454,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         omissions::ResultKeys {
             history: &[],
             body_keys: &[],
+            sole_part_key: None,
         },
         &mut losses,
     );
@@ -480,6 +481,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         omissions::ResultKeys {
             history: &[],
             body_keys: &[],
+            sole_part_key: None,
         },
         &mut losses,
     );
@@ -497,6 +499,7 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         omissions::ResultKeys {
             history: &[],
             body_keys: &[],
+            sole_part_key: None,
         },
         &mut losses,
     );

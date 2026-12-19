@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
 
 fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNote> {
-    output_losses_keyed(kind, role, delta_body, None, &[], true)
+    output_losses_keyed(kind, role, delta_body, None, &[], true, None)
 }
 
 fn output_losses_keyed(
@@ -24,6 +24,7 @@ fn output_losses_keyed(
     result_key: Option<i64>,
     asm_keys: &[u64],
     bound: bool,
+    sole_part_key: Option<u64>,
 ) -> Vec<LossNote> {
     let mut ir = root_part_ir();
     let nodes = ["earlier", kind, "later"].map(|key| Node {
@@ -174,6 +175,7 @@ fn output_losses_keyed(
         ResultKeys {
             history: &history,
             body_keys: &keys,
+            sole_part_key,
         },
         &mut losses,
     );
@@ -207,12 +209,12 @@ fn delta_body_keeps_feature_credit() {
 
 #[test]
 fn stated_result_key_identifies_the_current_body() {
-    assert!(output_losses_keyed("Fillet", None, false, Some(7), &[7], true).is_empty());
+    assert!(output_losses_keyed("Fillet", None, false, Some(7), &[7], true, None).is_empty());
 }
 
 #[test]
 fn a_different_body_key_stays_unstated() {
-    let losses = output_losses_keyed("Fillet", None, false, Some(9), &[7], true);
+    let losses = output_losses_keyed("Fillet", None, false, Some(9), &[7], true, None);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -222,12 +224,29 @@ fn a_different_body_key_stays_unstated() {
 
 #[test]
 fn several_body_keys_stay_unstated() {
-    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7, 8], true);
+    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7, 8], true, None);
     assert_eq!(losses.len(), 1);
 }
 
 #[test]
 fn an_unbound_result_key_stays_unstated() {
-    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7], false);
+    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7], false, None);
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn the_sole_part_solid_identifies_a_body_with_no_result_key() {
+    assert!(output_losses_keyed("Extrude", None, false, None, &[7], true, Some(7)).is_empty());
+}
+
+#[test]
+fn a_different_part_solid_stays_unstated() {
+    let losses = output_losses_keyed("Extrude", None, false, None, &[7], true, Some(9));
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn a_result_key_disagreement_is_not_overridden_by_the_part_solid() {
+    let losses = output_losses_keyed("Extrude", None, false, Some(9), &[7], true, Some(7));
     assert_eq!(losses.len(), 1);
 }

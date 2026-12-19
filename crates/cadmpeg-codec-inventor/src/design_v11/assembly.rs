@@ -158,6 +158,7 @@ pub(crate) fn stateless_history(
         super::omissions::ResultKeys {
             history: &[],
             body_keys: &[],
+            sole_part_key: None,
         },
         losses,
     );
