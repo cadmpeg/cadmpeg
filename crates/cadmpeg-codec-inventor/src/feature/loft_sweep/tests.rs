@@ -25,6 +25,7 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
                     placed: false,
                     below_end: false,
                     flat_pattern: false,
+                    holder: crate::feature::history::WorkGeometryHolder::User,
                     kind: NodeKind::Feature((*kind).to_owned()),
                 })
                 .collect(),

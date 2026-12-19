@@ -18,6 +18,7 @@ fn feature(key: &str, ordinal: u64) -> Node {
         placed: true,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
         kind: NodeKind::Sketch,
     }
 }

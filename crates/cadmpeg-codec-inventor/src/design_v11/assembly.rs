@@ -30,7 +30,7 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Project an assembly history of sketches and work-plane datums. A history
+/// Project an assembly history of sketches and work-geometry datums. A history
 /// with other feature kinds needs assembly participants before its operations
 /// can be stated, so it remains for a later projection.
 pub(crate) fn stateless_history(
@@ -43,12 +43,16 @@ pub(crate) fn stateless_history(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<bool, CodecError> {
     use crate::feature::node::{Node, NodeKind, Nodes};
-    if reads
-        .nodes
-        .nodes
-        .iter()
-        .any(|node| !matches!(node.kind, NodeKind::Sketch | NodeKind::WorkPlane(_)))
-        || !results.is_empty()
+    if reads.nodes.nodes.iter().any(|node| {
+        !matches!(
+            node.kind,
+            NodeKind::Sketch
+                | NodeKind::WorkPlane(_)
+                | NodeKind::WorkAxis(_)
+                | NodeKind::WorkPoint(_)
+                | NodeKind::WorkFrame(_)
+        )
+    }) || !results.is_empty()
     {
         return Ok(false);
     }
@@ -78,6 +82,7 @@ pub(crate) fn stateless_history(
             placed: false,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: NodeKind::Sketch,
         });
     }
@@ -448,6 +453,7 @@ mod tests {
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: NodeKind::WorkPlane(Some(cadmpeg_ir::design::construction::PlaneValue {
                 origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("origin"),
@@ -575,6 +581,7 @@ mod tests {
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: NodeKind::Feature("other".into()),
         };
         let nodes = [other.clone()];

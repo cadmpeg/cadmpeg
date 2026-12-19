@@ -465,6 +465,7 @@ fn project_fixture_with_spacings(
                 below_end_of_part: false,
                 model_history: true,
                 model_root: 0,
+                holder: crate::feature::history::WorkGeometryHolder::User,
             },
         );
     }

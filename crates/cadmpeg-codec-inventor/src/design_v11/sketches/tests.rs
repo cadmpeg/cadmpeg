@@ -77,6 +77,7 @@ fn fixture() -> Fixture {
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
             kind: NodeKind::Sketch,
         },
         sketch: ReadSketch {

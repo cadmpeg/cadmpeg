@@ -2,9 +2,11 @@
 //! The nodes of the model history, in the form their records state them.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::units::FinitePoint3;
 
+use super::history::WorkGeometryHolder;
 use super::operation::{Operation, Operations};
 use super::PmDcFeatureLabel;
 use crate::record_identity::RecordIdentity;
@@ -28,6 +30,8 @@ pub(crate) struct Node {
     pub(crate) below_end: bool,
     /// The node belongs to the flat pattern, not to the folded model.
     pub(crate) flat_pattern: bool,
+    /// The folder that holds a work-geometry node.
+    pub(crate) holder: WorkGeometryHolder,
     pub(crate) kind: NodeKind,
 }
 
@@ -39,6 +43,12 @@ pub(crate) enum NodeKind {
     Sketch,
     /// A browser work plane. `None` when the stored axes are not orthonormal.
     WorkPlane(Option<PlaneValue>),
+    /// A browser work axis. `None` when the stored span admits no direction.
+    WorkAxis(Option<AxisValue>),
+    /// A browser work point. `None` when the stored origin is not finite.
+    WorkPoint(Option<FinitePoint3>),
+    /// A user coordinate system. `None` when its stored axes admit no frame.
+    WorkFrame(Option<FrameValue>),
     /// The flat-pattern model of a sheet-metal part.
     FlatPattern,
 }
@@ -61,6 +71,7 @@ impl Node {
             placed: false,
             below_end: false,
             flat_pattern: false,
+            holder: WorkGeometryHolder::User,
             kind,
         })
     }
@@ -108,8 +119,15 @@ impl Node {
         match &self.kind {
             NodeKind::Feature(family) => Some(family),
             NodeKind::WorkPlane(None) => Some(super::work_plane::NATIVE_KIND),
+            NodeKind::WorkAxis(None) => Some(super::work_geometry::AXIS_NATIVE_KIND),
+            NodeKind::WorkPoint(None) => Some(super::work_geometry::POINT_NATIVE_KIND),
+            NodeKind::WorkFrame(None) => Some(super::work_geometry::FRAME_NATIVE_KIND),
             NodeKind::FlatPattern => Some(crate::design::scope::FLAT_PATTERN_KIND),
-            NodeKind::Sketch | NodeKind::WorkPlane(Some(_)) => None,
+            NodeKind::Sketch
+            | NodeKind::WorkPlane(Some(_))
+            | NodeKind::WorkAxis(Some(_))
+            | NodeKind::WorkPoint(Some(_))
+            | NodeKind::WorkFrame(Some(_)) => None,
         }
     }
 }

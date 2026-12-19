@@ -20,7 +20,7 @@ use crate::pmdc::{
     content_header, inventor_id, reference_list, state_content_header, type_id_string, u32_list,
     Cursor, PmDcContentHeader, PmDcReferenceList, PmDcU32List,
 };
-use crate::record_identity::{push_record, Located, RecordPayload};
+use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
 use crate::sketch::read::{ReadEntity, ReadSketch};
@@ -71,6 +71,7 @@ pub(crate) mod stitch;
 pub(crate) mod tagging;
 pub(crate) mod thicken;
 pub(crate) mod thread;
+pub(crate) mod work_geometry;
 pub(crate) mod work_plane;
 
 pub(crate) mod composite;
@@ -198,6 +199,15 @@ const WORK_PLANE_FRAME_MARKER: u32 = 0x203;
 pub(crate) const WORK_AXIS_TYPE: [u8; 16] = [
     0x89, 0x6c, 0xf0, 0x8e, 0xd1, 0x11, 0x3c, 0x04, 0x60, 0x00, 0x7c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ];
+/// The origin folder that holds a part's own work planes, axes, and point.
+pub(crate) const ORIGIN_FOLDER_TYPE: [u8; 16] = [
+    0x09, 0x13, 0x24, 0x2b, 0xd2, 0x11, 0xcc, 0x72, 0x60, 0x00, 0x7b, 0xb7, 0x9b, 0x49, 0xeb, 0xb0,
+];
+/// A user coordinate system. Its label lists three work planes, three work
+/// axes, and a work point, in that order.
+pub(crate) const USER_COORDINATE_SYSTEM_TYPE: [u8; 16] = [
+    0x4d, 0x20, 0xca, 0x4a, 0x7b, 0x40, 0x3e, 0x43, 0x9a, 0x1b, 0x1c, 0x82, 0x46, 0x47, 0xee, 0xc9,
+];
 /// Revolve extent value of a full revolution.
 const REVOLVE_EXTENT_FULL: u16 = 3;
 pub(crate) const FEATURE_LABEL_TYPE: [u8; 16] = [
@@ -226,6 +236,10 @@ pub(crate) struct FeatureInventory {
     pub(crate) unread_style_versions: std::collections::BTreeSet<u8>,
     pub(crate) dimensions: Vec<revolve::Dimension>,
     pub(crate) labels: Vec<PmDcFeatureLabel>,
+    /// The origin folders that hold a part's own work geometry.
+    pub(crate) origin_folders: Vec<crate::record_identity::RecordIdentity>,
+    /// The user coordinate systems of a part.
+    pub(crate) user_coordinate_systems: Vec<crate::record_identity::RecordIdentity>,
     pub(crate) thread_definitions: Vec<thread::Definition>,
     pub(crate) entity_style_links: Vec<PmDcEntityStyleLink>,
     pub(crate) kernel_entity_links: Vec<PmDcKernelEntityLink>,
@@ -931,6 +945,22 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc work plane record",
                     )
                 }),
+                ORIGIN_FOLDER_TYPE => push_identity(
+                    ctx,
+                    &mut inventory.origin_folders,
+                    record.type_id,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc origin folder record",
+                ),
+                USER_COORDINATE_SYSTEM_TYPE => push_identity(
+                    ctx,
+                    &mut inventory.user_coordinate_systems,
+                    record.type_id,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor PmDc user coordinate system record",
+                ),
                 SURFACE_TYPE => parse_surface(record.payload, version).and_then(|surface| {
                     surface.map_or(Ok(()), |surface| {
                         push_record(
@@ -3068,6 +3098,73 @@ pub(crate) fn project(
             neutral: false,
         });
     }
+    for record in &inventory.properties {
+        let kind = match &record.kind {
+            PmDcFeaturePropertyKind::WorkAxis { origin, span, .. } => {
+                node::NodeKind::WorkAxis(work_geometry::axis(origin, span))
+            }
+            PmDcFeaturePropertyKind::WorkPoint { origin, .. } => {
+                node::NodeKind::WorkPoint(work_geometry::point(origin))
+            }
+            _ => continue,
+        };
+        if history
+            .placement(record.identity.record_ordinal)
+            .is_none_or(|placement| {
+                !matches!(
+                    placement.kind,
+                    history::HistoryNodeKind::WorkAxis | history::HistoryNodeKind::WorkPoint
+                )
+            })
+        {
+            continue;
+        }
+        let label = label_of(record.identity.record_ordinal);
+        charge_history_feature(ctx)?;
+        projected.push(HistoryItem {
+            record: record.identity.record_ordinal,
+            node: node::Node::new(
+                &record.identity,
+                record.id(),
+                record.header.flags,
+                label,
+                kind,
+            )?,
+            label,
+            result: None,
+            neutral: false,
+        });
+    }
+    for record in &inventory.user_coordinate_systems {
+        if history
+            .placement(record.record_ordinal)
+            .is_none_or(|placement| placement.kind != history::HistoryNodeKind::WorkFrame)
+        {
+            continue;
+        }
+        let token = record.segment_token.as_str();
+        let label = label_of(record.record_ordinal);
+        charge_history_feature(ctx)?;
+        let mut node = node::Node::new(
+            record,
+            format!(
+                "inventor:rse:record#{}-{}",
+                record.segment_token, record.record_ordinal
+            ),
+            0,
+            label,
+            node::NodeKind::WorkFrame(work_geometry::frame(label, token, &index.properties)),
+        )?;
+        // The record body is not read, so its suppression flag is unknown.
+        node.suppressed = None;
+        projected.push(HistoryItem {
+            record: record.record_ordinal,
+            node,
+            label,
+            result: None,
+            neutral: false,
+        });
+    }
     let mut operations = index.operations.take();
     apply_history(&mut projected, &history)?;
     let mut unresolved_states = projected
@@ -3306,6 +3403,7 @@ fn apply_history(
         item.node.below_end = placement.below_end_of_part;
         item.node.flat_pattern = !placement.model_history;
         item.node.placed = true;
+        item.node.holder = placement.holder;
     }
     Ok(())
 }

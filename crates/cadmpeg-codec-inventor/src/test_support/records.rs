@@ -34,6 +34,7 @@ pub(crate) fn node(id: &str, record: &str, kind: NodeKind) -> Node {
         placed: false,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
         kind,
     }
 }
