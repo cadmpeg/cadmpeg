@@ -7,7 +7,7 @@ pub(crate) mod axis;
 pub(crate) mod base_body;
 mod blend;
 mod bounding_box;
-pub(crate) use bounding_box::bbox;
+pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;

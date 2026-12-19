@@ -33,6 +33,30 @@ fn bbox_short_end(r: &Reader<'_>, at: usize) -> Res<bool> {
     Ok((0..=BBOX_SHORT_ZEROS).any(|z| r.zeros(end, z) && objat(r, end + z)))
 }
 
+/// The u32 that opens a `moBBoxCenterData2_c`.
+const BBOX2_HEAD: u32 = 3;
+/// The zero bytes that end a `moBBoxCenterData2_c`.
+const BBOX2_TAIL_ZEROS: usize = 6;
+
+/// `moBBoxCenterData2_c`: u32 `3`, four f64, u32 `0`, a u32 flag (`0` or
+/// `1`) and six zero bytes.
+pub(crate) fn bbox2(r: &mut Reader<'_>) -> Res<V> {
+    if r.u32()? != BBOX2_HEAD {
+        return Err(bad("bbox2 u32 3"));
+    }
+    let mut v = Vec::new();
+    for _ in 0..4 {
+        v.push(V::from(r.f64()?));
+    }
+    r.expect_zeros(4, "bbox2 u32 0")?;
+    let flag = r.u32()?;
+    if flag > 1 {
+        return Err(bad("bbox2 flag"));
+    }
+    r.expect_zeros(BBOX2_TAIL_ZEROS, "bbox2 zero bytes")?;
+    Ok(V::map([("v", V::List(v)), ("flag", V::from(flag))]))
+}
+
 /// `moBBoxCenterData_c`.
 pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
     if r.u32()? != 1 {
