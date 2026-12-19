@@ -166,7 +166,8 @@ fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
 enum DisplayUse {
     /// The document states the unit and no unit record states another.
     Document,
-    /// The document states the unit against a unit record that states another.
+    /// The document states a settled unit against a unit record that states
+    /// another.
     Conflict,
     /// No settled document statement gives the unit.
     Assumed,
@@ -175,9 +176,9 @@ enum DisplayUse {
 }
 
 /// The displayed unit of a value whose own unit record reads `own`, under the
-/// document's stated display units: the document's unit for the dimension,
-/// against a record that states another unit, or the record's own unit when
-/// no settled document statement gives one.
+/// document's stated display units: the document's settled unit for the
+/// dimension, against a record that states another unit, or the record's own
+/// unit when no settled document statement gives one.
 fn choose_display<'a>(
     own: &ResolvedUnit<'a>,
     display: &DocumentDisplayUnits,
@@ -188,11 +189,11 @@ fn choose_display<'a>(
     let Some(unit) = display.of(own.dimension) else {
         return (own.symbol, own.scale_to_internal.get(), DisplayUse::Assumed);
     };
+    if !unit.settled {
+        return (own.symbol, own.scale_to_internal.get(), DisplayUse::Assumed);
+    }
     if own.states_display && own.symbol != unit.symbol {
         return (unit.symbol, unit.scale_to_internal, DisplayUse::Conflict);
-    }
-    if !unit.settled {
-        return (unit.symbol, unit.scale_to_internal, DisplayUse::Assumed);
     }
     (unit.symbol, unit.scale_to_internal, DisplayUse::Document)
 }

@@ -166,8 +166,26 @@ fn unsettled_unit_code_charges_the_assumed_display_unit() {
     );
     let display = DocumentDisplayUnits::from_codes(Some(11268), None);
     let projection = project_inventory_display(&inventory, &display);
-    assert_eq!(projection.reads[0].symbol.as_deref(), Some("cm"));
-    assert_eq!(projection.reads[0].expression, "1 cm");
+    assert_eq!(projection.reads[0].symbol.as_deref(), Some("mm"));
+    assert_eq!(projection.reads[0].expression, "10 mm");
+    assert_eq!(projection.display_assumed, (1, 1));
+    assert_eq!(projection.display_conflicts, (0, 0));
+}
+
+#[test]
+fn a_stating_record_under_an_unsettled_code_takes_its_own_unit() {
+    let inventory = dimensioned_parameter_inventory(
+        PmDcUnitDimension::Length,
+        super::super::INCH_TYPE,
+        1.0,
+        "in",
+        2.54,
+        2.54,
+    );
+    let display = DocumentDisplayUnits::from_codes(Some(11268), None);
+    let projection = project_inventory_display(&inventory, &display);
+    assert_eq!(projection.reads[0].symbol.as_deref(), Some("in"));
+    assert_eq!(projection.reads[0].expression, "1 in");
     assert_eq!(projection.display_assumed, (1, 1));
     assert_eq!(projection.display_conflicts, (0, 0));
 }
