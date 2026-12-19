@@ -402,3 +402,56 @@ fn point_entity_deserialization_checks_versioned_tail_forms() {
         );
     }
 }
+
+fn arc_points() -> crate::pmdc::PmDcReferenceList {
+    crate::pmdc::PmDcReferenceList::new(
+        2,
+        Some(crate::pmdc::PmDcListMetadata::U32([2, 0])),
+        [2, 3]
+            .into_iter()
+            .map(|index| PmDcReference::new(index, false).expect("reference"))
+            .collect(),
+    )
+    .expect("arc point list")
+}
+
+fn place(points: [[f64; 2]; 3]) -> impl Fn(PmDcReference) -> Option<[FiniteReal; 2]> {
+    move |reference: PmDcReference| {
+        let index = usize::try_from(reference.index().checked_sub(1)?).ok()?;
+        let point = *points.get(index)?;
+        Some([FiniteReal::new(point[0])?, FiniteReal::new(point[1])?])
+    }
+}
+
+fn on_arc(radius: f64, sweep: f64, angle: f64) -> bool {
+    let points = arc_points();
+    let center = PmDcReference::new(1, false).expect("center reference");
+    let stored = [
+        [0.0, 0.0],
+        [radius, 0.0],
+        [radius * sweep.cos(), radius * sweep.sin()],
+    ];
+    let point = [radius * angle.cos(), radius * angle.sin()];
+    super::on_circle(&points, center, radius, 0, point, &place(stored))
+}
+
+#[test]
+fn a_point_on_a_circle_arc_uses_the_linear_tolerance_at_both_ends() {
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let radius = 5.0;
+    assert!(on_arc(radius, quarter, 0.0));
+    assert!(on_arc(radius, quarter, quarter));
+    assert!(on_arc(radius, quarter, quarter / 2.0));
+    // 1e-6 rad past a radius-5 end is 5e-6 cm of arc, outside the tolerance.
+    assert!(!on_arc(radius, quarter, quarter + 1e-6));
+    // 1e-6 cm before the start is inside the tolerance.
+    assert!(on_arc(radius, quarter, -1e-6 / radius));
+    // A radius of 0.01 cm needs 1e-4 rad of slack for 1e-6 cm of arc.
+    assert!(on_arc(0.01, quarter, quarter + 1e-6 / 0.01));
+    let gap = 1e-6;
+    let sweep = std::f64::consts::TAU - gap;
+    // 5e-6 cm into a 1e-5 cm gap is outside both ends.
+    assert!(!on_arc(10.0, sweep, sweep + 5e-6 / 10.0));
+    // 5e-7 cm into that gap is within 1e-6 cm of the end.
+    assert!(on_arc(10.0, sweep, sweep + 5e-7 / 10.0));
+}

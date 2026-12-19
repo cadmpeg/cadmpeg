@@ -162,13 +162,24 @@ fn on_circle(
         return false;
     };
     let angle = |end: [FiniteReal; 2]| (end[1].get() - center[1]).atan2(end[0].get() - center[0]);
-    let sweep = (angle(end) - angle(start)).rem_euclid(std::f64::consts::TAU);
+    let start_angle = angle(start);
+    let sweep = (angle(end) - start_angle).rem_euclid(std::f64::consts::TAU);
     if sweep == 0.0 {
         return false;
     }
-    let along = ((point[1] - center[1]).atan2(point[0] - center[0]) - angle(start))
+    let along = ((point[1] - center[1]).atan2(point[0] - center[0]) - start_angle)
         .rem_euclid(std::f64::consts::TAU);
-    along <= sweep + PAIRED_ON_CURVE_CM
+    if along <= sweep {
+        return true;
+    }
+    // Outside the sweep the distance to the arc is the distance to the
+    // nearer endpoint of the mathematical arc.
+    let on_end = |theta: f64| {
+        let x = center[0] + radius * theta.cos();
+        let y = center[1] + radius * theta.sin();
+        (point[0] - x).hypot(point[1] - y) <= PAIRED_ON_CURVE_CM
+    };
+    on_end(start_angle) || on_end(start_angle + sweep)
 }
 
 fn segment_gap(point: [f64; 2], start: [f64; 2], end: [f64; 2]) -> f64 {

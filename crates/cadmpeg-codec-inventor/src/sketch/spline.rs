@@ -611,9 +611,9 @@ pub(super) fn point_lies_on_polynomial_spline(curve: &PcurveNurbs, point: Point2
         .is_some_and(|distance| distance <= EPS_SPLINE_POINT_ON_CURVE_MM)
 }
 
-/// Minimum distance from `point` to `curve`, in the curve's length unit.
-/// The value is the distance to an evaluated curve point, so it is never
-/// smaller than the true minimum.
+/// Minimum distance from `point` to an evaluated point of `curve`, in the
+/// curve's length unit. Each nonempty span is projected on its own. The
+/// value is never smaller than the true minimum.
 fn polynomial_distance(curve: &PcurveNurbs, point: Point2) -> Option<f64> {
     let degree = usize::try_from(curve.degree()).ok()?;
     if degree == 0 {
@@ -635,46 +635,45 @@ fn polynomial_distance(curve: &PcurveNurbs, point: Point2) -> Option<f64> {
         return None;
     }
     let mut best = f64::INFINITY;
-    let mut best_t = lo;
-    let mut consider = |t: f64| {
-        let Some(at) = polynomial_at(degree, knots, &poles, t) else {
-            return;
-        };
-        let distance = (at.u - point.u).hypot(at.v - point.v);
-        if distance < best {
-            best = distance;
-            best_t = t;
-        }
-    };
-    consider(lo);
-    consider(hi);
+    let mut saw_span = false;
     for span in degree..=upper {
         let start = knots[span];
         let end = knots[span + 1];
         if end <= start {
             continue;
         }
-        for step in 0..16 {
-            consider(start + (end - start) * f64::from(step) / 15.0);
+        saw_span = true;
+        let mut seed = start;
+        let mut seed_distance = f64::INFINITY;
+        for step in 0..=15 {
+            let t = start + (end - start) * f64::from(step) / 15.0;
+            let Some(at) = polynomial_at(degree, knots, &poles, t) else {
+                continue;
+            };
+            let distance = (at.u - point.u).hypot(at.v - point.v);
+            if distance < seed_distance {
+                seed_distance = distance;
+                seed = t;
+            }
+        }
+        if !seed_distance.is_finite() {
+            continue;
+        }
+        let distance = if seed_distance <= EPS_SPLINE_POINT_ON_CURVE_MM {
+            seed_distance
+        } else {
+            refine_distance(degree, knots, &poles, seed, point, (start, end, false))
+                .map_or(seed_distance, |refined| refined.min(seed_distance))
+        };
+        if distance < best {
+            best = distance;
         }
     }
-    if !best.is_finite() {
-        return None;
+    if !saw_span {
+        let at = polynomial_at(degree, knots, &poles, lo)?;
+        return Some((at.u - point.u).hypot(at.v - point.v));
     }
-    if best <= EPS_SPLINE_POINT_ON_CURVE_MM {
-        return Some(best);
-    }
-    Some(
-        refine_distance(
-            degree,
-            knots,
-            &poles,
-            best_t,
-            point,
-            (lo, hi, curve.periodic()),
-        )
-        .map_or(best, |refined| refined.min(best)),
-    )
+    best.is_finite().then_some(best)
 }
 
 fn polynomial_at(degree: usize, knots: &[f64], points: &[Point2], t: f64) -> Option<Point2> {
@@ -803,9 +802,8 @@ fn wrap_parameter(t: f64, lo: f64, hi: f64, periodic: bool) -> f64 {
     lo + (t - lo).rem_euclid(width)
 }
 
-/// The loss for spline-point relations that stay native. `count` is the
-/// number whose spline did not resolve to a polynomial curve, or whose
-/// point does not lie on that curve.
+/// The loss for spline-point relations that remain. `count` is the number
+/// whose operands resolve and whose point does not lie on the polynomial curve.
 pub(crate) fn point_relation_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
     (count != 0).then(|| crate::loss::InventorLossCode::SketchSplinePointNative.note(format!(
         "Retained {count} Inventor spline-point relation(s): the spline has no resolved polynomial curve, or the point does not lie on it, so the locus and the curve parameter stay unresolved."

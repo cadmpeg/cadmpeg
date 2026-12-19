@@ -380,6 +380,28 @@ fn spline_point_on_the_resolved_curve_is_coincident() {
         &cubic,
         Point2::new(1.0, 1.5)
     ));
+    // (5, 0) lies on the first span. The second span's endpoint is closer to
+    // the uniform samples of the first span than those samples are to (5, 0).
+    let polyline = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 2.0, 2.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(10.0, 0.0),
+            Point2::new(5.0, 0.2),
+        ],
+        None,
+        false,
+    )
+    .expect("two-span polyline");
+    assert!(point_lies_on_polynomial_spline(
+        &polyline,
+        Point2::new(5.0, 0.0)
+    ));
+    assert!(!point_lies_on_polynomial_spline(
+        &polyline,
+        Point2::new(5.0, 1.0)
+    ));
     assert!(!point_lies_on_polynomial_spline(
         &cubic,
         Point2::new(1.0, 4.5)
