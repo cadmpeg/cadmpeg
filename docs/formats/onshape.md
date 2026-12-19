@@ -1453,6 +1453,13 @@ or `external.member-missing`), projecting `RefTarget::External` against a
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable
 forward reference.
 
+The Part Studio table lists the variables that `assignVariable` features
+assign and the variables that no feature assigns. `position` of a variable
+with no owner is its row in that table. An assigned variable that the table
+does not list, or that two features assign, has no `position`. Without a
+captured table, `position` of an assigned variable is the position of its
+feature in the history.
+
 ### Malformed history records
 
 A `booleanScope` whose `queries` value is not a list stays native and charges
