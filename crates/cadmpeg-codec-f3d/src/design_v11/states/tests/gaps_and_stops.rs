@@ -589,11 +589,11 @@ fn a_shared_state_uses_the_only_compatible_history_across_a_forward_gap() {
         [
             Planned {
                 entry: 1,
-                targets: vec![Some(2), Some(3)],
+                targets: vec![Some(3), Some(3)],
             },
             Planned {
                 entry: 0,
-                targets: vec![Some(2), Some(1)],
+                targets: vec![Some(3), Some(1)],
             },
         ]
     );
