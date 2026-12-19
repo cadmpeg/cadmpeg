@@ -26,6 +26,7 @@ use std::io::Cursor;
 
 fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).unwrap();
     let o = Point3::new(0.0, 0.0, 0.0);
     let z = Vector3::new(0.0, 0.0, 1.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
@@ -35,7 +36,7 @@ fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
     let source_geometry = if singular {
         SolvedCurveGeometry::Line(LineCurve::try_new(o, z).unwrap())
     } else {
-        match kind % 3 {
+        match kind % 5 {
             0 => SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::new(3.0, 0.0, 1.0), Vector3::new(0.0, 1.0, 0.0))
                     .unwrap(),
@@ -43,12 +44,27 @@ fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
             1 => SolvedCurveGeometry::Circle(
                 CircleCurve::try_new(Point3::new(0.0, 0.0, 1.0), z, x, 3.0).unwrap(),
             ),
-            _ => SolvedCurveGeometry::Ellipse(
+            2 => SolvedCurveGeometry::Ellipse(
                 EllipseCurve::try_new(Point3::new(0.0, 0.0, 1.0), z, x, 3.0, 2.0).unwrap(),
+            ),
+            _ => SolvedCurveGeometry::Nurbs(
+                cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 0.15, 1.0, 1.0, 1.0],
+                    vec![
+                        Point3::new(3.0, 0.0, 1.0),
+                        Point3::new(3.0, 0.2, 1.0),
+                        Point3::new(2.9, 0.4, 1.0),
+                        Point3::new(2.8, 1.0, 1.0),
+                    ],
+                    (kind % 5 == 4).then(|| vec![1.0, 1.1, 1.2, 1.0]),
+                    false,
+                )
+                .unwrap(),
             ),
         }
     };
-    let surface = match kind / 3 {
+    let surface = match kind / 5 {
         0 => SolvedSurfaceGeometry::Plane(PlaneSurface::try_new(o, z, x).unwrap()),
         1 => SolvedSurfaceGeometry::Cylinder(CylinderSurface::try_new(o, z, x, 2.0).unwrap()),
         2 => SolvedSurfaceGeometry::Sphere(SphereSurface::try_new(o, z, x, 2.0).unwrap()),
@@ -153,7 +169,7 @@ fn document(kind: u8, offset: bool, singular: bool) -> cadmpeg_ir::CadIr {
 
 #[test]
 fn projection_offset_writer_round_trips() {
-    for (kind, offset) in (0..12).map(|k| (k, false)).chain((0..3).map(|k| (k, true))) {
+    for (kind, offset) in (0..20).map(|k| (k, false)).chain((0..5).map(|k| (k, true))) {
         let ir = document(kind, offset, false);
         let mut bytes = Vec::new();
         crate::export::write_step(
@@ -173,10 +189,41 @@ fn projection_offset_writer_round_trips() {
             "kind {kind}, offset {offset}"
         );
         let edge = &result.geometry.edges[0];
+        let endpoints = [edge.start().unwrap(), edge.end().unwrap()].map(|id| {
+            let vertex = result
+                .geometry
+                .vertices
+                .iter()
+                .find(|v| &v.id == id)
+                .unwrap();
+            result
+                .geometry
+                .points
+                .iter()
+                .find(|p| p.id == vertex.point)
+                .unwrap()
+                .position()
+                .get()
+        });
+        for expected in &ir.geometry.points {
+            assert!(endpoints.iter().any(|point| {
+                point.distance(expected.position().get()) <= ir.tolerances.linear.get()
+            }));
+        }
         let index = ModelIndex::new_model_only(result);
         let context = cadmpeg_core::decode::test_support::service_decode_context();
-        for expected in &ir.geometry.points {
-            let point = expected.position().get();
+        let source_index = ModelIndex::new_model_only(&ir);
+        let source_curve = ir.geometry.edges[0].curve().unwrap();
+        for sample in 0..=8 {
+            let t = 0.1 + 0.1 * f64::from(sample) / 8.0;
+            let point = model_curve_point_by_id(
+                EvaluationAdmission::Standard,
+                &source_index,
+                source_curve,
+                t,
+            )
+            .unwrap()
+            .get();
             let parameter = model_curve_parameter_near_point_in_index(
                 &context,
                 &index,
@@ -185,7 +232,7 @@ fn projection_offset_writer_round_trips() {
                 0.15,
             )
             .unwrap()
-            .expect("endpoint on written curve");
+            .expect("source point within written curve tolerance");
             let actual = model_curve_point_by_id(
                 EvaluationAdmission::Standard,
                 &index,
@@ -204,7 +251,7 @@ fn projection_offset_writer_round_trips() {
 
 #[test]
 fn projection_writer_refuses_axis_singularity() {
-    let ir = document(3, false, true);
+    let ir = document(5, false, true);
     let mut bytes = Vec::new();
     crate::export::write_step(
         &ir,

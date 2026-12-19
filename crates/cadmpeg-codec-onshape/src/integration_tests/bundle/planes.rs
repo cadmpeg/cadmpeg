@@ -4,7 +4,11 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::unknown::part::Cause;
 
 fn sketch_frame(model: &Model) -> Value {
-    let id = crate::reader::id("sketch", "Base sketch");
+    sketch_frame_named(model, "Base sketch")
+}
+
+fn sketch_frame_named(model: &Model, name: &str) -> Value {
+    let id = crate::reader::id("sketch", name);
     let sketch = model
         .ir
         .design
@@ -183,6 +187,146 @@ fn offset_from_planar_face_requires_attachment_orientation_proof() {
         assert!(report.losses().iter().any(|loss| loss.code.as_deref()
             == Some("onshape/plane.not-supported")
             && loss.detail.contains("ONSHAPE-009")));
+    }
+}
+
+fn face_datum_bundle(opposite: bool, stored: &Value) -> Vec<u8> {
+    changed(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("bodydetails/2.json") {
+            value["bodies"][0]["faces"] = json!([{"id":"support-face","orientation":false,"loops":[],
+                "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.003},
+                "normal":{"x":0.0,"y":0.0,"z":1.0}}}]);
+        }
+        if path.ends_with("features.json") {
+            value["features"][2] = json!({"btType":"BTMFeature-134", "featureId":"face-datum",
+                "featureType":"cPlane","parameters":[
+                {"parameterId":"cplaneType","value":"OFFSET"},
+                {"parameterId":"offset","expression":"7 mm"},
+                {"parameterId":"oppositeDirection","value":opposite},
+                {"parameterId":"entities","queries":[{"deterministicIds":["support-face"]}]}]});
+            let mut sketch = value["features"][0].clone();
+            sketch["featureId"] = json!("upper-sketch");
+            sketch["parameters"][0]["queries"] = json!([{"featureId":"face-datum"}]);
+            sketch["plane"] = stored.clone();
+            value["features"].as_array_mut().unwrap().push(sketch);
+            value["rollbackIndex"] = json!(4);
+        }
+    })
+}
+
+#[test]
+fn offset_from_planar_face_is_proved_by_the_stored_attachment_of_a_sketch_on_it() {
+    let upward = json!({"origin":{"x":0.0,"y":0.0,"z":0.010},
+        "normal":{"x":0.0,"y":0.0,"z":1.0}, "x":{"x":0.0,"y":1.0,"z":0.0}});
+    let (model, report) = read(&face_datum_bundle(false, &upward)).unwrap();
+    assert_eq!(
+        design_kinds(&model)[2..],
+        ["datum", "sketch"],
+        "{:?}",
+        report.losses()
+    );
+    assert_axis_assumed_only(&report);
+    let datum = review::design_operation(&model.ir, "face-datum");
+    assert_eq!(datum["kind"], "datum");
+    assert_eq!(
+        datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
+        7.0
+    );
+    let frame = sketch_frame_named(&model, "upper-sketch");
+    assert_eq!(frame["origin"]["z"], 10.0);
+    assert_eq!(frame["x_axis"], json!({"x":0.0,"y":1.0,"z":0.0}));
+
+    let downward = json!({"origin":{"x":0.0,"y":0.0,"z":0.010},
+        "normal":{"x":0.0,"y":0.0,"z":-1.0}, "x":{"x":1.0,"y":0.0,"z":0.0}});
+    let (model, report) = read(&face_datum_bundle(true, &downward)).unwrap();
+    assert_axis_assumed_only(&report);
+    let datum = review::design_operation(&model.ir, "face-datum");
+    assert_eq!(datum["kind"], "datum");
+    assert_eq!(
+        datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
+        -7.0
+    );
+}
+
+/// The plane resolves, and its only ONSHAPE-009 charge names the assumed in-plane axis.
+fn assert_axis_assumed_only(report: &Report) {
+    let charged = |code: &str| {
+        report
+            .losses()
+            .iter()
+            .any(|loss| loss.code.as_deref() == Some(code))
+    };
+    assert!(
+        charged("onshape/plane.in-plane-axis-assumed"),
+        "{:?}",
+        report.losses()
+    );
+    assert!(
+        !charged("onshape/plane.not-supported"),
+        "{:?}",
+        report.losses()
+    );
+}
+
+#[test]
+fn offset_from_planar_face_with_a_rotated_sketch_axis_charges_the_assumed_axis() {
+    // A sketch's stored x axis keeps its in-plane rotation, so it cannot prove the
+    // datum plane's own in-plane axis.
+    let rotated = json!({"origin":{"x":0.002,"y":-0.001,"z":0.010},
+        "normal":{"x":0.0,"y":0.0,"z":1.0},
+        "x":{"x":std::f64::consts::FRAC_1_SQRT_2,"y":std::f64::consts::FRAC_1_SQRT_2,"z":0.0}});
+    let (model, report) = read(&face_datum_bundle(false, &rotated)).unwrap();
+    assert_eq!(
+        review::design_operation(&model.ir, "face-datum")["kind"],
+        "datum"
+    );
+    assert_axis_assumed_only(&report);
+    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
+        == Some("onshape/plane.in-plane-axis-assumed")
+        && loss.detail.contains("ONSHAPE-009")));
+}
+
+#[test]
+fn offset_from_planar_face_with_a_contradicting_attachment_stays_unproved() {
+    // The stored normal and the signed offset place the plane on the other side.
+    let contradicting = json!({"origin":{"x":0.0,"y":0.0,"z":0.010},
+        "normal":{"x":0.0,"y":0.0,"z":-1.0}, "x":{"x":1.0,"y":0.0,"z":0.0}});
+    let (_, report) = read(&face_datum_bundle(false, &contradicting)).unwrap();
+    assert!(report
+        .losses()
+        .iter()
+        .any(|loss| loss.detail.contains("ONSHAPE-009")));
+}
+
+#[test]
+fn dummy_plane_query_with_an_unlisted_face_id_places_the_sketch_on_its_plane() {
+    for (plane, height) in [("raised-datum", 7.0), ("Top", 0.0)] {
+        let bytes = changed(&offset_bundle(false, "OFFSET"), |path, value| {
+            if path.ends_with("features.json") {
+                value["features"][1]["parameters"][0]["queries"] = json!([{
+                    "btType":"BTMIndividualQuery-138", "queryStatement":null,
+                    "queryString":format!("query=dummyQuery(id+\"{plane}.planeOp\",EntityType.FACE);"),
+                    "deterministicIds":["plane-sheet-not-in-rollback"]
+                }]);
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        assert_eq!(
+            design_kinds(&model),
+            ["datum", "sketch", "extrude"],
+            "{plane}: {:?}",
+            report.losses()
+        );
+        assert_eq!(sketch_frame(&model)["origin"]["z"], height, "{plane}");
+        assert!(
+            report
+                .losses()
+                .iter()
+                .all(|loss| !loss.detail.contains("no rollback producer")
+                    && !loss.detail.contains("sketch face is absent")),
+            "{plane}: {:?}",
+            report.losses()
+        );
     }
 }
 

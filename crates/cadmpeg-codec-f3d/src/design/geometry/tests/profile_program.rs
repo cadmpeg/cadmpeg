@@ -38,6 +38,7 @@ fn divided_circle(two_dividers: bool) -> (Sketch, Vec<SketchEntity>) {
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
+            origin: None,
             profiles: Vec::new(),
             native_ref: None,
         },
@@ -177,6 +178,7 @@ fn sketch_with_loops(id: SketchId, loops: &[&[SketchEntity]]) -> Sketch {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     }
@@ -1190,6 +1192,7 @@ fn plain_sketch(id: SketchId) -> Sketch {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }

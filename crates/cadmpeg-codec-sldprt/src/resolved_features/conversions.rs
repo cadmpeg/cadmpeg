@@ -11,6 +11,7 @@ use cadmpeg_core::CodecError;
 
 use super::component_paths::is_profile_feature_object;
 use super::is_class_token;
+use super::sheet_classes::BEND_CLASS;
 use super::terminations::declared_single_face_path;
 use crate::layout::sheet_metal_convert_parameters_head as head;
 use crate::records::{
@@ -18,7 +19,6 @@ use crate::records::{
 };
 
 pub(crate) const CONVERT_CLASS: &str = "moSolidToSheetMetal_c";
-const BEND_CLASS: &str = "moOneBend_c";
 const PARAMETERS_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x16\x00moCompSheetmetalFeat_c";
 const FACE_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x11\x00moSingleFaceRef_w";
 const BEND_DECLARATION: &[u8] = b"\xff\xff\x01\x00\x12\x00moSingleBendData_c";
