@@ -143,13 +143,16 @@ fn wrap(c: &str) -> Option<usize> {
         | "moSurfExtNeighborIdRep_c"
         | "moMoldPartingLineSurfIdRep_c"
         | "moPLineProjIdRep_c"
-        | "moPLineSurfIdRep_c" => 1,
+        | "moPLineSurfIdRep_c"
+        | "moPunchSurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep_c"
         | "moCirPatternSurfIdRep2_c"
         | "moDerivedSurfIdRep2_c"
         | "moSurfExtTrimmedEdgeIdRep_c"
-        | "moPttnBodyEdgeIdRep_c" => 2,
+        | "moPttnBodyEdgeIdRep_c"
+        | "moLeftSculptEdgeIdRep_c"
+        | "moRightSculptEdgeIdRep_c" => 2,
         "moMacroFeatRefSurfIdRep_c" | "moCopySurfIdRep_c" => 3,
         "moPLineInterSurfIdRep_c" => 2,
         "moIndirectSurfIdRep2_c" => 1,
