@@ -827,3 +827,117 @@ fn projection_writes_work_axes_points_and_coordinate_systems_as_datums() {
         .expect("coordinate-system axis node");
     assert_eq!(ucs_axis.holder, WorkGeometryHolder::CoordinateSystem);
 }
+
+/// Seed 2, pattern 3, generated instance 8. The pattern label lists the
+/// instance only when `listed`. The document root places the instance only
+/// when `placed`.
+fn surface_extrusion_pattern(listed: bool, placed: bool, flags: u32) -> FeatureInventory {
+    let surface = super::super::SURFACE_EXTRUSION_CLASS_ID;
+    let rectangular = super::super::RECTANGULAR_PATTERN_CLASS_ID;
+    let mut occurrence = test_feature(8, 4, &[(0, 10), (1, 11), (2, 12), (3, 13)]);
+    occurrence.edit(|payload| {
+        payload.header.flags = flags;
+        payload.outline_value = 3;
+    });
+    let mut seed = test_feature(2, 0, &[]);
+    seed.edit(|payload| payload.header.source_index = 20);
+    let mut header = test_header();
+    header.source_index = 50;
+    let pattern = Located::new(
+        crate::feature::PmDcPatternFeaturePayload {
+            save_version_major: 19,
+            header,
+            state: -1,
+            outline_value: 0,
+            properties: reference_list(&[]),
+            value: 0,
+            participants: reference_list(&[3]),
+            family: crate::feature::PmDcPatternFamily::Rectangular,
+            property_slots: Vec::new(),
+            control: 0,
+            extension_values: Vec::new(),
+        },
+        RecordTypeId::from_bytes(crate::feature::RECTANGULAR_PATTERN_FEATURE_TYPE),
+        token(),
+        3,
+    );
+    let variable = |ordinal, word| {
+        crate::feature::tests::test_property(
+            ordinal,
+            PmDcFeaturePropertyKind::RdxVariable {
+                name: String::new(),
+                name_value: 0,
+                nominal_value: word,
+                model_value: word,
+            },
+        )
+    };
+    let folder = ClassId::try_from("0".repeat(32)).expect("class");
+    let mut root = vec![3];
+    if placed {
+        root.push(8);
+    }
+    FeatureInventory {
+        features: vec![seed, occurrence],
+        pattern_features: vec![pattern],
+        properties: vec![
+            variable(10, 7),
+            variable(11, 20),
+            variable(12, 50),
+            crate::feature::tests::test_property(
+                13,
+                PmDcFeaturePropertyKind::SurfaceBody {
+                    body: crate::pmdc::PmDcReference::new(1, false).expect("body reference"),
+                },
+            ),
+        ],
+        labels: vec![
+            label(100, 0, "", folder, &root),
+            label(
+                102,
+                3,
+                "Rectangular Pattern1",
+                rectangular,
+                if listed { &[8] } else { &[] },
+            ),
+            label(101, 8, "", surface, &[]),
+        ],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_unplaced_rectangular_surface_extrusion_instance_is_not_a_separate_feature() {
+    for flags in [0x6200, 0x6604] {
+        let inventory = surface_extrusion_pattern(true, false, flags);
+        let occurrence = inventory.features[1].id();
+        let projection = project_work_planes(&inventory, Vec::new());
+        assert!(
+            projection
+                .nodes
+                .iter()
+                .all(|node| node.record != occurrence),
+            "{flags:#x}"
+        );
+        assert_eq!(projection.unresolved_features, 2, "{flags:#x}");
+    }
+}
+
+#[test]
+fn a_surface_extrusion_instance_outside_its_pattern_label_stays_unresolved() {
+    let inventory = surface_extrusion_pattern(false, false, 0x6200);
+    let projection = project_work_planes(&inventory, Vec::new());
+    assert_eq!(projection.unresolved_features, 3);
+}
+
+#[test]
+fn a_browser_placed_surface_extrusion_instance_stays_a_feature() {
+    let inventory = surface_extrusion_pattern(true, true, 0x6200);
+    let occurrence = inventory.features[1].id();
+    let projection = project_work_planes(&inventory, Vec::new());
+    assert!(projection
+        .nodes
+        .iter()
+        .any(|node| node.record == occurrence));
+    assert_eq!(projection.unresolved_features, 3);
+}
