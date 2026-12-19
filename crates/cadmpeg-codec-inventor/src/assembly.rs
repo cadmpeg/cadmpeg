@@ -28,7 +28,7 @@ use crate::rse::{
     SegmentKind,
 };
 
-const SUPPRESSED_REFERENCE_STATE: u16 = 0x2000;
+pub(crate) const SUPPRESSED_REFERENCE_STATE: u16 = 0x2000;
 const INVENTOR_LENGTH_TO_MILLIMETRES: f64 = 10.0;
 
 const OCCURRENCE_TYPE: [u8; 16] = [
