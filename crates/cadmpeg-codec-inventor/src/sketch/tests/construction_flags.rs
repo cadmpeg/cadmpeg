@@ -322,13 +322,12 @@ fn full_circle_inventory() -> SketchInventory {
 }
 
 #[test]
-fn a_full_circle_with_the_construction_and_profile_wire_bits_is_unresolved() {
-    // The construction bit bounds no profile loop, and one full circle with
-    // both bits bounds a used profile region (DE-03), so the pair is
-    // unresolved: the circle projects as geometry and stays out of the
-    // profile tables with the construction-unresolved loss.
+fn a_full_circle_with_the_construction_and_profile_wire_bits_is_construction() {
+    // Bit `0x80000` marks a full circle as construction geometry when bit
+    // `0x40` is also set. The circle projects as construction geometry and
+    // bounds no profile.
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40);
-    assert_eq!(projected.unresolved_construction, 1);
+    assert_eq!(projected.unresolved_construction, 0);
     assert_eq!(
         projected
             .reads
@@ -342,9 +341,31 @@ fn a_full_circle_with_the_construction_and_profile_wire_bits_is_unresolved() {
 }
 
 #[test]
+fn a_full_circle_with_profile_bits_beside_the_construction_bit_stays_construction() {
+    for flags in [0x8_0000 | 0x40 | 0x200, 0x8_0000 | 0x40 | 0x100] {
+        let projected = project_with_flags(full_circle_inventory(), is_circle, flags);
+        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
+        assert_eq!(
+            projected
+                .reads
+                .entities
+                .iter()
+                .filter(|entity| entity.construction)
+                .count(),
+            1,
+            "flags {flags:#x}"
+        );
+        assert!(
+            projected.reads.sketches[0].profiles.is_empty(),
+            "flags {flags:#x}"
+        );
+    }
+}
+
+#[test]
 fn a_full_circle_with_the_copy_construction_bit_is_resolved_construction() {
-    // The line-circle construction bit settles the pair: a full circle with
-    // all three bits is construction geometry, not an unresolved contradiction.
+    // Bit `0x800` marks the full circle as construction geometry together
+    // with bits `0x80000` and `0x40`.
     let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40 | 0x800);
     assert_eq!(
         projected
