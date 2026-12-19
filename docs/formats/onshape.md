@@ -312,6 +312,9 @@ parameters `offset`, `offsetAll`, `entitiesToOffset`, `offsetDistance`,
 `SUBTRACTION` with the default `offset` has one target body and one or more
 disjoint tool bodies, each present in the rollback state before the feature.
 Each body resolves to the single feature that made it in the rollback history.
+`asVersion` names the FeatureScript version of the feature and does not change
+the operation. A `tools` query that stores a `queryString` together with
+deterministic IDs selects the bodies of those IDs.
 
 ### 3.2 Design projection
 
@@ -1038,6 +1041,11 @@ A circular pattern stores `axis`, `angle`, and `instanceCount`.
 a full turn distributes the instances around the axis without a repeated
 endpoint. With `equalSpace` false, `angle` is the increment between instances.
 `oppositeDirection` reverses the angular sense.
+A pattern or revolve `axis` query that selects one cylindrical face takes the
+axis of that face's cylinder: the stored surface `origin` and `axis` in the
+rollback state before the feature. A circular `PART` pattern with
+`operationType` `ADD`, `defaultScope` false and an empty `booleanScope` merges
+into no body, so its instances stay new bodies, as with `NEW`.
 
 Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 `INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
