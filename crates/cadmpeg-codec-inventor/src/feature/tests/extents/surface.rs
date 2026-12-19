@@ -99,6 +99,34 @@ fn a_surface_extrusion_states_the_assumed_polarity_for_both_slot_3_values() {
 }
 
 #[test]
+fn surface_extrusion_without_a_neutral_sketch_keeps_its_profile_native() {
+    let feature = build_extent_extrusion(
+        ExtentCase {
+            output: Output::Surface,
+            operation: 5,
+            extent: 5,
+            symmetric: false,
+            solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
+        },
+        &[],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |index| {
+            index.sketch_ids.clear();
+        },
+        |_, _, _, operation| {
+            let Operation::Extrude { profile, .. } = operation.expect("projected") else {
+                panic!("extrusion");
+            };
+            assert!(matches!(profile, ProfileRead::Native(_)));
+        },
+    );
+    assert!(feature.is_some());
+}
+
+#[test]
 fn through_all_surface_extrusion_is_a_new_sheet_with_a_selected_profile() {
     let feature = surface_extrusion(5, 5, &[], Vec::new()).expect("through-all surface");
     let Operation::Extrude {
