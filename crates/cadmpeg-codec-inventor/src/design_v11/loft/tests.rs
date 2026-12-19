@@ -120,20 +120,24 @@ fn parameter_slots_preserve_bindings_and_unit_dimensions() {
     );
 }
 
-fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
-    let reference = |ordinal| PmDcReference::from_packed(0x8000_0000 | (ordinal + 1));
-    let list = |ordinals: &[u32]| {
-        PmDcReferenceList::new(
-            2,
-            Some(PmDcListMetadata::U32([
-                u32::try_from(ordinals.len()).expect("small list"),
-                0,
-            ])),
-            ordinals.iter().map(|ordinal| reference(*ordinal)).collect(),
-        )
-        .expect("list")
-    };
-    let section = |entity| PmDcFeaturePropertyKind::LoftSection {
+fn reference(ordinal: u32) -> PmDcReference {
+    PmDcReference::from_packed(0x8000_0000 | (ordinal + 1))
+}
+
+fn list(ordinals: &[u32]) -> PmDcReferenceList {
+    PmDcReferenceList::new(
+        2,
+        Some(PmDcListMetadata::U32([
+            u32::try_from(ordinals.len()).expect("small list"),
+            0,
+        ])),
+        ordinals.iter().map(|ordinal| reference(*ordinal)).collect(),
+    )
+    .expect("list")
+}
+
+fn section_kind(entity: u32) -> PmDcFeaturePropertyKind {
+    PmDcFeaturePropertyKind::LoftSection {
         entity_link: reference(entity),
         value: 0,
         condition: reference(8),
@@ -141,17 +145,30 @@ fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
         map_value: 0,
         source_value: 1,
         option: PmDcReference::from_packed(0),
-    };
-    let boolean = PmDcFeaturePropertyKind::Boolean {
+    }
+}
+
+fn boolean(value: bool) -> PmDcFeaturePropertyKind {
+    PmDcFeaturePropertyKind::Boolean {
         name: String::new(),
         name_value: 0,
-        value: false,
-    };
-    let enumeration = |family, type_value, value| PmDcFeaturePropertyKind::Enumeration {
+        value,
+    }
+}
+
+fn enumeration(
+    family: crate::feature::PmDcFeatureEnumFamily,
+    type_value: i16,
+    value: u16,
+) -> PmDcFeaturePropertyKind {
+    PmDcFeaturePropertyKind::Enumeration {
         family,
         type_value,
         value,
-    };
+    }
+}
+
+fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     let mut properties = vec![
         test_property(
             0,
@@ -164,8 +181,8 @@ fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
             1,
             enumeration(crate::feature::PmDcFeatureEnumFamily::PartOperation, 5, 1),
         ),
-        test_property(2, boolean.clone()),
-        test_property(3, boolean),
+        test_property(2, boolean(false)),
+        test_property(3, boolean(false)),
         test_property(
             4,
             enumeration(crate::feature::PmDcFeatureEnumFamily::Auxiliary, 2, 0),
@@ -177,8 +194,8 @@ fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
                 items: list(&[100]),
             },
         ),
-        test_property(6, section(100)),
-        test_property(7, section(101)),
+        test_property(6, section_kind(100)),
+        test_property(7, section_kind(101)),
         test_property(
             8,
             enumeration(crate::feature::PmDcFeatureEnumFamily::Auxiliary, 2, 0),
@@ -199,76 +216,378 @@ fn loft_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
     )
 }
 
+fn property_at(properties: &[PmDcFeatureProperty], ordinal: u32) -> Option<&PmDcFeatureProperty> {
+    properties
+        .iter()
+        .find(|record| record.identity.record_ordinal == ordinal)
+}
+
+fn prop_mut(properties: &mut [PmDcFeatureProperty], ordinal: u32) -> &mut PmDcFeatureProperty {
+    properties
+        .iter_mut()
+        .find(|record| record.identity.record_ordinal == ordinal)
+        .expect("property ordinal")
+}
+
+fn set_enum(
+    properties: &mut [PmDcFeatureProperty],
+    ordinal: u32,
+    family: crate::feature::PmDcFeatureEnumFamily,
+    type_value: i16,
+    value: u16,
+) {
+    prop_mut(properties, ordinal)
+        .edit(|record| record.kind = enumeration(family, type_value, value));
+}
+
+fn lookup<'a>(
+    properties: &'a [PmDcFeatureProperty],
+) -> impl Fn(u32) -> Option<&'a PmDcFeatureProperty> {
+    move |ordinal| property_at(properties, ordinal)
+}
+
 #[test]
 fn loft_keeps_section_order_and_unknown_construction() {
     let (source, properties) = loft_fixture();
-    let property = |ordinal| {
-        properties
-            .iter()
-            .find(|record| record.identity.record_ordinal == ordinal)
-    };
-    let (sections, boolean) = loft_sections(&source, property).expect("positional Loft operands");
+    let partial = loft_sections(&source, lookup(&properties)).expect("positional Loft operands");
     assert_eq!(
-        sections.map(crate::record_identity::Located::id),
+        partial
+            .sections
+            .iter()
+            .map(|record| record.id())
+            .collect::<Vec<_>>(),
         [properties[6].id(), properties[7].id()]
     );
-    assert_eq!(boolean, Boolean::NewBody);
-    let selections = sections.map(|section| selection(section).expect("native section"));
-    let FeatureOperation::Loft(loft) = partial_loft(
-        selections,
-        boolean,
-        NativeOptions::new(),
-        NativeOptions::new(),
-    ) else {
-        panic!("Loft")
-    };
-    assert_eq!(loft.sections.len(), 2);
-    assert!(loft.sections.iter().all(|section| matches!(&section.form, SectionForm::Profile(selection) if selection.native.is_some() && matches!(selection.picks, Picks::Unread)) && section.condition.is_none()));
-    assert!(loft.correspondence.is_none());
-    assert!(loft.shape.style.is_none());
-    assert!(loft.output.body.is_none());
-    assert!(loft_sections(
-        &test_feature(
-            20,
-            14,
-            &[(0, 0), (1, 1), (2, 2), (7, 0), (9, 3), (10, 4), (13, 5)]
-        ),
-        property
-    )
-    .is_none());
-    assert!(loft_sections(&test_feature(20, 13, &[]), property).is_none());
+    assert_eq!(partial.boolean, Boolean::NewBody);
+    assert!(partial.conditions.iter().all(Option::is_none));
+    assert!(partial.rails.is_empty());
+    assert!(partial.centerline.is_none());
+    assert!(!partial.closed);
+    assert!(!partial.point_map);
+    let selections = partial
+        .sections
+        .iter()
+        .map(|record| selection(record).expect("native section"))
+        .collect::<Vec<_>>();
+    assert_eq!(selections.len(), 2);
+    assert!(selections
+        .iter()
+        .all(|selection| selection.native.is_some() && matches!(selection.picks, Picks::Unread)));
+    assert!(loft_sections(&test_feature(20, 13, &[]), lookup(&properties)).is_none());
     assert!(loft_sections(&source, |_| None).is_none());
 }
 
 #[test]
-fn loft_join_keeps_unread_targets_and_refuses_changed_section_controls() {
+fn loft_join_and_cut_map_to_their_booleans() {
     let (source, mut properties) = loft_fixture();
-    properties[1].edit(|record| {
-        record.kind = PmDcFeaturePropertyKind::Enumeration {
-            family: crate::feature::PmDcFeatureEnumFamily::PartOperation,
-            type_value: 5,
-            value: 3,
-        }
-    });
-    let lookup = |ordinal| {
-        properties
-            .iter()
-            .find(|record| record.identity.record_ordinal == ordinal)
-    };
+    set_enum(
+        &mut properties,
+        1,
+        crate::feature::PmDcFeatureEnumFamily::PartOperation,
+        5,
+        3,
+    );
     assert_eq!(
-        loft_sections(&source, lookup).expect("join").1,
+        loft_sections(&source, lookup(&properties))
+            .expect("join")
+            .boolean,
         Boolean::Apply {
             op: BooleanOp::Join,
             targets: Some(Targets::unread(Anchor::Input))
         }
     );
-    properties[6].edit(|record| {
+    set_enum(
+        &mut properties,
+        1,
+        crate::feature::PmDcFeatureEnumFamily::PartOperation,
+        5,
+        2,
+    );
+    assert_eq!(
+        loft_sections(&source, lookup(&properties))
+            .expect("cut")
+            .boolean,
+        Boolean::Apply {
+            op: BooleanOp::Cut,
+            targets: Some(Targets::unread(Anchor::Input))
+        }
+    );
+    set_enum(
+        &mut properties,
+        1,
+        crate::feature::PmDcFeatureEnumFamily::PartOperation,
+        5,
+        5,
+    );
+    assert!(loft_sections(&source, lookup(&properties)).is_none());
+}
+
+#[test]
+fn loft_admits_sections_beyond_two_in_list_order() {
+    let (source, mut properties) = loft_fixture();
+    properties.push(test_property(11, section_kind(102)));
+    prop_mut(&mut properties, 11).identity.type_id =
+        crate::record_identity::RecordTypeId::from_bytes(crate::feature::loft_sweep::SECTION_TYPE);
+    prop_mut(&mut properties, 0).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[6, 7, 11]),
+        }
+    });
+    let partial = loft_sections(&source, lookup(&properties)).expect("three sections");
+    assert_eq!(
+        partial
+            .sections
+            .iter()
+            .map(|record| record.identity.record_ordinal)
+            .collect::<Vec<_>>(),
+        [6, 7, 11]
+    );
+    // A single section and a repeated section keep the loft native.
+    prop_mut(&mut properties, 0).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[6]),
+        }
+    });
+    assert!(loft_sections(&source, lookup(&properties)).is_none());
+    prop_mut(&mut properties, 0).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[6, 6]),
+        }
+    });
+    assert!(loft_sections(&source, lookup(&properties)).is_none());
+}
+
+#[test]
+fn loft_guide_rails_and_centre_line_follow_the_construction_value() {
+    let (_, mut properties) = loft_fixture();
+    // Two guide rails under construction value 0.
+    properties.push(test_property(
+        20,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[21, 22]),
+        },
+    ));
+    for ordinal in [21, 22] {
+        properties.push(test_property(ordinal, section_kind(200 + ordinal)));
+        prop_mut(&mut properties, ordinal).identity.type_id =
+            crate::record_identity::RecordTypeId::from_bytes(
+                crate::feature::loft_sweep::SECTION_TYPE,
+            );
+    }
+    let railed = test_feature(
+        20,
+        14,
+        &[(0, 0), (1, 1), (2, 2), (7, 20), (9, 3), (10, 4), (13, 5)],
+    );
+    let partial = loft_sections(&railed, lookup(&properties)).expect("guide rails");
+    assert_eq!(
+        partial
+            .rails
+            .iter()
+            .map(|record| record.identity.record_ordinal)
+            .collect::<Vec<_>>(),
+        [21, 22]
+    );
+    assert!(partial.centerline.is_none());
+    // Construction value 1 takes one entry as the centre line.
+    set_enum(
+        &mut properties,
+        4,
+        crate::feature::PmDcFeatureEnumFamily::Auxiliary,
+        2,
+        1,
+    );
+    assert!(loft_sections(&railed, lookup(&properties)).is_none());
+    prop_mut(&mut properties, 20).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[21]),
+        }
+    });
+    let partial = loft_sections(&railed, lookup(&properties)).expect("centre line");
+    assert!(partial.rails.is_empty());
+    assert_eq!(
+        partial
+            .centerline
+            .map(|record| record.identity.record_ordinal),
+        Some(21)
+    );
+    // A centre-line value without an auxiliary list keeps the loft native.
+    let plain = test_feature(20, 14, &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (13, 5)]);
+    assert!(loft_sections(&plain, lookup(&properties)).is_none());
+    // Construction value 2 keeps the loft native.
+    set_enum(
+        &mut properties,
+        4,
+        crate::feature::PmDcFeatureEnumFamily::Auxiliary,
+        2,
+        2,
+    );
+    assert!(loft_sections(&railed, lookup(&properties)).is_none());
+}
+
+#[test]
+fn loft_closed_loop_and_point_map_slots_are_retained() {
+    let (_, mut properties) = loft_fixture();
+    prop_mut(&mut properties, 3).edit(|record| record.kind = boolean(true));
+    let slotted = test_feature(
+        20,
+        14,
+        &[(0, 0), (1, 1), (2, 2), (8, 30), (9, 3), (10, 4), (13, 5)],
+    );
+    let partial = loft_sections(&slotted, lookup(&properties)).expect("closed loop");
+    assert!(partial.closed);
+    assert!(partial.point_map);
+    // A true slot 2 Boolean keeps the loft native.
+    prop_mut(&mut properties, 2).edit(|record| record.kind = boolean(true));
+    assert!(loft_sections(&slotted, lookup(&properties)).is_none());
+}
+
+#[test]
+fn loft_non_free_section_conditions_are_native() {
+    let (source, mut properties) = loft_fixture();
+    set_enum(
+        &mut properties,
+        8,
+        crate::feature::PmDcFeatureEnumFamily::Auxiliary,
+        2,
+        1,
+    );
+    let partial = loft_sections(&source, lookup(&properties)).expect("directed condition");
+    assert!(partial
+        .conditions
+        .iter()
+        .all(|condition| matches!(condition, Some(SectionCondition::Native(_)))));
+    set_enum(
+        &mut properties,
+        8,
+        crate::feature::PmDcFeatureEnumFamily::Auxiliary,
+        2,
+        7,
+    );
+    assert!(loft_sections(&source, lookup(&properties)).is_none());
+}
+
+#[test]
+fn loft_refuses_changed_section_scalars_and_extra_slots() {
+    let (source, mut properties) = loft_fixture();
+    prop_mut(&mut properties, 6).edit(|record| {
         if let PmDcFeaturePropertyKind::LoftSection { source_value, .. } = &mut record.kind {
             *source_value = 2;
         }
     });
-    assert!(loft_sections(&source, |ordinal| properties
+    assert!(loft_sections(&source, lookup(&properties)).is_none());
+    let (_, properties) = loft_fixture();
+    let slotted = test_feature(
+        20,
+        14,
+        &[(0, 0), (1, 1), (2, 2), (6, 5), (9, 3), (10, 4), (13, 5)],
+    );
+    assert!(loft_sections(&slotted, lookup(&properties)).is_none());
+    let slotted = test_feature(
+        20,
+        14,
+        &[(0, 0), (1, 1), (2, 2), (9, 3), (10, 4), (11, 5), (13, 5)],
+    );
+    assert!(loft_sections(&slotted, lookup(&properties)).is_none());
+}
+
+#[test]
+fn partial_projection_emits_guides_spine_and_retained_control_losses() {
+    use crate::feature::node::{Node, NodeKind, Nodes};
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+    let (_, mut properties) = loft_fixture();
+    properties.push(test_property(
+        20,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[21]),
+        },
+    ));
+    properties.push(test_property(21, section_kind(201)));
+    prop_mut(&mut properties, 21).identity.type_id =
+        crate::record_identity::RecordTypeId::from_bytes(crate::feature::loft_sweep::SECTION_TYPE);
+    prop_mut(&mut properties, 3).edit(|record| record.kind = boolean(true));
+    prop_mut(&mut properties, 8).edit(|record| {
+        record.kind = enumeration(crate::feature::PmDcFeatureEnumFamily::Auxiliary, 2, 1);
+    });
+    let source = test_feature(
+        20,
+        14,
+        &[
+            (0, 0),
+            (1, 1),
+            (2, 2),
+            (7, 20),
+            (8, 30),
+            (9, 3),
+            (10, 4),
+            (13, 5),
+        ],
+    );
+    let node = Node {
+        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
+        record: source.id(),
+        ordinal: 0,
+        name: None,
+        suppressed: Some(false),
+        placed: true,
+        below_end: false,
+        flat_pattern: false,
+        kind: NodeKind::Feature("Loft".to_owned()),
+    };
+    let nodes = [node.clone()];
+    let reads = crate::design_v11::Reads {
+        nodes: Nodes {
+            nodes: &nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..crate::design_v11::Reads::EMPTY
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut ir = crate::test_support::root_part_ir();
+    let mut losses = Vec::new();
+    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
+    let mut inventory = FeatureInventory::default();
+    inventory.features.push(source);
+    inventory.properties.extend(properties);
+    project(&ctx, &mut ir, &inventory, &[], &[], &mut losses).expect("partial projection");
+    let feature = ir
+        .design
+        .features
         .iter()
-        .find(|record| record.identity.record_ordinal == ordinal))
-    .is_none());
+        .find(|feature| feature.id == node.id)
+        .expect("part feature");
+    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+        panic!("typed partial feature")
+    };
+    assert_eq!(loft.sections.len(), 2);
+    assert_eq!(loft.guides.len(), 1);
+    assert!(matches!(loft.guides[0].path.picks, Picks::Unread));
+    assert!(loft.spine.is_none());
+    assert_eq!(loft.shape.closed, Some(Dimension::Literal(true)));
+    assert!(loft
+        .sections
+        .iter()
+        .all(|section| matches!(section.condition, Some(SectionCondition::Native(_)))));
+    let codes = losses
+        .iter()
+        .map(|note| note.code.local_code())
+        .collect::<Vec<_>>();
+    for expected in [
+        "feature.loft-definition-partial",
+        "feature.loft-guide-rails-native",
+        "feature.loft-closed-loop-assumed",
+        "feature.loft-point-map-native",
+        "feature.loft-section-condition-native",
+    ] {
+        assert!(codes.contains(&expected), "missing loss {expected}");
+    }
+    assert!(!codes.contains(&"feature.loft-centerline-native"));
 }

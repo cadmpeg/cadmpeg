@@ -364,6 +364,27 @@ pub(crate) enum InventorLossCode {
     FeatureCoilEndsDropped,
     /// A typed loft retains native sections and unresolved construction controls.
     FeatureLoftDefinitionPartial,
+    /// A loft keeps its guide-rail selections native; the rail effect on the
+    /// surface is unresolved (DE-54).
+    FeatureLoftGuideRailsNative,
+    /// A loft keeps its centre-line selection native; the centre-line effect
+    /// on the sections is unresolved (DE-54).
+    FeatureLoftCenterlineNative,
+    /// A loft reads its closed-loop Boolean as joining the last section to the
+    /// first (DE-54).
+    FeatureLoftClosedLoopAssumed,
+    /// A loft keeps its mapped-point operand record native; the record type is
+    /// not read (DE-54).
+    FeatureLoftPointMapNative,
+    /// A loft section keeps a non-free condition native; the condition meaning
+    /// is unresolved (DE-54).
+    FeatureLoftSectionConditionNative,
+    /// A typed sweep retains unread section and path selections and unresolved
+    /// construction controls.
+    FeatureSweepDefinitionPartial,
+    /// A sweep keeps its guide-rail path selection native; the rail effect on
+    /// the section is unresolved (DE-06).
+    FeatureSweepGuideRailNative,
     /// Parameter records have a unit or expression graph that is not closed.
     ParameterGraphOpen,
     /// Parameter records have an expression whose text passes the local cap.
@@ -740,6 +761,13 @@ impl InventorLossCode {
             Self::FeatureCoilEndsDropped => "feature.coil-ends-dropped",
             Self::FeatureCoilOperandsNative => "feature.coil-operands-native",
             Self::FeatureLoftDefinitionPartial => "feature.loft-definition-partial",
+            Self::FeatureLoftGuideRailsNative => "feature.loft-guide-rails-native",
+            Self::FeatureLoftCenterlineNative => "feature.loft-centerline-native",
+            Self::FeatureLoftClosedLoopAssumed => "feature.loft-closed-loop-assumed",
+            Self::FeatureLoftPointMapNative => "feature.loft-point-map-native",
+            Self::FeatureLoftSectionConditionNative => "feature.loft-section-condition-native",
+            Self::FeatureSweepDefinitionPartial => "feature.sweep-definition-partial",
+            Self::FeatureSweepGuideRailNative => "feature.sweep-guide-rail-native",
             Self::ParameterGraphOpen => "parameter.graph-open",
             Self::ParameterExpressionBounded => "parameter.expression-bounded",
             Self::ParameterExpressionNative => "parameter.expression-native",
@@ -1001,6 +1029,13 @@ impl InventorLossCode {
             | Self::FeatureCoilEndsDropped
             | Self::FeatureCoilOperandsNative
             | Self::FeatureLoftDefinitionPartial
+            | Self::FeatureLoftGuideRailsNative
+            | Self::FeatureLoftCenterlineNative
+            | Self::FeatureLoftClosedLoopAssumed
+            | Self::FeatureLoftPointMapNative
+            | Self::FeatureLoftSectionConditionNative
+            | Self::FeatureSweepDefinitionPartial
+            | Self::FeatureSweepGuideRailNative
             | Self::FeatureTaggingNative
             | Self::KernelHistoryBounded
             | Self::KernelHistoryTagSchemaAssumed
@@ -1256,6 +1291,13 @@ mod tests {
                 "feature.coil-end-spans-assumed",
                 "feature.coil-ends-dropped",
                 "feature.loft-definition-partial",
+                "feature.loft-guide-rails-native",
+                "feature.loft-centerline-native",
+                "feature.loft-closed-loop-assumed",
+                "feature.loft-point-map-native",
+                "feature.loft-section-condition-native",
+                "feature.sweep-definition-partial",
+                "feature.sweep-guide-rail-native",
                 "parameter.graph-open",
                 "parameter.expression-bounded",
                 "parameter.expression-native",
