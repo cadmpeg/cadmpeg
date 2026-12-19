@@ -4,7 +4,9 @@ use super::super::{declared_solver_rows, synchronize_segment_count};
 use super::fixtures::base_definition;
 use crate::decode::section::relation::SectionRelationKind;
 use crate::decode::sketch::radii::resolved_section_radii;
-use crate::decode::sketch_transfer::constraints::section_dimension_constraints;
+use crate::decode::sketch_transfer::constraints::{
+    section_dimension_constraints, section_dimension_constraints_with_losses,
+};
 use crate::decode::with_service_context;
 use crate::feature::definitions::test_support::with_points;
 use cadmpeg_ir::design::ids::ParameterId;
@@ -421,6 +423,61 @@ fn section_solver_radius_dimensions_require_circular_unique_semantics() {
             .expect("test section solve"),
         BTreeMap::from([(0, 3.0)])
     );
+    let stating_radius = |radius: f64| {
+        let mut definition = type6_radius_definition.clone();
+        let variables = definition.variables.as_mut().expect("variables");
+        variables
+            .rows
+            .push(crate::feature::definitions::FeatureVariableRow {
+                variable_type: crate::feature::definitions::VariableType::Radius,
+                key: 0,
+                value: crate::feature::definitions::ScalarLane::Value(radius),
+                value_body: Vec::new(),
+                guess: crate::feature::definitions::ScalarLane::Undefined,
+                guess_body: Vec::new(),
+                known: None,
+                homogeneity: None,
+                uvar_id: None,
+                offset: 91,
+            });
+        variables.declared_count += 1;
+        definition
+    };
+    // The diameter dimension stores the radius 3: a stored radius of 3 agrees,
+    // and a stored radius of 5 disagrees. Either way the diameter keeps its
+    // selected dimension parameter; the disagreement is reported as a loss.
+    for (radius, refuted) in [(3.0, false), (5.0, true)] {
+        let mut losses = Vec::new();
+        let kind = with_service_context(|ctx| {
+            section_dimension_constraints_with_losses(
+                ctx,
+                &stating_radius(radius),
+                &SketchId::mint("creo:model:sketch#917").expect("valid test fixture"),
+                &mut losses,
+            )
+        })
+        .expect("test section solve")
+        .remove(0)
+        .0
+        .kind;
+        let SectionRelationKind::Diameter { parameter, .. } = kind else {
+            panic!("diameter constraint")
+        };
+        assert_eq!(
+            parameter,
+            ParameterId::mint("creo:featdefs:parameter#917:42".to_string())
+                .expect("identity grammar")
+        );
+        if refuted {
+            assert_eq!(losses.len(), 1);
+            assert_eq!(
+                losses[0].code,
+                crate::loss::CreoLossCode::SectionDimensionBindingContradiction.kind()
+            );
+        } else {
+            assert!(losses.is_empty());
+        }
+    }
     let mut incomplete_type6 = type6_radius_definition.clone();
     incomplete_type6.relations.as_mut().expect("relations").rows[0].operand_vectors = Some([
         [
