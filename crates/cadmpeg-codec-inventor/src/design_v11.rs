@@ -36,6 +36,7 @@ pub(crate) mod outputs;
 mod parameters;
 pub(crate) mod sheet_metal;
 mod sketches;
+mod sweep;
 
 /// The native records the parameters of a part project from.
 #[derive(Clone, Copy, Default)]
@@ -101,6 +102,7 @@ fn finish(
         losses,
     )?;
     loft::project(ctx, ir, features, parameters, reads.parameters, losses)?;
+    sweep::project(ctx, ir, features, parameters, reads.parameters, losses)?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,
