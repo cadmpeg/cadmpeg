@@ -35,9 +35,9 @@ struct Joined {
 
 /// Joins the edges and the support face of the chamfer. For each edge, the
 /// face revision that carries the first distance is the only matched owner of
-/// the support selector that uses the edge revision. A selector with a
-/// repeated matching attribute or an unshared generated-name family stays
-/// native, because no note states those readings for a chamfer.
+/// the support selector that uses the edge revision. A repeated matching
+/// attribute on that owner does not refuse the join. An unshared
+/// generated-name family stays native.
 fn join<'a>(
     inventory: &FeatureInventory,
     source: &PmDcFeature,
@@ -97,7 +97,6 @@ fn join<'a>(
             face.item == face_item
                 && face.state != face_selection::NAMING_STATE_MODIFIED
                 && face.generators <= SUPPORT_GENERATOR_LIMIT
-                && !face.repeated_attribute
                 && !face.unshared_family
         })?;
     // Each edge has exactly one face among the matched owners of the support

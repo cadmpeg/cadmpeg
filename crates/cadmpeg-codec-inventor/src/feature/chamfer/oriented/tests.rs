@@ -197,24 +197,36 @@ fn length(value: f64) -> PositiveLength {
 
 #[test]
 fn the_first_distance_is_slot_two_on_the_support_face_and_the_second_is_slot_three() {
-    let (inventory, feature) = fixture();
-    let projected = run(&inventory, &feature);
-    let (edges, size) = group(&projected);
-    let token = token(&inventory);
-    let face = face_selection::face_id(&token, FACE_SOURCE).expect("face");
-    assert!(
-        matches!(size, ChamferSize::TwoDistances { first, second, support }
-        if *first == length(SLOT_FIRST) && *second == length(SLOT_SECOND) && support.id == face)
-    );
-    let EdgeRead::Historical { edges, native } = edges else {
-        panic!("historical edges")
-    };
-    assert_eq!(native, &inventory.properties[0].id());
-    assert_eq!(
-        edges[0].id,
-        historical::edge_id(&token, EDGE_SOURCE).expect("edge")
-    );
-    assert_eq!(edges[0].sample.interior, point(1.0));
+    for repeated_attribute in [false, true] {
+        let (mut inventory, feature) = fixture();
+        let key = (token(&inventory), FACE_SOURCE);
+        inventory
+            .edge_inputs
+            .faces
+            .get_mut(&key)
+            .expect("face")
+            .repeated_attribute = repeated_attribute;
+        let projected = run(&inventory, &feature);
+        let (edges, size) = group(&projected);
+        let token = token(&inventory);
+        let face = face_selection::face_id(&token, FACE_SOURCE).expect("face");
+        assert!(
+            matches!(size, ChamferSize::TwoDistances { first, second, support }
+                if *first == length(SLOT_FIRST)
+                    && *second == length(SLOT_SECOND)
+                    && support.id == face),
+            "repeated={repeated_attribute}"
+        );
+        let EdgeRead::Historical { edges, native } = edges else {
+            panic!("historical edges")
+        };
+        assert_eq!(native, &inventory.properties[0].id());
+        assert_eq!(
+            edges[0].id,
+            historical::edge_id(&token, EDGE_SOURCE).expect("edge")
+        );
+        assert_eq!(edges[0].sample.interior, point(1.0));
+    }
 }
 
 #[test]
@@ -331,7 +343,7 @@ fn an_edge_without_the_support_face_keeps_the_whole_chamfer_native() {
 #[test]
 fn every_missing_proof_of_the_support_side_keeps_the_native_group() {
     type Edit = fn(&mut FeatureInventory, &mut TestFeature);
-    let edits: [(&str, Edit); 17] = [
+    let edits: [(&str, Edit); 16] = [
         ("face selector stores state 2", |inventory, _| {
             let key = (token(inventory), FACE_SOURCE);
             inventory
@@ -404,18 +416,6 @@ fn every_missing_proof_of_the_support_side_keeps_the_native_group() {
                 .expect("selected")
                 .generators = 3;
         }),
-        (
-            "face selector repeats its matching attribute",
-            |inventory, _| {
-                let key = (token(inventory), FACE_SOURCE);
-                inventory
-                    .edge_inputs
-                    .faces
-                    .get_mut(&key)
-                    .expect("selected")
-                    .repeated_attribute = true;
-            },
-        ),
         (
             "face selector has an unshared generated-name family",
             |inventory, _| {
@@ -549,49 +549,52 @@ fn chamfer_group(projection: &crate::feature::FeatureProjection) -> (&EdgeRead, 
 
 #[test]
 fn the_whole_projection_charges_no_orientation_note_for_a_joined_chamfer() {
-    let (inventory, _) = fixture();
-    let projection = whole_projection(inventory);
-    assert!(matches!(
-        chamfer_group(&projection).1,
-        ChamferSize::TwoDistances { .. }
-    ));
-    assert!(matches!(
-        chamfer_group(&projection).0,
-        EdgeRead::Historical { .. }
-    ));
-    assert!(projection.edge_treatment_losses.is_empty());
-    assert_eq!(projection.unresolved_features, 0);
+    for repeated_attribute in [false, true] {
+        let (mut inventory, _) = fixture();
+        let key = (token(&inventory), FACE_SOURCE);
+        inventory
+            .edge_inputs
+            .faces
+            .get_mut(&key)
+            .expect("selected")
+            .repeated_attribute = repeated_attribute;
+        let projection = whole_projection(inventory);
+        assert!(matches!(
+            chamfer_group(&projection).1,
+            ChamferSize::TwoDistances { .. }
+        ));
+        assert!(matches!(
+            chamfer_group(&projection).0,
+            EdgeRead::Historical { .. }
+        ));
+        assert!(
+            projection.edge_treatment_losses.is_empty(),
+            "repeated={repeated_attribute}"
+        );
+        assert_eq!(
+            projection.unresolved_features, 0,
+            "repeated={repeated_attribute}"
+        );
+    }
 }
 
 #[test]
 fn the_whole_projection_charges_the_orientation_note_for_a_chamfer_that_stays_native() {
-    for support in [false, true] {
-        let (mut inventory, _) = fixture();
-        if support {
-            let key = (token(&inventory), FACE_SOURCE);
-            inventory
-                .edge_inputs
-                .faces
-                .get_mut(&key)
-                .expect("selected")
-                .repeated_attribute = true;
-        } else {
-            inventory.edge_inputs.historical.clear();
+    let (mut inventory, _) = fixture();
+    inventory.edge_inputs.historical.clear();
+    let projection = whole_projection(inventory);
+    assert!(matches!(
+        chamfer_group(&projection).1,
+        ChamferSize::Unread {
+            values: UnreadChamfer::TwoDistances { .. },
+            ..
         }
-        let projection = whole_projection(inventory);
-        assert!(matches!(
-            chamfer_group(&projection).1,
-            ChamferSize::Unread {
-                values: UnreadChamfer::TwoDistances { .. },
-                ..
-            }
-        ));
-        assert!(matches!(chamfer_group(&projection).0, EdgeRead::Native(_)));
-        let [loss] = projection.edge_treatment_losses.as_slice() else {
-            panic!("one orientation note")
-        };
-        assert_eq!(loss.code.local_code(), "feature.chamfer-operands-native");
-        assert!(loss.message.contains("support-side ownership"));
-        assert_eq!(projection.unresolved_features, 1);
-    }
+    ));
+    assert!(matches!(chamfer_group(&projection).0, EdgeRead::Native(_)));
+    let [loss] = projection.edge_treatment_losses.as_slice() else {
+        panic!("one orientation note")
+    };
+    assert_eq!(loss.code.local_code(), "feature.chamfer-operands-native");
+    assert!(loss.message.contains("support-side ownership"));
+    assert_eq!(projection.unresolved_features, 1);
 }
