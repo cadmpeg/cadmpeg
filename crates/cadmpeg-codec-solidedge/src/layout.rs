@@ -1309,6 +1309,26 @@ pub(crate) mod drawing_dimension_legacy_end {
     pub(crate) const Y: usize = 109;
 }
 
+/// Byte offsets for the `old_constraints_collection` record.
+///
+/// Spec §9.5. Record length 24 B.
+pub(crate) mod old_constraints_collection {
+    /// Record length in bytes. Spec §9.5.
+    pub(crate) const LEN: usize = 24;
+    /// Offset of `form` (`u8`). Spec §9.5.
+    pub(crate) const FORM: usize = 15;
+}
+
+/// Byte offsets for the `old_constraint_entry` record.
+///
+/// Spec §9.5. Record length 8 B.
+pub(crate) mod old_constraint_entry {
+    /// Record length in bytes. Spec §9.5.
+    pub(crate) const LEN: usize = 8;
+    /// Offset of `control` (`u32`, little-endian). Spec §9.5.
+    pub(crate) const CONTROL: usize = 4;
+}
+
 /// Byte offsets for the `scale_body` record.
 ///
 /// Spec §7.7. Record length 260 B.
