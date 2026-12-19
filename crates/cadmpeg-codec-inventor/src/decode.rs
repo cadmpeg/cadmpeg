@@ -4088,7 +4088,7 @@ fn kernel_stats_losses(stats: &cadmpeg_asm::brep::stats::Stats) -> Vec<LossNote>
     if stats.tcoedge_extensions_unsettled() != 0 {
         losses.push(
             InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled.note(format!(
-                "{} tolerant coedge record(s) of save format 215 keep their parameter interval; their extension fields are not read because the layout of that save format is unsettled.",
+                "{} tolerant coedge record(s) of save format 213 or 215 keep their parameter interval; their extension fields are not read because the layout of that save format is unsettled.",
                 stats.tcoedge_extensions_unsettled()
             )),
         );

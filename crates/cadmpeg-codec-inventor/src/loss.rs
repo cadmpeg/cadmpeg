@@ -38,7 +38,7 @@ pub(crate) enum InventorLossCode {
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
-    /// A tolerant coedge of save format 215 keeps its parameter interval; its
+    /// A tolerant coedge of save format 213 or 215 keeps its parameter interval; its
     /// extension fields are not read because the layout of that save format is
     /// unsettled (KE-07).
     GeometryTolerantCoedgeExtensionUnsettled,

@@ -4924,9 +4924,10 @@ pub(super) fn emit_coedges_dense(
                             Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
                                 target: (*target >= 0).then_some(*target),
                             }),
-                            _ => Some(TolerantCoedgeExtension::None {}),
+                            None => Some(TolerantCoedgeExtension::None {}),
+                            Some(_) => None,
                         },
-                        Some(215) => {
+                        Some(213 | 215) => {
                             count_kind(
                                 &mut out.stats.other_record_kinds,
                                 super::stats::TCOEDGE_EXTENSION_UNSETTLED,

@@ -946,7 +946,7 @@ fn kernel_stats_report_unread_tolerant_coedge_extensions() {
     );
     assert!(losses[0]
         .1
-        .starts_with("2 tolerant coedge record(s) of save format 215 "));
+        .starts_with("2 tolerant coedge record(s) of save format 213 or 215 "));
     assert_eq!(
         losses[1].0,
         InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread.kind()

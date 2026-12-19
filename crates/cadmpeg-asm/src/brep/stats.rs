@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// Loss kind for an omitted tolerant-coedge use curve with decreasing endpoints.
 pub(crate) const INVALID_USE_CURVE_INTERVAL: &str = "tcoedge-use-curve-invalid-interval";
 
-/// Loss kind for a tolerant coedge of save format 215, whose extension layout
+/// Loss kind for a tolerant coedge of save format 213 or 215, whose extension layout
 /// is unsettled: the decoder reads no extension field and keeps the parameter
 /// interval.
 pub(crate) const TCOEDGE_EXTENSION_UNSETTLED: &str = "tcoedge-extension-unsettled";
