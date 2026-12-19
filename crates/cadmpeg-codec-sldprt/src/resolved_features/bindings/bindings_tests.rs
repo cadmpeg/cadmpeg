@@ -282,8 +282,10 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
     identity.components[1].type_signature = signature(220, 2).into();
     lane.generated_surface_identities.push(identity);
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -303,8 +305,10 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
     }
     let histories = [history, other_history];
     let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
         &histories,
         std::slice::from_ref(&lane),
+        None,
     )
     .unwrap();
     assert_eq!(operands["pattern-native"].seeds[0].id, "seed-native");
