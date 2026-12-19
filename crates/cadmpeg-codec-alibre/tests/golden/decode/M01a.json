@@ -4196,6 +4196,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -4627,7 +4630,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component P01a: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -5414,7 +5417,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "df01d4697bf90aa91c66c557d035961582d44f2edf063ac797912f78484398ff",
+    "content_digest": "85530b4619094c05a1bd5eee9ea7f929f7f1746be77624cccf11b6103e727df3",
     "decode_digest": "a77d718d911a05cf8911a331ba59c05118d1d065a41df9ff8a8a87d479b2fb25",
     "file_digests": {},
     "retained_records": {},
