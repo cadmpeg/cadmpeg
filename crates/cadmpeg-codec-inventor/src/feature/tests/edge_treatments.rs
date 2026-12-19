@@ -292,6 +292,9 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
         opaque_base_units: std::collections::HashMap::default(),
     };
     let sketch = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches: Vec::new(),
         entities: Vec::new(),
         transforms: Vec::new(),

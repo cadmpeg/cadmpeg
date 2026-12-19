@@ -27,6 +27,7 @@ pub(crate) mod box_member;
 pub(crate) mod circle_parameter;
 pub(crate) mod curve;
 pub(crate) mod point_tail;
+pub(crate) mod projection;
 pub(crate) mod read;
 pub(crate) mod spatial;
 pub(crate) mod text;
@@ -39,24 +40,32 @@ const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = 1.0e-10;
 /// stored circle. It equals the kernel linear tolerance, so the projected arc
 /// ends meet their point records within the document tolerance.
 const EPS_SKETCH_ARC_END_ON_CIRCLE_CM: f64 = 1.0e-6;
+/// Largest relative departure of an ellipse piece end point from the stored
+/// ellipse, in units of the ellipse size. It equals the kernel linear
+/// tolerance over the curve size.
+const EPS_SKETCH_ELLIPSE_END_ON_CURVE: f64 = 1.0e-6;
 /// First save version whose midpoint relation ends with a u32 value.
 const MIDPOINT_VALUE_VERSION: u8 = 20;
 /// Entity-flag bits that every planar curve form carries on curves of profile
 /// wire bodies.
 const PROFILE_CURVE_FLAGS: u32 = 0x40 | 0x1000 | 0x4_0000;
-/// Additional profile-wire flag bit of circles, ellipses, and splines.
-const NON_LINE_PROFILE_FLAG: u32 = 0x8_0000;
 /// Additional profile-wire flag bit of lines and circles.
 const LINE_CIRCLE_PROFILE_FLAG: u32 = 0x200;
+/// Entity-flag bit of a line or circle that profile regions bound; it does
+/// not mark construction geometry.
+const REGION_CURVE_FLAG: u32 = 0x100;
 /// Entity-flag bit of a line that a distance dimension measures as an axis:
 /// the dimension parameter is twice the distance between the operands.
 /// Profile wire bodies also use lines with this bit.
 const AXIS_LINE_FLAG: u32 = 0x8000;
 /// Additional profile-wire flag bit of splines.
 const SPLINE_PROFILE_FLAG: u32 = 0x4;
+/// Entity-flag bit that marks construction geometry on every curve kind. No
+/// curve with this bit bounds a profile loop.
+const CURVE_CONSTRUCTION_FLAG: u32 = 0x8_0000;
 /// Entity-flag bits that mark a line as construction geometry. No line with
 /// one of these bits bounds a profile loop.
-const LINE_CONSTRUCTION_FLAGS: u32 = 0x8_0000 | 0x20_0000;
+const LINE_CONSTRUCTION_FLAGS: u32 = CURVE_CONSTRUCTION_FLAG | 0x20_0000;
 
 /// Entity-flag bits whose meaning is resolved for the curve form of `entity`:
 /// the bits that profile wire bodies carry and the construction bits.
@@ -64,24 +73,35 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
     match entity.kind {
         PmDcSketchEntityKind::Line { .. } => {
             PROFILE_CURVE_FLAGS
+                | REGION_CURVE_FLAG
                 | LINE_CIRCLE_PROFILE_FLAG
                 | AXIS_LINE_FLAG
                 | LINE_CONSTRUCTION_FLAGS
         }
         PmDcSketchEntityKind::Circle { .. } => {
-            PROFILE_CURVE_FLAGS | NON_LINE_PROFILE_FLAG | LINE_CIRCLE_PROFILE_FLAG
+            PROFILE_CURVE_FLAGS
+                | REGION_CURVE_FLAG
+                | CURVE_CONSTRUCTION_FLAG
+                | LINE_CIRCLE_PROFILE_FLAG
         }
         PmDcSketchEntityKind::Spline { .. } => {
-            PROFILE_CURVE_FLAGS | NON_LINE_PROFILE_FLAG | SPLINE_PROFILE_FLAG
+            PROFILE_CURVE_FLAGS | CURVE_CONSTRUCTION_FLAG | SPLINE_PROFILE_FLAG
         }
-        _ => PROFILE_CURVE_FLAGS | NON_LINE_PROFILE_FLAG,
+        _ => PROFILE_CURVE_FLAGS | CURVE_CONSTRUCTION_FLAG,
     }
 }
 
-/// Whether the record is a line whose entity flags carry a construction bit.
+/// Whether the record is a curve whose entity flags carry a construction bit.
 pub(crate) fn marks_construction(entity: &PmDcSketchEntity) -> bool {
-    matches!(entity.kind, PmDcSketchEntityKind::Line { .. })
-        && entity.entity_flags & LINE_CONSTRUCTION_FLAGS != 0
+    let flags = match entity.kind {
+        PmDcSketchEntityKind::Line { .. } => LINE_CONSTRUCTION_FLAGS,
+        PmDcSketchEntityKind::Circle { .. }
+        | PmDcSketchEntityKind::Ellipse { .. }
+        | PmDcSketchEntityKind::Spline { .. }
+        | PmDcSketchEntityKind::MemberCurve { .. } => CURVE_CONSTRUCTION_FLAG,
+        _ => 0,
+    };
+    entity.entity_flags & flags != 0
 }
 
 /// Whether the record is a construction line whose stored carrier and
@@ -290,6 +310,11 @@ pub(crate) struct SketchInventory {
     pub(crate) transforms: Vec<PmDcTransform>,
     pub(crate) directions: Vec<PmDcDirection>,
     pub(crate) constraints: Vec<PmDcSketchConstraint>,
+    /// Projection links from sketch curves to the model edges they follow.
+    pub(crate) projection_links: Vec<Located<projection::ProjectionLinkPayload>>,
+    /// Edge items and edge naming selectors that projection links name.
+    pub(crate) edge_items: Vec<Located<projection::EdgeItemPayload>>,
+    pub(crate) selector_sources: Vec<Located<projection::SelectorSourcePayload>>,
     /// Text and box member records. They store no curve and close their sketch.
     pub(crate) text_members: Vec<text::TextMember>,
     pub(crate) issues: Vec<RecordIssue>,
@@ -472,6 +497,9 @@ pub(crate) struct SketchProjection {
     /// Projected curves whose construction state is unresolved; they stay out
     /// of the sketch profile tables.
     pub(crate) unresolved_construction: usize,
+    /// Projection links whose source edge does not resolve; their curves
+    /// project as free geometry.
+    pub(crate) unresolved_projection_sources: usize,
     /// Construction lines whose carrier and endpoints disagree; they stay
     /// native.
     pub(crate) native_carrier_conflicts: usize,
@@ -792,6 +820,9 @@ pub(crate) fn inventory(
         transforms: Vec::new(),
         directions: Vec::new(),
         constraints: Vec::new(),
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         text_members: Vec::new(),
         issues: Vec::new(),
     };
@@ -920,6 +951,51 @@ pub(crate) fn inventory(
                             "admit Inventor PmDc direction record",
                         )
                     })
+                }
+                SketchRecordTag::ProjectionLink => {
+                    match projection::parse_link(record.payload, version) {
+                        Ok(value) => push_record(
+                            ctx,
+                            &mut inventory.projection_links,
+                            value,
+                            record.type_id,
+                            segment.pair.token.key(),
+                            record.ordinal,
+                            "admit Inventor PmDc projection link record",
+                        ),
+                        Err(CodecError::NotImplemented(_)) => continue,
+                        Err(error) => Err(error),
+                    }
+                }
+                SketchRecordTag::EdgeItem => {
+                    match projection::parse_edge_item(ctx, record.payload, version) {
+                        Ok(value) => push_record(
+                            ctx,
+                            &mut inventory.edge_items,
+                            value,
+                            record.type_id,
+                            segment.pair.token.key(),
+                            record.ordinal,
+                            "admit Inventor PmDc edge item record",
+                        ),
+                        Err(CodecError::NotImplemented(_)) => continue,
+                        Err(error) => Err(error),
+                    }
+                }
+                SketchRecordTag::SelectorSource => {
+                    match projection::parse_selector_source(record.payload, version) {
+                        Ok(value) => push_record(
+                            ctx,
+                            &mut inventory.selector_sources,
+                            value,
+                            record.type_id,
+                            segment.pair.token.key(),
+                            record.ordinal,
+                            "admit Inventor PmDc edge selector record",
+                        ),
+                        Err(CodecError::NotImplemented(_)) => continue,
+                        Err(error) => Err(error),
+                    }
                 }
                 SketchRecordTag::Constraint(constraint) => {
                     parse_constraint(constraint, record.payload, version).and_then(|value| {
@@ -1089,6 +1165,9 @@ enum SketchRecordTag {
     Sketch,
     Transform,
     Direction,
+    ProjectionLink,
+    EdgeItem,
+    SelectorSource,
     Entity(SketchEntityTag),
     Constraint(SketchConstraintTag),
 }
@@ -1101,6 +1180,9 @@ impl SketchRecordTag {
             SKETCH_TYPE => Some(Self::Sketch),
             TRANSFORM_TYPE => Some(Self::Transform),
             DIRECTION_TYPE => Some(Self::Direction),
+            projection::TYPE => Some(Self::ProjectionLink),
+            projection::EDGE_ITEM_TYPE => Some(Self::EdgeItem),
+            crate::feature::edge_selection::SELECTOR_TYPE => Some(Self::SelectorSource),
             _ => SketchEntityTag::from_type_id(type_id)
                 .map(Self::Entity)
                 .or_else(|| SketchConstraintTag::from_type_id(type_id).map(Self::Constraint)),
@@ -1706,6 +1788,52 @@ pub(crate) fn project(
             record,
         )
     }));
+    // Projection links join a curve record to the source index of the edge
+    // naming selector that names the model edge the curve was projected from.
+    let projection_links = unique_index(inventory.projection_links.iter().filter_map(|record| {
+        let ordinal = record.curve.index().checked_sub(1)?;
+        Some(((record.identity.segment_token.as_str(), ordinal), record))
+    }));
+    let edge_items = unique_index(inventory.edge_items.iter().map(|record| {
+        (
+            (
+                record.identity.segment_token.as_str(),
+                record.identity.record_ordinal,
+            ),
+            record,
+        )
+    }));
+    let selector_sources = unique_index(inventory.selector_sources.iter().map(|record| {
+        (
+            (record.identity.segment_token.as_str(), record.source_index),
+            record,
+        )
+    }));
+    let projected_edge = |entity: &PmDcSketchEntity| -> Option<u32> {
+        let token = entity.identity.segment_token.as_str();
+        let key = (token, entity.identity.record_ordinal);
+        let link = projection_links.get(&key).and_then(Option::as_ref)?;
+        // The kind code names the curve's record type.
+        if Some(link.kind) != projection::kind_code(&entity.identity.type_id) {
+            return None;
+        }
+        let item_ordinal = link.edge_item.index().checked_sub(1)?;
+        let item = edge_items
+            .get(&(token, item_ordinal))
+            .and_then(Option::as_ref)?;
+        // An explicit edge item lists one selector source index, carries the
+        // index value -1, and ends with the value 0.
+        if item.index_value != -1 || item.value != 0 {
+            return None;
+        }
+        let [source] = item.indices.values() else {
+            return None;
+        };
+        selector_sources
+            .get(&(token, *source))
+            .and_then(Option::as_ref)
+            .map(|_| *source)
+    };
     let line_keys = |matches: &dyn Fn(&PmDcSketchEntity) -> bool| {
         inventory
             .entities
@@ -1784,6 +1912,8 @@ pub(crate) fn project(
 
     let mut read_entities = Vec::new();
     let mut block_curves = Vec::new();
+    let mut projected_edges: Vec<(String, u32)> = Vec::new();
+    let mut unresolved_projection_sources = 0usize;
     let mut unresolved_entities = 0usize;
     let mut carrier_conflicts = Vec::new();
     let mut degenerate = Vec::new();
@@ -1889,6 +2019,21 @@ pub(crate) fn project(
             native_ref: Some(entity.id()),
             endpoint_refs: entity_endpoint_refs(entity, &raw_entities),
         };
+        match projected_edge(entity) {
+            Some(edge) => projected_edges.push((entity.id(), edge)),
+            None => {
+                if projection_links
+                    .get(&(
+                        entity.identity.segment_token.as_str(),
+                        entity.identity.record_ordinal,
+                    ))
+                    .and_then(Option::as_ref)
+                    .is_some()
+                {
+                    unresolved_projection_sources += 1;
+                }
+            }
+        }
         ctx.charge_entities(1, "project Inventor sketch entity")?;
         read_entities.push(read_entity);
     }
@@ -2217,11 +2362,13 @@ pub(crate) fn project(
             partial_sketches,
             entities: read_entities,
             constraints: read_constraints,
+            projected_edges,
         },
         unresolved_sketches,
         unresolved_entities,
         unresolved_constraints,
         unresolved_construction,
+        unresolved_projection_sources,
         native_carrier_conflicts,
         native_degenerate_lines,
         native_rounded_lines,
@@ -2983,33 +3130,75 @@ fn read_placed_geometry(
             Some(read::ReadCurve::geometric(curve))
         }
         PmDcSketchEntityKind::Ellipse {
+            points,
             center,
             major_direction,
             major_radius,
             minor_radius,
             ..
         } => {
-            if !curve::closed_ellipse(entity) {
+            let closed = curve::closed_ellipse(entity);
+            let bounded = !closed && curve::bounded_ellipse(entity);
+            if !closed && !bounded {
                 return Some(read::ReadCurve::native(cadmpeg_core::nonblank_literal!(
                     "ellipse"
                 )));
             }
-            let center = resolve_point(entity.identity.segment_token.as_str(), center.index())?;
+            let token = entity.identity.segment_token.as_str();
+            let center = resolve_point(token, center.index())?;
             let major_direction = placement.direction(*major_direction)?;
             let norm = major_direction[0].get().hypot(major_direction[1].get());
             if !norm.is_finite() || norm <= f64::EPSILON {
                 return None;
             }
+            let range = if bounded {
+                let CurveEnds::Bounded(start, end) = curve_ends(points)? else {
+                    return None;
+                };
+                let start = resolve_point(token, start.index())?;
+                let end = resolve_point(token, end.index())?;
+                // A mirror reverses the arc's counterclockwise sense.
+                let (start, end) = if placement.mirrored() {
+                    (end, start)
+                } else {
+                    (start, end)
+                };
+                let first = ellipse_end_angle(
+                    center,
+                    major_direction,
+                    major_radius.get(),
+                    minor_radius.get(),
+                    start,
+                )?;
+                let last = ellipse_end_angle(
+                    center,
+                    major_direction,
+                    major_radius.get(),
+                    minor_radius.get(),
+                    end,
+                )?;
+                let sweep = (last - first).rem_euclid(std::f64::consts::TAU);
+                if sweep == 0.0 {
+                    return None;
+                }
+                Some([first, first + sweep])
+            } else {
+                None
+            };
             let axes = cadmpeg_ir::design::ops::sketch::EllipseAxes {
                 angle: major_direction[1].get().atan2(major_direction[0].get()),
                 radii: [major_radius.get(), minor_radius.get()],
-                range: None,
+                range,
             }
             .major_first();
             let major_angle = Angle::new(axes.angle)?;
             let (sin, cos) =
                 cadmpeg_ir::math::portable::Portable::portable_sin_cos(major_angle.get());
             let major = cadmpeg_ir::units::UnitVector2::new([cos, sin])?;
+            let range = match axes.range {
+                Some([first, last]) => Some([Angle::new(first)?, Angle::new(last)?]),
+                None => None,
+            };
             Some(read::ReadCurve::geometric(
                 cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse {
                     center: cadmpeg_ir::units::FinitePoint2::new(neutral_point(center))?,
@@ -3018,7 +3207,7 @@ fn read_placed_geometry(
                         cadmpeg_ir::scalar::PositiveLength::new(axes.radii[0] * 10.0)?,
                         cadmpeg_ir::scalar::PositiveLength::new(axes.radii[1] * 10.0)?,
                     ],
-                    range: None,
+                    range,
                 },
             ))
         }
@@ -3142,6 +3331,29 @@ fn arc_end_angle(center: [FiniteReal; 2], radius: f64, end: [FiniteReal; 2]) -> 
     let du = end[0].get() - center[0].get();
     let dv = end[1].get() - center[1].get();
     ((du.hypot(dv) - radius).abs() <= EPS_SKETCH_ARC_END_ON_CIRCLE_CM).then(|| dv.atan2(du))
+}
+
+/// The parameter of an ellipse point: the direction angle of the point from
+/// the center in the stored half-axis frame, when the point lies on the
+/// ellipse within the kernel linear tolerance of its size.
+fn ellipse_end_angle(
+    center: [FiniteReal; 2],
+    direction: [FiniteReal; 2],
+    first_radius: f64,
+    second_radius: f64,
+    end: [FiniteReal; 2],
+) -> Option<f64> {
+    let norm = direction[0].get().hypot(direction[1].get());
+    if !norm.is_finite() || norm <= f64::EPSILON || first_radius <= 0.0 || second_radius <= 0.0 {
+        return None;
+    }
+    let ux = direction[0].get() / norm;
+    let uy = direction[1].get() / norm;
+    let du = end[0].get() - center[0].get();
+    let dv = end[1].get() - center[1].get();
+    let u = (du * ux + dv * uy) / first_radius;
+    let v = (dv * ux - du * uy) / second_radius;
+    ((u.hypot(v) - 1.0).abs() <= EPS_SKETCH_ELLIPSE_END_ON_CURVE).then(|| v.atan2(u))
 }
 
 fn neutral_point(value: [FiniteReal; 2]) -> Point2 {
@@ -3313,7 +3525,7 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
         .filter(|entity| {
             matches!(
                 entity.curve.planar,
-                Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { .. })
+                Some(PlanarCurve::Circle { .. } | PlanarCurve::Ellipse { range: None, .. })
             ) || spline::is_closed(&entity.curve)
         })
     {
@@ -3329,7 +3541,11 @@ fn build_profiles(entities: &[&read::ReadEntity]) -> Vec<Vec<read::CurveUse>> {
         .filter(|entity| {
             matches!(
                 entity.curve.planar,
-                Some(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
+                Some(
+                    PlanarCurve::Line { .. }
+                        | PlanarCurve::Arc { .. }
+                        | PlanarCurve::Ellipse { range: Some(_), .. },
+                )
             )
         })
         .filter(|entity| entity.endpoint_refs.len() == 2)
@@ -3813,6 +4029,9 @@ pub(crate) mod tests {
             parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
         });
         let inventory = SketchInventory {
+            projection_links: Vec::new(),
+            edge_items: Vec::new(),
+            selector_sources: Vec::new(),
             sketches: Vec::new(),
             entities: vec![Located::new(
                 point,
@@ -3854,6 +4073,9 @@ pub(crate) mod tests {
             parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
         });
         let inventory = SketchInventory {
+            projection_links: Vec::new(),
+            edge_items: Vec::new(),
+            selector_sources: Vec::new(),
             sketches: vec![Located::new(
                 sketch,
                 crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
@@ -3905,6 +4127,9 @@ pub(crate) mod tests {
             parse_entity(SketchEntityTag::Point, source, 22).expect("point record")
         });
         let inventory = SketchInventory {
+            projection_links: Vec::new(),
+            edge_items: Vec::new(),
+            selector_sources: Vec::new(),
             sketches: vec![Located::new(
                 sketch,
                 crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
@@ -3966,6 +4191,9 @@ pub(crate) mod tests {
             parse_sketch(source, 22).expect("sketch")
         });
         let inventory = SketchInventory {
+            projection_links: Vec::new(),
+            edge_items: Vec::new(),
+            selector_sources: Vec::new(),
             sketches: vec![Located::new(
                 sketch,
                 crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
@@ -4757,6 +4985,9 @@ pub(crate) mod tests {
             })
             .collect();
         let inventory = SketchInventory {
+            projection_links: Vec::new(),
+            edge_items: Vec::new(),
+            selector_sources: Vec::new(),
             sketches: vec![located_sketch],
             entities,
             transforms: vec![transform],
@@ -4777,7 +5008,7 @@ pub(crate) mod tests {
             .position(|entity| matches!(entity.kind, PmDcSketchEntityKind::Line { .. }))
             .expect("square side");
         let mut payload = PmDcSketchEntityPayload::clone(&inventory.entities[line]);
-        payload.entity_flags = 0x100;
+        payload.entity_flags = 0x20;
         let identity = inventory.entities[line].identity.clone();
         inventory.entities[line] = Located::new(
             payload,
@@ -5687,6 +5918,7 @@ pub(crate) mod tests {
     mod member_curve;
     mod non_geometric;
     mod point_tail_projection;
+    mod projection_link;
     mod serialization;
     mod solver_hint;
     mod text_member;

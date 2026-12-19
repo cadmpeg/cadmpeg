@@ -274,6 +274,9 @@ fn projection_orders_history_and_marks_suppression() {
     let (inventory, sketches) = inventory();
     let design = design();
     let sketch_inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches,
         entities: Vec::new(),
         transforms: Vec::new(),
@@ -379,6 +382,9 @@ fn project_work_planes(
     sketches: Vec<crate::sketch::PmDcSketch>,
 ) -> crate::feature::FeatureProjection {
     let sketch_inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches,
         entities: Vec::new(),
         transforms: Vec::new(),
@@ -428,6 +434,9 @@ fn projection_writes_browser_work_planes_in_history_order() {
     let (inventory, sketches) = work_plane_inventory();
     let design = design();
     let sketch_inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches,
         entities: Vec::new(),
         transforms: Vec::new(),

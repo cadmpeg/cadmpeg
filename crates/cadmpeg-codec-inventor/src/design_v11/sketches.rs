@@ -10,8 +10,8 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
-    SketchEntity, SketchPlane, SketchSolve,
+    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, EntityRole, Planar,
+    PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
@@ -50,6 +50,11 @@ pub(super) fn project(
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
     let centers = center_roles(&reads.entities, &reads.constraints, tolerance);
+    let projected_edges = reads
+        .projected_edges
+        .iter()
+        .map(|(native, edge)| (native.as_str(), *edge))
+        .collect::<HashMap<_, _>>();
     for (source, partial) in reads
         .sketches
         .iter()
@@ -136,7 +141,23 @@ pub(super) fn project(
         {
             ctx.charge_entities(1, "project Inventor v11 sketch entity")?;
             let definition = match &entity.curve.planar {
-                Some(curve) => EntityDefinition::Free(curve.clone()),
+                Some(curve) => match entity
+                    .native_ref
+                    .as_deref()
+                    .and_then(|native| projected_edges.get(native))
+                {
+                    Some(edge) => EntityDefinition::Defined {
+                        form: Box::new(EntityForm::Derived(Box::new(Derivation {
+                            mode: DerivationMode::Project,
+                            source: super::operations::projected_source(*edge)
+                                .map_err(CodecError::malformed)?,
+                            piece: None,
+                            link: None,
+                        }))),
+                        solved: Some(curve.clone()),
+                    },
+                    None => EntityDefinition::Free(curve.clone()),
+                },
                 None => EntityDefinition::Defined {
                     form: Box::new(EntityForm::Native(
                         entity.curve.native_kind.clone().unwrap_or_else(|| {

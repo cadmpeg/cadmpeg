@@ -103,7 +103,7 @@ pub(super) fn secondary_names_known(selector: &StoredSelector, features: &HashSe
         .all(|name| features.contains(name))
 }
 
-pub(in crate::feature) fn source(payload: View<'_>, version: u8) -> Result<u32, CodecError> {
+pub(crate) fn source(payload: View<'_>, version: u8) -> Result<u32, CodecError> {
     Ok(state_content_header(&mut Cursor::new(payload), version)?.source_index)
 }
 

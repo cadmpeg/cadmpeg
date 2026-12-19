@@ -83,7 +83,7 @@ fn the_line_construction_bit_marks_a_line_as_construction_geometry() {
 
 #[test]
 fn a_construction_line_with_an_unresolved_bit_keeps_the_unresolved_count() {
-    let projected = project_with_flags(closed_square_inventory().0, is_line, 0x20_0000 | 0x100);
+    let projected = project_with_flags(closed_square_inventory().0, is_line, 0x20_0000 | 0x20);
     assert_eq!(
         projected
             .reads
@@ -102,6 +102,7 @@ fn profile_wire_flag_bits_leave_a_line_in_the_profile_table() {
         0,
         0x40,
         0x40 | 0x1000 | 0x4_0000,
+        0x100,
         0x200,
         0x240,
         0x8000,
@@ -124,7 +125,7 @@ fn profile_wire_flag_bits_leave_a_line_in_the_profile_table() {
 
 #[test]
 fn unresolved_flag_bits_keep_a_line_out_of_the_profile_table() {
-    for flags in [0x20, 0x100, 0x800, 0x800_0000, 0x100_0000, 0x200 | 0x100] {
+    for flags in [0x20, 0x800, 0x800_0000, 0x100_0000, 0x200 | 0x20] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
         assert!(projected
             .reads
@@ -142,6 +143,7 @@ fn unresolved_flag_bits_keep_a_line_out_of_the_profile_table() {
 #[test]
 fn the_line_only_flag_bits_stay_unresolved_on_a_circular_arc() {
     for (flags, resolved) in [
+        (0x100, true),
         (0x200, true),
         (0x200 | 0x40, true),
         (0x8000, false),
@@ -176,4 +178,21 @@ fn the_construction_bit_on_a_point_does_not_mark_construction() {
         .all(|entity| !entity.construction));
     assert_eq!(projected.unresolved_construction, 0);
     assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
+}
+
+#[test]
+fn the_construction_bit_marks_a_circular_arc_as_construction_geometry() {
+    let projected = project_with_flags(half_disc_inventory(), is_circle, 0x8_0000);
+    assert_eq!(
+        projected
+            .reads
+            .entities
+            .iter()
+            .filter(|entity| entity.construction)
+            .count(),
+        1
+    );
+    assert_eq!(projected.unresolved_construction, 0);
+    // The remaining line does not close a loop.
+    assert!(projected.reads.sketches[0].profiles.is_empty());
 }

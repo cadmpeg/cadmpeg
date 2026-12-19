@@ -191,6 +191,9 @@ pub(crate) struct SketchReads {
     pub(crate) partial_sketches: Vec<ReadSketch>,
     pub(crate) entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
+    /// The source index of the edge naming selector that names the model edge
+    /// each projected curve follows, by the curve's native record id.
+    pub(crate) projected_edges: Vec<(String, u32)>,
 }
 
 impl SketchReads {
@@ -199,6 +202,7 @@ impl SketchReads {
         partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
+        projected_edges: Vec::new(),
     };
 }
 
