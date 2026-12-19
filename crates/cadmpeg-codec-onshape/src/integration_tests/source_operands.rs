@@ -1153,6 +1153,36 @@ fn a_variable_fillet_states_the_radius_at_each_edge_end() {
 }
 
 #[test]
+fn a_constant_fillet_without_a_cross_section_reads_as_circular_and_charges_it() {
+    let bytes = edit(&fixture("plate-fillet"), |path, document| {
+        if path == "partstudios/studio/features.json" {
+            rows(&mut document["features"][2]).retain(|row| row["parameterId"] != "crossSection");
+        }
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "fillet");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "history.fillet-cross-section-assumed"));
+    validate(result);
+}
+
+#[test]
+fn a_variable_fillet_without_a_cross_section_stays_refused() {
+    let bytes = variable_fillet(&[vertex_item("v0", "3 mm")], |fillet| {
+        rows(fillet).retain(|row| row["parameterId"] != "crossSection");
+    });
+    let result = decode(&bytes);
+    assert_ne!(
+        design_operation(result.ir(), "Corner round")["kind"],
+        "fillet"
+    );
+}
+
+#[test]
 fn a_variable_fillet_end_without_a_setting_takes_the_default_radius() {
     let bytes = variable_fillet(&[vertex_item("v1", "5 mm")], |_| {});
     let result = decode(&bytes);

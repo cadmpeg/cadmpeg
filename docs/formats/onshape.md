@@ -1107,7 +1107,9 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 `fillet` stores its edge query in `entities`, with `filletType` `EDGE`,
 `crossSection` `CIRCULAR`, `blendControlType` `RADIUS` or `WIDTH`, and the
 default `radius`. With `isVariable` false, `radius` is the constant radius of
-the edge set.
+the edge set. A constant-radius fillet that states no `crossSection` takes
+`CIRCULAR`, the default of the enumeration, and charges
+`history.fillet-cross-section-assumed`; a variable fillet states it.
 
 With `isVariable` true, `vertexSettings` is an array whose items state
 `vertex` (a query that names one edge end vertex) and `vertexRadius`, and can

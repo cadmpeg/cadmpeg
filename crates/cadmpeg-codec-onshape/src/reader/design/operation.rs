@@ -337,14 +337,19 @@ fn read<'a>(
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
+                let default_section = source.peek_tag("crossSection").is_none();
                 return dressup::fillet(source, context)
                     .map(|(operation, filled)| {
                         (
                             operation,
-                            filled.then_some((
-                                OnshapeLossCode::FilletEndRadiusAssumed,
-                                dressup::FILLET_END,
-                            )),
+                            if filled {
+                                Some((OnshapeLossCode::FilletEndRadiusAssumed, dressup::FILLET_END))
+                            } else {
+                                default_section.then_some((
+                                    OnshapeLossCode::FilletCrossSectionAssumed,
+                                    dressup::FILLET_SECTION,
+                                ))
+                            },
                         )
                     })
                     .map_err(|refusal| unresolved(source, refusal));
