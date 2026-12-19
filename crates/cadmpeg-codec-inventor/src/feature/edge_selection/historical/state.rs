@@ -259,8 +259,6 @@ fn resolve(
             SelectedEdge {
                 owner,
                 owners: pieces.len(),
-                generators: selector.generators.len(),
-                secondary: selector.secondary.len(),
                 item,
                 faces: if pieces.len() == 1 {
                     super::super::adjacency::faces(owner, &records)
