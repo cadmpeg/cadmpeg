@@ -651,6 +651,12 @@ fn finite(value: f64, field: &'static str) -> Result<f64, CodecError> {
     }
 }
 
+/// Reads a little-endian u16 at `offset` of the payload `view`.
+fn u16_at(view: View<'_>, offset: usize, field: &'static str) -> Result<u16, CodecError> {
+    let mut child = child_at(view, offset, 2, field)?;
+    crate::reader::u16(&mut child, field)
+}
+
 /// Reads a little-endian u32 at `offset` of the payload `view`.
 fn u32_at(view: View<'_>, offset: usize, field: &'static str) -> Result<u32, CodecError> {
     let mut child = child_at(view, offset, 4, field)?;
@@ -1065,22 +1071,39 @@ fn read_context(
             path.push(id);
         }
     }
-    let levels = context_levels(bytes, text_at + 2 * count, path.len());
+    let levels = context_levels(payload, text_at + 2 * count, path.len());
     Ok((path, levels))
 }
 
 /// The level matrices of a context tail, or `None` when the tail is absent
 /// or does not match. A one-step path that stores a single identity matrix
 /// yields an empty list: that matrix is not a placement.
-fn context_levels(bytes: &[u8], tail_at: usize, steps: usize) -> Option<Vec<CompactMatrix>> {
-    let tail = bytes.get(tail_at..)?;
-    if tail.len() < 22 || read_u16(tail, 0)? != 1 || read_u32(tail, 10)? != 0 {
+fn context_levels(payload: View<'_>, tail_at: usize, steps: usize) -> Option<Vec<CompactMatrix>> {
+    let tail_len = payload.window().len().checked_sub(tail_at)?;
+    if tail_len < 22 {
         return None;
     }
-    if read_u16(tail, 14)? != 2 || read_u16(tail, 16)? != 0x3000 {
+    if u16_at(payload, tail_at, "context tail version").ok()? != 1 {
         return None;
     }
-    let list_count = usize::try_from(read_u32(tail, 18)?).ok()?;
+    if u32_at(payload, tail_at.checked_add(10)?, "context tail word").ok()? != 0 {
+        return None;
+    }
+    let list_at = tail_at.checked_add(14)?;
+    if u16_at(payload, list_at, "context tail list marker").ok()? != 2
+        || u16_at(
+            payload,
+            list_at.checked_add(2)?,
+            "context tail list signature",
+        )
+        .ok()?
+            != 0x3000
+    {
+        return None;
+    }
+    let list_count =
+        usize::try_from(u32_at(payload, list_at.checked_add(4)?, "context tail list count").ok()?)
+            .ok()?;
     if list_count > MAX_LIST_REFERENCES {
         return None;
     }
@@ -1090,14 +1113,23 @@ fn context_levels(bytes: &[u8], tail_at: usize, steps: usize) -> Option<Vec<Comp
     }
     let mut matrices = Vec::with_capacity(list_count);
     for _ in 0..list_count {
-        let (matrix, next) = read_compact_matrix(tail, cursor)?;
+        let (matrix, next) = read_compact_matrix(payload, tail_at.checked_add(cursor)?)?;
         matrices.push(matrix);
-        cursor = next;
+        cursor = next.checked_sub(tail_at)?;
     }
-    if cursor.checked_add(1)? != tail.len() || !matches!(tail.get(cursor), Some(0 | 1)) {
+    let trailer_at = tail_at.checked_add(cursor)?;
+    if trailer_at.checked_add(1)? != payload.window().len() {
         return None;
     }
-    let expected = steps.saturating_sub(1);
+    let mut trailer = child_at(payload, trailer_at, 1, "context tail trailer").ok()?;
+    if !matches!(
+        crate::reader::u8(&mut trailer, "context tail trailer").ok(),
+        Some(0 | 1)
+    ) {
+        return None;
+    }
+    // An empty path has no later step. That is not a matrix count.
+    let expected = steps.checked_sub(1)?;
     if list_count == expected {
         return Some(matrices);
     }
@@ -1108,9 +1140,9 @@ fn context_levels(bytes: &[u8], tail_at: usize, steps: usize) -> Option<Vec<Comp
 }
 
 /// A compact matrix at `offset`, and the offset of the byte after it.
-fn read_compact_matrix(bytes: &[u8], offset: usize) -> Option<(CompactMatrix, usize)> {
-    let value_mask = read_u16(bytes, offset)?;
-    let zero_mask = read_u16(bytes, offset + 2)?;
+fn read_compact_matrix(payload: View<'_>, offset: usize) -> Option<(CompactMatrix, usize)> {
+    let value_mask = u16_at(payload, offset, "compact matrix value mask").ok()?;
+    let zero_mask = u16_at(payload, offset.checked_add(2)?, "compact matrix zero mask").ok()?;
     let explicit = (0..16)
         .filter(|index| {
             let bit = 1u16 << index;
@@ -1119,20 +1151,15 @@ fn read_compact_matrix(bytes: &[u8], offset: usize) -> Option<(CompactMatrix, us
         .count();
     let cursor = offset.checked_add(4)?;
     let end = cursor.checked_add(explicit.checked_mul(8)?)?;
-    if end > bytes.len() {
+    if end > payload.window().len() {
         return None;
     }
     let mut next = 0;
     let matrix = CompactMatrix::try_new(value_mask, zero_mask, |_index| {
         let start = cursor + next;
         next += 8;
-        let raw = bytes
-            .get(start..start + 8)
-            .ok_or_else(|| CodecError::malformed("Inventor compact matrix cell is truncated"))?;
-        let bytes: [u8; 8] = raw
-            .try_into()
-            .map_err(|_| CodecError::malformed("Inventor compact matrix cell is truncated"))?;
-        FiniteReal::new(f64::from_le_bytes(bytes))
+        let value = f64_at(payload, start, "compact matrix cell")?;
+        FiniteReal::new(value)
             .ok_or_else(|| CodecError::malformed("Inventor compact matrix cell is not finite"))
     })
     .ok()?;
@@ -1150,16 +1177,6 @@ fn is_identity(matrix: &CompactMatrix) -> bool {
             [0.0, 0.0, 1.0, 0.0],
             [0.0, 0.0, 0.0, 1.0],
         ]
-}
-
-fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> {
-    let raw = bytes.get(offset..offset + 2)?;
-    Some(u16::from_le_bytes([raw[0], raw[1]]))
-}
-
-fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
-    let raw = bytes.get(offset..offset + 4)?;
-    Some(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
 }
 
 /// Parses a parameter holder record and the parameter record it binds.
@@ -1359,8 +1376,7 @@ fn parse_copy(
     } else if type_id == COPY_FRAME_TYPE {
         // A frame that does not fill the record, or whose matrix is not a
         // placement, stays unread. The node itself still parses.
-        let bytes = payload.window();
-        match read_compact_matrix(bytes, data_offset) {
+        match read_compact_matrix(payload, data_offset) {
             Some((matrix, end)) if end == len => {
                 let rows = matrix.rows();
                 Ok(GeometryCopy::Frame {
