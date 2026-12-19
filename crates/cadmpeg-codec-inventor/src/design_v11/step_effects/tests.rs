@@ -22,6 +22,8 @@ fn node(key: &str, ordinal: u64) -> Node {
         below_end: false,
         flat_pattern: false,
         holder: WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("Extrude".to_owned()),
     }
 }
