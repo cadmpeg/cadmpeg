@@ -11,7 +11,12 @@ use super::{bodyhead, feature, named, objat, FFFEFF, PMARK};
 /// u32 `0`.
 pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
     let (owner, mut properties) = basebody_head(r)?;
-    let result = basebody_tail(r, &mut properties);
+    let result = if r.p == r.len() {
+        // The feature's block reaches the stream's end: no body head or tail follows.
+        Ok(V::None)
+    } else {
+        basebody_tail(r, &mut properties)
+    };
     if let Some(name) = owner {
         r.base_bodies.push(super::super::super::reader::BaseBody {
             lane: String::new(),
@@ -29,6 +34,9 @@ pub(crate) fn basebody_head(
 ) -> Res<(Option<String>, std::collections::BTreeMap<String, String>)> {
     feature(r, "moBaseBody_c")?;
     let owner = r.open.last().and_then(|(_, at)| r.names.get(at)).cloned();
+    if r.p == r.len() {
+        return Ok((owner, std::collections::BTreeMap::new()));
+    }
     Ok((owner, basebody_head_fields(r)?))
 }
 
