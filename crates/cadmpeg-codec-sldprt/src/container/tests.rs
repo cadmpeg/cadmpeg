@@ -1086,3 +1086,48 @@ fn a_compound_file_states_no_outer_version_word() {
         .iter()
         .any(|loss| loss.message.starts_with("the outer version word")));
 }
+
+#[test]
+fn scrub_property_container_preserves_other_bytes() {
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    let name = "\u{5}SummaryInformation";
+    let entry = &mut source[640..768];
+    entry[..64].fill(0);
+    for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+        entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    entry[64..66].copy_from_slice(&((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes());
+    let stream = &mut source[1024..5120];
+    stream.fill(0);
+    stream[..2].copy_from_slice(&0xfffe_u16.to_le_bytes());
+    stream[24..28].copy_from_slice(&1_u32.to_le_bytes());
+    stream[28..44].copy_from_slice(&[0xe0,0x85,0x9f,0xf2,0xf9,0x4f,0x68,0x10,0xab,0x91,0x08,0x00,0x2b,0x27,0xb3,0xd9]);
+    stream[44..48].copy_from_slice(&48_u32.to_le_bytes());
+    stream[48..52].copy_from_slice(&32_u32.to_le_bytes());
+    stream[52..56].copy_from_slice(&1_u32.to_le_bytes());
+    stream[56..60].copy_from_slice(&4_u32.to_le_bytes());
+    stream[60..64].copy_from_slice(&16_u32.to_le_bytes());
+    stream[64..68].copy_from_slice(&30_u32.to_le_bytes());
+    stream[68..72].copy_from_slice(&8_u32.to_le_bytes());
+    stream[72..80].copy_from_slice(b"Example\0");
+    let (output, report) = crate::scrub::scrub(&source).unwrap();
+    assert!(!report.clean);
+    assert_eq!(report.changed.len(), 1);
+    assert!(!report.unchecked.is_empty());
+    assert_eq!(&output[1096..1104], b"       \0");
+    source[1096..1104].copy_from_slice(b"       \0");
+    assert_eq!(output, source);
+    let (again, report) = crate::scrub::scrub(&output).unwrap();
+    assert_eq!(again, output);
+    assert!(report.changed.is_empty());
+}
+
+#[test]
+fn scrub_unknown_stream_is_unchecked_and_unchanged() {
+    let source = cadmpeg_test_support::compound::compound_fixture();
+    let (output, report) = crate::scrub::scrub(&source).unwrap();
+    assert_eq!(output, source);
+    assert!(report.changed.is_empty());
+    assert!(report.unchecked.iter().any(|field| field == "Payload"));
+    assert!(!report.clean);
+}

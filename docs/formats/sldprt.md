@@ -4705,3 +4705,50 @@ retained. The prefix and continuation are read independently; a truncated
 continuation does not discard the prefix.
 
 The edge-flange projection treats the native kinds `Blech`, `Abwicklung`, `Skizzen-Transformation` and `Zuschnittslistenelement` as sheet bookkeeping, like `Sheet-Metal`, `Flat-Pattern`, `Sketch Transformation` and `Cut-List-Item`. They do not interrupt the link from the base wall to the picked edge.
+
+## 9. Metadata scrub contract
+
+`cadmpeg scrub INPUT -o OUTPUT --report REPORT.json` writes a separate native
+copy and a JSON audit. Exit 1 means unchecked content remains; exit 2 means an
+operational failure. A successful write does not certify removal of personal
+data. The report lists changed fields by stream, section and PID without old
+values. It lists each unchecked stream or record. It must not claim `clean`
+while any content is unchecked. Reports can themselves contain source stream
+names; treat them as sensitive.
+
+### 9.1 Inventory and planned handling
+
+This inventory describes the carriers documented in this specification. It is
+not a claim that all carriers occur in each committed corpus file.
+
+| Carrier | Fields and identifying content | Planned handling |
+| --- | --- | --- |
+| `SummaryInformation`, with optional `\005` prefix | title, subject, author, keywords, comments, template, last author, revision, timestamps, thumbnail | neutral typed values; remove thumbnail |
+| `DocumentSummaryInformation`, with optional `\005` prefix | category, manager, company, document parts, custom property dictionary and values | neutral typed values and names |
+| `ISolidWorksInformation`, `docProps/ISolidWorksInformation.xml` | default names, expressions, saved values | inspect dependencies before replacement |
+| `docProps/custom.xml`, `Config-N-Properties`, `docProps/Config-N-Properties.xml`, `Contents/CusProps` | document and configuration names, custom values, formula companions | preserve namespace and types; report formulas that cannot be replaced safely |
+| ResolvedFeatures, assembly component records, `moExtObject_c` / `moCStringHandle_c` | component and derived-part paths, user directory names | relative reference names with collision checks |
+| linked design tables and OLE items | workbook paths and embedded workbook content | inspect links and embedded content separately |
+| preview, display and thumbnail carriers | rendered labels and visible personal data | remove preview data |
+| history, journal and feature text | feature names, comments, equations and annotations | report each unchecked record; preserve feature behavior |
+| container directory and record headers | storage names, system identifier, CLSID, timestamps; possible user or machine text in opaque records | neutral documented metadata only; report opaque records |
+| free sectors, stream slack and unused directory entries | stale content | rebuild allocation before a clean verdict |
+
+### 9.2 First slice
+
+The first slice patches only compound summary and document-summary property
+sets, including custom value sections. It retains allocation, stream sizes,
+section offsets, PIDs, codepage controls and value types. Supported scalar
+payloads become zero. LPSTR and LPWSTR payloads become spaces with a terminating
+null and unchanged counts. Property dictionaries remain unchecked because names
+can be used by expressions. Unsupported types, malformed sets, native default
+properties and all other streams remain unchecked. Block-envelope XML carriers,
+path rewriting, preview removal and allocation rebuilding are subsequent work.
+No geometry or feature stream is patched. Summary header system identifiers and
+CLSID bytes remain unchecked. Unknown FMTIDs are not patched.
+
+The verification contract compares decoded feature history and geometry before
+and after rewriting with cadmpeg. Property values are excluded from that
+comparison. A failed decode or a changed construction program refuses the copy.
+Byte preservation of model streams is a separate check, not a substitute for
+that decode comparison. The first slice has no clean verdict.

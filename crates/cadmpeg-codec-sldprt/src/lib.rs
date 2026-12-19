@@ -85,6 +85,7 @@
 //! [`DecodeOptions::depth`]: cadmpeg_ir::DecodeOptions::depth
 //! [`DecodeDepth::Container`]: cadmpeg_core::decode::DecodeDepth::Container
 
+pub mod scrub;
 mod annotations;
 mod appearance;
 mod archive;
