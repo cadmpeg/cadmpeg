@@ -126,9 +126,17 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which extension fields follow the parameter interval of a `tcoedge` record in kernel streams of save formats 21300 and 21500?
 
-**Known.** `asm.md` §5.2 settles the extension fields of save formats 21400 through 21900 except 21500: save formats 21400, 21600, and 21700 end the record after the parameters and one nullable reference, and save formats 21800 and 21900 store a nullable reference and a LONG selector whose fields end at the record boundary. The `coedge` records of save formats 21300 and 21400 carry no reserved integer, so a `tcoedge` record of those save formats places its parameters at chunks 10 and 11. The extension fields of save formats 21300 and 21500 are unverified; the decoder reads no extension fields at save format 21300 and one nullable reference at chunk 13 at save format 21500.
+**Known.** `asm.md` §5.2 settles the extension fields of save formats 21400 through 21900 except 21500: save formats 21400, 21600, and 21700 end the record after the parameters and one nullable reference, and save formats 21800 and 21900 store a nullable reference and a LONG selector whose fields end at the record boundary. The `coedge` records of save formats 21300 and 21400 carry no reserved integer, so a `tcoedge` record of those save formats places its parameters at chunks 10 and 11. The extension fields of save formats 21300 and 21500 are unverified; the decoder reads no extension fields at save formats 21300 and 21500, keeps the parameter interval, and reports the unread extension fields with a loss.
 
 **Need.** A part of save format 21300 or 21500 whose stored solid holds a tolerant coedge. Its record bytes settle whether the record ends after the parameters, after one reference, or after a selector, and the decoder then reads those fields.
+
+### KE-08. Terminating tail of tolerant-coedge extension fields above save format 21900
+
+**Question.** Does a `tcoedge` record of a kernel stream above save format 21900 end its extension fields with a terminating LONG zero, or at the record boundary?
+
+**Known.** `asm.md` §5.2 states that save format 22000 and later append a terminating LONG zero to the extension fields. Stored part-carrier streams of save formats 22100 and 22400 end the extension fields at the record boundary instead: a selector-zero record ends after the selector LONG, and a selector-one record ends with `FALSE, FALSE` after the matching `SUBTYPE_CLOSE`, both in the form `asm.md` §5.2 states for save formats 21800 and 21900. The terminating LONG zero above save format 21900 is unverified. The decoder reads the extension fields only when the stored tail matches the form stated for the stream's save format; otherwise it keeps the parameter interval and reports the unread tail with a loss.
+
+**Need.** A stored solid whose tolerant coedge carries the terminating LONG zero above save format 21900, or the tail rule of the writing product, settles which form each save format writes; the decoder then reads the extension fields of that form.
 
 ## 3. Product structure
 
@@ -756,9 +764,9 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 ### DE-56. Text parameter records
 
-**Question.** Does the record layout read for a text parameter hold in every segment major version, what does the u32 word between the name and the text state, and does a parameter table list a text parameter in its member list and name map?
+**Question.** What does a record of type `25b16783d011f8d10008cabc0663dc09` store, and does a parameter table list it in its member list and name map?
 
-**Known.** A record of type `25b16783d011f8d10008cabc0663dc09` is read as the content header of section 12, a counted UTF-16LE name, a u32 flag, and a counted UTF-16LE text, and transfers with the kind `text` under the owner its parameter table establishes, the same rule as a numeric parameter. The reading rests on the record layout only and is charged `parameter.text-layout-assumed`. No file the decoder was checked against holds a record of this type, so the layout, the flag word, and the table membership are unconfirmed.
+**Known.** No file the decoder was checked against holds a record of this type. The decoder reads no record of type `25b16783d011f8d10008cabc0663dc09`: it keeps its stored bytes with its identity, and no layout, flag word, table membership, or ownership rule is stated for it.
 
 **Need.** A part that holds a text parameter, saved in two releases with only the text changed between saves. Compare the record bytes, the flag word, and the parameter table member list and name map to confirm the layout and the ownership rule.
 

@@ -814,7 +814,6 @@ impl Fixture {
         );
         let design = crate::design::DesignInventory {
             parameters: Vec::new(),
-            text_parameters: Vec::new(),
             expressions: Vec::new(),
             units: Vec::new(),
             parameter_tables: Vec::new(),

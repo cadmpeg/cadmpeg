@@ -51,8 +51,6 @@ const fn expression_id(time_low: u32) -> [u8; 16] {
 }
 
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
-/// A parameter whose value is a text rather than a number.
-pub(crate) const TEXT_PARAMETER_TYPE: [u8; 16] = inventor_id(0x8367_b125);
 /// The browser root node of an assembly's `AmDc` segment. Its feature label
 /// lists the top level of the assembly's browser tree.
 pub(crate) const ASSEMBLY_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d46);
@@ -168,7 +166,8 @@ fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
 enum DisplayUse {
     /// The document states the unit and no unit record states another.
     Document,
-    /// The document states the unit against a unit record that states another.
+    /// The document states a settled unit against a unit record that states
+    /// another.
     Conflict,
     /// No settled document statement gives the unit.
     Assumed,
@@ -177,9 +176,9 @@ enum DisplayUse {
 }
 
 /// The displayed unit of a value whose own unit record reads `own`, under the
-/// document's stated display units: the document's unit for the dimension,
-/// against a record that states another unit, or the record's own unit when
-/// no settled document statement gives one.
+/// document's stated display units: the document's settled unit for the
+/// dimension, against a record that states another unit, or the record's own
+/// unit when no settled document statement gives one.
 fn choose_display<'a>(
     own: &ResolvedUnit<'a>,
     display: &DocumentDisplayUnits,
@@ -190,11 +189,11 @@ fn choose_display<'a>(
     let Some(unit) = display.of(own.dimension) else {
         return (own.symbol, own.scale_to_internal.get(), DisplayUse::Assumed);
     };
+    if !unit.settled {
+        return (own.symbol, own.scale_to_internal.get(), DisplayUse::Assumed);
+    }
     if own.states_display && own.symbol != unit.symbol {
         return (unit.symbol, unit.scale_to_internal, DisplayUse::Conflict);
-    }
-    if !unit.settled {
-        return (unit.symbol, unit.scale_to_internal, DisplayUse::Assumed);
     }
     (unit.symbol, unit.scale_to_internal, DisplayUse::Document)
 }
@@ -202,7 +201,6 @@ fn choose_display<'a>(
 #[derive(Debug)]
 pub(crate) struct DesignInventory {
     pub(crate) parameters: Vec<PmDcParameter>,
-    pub(crate) text_parameters: Vec<PmDcTextParameter>,
     pub(crate) expressions: Vec<PmDcExpression>,
     pub(crate) units: Vec<PmDcUnit>,
     pub(crate) parameter_tables: Vec<scope::PmDcParameterTable>,
@@ -263,17 +261,6 @@ pub(crate) struct PmDcParameterPayload {
     pub(crate) model_value: cadmpeg_ir::scalar::FiniteReal,
     pub(crate) tolerance: u16,
     pub(crate) terminal_value: i16,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct PmDcTextParameterPayload {
-    pub(crate) save_version_major: u8,
-    #[serde(flatten)]
-    pub(crate) header: PmDcContentHeader,
-    pub(crate) name: String,
-    /// The word between the name and the text, retained uninterpreted.
-    pub(crate) flag: u32,
-    pub(crate) text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -514,7 +501,6 @@ pub(crate) fn inventory(
 ) -> Result<DesignInventory, CodecError> {
     let mut inventory = DesignInventory {
         parameters: Vec::new(),
-        text_parameters: Vec::new(),
         expressions: Vec::new(),
         units: Vec::new(),
         parameter_tables: Vec::new(),
@@ -574,18 +560,6 @@ pub(crate) fn inventory(
                         segment.pair.token.key(),
                         record.ordinal,
                         "admit Inventor PmDc parameter record",
-                    )
-                })
-            } else if record.type_id == TEXT_PARAMETER_TYPE {
-                parse_text_parameter(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.text_parameters,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc text parameter record",
                     )
                 })
             } else if let Some(operation) = binary_operation(record.type_id) {
@@ -894,86 +868,6 @@ impl ReadParameter {
             PmDcUnitDimension::Dimensionless => Some(ParameterValue::Real(number)),
         }
     }
-}
-
-/// One text parameter read from its `PmDc` record.
-#[derive(Clone)]
-pub(crate) struct ReadTextParameter {
-    pub(crate) id: ParameterId,
-    pub(crate) owner: Option<cadmpeg_ir::design::ids::FeatureId>,
-    pub(crate) name: String,
-    pub(crate) text: String,
-    pub(crate) native_ref: String,
-}
-
-/// Text parameters projected from one design inventory and the records left
-/// out.
-pub(crate) struct TextParameterProjection {
-    pub(crate) reads: Vec<ReadTextParameter>,
-    /// Records whose parameter table has no established owner, or whose
-    /// segment and ordinal another record shares.
-    pub(crate) unresolved_scopes: usize,
-}
-
-/// States the part's text parameters from `inventory`, each read from its
-/// `PmDc` record and placed under the owner its parameter table establishes.
-pub(crate) fn project_text_parameters(
-    ctx: &DecodeContext<'_>,
-    inventory: &DesignInventory,
-    scopes: &ParameterScopes,
-    admitted_entities: &mut u64,
-) -> Result<TextParameterProjection, CodecError> {
-    let unique = unique_index(inventory.text_parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
-        )
-    }));
-    let mut reads = Vec::new();
-    let mut unresolved_scopes = 0usize;
-    for parameter in &inventory.text_parameters {
-        let token = parameter.identity.segment_token.as_str();
-        if unique
-            .get(&(token, parameter.identity.record_ordinal))
-            .and_then(Option::as_ref)
-            .is_none()
-        {
-            unresolved_scopes += 1;
-            continue;
-        }
-        let owner = match scopes.of(
-            token,
-            parameter.header.context,
-            parameter.identity.record_ordinal,
-            &parameter.name,
-        ) {
-            Some(ParameterScope::Document) => None,
-            Some(ParameterScope::FlatPattern(feature)) => Some(feature.clone()),
-            None => {
-                unresolved_scopes += 1;
-                continue;
-            }
-        };
-        ctx.admit_entities(
-            cadmpeg_core::decode::u64_from_index(reads.len()) + 1,
-            admitted_entities,
-            "project Inventor text parameter",
-        )?;
-        reads.push(ReadTextParameter {
-            id: parameter_id(parameter)?,
-            owner,
-            name: parameter.name.clone(),
-            text: parameter.text.clone(),
-            native_ref: parameter.id(),
-        });
-    }
-    Ok(TextParameterProjection {
-        reads,
-        unresolved_scopes,
-    })
 }
 
 /// Parameters projected from one design inventory and the records left out.
@@ -1960,26 +1854,6 @@ fn parse_parameter(
     })
 }
 
-fn parse_text_parameter(
-    ctx: &DecodeContext<'_>,
-    source: View<'_>,
-    version: u8,
-) -> Result<PmDcTextParameterPayload, CodecError> {
-    let mut cursor = Cursor::new(source);
-    let header = content_header(&mut cursor, version)?;
-    let name = cursor.utf16(ctx, "text parameter name")?;
-    let flag = cursor.u32("text parameter flag")?;
-    let text = cursor.utf16(ctx, "text parameter text")?;
-    cursor.finish("text parameter")?;
-    Ok(PmDcTextParameterPayload {
-        save_version_major: version,
-        header,
-        name,
-        flag,
-        text,
-    })
-}
-
 fn expression_header(
     source: View<'_>,
 ) -> Result<(Cursor<'_>, u32, u16, PmDcReference), CodecError> {
@@ -2280,12 +2154,6 @@ impl RecordPayload for PmDcParameterPayload {
     const KIND: &'static str = "parameter";
 }
 
-pub(crate) type PmDcTextParameter = Located<PmDcTextParameterPayload>;
-
-impl RecordPayload for PmDcTextParameterPayload {
-    const KIND: &'static str = "text-parameter";
-}
-
 pub(crate) type PmDcExpression = Located<PmDcExpressionPayload>;
 
 impl RecordPayload for PmDcExpressionPayload {
@@ -2443,15 +2311,15 @@ mod tests {
     use super::ParameterValue;
     use super::{
         base_unit, bounded_expression_loss, close_parameter_graph, inventory, metre_unit,
-        parse_binary_expression, parse_function_expression, parse_parameter, parse_text_parameter,
+        parse_binary_expression, parse_function_expression, parse_parameter,
         parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
-        project_text_parameters, ratio_parameter_records, scope, BaseUnitScale, DesignInventory,
-        DocumentDisplayUnits, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
-        PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcTextParameterPayload,
-        PmDcUnaryOperation, PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter,
-        DEGREE_TYPE, DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE,
-        EXPRESSION_REFERENCE_TYPE, EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES,
-        PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE, TEXT_PARAMETER_TYPE, UNIT_TYPE,
+        ratio_parameter_records, scope, BaseUnitScale, DesignInventory, DocumentDisplayUnits,
+        ExpressionRenderer, ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind,
+        PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation, PmDcUnitDimension,
+        PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE, DIMENSIONLESS_TYPE,
+        EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
+        EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE,
+        UNIT_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::loss::InventorLossCode;
@@ -3188,7 +3056,6 @@ mod tests {
         );
         let inventory = DesignInventory {
             parameters: vec![first, second],
-            text_parameters: Vec::new(),
             expressions: vec![literal, reference_expression],
             units: vec![base, unit],
             parameter_tables: Vec::new(),
@@ -3319,7 +3186,6 @@ mod tests {
         );
         DesignInventory {
             parameters: vec![parameter],
-            text_parameters: Vec::new(),
             expressions: vec![literal],
             units: vec![base, unit],
             parameter_tables: Vec::new(),
@@ -4103,7 +3969,6 @@ mod tests {
             .collect();
         DesignInventory {
             parameters,
-            text_parameters: Vec::new(),
             expressions,
             units: vec![base, unit],
             parameter_tables: Vec::new(),
@@ -4407,5 +4272,4 @@ mod tests {
 
     mod display_units;
     mod serialization;
-    mod text_parameters;
 }

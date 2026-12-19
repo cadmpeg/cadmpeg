@@ -4905,6 +4905,12 @@ pub(super) fn emit_coedges_dense(
                 view.chunk(pos, r, parameter_start + 1),
             ) {
                 (Some(Token::Double(start)), Some(Token::Double(end))) => {
+                    let parameter_range = cadmpeg_ir::units::FiniteVector::new([*start, *end])
+                        .ok_or_else(|| {
+                            cadmpeg_core::CodecError::malformed(format_args!(
+                                "tolerant coedge parameter interval must be finite"
+                            ))
+                        })?;
                     let extension = match save_format_major {
                         Some(major) if major > 219 => {
                             tolerant_coedge_extension(r, 13, ExtensionTail::LongZero)
@@ -4920,22 +4926,29 @@ pub(super) fn emit_coedges_dense(
                             }),
                             _ => Some(TolerantCoedgeExtension::None {}),
                         },
-                        Some(215) => match view.chunk(pos, r, 13) {
-                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            }),
-                            _ => None,
-                        },
+                        Some(215) => {
+                            count_kind(
+                                &mut out.stats.other_record_kinds,
+                                super::stats::TCOEDGE_EXTENSION_UNSETTLED,
+                            );
+                            Some(TolerantCoedgeExtension::None {})
+                        }
                         Some(_) => Some(TolerantCoedgeExtension::None {}),
                         None => None,
                     };
-                    let parameter_range = cadmpeg_ir::units::FiniteVector::new([*start, *end])
-                        .ok_or_else(|| {
-                            cadmpeg_core::CodecError::malformed(format_args!(
-                                "tolerant coedge parameter interval must be finite"
-                            ))
-                        })?;
-                    extension.map(|extension| (parameter_range, extension))
+                    // A record whose extension fields are not read keeps its
+                    // parsed interval and reports the unread tail.
+                    let row = match extension {
+                        Some(extension) => (parameter_range, extension),
+                        None => {
+                            count_kind(
+                                &mut out.stats.other_record_kinds,
+                                super::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
+                            );
+                            (parameter_range, TolerantCoedgeExtension::None {})
+                        }
+                    };
+                    Some(row)
                 }
                 _ => None,
             }

@@ -38,6 +38,15 @@ pub(crate) enum InventorLossCode {
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
+    /// A tolerant coedge of save format 215 keeps its parameter interval; its
+    /// extension fields are not read because the layout of that save format is
+    /// unsettled (KE-07).
+    GeometryTolerantCoedgeExtensionUnsettled,
+    /// A tolerant coedge keeps its parameter interval; its extension fields
+    /// are not read because its save format states no settled layout or the
+    /// stored fields do not match the stated layout. The terminating tail
+    /// above save format 21900 is unsettled (KE-08).
+    GeometryTolerantCoedgeExtensionTailUnread,
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
@@ -430,8 +439,6 @@ pub(crate) enum InventorLossCode {
     /// Parameter records whose stored formula does not reproduce their stored
     /// value carry that value as a literal expression.
     ParameterFormulaValueMismatch,
-    /// Text parameter records are read by their record layout only (DE-56).
-    ParameterTextLayoutAssumed,
     /// A parameter or expression literal takes a display unit no settled
     /// document statement gives: the document states no unit code for the
     /// dimension, a code no rule maps, or a code whose unit is not settled.
@@ -616,6 +623,12 @@ impl InventorLossCode {
                 "geometry.procedural-surface-not-transferred"
             }
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::GeometryTolerantCoedgeExtensionUnsettled => {
+                "geometry.tolerant-coedge-extension-unsettled"
+            }
+            Self::GeometryTolerantCoedgeExtensionTailUnread => {
+                "geometry.tolerant-coedge-extension-tail-unread"
+            }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
@@ -861,7 +874,6 @@ impl InventorLossCode {
             Self::ParameterUnitLayoutAssumed => "parameter.unit-layout-assumed",
             Self::ParameterScopeUnresolved => "parameter.scope-unresolved",
             Self::ParameterFormulaValueMismatch => "parameter.formula-value-mismatch",
-            Self::ParameterTextLayoutAssumed => "parameter.text-layout-assumed",
             Self::ParameterDisplayUnitAssumed => "parameter.display-unit-assumed",
             Self::ParameterDisplayUnitConflict => "parameter.display-unit-conflict",
             Self::SketchGraphOpen => "sketch.graph-open",
@@ -969,7 +981,9 @@ impl InventorLossCode {
             | Self::KernelHistoryUnclosed
             | Self::UfrxTableMalformed
             | Self::AssemblyOccurrenceRecordUnread
-            | Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryHelixAxisAssumed
+            | Self::GeometryTolerantCoedgeExtensionUnsettled
+            | Self::GeometryTolerantCoedgeExtensionTailUnread => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved
             | Self::ContainerNoncanonical
@@ -1162,7 +1176,6 @@ impl InventorLossCode {
             | Self::ParameterUnitLayoutAssumed
             | Self::ParameterScopeUnresolved
             | Self::ParameterFormulaValueMismatch
-            | Self::ParameterTextLayoutAssumed
             | Self::ParameterDisplayUnitAssumed
             | Self::ParameterDisplayUnitConflict
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
@@ -1246,6 +1259,8 @@ mod tests {
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
                 "geometry.helix-axis-assumed",
+                "geometry.tolerant-coedge-extension-unsettled",
+                "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",
                 "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
@@ -1427,7 +1442,6 @@ mod tests {
                 "parameter.unit-layout-assumed",
                 "parameter.scope-unresolved",
                 "parameter.formula-value-mismatch",
-                "parameter.text-layout-assumed",
                 "parameter.display-unit-assumed",
                 "parameter.display-unit-conflict",
                 "sketch.graph-open",

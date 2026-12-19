@@ -211,7 +211,6 @@ fn thread_projects_native_faces_without_size_or_result_bodies() -> TestResult {
     let (source, label, properties) = thread_fixture()?;
     let design = crate::design::DesignInventory {
         parameters: vec![raw_parameter(20), raw_parameter(21)],
-        text_parameters: Vec::new(),
         expressions: Vec::new(),
         units: Vec::new(),
         parameter_tables: Vec::new(),

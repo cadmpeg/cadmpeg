@@ -394,7 +394,6 @@ mod tests {
             .push(plane(11, [7.0, 8.0, 9.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
         DesignInventory {
             parameters: Vec::new(),
-            text_parameters: Vec::new(),
             expressions: Vec::new(),
             units: Vec::new(),
             parameter_tables: Vec::new(),

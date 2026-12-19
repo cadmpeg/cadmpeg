@@ -327,15 +327,40 @@ pub(crate) fn participant_body(
     }))
 }
 
+/// The decoded bodies the transfer moves, keyed by their native entity id.
+///
+/// The transfer moves the bodies only when every decoded body carries a
+/// nonnegative key, no two bodies share a key, and the set of keys equals the
+/// set of entity ids the joined solids name. A duplicate descriptor then
+/// transfers the one body it names; an extra body or a null key keeps the
+/// stream native.
+fn transferable_bodies(
+    body_keys: &[(Option<u64>, BodyId)],
+    solids: &[ChangedSolid],
+) -> Option<HashMap<u64, BodyId>> {
+    let mut bodies: HashMap<u64, BodyId> = HashMap::new();
+    for (key, body) in body_keys {
+        let entity = (*key)?;
+        if bodies.insert(entity, body.clone()).is_some() {
+            return None;
+        }
+    }
+    let named = solids
+        .iter()
+        .map(|solid| u64::from(solid.entity_id))
+        .collect::<HashSet<_>>();
+    (bodies.keys().copied().collect::<HashSet<_>>() == named).then_some(bodies)
+}
+
 /// Transfers the changed solids of an assembly document as instance bodies.
 ///
 /// The transfer runs only when every changed solid of the document joins: no
 /// participant body or body list entry is unjoined, no body descriptor is
 /// unnamed, and every path names one occurrence the decode transferred. The
-/// kernel carrier must decode without withheld records, and the decoded bodies
-/// must be exactly the bodies the joined descriptors name. A document that
-/// fails any of these keeps its changed solids in the native records under
-/// `assembly.changed-solid-native`.
+/// kernel carrier must decode without withheld records, and every decoded body
+/// must carry a nonnegative key, the set of which equals the set of entity ids
+/// the joined descriptors name. A document that fails any of these keeps its
+/// changed solids in the native records under `assembly.changed-solid-native`.
 ///
 /// Returns the transfer remainder of the kernel stream when the solids moved
 /// into the IR, so the caller folds its unknowns, annotations, and losses into
@@ -477,31 +502,24 @@ pub(crate) fn emit(
         );
         return Ok(None);
     }
-    let mut bodies: HashMap<u64, BodyId> = HashMap::new();
-    for key in &decoded.brep.body_native_keys {
-        if let Some(entity) = key.asm_body_key {
-            bodies.insert(entity, key.body.clone());
-        }
-    }
-    let unnamed = joined
-        .solids
+    let body_keys = decoded
+        .brep
+        .body_native_keys
         .iter()
-        .filter(|solid| !bodies.contains_key(&u64::from(solid.entity_id)))
-        .count();
-    if unnamed != 0 || bodies.len() != joined.solids.len() {
+        .map(|key| (key.asm_body_key, key.body.clone()))
+        .collect::<Vec<_>>();
+    let Some(bodies) = transferable_bodies(&body_keys, &joined.solids) else {
         retained(
             losses,
             format!(
                 "Retained the {} changed solid(s) of the assembly's features as native \
-                 records: the kernel stream decode named {} bod(ies), of which {} match no \
-                 joined descriptor.",
-                joined.solids.len(),
-                bodies.len(),
-                unnamed
+                 records: the decoded bodies do not carry exactly the nonnegative keys the \
+                 joined descriptors name.",
+                joined.solids.len()
             ),
         );
         return Ok(None);
-    }
+    };
     let brep = decoded.brep;
     let (_, remainder) = cadmpeg_asm::brep::transfer::transfer_into_ir(
         ctx,
@@ -520,7 +538,11 @@ pub(crate) fn emit(
             .iter_mut()
             .find(|(occurrence, _)| *occurrence == solid.path[0])
         {
-            Some((_, bodies)) => bodies.push(body.clone()),
+            Some((_, bodies)) => {
+                if !bodies.contains(body) {
+                    bodies.push(body.clone());
+                }
+            }
             None => entries.push((solid.path[0], vec![body.clone()])),
         }
     }
@@ -748,5 +770,51 @@ mod tests {
         let payload = segment.by_ordinal[&2].0;
         let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
         assert_eq!(joined, None);
+    }
+
+    fn solid(entity_id: u32) -> ChangedSolid {
+        ChangedSolid {
+            path: vec![7],
+            entity_id,
+        }
+    }
+
+    fn body(key: &str) -> BodyId {
+        BodyId::mint(format!("inventor:brep:body#{key}")).expect("body id")
+    }
+
+    #[test]
+    fn exactly_the_named_bodies_transfer() {
+        let keys = [(Some(7), body("7"))];
+        let bodies = transferable_bodies(&keys, &[solid(7)]).expect("transfer");
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies.get(&7u64), Some(&body("7")));
+    }
+
+    #[test]
+    fn duplicate_descriptors_transfer_the_one_named_body() {
+        let keys = [(Some(7), body("7"))];
+        let bodies = transferable_bodies(&keys, &[solid(7), solid(7)]).expect("transfer");
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies.get(&7u64), Some(&body("7")));
+    }
+
+    #[test]
+    fn an_extra_body_keeps_the_stream_native() {
+        let keys = [(Some(7), body("7")), (Some(9), body("9"))];
+        assert!(transferable_bodies(&keys, &[solid(7), solid(7)]).is_none());
+        assert!(transferable_bodies(&keys, &[solid(7)]).is_none());
+    }
+
+    #[test]
+    fn a_null_key_keeps_the_stream_native() {
+        let keys = [(Some(7), body("7")), (None, body("null"))];
+        assert!(transferable_bodies(&keys, &[solid(7)]).is_none());
+    }
+
+    #[test]
+    fn two_bodies_sharing_one_key_keep_the_stream_native() {
+        let keys = [(Some(7), body("7a")), (Some(7), body("7b"))];
+        assert!(transferable_bodies(&keys, &[solid(7)]).is_none());
     }
 }

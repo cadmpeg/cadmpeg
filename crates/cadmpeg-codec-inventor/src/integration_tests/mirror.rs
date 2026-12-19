@@ -81,7 +81,6 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
     let design = crate::design::DesignInventory {
         parameters: Vec::new(),
-        text_parameters: Vec::new(),
         expressions: Vec::new(),
         units: Vec::new(),
         parameter_tables: Vec::new(),
