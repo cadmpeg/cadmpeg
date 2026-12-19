@@ -661,7 +661,27 @@ fn build_extent_extrusion(
             usize::from(projected.is_some() && solid_input != SolidInput::None)
         );
         assert_eq!(profile_losses, usize::from(projected.is_some()));
-        assert_eq!(polarity_losses, usize::from(projected.is_some()));
+        // The slot-3 polarity loss is charged only where slot 3 is the travel:
+        // a to-plane extent whose terminating plane states its side takes the
+        // travel from the plane.
+        let plane_decides = !plane_side_assumed
+            && projected.as_ref().is_some_and(|operation| {
+                matches!(
+                    operation,
+                    Operation::Extrude { extent, .. }
+                        if matches!(
+                            extent.as_ref(),
+                            Extent::One(Side {
+                                termination: Termination::ToPlane(_),
+                                ..
+                            })
+                        )
+                )
+            });
+        assert_eq!(
+            polarity_losses,
+            usize::from(projected.is_some() && !plane_decides)
+        );
     } else if projected.as_ref().is_some_and(has_native_profile) {
         assert!(losses.iter().any(|note| note.code.local_code()
             == crate::loss::InventorLossCode::FeatureExtrusionProfileNative.code()));
