@@ -87,6 +87,19 @@ pub(super) fn chamfer(
                 support.selector,
             )])?),
         ),
+        ChamferSize::DistanceAngle {
+            distance,
+            angle,
+            support,
+        } => (
+            Some(new::ChamferSize::DistanceAngle {
+                distance: Some(Dimension::Literal(*distance)),
+                angle: Some(Dimension::Literal(*angle)),
+            }),
+            Some(selections::selection(vec![selections::source_pick(
+                support.selector,
+            )])?),
+        ),
         ChamferSize::Unread { values, support } => (
             Some(match values {
                 UnreadChamfer::DistanceAngle { distance, angle } => {

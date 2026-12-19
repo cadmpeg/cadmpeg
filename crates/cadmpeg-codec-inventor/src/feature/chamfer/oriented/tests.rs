@@ -15,7 +15,10 @@ use cadmpeg_ir::units::UnitVector3;
 /// Lengths of slots 2 and 3; the first is the larger one.
 const SLOT_FIRST: f64 = 3.0;
 const SLOT_SECOND: f64 = 2.0;
+/// The slot-10 angle of a distance-angle chamfer.
+const SLOT_ANGLE: f64 = 0.5;
 const EDGE_SOURCE: u32 = 9;
+const EDGE_SOURCE_TWO: u32 = 10;
 const FACE_SOURCE: u32 = 9;
 const EDGE_FACES: [i64; 2] = [21, 22];
 
@@ -168,6 +171,13 @@ fn run(inventory: &FeatureInventory, feature: &TestFeature) -> TestFeature {
             3 => Length::new(SLOT_SECOND),
             _ => None,
         },
+        |_, slot| {
+            if slot == 10 {
+                Angle::new(SLOT_ANGLE)
+            } else {
+                None
+            }
+        },
     )
     .expect("projection");
     TestFeature {
@@ -223,6 +233,100 @@ fn the_support_face_may_be_either_face_of_the_edge() {
     assert!(matches!(
         group(&projected).1,
         ChamferSize::TwoDistances { .. }
+    ));
+}
+
+#[test]
+fn a_distance_angle_chamfer_resolves_its_support_face() {
+    let (mut inventory, mut feature) = fixture();
+    inventory.properties[2].edit(|payload| {
+        if let PmDcFeaturePropertyKind::Enumeration { value, .. } = &mut payload.kind {
+            *value = 1;
+        }
+    });
+    let angle = InteriorAngle::try_from(Angle::new(SLOT_ANGLE).expect("angle")).expect("interior");
+    if let Operation::Chamfer { size, .. } = &mut feature.operation {
+        *size = ChamferSize::Unread {
+            values: UnreadChamfer::DistanceAngle {
+                distance: length(SLOT_FIRST),
+                angle,
+            },
+            support: "support".to_owned(),
+        };
+    }
+    let projected = run(&inventory, &feature);
+    let (edges, size) = group(&projected);
+    let face = face_selection::face_id(&token(&inventory), FACE_SOURCE).expect("face");
+    assert!(
+        matches!(size, ChamferSize::DistanceAngle { distance, angle: a, support }
+        if *distance == length(SLOT_FIRST) && *a == angle && support.id == face)
+    );
+    assert!(matches!(edges, EdgeRead::Historical { .. }));
+}
+
+/// Adds a second joined edge item whose edge holds exactly one matched owner
+/// of the support selector among its two faces.
+fn with_second_edge(inventory: &mut FeatureInventory, faces: [i64; 2]) {
+    inventory.properties.push(test_property(
+        7,
+        PmDcFeaturePropertyKind::EdgeItem {
+            index_references: crate::pmdc::PmDcU32List::new(
+                2,
+                Some(crate::pmdc::PmDcListMetadata::U32([1, 0])),
+                vec![EDGE_SOURCE_TWO],
+            )
+            .expect("list"),
+            index_reference_value: -1,
+            value: 0,
+        },
+    ));
+    inventory.properties[0].edit(|payload| {
+        if let PmDcFeaturePropertyKind::References { items, .. } = &mut payload.kind {
+            *items = crate::feature::tests::reference_list(&[3, 8]);
+        }
+    });
+    let token = token(inventory);
+    let first = inventory
+        .edge_inputs
+        .historical
+        .get(&(token.clone(), EDGE_SOURCE))
+        .expect("edge")
+        .clone();
+    inventory.edge_inputs.historical.insert(
+        (token, EDGE_SOURCE_TWO),
+        SelectedEdge {
+            item: 7,
+            faces: Some(faces),
+            ..first
+        },
+    );
+}
+
+#[test]
+fn a_chamfer_with_several_edges_resolves_each_support_face() {
+    let (mut inventory, feature) = fixture();
+    with_second_edge(&mut inventory, [EDGE_FACES[0], 30]);
+    let projected = run(&inventory, &feature);
+    let (edges, size) = group(&projected);
+    assert!(matches!(size, ChamferSize::TwoDistances { .. }));
+    let EdgeRead::Historical { edges, .. } = edges else {
+        panic!("historical edges")
+    };
+    assert_eq!(edges.len(), 2);
+}
+
+#[test]
+fn an_edge_without_the_support_face_keeps_the_whole_chamfer_native() {
+    let (mut inventory, feature) = fixture();
+    with_second_edge(&mut inventory, [EDGE_FACES[1], 30]);
+    let projected = run(&inventory, &feature);
+    assert_eq!(group(&projected).0, group(&feature).0);
+    assert!(matches!(
+        group(&projected).1,
+        ChamferSize::Unread {
+            values: UnreadChamfer::TwoDistances { .. },
+            ..
+        }
     ));
 }
 

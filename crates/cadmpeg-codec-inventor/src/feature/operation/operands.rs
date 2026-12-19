@@ -112,6 +112,13 @@ pub(crate) enum ChamferSize {
         second: PositiveLength,
         support: InputFace,
     },
+    /// A distance on the support face and the angle from that face to the cut
+    /// face.
+    DistanceAngle {
+        distance: PositiveLength,
+        angle: InteriorAngle,
+        support: InputFace,
+    },
     /// The faces of the support collection, named by its record id, do not
     /// read.
     Unread {
