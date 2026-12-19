@@ -131,7 +131,7 @@ fn profile_wire_flag_bits_leave_a_line_in_the_profile_table() {
 
 #[test]
 fn unresolved_flag_bits_keep_a_line_out_of_the_profile_table() {
-    for flags in [0x20, 0x800, 0x800_0000, 0x100_0000, 0x200 | 0x20] {
+    for flags in [0x20, 0x100_0000, 0x200 | 0x20] {
         let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
         assert!(projected
             .reads
@@ -141,6 +141,86 @@ fn unresolved_flag_bits_keep_a_line_out_of_the_profile_table() {
         assert_eq!(projected.unresolved_construction, 1, "flags {flags:#x}");
         assert!(
             projected.reads.sketches[0].profiles.is_empty(),
+            "flags {flags:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_line_circle_construction_bit_marks_a_line_as_construction_geometry() {
+    for flags in [0x800, 0x800 | 0x40, 0x800 | 0x40000, 0x800 | 0x100] {
+        let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
+        assert_eq!(
+            projected
+                .reads
+                .entities
+                .iter()
+                .filter(|entity| entity.construction)
+                .count(),
+            1,
+            "flags {flags:#x}"
+        );
+        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
+        assert!(
+            projected.reads.sketches[0].profiles.is_empty(),
+            "flags {flags:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_line_circle_construction_bit_marks_a_circular_arc_as_construction() {
+    for flags in [0x800, 0x800 | 0x40] {
+        let projected = project_with_flags(half_disc_inventory(), is_circle, flags);
+        assert_eq!(
+            projected
+                .reads
+                .entities
+                .iter()
+                .filter(|entity| entity.construction)
+                .count(),
+            1,
+            "flags {flags:#x}"
+        );
+        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
+        assert!(
+            projected.reads.sketches[0].profiles.is_empty(),
+            "flags {flags:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_used_region_bit_keeps_a_line_in_the_profile_table() {
+    for flags in [0x800_0000, 0x800_0000 | 0x40000, 0x800_0000 | 0x40] {
+        let projected = project_with_flags(closed_square_inventory().0, is_line, flags);
+        assert!(projected
+            .reads
+            .entities
+            .iter()
+            .all(|entity| !entity.construction));
+        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
+        assert_eq!(
+            projected.reads.sketches[0].profiles.len(),
+            1,
+            "flags {flags:#x}"
+        );
+    }
+}
+
+#[test]
+fn the_used_region_bit_keeps_a_circular_arc_in_the_profile_table() {
+    for flags in [0x800_0000, 0x800_0000 | 0x40000] {
+        let projected = project_with_flags(half_disc_inventory(), is_circle, flags);
+        assert!(projected
+            .reads
+            .entities
+            .iter()
+            .all(|entity| !entity.construction));
+        assert_eq!(projected.unresolved_construction, 0, "flags {flags:#x}");
+        assert_eq!(
+            projected.reads.sketches[0].profiles.len(),
+            1,
             "flags {flags:#x}"
         );
     }
@@ -258,6 +338,24 @@ fn a_full_circle_with_the_construction_and_profile_wire_bits_is_unresolved() {
             .count(),
         1
     );
+    assert!(projected.reads.sketches[0].profiles.is_empty());
+}
+
+#[test]
+fn a_full_circle_with_the_copy_construction_bit_is_resolved_construction() {
+    // The line-circle construction bit settles the pair: a full circle with
+    // all three bits is construction geometry, not an unresolved contradiction.
+    let projected = project_with_flags(full_circle_inventory(), is_circle, 0x8_0000 | 0x40 | 0x800);
+    assert_eq!(
+        projected
+            .reads
+            .entities
+            .iter()
+            .filter(|entity| entity.construction)
+            .count(),
+        1
+    );
+    assert_eq!(projected.unresolved_construction, 0);
     assert!(projected.reads.sketches[0].profiles.is_empty());
 }
 
