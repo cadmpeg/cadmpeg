@@ -8,6 +8,29 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 
+/// The one circular boundary of a source cylinder, or `None` for none or several.
+fn single_boundary_circle(
+    scan: &crate::container::ContainerScan,
+    ir: &cadmpeg_ir::document::CadIr,
+    carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    feature_id: u32,
+    cylinder_ids: &[u32],
+    radius: f64,
+) -> Result<Option<(u32, Point3, [f64; 3])>, cadmpeg_core::CodecError> {
+    Ok(super::cylinder_plane_boundary_circles(
+        scan,
+        ir,
+        carriers,
+        feature_id,
+        cylinder_ids,
+        radius,
+    )?
+    .and_then(|circles| match circles.as_slice() {
+        [circle] => Some(*circle),
+        _ => None,
+    }))
+}
+
 fn boundary_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.surfaces.rows.extend([
@@ -102,7 +125,7 @@ fn boundary_circle_uses_native_plane_carrier_when_model_plane_is_absent() {
     ir.geometry.curves.push(boundary_circle());
 
     assert_eq!(
-        super::counterbore_source_boundary_circle(
+        single_boundary_circle(
             &scan,
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
@@ -124,7 +147,7 @@ fn boundary_circle_uses_model_plane_carrier_when_native_plane_is_absent() {
     ir.geometry.surfaces.push(model_plane([0.0, 0.0, 0.0]));
 
     assert_eq!(
-        super::counterbore_source_boundary_circle(
+        single_boundary_circle(
             &scan,
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
@@ -145,7 +168,7 @@ fn boundary_circle_rejects_conflicting_model_plane_carrier() {
     ir.geometry.surfaces.push(model_plane([0.0, 0.0, 0.5]));
 
     assert_eq!(
-        super::counterbore_source_boundary_circle(
+        single_boundary_circle(
             &scan,
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
@@ -167,7 +190,7 @@ fn boundary_circle_rejects_duplicate_model_curves() {
         .extend([boundary_circle(), boundary_circle()]);
 
     assert_eq!(
-        super::counterbore_source_boundary_circle(
+        single_boundary_circle(
             &scan,
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
@@ -189,7 +212,7 @@ fn boundary_circle_rejects_duplicate_surface_rows() {
     ir.geometry.curves.push(boundary_circle());
 
     assert_eq!(
-        super::counterbore_source_boundary_circle(
+        single_boundary_circle(
             &scan,
             &ir,
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
@@ -561,4 +584,134 @@ fn corner_envelopes_reject_incomplete_or_inconsistent_source_joins() {
         8.0,
     )
     .is_none());
+}
+
+fn second_boundary_scan() -> crate::container::ContainerScan<'static> {
+    let mut scan = boundary_scan();
+    scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        id: 3,
+        kind: crate::surface::SurfaceKind::Plane,
+        feature_id: 0,
+        reversed: false,
+        boundary_type: crate::surface::BoundaryType::Code00,
+        next_surface: 0,
+        offset: 3,
+    });
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 12,
+            type_byte: 0,
+            feature_id: 42,
+            directions: [1, 1],
+            faces: [std::num::NonZeroU32::new(3), std::num::NonZeroU32::new(2)],
+            next_edges: [12, 12],
+            offset: 12,
+        });
+    scan.planes
+        .positional_frames
+        .push(crate::surface::OutlinePlane {
+            surface_id: 3,
+            origin: [0.0, 0.0, 2.0],
+            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            offset: 3,
+        });
+    scan
+}
+
+fn second_boundary_circle() -> cadmpeg_ir::geometry::Curve {
+    let mut curve = boundary_circle();
+    curve.id = CurveId::mint("creo:visibgeom:curve#12".to_string()).expect("identity grammar");
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 2.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("valid CircleCurve fixture"),
+    ));
+    curve
+}
+
+#[test]
+fn a_cylinder_meeting_two_planes_has_two_boundary_circles_and_no_single_one() {
+    let scan = second_boundary_scan();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry
+        .curves
+        .extend([boundary_circle(), second_boundary_circle()]);
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+
+    assert_eq!(
+        super::cylinder_plane_boundary_circles(&scan, &ir, &carriers, 42, &[2], 1.0)
+            .expect("boundary circles read"),
+        Some(vec![
+            (1, Point3::new(0.0, 0.0, 0.0), [0.0, 0.0, 1.0]),
+            (3, Point3::new(0.0, 0.0, 2.0), [0.0, 0.0, 1.0]),
+        ])
+    );
+    assert_eq!(
+        single_boundary_circle(&scan, &ir, &carriers, 42, &[2], 1.0).expect("boundary circle read"),
+        None
+    );
+}
+
+fn circle(plane: u32, height: f64) -> (u32, Point3, [f64; 3]) {
+    (plane, Point3::new(0.0, height, 0.0), [0.0, 1.0, 0.0])
+}
+
+#[test]
+fn end_circles_skip_the_shoulder_plane_both_cylinders_meet() {
+    let counterbore = [circle(114, 7.0), circle(48, 10.0)];
+    let bore = [circle(43, 0.0), circle(114, 7.0)];
+    assert_eq!(
+        super::counterbore_end_circles(&counterbore, &bore, 3.0),
+        Some((circle(48, 10.0), circle(43, 0.0)))
+    );
+}
+
+#[test]
+fn single_boundary_circles_are_the_end_circles() {
+    assert_eq!(
+        super::counterbore_end_circles(&[circle(48, 10.0)], &[circle(43, 0.0)], 3.0),
+        Some((circle(48, 10.0), circle(43, 0.0)))
+    );
+}
+
+#[test]
+fn end_circles_need_one_shared_shoulder_plane() {
+    let counterbore = [circle(114, 7.0), circle(48, 10.0)];
+    assert!(
+        super::counterbore_end_circles(&counterbore, &[circle(43, 0.0), circle(44, 7.0)], 3.0)
+            .is_none()
+    );
+    assert!(super::counterbore_end_circles(
+        &counterbore,
+        &[circle(48, 10.0), circle(114, 7.0)],
+        3.0
+    )
+    .is_none());
+}
+
+#[test]
+fn end_circles_need_the_stored_counterbore_depth_between_entry_and_shoulder() {
+    let counterbore = [circle(114, 7.0), circle(48, 10.0)];
+    let bore = [circle(43, 0.0), circle(114, 7.0)];
+    assert!(super::counterbore_end_circles(&counterbore, &bore, 2.0).is_none());
+}
+
+#[test]
+fn end_circles_need_the_shoulder_circles_on_one_axis_point() {
+    let counterbore = [circle(114, 7.0), circle(48, 10.0)];
+    let bore = [circle(43, 0.0), circle(114, 6.5)];
+    assert!(super::counterbore_end_circles(&counterbore, &bore, 3.0).is_none());
+}
+
+#[test]
+fn end_circles_refuse_other_circle_counts() {
+    let three = [circle(1, 0.0), circle(2, 1.0), circle(3, 2.0)];
+    assert!(super::counterbore_end_circles(&three, &[circle(2, 1.0)], 1.0).is_none());
+    assert!(super::counterbore_end_circles(&[], &[], 1.0).is_none());
 }

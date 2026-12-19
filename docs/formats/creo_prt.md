@@ -5080,6 +5080,21 @@ non-surface entities; they do not create source section entity groups.
 When a feature owns multiple table-class-29 tables, exactly one table must have
 the simple-drilled recipe. Zero or multiple matching tables do not select it.
 
+A feature with the simple-drilled recipe and no complete dimension tuple has a
+hole read from its carriers. The two cylinder rows have solved carriers of
+equal radius on one axis line. The two cone rows have solved carriers with
+radius zero, ratio one, one half angle strictly between zero and a right
+angle, and one apex on that axis line. Each cylinder patch has one type-0
+circular boundary on an axis-normal plane and one type-0 circular boundary
+shared with a cone row; every such circle has the cylinder radius, and the
+patches agree on both centers. The first circle gives the entry position and
+placement face. The direction runs from the entry center to the center of the
+second circle. The distance between the two centers is the depth to the
+shoulder. The apex lies beyond the second center on that direction at
+`radius / tan(half_angle)`. The bore diameter is twice the cylinder radius and
+the included drill-point angle is twice the cone half angle. Any other
+combination supplies no hole.
+
 An instantiated class-911 positional definition inherits schema identifier
 `911` from its preceding `feat_defs_911` template. Its complete four-row
 dimension table assigns external ID `0` to the bore radius, ID `1` to the
@@ -5153,10 +5168,16 @@ reference direction with the dimension-assigned bore radius. When both patches
 of the counterbore cylinder have the same complete carrier, that carrier
 supplies the hole's unoriented axis placement. This carrier derivation does not
 assign an axial trim, entry position, or hole direction.
-When both patches of each cylinder pair have one type-0 circular
-boundary on the same axis-normal plane, the two equal counterbore-radius circles
-define the counterbore entry and the two equal bore-radius circles define the
-bore exit. The counterbore circle center is the entry position. The normalized
+When both patches of each cylinder pair have type-0 circular boundaries on
+axis-normal planes, a cylinder with one such circle gives that circle. A
+cylinder with two such circles meets the shoulder plane in one of them. The
+shoulder plane is the one plane on which both cylinders have a circle. The
+shoulder circles of the two cylinders have one center, and the distance from
+the other counterbore circle to that center equals the dimension-assigned
+counterbore depth. The two equal counterbore-radius circles off the shoulder
+plane define the counterbore entry and the two equal bore-radius circles off the
+shoulder plane define the bore exit. A cylinder with another number of circles
+supplies no entry or exit. The counterbore circle center is the entry position. The normalized
 vector from the counterbore center to the bore center is the hole direction,
 and the center distance is the full blind span. The circles must have their
 dimension-assigned radii, their axes must be parallel to the span, and the
