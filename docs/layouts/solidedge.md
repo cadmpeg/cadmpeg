@@ -1658,6 +1658,46 @@ Unstated regions:
 - `44..68` (24 B): Fields before the face proxy identifier.
 - `72..124` (52 B): Fields before the distance dimension identifier.
 
+## `key_point_extent`
+
+Spec §6.2 · layout: byte offsets · size: 360 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 200 | 4 | `vertex` | `u32` | little | spec | \| 200 \| `u32` identifier of the limiting `CLSID_JMTopologyProxy` \| |
+| 228 | 4 | `plane` | `u32` | little | spec | \| 228 \| `u32` identifier of a `ReferencePlaneObject` \| |
+| 280 | 8 | `depth` | `f64` | little | spec | \| 280 \| `f64` finite depth in metres \| |
+| 288 | 24 | `direction` | `f64[3]` | little | spec | \| 288 \| three `f64` direction components \| |
+
+Unstated regions:
+
+- `0..200` (200 B): Function parameters before the limiting vertex.
+- `204..228` (24 B): Parameter slot framing.
+- `232..280` (48 B): Parameter slots between the plane and the depth.
+- `312..360` (48 B): Trailing parameter slots.
+
+## `between_planes_slots`
+
+Spec §6.2 · layout: byte offsets · size: 300 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 240 | 4 | `end_face` | `u32` | little | spec | +296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. |
+| 268 | 4 | `start_plane` | `u32` | little | spec | all material. For kind `15`, slot +268 names the start |
+| 296 | 4 | `end_plane` | `u32` | little | spec | `ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names |
+
+Unstated regions:
+
+- `0..240` (240 B): Function parameters before the limiting operands.
+- `244..268` (24 B): Parameter slot framing.
+- `272..296` (24 B): Parameter slot framing.
+
 ## `sweep_profile_lists`
 
 Spec §5.3 · layout: byte offsets · size: 64 B

@@ -51,8 +51,8 @@ const ARC_CLASS: &str = "CLSID_JArc2d";
 /// group of no seeds; the identifier stands at this offset plus 4 per seed
 /// (§8.2).
 const MIRROR_PLANE_BASE: usize = 325;
-/// The class of a mirror plane.
-const PLANE_CLASS: &str = "ReferencePlaneObject";
+/// The class of a mirror plane and of a limiting plane.
+pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
 /// The class GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in stored byte
 /// order, after whose last occurrence in a pattern object the parameters

@@ -3930,6 +3930,106 @@ source = "spec"
 anchor = "| 124 | distance dimension |"
 
 [[record]]
+name = "key_point_extent"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.2"
+anchor = "`CLSID_JMKeyPointExtent` object of 360 or 368 bytes."
+size = 360
+
+[[record.gap]]
+offset = 0
+size = 200
+note = "Function parameters before the limiting vertex."
+
+[[record.field]]
+name = "vertex"
+offset = 200
+type = "u32"
+source = "spec"
+anchor = "| 200 | `u32` identifier of the limiting `CLSID_JMTopologyProxy` |"
+
+[[record.gap]]
+offset = 204
+size = 24
+note = "Parameter slot framing."
+
+[[record.field]]
+name = "plane"
+offset = 228
+type = "u32"
+source = "spec"
+anchor = "| 228 | `u32` identifier of a `ReferencePlaneObject` |"
+
+[[record.gap]]
+offset = 232
+size = 48
+note = "Parameter slots between the plane and the depth."
+
+[[record.field]]
+name = "depth"
+offset = 280
+type = "f64"
+source = "spec"
+anchor = "| 280 | `f64` finite depth in metres |"
+
+[[record.field]]
+name = "direction"
+offset = 288
+type = "f64[3]"
+source = "spec"
+anchor = "| 288 | three `f64` direction components |"
+
+[[record.gap]]
+offset = 312
+size = 48
+note = "Trailing parameter slots."
+
+[[record]]
+name = "between_planes_slots"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/extents.rs"
+section = "6.2"
+anchor = "All these\noffsets count from the function-name end, before the multiple-profile shift."
+size = 300
+
+[[record.gap]]
+offset = 0
+size = 240
+note = "Function parameters before the limiting operands."
+
+[[record.field]]
+name = "end_face"
+offset = 240
+type = "u32"
+source = "spec"
+anchor = "+296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`."
+
+[[record.gap]]
+offset = 244
+size = 24
+note = "Parameter slot framing."
+
+[[record.field]]
+name = "start_plane"
+offset = 268
+type = "u32"
+source = "spec"
+anchor = "all material. For kind `15`, slot +268 names the start"
+
+[[record.gap]]
+offset = 272
+size = 24
+note = "Parameter slot framing."
+
+[[record.field]]
+name = "end_plane"
+offset = 296
+type = "u32"
+source = "spec"
+anchor = "`ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names"
+
+[[record]]
 name = "sweep_profile_lists"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"

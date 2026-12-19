@@ -509,9 +509,24 @@ function or pattern feature in the feature order (§4) creates the part body.
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
-planes, and value `16` is an extent through all material. A feature of kind
-`15` names no side and no depth object; the decoder does not read its
-limiting planes and charges `feature.extent-unread`.
+planes or a start plane and an end face, and value `16` is an extent through
+all material. For kind `15`, slot +268 names the start
+`ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names
+an end reference plane, which can be tilted to the profile plane. Otherwise,
++296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
+side `1` or `2`. All these
+offsets count from the function-name end, before the multiple-profile shift.
+
+A missing slot, a zero start reference, a reference outside the cluster, or
+a limiting plane or end face of another class leaves the feature unresolved
+with `feature.extent-unread`. The decoder requires exactly one end operand. For two planes, it compares
+intersection heights along the profile normal over the sketch curves. A
+perpendicular plane, coincident limits, or an order change inside the profile
+leaves the feature unresolved with `feature.extent-unread`. Otherwise the
+lower plane starts the span. For an end face without a plane comparison,
+side `2` keeps the start plane first; side `1` reverses the limits. The face
+limit keeps a native pick with the proxy identifier. Both forms charge
+`feature.limit-planes-assumed` for the limit reading and native face pick.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -535,6 +550,33 @@ When a profile has points on both sides of the axis, the decoder assumes
 positive rotation for side `2` and negative rotation for side `1`, and charges
 `feature.revolve-sense-assumed`. A partial turn with such a profile stays
 unresolved. An edit from a full turn to a partial turn requires a side choice.
+
+Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
+`CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 200 | `u32` identifier of the limiting `CLSID_JMTopologyProxy` |
+| 228 | `u32` identifier of a `ReferencePlaneObject` |
+| 280 | `f64` finite depth in metres |
+| 288 | three `f64` direction components |
+
+The topology proxy has the vertex geometry class of §7.6. Its geometry
+record stores the model point in metres. The key-point object does not
+store a second model point. The feature keeps its side value at name-end
++ 128. The decoder uses `Limit::ToPoint`, with the stored model position
+and a native vertex pick that names the proxy object. It charges
+`feature.key-point-pick-assumed` because the proxy identifier is used as
+the pick name and its portable persistent topology reference is unresolved.
+With side `3` the object names one point and the feature names no second
+limit. The decoder reads a symmetric extent whose limit is that point and
+charges `feature.key-point-sides-assumed`: side `3` extends every other
+extruded extent equally to both sides.
+A missing extent or vertex slot, a zero reference, or a reference outside
+the cluster leaves the feature unresolved with `feature.extent-unread`.
+The retained finite depth does not replace the point limit. A wrong extent
+or proxy class, a wrong geometry class, or a non-finite point leaves the
+feature unresolved with `feature.extent-unread`.
 
 ### 6.3 Depth
 
@@ -690,6 +732,15 @@ identifiers after the end of its function name:
 | 208 | the extent kind (§6.2) |
 | 236 | the side (§6.2) |
 | 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
+
+The decoder reads hole extent kind `14` as `Limit::Next`, with
+`feature.hole-extent-assumed`. This reading applies the extent enumeration
+in §6.2 to the hole slot at name-end + 208. It does not use the retained
+finite depth as a limit. Other unlisted extent kinds stay unresolved.
+
+The decoder reads hole side `3` as drilling against the profile normal,
+with `feature.hole-side-assumed`. This assumption is specific to holes;
+side `3` retains its two-sided meaning for extruded features (§6.2).
 
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
