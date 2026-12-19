@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -291,6 +292,7 @@ pub(crate) struct Feature {
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
+    pub(crate) length_unit: Option<UnitSymbol>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) features: Vec<Feature>,
     pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
@@ -1183,6 +1185,27 @@ enum Read {
     Unmapped(&'static str),
 }
 
+fn length_unit(part: &Part21) -> Option<UnitSymbol> {
+    let mut formats = part.instances.values().filter(|record| {
+        record.name == "MEASUREMENTFORMATPAIR"
+            && record.arg(0).and_then(Value::as_str) == Some("Distance Format")
+    });
+    let pair = formats.next()?;
+    if formats.next().is_some() {
+        return None;
+    }
+    let format = part.of(pair.arg(1)?.as_ref()?, "MEASUREMENTFORMAT")?;
+    let segments = format.arg(0)?.refs()?;
+    let [segment] = segments.as_slice() else {
+        return None;
+    };
+    let segment = part.of(*segment, "MEASUREMENTSEGMENTFORMAT")?;
+    match (segment.arg(6)?.as_str()?, segment.arg(10)?.as_real()?) {
+        ("\"", 25.4) => Some(UnitSymbol::In),
+        _ => None,
+    }
+}
+
 /// Reads the feature history, or `None` where the stream names another schema
 /// or holds no part state context.
 pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
@@ -1210,6 +1233,7 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         axis_at: BTreeMap::new(),
         history: History {
             document_subtype: document_subtype(part),
+            length_unit: length_unit(part),
             ..History::default()
         },
     };

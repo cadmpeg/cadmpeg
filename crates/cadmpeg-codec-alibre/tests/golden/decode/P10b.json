@@ -2591,11 +2591,13 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
-          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -2895,7 +2897,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -3358,7 +3360,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4664bd91aab12d6118d826d035cca453f0e81c43d1d46fef9cb41c2bf6225844",
+    "content_digest": "eefdb5d848172787d5680bade55a5cba1e040ea39f50da684f6174557e823a2b",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

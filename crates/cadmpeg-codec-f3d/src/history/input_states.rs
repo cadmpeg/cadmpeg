@@ -191,7 +191,12 @@ fn bind_placement_faces(
 fn placement_face(scope: &DesignParameterScope, histories: &[AsmHistory]) -> Option<i64> {
     let construction = scope.hole_construction()?;
     let selection = construction.face_selection.as_ref()?;
-    if !selection.historical_face_candidates.is_empty() {
+    let previous = effective_scope_previous_history_state_id(scope, histories)?;
+    if selection
+        .historical_face_candidates
+        .iter()
+        .any(|candidate| candidate.historical.state_ids.contains(&previous))
+    {
         return None;
     }
     placement_plane(scope, histories)
