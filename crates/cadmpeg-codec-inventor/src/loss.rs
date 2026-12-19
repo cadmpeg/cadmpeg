@@ -379,6 +379,8 @@ pub(crate) enum InventorLossCode {
     AssemblyOccurrenceNameBlockUnattributed,
     /// Extended level-of-detail table fields have no neutral interpretation.
     AssemblyLodTableUnattributed,
+    /// An external-reference record ends in a name and a u32 that have no neutral interpretation.
+    AssemblyReferenceTrailerUnattributed,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -678,6 +680,7 @@ impl InventorLossCode {
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
             Self::AssemblyLodTableUnattributed => "assembly.lod-table-unattributed",
+            Self::AssemblyReferenceTrailerUnattributed => "assembly.reference-trailer-unattributed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceNameBlockUnattributed => {
                 "assembly.occurrence-name-block-unattributed"
@@ -743,6 +746,7 @@ impl InventorLossCode {
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
             | Self::AssemblyLodTableUnattributed
+            | Self::AssemblyReferenceTrailerUnattributed
             | Self::AssemblyOccurrenceNameBlockUnattributed
             | Self::RsePmDcRecordUnread
             | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
@@ -1150,6 +1154,7 @@ mod tests {
                 "assembly.occurrence-record-unread",
                 "assembly.occurrence-name-block-unattributed",
                 "assembly.lod-table-unattributed",
+                "assembly.reference-trailer-unattributed",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

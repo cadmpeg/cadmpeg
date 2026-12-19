@@ -664,6 +664,9 @@ struct Operand<'a> {
 }
 
 const F64_EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
+/// Relative distance below which the stored start and end points of an ellipse edge coincide, so the
+/// edge is closed and states no traversal.
+const ELLIPSE_CLOSED_RELATIVE: f64 = 1e-9;
 
 fn stored_equal(first: &Value, second: &Value) -> bool {
     if std::ptr::eq(first, second) {
@@ -984,7 +987,64 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
             )?;
             unit(cross(axis, sub(mid, center)))?
         }
-        other => return Err(format!("{other} input edges are not supported yet")),
+        "ELLIPSE" => {
+            let center = vector(
+                curve.get("origin").ok_or("ellipse center is missing")?,
+                1000.0,
+            )?;
+            let normal = unit(vector(
+                curve.get("normal").ok_or("ellipse normal is missing")?,
+                1.0,
+            )?)?;
+            let major = unit(vector(
+                curve
+                    .get("majorAxis")
+                    .ok_or("ellipse major axis is missing")?,
+                1.0,
+            )?)?;
+            let radius = |key: &str| {
+                super::number(curve, key)
+                    .ok()
+                    .filter(|r| *r > 0.0)
+                    .map(|r| r * 1000.0)
+                    .ok_or_else(|| format!("ellipse {key} is missing or not positive"))
+            };
+            let (a, b) = (radius("majorRadius")?, radius("minorRadius")?);
+            let minor = cross(normal, major);
+            let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+            let local = |point: [f64; 3]| {
+                let offset = sub(point, center);
+                (dot(offset, major), dot(offset, minor))
+            };
+            let scale = [start, mid, end, center]
+                .iter()
+                .flatten()
+                .map(|n| n.abs())
+                .fold(1.0_f64, f64::max);
+            let gap = sub(end, start);
+            if dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale {
+                return Err("a closed ellipse edge does not state its traversal direction".into());
+            }
+            let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
+            let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
+            let (from, to) = (angle(local(start)), angle(local(end)));
+            let (x, y) = local(mid);
+            let forward = turn(from, angle((x, y))) < turn(from, to);
+            let sense = if forward { 1.0 } else { -1.0 };
+            let (along_major, along_minor) = (-sense * a * y / b, sense * b * x / a);
+            unit([0, 1, 2].map(|i| along_major * major[i] + along_minor * minor[i]))?
+        }
+        other => {
+            let mut stored: Vec<&str> = curve
+                .as_object()
+                .map(|fields| fields.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            stored.sort_unstable();
+            return Err(format!(
+                "{other} input edges have no tangent rule; the stored curve fields are [{}]",
+                stored.join(", ")
+            ));
+        }
     };
     Ok(EdgeSample {
         edge: text(edge, "id")?.to_owned(),

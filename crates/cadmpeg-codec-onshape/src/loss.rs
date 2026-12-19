@@ -30,6 +30,8 @@ pub(super) enum OnshapeLossCode {
     RegionCrossingOrderAssumed,
     RegionBoundaryInferred,
     RegionTiedLoopsAssumed,
+    RegionAlternateUnread,
+    RegionQueryEmpty,
     VariableEvaluated,
     VariableAmbiguous,
     PartNotMatched,
@@ -95,6 +97,8 @@ impl OnshapeLossCode {
             Self::RegionCrossingOrderAssumed => "sketch.region-crossing-order-assumed",
             Self::RegionBoundaryInferred => "sketch.region-boundary-inferred",
             Self::RegionTiedLoopsAssumed => "sketch.region-tied-loops-assumed",
+            Self::RegionAlternateUnread => "sketch.region-alternate-unread",
+            Self::RegionQueryEmpty => "sketch.region-query-empty",
             Self::PlaneNotSupported => "plane.not-supported",
             Self::PlaneAxisAssumed => "plane.in-plane-axis-assumed",
             Self::MoveFaceNative => "move-face.native",
@@ -196,6 +200,14 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::ExternalReferenceMismatch.code(),
             "external.reference-mismatch"
+        );
+        assert_eq!(
+            OnshapeLossCode::RegionAlternateUnread.code(),
+            "sketch.region-alternate-unread"
+        );
+        assert_eq!(
+            OnshapeLossCode::RegionQueryEmpty.code(),
+            "sketch.region-query-empty"
         );
     }
 }
