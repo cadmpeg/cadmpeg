@@ -1174,7 +1174,9 @@ impl PlaneBindings {
             routes.push(format!(
                 "{} take the plane that the plane reference of the object before them in the lane \
                  names, and neither their own object nor a plane object that the plane pointer of \
-                 their sketch names holds a plane record the decoder reads ({borrowed})",
+                 their sketch names holds a plane record the decoder reads, and the object before \
+                 them in the lane is not a reference plane whose frame the decoder reads \
+                 ({borrowed})",
                 borrowed.count(),
             ));
         }

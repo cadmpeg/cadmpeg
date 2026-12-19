@@ -114,3 +114,14 @@ fn proxies_of_563_and_575_bytes_read_by_their_geometry_record() {
         assert!((line.length - 40.0).abs() <= EPS_MM);
     }
 }
+
+#[test]
+fn key_point_requires_the_vertex_geometry_class() {
+    let mut bytes = vec![0_u8; 40];
+    bytes[..16].copy_from_slice(&[
+        0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a, 0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2,
+    ]);
+    assert!(super::key_point(&bytes).is_some());
+    bytes[0] = 0x74;
+    assert!(super::key_point(&bytes).is_none());
+}

@@ -1305,6 +1305,12 @@ reader records `sketch.region-boundary-inferred`. More than one gap, no choice,
 several choices and a crossing curve refuse. Regions from more than one sketch
 stay unsupported.
 
+A region query can list one whole, untrimmed edge of a closed source loop. When
+the directed side of the edge lies inside the loop, the region is that loop
+with the loops directly inside it as holes, and the reader records
+`sketch.region-boundary-inferred`. A directed side outside the loop, loops
+nested more than one level, and an open divider that is not isolated refuse.
+
 Source loops can tie: more than two non-construction curves end at one
 vertex, as where rectangles share a corner and overlap along a line. The
 curves then form no separate rings. A query `qSketchRegion(sketch, true)` that

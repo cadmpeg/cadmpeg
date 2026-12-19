@@ -137,11 +137,15 @@ fn assemble_listed(group: Vec<u8>, mut extra: Vec<Object>, listed: &[u32]) -> Ve
             body: part_body("JMProtrusionFunction"),
         });
     }
+    let mut listed = listed.to_vec();
+    if extra.iter().any(|object| object.id == PLANE) {
+        listed.push(PLANE);
+    }
     objects.push(Object {
         id: 5000,
         form: 4,
         flags: 0,
-        body: navigator_body([1, 2, 3], listed),
+        body: navigator_body([1, 2, 3], &listed),
     });
     objects.append(&mut extra);
     objects.sort_by_key(|object| object.id);
@@ -239,4 +243,30 @@ pub(crate) fn mirror_document_listing(spec: &MirrorSpec<'_>, listed: &[u32]) -> 
         });
     }
     assemble_listed(group, extra, listed)
+}
+
+pub(crate) fn fast_mirror_document(seed: u32, part_form: u16, plane_form: u16) -> Vec<u8> {
+    let mut group = group_body();
+    put_words(&mut group, 106, &[FAST_PART]);
+    put_words(&mut group, 337, &[seed]);
+    let mut plane = vec![0; 61 - 8];
+    put_reals(&mut plane, 13, &[0.02, 0.0, 0.0]);
+    put_reals(&mut plane, 37, &[1.0, 0.0, 0.0]);
+    assemble(
+        group,
+        vec![
+            Object {
+                id: FAST_PART,
+                form: part_form,
+                flags: 0,
+                body: part_body_with_profile("JMFastMirrorFunction", 68, PLANE),
+            },
+            Object {
+                id: PLANE,
+                form: plane_form,
+                flags: 0,
+                body: plane,
+            },
+        ],
+    )
 }

@@ -957,7 +957,11 @@ two-sided mode or the references of a reference mode?
 `dim_type` `21` model dimension. A `FROM_NONE | TO_ANGLE` mode with one
 360-degree angular dimension is a full turn. `eb 20 04 00 00` selects a
 symmetric angle mode. A recipe, repeated mode, or matching full-turn carrier
-geometry does not supply the trim magnitude.
+geometry does not supply the trim magnitude. The choice-vector bytes before
+the angle dimension are the same for a full turn and for a partial angle; the
+angle value differs only in the `dim_type` `21` dimension. A partial angle also
+leaves the internal-centerline axis path unresolved when the section holds no
+unique `u=0` line, and the full-turn carrier axis rule does not apply to it.
 
 **Need.** Identify the direction state and the side-value and reference
 owners before constructing a partial angular interval. Missing values do not
@@ -1127,6 +1131,16 @@ linked source/result surfaces. Repeat with a curved wall to bind the control
 independently of planar offset reconstruction and to establish which source
 face sense belongs to the state before the shell.
 
+**Known (removed faces).** A class-928 row whose bytes carry no
+`geoms_affected` roster states no removed surface identifier. The shell then
+keeps its removed-face selection unread, although the open face of the result
+body is visible in the transferred geometry. Choosing the removed face from the
+result body is a selection by geometry and is not made.
+
+**Need (removed faces).** Save one shell of the same body with the removed face
+changed between saves, in a version whose row stores no `geoms_affected`
+roster. The changed bytes show which field holds the removed-face identifier.
+
 ### DE-46. Material side of a flat sheet wall
 
 **Question.** Which stored field states whether a flat sheet wall's material lies along, opposite, or symmetric about its section normal?
@@ -1141,7 +1155,15 @@ face sense belongs to the state before the shell.
 
 **Known.** Class `952` form `0` defines a flange wall. Owner-bound dimensions can include unequal type-`1` lengths and unequal type-`9` distances. A type alone does not select height or relief. The affected-edge array states a roster, with no established attachment role. A type-`10` angle supplies the assumed bend sweep in degrees.
 
-**Need.** Save a flat wall with one flange. Change only its height, then only its attachment edge. Compare the dimension references in the feature production and the edge references against the affected-edge roster. Repeat with a sketched flange section and with a second attachment edge. Change only corner-relief size and compare its dimension reference. Change only bend radius, height datum, and bend direction in separate saves.
+Each `dim_array` element stores an attribute word between its owner identifier and its `dim_dat_ptr` compound. A flange owns type-`1` elements with the attribute pair `21 20` or `21 c1` and other type-`1` elements with the pair `01 20`. Only the first group follows the wall height: its stored value equals the distance from the outer face of the base to the wall tip, it changes when only the height changes, and the measured body agrees. The type-`10` angle carries the same first attribute byte. The type-`1` elements with first byte `01` do not follow the height. A flange whose height datum differs from the default stores the height as a type-`2` element with first byte `21`, and the measured wall tip then lies the sheet thickness beyond the stored value. The stored type does not state which datum option was chosen.
+
+A corner relief of a flange with two attachment edges stores its size as one type-`9` element. Its value changes when only the relief size changes. A change of only the corner gap adds one type-`9` element that holds the gap. The decoded body of these saves does not show the relief, so the body cannot confirm either element. The affected-edge roster gains two edges and one geometry identifier when a second attachment edge is added. It does not change when only height, angle, relief size, or gap change.
+
+A part-width flange stores its offsets as type-`9` elements without the first attribute byte `21`: one element for a width set from one corner, two for offsets from both ends. The stored width is absent. The roster changes with the width mode.
+
+No single save changes only the attachment edge, so no stored field is proved to select it. The roster states several edges and no element marks one of them.
+
+**Need.** Save a flat wall with one flange. Change only its attachment edge to a different edge of the same face, then to an edge of another face, and compare the roster and the feature production for the field that follows the edge. Repeat with a sketched flange section. Save the flange with each height datum option in turn, keeping height 20, to map the type and attribute word to the option. Save a flange with the bend radius set by the flange and not by the sheet, and compare its type-`3` element and attribute word. Save a corner relief of each shape with the same size to learn which elements the shape disables. Change only bend direction in a separate save.
 
 ## 4. Topology and appearance
 
@@ -1872,9 +1894,25 @@ part.
 
 **Question.** Which bytes place a class-923 datum plane whose `NovisGeom` plane row states no prototype or a prototype `local_sys` that the plane-frame rule does not admit, or whose feature owns no plane row?
 
-**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar slots and no prototype. Some datum features own no plane row at all. These datums state no plane, and their parent references stay unread.
+**Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar slots and no prototype. Some datum features own no plane row at all. A parent table can identify more than one resolved plane with different normals. Two zero scalar slots do not select a normal or identify a signed distance constraint. A body plane through the origin does not supply that reference selector. A prototype outside a complete counted row bound has no unique row association; a bound prototype still requires an admitted `local_sys` frame.
 
-**Need.** A model with one such datum, saved with its parent plane offset by a known distance and then by a second distance, so that the changed bytes show which field holds the offset and which row holds the placed plane.
+**Need.** Separate controlled saves for an absent owned plane row, a two-slot `NovisGeom` row without a prototype, and a prototype frame outside the admitted plane-frame grammar. Build one datum parallel to one resolved parent plane. Save at zero offset and at two distinct signed offsets with the parent fixed. Then translate only the parent and save again. Compare the datum definition, dimension owner, parent-reference table, counted plane-row bounds, prototype frame, and body-face plane equations. Repeat with the datum normal reversed and with a second parent constraint. These changes must distinguish an absolute plane coordinate from a signed parent-relative distance and identify the reference that selects the parent and its orientation.
+
+### DE-52. Depth, direction and end condition of a protrusion that has only an operation state
+
+**Question.** Which bytes state the profile, direction, depth and end condition of a Protrusion whose feature id appears only in the `MdlStatus` operation-state list?
+
+**Known.** Such a Protrusion owns no feature definition, section transform, entity table, feature row, geometry table or surface row. Later features own the surface rows and definitions of the body. When the operation-state record admits the `protextrude` recipe, the decoder states the operation as an extrude with its output and leaves profile, direction, span and origin unstated; an operation name alone, with no admitted recipe, leaves the feature Native (`creo_prt.md` §6). An extrude whose section definition and cap-plane or other resolved extent evidence exist states a depth, direction and end condition that equal the body's face offsets along the sketch normal. Other recipe-only extrudes, such as a `cutextrude` operation state without a resolved definition or cap planes, can also leave direction and extent unresolved.
+
+**Need.** A part with one extruded protrusion, saved first with the depth at a known value and again with a second value, so that the changed bytes show which record holds the depth for such a protrusion. A model in which the first protrusion owns its definition would also show whether the missing records follow from a later regeneration.
+
+### DE-53. Edges that a round or chamfer replaces
+
+**Question.** Which stored field names the edges that a class-913 round or a class-914 chamfer replaces, given that the `edgs_affected` roster can omit them?
+
+**Known.** `creo_prt.md` §6 reads an agreed `edgs_affected` roster as the edge selection of the feature. The roster lists edges of the faces named in `geoms_affected`. The generated blend face and its `crv_array` rows state the faces that the blend meets. The edge that joins two of those faces in the feature's input body is the edge that the blend replaces, and a feature-local topology row can state that edge although the roster does not list its identifier. A round blend's tangent edges can carry type byte `8`; a chamfer face has no such marker. The decoder keeps the roster as the selection and does not choose an edge by face adjacency or by order.
+
+**Need.** Save a box with one edge rounded, then with a different single edge rounded, then with two edges, and again for a chamfer of one edge. Compare the stored arrays of each save. The save in which the roster changes with the edge, or a second array that changes with it, names the selection field. A roster that is the same for different edges states that the field is elsewhere.
 
 ### DE-56. Hole state rows that own no geometry
 
