@@ -190,7 +190,6 @@ fn loss_facts_keep_their_channel_order() {
         stream: 1,
         kind: 9,
         count: 1,
-        untransferred_links: Vec::new(),
     });
     facts.native.push(XtLoss::CarrierBlendSubtypeAssumed {
         stream: 2,
@@ -218,7 +217,6 @@ fn loss_facts_keep_their_channel_order() {
         stream: 1,
         kind: 9,
         count: 2,
-        untransferred_links: Vec::new(),
     });
     assert_eq!(facts.primary.len(), 2);
 }
@@ -487,52 +485,24 @@ fn a_late_spun_support_binds_its_pcurve_as_the_angle_then_the_profile_parameter(
     assert_eq!(line.direction().as_raw(), &Point2::new(0.0, 1.0));
 }
 
-#[test]
-fn geometric_owner_losses_name_only_links_without_carriers() {
-    use crate::test_support::sequence::{sequence_of, F};
-
-    let point = vec![F::I(0), F::P(1), F::P(1), F::P(1), F::P(1), F::V([0.0; 3])];
-    let (bytes, _) = sequence_of(&[
-        (29, 3, point.clone()),
-        (29, 4, point),
-        (141, 2, vec![F::P(3), F::P(1), F::P(1), F::P(4)]),
-        (141, 5, vec![F::P(1); 4]),
-    ]);
-    let primary = crate::records::PrimaryRecords::read(&bytes)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        super::untransferred_owner_links(&primary, |id| id == 3),
-        [("shared_geometry", 29, 1)]
-    );
-    assert!(super::untransferred_owner_links(&primary, |_| true).is_empty());
-    assert_eq!(
-        super::untransferred_owner_links(&primary, |_| false),
-        [("owner", 29, 1), ("shared_geometry", 29, 1)]
-    );
-}
-
 fn blend_boundary_fixture(boundary: u16) -> Vec<u8> {
     use crate::test_support::sequence::{sequence_of, F};
 
-    sequence_of(&[
-        (
-            59,
-            3,
-            vec![
-                F::I(0),
-                F::P(1),
-                F::P(1),
-                F::P(1),
-                F::P(1),
-                F::P(1),
-                F::C(b'+'),
-                F::S(boundary),
-                F::P(4),
-            ],
-        ),
-        (141, 2, vec![F::P(3), F::P(1), F::P(1), F::P(3)]),
-    ])
+    sequence_of(&[(
+        59,
+        3,
+        vec![
+            F::I(0),
+            F::P(1),
+            F::P(1),
+            F::P(1),
+            F::P(1),
+            F::P(1),
+            F::C(b'+'),
+            F::S(boundary),
+            F::P(4),
+        ],
+    )])
     .0
 }
 
@@ -590,16 +560,11 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
                 surface.weight(2, v).unwrap(),
             ]
         );
-        assert!(super::untransferred_owner_links(&primary, |id| id == bound.index()).is_empty());
         assert!(super::blend_boundary_curve(&geometry, 2).is_none());
         let mut owner_only = blend_boundary_decode(geometry.clone(), boundary);
         with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut owner_only)).unwrap();
         assert!(owner_only.ir.geometry.curves.is_empty());
         assert_eq!(owner_only.stats.counts.nurbs_curves, 0);
-        assert_eq!(owner_only.losses.primary.len(), 1);
-        assert!(owner_only.losses.primary[0]
-            .to_string()
-            .contains("no emitted geometry that uses it"));
         let mut carrier_only = blend_boundary_decode(geometry.clone(), boundary);
         add_blend_boundary_consumer(&mut carrier_only);
         carrier_only.ir.geometry.edges.clear();
@@ -609,10 +574,6 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
             .unwrap();
         assert_eq!(carrier_only.ir.geometry.curves, original);
         assert_eq!(carrier_only.stats.counts.nurbs_curves, 0);
-        assert_eq!(
-            carrier_only.losses.primary[0].to_string(),
-            owner_only.losses.primary[0].to_string()
-        );
         let mut decoded = blend_boundary_decode(geometry, boundary);
         add_blend_boundary_consumer(&mut decoded);
         with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
@@ -620,11 +581,6 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
         assert_eq!(
             decoded.ir.geometry.curves[1].geometry.solved(),
             Some(&cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve))
-        );
-        assert!(
-            matches!(decoded.losses.primary.as_slice(), [XtLoss::PrimaryFamilyUnread {
-            kind: 141, untransferred_links, ..
-        }] if untransferred_links.is_empty())
         );
         assert_eq!(decoded.stats.counts.nurbs_curves, 1);
         let report = cadmpeg_ir::validate::validate_neutral(&decoded.ir).unwrap();
@@ -639,37 +595,20 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
 }
 
 #[test]
-fn blend_boundary_without_solved_cache_keeps_owner_loss() {
+fn blend_boundary_without_solved_cache_transfers_no_curve() {
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::ProceduralSurfaceId;
 
-    let bytes = blend_boundary_fixture(0);
-    let primary = crate::records::PrimaryRecords::read(&bytes)
-        .unwrap()
-        .unwrap();
     let geometry = SurfaceGeometry::Procedural {
         construction: ProceduralSurfaceId::mint("xt:s0:blend#4").unwrap(),
         cache: None,
     };
     assert!(super::blend_boundary_curve(&geometry, 0).is_none());
-    assert_eq!(
-        super::untransferred_owner_links(&primary, |_| false),
-        [("owner", 59, 1), ("shared_geometry", 59, 1)]
-    );
-    let loss = XtLoss::PrimaryFamilyUnread {
-        stream: 0,
-        kind: 141,
-        count: 1,
-        untransferred_links: super::untransferred_owner_links(&primary, |_| false),
-    };
-    assert!(loss.to_string().contains("solved NURBS blend cache"));
     let mut decoded = blend_boundary_decode(geometry, 0);
     add_blend_boundary_consumer(&mut decoded);
     with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
     assert_eq!(decoded.ir.geometry.curves.len(), 2);
     assert_eq!(decoded.stats.counts.nurbs_curves, 0);
-    assert_eq!(decoded.losses.primary.len(), 1);
-    assert_eq!(decoded.losses.primary[0].to_string(), loss.to_string());
 }
 
 fn blend_boundary_decode(
@@ -693,22 +632,13 @@ fn blend_boundary_decode(
         untyped: Vec::new(),
         remainder: Vec::new(),
         projection_issues: Vec::new(),
-        losses: XtLossFacts {
-            primary: vec![XtLoss::PrimaryFamilyUnread {
-                stream: 0,
-                kind: 141,
-                count: 1,
-                untransferred_links: vec![("owner", 59, 1), ("shared_geometry", 59, 1)],
-            }],
-            ..XtLossFacts::default()
-        },
+        losses: XtLossFacts::default(),
         stats: XtStats::default(),
         given_up: Vec::new(),
         parts: None,
         chart_edges: BTreeMap::new(),
         completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
         blend_boundaries: super::BlendBoundaries(vec![super::PendingBlendBoundary {
-            stream: 0,
             surface: Some(surface),
             curve: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
             boundary: Some(boundary),
@@ -717,7 +647,6 @@ fn blend_boundary_decode(
             )),
             offset: 0,
             retained_stream: UnknownId::mint("xt:s0:stream#0").unwrap(),
-            links: [1, 1],
         }]),
     }
 }
@@ -758,28 +687,5 @@ fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
             parameter_range: None,
             source_object: None,
         },
-    );
-}
-
-#[test]
-fn boundary_completion_keeps_unanalyzed_owner_family_loss() {
-    let mut decoded = blend_boundary_decode(
-        cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
-            construction: cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:blend#4").unwrap(),
-            cache: None,
-        },
-        0,
-    );
-    decoded.losses.primary.push(XtLoss::PrimaryFamilyUnread {
-        stream: 1,
-        kind: 141,
-        count: 1,
-        untransferred_links: Vec::new(),
-    });
-    with_decode_context(|ctx| super::complete_blend_boundaries(ctx, &mut decoded)).unwrap();
-    assert!(
-        matches!(decoded.losses.primary.as_slice(), [_, XtLoss::PrimaryFamilyUnread {
-        stream: 1, kind: 141, count: 1, untransferred_links,
-    }] if untransferred_links.is_empty())
     );
 }

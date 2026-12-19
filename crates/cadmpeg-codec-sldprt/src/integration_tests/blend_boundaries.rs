@@ -48,32 +48,7 @@ fn edge_blend_bound_reference_replaces_unknown_curve() {
         assert!(!report.findings.iter().any(|f| f.rule.as_str()
             == "carriers_parameterization.orphan-carrier"
             && f.entity.as_deref() == Some(curve.id.as_str())));
-        assert!(!result
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.message.contains("GEOMETRIC_OWNER")));
     }
-}
-
-#[test]
-fn geometric_owner_reports_no_family_loss() {
-    use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
-    let mut nodes = crate::test_support::parasolid::triangle_nodes();
-    let (records, start) = sequence_of(&[(141, 196, vec![F::P(60), F::P(1), F::P(1), F::P(60)])]);
-    nodes.raw(&records[start..records.len() - 4]);
-    let result = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&nodes.stream_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    assert!(!result.ir().geometry.points.is_empty());
-    assert!(!result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("GEOMETRIC_OWNER")));
 }
 
 #[test]

@@ -180,24 +180,21 @@ fn swept_wall_blend(
     }
     if let Some((boundary, sense)) = boundary {
         use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
-        let (records, start) = sequence_of(&[
-            (
-                59,
-                195,
-                vec![
-                    F::I(0),
-                    F::P(1),
-                    F::P(1),
-                    F::P(1),
-                    F::P(1),
-                    F::P(1),
-                    F::C(sense),
-                    F::S(boundary),
-                    F::P(blend),
-                ],
-            ),
-            (141, 196, vec![F::P(195), F::P(1), F::P(1), F::P(195)]),
-        ]);
+        let (records, start) = sequence_of(&[(
+            59,
+            195,
+            vec![
+                F::I(0),
+                F::P(1),
+                F::P(1),
+                F::P(1),
+                F::P(1),
+                F::P(1),
+                F::C(sense),
+                F::S(boundary),
+                F::P(blend),
+            ],
+        )]);
         nodes.raw(&records[start..records.len() - 4]);
     }
     nodes.stream_body()

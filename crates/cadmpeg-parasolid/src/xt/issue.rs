@@ -55,8 +55,6 @@ pub enum XtLoss {
         kind: u16,
         /// Number of that node type in the stream.
         count: u32,
-        /// Geometry links absent from the stream's carrier maps, by role and type.
-        untransferred_links: Vec<(&'static str, u16, usize)>,
     },
     /// A direct schema token names a numeric base with no established field
     /// lists.
@@ -963,34 +961,11 @@ impl std::fmt::Display for XtLoss {
                 f,
                 "node framing stops at stream byte {offset}; later nodes are not transferred"
             ),
-            Self::PrimaryFamilyUnread {
-                kind,
-                count,
-                untransferred_links,
-                ..
-            } => {
-                write!(
-                    f,
-                    "the stream frames {count} {} node(s) with no neutral transfer",
-                    node_family_name(*kind)
-                )?;
-                for (role, target, links) in untransferred_links {
-                    write!(
-                        f,
-                        "; {links} {role} link(s) to {} have no emitted carrier",
-                        node_family_name(*target)
-                    )?;
-                    if *target == 59 {
-                        write!(
-                            f,
-                            "; BLEND_BOUND transfer requires boundary_index 0 or 1 and a solved NURBS \
-                             blend cache clamped at v = 0 and v = 1 and an emitted geometry consumer; \
-                             an owner-only boundary has no emitted geometry that uses it"
-                        )?;
-                    }
-                }
-                Ok(())
-            }
+            Self::PrimaryFamilyUnread { kind, count, .. } => write!(
+                f,
+                "the stream frames {count} {} node(s) with no neutral transfer",
+                node_family_name(*kind)
+            ),
             Self::SchemaBaseUnestablished { base, offset, .. } => write!(
                 f,
                 "the stream declares schema base {base}; schema field lists are not applied \

@@ -618,13 +618,6 @@ struct StreamCarriers {
 }
 
 impl StreamCarriers {
-    fn has_carrier(&self, id: u32) -> bool {
-        self.points_by_xmt.contains_key(&id)
-            || self.surfaces_by_xmt.contains_key(&id)
-            || self.curves_by_xmt.contains_key(&id)
-            || self.pcurves_by_xmt.contains_key(&id)
-    }
-
     /// The carrier maps the trim and surface-curve bindings read and extend.
     fn bindings(&mut self) -> CarrierBindings<'_> {
         CarrierBindings {
@@ -696,7 +689,7 @@ fn decode_parsed<'a>(
     mut parsed: ParsedStreams<'a>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let mut primary_facts: Vec<XtLoss> = parsed.primary_facts();
+    let primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
         annotations: AnnotationBuilder::new(),
@@ -812,7 +805,6 @@ fn decode_parsed<'a>(
                     source_stream: StreamHandle::new(part_stream.name.clone()),
                 },
                 part_stream,
-                primary_facts.as_mut_slice(),
             )?;
         }
     }
@@ -995,7 +987,6 @@ fn decode_stream(
     budgets: &DecodeBudgets<'_>,
     pass: &StreamPass<'_, '_>,
     part_stream: &PartStream,
-    primary_facts: &mut [XtLoss],
 ) -> Result<(), CodecError> {
     // The stream projects into its own model, so every per-stream pass
     // scans only the stream's entities. The model joins the accumulated
@@ -1139,27 +1130,6 @@ fn decode_stream(
     }
     if let Some(primary) = parsed.primary(pass.si) {
         collect_blend_boundaries(state, pass, &carriers, primary)?;
-        let boundaries: BTreeSet<_> = primary
-            .nodes()
-            .filter(|node| node.kind() == 59)
-            .map(|node| node.index())
-            .collect();
-        let missing = untransferred_owner_links(primary, |id| {
-            carriers.has_carrier(id) && !boundaries.contains(&id)
-        });
-        for fact in primary_facts.iter_mut() {
-            if let XtLoss::PrimaryFamilyUnread {
-                stream,
-                kind: 141,
-                untransferred_links,
-                ..
-            } = fact
-            {
-                if *stream == pass.si {
-                    untransferred_links.clone_from(&missing);
-                }
-            }
-        }
     }
     retain_stream_record(state, pass, first_surface, first_curve)?;
     // A lane the stream's later passes completed copies to a
@@ -1234,14 +1204,12 @@ pub struct BlendBoundaries(Vec<PendingBlendBoundary>);
 
 #[derive(Debug)]
 struct PendingBlendBoundary {
-    stream: usize,
     surface: Option<SurfaceId>,
     curve: CurveId,
     boundary: Option<u16>,
     source: StreamHandle,
     offset: usize,
     retained_stream: UnknownId,
-    links: [usize; 2],
 }
 
 fn collect_blend_boundaries(
@@ -1251,16 +1219,7 @@ fn collect_blend_boundaries(
     primary: &crate::records::PrimaryRecords<'_>,
 ) -> Result<(), CodecError> {
     let host = pass.host;
-    let mut owner_links = BTreeMap::<u32, [usize; 2]>::new();
-    for owner in primary.nodes().filter(|node| node.kind() == 141) {
-        for (slot, role) in ["owner", "shared_geometry"].into_iter().enumerate() {
-            if let Some(target) = owner.pointer(role) {
-                owner_links.entry(target).or_default()[slot] += 1;
-            }
-        }
-    }
     for bound in primary.nodes().filter(|node| node.kind() == 59) {
-        let links = owner_links.get(&bound.index()).copied().unwrap_or_default();
         let surface = bound
             .pointer("blend")
             .filter(|xmt| {
@@ -1280,14 +1239,12 @@ fn collect_blend_boundaries(
             pass.ordinal,
         )?;
         state.blend_boundaries.0.push(PendingBlendBoundary {
-            stream: pass.si,
             surface,
             curve,
             boundary: bound.short("boundary"),
             source: pass.source_stream.clone(),
             offset: bound.range().start,
             retained_stream,
-            links,
         });
     }
     Ok(())
@@ -1346,7 +1303,6 @@ pub fn complete_blend_boundaries(
         .iter_mut()
         .map(|curve| (curve.id.clone(), curve))
         .collect();
-    let mut transferred = BTreeMap::<usize, [usize; 2]>::new();
     let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut decode.annotations));
     for bound in std::mem::take(&mut decode.blend_boundaries).0 {
         if !consumers.contains(bound.curve.as_str()) {
@@ -1387,58 +1343,9 @@ pub fn complete_blend_boundaries(
         }
         carrier.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry));
         decode.stats.counts.nurbs_curves += 1;
-        let counts = transferred.entry(bound.stream).or_default();
-        for (count, links) in counts.iter_mut().zip(bound.links) {
-            *count += links;
-        }
-    }
-    for fact in &mut decode.losses.primary {
-        if let XtLoss::PrimaryFamilyUnread {
-            stream,
-            kind: 141,
-            untransferred_links,
-            ..
-        } = fact
-        {
-            if let Some(counts) = transferred.get(stream) {
-                for (role, kind, count) in untransferred_links.iter_mut() {
-                    if *kind == 59 {
-                        *count -= counts[usize::from(*role == "shared_geometry")];
-                    }
-                }
-                untransferred_links.retain(|(_, _, count)| *count != 0);
-            }
-        }
     }
     decode.annotations = annotations.build();
     Ok(())
-}
-
-fn untransferred_owner_links(
-    primary: &crate::records::PrimaryRecords<'_>,
-    transferred: impl Fn(u32) -> bool,
-) -> Vec<(&'static str, u16, usize)> {
-    if !primary.nodes().any(|node| node.kind() == 141) {
-        return Vec::new();
-    }
-    let nodes: BTreeMap<_, _> = primary.nodes().map(|node| (node.index(), node)).collect();
-    let mut counts = BTreeMap::new();
-    for node in primary.nodes().filter(|node| node.kind() == 141) {
-        for role in ["owner", "shared_geometry"] {
-            let Some(id) = node.pointer(role).filter(|id| *id != 1) else {
-                continue;
-            };
-            let target = nodes.get(&id);
-            if !target.is_some_and(|node| transferred(node.index())) {
-                let kind = target.map_or(0, crate::records::primary::Node::kind);
-                *counts.entry((role, kind)).or_insert(0_usize) += 1;
-            }
-        }
-    }
-    counts
-        .into_iter()
-        .map(|((role, kind), count)| (role, kind, count))
-        .collect()
 }
 
 /// Give up each NURBS or surface record of the stream that states no

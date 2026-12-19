@@ -296,7 +296,6 @@ impl<'a> ParsedStreams<'a> {
                                 stream: ordinal,
                                 kind: *kind,
                                 count: *count,
-                                untransferred_links: Vec::new(),
                             }),
                     )
             })
