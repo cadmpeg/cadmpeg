@@ -502,9 +502,14 @@ pub(crate) enum InventorLossCode {
     AssemblyOccurrenceWithoutBlock,
     /// An assembly constraint node stores a kind that has no neutral joint
     /// mapping, or a rotational, rigid, or cylindrical joint that stores no
-    /// length value or whose copy is not a unit right-handed frame; the
-    /// constraint stays in the native records (AS-13).
+    /// length value or whose copy is not a unit right-handed frame. A
+    /// projected reference charges its own loss. The constraint stays in the
+    /// native records (AS-13).
     AssemblyConstraintKindNative,
+    /// Kind 11 is a projected reference: two sides and no parameter, and its
+    /// copies are not a decoded placement geometry. The node does not state a
+    /// placement joint and stays in the native records (AS-13).
+    AssemblyConstraintProjectionNative,
     /// An assembly constraint's two sides are a pair its kind's neutral joint
     /// mapping does not take; the constraint stays in the native records.
     AssemblyConstraintOperandsNative,
@@ -910,6 +915,7 @@ impl InventorLossCode {
             Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
             Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
             Self::AssemblyConstraintKindNative => "assembly.constraint-kind-native",
+            Self::AssemblyConstraintProjectionNative => "assembly.constraint-projection-native",
             Self::AssemblyConstraintOperandsNative => "assembly.constraint-operands-native",
             Self::AssemblyConstraintPathNative => "assembly.constraint-path-native",
             Self::AssemblyConstraintGeometryNative => "assembly.constraint-geometry-native",
@@ -1202,6 +1208,7 @@ impl InventorLossCode {
             | Self::AssemblyOccurrenceWithoutBlock => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintPathNative => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyConstraintKindNative
+            | Self::AssemblyConstraintProjectionNative
             | Self::AssemblyConstraintOperandsNative
             | Self::AssemblyConstraintLimitsNative
             | Self::AssemblyFeatureNative
@@ -1470,6 +1477,7 @@ mod tests {
                 "assembly.suppression-assumed",
                 "assembly.occurrence-without-block",
                 "assembly.constraint-kind-native",
+                "assembly.constraint-projection-native",
                 "assembly.constraint-operands-native",
                 "assembly.constraint-path-native",
                 "assembly.constraint-geometry-native",

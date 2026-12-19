@@ -123,6 +123,8 @@ pub(crate) const JOINT_OPPOSED_BIT: u32 = 0x0000_0200;
 
 /// The kind byte of a mate.
 pub(crate) const KIND_MATE: u8 = 1;
+/// The kind byte of a projected reference. It is not a placement joint.
+pub(crate) const KIND_PROJECTED: u8 = 11;
 /// The kind byte of a flush.
 pub(crate) const KIND_FLUSH: u8 = 2;
 /// The kind byte of an angle.
