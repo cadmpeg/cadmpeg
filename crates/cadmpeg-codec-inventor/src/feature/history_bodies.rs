@@ -10,9 +10,10 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
-use cadmpeg_asm::brep::inspect_with_source;
+use cadmpeg_asm::brep::inspect_with_source_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
 use cadmpeg_asm::history::walk_entity_versions;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -278,6 +279,18 @@ fn bound(
     Ok(wants)
 }
 
+/// Subtype definitions of the carrier, in byte order: the active records,
+/// then the archived revisions. A `{ref N}` in a history state names
+/// definition `N` of this table.
+fn stream_subtype_table(
+    archive: &HashMap<i64, cadmpeg_asm::sab::Record>,
+    save_format_version: Option<u32>,
+) -> SubtypeTable {
+    let mut records: Vec<&cadmpeg_asm::sab::Record> = archive.values().collect();
+    records.sort_by_key(|record| (record.offset, record.index));
+    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
+}
+
 /// Materialize the states of the bound Base and Split features of `records`
 /// and keep the bodies they name.
 pub(crate) fn build(
@@ -316,6 +329,7 @@ pub(crate) fn build(
         return Ok(built);
     };
     let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
+    let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
     let mut by_ordinal = BTreeMap::<u32, Vec<usize>>::new();
     for (index, want) in wants.iter().enumerate() {
         by_ordinal.entry(want.ordinal).or_default().push(index);
@@ -351,11 +365,11 @@ pub(crate) fn build(
             let refused = |why| indices.iter().map(|_| Err(why)).collect::<Vec<_>>();
             let (state, candidates) = if work.charge_by(work_units(versions.len())) {
                 match with_state_table(ctx, archive, versions, |state_ctx, table| {
-                    let mut brep = inspect_with_source(
+                    let mut brep = inspect_with_source_table(
                         state_ctx,
                         table,
                         bytes,
-                        Some(&header.metadata),
+                        (Some(&header.metadata), &subtypes),
                         &stream,
                         cadmpeg_asm::asm_format!("inventor"),
                     )?;
