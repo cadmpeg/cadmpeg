@@ -65,6 +65,10 @@ pub(crate) enum SolidEdgeLossCode {
     SketchUnread,
     SketchRelationsUnread,
     FeatureExtentUnread,
+    FeatureHelixThinWallNative,
+    FeatureHelixPitchInvalid,
+    FeatureHelixTaperSideAssumed,
+    FeatureHelixTaperSideUnread,
     FeatureSweepScaleUnread,
     FeatureDressupUnread,
     FeatureThreadUnread,
@@ -305,6 +309,10 @@ impl SolidEdgeLossCode {
                 "feature.folder-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
+            Self::SketchRelationsUnread => {
+                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -312,6 +320,22 @@ impl SolidEdgeLossCode {
             Self::FeatureSuppressionUnread => (
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureHelixThinWallNative => (
+                "feature.helix-thin-wall-native",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixPitchInvalid => (
+                "feature.helix-pitch-invalid",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureHelixTaperSideAssumed => (
+                "feature.helix-taper-side-assumed",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixTaperSideUnread => (
+                "feature.helix-taper-side-unread",
+                LossTaxonomy::RecordNotTyped,
             ),
             Self::FeatureSweepScaleUnread => {
                 ("feature.sweep-scale-unread", LossTaxonomy::RecordNotTyped)
@@ -405,10 +429,6 @@ impl SolidEdgeLossCode {
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
-            Self::SketchRelationsUnread => {
-                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
-            }
             Self::PrimaryStateAssumed => (
                 "partition.primary-state-assumed",
                 LossTaxonomy::DecodeDiagnostic,
