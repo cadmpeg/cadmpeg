@@ -6306,7 +6306,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `sentinel` | `u32` | little | spec | u32 `0xffffffff`, eight zero bytes, and one native byte · value `4294967295` |
+| 0 | 4 | `word` | `u32` | little | spec | a u32 word (`0xffffffff`, `0` or another value) |
 | 4 | 8 | `zeros` | `bytes[8]` | little | spec | eight zero bytes, and one native byte |
 | 12 | 1 | `native_byte` | `u8` | little | spec | one native byte |
 

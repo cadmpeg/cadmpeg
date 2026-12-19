@@ -21083,12 +21083,11 @@ size = 13
 endianness = "little"
 
 [[record.field]]
-name = "sentinel"
+name = "word"
 offset = 0
 type = "u32"
-value = 4294967295
 source = "spec"
-anchor = "u32 `0xffffffff`, eight zero bytes, and one native byte"
+anchor = "a u32 word (`0xffffffff`, `0` or another value)"
 
 [[record.field]]
 name = "zeros"
