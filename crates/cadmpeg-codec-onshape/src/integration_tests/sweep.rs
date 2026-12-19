@@ -911,7 +911,16 @@ fn a_curve_point_plane_at_a_helix_end_takes_the_frame_that_a_sketch_on_it_stores
             "{axis}"
         );
     }
+    assert!(axis_assumed(&result), "{:?}", result.report().losses);
     review::validate(result);
+}
+
+fn axis_assumed(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::PlaneAxisAssumed.matches(loss))
 }
 
 #[test]
@@ -920,5 +929,6 @@ fn a_curve_point_plane_off_the_helix_end_has_no_plane_value() {
     let plane = plane_datum(result.ir());
     assert_eq!(plane["inputs"].as_array().unwrap().len(), 2);
     assert!(plane["resolved"].is_null(), "{plane}");
+    assert!(!axis_assumed(&result), "{:?}", result.report().losses);
     review::validate(result);
 }

@@ -330,7 +330,23 @@ fn read<'a>(
                 });
             }
             Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
-                Some(planes::project(source, context))
+                let assumed = matches!(&source.read, Read::Plane(plane) if plane.axis_assumed);
+                return planes::project(source, context)
+                    .map(|operation| {
+                        let framed = matches!(
+                            &operation,
+                            FeatureOperation::Datum(datum) if matches!(
+                                &datum.element,
+                                DatumElement::Plane(plane) if plane.resolved.is_some()
+                            )
+                        );
+                        let loss = (assumed && framed).then_some((
+                            OnshapeLossCode::PlaneAxisAssumed,
+                            crate::reader::planes::HELIX_END_AXIS_ASSUMED,
+                        ));
+                        (operation, loss)
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
             }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
             Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),

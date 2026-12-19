@@ -526,6 +526,8 @@ frame that contains the computed helix end point, with a normal along the
 computed end tangent. The helix curve is a fitted spline, so the normal agrees
 with the analytic tangent within a cosine deficit of `1e-6` and the origin lies
 in the plane within `1e-3` mm. The in-plane axis is the stored sketch x axis.
+The stored attachment does not prove that axis is the datum plane's own
+in-plane axis, so the decoder charges `onshape/plane.in-plane-axis-assumed`.
 Otherwise the datum has no resolved plane value. `angle` is an angle quantity; its default is zero degrees.
 `flipNormal` and `flipAlignment` default to false.
 `width`, `height` and `size` are display length quantities; `width` and `height`

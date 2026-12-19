@@ -191,6 +191,8 @@ fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value
 }
 
 /// The assumption a face-supported offset plane states about its in-plane axis.
+pub(super) const HELIX_END_AXIS_ASSUMED: &str = "the in-plane axis of a plane at a helix end is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
+
 pub(super) const FACE_AXIS_ASSUMED: &str = "the in-plane axis of an offset plane on a planar face is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";
