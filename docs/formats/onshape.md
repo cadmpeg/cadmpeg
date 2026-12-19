@@ -141,11 +141,12 @@ Map. Typed values have `typeName` and `value`. A Map value is an array of typed
 carry their payload in `value`.
 
 The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
-`createdBy`, `variables` and `sketchPlanes`. Each entity has `ids` and
+`featureCreations`, `variables` and `sketchPlanes`. Each entity has `ids` and
 `entityType` (`BODY`, `FACE`, `EDGE` or `VERTEX`). Optional fields carry `box`,
 `point`, `plane`, `surface`, `curve` and the body `name`. Coordinates use metres.
-`createdBy` maps feature identities to final entity identities from the
-created-by query. `variables` maps variable names to values. `sketchPlanes`
+`featureCreations` maps feature identities to final entity identities from the
+created-by query. A snapshot without `featureCreations` uses the earlier table
+name `createdBy` for the same map. `variables` maps variable names to values. `sketchPlanes`
 maps feature identities to owner sketch planes, with origin, normal and x axis.
 The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology

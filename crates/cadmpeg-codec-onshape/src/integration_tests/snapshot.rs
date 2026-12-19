@@ -55,6 +55,31 @@ fn invalid_snapshot_falls_back_with_named_loss() {
     }
 }
 
+#[test]
+fn feature_creations_and_the_earlier_created_by_name_read_the_same_snapshot() {
+    let legacy = fixture("hole");
+    let snapshot = |table: Option<&str>| {
+        let mut snapshot = json!({"schemaVersion":1,"entityIds":[],"entities":[],"variables":{},"sketchPlanes":{}});
+        if let Some(table) = table {
+            snapshot[table] = json!({});
+        }
+        decode(&with_snapshot(&legacy, snapshot))
+    };
+    let unreadable = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| OnshapeLossCode::SnapshotUnreadable.matches(loss))
+    };
+    let current = snapshot(Some("featureCreations"));
+    let earlier = snapshot(Some("createdBy"));
+    assert!(!unreadable(&current));
+    assert!(!unreadable(&earlier));
+    assert_eq!(wire(&current)["design"], wire(&earlier)["design"]);
+    assert!(unreadable(&snapshot(None)));
+}
+
 fn with_snapshot(bytes: &[u8], snapshot: Value) -> Vec<u8> {
     members(bytes, |members| {
         members.insert(

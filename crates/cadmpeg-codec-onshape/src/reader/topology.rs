@@ -469,12 +469,7 @@ impl<'a> Inputs<'a> {
         native: &str,
         kind: OperandKind,
     ) -> Mapping<String> {
-        if let Some(created) = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.get("createdBy"))
-            .and_then(Value::as_object)
-        {
+        if let Some(created) = self.snapshot.as_ref().and_then(super::snapshot::creations) {
             let candidates: Vec<_> = self
                 .features
                 .iter()
