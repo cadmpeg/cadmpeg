@@ -42,6 +42,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "edgeRadiusObject_c" => |r| feature::edgeradius(r),
         "edgeParamsObject_c" => |r| feature::edgeparams(r),
         "faceRadiusObject_c" => |r| feature::faceradius(r),
+        "featRadiusObject_c" => |r| feature::loopradius(r),
         "gcCurvatureObject_c" => |r| config::curvature(r),
         "gcXhatch_c" => |r| config::xhatch(r),
         "mbBodyImportIDMaps_c" => |r| feature::idmaps(r),
