@@ -457,7 +457,7 @@ fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
 
 #[test]
 fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
-    for change in [0, 1, 2, 4, 5, 7, 8] {
+    for change in [0, 1, 4, 5, 7, 8] {
         let mut records = records(38, &[31, 37]);
         match change {
             0 => {
@@ -466,13 +466,6 @@ fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
                 });
             }
             1 => records[0].name = "face".into(),
-            2 => records.push(attribute(
-                12,
-                2,
-                38,
-                "NMx_Matched_Entity",
-                &[1, 9, -1, 7, 0],
-            )),
             3 => {
                 records[7].tokens.with_mut(|tokens| {
                     tokens[7] = Token::Long(41);
@@ -504,6 +497,24 @@ fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
             "control {change}"
         );
     }
+    // A matched attribute on an owner of another kind does not poison the
+    // edge join.
+    let mut records = records(38, &[31, 37]);
+    records.push(attribute(
+        12,
+        2,
+        38,
+        "NMx_Matched_Entity",
+        &[1, 9, -1, 7, 0],
+    ));
+    let bytes = selector_bytes(&[31, 37], &[], 29);
+    let selector = parse(View::over_retained(&bytes), 29)
+        .expect("framed")
+        .expect("selector");
+    let edges = selected(&crate::native::test_ctx(), &records, &[selector], 38)
+        .expect("no resource refusal");
+    assert_eq!(edges[&9].owner, 1);
+    assert!(!edges[&9].qualifier_assumed);
 }
 
 pub(crate) fn fixture(
@@ -601,6 +612,7 @@ pub(crate) fn fixture(
             item,
             geometry: sample,
             faces: None,
+            qualifier_assumed: false,
             fitted: false,
         },
     );
@@ -1052,6 +1064,7 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
                 item: first.item,
                 geometry: first.geometry.clone(),
                 faces: None,
+                qualifier_assumed: false,
                 fitted: false,
             };
             if change != 1 {

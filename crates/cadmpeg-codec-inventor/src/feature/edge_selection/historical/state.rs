@@ -242,6 +242,7 @@ fn resolve(
                 },
                 geometry,
                 fitted,
+                qualifier_assumed: false,
             },
         );
     }

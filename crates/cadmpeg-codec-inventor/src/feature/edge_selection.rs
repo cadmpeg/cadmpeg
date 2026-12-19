@@ -45,6 +45,12 @@ pub(super) struct EdgeInventory {
     /// Why the joins have no archive records, when they have none.
     pub(super) unavailable: Option<Unavailable>,
     pub(super) faces: HashMap<(String, u32), super::face_selection::SelectedFace>,
+    /// Joined selectors whose matched owners include a matching attribute
+    /// whose qualifier is not zero.
+    pub(super) match_qualifier_assumed: usize,
+    /// Joined selectors whose generated name rests on a sweep tail outside
+    /// the verified form.
+    pub(super) sweep_tail_assumed: usize,
 }
 
 /// A carrier whose construction history holds the state before an edge
@@ -337,8 +343,11 @@ pub(super) const fn class_chain_matched_schema(schema: u32) -> bool {
     legacy_schema(schema) || schema == 43
 }
 
-/// A matching attribute with its qualifier. Qualifier 0 identifies an edge and
-/// qualifier 1 identifies a face.
+/// A matching attribute with its qualifier. The qualifier is not read for
+/// matching: an edge join reads the matching attributes of edge owners and
+/// ignores owners of another kind, and a face join reads those of face owners
+/// whatever the value and refuses an owner of another kind. A join through a
+/// value outside the owner kind's usual value is charged as an assumption.
 pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u32, i64, i64)> {
     let fields = values(record);
     let (owner, source, key, qualifier) = if class_chain_matched_schema(schema) {
@@ -379,12 +388,10 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
     ))
 }
 
-fn matched(record: &Record, schema: u32) -> Option<(u32, u32, i64)> {
-    let (source, key, owner, qualifier) = matched_qualified(record, schema)?;
-    (qualifier == 0).then_some((source, key, owner))
-}
-
-fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
+/// The generated name of a naming attribute, and whether the name rests on a
+/// sweep tail outside the verified form: a role outside 10 and 18, or
+/// trailing integers other than seven zeros.
+fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
     if legacy_schema(schema) && (schema != 41 || !custom(record)) {
         return legacy_generated(record, schema);
     }
@@ -397,18 +404,17 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
     else {
         return None;
     };
-    if *owner < 0
-        || *associative_id < 0
-        || !match family.as_str() {
-            "INV_NMX_GEN_TAG" => tail.is_empty() && matches!(role, 2 | 10 | 18),
-            "INV_NMX_SWEEPGENERATED_TAG" => {
-                tail.len() == 7
-                    && tail.iter().all(|token| matches!(token, Token::Long(0)))
-                    && matches!(role, 10 | 18)
-            }
-            _ => false,
+    let (admitted, tail_assumed) = match family.as_str() {
+        "INV_NMX_GEN_TAG" => (tail.is_empty() && matches!(role, 2 | 10 | 18), false),
+        "INV_NMX_SWEEPGENERATED_TAG" => {
+            let verified = matches!(role, 10 | 18)
+                && tail.len() == 7
+                && tail.iter().all(|token| matches!(token, Token::Long(0)));
+            (matches!(role, 10 | 18 | 4106), !verified)
         }
-    {
+        _ => (false, false),
+    };
+    if *owner < 0 || *associative_id < 0 || !admitted {
         return None;
     }
     Some((
@@ -419,13 +425,15 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
             associative_id: *associative_id,
             role: *role,
         },
+        tail_assumed,
     ))
 }
 
 /// A generated edge name of a schema-38, 40, 41, or 42 carrier. A name with one
 /// source pair carries the same generator, associative identifier, and role
-/// as the `ATTRIB_CUSTOM` name of a schema-44 carrier.
-fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
+/// as the `ATTRIB_CUSTOM` name of a schema-44 carrier. The returned flag
+/// states that the name rests on a sweep tail outside the verified form.
+fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName, bool)> {
     let family = legacy_family(record)?;
     let fields = values(record);
     let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Long(stored_schema), Token::Long(1), Token::Long(generator), Token::Long(-1), Token::Long(associative_id), Token::Long(0), Token::Long(role), tail @ ..] =
@@ -436,14 +444,15 @@ fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
     if *owner < 0 || *associative_id < 0 || *stored_schema != i64::from(schema) {
         return None;
     }
-    let admitted = match family {
-        "NMx_Generated_Brep_tag" => tail.is_empty() && matches!(role, 2 | 10 | 18),
+    let (admitted, tail_assumed) = match family {
+        "NMx_Generated_Brep_tag" => (tail.is_empty() && matches!(role, 2 | 10 | 18), false),
         "NMx_Sweep_Generated_Brep_tag" => {
-            tail.len() == 7
-                && tail.iter().all(|token| matches!(token, Token::Long(0)))
-                && matches!(role, 10 | 18)
+            let verified = matches!(role, 10 | 18)
+                && tail.len() == 7
+                && tail.iter().all(|token| matches!(token, Token::Long(0)));
+            (matches!(role, 10 | 18 | 4106), !verified)
         }
-        _ => false,
+        _ => (false, false),
     };
     if !admitted {
         return None;
@@ -456,6 +465,7 @@ fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
             associative_id: *associative_id,
             role: *role,
         },
+        tail_assumed,
     ))
 }
 
@@ -465,43 +475,68 @@ fn is_edge(record: &Record) -> bool {
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "edge"))
 }
 
+/// The generated-name join of one segment: the name of each selector, the
+/// number of joined selectors whose matched owners include a matching
+/// attribute whose qualifier is not zero, and the number whose name rests on
+/// a sweep tail outside the verified form.
 fn names(
     records: &[Record],
     selectors: &[Selector],
     schema: u32,
-) -> HashMap<u32, Option<EdgeName>> {
+) -> (HashMap<u32, Option<EdgeName>>, usize, usize) {
     let edges: HashSet<_> = records
         .iter()
         .filter(|record| is_edge(record))
         .filter_map(|record| i64::try_from(record.index).ok())
         .collect();
-    let mut matches: HashMap<(u32, u32), HashSet<i64>> = HashMap::new();
+    let mut matches: HashMap<(u32, u32), HashMap<i64, bool>> = HashMap::new();
     let mut generated_names: HashMap<i64, HashSet<EdgeName>> = HashMap::new();
+    let mut tail_assumed_owners: HashSet<i64> = HashSet::new();
     for record in records {
-        if let Some((source, key, owner)) = matched(record, schema) {
+        if let Some((source, key, owner, qualifier)) = matched_qualified(record, schema) {
             if edges.contains(&owner) {
-                matches.entry((source, key)).or_default().insert(owner);
+                matches
+                    .entry((source, key))
+                    .or_default()
+                    .entry(owner)
+                    .and_modify(|assumed| *assumed |= qualifier != 0)
+                    .or_insert(qualifier != 0);
             }
         }
-        if let Some((owner, name)) = generated(record, schema) {
+        if let Some((owner, name, tail_assumed)) = generated(record, schema) {
             generated_names.entry(owner).or_default().insert(name);
+            if tail_assumed {
+                tail_assumed_owners.insert(owner);
+            }
         }
     }
-    unique_index(selectors.iter().filter_map(|selector| {
+    let mut match_qualifier_assumed = 0usize;
+    let mut sweep_tail_assumed = 0usize;
+    let joined = unique_index(selectors.iter().filter_map(|selector| {
         let owners = matches.get(&(selector.source, selector.key))?;
         let mut candidates = HashSet::new();
-        for owner in owners {
+        let mut qualifier_assumed = false;
+        let mut tail_assumed = false;
+        for (owner, assumed) in owners {
             let names = generated_names.get(owner)?;
             if names.len() != 1 {
                 return None;
             }
+            qualifier_assumed |= *assumed;
+            tail_assumed |= tail_assumed_owners.contains(owner);
             candidates.extend(names.iter().cloned());
         }
         let mut candidates = candidates.into_iter();
         let name = candidates.next()?;
-        (name.generator == selector.generator && candidates.next().is_none())
-            .then_some((selector.source, name))
-    }))
+        if name.generator == selector.generator && candidates.next().is_none() {
+            match_qualifier_assumed += usize::from(qualifier_assumed);
+            sweep_tail_assumed += usize::from(tail_assumed);
+            Some((selector.source, name))
+        } else {
+            None
+        }
+    }));
+    (joined, match_qualifier_assumed, sweep_tail_assumed)
 }
 
 /// Whether `EdgeInventory` collects corner `generated_sources` for a carrier
@@ -747,7 +782,8 @@ pub(super) fn inventory(
             ..EdgeInventory::default()
         });
     }
-    let names = names(&records, &selectors, carrier.schema);
+    let (names, match_qualifier_assumed, sweep_tail_assumed) =
+        names(&records, &selectors, carrier.schema);
     let geometry = if sample_geometry {
         geometry::selected(&records, &selectors, &names, carrier.schema)
             .into_iter()
@@ -771,6 +807,8 @@ pub(super) fn inventory(
         input_state: std::cell::RefCell::default(),
         unavailable,
         faces,
+        match_qualifier_assumed,
+        sweep_tail_assumed,
     })
 }
 
@@ -1061,6 +1099,19 @@ pub(crate) fn native_losses(
     losses.extend(historical::generator_losses(inventory, operations));
     losses.extend(historical::secondary_losses(inventory, operations));
     losses.extend(historical::fitted_losses(inventory, operations));
+    losses.extend(historical::qualifier_losses(inventory, operations));
+    if inventory.edge_inputs.match_qualifier_assumed > 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!(
+            "{} generated edge name join(s) read a matching attribute whose last integer is not zero; the join assumes that the qualifier does not change the matched edge.",
+            inventory.edge_inputs.match_qualifier_assumed
+        )));
+    }
+    if inventory.edge_inputs.sweep_tail_assumed > 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureEdgeSweepTailAssumed.note(format!(
+            "{} generated edge name join(s) rest on a sweep generated name whose role or trailing integers differ from the verified form; the join assumes that they do not change the named edge.",
+            inventory.edge_inputs.sweep_tail_assumed
+        )));
+    }
     losses
 }
 

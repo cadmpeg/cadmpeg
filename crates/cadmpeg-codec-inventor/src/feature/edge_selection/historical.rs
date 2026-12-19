@@ -145,6 +145,9 @@ pub(in crate::feature) struct SelectedEdge {
     /// Entity indexes of the two faces that use the owner, when the edge has
     /// exactly one matched owner and its coedge ring holds two distinct faces.
     pub(in crate::feature) faces: Option<[i64; 2]>,
+    /// A matched owner carries a matching attribute whose qualifier is not
+    /// zero.
+    pub(in crate::feature) qualifier_assumed: bool,
     /// Whether the geometry samples the fitted spline approximation of a
     /// procedural carrier.
     pub(in crate::feature) fitted: bool,
@@ -173,10 +176,20 @@ pub(in crate::feature) fn selected(
         .filter_map(|(index, record)| Some((index, record?)))
         .collect::<HashMap<_, _>>();
     let subtypes = SubtypeTable::from_records(records);
-    let mut matches = HashMap::<(u32, u32), HashSet<i64>>::new();
+    let mut matches: HashMap<(u32, u32), HashMap<i64, bool>> = HashMap::new();
     for record in records {
-        if let Some((source, key, owner)) = super::matched(record, schema) {
-            matches.entry((source, key)).or_default().insert(owner);
+        if let Some((source, key, owner, qualifier)) = super::matched_qualified(record, schema) {
+            if by_index
+                .get(&owner)
+                .is_some_and(|record| super::is_edge(record))
+            {
+                matches
+                    .entry((source, key))
+                    .or_default()
+                    .entry(owner)
+                    .and_modify(|assumed| *assumed |= qualifier != 0)
+                    .or_insert(qualifier != 0);
+            }
         }
     }
     let selectors = unique_index(selectors.iter().map(|selector| (selector.source, selector)));
@@ -188,12 +201,12 @@ pub(in crate::feature) fn selected(
         let Some(owners) = matches.get(&(selector.source, selector.key)) else {
             continue;
         };
-        let Some(owner) = owners.iter().min().copied() else {
+        let Some(owner) = owners.keys().min().copied() else {
             continue;
         };
         // The lowest-index owner supplies the baseline and the emitted
         // geometry, whatever the order in which the owners were matched.
-        let mut ordered = owners.iter().copied().collect::<Vec<_>>();
+        let mut ordered = owners.keys().copied().collect::<Vec<_>>();
         ordered.sort_unstable();
         let mut geometry = None::<super::geometry::EdgeGeometry>;
         let mut fitted = false;
@@ -239,6 +252,7 @@ pub(in crate::feature) fn selected(
                 } else {
                     None
                 },
+                qualifier_assumed: owners.values().any(|assumed| *assumed),
                 fitted,
             },
         ));
@@ -755,6 +769,21 @@ pub(super) fn secondary_losses(
         Vec::new()
     } else {
         vec![crate::loss::InventorLossCode::FeatureEdgeSelectorSecondaryAssumed.note(format!("{count} feature(s) select an input edge through a selector with secondary names; the selection assumes that these names do not change the source-index and key join to the matched edge."))]
+    }
+}
+
+/// One note counting the features that select an input edge through a
+/// matching attribute whose qualifier is not zero.
+pub(super) fn qualifier_losses(
+    inventory: &crate::feature::FeatureInventory,
+    operations: &Operations,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    match features_selecting(
+        operations,
+        &Joins::of(inventory).ids(None, |edge| edge.qualifier_assumed),
+    ) {
+        0 => Vec::new(),
+        count => vec![crate::loss::InventorLossCode::FeatureEdgeMatchQualifierAssumed.note(format!("{count} feature(s) select an input edge through a matching attribute whose last integer is not zero; the selection assumes that the qualifier does not change the matched edge."))],
     }
 }
 
