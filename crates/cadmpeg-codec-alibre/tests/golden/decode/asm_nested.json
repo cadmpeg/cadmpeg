@@ -7791,7 +7791,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_cylinder: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component asm_cylinder: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -7875,7 +7875,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_two/asm_box: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component asm_two/asm_box: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -7947,7 +7947,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_two/asm_cylinder: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component asm_two/asm_cylinder: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
