@@ -546,6 +546,27 @@ fn a_boolean_with_a_feature_script_version_tag_still_decodes() {
 }
 
 #[test]
+fn boolean_tools_keep_their_deterministic_ids_beside_a_query_string() {
+    let bytes = part_studio("derived", |document| {
+        document["features"][3] = feature(
+            "Cut",
+            "booleanBodies",
+            json!([
+                {"parameterId":"operationType","value":"UNION"},
+                {"parameterId":"tools","queries":[
+                    {"queryString":"query=makeQuery(id + \"Plate\", \"SWEPT_BODY\", EntityType.BODY, {});",
+                     "deterministicIds":["inserted","base"]}
+                ]},
+            ]),
+        );
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Cut");
+    assert_eq!(operation["kind"], "combine");
+    validate(result);
+}
+
+#[test]
 fn a_two_direction_extrude_states_its_second_extent_without_the_legacy_loss() {
     let bytes = part_studio("plate-fillet", |document| {
         let extrude = &mut document["features"][1];
