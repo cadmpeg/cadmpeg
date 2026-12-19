@@ -3918,11 +3918,18 @@ state.
 
 The caps of an extrusion carry the end-face roles (`moEndFaceSurfIdRep_c` 40 or
 `moEndFace3IntSurfIdRep_c` 81) with the extrusion's identifier and end `0` or `1`
-as their first own value. In the state stored after the extrusion, the edges of
-a cap lie, along the extrusion's direction, over the sketch curves that bound the
-regions it extrudes, in a plane parallel to the sketch's; where the sketch's
+as their first own value. In the state stored after the extrusion, a cap can lie
+in a plane parallel to the sketch's with each of its edges over one sketch curve
+along the sketch normal. Such a cap bounds the regions that the extrusion
+extrudes. The start cap of an extrusion that starts on the sketch plane is such a
+cap, and so are both caps of an undrafted extrusion along the sketch normal. The
+end cap of a drafted extrusion, the caps of a drafted mid-plane extrusion, a cap
+that is not planar or not parallel to the sketch (an extrusion that ends at a
+face or a vertex), and a cap whose edges lie over no sketch curve or over several
+are not. The decoder reads the start caps where the state holds
+them, else the end caps. Where the caps it reads are such caps and the sketch's
 curves bound other regions too, the decoder picks the regions that the caps
-bound.
+bound. Otherwise it keeps the pick of the whole sketch.
 
 A single-face component selection that supplies only the source and local
 identity selects a face only when that pair has one distinct current target.

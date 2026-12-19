@@ -3,10 +3,11 @@
 //! bound (§6.1 "Profiles and regions").
 //!
 //! An extrusion of selected contours extrudes some regions of its sketch. Its
-//! start and end caps carry the end-face identity of the extrusion, and the
-//! edges of a cap lie, along the extrusion's direction, over the sketch curves
-//! that bound the extruded regions. In the state the file stores after the
-//! extrusion no later feature has changed the caps.
+//! start and end caps carry the end-face identity of the extrusion. A cap in a
+//! plane parallel to the sketch's whose edges each lie, along the sketch
+//! normal, over one sketch curve bounds the extruded regions; the end cap of a
+//! drafted extrusion or a cap on a face the extrusion ends at is rejected. In the state the file
+//! stores after the extrusion no later feature has changed the caps.
 
 use std::collections::HashMap;
 

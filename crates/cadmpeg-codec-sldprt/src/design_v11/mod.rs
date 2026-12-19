@@ -955,6 +955,10 @@ pub(crate) fn project(
             states::between::Between::default(),
         )
     };
+    losses.extend(typed::extrude_profiles_differ(
+        &typed.extrude_profiles_differ,
+        &timeline.features,
+    ));
     if let Some(flat) = sheet_metal::flat_timeline(&timeline) {
         containers.push(flat);
     }
