@@ -69,6 +69,9 @@ pub(crate) enum SolidEdgeLossCode {
     SketchPolynomialAssumed,
     SketchDeletedMemberAssumed,
     FeatureExtentUnread,
+    FeatureKeyPointPickAssumed,
+    FeatureKeyPointSidesAssumed,
+    FeatureLimitPlanesAssumed,
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
     FeaturePlaneUnread,
@@ -147,6 +150,8 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
+    FeatureHoleExtentAssumed,
+    FeatureHoleSideAssumed,
     ScaleBodyUnread,
     ScaleOriginUnread,
     ScaleFactorInvalid,
@@ -335,6 +340,18 @@ impl SolidEdgeLossCode {
                 "feature.profile-combination-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureKeyPointSidesAssumed => (
+                "feature.key-point-sides-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureLimitPlanesAssumed => (
+                "feature.limit-planes-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureKeyPointPickAssumed => (
+                "feature.key-point-pick-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureHelixThinWallNative => (
                 "feature.helix-thin-wall-native",
                 LossTaxonomy::RecordNotTyped,
@@ -357,6 +374,13 @@ impl SolidEdgeLossCode {
             Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
             Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureHoleSideAssumed => {
+                ("feature.hole-side-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FeatureHoleExtentAssumed => (
+                "feature.hole-extent-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::FeatureThreadDepthAssumed => (
                 "feature.thread-depth-assumed",
                 LossTaxonomy::DecodeDiagnostic,

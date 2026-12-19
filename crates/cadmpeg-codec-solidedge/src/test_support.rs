@@ -778,7 +778,7 @@ fn feature_with_streams(
 }
 
 /// The class names of [`extent_document`], by form.
-pub(crate) const EXTENT_CLASSES: [&str; 17] = [
+pub(crate) const EXTENT_CLASSES: [&str; 19] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
     "CLSID_JMGroup",
@@ -796,11 +796,15 @@ pub(crate) const EXTENT_CLASSES: [&str; 17] = [
     "Double Value Object",
     "CLSID_JDim",
     "CLSID_JMRefAxis",
+    "CLSID_JMKeyPointExtent",
+    "CLSID_JMTopologyProxy",
 ];
 
 /// An object a feature's parameter slot names.
 #[derive(Clone, Copy)]
 pub(crate) enum Slot {
+    /// A key-point extent that names a vertex proxy with a model point in metres.
+    KeyPoint([f64; 3]),
     /// The slot holds `0`.
     Empty,
     /// A `Double Value Object` with this value.
@@ -845,6 +849,11 @@ fn dim_body(p: usize, target: u32, repeat: u32, value: f64) -> Vec<u8> {
 
 fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     let (form, body) = match slot {
+        Slot::KeyPoint(_) => {
+            let mut body = vec![0_u8; 360 - 8];
+            put_words(&mut body, 200, &[id + 1000]);
+            (17, body)
+        }
         Slot::Empty => return None,
         Slot::Double(value) => (14, value.to_le_bytes().to_vec()),
         Slot::Dim(value) => (15, dim_body(148, 7, 7, value)),
@@ -864,6 +873,90 @@ fn slot_object(id: u32, slot: Slot) -> Option<Object> {
         flags: 0,
         body,
     })
+}
+
+/// [`extent_document`] of an extent between two planes, each a point in
+/// metres and a normal.
+pub(crate) fn limit_plane_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+) -> Vec<u8> {
+    limit_extent_document(function, frame, members, planes, EndLimits::PLANE, 1)
+}
+
+/// The side and the end operands of [`limit_extent_document`].
+#[derive(Clone, Copy)]
+pub(crate) struct EndLimits {
+    pub(crate) side: f64,
+    pub(crate) plane: bool,
+    pub(crate) face: bool,
+}
+
+impl EndLimits {
+    pub(crate) const PLANE: Self = Self {
+        side: 2.0,
+        plane: true,
+        face: false,
+    };
+}
+
+pub(crate) fn limit_extent_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+    limits: EndLimits,
+    count: usize,
+) -> Vec<u8> {
+    let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
+    let base = body.len() - 72 - 4;
+    let end = base + 20 * (count - 1);
+    body.resize(end + 304, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = EXTENT_SET + u32::try_from(index).unwrap() * 1000;
+        let at = base + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, set + 100, members));
+    }
+    for (after, id, value) in [
+        (100, SLOT_OBJECT, 15.0),
+        (128, SLOT_OBJECT + 3, limits.side),
+    ] {
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        extra.extend(slot_object(id, Slot::Double(value)));
+    }
+    for (id, after, (point, normal)) in [
+        (SLOT_OBJECT + 1, 268, planes[0]),
+        (SLOT_OBJECT + 2, 296, planes[1]),
+    ] {
+        if after == 296 && !limits.plane {
+            continue;
+        }
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        let mut plane = vec![0_u8; 61 - 8];
+        put_reals(&mut plane, 13, &point);
+        put_reals(&mut plane, 37, &normal);
+        extra.push(Object {
+            id,
+            form: 0,
+            flags: 0,
+            body: plane,
+        });
+    }
+    if limits.face {
+        let id = SLOT_OBJECT + 4;
+        body[end + 240..end + 244].copy_from_slice(&id.to_le_bytes());
+        extra.push(Object {
+            id,
+            form: 18,
+            flags: 0,
+            body: vec![],
+        });
+    }
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
 
 /// A document with one feature of `function` whose profile is a group of
@@ -902,32 +995,23 @@ pub(crate) fn extent_document_with_streams(
             let at = end + after;
             body[at..at + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(object);
+            if let Slot::KeyPoint(point) = slot {
+                let mut proxy = vec![0_u8; 16];
+                proxy.extend_from_slice(&[0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
+                proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2]);
+                for value in point {
+                    proxy.extend_from_slice(&value.to_le_bytes());
+                }
+                extra.push(Object {
+                    id: id + 1000,
+                    form: 18,
+                    flags: 0,
+                    body: proxy,
+                });
+            }
         }
     }
     feature_with_streams(body, extra, &EXTENT_CLASSES, streams)
-}
-
-/// A `CustomPropertyVariableInfo` stream that lists `records` as (index,
-/// value) pairs (§15.1). The table states `count` records.
-pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&count.to_le_bytes());
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    for &(index, value) in records {
-        let mut record = [0_u8; 24];
-        let key = if index < 4 {
-            ((index - 1) << 24) | 2
-        } else {
-            index << 24
-        };
-        record[0..4].copy_from_slice(&key.to_le_bytes());
-        record[4..8].copy_from_slice(&index.to_le_bytes());
-        record[8..12].copy_from_slice(&(1000 + index).to_le_bytes());
-        record[12..14].copy_from_slice(&1_u16.to_le_bytes());
-        record[16..24].copy_from_slice(&value.to_le_bytes());
-        bytes.extend_from_slice(&record);
-    }
-    bytes
 }
 
 /// A feature of `count` profiles. Profile `broken` has a frame without a
@@ -996,6 +1080,29 @@ pub(crate) fn multi_profile_extent_document(
         }
     }
     feature_with_groups(body, extra, &EXTENT_CLASSES)
+}
+
+/// A `CustomPropertyVariableInfo` stream that lists `records` as (index,
+/// value) pairs (§15.1). The table states `count` records.
+pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&count.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    for &(index, value) in records {
+        let mut record = [0_u8; 24];
+        let key = if index < 4 {
+            ((index - 1) << 24) | 2
+        } else {
+            index << 24
+        };
+        record[0..4].copy_from_slice(&key.to_le_bytes());
+        record[4..8].copy_from_slice(&index.to_le_bytes());
+        record[8..12].copy_from_slice(&(1000 + index).to_le_bytes());
+        record[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        record[16..24].copy_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&record);
+    }
+    bytes
 }
 
 /// The class names of [`dressup_document`], by form.

@@ -42,6 +42,28 @@
 
 **Need.** Save a base part with one standalone profile. Save separate copies with only the profile geometry changed, only its plane changed, and only its visibility changed. Save another copy that consumes that profile in an extrusion. Compare the navigator entries and profile references to establish ownership and state. Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record. For a part copy, establish the source selection, placement, mirror controls, link state and result-body association: start with one asymmetric source body and a destination with one linked part copy at its default placement. Save the source and destination, then save the unchanged destination again. Make each variant from the first destination, with exactly one change: translate along one axis; rotate about one axis; change uniform scale; enable each mirror control separately; disable the source link; replace the source with a second document; select a different source body. Export the destination result for each variant. Also edit one source parameter and rebuild the linked destination. Compare the feature, referenced objects, document-link streams and result-body association. Use the unchanged second save to exclude save noise.
 
+A protrusion or cutout of extent kind `72` names a `CLSID_JMKeyPointExtent` object
+at name-end + 184. The object names a vertex topology proxy at offset 200
+and a reference plane at offset 228; its finite depth is at offset 280 and
+its direction is at offset 288. The decoder reads the vertex position and
+keeps a point limit with a native proxy pick (§6.2). Need the persistent
+reference from that proxy to the upstream vertex under parameter edits
+and feature suppression, and the role of the plane reference.
+Extent kind `15` uses a start reference plane at +268 and an end reference
+plane at +296, or zero at +296 and an end-face topology proxy at +240.
+The side slot holds `1` or `2`. The end reference plane
+can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+Need the persistent reference from the end-face proxy to its upstream face
+under parameter edits and feature suppression.
+Hole extent kind `14` uses the §6.2 next-face reading with
+`feature.hole-extent-assumed`. Other unlisted kinds require their limiting
+operands. To locate them, save a base part with one finite hole and copies
+that change only its extent to next face, between two faces, and to a key
+point. Repeat for one protrusion and one cutout. For each limiting selection,
+save one further copy that changes only the selected face or point. Supply
+STEP exports and verify the selections after reopen. Keep all other feature
+parameters fixed.
+
 ### DR-1097. Body role values and the position of body records
 
 **Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, and what is the layout of a body record whose byte 3 is not `0x84`?

@@ -10,7 +10,10 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
+use cadmpeg_ir::design::construction::{
+    kinds, AxisValue, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    Relation, Subject,
+};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::SketchId;
@@ -21,7 +24,7 @@ use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, SolidOutput, SymmetricMeasure, Targets,
 };
 use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
+    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -32,7 +35,8 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
-    double_value, extent_slots, hole_slots, multi_profile_slots, ref_axis, revolve_slots,
+    between_planes_slots, double_value, extent_slots, hole_slots, key_point_extent,
+    multi_profile_slots, ref_axis, revolve_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -58,8 +62,9 @@ const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 
 /// The extent-kind values (§6.2).
 pub(crate) const KIND_FINITE: f64 = 13.0;
-const KIND_THROUGH_NEXT: f64 = 14.0;
+pub(crate) const KIND_THROUGH_NEXT: f64 = 14.0;
 const KIND_FROM_TO: f64 = 15.0;
+const KIND_KEY_POINT: f64 = 72.0;
 pub(crate) const KIND_THROUGH_ALL: f64 = 16.0;
 /// The side values (§6.2).
 pub(crate) const SIDE_AGAINST: f64 = 1.0;
@@ -70,6 +75,10 @@ const SIDE_BOTH_THROUGH: f64 = 6.0;
 
 /// A stored enumeration value equals its code within this distance.
 pub(crate) const EPS_CODE: f64 = 1e-9;
+/// Minimum absolute cosine between a limiting plane normal and the profile normal.
+const EPS_LIMIT_PARALLEL: f64 = 1e-9;
+/// Two limiting planes are at least this far apart, in millimetres.
+const EPS_LIMIT_DISTANCE: f64 = 1e-6;
 /// A stored axis direction has unit length within this distance.
 const EPS_AXIS_UNIT: f64 = 1e-6;
 /// A profile point lies on the axis when its sense value is within this
@@ -289,15 +298,233 @@ fn length(metres: f64) -> Result<Dimension<Length>, String> {
         .ok_or_else(|| "a stored length is not finite".to_owned())
 }
 
+fn key_point_limit(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Limit<Length>, String> {
+    let (extent, class) = named(
+        cluster,
+        types,
+        slot(object, end, DEPTH_AFTER_NAME)?,
+        "key point extent",
+    )?;
+    if class != "CLSID_JMKeyPointExtent" {
+        return Err(format!("the key point extent object is of class {class}"));
+    }
+    let proxy_id = slot(&extent, 0, key_point_extent::VERTEX)?;
+    let (proxy, class) = named(cluster, types, proxy_id, "limiting vertex")?;
+    if class != "CLSID_JMTopologyProxy" {
+        return Err(format!("the limiting vertex object is of class {class}"));
+    }
+    let point = crate::proxy::key_point(proxy.bytes)
+        .and_then(|p| FinitePoint3::new(Point3::new(p.x, p.y, p.z)))
+        .ok_or("the limiting vertex has no finite point of the vertex class")?;
+    let pick = Picked {
+        target: PickTarget::Native { within: None },
+        context: None,
+        native: Some(cadmpeg_ir::design::names::NativeName {
+            codec: cadmpeg_ir::codec_id!("solidedge"),
+            value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(proxy_id)]),
+        }),
+        domain: None,
+        witness: Some(Witness {
+            point: Some(point),
+            direction: None,
+            endpoints: None,
+            frame: None,
+            curves: Vec::new(),
+            surface: None,
+            body: None,
+        }),
+        resolved: None,
+        resolution: None,
+    };
+    Ok(Limit::ToPoint(Construction::<kinds::Point> {
+        inputs: vec![ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(Selection {
+                at: Anchor::Input,
+                picks: Picks::Named(
+                    Members::new(vec![pick])
+                        .map_err(|_| "the limiting vertex selection is invalid")?,
+                ),
+                native: None,
+            })),
+            value: None,
+            reversed: None,
+        }],
+        resolved: Some(point),
+        ..construction::empty()
+    }))
+}
+
+/// The span of extent kind `15` from its start plane to its end plane or end
+/// face (§6.2).
+fn between_planes(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    frame: &FrameValue,
+    profiles: &[Profile],
+    against: bool,
+) -> Result<Span<Length>, String> {
+    let plane_id = slot(object, end, between_planes_slots::END_PLANE)?;
+    let face_id = slot(object, end, between_planes_slots::END_FACE)?;
+    if (plane_id == 0) == (face_id == 0) {
+        return Err("exactly one end plane or end face must be set".to_owned());
+    }
+    let read_plane = |id| {
+        let (plane, class) = named(cluster, types, id, "limiting plane")?;
+        if class != crate::patterns::PLANE_CLASS {
+            return Err(format!("the limiting plane object is of class {class}"));
+        }
+        crate::reference_planes::plane(&plane)
+    };
+    let start = read_plane(slot(object, end, between_planes_slots::START_PLANE)?)?;
+    let normal = Vector3::from(frame.z_axis);
+    let height = |plane: &Construction<kinds::Plane>| {
+        let value = plane
+            .resolved
+            .as_ref()
+            .ok_or("the limiting plane has no position")?;
+        let n = Vector3::from(value.normal);
+        let denominator = n.dot(normal);
+        if denominator.abs() <= EPS_LIMIT_PARALLEL {
+            return Err("a limiting plane is perpendicular to the profile plane");
+        }
+        let gradient = Vector3::new(-n.x / denominator, -n.y / denominator, -n.z / denominator);
+        let origin = value.origin.get();
+        Ok((
+            n.dot(Vector3::new(origin.x, origin.y, origin.z)) / denominator,
+            gradient,
+        ))
+    };
+    let first = height(&start)?;
+    let mut start = Limit::ToPlane(start);
+    let (mut stop, swap) = if plane_id != 0 {
+        let plane = read_plane(plane_id)?;
+        let second = height(&plane)?;
+        let gradient = Vector3::new(
+            second.1.x - first.1.x,
+            second.1.y - first.1.y,
+            second.1.z - first.1.z,
+        );
+        let constant = second.0 - first.0;
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut include = |value: f64| {
+            low = low.min(value);
+            high = high.max(value);
+        };
+        for profile in profiles {
+            for point in &profile.points {
+                include(constant + gradient.dot(*point));
+            }
+            for arc in &profile.arcs {
+                let base = constant + gradient.dot(arc.centre);
+                let (u, v) = (gradient.dot(arc.u), gradient.dot(arc.v));
+                let at = |t: f64| base + u * t.cos() + v * t.sin();
+                include(at(arc.start));
+                include(at(arc.start + arc.sweep));
+                let peak = v.atan2(u);
+                for t in [peak, peak + std::f64::consts::PI] {
+                    if (t - arc.start).rem_euclid(std::f64::consts::TAU) <= arc.sweep {
+                        include(at(t));
+                    }
+                }
+            }
+        }
+        if !low.is_finite()
+            || !high.is_finite()
+            || (low <= EPS_LIMIT_DISTANCE && high >= -EPS_LIMIT_DISTANCE)
+        {
+            return Err(
+                "the limiting planes meet in the profile or have no established order".to_owned(),
+            );
+        }
+        (Limit::ToPlane(plane), high < 0.0)
+    } else {
+        let (_, class) = named(cluster, types, face_id, "end face")?;
+        if class != "CLSID_JMTopologyProxy" {
+            return Err(format!("the end face object is of class {class}"));
+        }
+        let pick = Picked {
+            target: PickTarget::Native { within: None },
+            context: None,
+            native: Some(cadmpeg_ir::design::names::NativeName {
+                codec: cadmpeg_ir::codec_id!("solidedge"),
+                value: cadmpeg_ir::design::names::NativeNameValue::Integers(vec![i64::from(
+                    face_id,
+                )]),
+            }),
+            domain: None,
+            witness: None,
+            resolved: None,
+            resolution: None,
+        };
+        (
+            Limit::ToGeometry {
+                target: Selection {
+                    at: Anchor::Input,
+                    picks: Picks::Named(
+                        Members::new(vec![pick])
+                            .map_err(|_| "the end face selection is invalid")?,
+                    ),
+                    native: None,
+                },
+                offset: None,
+                extend: None,
+                far: None,
+            },
+            against,
+        )
+    };
+    if swap {
+        std::mem::swap(&mut start, &mut stop);
+    }
+    Ok(Span::Between {
+        start: Box::new(start),
+        end: Box::new(stop),
+    })
+}
+
+/// The frame of the placed sketch `id`.
+fn sketch_frame(ir: &CadIr, id: &SketchId) -> Option<FrameValue> {
+    let sketch = ir.design.sketches.iter().find(|sketch| &sketch.id == id)?;
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        return None;
+    };
+    plane.resolved.clone()
+}
+
+/// The profiles of a protrusion or cutout: the sketches and the geometry of
+/// the profiles that read, and the count of the stored run.
+#[derive(Clone, Copy)]
+struct ProfileRun<'a> {
+    sketches: &'a [SketchId],
+    geometry: &'a [Profile],
+    stored: usize,
+}
+
 fn extrude(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     object: &Object<'_>,
     end: usize,
     cut: bool,
-    profiles: &[SketchId],
-    stored: usize,
+    run: &ProfileRun<'_>,
 ) -> Result<(FeatureOperation, bool), String> {
+    let ProfileRun {
+        sketches: profiles,
+        geometry: profile_geometry,
+        stored,
+    } = *run;
     let shift = stored
         .checked_sub(1)
         .and_then(|count| count.checked_mul(crate::sketches::LOFT_SECTION_STRIDE))
@@ -321,11 +548,30 @@ fn extrude(
     .is_err();
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if is(kind, KIND_FROM_TO) {
-        return Err(
-            "the extent runs between two limiting planes (kind 15); the planes are \
-                    not read"
-                .to_owned(),
-        );
+        let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
+        if !is(side, SIDE_ALONG) && !is(side, SIDE_AGAINST) {
+            return Err("the side of extent kind 15 is not 1 or 2".to_owned());
+        }
+        let span = profile_geometry
+            .first()
+            .filter(|_| profile_geometry.len() == profiles.len())
+            .map(|profile| &profile.frame)
+            .ok_or_else(|| "the profile plane has no position".to_owned())
+            .and_then(|frame| {
+                between_planes(
+                    cluster,
+                    types,
+                    object,
+                    end,
+                    frame,
+                    profile_geometry,
+                    is(side, SIDE_AGAINST),
+                )
+            })
+            .map_err(|reason| {
+                format!("the limiting planes of extent kind 15 do not read: {reason}")
+            })?;
+        return Ok((extrusion(profiles, span, false, cut)?, profile_side_unread));
     }
     let side = double_slot(cluster, types, object, end, SIDE_AFTER_NAME, "side")?;
     let through = is(kind, KIND_THROUGH_ALL) || is(kind, KIND_THROUGH_NEXT);
@@ -353,6 +599,20 @@ fn extrude(
                 end: Box::new(Limit::Amount(amount)),
             }
         }
+    } else if is(kind, KIND_KEY_POINT) {
+        let limit = Box::new(key_point_limit(cluster, types, object, end)?);
+        if both {
+            Span::Symmetric {
+                amount: None,
+                measure: None,
+                limit: Some(limit),
+            }
+        } else {
+            Span::Between {
+                start: Box::new(Limit::AtOrigin),
+                end: limit,
+            }
+        }
     } else if through {
         let limit = || {
             if is(kind, KIND_THROUGH_ALL) {
@@ -366,27 +626,36 @@ fn extrude(
             end: Box::new(limit()),
         }
     } else {
-        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
+        return Err(format!("the extent kind {kind} is not 13, 14, 16 or 72"));
     };
     Ok((
-        FeatureOperation::Extrude(Box::new(Extrude {
-            profile: profiles_selection(profiles)?,
-            loops: None,
-            direction: Some(ExtrudeDirection::ProfileNormal {
-                reversed: Some(Dimension::Literal(against)),
-            }),
-            origin: Some(ExtrudeOrigin::ProfilePlane),
-            span: Some(span),
-            draft: None,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output: output(cut),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        extrusion(profiles, span, against, cut)?,
         profile_side_unread,
     ))
+}
+
+fn extrusion(
+    profiles: &[SketchId],
+    span: Span<Length>,
+    against: bool,
+    cut: bool,
+) -> Result<FeatureOperation, String> {
+    Ok(FeatureOperation::Extrude(Box::new(Extrude {
+        profile: profiles_selection(profiles)?,
+        loops: None,
+        direction: Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(against)),
+        }),
+        origin: Some(ExtrudeOrigin::ProfilePlane),
+        span: Some(span),
+        draft: None,
+        fit: None,
+        outside: None,
+        sheet_cut: None,
+        output: output(cut),
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
+    })))
 }
 
 /// Three consecutive `f64` of an axis object, in metres.
@@ -569,10 +838,11 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
 /// The sketch with sample points of its curves.
 pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
     let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
-    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
-        return None;
-    };
-    let frame = plane.resolved.clone()?;
+    let frame = sketch_frame(ir, &sketch.id)?;
+    Some(profile_geometry(ir, &sketch.id, frame))
+}
+
+fn profile_geometry(ir: &CadIr, id: &SketchId, frame: FrameValue) -> Profile {
     let mut points = Vec::new();
     let mut arcs = Vec::new();
     let (x, y) = (Vector3::from(frame.x_axis), Vector3::from(frame.y_axis));
@@ -581,7 +851,7 @@ pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
         .design
         .sketch_entities
         .iter()
-        .filter(|entity| entity.sketch == sketch.id)
+        .filter(|entity| &entity.sketch == id)
     {
         let EntityDefinition::Free(curve) = &entity.definition else {
             continue;
@@ -620,12 +890,12 @@ pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
             _ => {}
         }
     }
-    Some(Profile {
-        id: sketch.id.clone(),
+    Profile {
+        id: id.clone(),
         frame,
         points,
         arcs,
-    })
+    }
 }
 
 /// The object of the first listed feature that can make or change a body:
@@ -709,8 +979,17 @@ pub(crate) fn project(
                 if sketches.is_empty() {
                     return Err("no profile of the extrusion is a stated sketch".to_owned());
                 }
+                let geometry = sketches
+                    .iter()
+                    .filter_map(|id| Some(profile_geometry(ir, id, sketch_frame(ir, id)?)))
+                    .collect::<Vec<_>>();
+                let run = ProfileRun {
+                    sketches: &sketches,
+                    geometry: &geometry,
+                    stored: profiles.len(),
+                };
                 let (operation, profile_side_unread) =
-                    extrude(cluster, types, &object, end, cut, &sketches, profiles.len())?;
+                    extrude(cluster, types, &object, end, cut, &run)?;
                 if profile_side_unread {
                     losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                         "feature object {:#x}: the profile side does not read; the feature keeps its profiles and extent and leaves its members unstated",
@@ -725,6 +1004,38 @@ pub(crate) fn project(
                         entry.object,
                         profiles.len()
                     )));
+                }
+                if matches!(&operation, FeatureOperation::Extrude(extrude)
+                    if matches!(&extrude.span, Some(Span::Between { start, end })
+                        if matches!(start.as_ref(), Limit::ToPlane(_)) || matches!(end.as_ref(), Limit::ToPlane(_))))
+                {
+                    losses.push(SolidEdgeLossCode::FeatureLimitPlanesAssumed.note(format!(
+                        "feature object {:#x}: the start reference plane and end reference plane or topology proxy are assumed to limit the extent; an end face uses the proxy identifier as a native face pick",
+                        entry.object
+                    )));
+                }
+                let (key_point, both) = match &operation {
+                    FeatureOperation::Extrude(extrude) => match &extrude.span {
+                        Some(Span::Between { end, .. }) => {
+                            (matches!(end.as_ref(), Limit::ToPoint(_)), false)
+                        }
+                        Some(Span::Symmetric {
+                            limit: Some(limit), ..
+                        }) => (matches!(limit.as_ref(), Limit::ToPoint(_)), true),
+                        _ => (false, false),
+                    },
+                    _ => (false, false),
+                };
+                if key_point && both {
+                    losses.push(SolidEdgeLossCode::FeatureKeyPointSidesAssumed.note(format!(
+                        "feature object {:#x}: the extent to both sides is assumed to reach the key point on one side and the same distance on the other",
+                        entry.object
+                    )));
+                }
+                if key_point {
+                    losses.push(SolidEdgeLossCode::FeatureKeyPointPickAssumed.note(
+                        format!("feature object {:#x}: the key point limit uses the topology proxy identifier as a native vertex pick; its portable persistent topology reference is not resolved", entry.object)
+                    ));
                 }
                 if sketches.len() > 1 {
                     losses.push(SolidEdgeLossCode::FeatureProfileCombinationAssumed.note(

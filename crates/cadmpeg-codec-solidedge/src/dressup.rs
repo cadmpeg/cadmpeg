@@ -39,8 +39,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::construction;
 use crate::extents::{
     dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
-    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, MM_PER_M, PART_CLASS,
-    SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
+    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
+    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
@@ -50,6 +50,9 @@ use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, edge_selection, vertex_point};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
+
+/// The side value of a hole that is read as [`SIDE_AGAINST`] by assumption.
+const SIDE_ASSUMED_AGAINST: f64 = 3.0;
 
 /// The class of the hole parameters.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
@@ -426,15 +429,15 @@ fn positions(
 }
 
 /// The drilling direction of the side value: along the profile normal for
-/// side 2, against it for side 1.
+/// side 2, against it for side 1 or the assumed side 3.
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
     let normal = Vector3::from(frame.z_axis);
     let sign = if is(side, SIDE_ALONG) {
         1.0
-    } else if is(side, SIDE_AGAINST) {
+    } else if is(side, SIDE_AGAINST) || is(side, SIDE_ASSUMED_AGAINST) {
         -1.0
     } else {
-        return Err(format!("the side value {side} is not 1 or 2"));
+        return Err(format!("the side value {side} is not 1, 2 or 3"));
     };
     let resolved = UnitVector3::normalized(Vector3::new(
         sign * normal.x,
@@ -557,8 +560,10 @@ fn hole(
             Length::new(depth * MM_PER_M)
                 .ok_or_else(|| "the hole depth is not finite".to_owned())?,
         ))
+    } else if is(kind, KIND_THROUGH_NEXT) {
+        Limit::Next
     } else {
-        return Err(format!("the extent kind {kind} is not 13 or 16"));
+        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
     };
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
@@ -841,6 +846,26 @@ pub(crate) fn project(
         };
         match read {
             Ok(read) => {
+                if matches!(&read.operation, FeatureOperation::Hole(_))
+                    && double_slot(cluster, types, &object, end, SIDE_AFTER_NAME_HOLE, "side")
+                        .is_ok_and(|side| is(side, SIDE_ASSUMED_AGAINST))
+                {
+                    losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
+                        "feature object {:#x}: hole side 3 is assumed to drill against the profile normal",
+                        entry.object
+                    )));
+                }
+                let next_face = match &read.operation {
+                    FeatureOperation::Hole(hole) => matches!(hole.extent, Some(Limit::Next)),
+                    _ => false,
+                };
+                if next_face {
+                    losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
+                        "feature object {:#x}: hole extent kind 14 is assumed to end at the next \
+                         face",
+                        entry.object
+                    )));
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = read.operation;
                     if read.thread_unread {
