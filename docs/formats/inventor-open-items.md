@@ -538,9 +538,9 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Which angle sign narrows the outer boundary, and which plane keeps the profile cross-section for each drafted extent form?
 
-**Known.** Section 13 defines slot 5 as the forward taper angle and slot 28 as the opposite-side taper angle. Both parameters use radians. The v11 operation retains a drafted extrusion as native operands and reports `feature.design-operation-native`.
+**Known.** Section 13 defines slot 5 as the forward taper angle and slot 28 as the opposite-side taper angle. Both parameters use radians. A solid of extent 1 from the profile plane, with a blind slot-4 length and no opposite side, states the negation of the slot-5 angle as the end draft. The profile plane keeps the profile cross-section. Every other drafted form stays native and reports `feature.design-operation-native`.
 
-**Need.** Controlled positive and negative taper settings, with profile and result cross-sections, for profile-plane and from-plane origins and each extent form.
+**Need.** Controlled positive and negative taper, with profile and result cross-sections, for a from-plane origin, for a surface result, and for two-sided, symmetric, to-next, through-all, from-to, to, and from-plane extents.
 
 ### DE-32. Plate-and-bend face plate without relief, transition, corner, and plate-control records
 
