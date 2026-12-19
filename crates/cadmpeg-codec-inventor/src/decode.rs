@@ -6,7 +6,7 @@ mod rse_native_projection;
 
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::native::native_record_id;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
@@ -115,7 +115,7 @@ fn decode_container<'a>(
         "cfb_major_version".to_owned(),
         container.snapshot.major_version().to_string(),
     );
-    let mut document_kind = container.rse.document_kind();
+    let document_kind = container.rse.document_kind();
     let mut metadata = MetadataProjection::default();
     let mut property_sets = Vec::new();
     let mut property_sections = Vec::new();
@@ -235,7 +235,6 @@ fn decode_container<'a>(
                             property.id,
                             property_name.as_deref(),
                             scalar_value.as_deref(),
-                            &native_id,
                         );
                         if is_preview(&section.fmtid, property.id, property_name.as_deref()) {
                             if let Some((bytes, media_type)) = preview_bytes(&property.value) {
@@ -301,11 +300,6 @@ fn decode_container<'a>(
     let external_references = ufrx.external_references();
     let embedded_references = ufrx.embedded_references();
     let ufrx_occurrences = ufrx.occurrences();
-    if matches!(document_kind, DocumentKind::Unknown | DocumentKind::Mixed) {
-        if let Some(property_kind) = metadata.document_kind.take() {
-            document_kind = property_kind;
-        }
-    }
     attributes.insert(
         "document_kind".to_owned(),
         document_kind.label().to_string(),
@@ -2650,20 +2644,15 @@ fn project_root_product(
         admitted_entities,
         "admit Inventor root product",
     )?;
-    let source_name = metadata.title.as_deref().map(str::to_owned);
-    let label = metadata.title.as_deref().map(str::to_owned);
-    let description = metadata.description.as_deref().map(str::to_owned);
-    let part_number = metadata.part_number.as_deref().map(str::to_owned);
     let mut definition = ProductDefinition::root(root_product_id(), ExternalDocument::default());
     definition.kind = Some(if *document_kind == DocumentKind::Assembly {
         ProductDefinitionKind::Assembly
     } else {
         ProductDefinitionKind::Part
     });
-    definition.source_name = source_name;
-    definition.label = label;
-    definition.description = description;
-    definition.part_number = part_number;
+    definition.title.clone_from(&metadata.title);
+    definition.description.clone_from(&metadata.description);
+    definition.part_number.clone_from(&metadata.part_number);
     definition.bom_properties = cadmpeg_core::text::named_entries(
         "inventor:document:product#root",
         metadata.bom_properties.clone(),
@@ -3627,6 +3616,23 @@ fn structural_issue(
 const FMTID_SUMMARY_INFORMATION: [u8; 16] = [
     0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9,
 ];
+const FMTID_INVENTOR_SUMMARY: [u8; 16] = [
+    0x39, 0xde, 0x38, 0x3d, 0x88, 0x05, 0x14, 0x4c, 0xbb, 0x37, 0x18, 0xf4, 0xd5, 0xdd, 0x31, 0xc7,
+];
+const FMTID_DESIGN_TRACKING: [u8; 16] = [
+    0x0f, 0x3f, 0x85, 0x32, 0x44, 0x34, 0xd1, 0x11, 0x9e, 0x93, 0x00, 0x60, 0xb0, 0x3c, 0x1c, 0xa6,
+];
+const FMTID_DESIGN_TRACKING_CONTROL: [u8; 16] = [
+    0x30, 0xfb, 0x61, 0xd8, 0x36, 0x31, 0xd1, 0x11, 0x9e, 0x92, 0x00, 0x60, 0xb0, 0x3c, 0x1c, 0xa6,
+];
+
+const CONFLICT_TITLE: u8 = 1;
+const CONFLICT_AUTHOR: u8 = 2;
+const CONFLICT_DESCRIPTION: u8 = 4;
+const CONFLICT_PART_NUMBER: u8 = 8;
+const SECTION_CODE_PAGE: u32 = 1;
+const SECTION_SET_NAME: u32 = 255;
+const SECTION_LOCALE: u32 = 0x8000_0000;
 
 #[derive(Default)]
 struct MetadataProjection {
@@ -3634,8 +3640,10 @@ struct MetadataProjection {
     author: Option<String>,
     description: Option<String>,
     part_number: Option<String>,
-    document_kind: Option<DocumentKind>,
+    /// Bits set when two nonempty values of one summary field disagree.
+    conflicts: u8,
     bom_properties: BTreeMap<String, String>,
+    bom_conflicts: BTreeSet<String>,
     unmapped: usize,
 }
 
@@ -3646,48 +3654,76 @@ impl MetadataProjection {
         property_id: u32,
         name: Option<&str>,
         value: Option<&str>,
-        native_id: &str,
     ) {
         let Some(value) = value.filter(|value| !value.is_empty()) else {
             return;
         };
-        let normalized = name.map(normalize_property_name);
-        if matches!(normalized.as_deref(), Some("documentkind" | "documenttype")) {
-            self.document_kind = DocumentKind::parse_property(value);
-            if self.document_kind.is_some() {
-                return;
-            }
+        if is_section_parameter(property_id) || is_control_identifier(fmtid, property_id) {
+            return;
         }
-        let target = if fmtid == &FMTID_SUMMARY_INFORMATION && property_id == 2
-            || normalized.as_deref() == Some("title")
-        {
-            Some(&mut self.title)
-        } else if fmtid == &FMTID_SUMMARY_INFORMATION && property_id == 4
-            || matches!(normalized.as_deref(), Some("author" | "designer"))
-        {
-            Some(&mut self.author)
-        } else if fmtid == &FMTID_SUMMARY_INFORMATION && property_id == 6
-            || matches!(normalized.as_deref(), Some("description" | "comments"))
-        {
-            Some(&mut self.description)
-        } else if normalized.as_deref() == Some("partnumber") {
-            Some(&mut self.part_number)
-        } else {
-            None
-        };
-        if let Some(target) = target {
-            if target.is_none() {
-                *target = Some(value.into());
-            } else if target.as_deref() != Some(value) {
-                self.bom_properties.insert(native_id.into(), value.into());
-            }
+        if fmtid == &FMTID_INVENTOR_SUMMARY && property_id == 2 {
+            observe_unique(
+                &mut self.title,
+                &mut self.conflicts,
+                CONFLICT_TITLE,
+                value,
+                &mut self.unmapped,
+            );
+            return;
+        }
+        if fmtid == &FMTID_INVENTOR_SUMMARY && property_id == 4 {
+            observe_unique(
+                &mut self.author,
+                &mut self.conflicts,
+                CONFLICT_AUTHOR,
+                value,
+                &mut self.unmapped,
+            );
+            return;
+        }
+        if fmtid == &FMTID_DESIGN_TRACKING && property_id == 29 {
+            observe_unique(
+                &mut self.description,
+                &mut self.conflicts,
+                CONFLICT_DESCRIPTION,
+                value,
+                &mut self.unmapped,
+            );
+            return;
+        }
+        if fmtid == &FMTID_DESIGN_TRACKING && property_id == 5 {
+            observe_unique(
+                &mut self.part_number,
+                &mut self.conflicts,
+                CONFLICT_PART_NUMBER,
+                value,
+                &mut self.unmapped,
+            );
             return;
         }
         if let Some(name) = name {
-            self.bom_properties.insert(name.into(), value.into());
+            self.observe_named(name, value);
         } else {
             self.unmapped += 1;
         }
+    }
+
+    fn observe_named(&mut self, name: &str, value: &str) {
+        if self.bom_conflicts.contains(name) {
+            return;
+        }
+        if let Some(existing) = self.bom_properties.get(name) {
+            if existing == value {
+                return;
+            }
+        } else {
+            self.bom_properties
+                .insert(name.to_owned(), value.to_owned());
+            return;
+        }
+        self.bom_properties.remove(name);
+        self.bom_conflicts.insert(name.to_owned());
+        self.unmapped += 1;
     }
 
     fn apply_attributes(&self, attributes: &mut BTreeMap<String, String>) {
@@ -3701,6 +3737,40 @@ impl MetadataProjection {
                 attributes.insert(name.into(), value.clone());
             }
         }
+    }
+}
+
+fn is_section_parameter(property_id: u32) -> bool {
+    matches!(
+        property_id,
+        SECTION_CODE_PAGE | SECTION_SET_NAME | SECTION_LOCALE
+    )
+}
+
+/// Design Tracking Control properties 18 and 21 are per-document 16-byte
+/// identifiers. They stay on the property record.
+fn is_control_identifier(fmtid: &[u8; 16], property_id: u32) -> bool {
+    fmtid == &FMTID_DESIGN_TRACKING_CONTROL && matches!(property_id, 18 | 21)
+}
+
+fn observe_unique(
+    slot: &mut Option<String>,
+    conflicts: &mut u8,
+    bit: u8,
+    value: &str,
+    unmapped: &mut usize,
+) {
+    if (*conflicts & bit) != 0 {
+        return;
+    }
+    match slot {
+        Some(existing) if existing == value => {}
+        Some(_) => {
+            *slot = None;
+            *conflicts |= bit;
+            *unmapped += 1;
+        }
+        None => *slot = Some(value.to_owned()),
     }
 }
 
@@ -3727,26 +3797,17 @@ const MODEL_INFORMATION_FMTID: [u8; 16] = [
 
 fn known_property_set_fmtid(set_name: &str) -> Option<[u8; 16]> {
     match set_name {
-        "Design Tracking Control" => Some([
-            0x30, 0xfb, 0x61, 0xd8, 0x36, 0x31, 0xd1, 0x11, 0x9e, 0x92, 0x00, 0x60, 0xb0, 0x3c,
-            0x1c, 0xa6,
-        ]),
+        "Design Tracking Control" => Some(FMTID_DESIGN_TRACKING_CONTROL),
         "Inventor User Defined Properties" => Some([
             0xb8, 0xad, 0x29, 0x99, 0x07, 0x64, 0x3e, 0x41, 0xb3, 0xdc, 0xcb, 0x9a, 0xd2, 0xf5,
             0x64, 0xb7,
         ]),
-        "Inventor Summary Information" => Some([
-            0x39, 0xde, 0x38, 0x3d, 0x88, 0x05, 0x14, 0x4c, 0xbb, 0x37, 0x18, 0xf4, 0xd5, 0xdd,
-            0x31, 0xc7,
-        ]),
+        "Inventor Summary Information" => Some(FMTID_INVENTOR_SUMMARY),
         "Inventor Document Summary Information" => Some([
             0x00, 0x80, 0xf5, 0x8c, 0x66, 0xda, 0xe6, 0x4a, 0x8f, 0xf0, 0x7b, 0x58, 0x40, 0x6f,
             0xb0, 0x49,
         ]),
-        "Design Tracking Properties" => Some([
-            0x0f, 0x3f, 0x85, 0x32, 0x44, 0x34, 0xd1, 0x11, 0x9e, 0x93, 0x00, 0x60, 0xb0, 0x3c,
-            0x1c, 0xa6,
-        ]),
+        "Design Tracking Properties" => Some(FMTID_DESIGN_TRACKING),
         "_Private Model Information" => Some(MODEL_INFORMATION_FMTID),
         _ => None,
     }

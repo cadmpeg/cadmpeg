@@ -228,19 +228,11 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `DesignViewSegment` se
 
 **Question.** Which additional OLE code pages, property value types, section-directory variants, and preview payloads occur in Inventor documents, and what are their exact mappings?
 
-**Known.** The current parser handles the supported little-endian property-set header, section ranges, scalar/vector/FILETIME/BLOB/clipboard forms, UTF-16, and the admitted `encoding_rs` code-page set. Unknown typed values retain their type code and raw range digest. An unsupported code page stops the affected section. Unrecognized clipboard data retains its format and raw range digest.
+**Known.** The current parser handles the supported little-endian property-set header, section ranges, scalar/vector/FILETIME/BLOB/clipboard forms, UTF-16, and the admitted `encoding_rs` code-page set. Code page 1200 is UTF-16, code page 1252 is Windows-1252, and code page 65001 is UTF-8. All three are admitted. The Inventor summary, document-summary, design-tracking, design-tracking-control, user-defined, and model-information sets state code page 1200. Property-set FMTIDs other than those sets and the standard Windows summary sets occur, and each of their values stays on its property record with its type code. Unknown typed values retain their type code and raw range digest. An unsupported code page stops the affected section. Unrecognized clipboard data retains its format and raw range digest.
 
-**Need.** Additional code pages, typed variants, and preview encodings require exact decoding, range validation, and neutral/native mapping rules before transfer.
+**Need.** Save a document whose property section uses a code page outside the admitted set, a value type outside the scalar, vector, FILETIME, BLOB, and clipboard forms, or a preview payload whose signature is not PNG, JPEG, or GIF. Compare that section with a section of code page 1200.
 
 **Note.** When a property section has no code-page property, LPSTR and dictionary strings are decoded as Windows-1252. This reading is an assumption reported by `property-set.code-page-assumed`; the stored form does not select a default code page.
-
-### PR-02. Metadata property identity and conflict precedence
-
-**Question.** Which OLE property-set identity and precedence rule select title, author, description, part number, and document kind when multiple sections expose matching names or built-in IDs?
-
-**Known.** `MetadataProjection` accepts normalized names across property sets. It keeps the first nonempty title, author, description, or part number, but replaces the document kind whenever another parseable value is encountered. The traversal order is the only selection rule.
-
-**Need.** A canonical FMTID/property identity and conflict rule are required before metadata can select document semantics or overwrite a neutral value.
 
 ### MA-01. Additional face appearance styles
 

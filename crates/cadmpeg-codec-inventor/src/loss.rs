@@ -449,7 +449,9 @@ pub(crate) enum InventorLossCode {
     PropertySetStreamMalformed,
     /// Text uses Windows-1252 when its section has no code-page property.
     PropertySetCodePageAssumed,
-    /// Property values have no neutral metadata mapping.
+    /// A nonempty scalar property has no neutral field. Settled summary
+    /// fields, named BOM properties, section parameters, and the
+    /// design-tracking-control identifiers are outside this count.
     MetadataPropertyUnmapped,
     /// The Protein package contains no decoded appearance assets.
     ProteinAppearanceAbsent,
