@@ -29,8 +29,8 @@ use crate::construction;
 use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
-    arc_2d, circle_2d, hole_2d, line_2d, profile, profile_2d, sweep_list_entry, sweep_list_header,
-    sweep_profile_lists,
+    arc_2d, circle_2d, extent_slots, helix_options, hole_2d, hole_slots, line_2d, loft_slots,
+    profile, profile_2d, sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -53,9 +53,9 @@ pub(crate) const HOLE_2D_CLASS: &str = "CLSID_JHole2d";
 
 /// Bytes from the end of a function name to the profile identifier of the
 /// functions that consume a profile of a sketch (§5.3).
-pub(crate) const PROFILE_AFTER_NAME: usize = 72;
+pub(crate) const PROFILE_AFTER_NAME: usize = extent_slots::PROFILE;
 /// The same offset for a hole, a flange and a fast pattern.
-pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = 68;
+pub(crate) const PROFILE_AFTER_NAME_SHORT: usize = hole_slots::PROFILE;
 
 /// The profile identifiers of a swept protrusion: the trace curves, which are
 /// the path and then its guide curves, and the section profiles.
@@ -111,14 +111,14 @@ pub(crate) const SWEEP_FUNCTION: &str = "JMMultiSweepProtrusionFunction";
 pub(crate) const LOFT_FUNCTION: &str = "JMLoftedProtrusionFunction";
 /// Bytes between the section profile identifiers of a lofted protrusion
 /// (§5.3). The first section is at [`PROFILE_AFTER_NAME`].
-pub(crate) const LOFT_SECTION_STRIDE: usize = 20;
+pub(crate) const LOFT_SECTION_STRIDE: usize = sweep_list_entry::LEN;
 /// Bytes from the end of a function name to the guide count of a lofted
 /// protrusion with no section: the count is stored
 /// `LOFT_GUIDE_COUNT_BASE + LOFT_SECTION_STRIDE * n` bytes after the name for
 /// `n` sections (§5.3).
-pub(crate) const LOFT_GUIDE_COUNT_BASE: usize = 440;
+pub(crate) const LOFT_GUIDE_COUNT_BASE: usize = loft_slots::GUIDE_COUNT;
 /// Bytes from the guide count to the first guide profile identifier.
-const LOFT_GUIDE_FIRST: usize = 8;
+const LOFT_GUIDE_FIRST: usize = sweep_list_header::LEN - sweep_list_header::COUNT;
 
 /// Millimetres per metre.
 const MM_PER_M: f64 = 1000.0;
@@ -138,6 +138,7 @@ const WORD: usize = 4;
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
         "JMRevolvedProtrusionFunction" | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
+        "JMHelixProtrusionFunction" => &[helix_options::PROFILE],
         "JMHoleFunction" | "JMFlangeFunction" | "JMFastPatternFunction" => {
             &[PROFILE_AFTER_NAME_SHORT]
         }
@@ -610,6 +611,14 @@ pub(crate) fn project(
                 }
             };
             if profile.unread > 0 {
+                if let Some(feature) = ir
+                    .design
+                    .features
+                    .iter_mut()
+                    .find(|f| f.id == feature_id(entry.object))
+                {
+                    feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                }
                 losses.push(SolidEdgeLossCode::SketchUnread.note(format!(
                     "profile object {profile_id:#x} has {} curve member(s) that do not read; they \
                      are not stated",
