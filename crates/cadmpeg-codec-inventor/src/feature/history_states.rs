@@ -997,7 +997,13 @@ pub(crate) fn project(
     let schema_assumed = schema_assumed(&records, &closed.index);
     let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
     let part_keys = super::step_effects::part_solid_keys(inputs.kernel_links, carrier);
-    let step_effects = super::step_effects::classify(ctx, closed, &records, &part_keys)?;
+    let step_effects = super::step_effects::classify(
+        ctx,
+        closed,
+        &records,
+        &part_keys,
+        super::step_effects::MAX_STEP_EFFECT_WORK,
+    )?;
     Ok(Projection {
         records,
         unread: None,

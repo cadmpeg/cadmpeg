@@ -887,3 +887,71 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
     assert!(codes.contains(&"feature.loft-centerline-effect-unresolved"));
     assert!(!codes.contains(&"feature.loft-centerline-native"));
 }
+
+#[test]
+fn loft_point_map_member_failure_keeps_the_whole_operand_native() {
+    let (_, mut properties) = loft_fixture();
+    properties.push(test_property(
+        30,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::MappedPoints,
+            items: list(&[31, 32]),
+        },
+    ));
+    properties.push(test_property(
+        31,
+        PmDcFeaturePropertyKind::MappedPoint {
+            curve: reference(40),
+            endpoint: cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+        },
+    ));
+    for (ordinal, type_id) in [
+        (30, crate::feature::loft_sweep::POINT_MAP_TYPE),
+        (31, crate::feature::loft_sweep::MAPPED_POINT_TYPE),
+    ] {
+        prop_mut(&mut properties, ordinal).identity.type_id =
+            crate::record_identity::RecordTypeId::from_bytes(type_id);
+    }
+    let source = test_feature(
+        20,
+        14,
+        &[(0, 0), (1, 1), (2, 2), (8, 30), (9, 3), (10, 4), (13, 5)],
+    );
+
+    // A member that resolves to no record keeps the whole operand native.
+    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
+    assert!(partial.point_map_native);
+    assert!(partial.point_map.is_empty());
+
+    // A member that is not a mapped-point record does the same.
+    properties.push(test_property(32, boolean(false)));
+    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
+    assert!(partial.point_map_native);
+    assert!(partial.point_map.is_empty());
+
+    // A selector other than 0 or 1 does the same.
+    prop_mut(&mut properties, 32).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::MappedPoint {
+            curve: reference(41),
+            endpoint: cadmpeg_ir::scalar::FiniteReal::new(2.0).expect("finite"),
+        }
+    });
+    prop_mut(&mut properties, 32).identity.type_id =
+        crate::record_identity::RecordTypeId::from_bytes(
+            crate::feature::loft_sweep::MAPPED_POINT_TYPE,
+        );
+    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
+    assert!(partial.point_map_native);
+    assert!(partial.point_map.is_empty());
+
+    // Two read members present the map.
+    prop_mut(&mut properties, 32).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::MappedPoint {
+            curve: reference(41),
+            endpoint: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite"),
+        }
+    });
+    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
+    assert!(!partial.point_map_native);
+    assert_eq!(partial.point_map.len(), 2);
+}

@@ -309,14 +309,14 @@ pub(super) fn project(
         }
         if partial.point_map_native {
             losses.push(InventorLossCode::FeatureLoftPointMapNative.note(format!(
-                "Loft {} keeps its mapped-point operand record native; the record type is not read.",
+                "Loft {} keeps its mapped-point operand native; the operand record or one of its members is not a read point-map form.",
                 source.id()
             )));
         }
         if !partial.point_map.is_empty() {
             losses.push(
                 InventorLossCode::FeatureLoftPointMapPairingUnresolved.note(format!(
-                    "Loft {} reads {} mapped-point record(s) with their curve references and endpoint selectors; how the points pair across the sections is unresolved (DE-54).",
+                    "Loft {} reads {} mapped-point record(s); each member option names the retained native record, which holds the curve reference, and states the endpoint selector; how the points pair across the sections is unresolved (DE-54).",
                     source.id(),
                     partial.point_map.len()
                 )),
@@ -648,22 +648,35 @@ pub(super) fn loft_sections<'a>(
                     family: PmDcFeatureReferenceFamily::MappedPoints,
                     items,
                 } => {
+                    // Any member failure keeps the whole operand native; no
+                    // partial point map is presented.
+                    let mut decoded = Vec::new();
+                    let mut failed = false;
                     for member in items.references() {
                         let Some(member_record) = resolve(source, &property, *member) else {
-                            point_map_native = true;
+                            failed = true;
                             break;
                         };
                         let endpoint = match &member_record.kind {
-                            PmDcFeaturePropertyKind::MappedPoint { endpoint, .. } => *endpoint,
+                            PmDcFeaturePropertyKind::MappedPoint { endpoint, .. }
+                                if endpoint.get() == 0.0 || endpoint.get() == 1.0 =>
+                            {
+                                *endpoint
+                            }
                             _ => {
-                                point_map_native = true;
+                                failed = true;
                                 break;
                             }
                         };
-                        point_map.push(MappedPoint {
+                        decoded.push(MappedPoint {
                             record: member_record,
                             endpoint,
                         });
+                    }
+                    if failed {
+                        point_map_native = true;
+                    } else {
+                        point_map = decoded;
                     }
                 }
                 _ => point_map_native = true,

@@ -209,12 +209,14 @@ fn decide_with_reach(
 
 /// Classify the step of every joined feature. The map holds one entry per
 /// feature record, keyed by the feature's native record id; features whose
-/// step is not read hold [`StepEffect::Unclassified`].
+/// step is not read hold [`StepEffect::Unclassified`]. `work_cap` bounds the
+/// work units each walk charges.
 pub(crate) fn classify(
     ctx: &DecodeContext<'_>,
     closed: &Closed<'_>,
     records: &[FeatureHistoryState],
     part_keys: &HashSet<i64>,
+    work_cap: usize,
 ) -> Result<BTreeMap<String, StepEffect>, CodecError> {
     let mut out: BTreeMap<String, StepEffect> = records
         .iter()
@@ -244,7 +246,7 @@ pub(crate) fn classify(
 
     // First walk: the stream index of each candidate state and the revision
     // each slot its own changes touch holds in that state.
-    let work = WorkBudget::new(MAX_STEP_EFFECT_WORK);
+    let work = WorkBudget::new(work_cap);
     let mut stream_of: HashMap<u32, usize> = HashMap::new();
     let mut after_revs: HashMap<u32, Vec<Option<i64>>> = HashMap::new();
     let mut visited = 0_usize;
@@ -335,7 +337,7 @@ pub(crate) fn classify(
         needed.insert(ordinal);
         needed.insert(ordinal - 1);
     }
-    let work = WorkBudget::new(MAX_STEP_EFFECT_WORK);
+    let work = WorkBudget::new(work_cap);
     let mut reach: HashMap<u32, HashSet<i64>> = HashMap::new();
     let mut visited = 0_usize;
     let mut bounded = false;
@@ -363,12 +365,11 @@ pub(crate) fn classify(
                 return false;
             }
             if let Some(reach_set) = part_solid_reach(versions, archive, part_keys) {
-                let charged = reach_set.len();
-                reach.insert(ordinal, reach_set);
-                if !work.charge_by(work_units(charged)) {
+                if !work.charge_by(work_units(reach_set.len())) {
                     bounded = true;
                     return false;
                 }
+                reach.insert(ordinal, reach_set);
             }
             true
         },

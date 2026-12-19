@@ -214,3 +214,74 @@ fn update_changing_payload_inside_the_reach_changes_the_solid() {
     let effect = decide_with_reach(&steps, &slots(&[50]), &slots(&[50]));
     assert_eq!(effect, StepEffect::ChangesSolid);
 }
+
+#[test]
+fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
+    use cadmpeg_asm::history::{DeltaStateView, RecordArchiveFrames};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use std::collections::{BTreeSet, HashMap};
+
+    use crate::feature::history_states::{
+        Binding, Chain, Closed, FeatureHistoryState, StateIndex, StateRef,
+    };
+
+    // Three states, newest first in stream order, with no changes: the version
+    // map stays the identity of the one active slot, a part-solid body.
+    let state = |id: i64, previous: Option<i64>, next: Option<i64>| -> DeltaStateView<'static> {
+        DeltaStateView {
+            state_id: id,
+            node_index: id,
+            previous_ref: previous,
+            next_ref: next,
+            changes: Vec::new(),
+            records: Vec::new(),
+        }
+    };
+    let chain = Chain {
+        views: vec![
+            state(30, None, Some(20)),
+            state(20, Some(30), Some(10)),
+            state(10, Some(20), None),
+        ],
+        frames: RecordArchiveFrames {
+            active: vec![body(7, -1)],
+            archived: HashMap::new(),
+        },
+        archived_ids: Vec::new(),
+        active_count: 1,
+    };
+    let index = StateIndex {
+        states: Vec::new(),
+        first: HashMap::new(),
+        schema_mismatch: BTreeSet::new(),
+    };
+    let closed = Closed::new(chain, index);
+    let feature = "inventor:pmdc:feature#segment-1";
+    let records = vec![FeatureHistoryState {
+        id: "inventor:pmdc:feature-history-state#segment-1".to_owned(),
+        feature: feature.to_owned(),
+        source_index: 1,
+        kind: "inventor:Loft".to_owned(),
+        state_after: Some(StateRef {
+            ordinal: 2,
+            state_id: 30,
+        }),
+        state_before: Some(1),
+        body_key: None,
+        result_key: None,
+        binding: Binding::Bound,
+    }];
+    let part_keys = keys(&[7]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+
+    // A cap that pays for the reach of the state after the step and for the
+    // version map of the state before it, but not for that state's reach.
+    let effect = super::classify(&ctx, &closed, &records, &part_keys, 3).expect("classify");
+    assert_eq!(effect.get(feature), Some(&StepEffect::Unclassified));
+
+    // A cap that pays for both reaches classifies the step.
+    let effect = super::classify(&ctx, &closed, &records, &part_keys, 64).expect("classify");
+    assert_eq!(effect.get(feature), Some(&StepEffect::NoPartSolidTouched));
+}
