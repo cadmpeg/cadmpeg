@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Class-offset words of `PmDc` and `PmBRep` records in segment major
-//! versions 10, 12, and 13.
+//! versions 10, 11, 12, and 13.
 //!
 //! In these versions each class layer of a record stores a u32 word
 //! whose value is its own payload offset. The words occupy fixed positions of
@@ -14,7 +14,7 @@ use cadmpeg_core::CodecError;
 /// Whether `PmDc` records of segment major version `version` store
 /// class-offset words.
 pub(crate) const fn stores_class_offsets(version: u8) -> bool {
-    matches!(version, 10 | 12 | 13)
+    matches!(version, 10..=13)
 }
 
 /// The class-offset word positions of one record type.
@@ -51,13 +51,16 @@ const fn nibble(digit: u8) -> u8 {
 }
 
 const BOTH: &[u8] = &[10, 12, 13];
+/// Rows whose word positions hold in versions 10, 11, 12, and 13.
+const BOTH_11: &[u8] = &[10, 11, 12, 13];
 /// Rows whose word positions hold in versions 10 and 13 but have no evidence
 /// in version 12.
 const BOTH_NO_12: &[u8] = &[10, 13];
 const V10: &[u8] = &[10];
 /// Rows whose word positions hold in versions 10 and 12.
 const V10_V12: &[u8] = &[10, 12];
-const V12: &[u8] = &[12];
+/// The model-root row whose word positions hold in versions 11 and 12.
+const V11_V12: &[u8] = &[11, 12];
 const V12_V13: &[u8] = &[12, 13];
 const V13: &[u8] = &[13];
 
@@ -112,16 +115,21 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     // before the final u32.
     layout(
         "914d8790d011f8d10008cabc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 38, 42],
         &[8],
     ),
     // Feature label: after `header_id`, after `values`, and after `next`.
-    layout("2ba4482bd2115864600074b79b49ebb0", BOTH, &[6, 18, 34], &[]),
+    layout(
+        "2ba4482bd2115864600074b79b49ebb0",
+        BOTH_11,
+        &[6, 18, 34],
+        &[],
+    ),
     // End of features.
     layout(
         "24fd418fd211ac6e00082aab32a3dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 38, 42],
         &[],
     ),
@@ -142,26 +150,26 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     // Body-reference property.
     layout(
         "474d8790d011f8d10008cabc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34],
         &[],
     ),
     // Work plane, work axis, work point.
     layout(
         "42df52ced011d0d20008ccbc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34, 38, 46, 58, 62],
         &[],
     ),
     layout(
         "896cf08ed1113c0460007cb801f31bb0",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34, 38, 46, 58, 70],
         &[],
     ),
     layout(
         "3edf52ced011d0d20008ccbc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34, 38, 46, 58],
         &[],
     ),
@@ -191,7 +199,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[],
     ),
     // Kernel-entity link: one word after `header_id`.
-    layout("21750fccd1112780e38619962259017a", BOTH, &[6], &[]),
+    layout("21750fccd1112780e38619962259017a", BOTH_11, &[6], &[]),
     // Base units: millimetre, inch, degree, grad.
     layout(
         "bc204162d2119b0b60006ab760fec3b0",
@@ -253,7 +261,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[28],
     ),
     // RDx variable: one word after `name`.
-    layout("dfd51dbbd1116e72000817bd0663dc09", BOTH, PROPERTY, &[12]),
+    layout("dfd51dbbd1116e72000817bd0663dc09", BOTH_11, PROPERTY, &[12]),
     // Value and parameter-reference expressions.
     layout("047aa7f8d2118f09c0005a9a2378d04f", BOTH, EXPRESSION, &[]),
     layout("057aa7f8d2118f09c0005a9a2378d04f", V10_V12, EXPRESSION, &[]),
@@ -287,7 +295,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     ),
     layout(
         "164d8790d011f8d10008cabc0663dc09",
-        V12,
+        V11_V12,
         &[6, 18],
         &[170, 162, 142, 54],
     ),
@@ -353,7 +361,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[6, 18, 30, 34],
         &[],
     ),
-    layout("634d8790d011f8d10008cabc0663dc09", BOTH, &[6, 18], &[]),
+    layout("634d8790d011f8d10008cabc0663dc09", BOTH_11, &[6, 18], &[]),
     // Polygon: the planar-entity word positions.
     layout(
         "384853529f445255e1e1dab410eb06c4",

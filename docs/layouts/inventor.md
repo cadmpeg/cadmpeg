@@ -430,20 +430,7 @@ Spec §5 · layout: byte offsets · size: 14 B
 | 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
 | 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
 
-## `kernel_carrier_header_schema_29`
-
-Spec §5 · layout: byte offsets · size: 22 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `header_state` | `u32` | little | spec | u32 header state |
-| 4 | 2 | `header_kind` | `u16` | little | spec | u16 header kind |
-| 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
-| 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
-| 14 | 4 | `value_a` | `u32` | little | spec | Two u32 header values follow the schema |
-| 18 | 4 | `value_b` | `u32` | little | spec | Two u32 header values follow the schema |
-
-## `kernel_carrier_footer_schema_29`
+## `kernel_carrier_footer_class_offsets`
 
 Spec §5 · layout: byte offsets · size: 16 B
 
@@ -2271,7 +2258,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 48 | `identifiers` | `bytes[48]` | little | spec | three 16-byte identifiers in stored order |
 
-## `profile_carrier_header_class_offsets`
+## `kernel_carrier_header_class_offsets`
 
 Spec §5 · layout: byte offsets · size: 22 B
 

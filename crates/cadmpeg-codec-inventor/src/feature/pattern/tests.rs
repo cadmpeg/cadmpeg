@@ -1555,7 +1555,7 @@ fn prefix_booleans_empty_seeds_and_unresolved_directions_keep_the_pattern_native
 
 #[test]
 fn rectangular_patterns_use_the_shared_pmdc_version_gate() {
-    for version in [11, 14, 32] {
+    for version in [14, 32] {
         assert!(project_fixture(&pattern(version, true), |_, _, _| {}).is_none());
     }
 }

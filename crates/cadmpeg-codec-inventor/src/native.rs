@@ -1725,8 +1725,8 @@ pub(crate) enum ActiveCarrierRecord {
         carrier_offset: u64,
         carrier_sha256: String,
         selected_key: u32,
-        /// The footer's Boolean byte. It is absent exactly when `schema` is
-        /// 29, whose footer stores none.
+        /// The footer's Boolean byte. It is absent exactly when the carrier
+        /// head is the class-offset head, whose footer stores none.
         enabled: Option<bool>,
         delta_state: i32,
         history_reference: u32,
@@ -1926,9 +1926,15 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                 let schema = wire
                     .schema
                     .ok_or_else(|| "selected active carrier requires schema".to_owned())?;
-                // The schema-29 footer stores no Boolean byte; every other
-                // carrier footer stores one.
-                let enabled = match (crate::kernel::footer_stores_enabled(schema), wire.enabled) {
+                let segment_version_major = wire.segment_version_major.ok_or_else(|| {
+                    "selected active carrier requires segment_version_major".to_owned()
+                })?;
+                // The class-offset head's footer stores no Boolean byte; the
+                // plain head's footer stores one.
+                let enabled = match (
+                    crate::kernel::footer_stores_enabled(segment_version_major),
+                    wire.enabled,
+                ) {
                     (true, Some(enabled)) => Some(enabled),
                     (false, None) => None,
                     (true, None) => {
@@ -1936,7 +1942,8 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                     }
                     (false, Some(_)) => {
                         return Err(
-                            "selected active carrier of schema 29 has no enabled byte".to_owned()
+                            "selected active carrier with a class-offset head has no enabled byte"
+                                .to_owned(),
                         );
                     }
                 };
@@ -1948,9 +1955,7 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                     record_ordinal: wire.record_ordinal.ok_or_else(|| {
                         "selected active carrier requires record_ordinal".to_owned()
                     })?,
-                    segment_version_major: wire.segment_version_major.ok_or_else(|| {
-                        "selected active carrier requires segment_version_major".to_owned()
-                    })?,
+                    segment_version_major,
                     family,
                     header_state: wire.header_state.ok_or_else(|| {
                         "selected active carrier requires header_state".to_owned()
@@ -2553,25 +2558,25 @@ mod tests {
     }
 
     #[test]
-    fn selected_carrier_enabled_is_absent_exactly_in_schema_29() {
-        let selected = |schema: u32, enabled: Option<bool>| {
+    fn selected_carrier_enabled_is_present_exactly_for_a_plain_head() {
+        let selected = |major: u8, enabled: Option<bool>| {
             cadmpeg_core::json!({
                 "id": "inventor:kernel:active-carrier#root", "state": "selected",
                 "segment_token": "brep", "record_ordinal": 1,
-                "segment_version_major": 13, "family": "acis",
+                "segment_version_major": major, "family": "acis",
                 "header_state": 0, "header_kind": 0, "header_value": 0,
-                "schema": schema, "carrier_len": 4, "carrier_offset": 22,
+                "schema": 31, "carrier_len": 4, "carrier_offset": 22,
                 "carrier_sha256": "0".repeat(64), "selected_key": 1,
                 "enabled": enabled, "delta_state": 0,
                 "history_reference": 0, "detail": null
             })
         };
-        for wire in [selected(31, Some(true)), selected(29, None)] {
+        for wire in [selected(15, Some(true)), selected(13, None)] {
             let record: ActiveCarrierRecord =
                 json::from_value(wire.clone()).expect("valid selected carrier");
             assert_eq!(json::to_value(&record).expect("wire"), wire);
         }
-        for wire in [selected(31, None), selected(29, Some(false))] {
+        for wire in [selected(15, None), selected(13, Some(false))] {
             assert!(json::from_value::<ActiveCarrierRecord>(wire).is_err());
         }
     }

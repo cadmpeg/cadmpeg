@@ -5024,7 +5024,7 @@ fn project_thicken(
 
 /// The result slots of one feature class: the object collection of segment
 /// major versions from 15, and the body reference that segment major versions
-/// 10, 12, and 13 store in its place.
+/// 10, 11, 12, and 13 store in its place.
 #[derive(Clone, Copy)]
 struct ResultSlots {
     collection: usize,
@@ -5054,7 +5054,7 @@ impl ResultSlots {
     };
 }
 
-/// The result of `source`. In segment major versions 10, 12, and 13 the property
+/// The result of `source`. In segment major versions 10, 11, 12, and 13 the property
 /// vector ends before the result collection, and the body-reference slot
 /// selects the one surface body that the feature changes.
 fn versioned_result(
@@ -6380,7 +6380,7 @@ pub(crate) mod tests {
 
     /// The generated extrusion as a feature record of segment major version
     /// `version` with `slot_count` property slots. From version 15 slot 26 is
-    /// the result collection; in versions 10, 12, and 13 slot 14 is the body
+    /// the result collection; in versions 10, 11, 12, and 13 slot 14 is the body
     /// reference.
     fn generated_extrusion_at(
         version: u8,

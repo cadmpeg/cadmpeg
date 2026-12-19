@@ -42,10 +42,10 @@ const MODEL_ROOT_V10_TRAILING_VALUES: usize = 5;
 /// Segment major version 10: index of the parameter-table reference among the
 /// model root values.
 const MODEL_ROOT_V10_TABLE_VALUE: usize = 4;
-/// The segment major version whose model roots store four values after the
+/// The segment major versions whose model roots store four values after the
 /// identifiers and one further u32 after the terminal value.
-const MODEL_ROOT_TRAILING_VALUE_MAJOR: u8 = 12;
-/// Segment major version 12: u32 values after the identifiers.
+const MODEL_ROOT_TRAILING_VALUE_MAJORS: [u8; 2] = [11, 12];
+/// Segment major versions 11 and 12: u32 values after the identifiers.
 const MODEL_ROOT_V12_TRAILING_VALUES: usize = 4;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
@@ -78,7 +78,7 @@ pub(crate) struct PmDcModelRootPayload {
     pub(crate) brep_segment: String,
     pub(crate) scale: cadmpeg_ir::scalar::FiniteReal,
     pub(crate) terminal_value: u32,
-    /// The u32 that the segment-major-12 model root stores after
+    /// The u32 that the segment-major-11 and -12 model root stores after
     /// `terminal_value`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) trailing_value: Option<u32>,
@@ -242,7 +242,7 @@ pub(crate) fn parse_model_root(
         }
         values.extend(cursor.u32_array::<MODEL_ROOT_V10_TRAILING_VALUES>("model root values")?);
         (values, identifiers, MODEL_ROOT_V10_TABLE_VALUE)
-    } else if version == MODEL_ROOT_TRAILING_VALUE_MAJOR {
+    } else if MODEL_ROOT_TRAILING_VALUE_MAJORS.contains(&version) {
         let mut values = cursor
             .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
             .to_vec();
@@ -269,7 +269,8 @@ pub(crate) fn parse_model_root(
     let brep_segment = cursor.utf16(ctx, "model root B-rep segment name")?;
     let scale = cursor.f64("model root scale")?;
     let terminal_value = cursor.u32("model root terminal value")?;
-    let trailing_value = (version == MODEL_ROOT_TRAILING_VALUE_MAJOR)
+    let trailing_value = MODEL_ROOT_TRAILING_VALUE_MAJORS
+        .contains(&version)
         .then(|| cursor.u32("model root trailing value"))
         .transpose()?;
     cursor.finish("model root")?;
