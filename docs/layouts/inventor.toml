@@ -1343,7 +1343,7 @@ anchor = "padding bytes[8] = 0"
 name = "pm_app_default_style_compact"
 kind = "byte"
 section = "10"
-anchor = "Segment major version 10 and below use a 51-byte compact payload"
+anchor = "Segment major versions 11 and below use a 51-byte compact payload"
 size = 51
 
 [[record.field]]
@@ -1661,7 +1661,7 @@ anchor = "title_count u32"
 name = "assembly_occurrence_prefix"
 kind = "byte"
 section = "9"
-anchor = "From segment major version 16 to segment major version 27 the fields from header_value through related_count occupy 50 bytes"
+anchor = "From segment major version 15 to segment major version 27 the fields from header_value through related_count occupy 50 bytes"
 size = 50
 
 [[record.field]]
