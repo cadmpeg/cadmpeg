@@ -137,16 +137,52 @@ const WORD: usize = 4;
 /// `function` are stored, empty for a function that stores no profile.
 fn profile_offsets(function: &str) -> &'static [usize] {
     match function {
-        "JMProtrusionFunction"
-        | "JMCutoutFunction"
-        | "JMRevolvedProtrusionFunction"
-        | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
+        "JMRevolvedProtrusionFunction" | "JMBaseTabFunction" => &[PROFILE_AFTER_NAME],
         "JMHelixProtrusionFunction" => &[helix_options::PROFILE],
-        "JMHoleFunction" | "JMFlangeFunction" | "JMFastPatternFunction" => {
-            &[PROFILE_AFTER_NAME_SHORT]
-        }
+        "JMHoleFunction"
+        | "JMFlangeFunction"
+        | "JMBaseContourFlangeFunction"
+        | "JMFastPatternFunction" => &[PROFILE_AFTER_NAME_SHORT],
         _ => &[],
     }
+}
+
+/// The profile identifiers of a protrusion or cutout, in stored order, up to
+/// the first entry that does not name a profile object.
+fn profile_run(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Vec<u32> {
+    let mut profiles = Vec::new();
+    let mut at = end.checked_add(PROFILE_AFTER_NAME);
+    while let Some(id) = at.and_then(|at| View::u32_le_at(object.bytes, at)) {
+        if !cluster.object(id).is_some_and(|target| {
+            types.class_name(target.form, target.flags) == Some(PROFILE_CLASS)
+        }) {
+            break;
+        }
+        profiles.push(id);
+        at = at.and_then(|at| at.checked_add(LOFT_SECTION_STRIDE));
+    }
+    profiles
+}
+
+pub(crate) fn extrusion_profiles(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Vec<u32>, String> {
+    let profiles = profile_run(cluster, types, object, end);
+    if profiles.is_empty() {
+        return Err("the extrusion has no profile object".to_owned());
+    }
+    if profiles.iter().collect::<BTreeSet<_>>().len() != profiles.len() {
+        return Err("the extrusion lists a profile twice".to_owned());
+    }
+    Ok(profiles)
 }
 
 pub(crate) fn sketch_id(profile: u32) -> SketchId {
@@ -482,6 +518,19 @@ fn profile_words(
     let Some((function, end)) = function_span(object) else {
         return Vec::new();
     };
+    if matches!(
+        function.as_str(),
+        "JMProtrusionFunction" | "JMCutoutFunction"
+    ) {
+        let run = profile_run(cluster, types, object, end);
+        if !run.is_empty() {
+            return run.into_iter().map(Ok).collect();
+        }
+        return vec![end
+            .checked_add(PROFILE_AFTER_NAME)
+            .and_then(|at| View::u32_le_at(object.bytes, at))
+            .ok_or(())];
+    }
     if function == SWEEP_FUNCTION {
         return match sweep_profiles(object, end) {
             Some(lists) => lists

@@ -48,17 +48,17 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What do the logical and integer attributes of the operation and end-condition entities state?
 
-**Known.** `BLINDANGLEENDCONDITION` attribute 0 and `THROUGHALLENDCONDITION` attribute 2 are logicals. `EXTRUDESKETCHOPERATION` stores the integer 0 at attribute 1 and the integer 2 at attribute 7, and a logical at attribute 9. `HOLEOPERATION` stores the integer 1 at attribute 1 and two logicals after the shape. `SIMPLEHOLE` stores the integer list `(0)` at attribute 0 and integers and logicals after the end condition. `FILLETOPERATION` stores two logicals at attributes 5 and 6, false in every fillet read, constant and variable. `BLOCKPRIMITIVE` ends with a logical. `DESIGNSKETCH` stores integers at attributes 4 to 6, an integer list such as `(0,4)` at attribute 7, a list of text numbers at attribute 8, and a null at attribute 9. `DESIGNSTATE` holds nine attributes, for example `DESIGNSTATE('Origin',0,#207,.T.,$,#192,#219,$,$)`. The decoder reads the name (0), the index (1), which it checks against the position of the state and reports as `alibre/history.state-index-mismatch` where they disagree, and the operation (2). `BLOCKPRIMITIVE` attribute 3 is an ordinal that the decoder does not read. Attribute 3 is a logical that is true in every committed state, 4 and 7 are null, 5 references a `PRODUCTVERSION` record, 6 references the `DESIGNPARTSTATECONTEXT`, and 8 references a `PRODUCTVERSION` record in the states of sketches and modeling features and is null in the others. The meaning of the logical at 3 and of the references at 4 to 8 is unknown, and the decoder reads none of them.
+**Known.** `BLINDANGLEENDCONDITION` attribute 0 and `THROUGHALLENDCONDITION` attribute 2 are logicals. `EXTRUDESKETCHOPERATION` attribute 1 selects addition (0) or removal (1). Attribute 7 stores the integer 2 and attribute 9 stores a logical. `REVOLVESKETCHOPERATION` attribute 1 is 0 in each revolution read, and each of these revolutions makes the first solid. Thus the meaning of attribute 1 for a later or subtractive revolution is not proven, and the decoder keeps that boolean unset; attribute 6 stores the integer 2 and attribute 9 stores a logical. `HOLEOPERATION` stores the integer 1 at attribute 1 and two logicals after the shape. `SIMPLEHOLE` stores the integer list `(0)` at attribute 0 and integers and logicals after the end condition. `FILLETOPERATION` stores two logicals at attributes 5 and 6, false in every fillet read, constant and variable. `BLOCKPRIMITIVE` ends with a logical. `DESIGNSKETCH` stores integers at attributes 4 to 6, an integer list such as `(0,4)` at attribute 7, a list of text numbers at attribute 8, and a null at attribute 9. `DESIGNSTATE` holds nine attributes, for example `DESIGNSTATE('Origin',0,#207,.T.,$,#192,#219,$,$)`. The decoder reads the name (0), the index (1), which it checks against the position of the state and reports as `alibre/history.state-index-mismatch` where they disagree, and the operation (2). `BLOCKPRIMITIVE` attribute 3 is an ordinal that the decoder does not read. Attribute 3 is a logical that is true in every committed state, 4 and 7 are null, 5 references a `PRODUCTVERSION` record, 6 references the `DESIGNPARTSTATECONTEXT`, and 8 references a `PRODUCTVERSION` record in the states of sketches and modeling features and is null in the others. The meaning of the logical at 3 and of the references at 4 to 8 is unknown, and the decoder reads none of them.
 
-**Need.** One save of each operation with a single control changed (symmetric extrusion, extrusion to a face, hole direction, construction geometry in a sketch, each of the two fillet logicals), with the changed attribute compared.
+**Need.** One save of each operation with a single control changed (a revolution that joins a solid, a revolution that cuts a solid, symmetric extrusion, extrusion to a face, hole direction, construction geometry in a sketch, each of the two fillet logicals), with the changed attribute compared.
 
 ### ALB-07. Edge and face selection
 
 **Question.** Which edges of a fillet and which face of a sketch does a `TOPOLOGYSIGNATURE` select, in a part with more than one choice?
 
-**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs.
+**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs. A partial revolution stores `FF` on its angle-zero cap and `BF` on its end-angle cap. A loft stores `FF` on the first section cap and `BF` on the last section cap.
 
-**Need.** The `FF` and `BF` records of a revolution and of a loft, with the cap of each; the signature of an edge or a face used by a feature other than a fillet or a sketch (a hole direction, an extrusion to a face); and a face that a later feature merges with another, to show what its record then names.
+**Need.** Save a revolution with unequal profile segments, change one segment, and compare its lateral face records with the swept segments. Save a loft with unequal section profiles, change a section segment, and compare the lateral face records with the section segments. Save a hole whose direction selects a face and an extrusion whose end selects a face, and compare their signatures. Save a feature that merges two faces and compare the records before and after the merge.
 
 ### ALB-16. Variable fillet chain origin
 
@@ -94,11 +94,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-03. Other streams
 
-**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
+**Question.** What are the auxiliary configuration fields, hole-operation payload fields, nonempty property and thread records, and the remaining `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` fields?
 
-**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
+**Known.** `DESIGN_PARAMETER_DATA` holds parameter names, scalar types, configuration data, and values. Its extent changes with the parameter list. `HOLE_OPERATIONS_DATA` has a 20-byte empty form and a 362-byte populated form; the populated form changes with hole dimensions. `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, and `STANDARD_DESIGN_PROP_DATA` have 12-byte empty forms. `GLOBAL_PARAMETER_DATA_CACHE` has a 20-byte zero-filled form. `LIGHT_CONFIGURATION_DATA` has a 48-byte single-configuration form and an 86-byte two-configuration form. Its configuration names repeat those of `STEP_DATA`; other fields vary between parts and assemblies. `AUTOGRAPH_DATA` holds face, fillet-face, piece, and signature records (§4.7); the second and fourth fields of a face record and the two fields after an edge record's class have the value zero and remain uninterpreted.
 
-**Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
+**Need.** Save a part with two configurations and distinct parameter values, then change only the active configuration. Compare the parameter and light-configuration streams against the configuration records in `STEP_DATA`. Add a second hole, then change its diameter, depth, and placement separately and compare the hole stream. Add one external thread and one custom property separately and compare their nonempty records. Change one standard design property and compare its stream.
 
 ### ALB-21. Design parameter stream with more than one set of values
 
@@ -167,6 +167,30 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** The specification lists the attribute shapes of the full-solid records. The decoder states a solid only for these shapes, and leaves the body form unset for any other. `LOFTOPERATION` has solid output; the loft record has no thickness parameter. No thin specimen has been read.
 
 **Need.** Save a thin extrusion, a thin revolution, and a thin sweep. Change the wall thickness and the wall side in separate saves. Compare the operation attributes and the parameter references.
+
+### ALB-18. Block dimension references
+
+**Question.** What do the two references of `BLOCKDIMENSION` select?
+
+**Known.** `BLOCKDIMENSION` has two reference attributes. The history reader has no class-specific projection for this record.
+
+**Need.** Save a block primitive with three unequal dimensions. Change each dimension separately, then rename one dimension. Compare both references and their target records before and after each edit.
+
+### ALB-19. Spatial sketch constraint and axis references
+
+**Question.** What do the fields of `CONSTRAINTPAIRXYZ`, `REFERENCEAXISXYZ`, and `REFERENCEDEPENDENTXYZ` select?
+
+**Known.** `CONSTRAINTPAIRXYZ` has a list, a reference, three integers, two nulls, and a real. `REFERENCEAXISXYZ` has an enumeration, three references, and a list. `REFERENCEDEPENDENTXYZ` has a reference and an integer. `CONSTRAINTCONTEXTXYZ` stores its constraint list at attribute 0. The sketch reader retains unmapped constraints with their class.
+
+**Need.** Save a spatial sketch of two unequal lines. Add coincidence, parallelism, perpendicularity, and an axis constraint in separate saves. Change one constrained point and reverse one line. Compare the constraint records, the axis references, the dependent references, and the referenced geometry after each change.
+
+### ALB-20. Tangent mate controls
+
+**Question.** Which attributes of `TANGENTMATEOPERATION` select the tangent geometry, contact side, and offset?
+
+**Known.** The attribute types are list, reference, list, four enumerations, integer, enumeration, null, real, integer, and enumeration. The assembly reader has no class-specific tangent mate projection.
+
+**Need.** Save an assembly with a cylinder tangent to a plane. Reverse the contact side, change the offset, and suppress the mate in separate saves. Repeat with two cylinders. Compare the operation attributes, selection records, and occurrence transforms after each change.
 
 ### ALB-22. Presentation controls and part configurations
 

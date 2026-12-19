@@ -235,6 +235,8 @@ pub(crate) enum Operation {
     Sketch(Box<Sketch>),
     SpatialSketch(Box<SpatialSketch>),
     Extrude {
+        /// Whether the extrusion removes material; `None` for an unknown selector.
+        cut: Option<bool>,
         sketch: usize,
         end: End,
         reversed: bool,
@@ -1496,6 +1498,11 @@ impl<'a> Reader<'a> {
                     .ok_or_else(|| bad("an end condition has no direction flag"))?;
                 self.dimension_annotations(operation, &name);
                 Operation::Extrude {
+                    cut: match operation.arg(1) {
+                        Some(Value::Int(0)) => Some(false),
+                        Some(Value::Int(1)) => Some(true),
+                        _ => None,
+                    },
                     sketch,
                     end: End::Blind(self.parameter(depth)?),
                     reversed,
