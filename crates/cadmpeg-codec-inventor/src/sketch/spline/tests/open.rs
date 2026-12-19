@@ -331,6 +331,7 @@ fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
         &projected.relation,
         &reads,
         &std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
     );
     let SketchRelation::Native { kind, operands, .. } = &design.design.relation else {
         panic!("native midpoint")

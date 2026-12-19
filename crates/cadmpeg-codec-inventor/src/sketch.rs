@@ -1970,6 +1970,10 @@ pub(crate) fn project(
         .iter()
         .map(|parameter| (parameter.id.clone(), read::quantity(parameter.dimension)))
         .collect::<std::collections::BTreeMap<_, _>>();
+    let parameter_numbers = parameters
+        .iter()
+        .filter_map(|parameter| Some((parameter.id.clone(), parameter.number?)))
+        .collect::<std::collections::BTreeMap<_, _>>();
 
     let mut read_entities = Vec::new();
     let mut block_curves = Vec::new();
@@ -2404,7 +2408,12 @@ pub(crate) fn project(
     let read_constraints = relations
         .iter()
         .map(|pending| {
-            let mut read = read::design_constraint(pending, &read_entities, &parameter_kinds);
+            let mut read = read::design_constraint(
+                pending,
+                &read_entities,
+                &parameter_kinds,
+                &parameter_numbers,
+            );
             read.center = read.center.filter(|binding| {
                 names_stored_center(
                     binding,
@@ -2952,6 +2961,7 @@ fn project_constraint(
                     first: members[0].id.clone(),
                     second: members[1].id.clone(),
                     parameter,
+                    flags,
                     sector: cadmpeg_core::text::NonBlankString::new(format!(
                         "inventor:angle-flags:{flags}"
                     ))?,

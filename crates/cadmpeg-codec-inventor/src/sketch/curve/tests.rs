@@ -346,6 +346,7 @@ fn midpoint_controls_require_no_parameter_and_a_zero_suffix() {
             &projected.relation,
             &reads,
             &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
         );
         assert_eq!(
             matches!(design.design.relation, SketchRelation::Midpoint { .. }),

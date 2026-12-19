@@ -24,6 +24,7 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
@@ -290,6 +291,9 @@ pub(crate) enum RelationDecision {
         first: SketchEntityId,
         second: SketchEntityId,
         parameter: ParameterId,
+        /// The sector selector word of the record.
+        flags: u16,
+        /// The native name of the selector word.
         sector: cadmpeg_core::text::NonBlankString,
     },
     Fixed(SketchEntityId),
@@ -424,12 +428,24 @@ pub(crate) fn planar_ends(curve: &PlanarCurve) -> Option<[[f64; 2]; 2]> {
 }
 
 /// The design constraint read from `pending`, using `entities` for a native
-/// operand's record. `kinds` are the quantities of the parameters read with it.
+/// operand's record. `kinds` are the quantities of the parameters read with
+/// it, and `numbers` their cached values.
 pub(crate) fn design_constraint(
     pending: &PendingConstraint,
     entities: &[ReadEntity],
     kinds: &BTreeMap<ParameterId, Quantity>,
+    numbers: &BTreeMap<ParameterId, FiniteReal>,
 ) -> ReadConstraint {
+    let angle_sector = match &pending.decision {
+        RelationDecision::Angle {
+            first,
+            second,
+            parameter,
+            flags,
+            ..
+        } => verified_angle_sector(first, second, parameter, *flags, entities, numbers),
+        _ => None,
+    };
     let mut native_options = relation_options(&pending.decision);
     if let Some(value) = pending.orientation {
         native_options.insert(
@@ -437,7 +453,13 @@ pub(crate) fn design_constraint(
             NativeOption::Integer(Dimension::Literal(i64::from(value))),
         );
     }
-    let relation = design_relation(&pending.decision, entities, &pending.sketch, kinds);
+    let relation = design_relation(
+        &pending.decision,
+        entities,
+        &pending.sketch,
+        kinds,
+        angle_sector.as_ref(),
+    );
     ReadConstraint {
         design: DesignConstraint {
             id: pending.id.clone(),
@@ -449,7 +471,12 @@ pub(crate) fn design_constraint(
             source_settings: BTreeMap::new(),
             native_ref: native_record_id(pending.native_ref.clone()),
         },
-        loss: constraint_loss(&pending.decision, &pending.id, kinds),
+        loss: constraint_loss(
+            &pending.decision,
+            &pending.id,
+            kinds,
+            angle_sector.is_some(),
+        ),
         center: center_binding(&pending.decision, entities),
     }
 }
@@ -459,6 +486,7 @@ fn design_relation(
     entities: &[ReadEntity],
     sketch: &SketchId,
     kinds: &BTreeMap<ParameterId, Quantity>,
+    angle_sector: Option<&AngleSector>,
 ) -> SketchRelation<Planar> {
     let entity = |id: &SketchEntityId| Operand::Entity(id.clone());
     match decision {
@@ -492,9 +520,13 @@ fn design_relation(
             second,
             parameter,
             sector,
+            ..
         } => SketchRelation::Angle {
             between: AngleOperands::Between([entity(first), entity(second)]),
-            sector: Some(AngleSector::Native(sector.clone())),
+            sector: Some(match angle_sector {
+                Some(sector) => sector.clone(),
+                None => AngleSector::Native(sector.clone()),
+            }),
             value: Dimension::Parameter(parameter.clone()),
         },
         RelationDecision::Fixed(id) => SketchRelation::Fixed { of: entity(id) },
@@ -740,8 +772,12 @@ fn constraint_loss(
     decision: &RelationDecision,
     id: &SketchConstraintId,
     kinds: &BTreeMap<ParameterId, Quantity>,
+    angle_sector_stated: bool,
 ) -> Option<LossNote> {
     if let RelationDecision::Angle { .. } = decision {
+        if angle_sector_stated {
+            return None;
+        }
         return Some(InventorLossCode::SketchDesignConstraintNative.note(format!(
             "Sketch constraint {id}: The angle sector selector remains native."
         )));
@@ -770,6 +806,56 @@ fn constraint_loss(
         "Sketch constraint {id} ({}): {detail}",
         relation_kind(native_kind)
     )))
+}
+
+/// Largest angular departure, in radians, between an angle dimension's
+/// parameter value and the angle its selector word sweeps on the solved
+/// geometry, for the sector to be stated neutral.
+const EPS_SKETCH_ANGLE_SECTOR_RADIANS: f64 = 1.0e-9;
+
+/// The neutral sector of an angle dimension between two lines, stated only
+/// where the solved geometry verifies it. The selector word chooses the angle
+/// swept from the first line's direction to the second's: the second direction
+/// is reversed where exactly one of bits `0x2` and `0x8` is set, and the sweep
+/// runs clockwise about the sketch normal where an odd number of bits `0x2`,
+/// `0x8`, and `0x10` are set. The sector is stated where the swept angle
+/// equals the parameter's cached value; otherwise the caller keeps the
+/// selector native.
+fn verified_angle_sector(
+    first: &SketchEntityId,
+    second: &SketchEntityId,
+    parameter: &ParameterId,
+    flags: u16,
+    entities: &[ReadEntity],
+    numbers: &BTreeMap<ParameterId, FiniteReal>,
+) -> Option<AngleSector> {
+    let value = numbers.get(parameter)?.get();
+    let direction = |id: &SketchEntityId| {
+        let entity = entities.iter().find(|entity| &entity.id == id)?;
+        let PlanarCurve::Line { start, end } = entity.curve.planar.as_ref()? else {
+            return None;
+        };
+        let (start, end) = (start.get(), end.get());
+        let (du, dv) = (end.u - start.u, end.v - start.v);
+        (du != 0.0 || dv != 0.0).then_some((du, dv))
+    };
+    let (au, av) = direction(first)?;
+    let (bu, bv) = direction(second)?;
+    let second_reversed = (flags & 0x8 != 0) ^ (flags & 0x2 != 0);
+    let clockwise = (flags & 0x8 != 0) ^ (flags & 0x10 != 0) ^ (flags & 0x2 != 0);
+    let (bu, bv) = if second_reversed {
+        (-bu, -bv)
+    } else {
+        (bu, bv)
+    };
+    let turn = (au * bv - av * bu).atan2(au * bu + av * bv);
+    let sweep = (if clockwise { -turn } else { turn }).rem_euclid(std::f64::consts::TAU);
+    let error = (value - sweep + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+        - std::f64::consts::PI;
+    (error.abs() <= EPS_SKETCH_ANGLE_SECTOR_RADIANS).then_some(AngleSector::Directed {
+        second_reversed,
+        clockwise,
+    })
 }
 
 fn scalar_parameter(
@@ -840,21 +926,23 @@ mod tests {
     fn angle_states_ordered_operands_and_parameter_with_native_sector() {
         for flags in [10, 18, 26] {
             let angle = parameter("angle");
+            let name =
+                cadmpeg_core::text::NonBlankString::new(format!("inventor:angle-flags:{flags}"))
+                    .expect("flags");
             let stated = design_constraint(
                 &pending(
                     RelationDecision::Angle {
                         first: entity_id("first"),
                         second: entity_id("second"),
                         parameter: angle.clone(),
-                        sector: cadmpeg_core::text::NonBlankString::new(format!(
-                            "inventor:angle-flags:{flags}"
-                        ))
-                        .expect("flags"),
+                        flags,
+                        sector: name.clone(),
                     },
                     None,
                 ),
                 &[],
                 &BTreeMap::from([(angle.clone(), Quantity::ANGLE)]),
+                &BTreeMap::new(),
             );
             let SketchRelation::Angle {
                 between,
@@ -872,21 +960,133 @@ mod tests {
                 ])
             );
             assert_eq!(value, Dimension::Parameter(angle));
-            assert_eq!(
-                sector,
-                Some(AngleSector::Native(
-                    cadmpeg_core::text::NonBlankString::new(format!(
-                        "inventor:angle-flags:{flags}"
-                    ))
-                    .expect("flags"),
-                ))
-            );
+            assert_eq!(sector, Some(AngleSector::Native(name)));
             assert!(stated
                 .loss
                 .expect("sector loss")
                 .message
                 .contains("sector selector remains native"));
         }
+    }
+
+    #[test]
+    fn angle_states_the_verified_sector_and_keeps_an_unverified_one_native() {
+        use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::units::FinitePoint2;
+
+        let sketch = sketch();
+        let line = |name: &str, end: (f64, f64)| {
+            let mut entity = read_entity(name, &sketch);
+            entity.curve = ReadCurve::geometric(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(0.0, 0.0)).expect("start"),
+                end: FinitePoint2::new(Point2::new(end.0, end.1)).expect("end"),
+            });
+            entity
+        };
+        // The first line runs along +u; the second at 60 degrees, so the
+        // counterclockwise sweep from the first to the second is pi/3.
+        let entities = vec![
+            line("first", (1.0, 0.0)),
+            line("second", (0.5, 3.0_f64.sqrt() / 2.0)),
+        ];
+        let angle = parameter("angle");
+        let kinds = BTreeMap::from([(angle.clone(), Quantity::ANGLE)]);
+        let stated = |flags: u16, value: f64| {
+            let numbers = BTreeMap::from([(angle.clone(), FiniteReal::new(value).expect("value"))]);
+            let sector =
+                cadmpeg_core::text::NonBlankString::new(format!("inventor:angle-flags:{flags}"))
+                    .expect("flags");
+            design_constraint(
+                &pending(
+                    RelationDecision::Angle {
+                        first: entity_id("first"),
+                        second: entity_id("second"),
+                        parameter: angle.clone(),
+                        flags,
+                        sector,
+                    },
+                    None,
+                ),
+                &entities,
+                &kinds,
+                &numbers,
+            )
+        };
+        let sector_of = |stated: &ReadConstraint| {
+            let SketchRelation::Angle { sector, .. } = &stated.design.relation else {
+                panic!("angle relation");
+            };
+            sector.clone()
+        };
+
+        // Flags 0 sweep counterclockwise from the first direction to the
+        // second's: pi/3.
+        let direct = stated(0, std::f64::consts::PI / 3.0);
+        assert_eq!(
+            sector_of(&direct),
+            Some(AngleSector::Directed {
+                second_reversed: false,
+                clockwise: false,
+            })
+        );
+        assert!(direct.loss.is_none());
+
+        // Flags 8 reverse the second direction and sweep clockwise, which
+        // states the supplement pi - pi/3.
+        let supplement = stated(0x8, 2.0 * std::f64::consts::PI / 3.0);
+        assert_eq!(
+            sector_of(&supplement),
+            Some(AngleSector::Directed {
+                second_reversed: true,
+                clockwise: true,
+            })
+        );
+        assert!(supplement.loss.is_none());
+
+        // Flags 0x10 sweep clockwise without reversing: 2pi - pi/3.
+        let clockwise = stated(0x10, 5.0 * std::f64::consts::PI / 3.0);
+        assert_eq!(
+            sector_of(&clockwise),
+            Some(AngleSector::Directed {
+                second_reversed: false,
+                clockwise: true,
+            })
+        );
+        assert!(clockwise.loss.is_none());
+
+        // A value the selector word does not sweep stays native with the loss.
+        let mismatch = stated(0, 2.0 * std::f64::consts::PI / 3.0);
+        assert_eq!(
+            sector_of(&mismatch),
+            Some(AngleSector::Native(
+                cadmpeg_core::text::NonBlankString::new("inventor:angle-flags:0").expect("flags")
+            ))
+        );
+        assert!(mismatch
+            .loss
+            .expect("sector loss")
+            .message
+            .contains("sector selector remains native"));
+
+        // No cached parameter value verifies nothing.
+        let no_value = design_constraint(
+            &pending(
+                RelationDecision::Angle {
+                    first: entity_id("first"),
+                    second: entity_id("second"),
+                    parameter: angle.clone(),
+                    flags: 0,
+                    sector: cadmpeg_core::text::NonBlankString::new("inventor:angle-flags:0")
+                        .expect("flags"),
+                },
+                None,
+            ),
+            &entities,
+            &kinds,
+            &BTreeMap::new(),
+        );
+        assert!(matches!(sector_of(&no_value), Some(AngleSector::Native(_))));
+        assert!(no_value.loss.is_some());
     }
 
     #[test]
@@ -902,6 +1102,7 @@ mod tests {
             ),
             &[],
             &BTreeMap::new(),
+            &BTreeMap::new(),
         );
         assert_eq!(
             stated.design.relation,
@@ -916,6 +1117,7 @@ mod tests {
         let horizontal = design_constraint(
             &pending(RelationDecision::Horizontal(entity_id("line")), None),
             &[],
+            &BTreeMap::new(),
             &BTreeMap::new(),
         );
         assert_eq!(
@@ -952,6 +1154,7 @@ mod tests {
                 Some(7),
             ),
             &entities,
+            &BTreeMap::new(),
             &BTreeMap::new(),
         );
         let SketchRelation::Native {
@@ -1035,6 +1238,7 @@ mod tests {
             ),
             &entities,
             &BTreeMap::new(),
+            &BTreeMap::new(),
         );
         let SketchRelation::Native { operands, .. } = stated.design.relation else {
             panic!("native relation");
@@ -1103,7 +1307,13 @@ mod tests {
             operands: Vec::new(),
         };
         let center = |decision| {
-            design_constraint(&pending(decision, None), &entities, &BTreeMap::new()).center
+            design_constraint(
+                &pending(decision, None),
+                &entities,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            )
+            .center
         };
         assert_eq!(
             center(decision(CIRCLE_CENTER_KIND, "circle", "point")),
@@ -1139,6 +1349,7 @@ mod tests {
             &pending(decision.clone(), None),
             &[],
             &BTreeMap::from([(angle.clone(), Quantity::ANGLE)]),
+            &BTreeMap::new(),
         );
         let SketchRelation::Native { values, .. } = &stated.design.relation else {
             panic!("native relation");
@@ -1153,7 +1364,12 @@ mod tests {
             .message
             .contains("Native relation semantics"));
 
-        let omitted = design_constraint(&pending(decision, None), &[], &BTreeMap::new());
+        let omitted = design_constraint(
+            &pending(decision, None),
+            &[],
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
         let SketchRelation::Native { values, .. } = &omitted.design.relation else {
             panic!("native relation");
         };

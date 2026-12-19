@@ -360,6 +360,7 @@ mod tests {
             },
             std::slice::from_ref(&curve),
             &BTreeMap::new(),
+            &BTreeMap::new(),
         );
         constraint.design.native_ref = None;
         let reads = SketchReads {
