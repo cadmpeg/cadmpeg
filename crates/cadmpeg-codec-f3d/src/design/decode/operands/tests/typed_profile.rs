@@ -846,7 +846,7 @@ fn sketchless_notes_require_an_extrude_profile_role_and_native_outcome() {
                 };
                 let extrusion = Extrusion {
                     scope: &scope,
-                    feature: crate::ids::neutral_feature_id(&scope),
+                    feature: crate::record_ids::neutral_feature_id(&scope),
                     profile: ProfileRef::Planar(profile),
                     inferred: false,
                     travel: ExtrudeTravel {

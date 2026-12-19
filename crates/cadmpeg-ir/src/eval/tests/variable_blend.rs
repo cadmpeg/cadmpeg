@@ -1156,7 +1156,7 @@ fn variable_blend_function_uses_its_first_coordinate_as_radius() {
                 )
                 .unwrap(),
             ),
-            terminal: crate::geometry::variable_blends::VariableBlendTerminal::Double(0.0),
+            terminal: Some(crate::geometry::variable_blends::VariableBlendTerminal::Double(0.0)),
         },
     }
     .admit()

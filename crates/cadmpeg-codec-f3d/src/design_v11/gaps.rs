@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use cadmpeg_ir::design::dimension::RefTarget;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -23,47 +24,7 @@ pub(super) fn report(
     unread: &BTreeSet<FeatureId>,
     losses: &mut Vec<LossNote>,
 ) {
-    let scopes = records
-        .design_parameter_scopes
-        .iter()
-        .map(|scope| (scope.id.as_str(), scope))
-        .collect::<HashMap<_, _>>();
-    let mut families = BTreeMap::<String, usize>::new();
-    for feature in &design.features {
-        if feature.unstated.is_none()
-            && !unread.contains(&feature.id)
-            && !matches!(
-                feature.definition.operation,
-                FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
-            )
-        {
-            continue;
-        }
-        let family = feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .and_then(|id| scopes.get(id))
-            .map_or_else(
-                || match &feature.definition.operation {
-                    FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
-                    _ => "unresolved".to_owned(),
-                },
-                |scope| scope.kind().as_str().to_owned(),
-            );
-        *families.entry(family).or_default() += 1;
-    }
-    let incomplete = families.values().sum::<usize>();
-    if incomplete != 0 {
-        let families = families
-            .iter()
-            .map(|(family, count)| format!("{family}={count}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        losses.push(F3dLossCode::FeatureDefinitionIncomplete.note(format!(
-            "{incomplete} feature scope(s) have no complete neutral feature definition: {families}."
-        )));
-    }
+    losses.extend(definition_incomplete(records, design, unread));
     let stated_scopes = design
         .features
         .iter()
@@ -109,10 +70,31 @@ pub(super) fn report(
             names.entry(stream).or_default().insert(parameter.name());
         }
     }
-    let unbound = design
+    let parameters = design
         .parameters
         .iter()
-        .filter_map(|parameter| {
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<HashMap<_, _>>();
+    let own = design.parameters.iter().filter_map(|parameter| {
+        let ParameterDefinition::Expression(expression) = &parameter.definition else {
+            return None;
+        };
+        Some((parameter, expression))
+    });
+    let cells = design
+        .configurations
+        .iter()
+        .flat_map(|row| &row.overrides.parameters)
+        .filter_map(|(id, cell)| Some((*parameters.get(id)?, cell.expression.as_ref()?)));
+    let unbound = own
+        .chain(cells)
+        .filter_map(|(parameter, expression)| {
+            let Expression::Source {
+                tokens, unplaced, ..
+            } = expression
+            else {
+                return None;
+            };
             let stream = native_stream(
                 parameter
                     .native_ref
@@ -120,11 +102,15 @@ pub(super) fn report(
                     .map(cadmpeg_ir::ids::Identity::as_str)?,
             )?;
             let names = names.get(stream)?;
-            let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
-                &parameter.definition
-            else {
-                return None;
-            };
+            let unplaced = unplaced
+                .iter()
+                .filter_map(|reference| {
+                    let RefTarget::Parameter(id) = &reference.target else {
+                        return None;
+                    };
+                    Some(parameters.get(id)?.name.as_ref()?.as_str())
+                })
+                .collect::<HashSet<_>>();
             Some(
                 tokens
                     .iter()
@@ -133,7 +119,7 @@ pub(super) fn report(
                         ExpressionToken::Reference(_) => None,
                     })
                     .flat_map(expression_identifiers)
-                    .filter(|name| names.contains(name))
+                    .filter(|name| names.contains(name) && !unplaced.contains(name))
                     .collect::<HashSet<_>>()
                     .len(),
             )
@@ -143,6 +129,78 @@ pub(super) fn report(
         losses.push(F3dLossCode::ParameterExpressionUnbound.note(format!(
             "{unbound} decoded parameter expression symbol(s) name same-stream parameters without a neutral dependency edge."
         )));
+    }
+}
+
+/// The `feature.definition-incomplete` note of `design`, where a feature is
+/// incomplete when it is marked unstated, its operation is native or
+/// unresolved, or `unread` holds it.
+fn definition_incomplete(
+    records: &Records,
+    design: &Design,
+    unread: &BTreeSet<FeatureId>,
+) -> Option<LossNote> {
+    let scopes = records
+        .design_parameter_scopes
+        .iter()
+        .map(|scope| (scope.id.as_str(), scope))
+        .collect::<HashMap<_, _>>();
+    let mut families = BTreeMap::<String, usize>::new();
+    for feature in &design.features {
+        if feature.unstated.is_none()
+            && !unread.contains(&feature.id)
+            && !matches!(
+                feature.definition.operation,
+                FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+            )
+        {
+            continue;
+        }
+        let family = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .and_then(|id| scopes.get(id))
+            .map_or_else(
+                || match &feature.definition.operation {
+                    FeatureOperation::Native { kind, .. } => kind.as_str().to_owned(),
+                    _ => "unresolved".to_owned(),
+                },
+                |scope| scope.kind().as_str().to_owned(),
+            );
+        *families.entry(family).or_default() += 1;
+    }
+    let incomplete = families.values().sum::<usize>();
+    if incomplete != 0 {
+        let families = families
+            .iter()
+            .map(|(family, count)| format!("{family}={count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Some(F3dLossCode::FeatureDefinitionIncomplete.note(format!(
+            "{incomplete} feature scope(s) have no complete neutral feature definition: {families}."
+        )));
+    }
+    None
+}
+
+/// Restate the `feature.definition-incomplete` note in `losses` after pick
+/// resolution left `unread` as the set of incomplete features.
+pub(super) fn restate_definition_incomplete(
+    records: &Records,
+    design: &Design,
+    unread: &BTreeSet<FeatureId>,
+    losses: &mut Vec<LossNote>,
+) {
+    let kind = F3dLossCode::FeatureDefinitionIncomplete.kind();
+    let Some(at) = losses.iter().position(|note| note.code == kind) else {
+        return;
+    };
+    match definition_incomplete(records, design, unread) {
+        Some(note) => losses[at] = note,
+        None => {
+            losses.remove(at);
+        }
     }
 }
 
@@ -167,7 +225,7 @@ mod tests {
         );
         let stored = [&scope, &missing].map(|scope| Feature {
             scope,
-            id: crate::ids::neutral_feature_id(scope),
+            id: crate::record_ids::neutral_feature_id(scope),
             ordinal: u64::from(scope.record_index),
             name: "Extrude".into(),
             suppressed: false,

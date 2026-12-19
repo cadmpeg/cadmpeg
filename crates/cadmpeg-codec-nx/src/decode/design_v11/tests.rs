@@ -810,6 +810,7 @@ fn an_unknown_label_keeps_its_nx_kind() {
         (
             FeatureOperation::Native {
                 kind: cadmpeg_ir::codec_name!("nx:TUBE"),
+                marker: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },
@@ -953,6 +954,8 @@ fn a_construction_with_no_unread_form_is_unresolved_with_its_family() {
         (Definition::Pattern, OperationFamily::Pattern),
         (Definition::Revolve, OperationFamily::Revolve),
         (Definition::Sweep, OperationFamily::Sweep),
+        (Definition::RuledSurface, OperationFamily::ImplicitSweep),
+        (Definition::BoundedPlane, OperationFamily::Patch),
         (Definition::Subdivision, OperationFamily::Form),
     ] {
         assert_eq!(

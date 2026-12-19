@@ -522,3 +522,90 @@ fn quarantined_placement_records_a_missing_record_rejection() {
         Some(&crate::entities::structure::PlacementRejection::MissingRecord)
     );
 }
+
+#[test]
+fn early_parse_drop_preserves_exact_loss_and_note_order() {
+    use crate::test_support::test_owned::{owned_test_file, OwnedTestEntity};
+    use cadmpeg_ir::SourceGeometryRole;
+
+    // Includes:
+    // - D1: Point (support of D3 Line? No, Type 110 doesn't take pointer; Type 118 ruled takes curve D1, D3!)
+    // - D1, D3: Line curves (support of Type 118 ruled surface D5)
+    // - D5: Type 118 ruled surface with dangling transform pointer D99 (graph::losses + ProjectionInvalid or PointerUnresolved)
+    let bytes = owned_test_file(&[
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "L1".into(),
+            status: "00010000",
+            parameters: "110,0,0,0,1,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "L2".into(),
+            status: "00010000",
+            parameters: "110,0,1,0,1,1,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 118,
+            form: 0,
+            label: "RULED".into(),
+            status: "00000000",
+            parameters: "118,1,3,0,0,0,0,0;".into(),
+        },
+    ]);
+    // Patch D5's transform field (second card? No, first card cols 48..56) to dangling D99.
+    let mut patched = bytes;
+    let d5_start = patched
+        .windows(8)
+        .position(|w| w == b"D      5")
+        .map(|pos| pos - 72)
+        .expect("D5 card");
+    patched[d5_start + 48..d5_start + 56].copy_from_slice(b"      99");
+
+    let decoded = IgesCodec
+        .decode(&mut Cursor::new(patched), &DecodeOptions::default())
+        .unwrap();
+
+    // mark_supports ran before ir.finalize() and tagged L1/L2 as Support.
+    assert!(decoded.ir().geometry.curves.iter().all(|curve| curve
+        .source_object
+        .as_ref()
+        .and_then(|s| s.geometry_role)
+        == Some(SourceGeometryRole::Support)));
+
+    // Exact loss ordering: projection/geometry losses precede graph::losses (PointerUnresolved).
+    let loss_codes: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    let pointer_idx = loss_codes
+        .iter()
+        .position(|c| *c == IgesLossCode::PointerUnresolved.kind())
+        .expect("PointerUnresolved loss present");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .take(pointer_idx)
+        .all(|loss| loss.code != IgesLossCode::PointerUnresolved.kind()));
+
+    // Summary notes keep directory -> parameter -> graph order.
+    let notes = &decoded.report().notes;
+    let entity_pos = notes
+        .iter()
+        .position(|n| n.starts_with("entities="))
+        .expect("directory summary note");
+    let param_pos = notes
+        .iter()
+        .position(|n| n.starts_with("parameter_records="))
+        .expect("parameter summary note");
+    let ref_pos = notes
+        .iter()
+        .position(|n| n.starts_with("references."))
+        .expect("graph summary note");
+    assert!(entity_pos < param_pos && param_pos < ref_pos, "{notes:#?}");
+}

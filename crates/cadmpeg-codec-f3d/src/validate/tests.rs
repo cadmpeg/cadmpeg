@@ -27,6 +27,7 @@ use crate::F3dCodec;
 
 mod act_document_root;
 mod arithmetic;
+mod assemble_operand_paths;
 mod body_ownership;
 mod chamfer_sets;
 mod component_insert;
@@ -58,6 +59,7 @@ mod parameter_scope;
 mod repro_fragments;
 mod revolve_target_roles;
 mod split_face;
+mod stored_flags;
 mod sweep_body_roles;
 mod thread_link;
 mod timeline;
@@ -943,6 +945,7 @@ fn validation_checks_generic_sweep_group_carriers() {
                 record_indexes: vec![11, 12, 13, 14, 15, 16],
                 value_offsets: vec![0; 6],
                 orientation: None,
+                solid_flag: None,
             },
         ));
         scope

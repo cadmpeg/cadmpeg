@@ -206,6 +206,8 @@ pub(super) struct SelectionView<'a> {
     pub(super) at: &'a Anchor,
     /// The picks, or the rule that gives them.
     pub(super) picks: PicksView<'a>,
+    /// Whether the picks preserve source order.
+    pub(super) ordered: bool,
     /// Whether the selection is one of an assembly context's participants.
     pub(super) participants: bool,
 }
@@ -476,6 +478,7 @@ impl<O: MemberOrder> Walk for Selection<O> {
         into.selections.push(SelectionView {
             at,
             picks,
+            ordered: !O::SORTED,
             participants: into.in_participants,
         });
         Ok(())

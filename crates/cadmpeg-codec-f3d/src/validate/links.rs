@@ -2,7 +2,7 @@
 //! Validation of body links, subentity tags, history graphs, and thread offsets.
 
 use super::{push_constant_finding, Ctx};
-use crate::{history, records};
+use crate::history;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 
@@ -141,21 +141,4 @@ pub(super) fn validate_history_graphs(ctx: &Ctx, findings: &mut Vec<Finding>) {
             );
         }
     }
-}
-
-/// Whether a Thread form admits the scope's class pair.
-pub(super) fn thread_class_pair_holds(
-    form: records::feature::thread::DesignThreadForm,
-    class_tag: &records::references::DesignClassTag,
-    paired_class_tag: &records::references::DesignClassTag,
-) -> bool {
-    form.class_pair_holds(class_tag.as_str(), paired_class_tag.as_str())
-}
-
-pub(super) fn thread_designation_offset_holds(
-    form: records::feature::thread::DesignThreadForm,
-    designation_offset: u64,
-    scope_offset: u64,
-) -> bool {
-    form.designation_offset_holds(designation_offset, scope_offset)
 }

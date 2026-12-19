@@ -33,9 +33,7 @@ use cadmpeg_ir::design::configuration::{
 };
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value};
-use cadmpeg_ir::design::expr::{
-    Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
-};
+use cadmpeg_ir::design::expr::{Expression, Neutral};
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::Unit;
@@ -47,7 +45,7 @@ use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
-use super::parameters::expression;
+use super::parameters::formula::{self, Vocabulary};
 use super::records::Records;
 use crate::design::configurations::{
     self, CellValue, Configuration, ConfigurationTargets, OwnFeature, OwnParameter, ParameterCell,
@@ -300,10 +298,7 @@ fn overrides(
         .filter(|parameter| &parameter.scope == scope)
         .map(|parameter| (&parameter.id, parameter))
         .collect::<HashMap<_, _>>();
-    let vocabulary = scoped
-        .values()
-        .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
-        .collect::<HashMap<&str, &ParameterId>>();
+    let vocabulary = Vocabulary::new(scoped.values().copied());
     let mut overrides = Overrides::default();
     for (id, cell) in &row.parameters {
         let Some(parameter) = scoped.get(id) else {
@@ -317,11 +312,7 @@ fn overrides(
         overrides.parameters.insert(
             id.clone(),
             ParameterOverride {
-                expression: Some(expression(
-                    &cell.expression,
-                    parameter.kind.as_ref(),
-                    &vocabulary,
-                )),
+                expression: Some(vocabulary.expression(&cell.expression, parameter)),
                 value,
             },
         );
@@ -802,10 +793,7 @@ fn overlay(
         .filter(|parameter| &parameter.scope == input.scope)
         .map(|parameter| (&parameter.id, parameter))
         .collect::<HashMap<_, _>>();
-    let vocabulary = scoped
-        .values()
-        .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
-        .collect::<HashMap<&str, &ParameterId>>();
+    let vocabulary = Vocabulary::new(scoped.values().copied());
     let names = scoped
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))
@@ -830,16 +818,32 @@ fn overlay(
                 _ => false,
             };
             if !moved {
+                if let Some(expression) = &stated.expression {
+                    stated_cells
+                        .expressions
+                        .insert((record.id.clone(), id.clone()), expression.clone());
+                }
                 continue;
             }
         }
         let own = input.own.get(id).map(|own| &own.cell);
         let text = match (&stated.expression, own) {
             (Some(expression), _) => {
-                let text = spelled(expression, &names).filter(|text| {
-                    &super::parameters::expression(text, parameter.kind.as_ref(), &vocabulary)
-                        == expression
-                });
+                let text = stored
+                    .parameters
+                    .get(id)
+                    .filter(|_| {
+                        projected
+                            .parameters
+                            .get(id)
+                            .and_then(|cell| cell.expression.as_ref())
+                            == Some(expression)
+                    })
+                    .map(|cell| cell.expression.clone())
+                    .or_else(|| {
+                        spelled(expression, &names)
+                            .filter(|text| &vocabulary.expression(text, parameter) == expression)
+                    });
                 let Some(text) = text else {
                     charges.unstated.push(format!(
                         "{field}.expression: a parameter cell has no Fusion text that reads back as it"
@@ -1268,36 +1272,7 @@ pub(crate) fn spelled(
     expression: &Expression,
     names: &HashMap<&ParameterId, &str>,
 ) -> Option<String> {
-    let name = |reference: &ParameterRef| match (&reference.target, &reference.through) {
-        (RefTarget::Parameter(id), None) => names.get(id).map(|name| (*name).to_owned()),
-        _ => None,
-    };
-    match expression {
-        Expression::Neutral(Neutral(node)) => match node {
-            Node::Number { value, unit } => number(value.get(), unit),
-            Node::Unary {
-                op: UnaryOp::Negate,
-                operand,
-            } => match operand.as_ref() {
-                Node::Number { value, unit } => number(-value.get(), unit),
-                _ => None,
-            },
-            Node::Reference(reference) => name(reference),
-            _ => None,
-        },
-        Expression::Source {
-            dialect: ExpressionDialect::Fusion,
-            tokens,
-            unplaced,
-        } if unplaced.is_empty() => tokens
-            .iter()
-            .map(|token| match token {
-                ExpressionToken::Text(text) => Some(text.clone()),
-                ExpressionToken::Reference(reference) => name(reference),
-            })
-            .collect(),
-        Expression::Source { .. } => None,
-    }
+    formula::print(expression, &|id| names.get(id).copied(), number)
 }
 
 /// The Fusion literal of `value` in `unit`.

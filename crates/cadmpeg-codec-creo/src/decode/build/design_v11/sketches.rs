@@ -364,6 +364,7 @@ fn project_sketch(
         }]
     };
     Sketch {
+        loops: Vec::new(),
         id: section.id.clone(),
         owner: owner.clone(),
         name: None,
@@ -375,6 +376,7 @@ fn project_sketch(
             mode: None,
             resolved_in: BTreeMap::new(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

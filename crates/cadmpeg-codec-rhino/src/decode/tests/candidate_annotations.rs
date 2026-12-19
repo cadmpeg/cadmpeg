@@ -10,6 +10,7 @@ fn admission_findings() -> cadmpeg_ir::report::check::ValidationReport {
         Severity,
     };
     cadmpeg_ir::report::check::ValidationReport {
+        coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
         entity_counts: std::collections::BTreeMap::default(),
         findings: vec![
             Finding {

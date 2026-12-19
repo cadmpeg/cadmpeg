@@ -57,10 +57,12 @@ fn square() -> Vec<PlanarCurve> {
 /// keyed by their place.
 fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
     ir.design.sketches = vec![Sketch {
+        loops: Vec::new(),
         id: id("sketch", "profile"),
         owner: fixture::feature("extrude"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -102,6 +104,7 @@ fn selection<O: MemberOrder>(targets: Vec<PickTarget>) -> Selection<O> {
             domain: None,
             witness: None,
             resolved: None,
+            resolution: None,
         })
         .collect();
     Selection {
@@ -118,10 +121,7 @@ fn curves<O: MemberOrder>(ids: &[SketchEntityId]) -> Selection<O> {
 fn region<O: MemberOrder>(ids: &[SketchEntityId]) -> Selection<O> {
     let outer = ids
         .iter()
-        .map(|entity| BoundaryUse {
-            entity: entity.clone(),
-            fragment: None,
-        })
+        .map(|entity| BoundaryUse::whole(entity.clone()))
         .collect();
     selection(vec![PickTarget::SketchRegion {
         sketch: id("sketch", "profile"),

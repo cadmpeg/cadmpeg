@@ -11,6 +11,7 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
 };
 use super::support_uv::parameterization_equivalent_surfaces_with_index;
+use crate::xt::emitted::replay_solves::ReplaySolves;
 #[cfg(any(test, feature = "test-support"))]
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
@@ -26,10 +27,13 @@ use cadmpeg_ir::geometry::{
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
+use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector3;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasher, Hash};
+use std::sync::Arc;
 
 /// A service-policy decode context for the feature-gated host-facing helpers.
 ///
@@ -43,6 +47,29 @@ fn service_decode_context() -> cadmpeg_core::decode::DecodeContext<'static> {
         &cadmpeg_core::decode::DecodePolicy::service(),
         cadmpeg_core::decode::DecodeDepth::Design,
     )
+}
+
+/// Map a stated support offset to the stored surface normal.
+pub fn stated_support_offset(range: f64, thumb_weight: f64, reversed_node: bool) -> Option<f64> {
+    if !range.is_finite() || !thumb_weight.is_finite() {
+        return None;
+    }
+    Some(if thumb_weight.is_sign_negative() ^ reversed_node {
+        -range
+    } else {
+        range
+    })
+}
+
+/// Bind the sign of a model offset to its support carrier.
+pub fn support_from_offset(
+    surface: SurfaceId,
+    offset: f64,
+) -> cadmpeg_ir::geometry::blends::BlendSupport {
+    cadmpeg_ir::geometry::blends::BlendSupport {
+        surface,
+        reversed: offset.is_sign_negative(),
+    }
 }
 
 const EPS_BLEND_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -93,6 +120,26 @@ pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
     if depth >= 32 {
         return Ok(None);
     }
+    direct_surface_point_or(index, surface, u, v, geometry_budget, || {
+        blend_surface_point_inner_with_index_and_budget(
+            index,
+            surface,
+            u,
+            v,
+            depth + 1,
+            geometry_budget,
+        )
+    })
+}
+
+pub(super) fn direct_surface_point_or<E: From<cadmpeg_core::decode::ResourceLimit>>(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    missing: impl FnOnce() -> Result<Option<Point3>, E>,
+) -> Result<Option<Point3>, E> {
     // A non-finite point is returned as the evaluation reached it; only an
     // evaluation with no value falls back to the blend construction.
     match cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
@@ -102,15 +149,8 @@ pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
         Ok(point) => Ok(Some(point.get())),
         Err(EvaluationFailure::NonFinite(point)) => Ok(Some(point)),
         Err(EvaluationFailure::WorkExhausted) => Ok(None),
-        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
-        Err(EvaluationFailure::NoValue) => blend_surface_point_inner_with_index_and_budget(
-            index,
-            surface,
-            u,
-            v,
-            depth + 1,
-            geometry_budget,
-        ),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(EvaluationFailure::NoValue) => missing(),
     }
 }
 
@@ -1014,6 +1054,23 @@ fn refine_blend_surface_parameters_with_section_domain_and_budget(
     Ok(Some(parameters))
 }
 
+/// Evaluate a decoded carrier through the shared procedural evaluator.
+///
+/// # Errors
+/// Returns the decode policy's resource refusal.
+pub fn decoded_surface_point(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &cadmpeg_ir::CadIr,
+    surface: &SurfaceId,
+    u: f64,
+    v: f64,
+) -> Result<Option<Point3>, cadmpeg_core::decode::ResourceLimit> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let budget =
+        GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
+    decoded_surface_point_inner_with_budget(&index, surface, u, v, 0, &budget)
+}
+
 /// Evaluate the model-space point of one blend surface.
 #[cfg(any(test, feature = "test-support"))]
 pub fn blend_surface_point(
@@ -1092,48 +1149,446 @@ type BlendSectionFrame = (BlendSurfaceFrame, usize);
 // resource-cap: MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES = N
 const MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES: usize = 512;
 // resource-cap: MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES = N
-const MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES: usize = 2_048;
+const MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES: usize = 512;
 // resource-cap: MAX_BLEND_SECTION_START_CACHE_ENTRIES = N
 const MAX_BLEND_SECTION_START_CACHE_ENTRIES: usize = 512;
 
-struct BlendSurfaceFrameCacheEntry {
-    surface: String,
-    parameter_bits: u64,
-    allow_offset_contact: bool,
-    frame: BlendSectionFrame,
-    /// Work the evaluation charged; a hit charges the same work.
-    cost: usize,
+/// Bitwise equality on cached certificate values (preserving `-0.0 != +0.0`).
+trait BitEq {
+    fn bit_eq(&self, other: &Self) -> bool;
 }
 
-struct BlendBoundaryPointCacheEntry {
-    surface: String,
-    parameter_bits: u64,
-    boundary: usize,
-    point: Point3,
-    /// Work the evaluation charged; a hit charges the same work.
-    cost: usize,
+impl BitEq for usize {
+    fn bit_eq(&self, other: &Self) -> bool {
+        self == other
+    }
 }
+
+impl BitEq for Point3 {
+    fn bit_eq(&self, other: &Self) -> bool {
+        self.x.to_bits() == other.x.to_bits()
+            && self.y.to_bits() == other.y.to_bits()
+            && self.z.to_bits() == other.z.to_bits()
+    }
+}
+
+impl BitEq for Vector3 {
+    fn bit_eq(&self, other: &Self) -> bool {
+        self.x.to_bits() == other.x.to_bits()
+            && self.y.to_bits() == other.y.to_bits()
+            && self.z.to_bits() == other.z.to_bits()
+    }
+}
+
+impl BitEq for (Point3, usize) {
+    fn bit_eq(&self, other: &Self) -> bool {
+        self.0.bit_eq(&other.0) && self.1 == other.1
+    }
+}
+
+impl BitEq for (BlendSectionFrame, usize) {
+    fn bit_eq(&self, other: &Self) -> bool {
+        let (((p, v1, v2, v3, r), ord), cost) = self;
+        let (((op, ov1, ov2, ov3, or), oord), ocost) = other;
+        p.bit_eq(op)
+            && v1.bit_eq(ov1)
+            && v2.bit_eq(ov2)
+            && v3.bit_eq(ov3)
+            && r.to_bits() == or.to_bits()
+            && ord == oord
+            && cost == ocost
+    }
+}
+
+fn hash_cert_key<T: Hash + ?Sized>(key: &T) -> u64 {
+    FastBuildHasher::default().hash_one(key)
+}
+
+/// Zero-allocation borrowed lookup key matching an owned certificate key `K`.
+trait CertKeyRef<K> {
+    fn key_hash(&self) -> u64;
+    fn matches(&self, key: &K) -> bool;
+    fn into_owned(self) -> K;
+}
+
+#[derive(Clone, Copy)]
+struct FrameKeyRef<'a>(&'a str, u64, bool);
+
+impl CertKeyRef<FrameKey> for FrameKeyRef<'_> {
+    fn key_hash(&self) -> u64 {
+        hash_cert_key(&(self.0, self.1, self.2))
+    }
+
+    fn matches(&self, key: &FrameKey) -> bool {
+        key.0.as_ref() == self.0 && key.1 == self.1 && key.2 == self.2
+    }
+
+    fn into_owned(self) -> FrameKey {
+        (Arc::from(self.0), self.1, self.2)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BoundaryPointKeyRef<'a>(&'a str, u64, usize);
+
+impl CertKeyRef<BoundaryPointKey> for BoundaryPointKeyRef<'_> {
+    fn key_hash(&self) -> u64 {
+        hash_cert_key(&(self.0, self.1, self.2))
+    }
+
+    fn matches(&self, key: &BoundaryPointKey) -> bool {
+        key.0.as_ref() == self.0 && key.1 == self.1 && key.2 == self.2
+    }
+
+    fn into_owned(self) -> BoundaryPointKey {
+        (Arc::from(self.0), self.1, self.2)
+    }
+}
+
+impl CertKeyRef<Arc<str>> for &str {
+    fn key_hash(&self) -> u64 {
+        hash_cert_key(self)
+    }
+
+    fn matches(&self, key: &Arc<str>) -> bool {
+        key.as_ref() == *self
+    }
+
+    fn into_owned(self) -> Arc<str> {
+        Arc::from(self)
+    }
+}
+
+/// One certificate slot in a [`Certificates`] store.
+#[derive(Clone)]
+struct Slot<K, V> {
+    key: K,
+    key_hash: u64,
+    value: V,
+    /// The insertion that created the entry.
+    seq: u64,
+    /// The write that set the value.
+    stamp: u64,
+    /// Next slot index in the same hash bucket.
+    next: Option<usize>,
+}
+
+/// One step of a fork store, in order: a lookup with the stamp of the entry
+/// it found, or a write.
+#[derive(Clone)]
+enum Step<K, V> {
+    Lookup(K, Option<u64>),
+    Write(K, V),
+}
+
+/// Bounded certificates of one kind. The store keeps the `capacity` latest
+/// insertions; a rewrite keeps the place of its entry.
+///
+/// A fork store starts empty over a frozen base. It holds what the fork
+/// wrote and records its lookups and writes in order, so that the parent
+/// can admit the fork only where the same steps find the same entries in
+/// item order.
+#[derive(Clone)]
+struct Certificates<K, V> {
+    capacity: u64,
+    slots: Vec<Option<Slot<K, V>>>,
+    fifo: VecDeque<usize>,
+    buckets: HashMap<u64, usize, FastBuildHasher>,
+    /// Insertions so far, the base's included.
+    inserted: u64,
+    /// Writes so far, the base's included.
+    written: u64,
+    steps: Vec<Step<K, V>>,
+}
+
+impl<K: Clone + Eq + Hash, V: Clone + BitEq> Certificates<K, V> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity: cadmpeg_core::decode::u64_from_index(capacity),
+            slots: Vec::new(),
+            fifo: VecDeque::with_capacity(capacity),
+            buckets: HashMap::with_capacity_and_hasher(capacity, FastBuildHasher::default()),
+            inserted: 0,
+            written: 0,
+            steps: Vec::new(),
+        }
+    }
+
+    /// An empty fork store over `base`.
+    fn fork(base: &Self) -> Self {
+        Self {
+            capacity: base.capacity,
+            slots: Vec::new(),
+            fifo: VecDeque::new(),
+            buckets: HashMap::with_hasher(FastBuildHasher::default()),
+            inserted: base.inserted,
+            written: base.written,
+            steps: Vec::new(),
+        }
+    }
+
+    /// Whether a store of `capacity` still holds the entry of insertion
+    /// `seq` after `inserted` insertions.
+    fn holds(capacity: u64, seq: u64, inserted: u64) -> bool {
+        seq.checked_add(capacity)
+            .is_none_or(|last_held| last_held >= inserted)
+    }
+
+    /// The entry matching `(key_hash, matches)` that the store holds after
+    /// `inserted` insertions.
+    fn find_slot_index(
+        &self,
+        inserted: u64,
+        key_hash: u64,
+        matches: impl Fn(&K) -> bool,
+    ) -> Option<usize> {
+        let mut current = self.buckets.get(&key_hash).copied();
+        while let Some(idx) = current {
+            let slot = self.slots[idx].as_ref()?;
+            if slot.key_hash == key_hash
+                && Self::holds(self.capacity, slot.seq, inserted)
+                && matches(&slot.key)
+            {
+                return Some(idx);
+            }
+            current = slot.next;
+        }
+        None
+    }
+
+    fn find_slot(
+        &self,
+        inserted: u64,
+        key_hash: u64,
+        matches: impl Fn(&K) -> bool,
+    ) -> Option<&Slot<K, V>> {
+        let idx = self.find_slot_index(inserted, key_hash, matches)?;
+        self.slots[idx].as_ref()
+    }
+
+    fn get<Q: CertKeyRef<K> + Copy>(&mut self, base: Option<&Self>, key: Q) -> Option<V> {
+        let key_hash = key.key_hash();
+        let found = self
+            .find_slot(self.inserted, key_hash, |candidate| key.matches(candidate))
+            .or_else(|| {
+                base.and_then(|base| {
+                    base.find_slot(self.inserted, key_hash, |candidate| key.matches(candidate))
+                })
+            })
+            .map(|entry| (entry.stamp, entry.value.clone()));
+        if base.is_some() {
+            let stamp = found.as_ref().map(|(stamp, _)| *stamp);
+            self.steps.push(Step::Lookup(key.into_owned(), stamp));
+        }
+        found.map(|(_, value)| value)
+    }
+
+    fn unlink_slot(&mut self, evict_idx: usize) {
+        let Some(evict_slot) = self.slots[evict_idx].take() else {
+            return;
+        };
+        let evict_hash = evict_slot.key_hash;
+        let evict_next = evict_slot.next;
+        let Some(&head) = self.buckets.get(&evict_hash) else {
+            return;
+        };
+        if head == evict_idx {
+            match evict_next {
+                None => {
+                    self.buckets.remove(&evict_hash);
+                }
+                Some(next_idx) => {
+                    if let Some(bucket) = self.buckets.get_mut(&evict_hash) {
+                        *bucket = next_idx;
+                    }
+                }
+            }
+            return;
+        }
+        let mut cur = head;
+        while let Some(next) = self.slots[cur].as_ref().and_then(|slot| slot.next) {
+            if next == evict_idx {
+                if let Some(slot) = self.slots[cur].as_mut() {
+                    slot.next = evict_next;
+                }
+                break;
+            }
+            cur = next;
+        }
+    }
+
+    fn insert(&mut self, base: Option<&Self>, key: K, value: V) {
+        let key_hash = hash_cert_key(&key);
+        let inserted = self.inserted;
+        if let Some(slot_idx) =
+            self.find_slot_index(inserted, key_hash, |candidate| *candidate == key)
+        {
+            if self.slots[slot_idx]
+                .as_ref()
+                .is_some_and(|entry| entry.value.bit_eq(&value))
+            {
+                return;
+            }
+            self.written += 1;
+            let stamp = self.written;
+            if base.is_some() {
+                self.steps.push(Step::Write(key, value.clone()));
+            }
+            if let Some(entry) = self.slots[slot_idx].as_mut() {
+                entry.value = value;
+                entry.stamp = stamp;
+            }
+            return;
+        }
+        let base_match = base
+            .and_then(|base| base.find_slot(inserted, key_hash, |candidate| *candidate == key))
+            .map(|entry| (entry.seq, entry.stamp, entry.value.bit_eq(&value)));
+        if let Some((_, base_stamp, true)) = base_match {
+            // Idempotent rewrite of a base entry: keep stamp and written
+            // unchanged and record a read-only dependency on that base stamp
+            // instead of a no-op write.
+            self.steps.push(Step::Lookup(key, Some(base_stamp)));
+            return;
+        }
+        self.written += 1;
+        let stamp = self.written;
+        if base.is_some() {
+            self.steps.push(Step::Write(key.clone(), value.clone()));
+        }
+        let mut reused_idx = None;
+        let seq = match base_match {
+            Some((seq, _, _)) => seq,
+            None => {
+                if base.is_none()
+                    && self.capacity > 0
+                    && cadmpeg_core::decode::u64_from_index(self.fifo.len()) == self.capacity
+                {
+                    if let Some(evict_idx) = self.fifo.pop_front() {
+                        self.unlink_slot(evict_idx);
+                        reused_idx = Some(evict_idx);
+                    }
+                }
+                self.inserted += 1;
+                self.inserted - 1
+            }
+        };
+        if self.capacity == 0 && base.is_none() {
+            return;
+        }
+        let idx = match reused_idx {
+            Some(idx) => idx,
+            None => {
+                let idx = self.slots.len();
+                self.slots.push(None);
+                idx
+            }
+        };
+        let head = self.buckets.insert(key_hash, idx);
+        self.slots[idx] = Some(Slot {
+            key,
+            key_hash,
+            value,
+            seq,
+            stamp,
+            next: head,
+        });
+        if base.is_none() {
+            self.fifo.push_back(idx);
+        }
+    }
+
+    /// Whether the steps of `fork`, a fork store over a base with
+    /// `base_written` writes, find the same entries when they run on this
+    /// store.
+    fn admits(&self, fork: &Self, base_written: u64) -> bool {
+        let mut inserted = self.inserted;
+        let mut written = base_written;
+        let mut fork_entries =
+            HashMap::<&K, (u64, u64), FastBuildHasher>::with_hasher(FastBuildHasher::default());
+        for step in &fork.steps {
+            let (Step::Lookup(key, _) | Step::Write(key, _)) = step;
+            let found = match fork_entries.get(key) {
+                Some(&(seq, stamp)) => {
+                    Self::holds(self.capacity, seq, inserted).then_some((seq, stamp))
+                }
+                None => self
+                    .find_slot(inserted, hash_cert_key(key), |candidate| candidate == key)
+                    .map(|entry| (entry.seq, entry.stamp)),
+            };
+            match step {
+                Step::Lookup(_, seen) => {
+                    if found.map(|(_, stamp)| stamp) != *seen {
+                        return false;
+                    }
+                }
+                Step::Write(..) => {
+                    written += 1;
+                    let seq = found.map_or_else(
+                        || {
+                            inserted += 1;
+                            inserted - 1
+                        },
+                        |(seq, _)| seq,
+                    );
+                    fork_entries.insert(key, (seq, written));
+                }
+            }
+        }
+        true
+    }
+
+    /// Make the writes of an admitted fork store, in their order.
+    fn absorb(&mut self, fork: Self) {
+        for step in fork.steps {
+            if let Step::Write(key, value) = step {
+                self.insert(None, key, value);
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.fifo.clear();
+        self.buckets.clear();
+    }
+
+    fn has_writes(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| matches!(step, Step::Write(..)))
+    }
+}
+
+/// A frame certificate key: blend, spine parameter bits, and contact policy.
+type FrameKey = (Arc<str>, u64, bool);
+/// A boundary point certificate key: blend, spine parameter bits, and
+/// boundary.
+type BoundaryPointKey = (Arc<str>, u64, usize);
 
 /// The settled rail order of one blend.
-#[derive(Clone, Copy)]
-enum SettledRailOrder {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettledRailOrder {
     /// The serialized ordinal of the `s = 0` support.
     Read(usize),
     /// No section at the stations evaluates, or two sections disagree.
     Unread,
 }
 
-/// Bounded certificates for deterministic blend-geometry evaluations.
+/// Bounded certificates for deterministic blend-geometry evaluations. A hit
+/// charges the work that the evaluation charged.
 ///
 /// Entries belong to one [`GeometryWorkBudget`] and are valid only while its
 /// model index is unchanged. Failed evaluations are not retained because a
 /// later contact seed or route may produce a valid witness.
+///
+/// A fork cache reads a frozen cache and records its reads and writes; see
+/// [`BlendSurfaceFrameCache::admits`].
 pub(super) struct BlendSurfaceFrameCache {
-    entries: VecDeque<BlendSurfaceFrameCacheEntry>,
-    boundary_points: VecDeque<BlendBoundaryPointCacheEntry>,
+    frames: Arc<Certificates<FrameKey, (BlendSectionFrame, usize)>>,
+    boundary_points: Arc<Certificates<BoundaryPointKey, (Point3, usize)>>,
     /// The `s = 0` support ordinal of each blend at its last evaluated
     /// section. A blend keeps one rail order along its spine.
-    section_starts: VecDeque<(String, usize)>,
+    section_starts: Arc<Certificates<Arc<str>, usize>>,
     /// Blends whose rail order was read by assumption. Clearing the
     /// certificates keeps this record.
     section_orders_assumed: BTreeSet<String>,
@@ -1142,37 +1597,146 @@ pub(super) struct BlendSurfaceFrameCache {
     /// record.
     section_orders_read: BTreeMap<String, BTreeSet<usize>>,
     /// The settled rail order of each blend.
-    settled_section_starts: BTreeMap<String, SettledRailOrder>,
+    settled_section_starts: Arc<BTreeMap<Arc<str>, SettledRailOrder>>,
+    /// Blend surfaces with at least one cached certificate or settled rail order.
+    warm_surfaces: Arc<HashSet<Arc<str>, FastBuildHasher>>,
+    /// The frozen cache a fork cache reads.
+    base: Option<Arc<BlendSurfaceFrameCache>>,
+    /// The settled rail orders a fork cache read from its base.
+    settled_reads: Vec<(Arc<str>, Option<SettledRailOrder>)>,
 }
 
 impl Default for BlendSurfaceFrameCache {
     fn default() -> Self {
         Self {
-            entries: VecDeque::with_capacity(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES),
-            boundary_points: VecDeque::with_capacity(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
-            section_starts: VecDeque::with_capacity(MAX_BLEND_SECTION_START_CACHE_ENTRIES),
+            frames: Arc::new(Certificates::new(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES)),
+            boundary_points: Arc::new(Certificates::new(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES)),
+            section_starts: Arc::new(Certificates::new(MAX_BLEND_SECTION_START_CACHE_ENTRIES)),
             section_orders_assumed: BTreeSet::new(),
             section_orders_read: BTreeMap::new(),
-            settled_section_starts: BTreeMap::new(),
+            settled_section_starts: Arc::new(BTreeMap::new()),
+            warm_surfaces: Arc::new(HashSet::with_hasher(FastBuildHasher::default())),
+            base: None,
+            settled_reads: Vec::new(),
         }
     }
 }
 
 impl BlendSurfaceFrameCache {
+    /// The certificates of this cache for fork caches to read; `None` for a
+    /// fork cache.
+    pub(super) fn frozen(&self) -> Option<Arc<Self>> {
+        self.base.is_none().then(|| {
+            Arc::new(Self {
+                frames: Arc::clone(&self.frames),
+                boundary_points: Arc::clone(&self.boundary_points),
+                section_starts: Arc::clone(&self.section_starts),
+                section_orders_assumed: BTreeSet::new(),
+                section_orders_read: BTreeMap::new(),
+                settled_section_starts: Arc::clone(&self.settled_section_starts),
+                warm_surfaces: Arc::clone(&self.warm_surfaces),
+                base: None,
+                settled_reads: Vec::new(),
+            })
+        })
+    }
+
+    /// An empty fork cache over `base`.
+    pub(super) fn fork(base: &Arc<Self>) -> Self {
+        Self {
+            frames: Arc::new(Certificates::fork(&base.frames)),
+            boundary_points: Arc::new(Certificates::fork(&base.boundary_points)),
+            section_starts: Arc::new(Certificates::fork(&base.section_starts)),
+            section_orders_assumed: BTreeSet::new(),
+            section_orders_read: BTreeMap::new(),
+            settled_section_starts: Arc::new(BTreeMap::new()),
+            warm_surfaces: Arc::new(HashSet::with_hasher(FastBuildHasher::default())),
+            base: Some(Arc::clone(base)),
+            settled_reads: Vec::new(),
+        }
+    }
+
+    fn mark_warm(&mut self, surface: &Arc<str>) {
+        if !self.warm_surfaces.contains(surface.as_ref()) {
+            Arc::make_mut(&mut self.warm_surfaces).insert(Arc::clone(surface));
+        }
+    }
+
+    /// Whether every read of the fork cache `fork` gives the same answer
+    /// from this cache, when this cache stands where the fork's base stood
+    /// in item order. The base of `fork` must be frozen from this cache.
+    pub(super) fn admits(&self, fork: &Self) -> bool {
+        let Some(base) = fork.base.as_deref() else {
+            return false;
+        };
+        self.frames.admits(&fork.frames, base.frames.written)
+            && self
+                .boundary_points
+                .admits(&fork.boundary_points, base.boundary_points.written)
+            && self
+                .section_starts
+                .admits(&fork.section_starts, base.section_starts.written)
+            && fork.settled_reads.iter().all(|(surface, seen)| {
+                self.settled_section_starts.get(surface.as_ref()).copied() == *seen
+            })
+    }
+
+    /// Make the writes of an admitted fork cache.
+    pub(super) fn absorb(&mut self, fork: Self) {
+        if fork.frames.has_writes() {
+            for step in &fork.frames.steps {
+                if let Step::Write((surface, ..), _) = step {
+                    self.mark_warm(surface);
+                }
+            }
+            let frames = Arc::try_unwrap(fork.frames).unwrap_or_else(|arc| (*arc).clone());
+            Arc::make_mut(&mut self.frames).absorb(frames);
+        }
+        if fork.boundary_points.has_writes() {
+            for step in &fork.boundary_points.steps {
+                if let Step::Write((surface, ..), _) = step {
+                    self.mark_warm(surface);
+                }
+            }
+            let boundary_points =
+                Arc::try_unwrap(fork.boundary_points).unwrap_or_else(|arc| (*arc).clone());
+            Arc::make_mut(&mut self.boundary_points).absorb(boundary_points);
+        }
+        if fork.section_starts.has_writes() {
+            for step in &fork.section_starts.steps {
+                if let Step::Write(surface, _) = step {
+                    self.mark_warm(surface);
+                }
+            }
+            let section_starts =
+                Arc::try_unwrap(fork.section_starts).unwrap_or_else(|arc| (*arc).clone());
+            Arc::make_mut(&mut self.section_starts).absorb(section_starts);
+        }
+        if !fork.settled_section_starts.is_empty() {
+            for surface in fork.settled_section_starts.keys() {
+                self.mark_warm(surface);
+            }
+            let settled =
+                Arc::try_unwrap(fork.settled_section_starts).unwrap_or_else(|arc| (*arc).clone());
+            Arc::make_mut(&mut self.settled_section_starts).extend(settled);
+        }
+        self.section_orders_assumed
+            .extend(fork.section_orders_assumed);
+        self.extend_section_orders_read(fork.section_orders_read);
+    }
+
     fn get(
-        &self,
+        &mut self,
         surface: &SurfaceId,
         parameter: f64,
         allow_offset_contact: bool,
     ) -> Option<(BlendSectionFrame, usize)> {
-        self.entries
-            .iter()
-            .find(|entry| {
-                entry.surface == surface.as_str()
-                    && entry.parameter_bits == parameter.to_bits()
-                    && entry.allow_offset_contact == allow_offset_contact
-            })
-            .map(|entry| (entry.frame, entry.cost))
+        let base = self.base.as_deref().map(|base| base.frames.as_ref());
+        let bits = parameter.to_bits();
+        Arc::make_mut(&mut self.frames).get(
+            base,
+            FrameKeyRef(surface.as_str(), bits, allow_offset_contact),
+        )
     }
 
     fn remember(
@@ -1183,43 +1747,31 @@ impl BlendSurfaceFrameCache {
         frame: BlendSectionFrame,
         cost: usize,
     ) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| {
-            entry.surface == surface.as_str()
-                && entry.parameter_bits == parameter.to_bits()
-                && entry.allow_offset_contact == allow_offset_contact
-        }) {
-            entry.frame = frame;
-            entry.cost = cost;
-            return;
+        let key: Arc<str> = Arc::from(surface.as_str());
+        if self.base.is_none() {
+            self.mark_warm(&key);
         }
-        let surface = surface.as_str().to_owned();
-
-        if self.entries.len() == MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES {
-            self.entries.pop_front();
-        }
-        self.entries.push_back(BlendSurfaceFrameCacheEntry {
-            surface,
-            parameter_bits: parameter.to_bits(),
-            allow_offset_contact,
-            frame,
-            cost,
-        });
+        let base = self.base.as_deref().map(|base| base.frames.as_ref());
+        Arc::make_mut(&mut self.frames).insert(
+            base,
+            (key, parameter.to_bits(), allow_offset_contact),
+            (frame, cost),
+        );
     }
 
     fn get_boundary_point(
-        &self,
+        &mut self,
         surface: &SurfaceId,
         parameter: f64,
         boundary: usize,
     ) -> Option<(Point3, usize)> {
-        self.boundary_points
-            .iter()
-            .find(|entry| {
-                entry.surface == surface.as_str()
-                    && entry.parameter_bits == parameter.to_bits()
-                    && entry.boundary == boundary
-            })
-            .map(|entry| (entry.point, entry.cost))
+        let base = self
+            .base
+            .as_deref()
+            .map(|base| base.boundary_points.as_ref());
+        let bits = parameter.to_bits();
+        Arc::make_mut(&mut self.boundary_points)
+            .get(base, BoundaryPointKeyRef(surface.as_str(), bits, boundary))
     }
 
     fn remember_boundary_point(
@@ -1230,61 +1782,66 @@ impl BlendSurfaceFrameCache {
         point: Point3,
         cost: usize,
     ) {
-        if let Some(entry) = self.boundary_points.iter_mut().find(|entry| {
-            entry.surface == surface.as_str()
-                && entry.parameter_bits == parameter.to_bits()
-                && entry.boundary == boundary
-        }) {
-            entry.point = point;
-            entry.cost = cost;
-            return;
+        let key: Arc<str> = Arc::from(surface.as_str());
+        if self.base.is_none() {
+            self.mark_warm(&key);
         }
-        let surface = surface.as_str().to_owned();
-
-        if self.boundary_points.len() == MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES {
-            self.boundary_points.pop_front();
-        }
-        self.boundary_points
-            .push_back(BlendBoundaryPointCacheEntry {
-                surface,
-                parameter_bits: parameter.to_bits(),
-                boundary,
-                point,
-                cost,
-            });
+        let base = self
+            .base
+            .as_deref()
+            .map(|base| base.boundary_points.as_ref());
+        Arc::make_mut(&mut self.boundary_points).insert(
+            base,
+            (key, parameter.to_bits(), boundary),
+            (point, cost),
+        );
     }
 
-    fn section_start(&self, surface: &SurfaceId) -> Option<usize> {
-        self.section_starts
-            .iter()
-            .find(|(candidate, _)| candidate == surface.as_str())
-            .map(|(_, start)| *start)
+    fn section_start(&mut self, surface: &SurfaceId) -> Option<usize> {
+        let base = self
+            .base
+            .as_deref()
+            .map(|base| base.section_starts.as_ref());
+        Arc::make_mut(&mut self.section_starts).get(base, surface.as_str())
+    }
+
+    pub(super) fn has_surface_warm(&self, surface: &SurfaceId) -> bool {
+        self.warm_surfaces.contains(surface.as_str())
     }
 
     fn remember_section_start(&mut self, surface: &SurfaceId, start: usize) {
         self.note_section_order_read(surface, start);
-        if let Some(entry) = self
-            .section_starts
-            .iter_mut()
-            .find(|(candidate, _)| candidate == surface.as_str())
-        {
-            entry.1 = start;
-            return;
+        let key: Arc<str> = Arc::from(surface.as_str());
+        if self.base.is_none() {
+            self.mark_warm(&key);
         }
-        if self.section_starts.len() == MAX_BLEND_SECTION_START_CACHE_ENTRIES {
-            self.section_starts.pop_front();
-        }
-        self.section_starts
-            .push_back((surface.as_str().to_owned(), start));
+        let base = self
+            .base
+            .as_deref()
+            .map(|base| base.section_starts.as_ref());
+        Arc::make_mut(&mut self.section_starts).insert(base, key, start);
     }
 
-    fn settled_section_start(&self, surface: &SurfaceId) -> Option<SettledRailOrder> {
-        self.settled_section_starts.get(surface.as_str()).copied()
+    pub(super) fn settled_section_start(
+        &mut self,
+        surface: &SurfaceId,
+    ) -> Option<SettledRailOrder> {
+        if let Some(settled) = self.settled_section_starts.get(surface.as_str()) {
+            return Some(*settled);
+        }
+        let base = self.base.as_deref()?;
+        let settled = base.settled_section_starts.get(surface.as_str()).copied();
+        self.settled_reads
+            .push((Arc::from(surface.as_str()), settled));
+        settled
     }
 
-    fn settle_section_start(&mut self, surface: &SurfaceId, settled: SettledRailOrder) {
-        self.settled_section_starts
-            .insert(surface.as_str().to_owned(), settled);
+    pub(super) fn settle_section_start(&mut self, surface: &SurfaceId, settled: SettledRailOrder) {
+        let key: Arc<str> = Arc::from(surface.as_str());
+        if self.base.is_none() {
+            self.mark_warm(&key);
+        }
+        Arc::make_mut(&mut self.settled_section_starts).insert(key, settled);
     }
 
     fn note_section_order_read(&mut self, surface: &SurfaceId, start: usize) {
@@ -1320,10 +1877,11 @@ impl BlendSurfaceFrameCache {
     }
 
     pub(super) fn clear(&mut self) {
-        self.entries.clear();
-        self.boundary_points.clear();
-        self.section_starts.clear();
-        self.settled_section_starts.clear();
+        Arc::make_mut(&mut self.frames).clear();
+        Arc::make_mut(&mut self.boundary_points).clear();
+        Arc::make_mut(&mut self.section_starts).clear();
+        Arc::make_mut(&mut self.settled_section_starts).clear();
+        Arc::make_mut(&mut self.warm_surfaces).clear();
     }
 }
 
@@ -1748,7 +2306,7 @@ fn blend_section_start_with_index_and_budget(
     }
     let settled = geometry_budget
         .blend_frame_cache()
-        .borrow()
+        .borrow_mut()
         .settled_section_start(surface);
     let settled = match settled {
         Some(SettledRailOrder::Read(start)) => Some(start),
@@ -1815,7 +2373,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         let cached =
             geometry_budget
                 .blend_frame_cache()
-                .borrow()
+                .borrow_mut()
                 .get(surface, u, allow_offset_contact);
         if let Some((frame, cost)) = cached {
             if !geometry_budget.charge_by(cost.max(1)) {
@@ -2307,7 +2865,7 @@ fn blend_boundary_point_with_index_and_budget(
     }
     let cached = geometry_budget
         .blend_frame_cache()
-        .borrow()
+        .borrow_mut()
         .get_boundary_point(surface, parameter, boundary);
     if let Some((point, cost)) = cached {
         if !geometry_budget.charge_by(cost.max(1)) {
@@ -4953,6 +5511,130 @@ pub(crate) fn real_polynomial_roots(coefficients: &[f64]) -> Option<Vec<f64>> {
 }
 
 fn polynomial_roots_in_unit_interval(coefficients: &[f64]) -> Option<Vec<f64>> {
+    fn solve_small(coeffs: &[f64], out: &mut [f64], out_len: &mut usize) -> Option<()> {
+        let mut push_root = |r: f64| {
+            let slot = out.get_mut(*out_len)?;
+            *slot = r;
+            *out_len += 1;
+            Some(())
+        };
+        let mut len = coeffs.len();
+        while len > 0 && coeffs[len - 1] == 0.0 {
+            len -= 1;
+        }
+        if len <= 1 {
+            return Some(());
+        }
+        let degree = len - 1;
+        let scale = coeffs[..len]
+            .iter()
+            .fold(0.0_f64, |scale, c| scale.max(c.abs()));
+        if !scale.is_finite() || scale == 0.0 {
+            return Some(());
+        }
+        let mut norm = [0.0_f64; 16];
+        for (dst, &src) in norm[..len].iter_mut().zip(&coeffs[..len]) {
+            *dst = src / scale;
+        }
+        if degree == 1 {
+            let root = -norm[0] / norm[1];
+            if !root.is_finite() {
+                return None;
+            }
+            if (-1.0..=1.0).contains(&root) {
+                push_root(root)?;
+            }
+            return Some(());
+        }
+        let mut deriv = [0.0_f64; 15];
+        for (i, (dst, &c)) in deriv[..degree].iter_mut().zip(&norm[1..len]).enumerate() {
+            *dst = c * cadmpeg_core::convert::f64_from_index(i + 1)?;
+        }
+        let mut crit_buf = [0.0_f64; 32];
+        let mut crit_len = 0usize;
+        solve_small(&deriv[..degree], &mut crit_buf, &mut crit_len)?;
+        let critical = &mut crit_buf[..crit_len];
+        critical.sort_by(f64::total_cmp);
+        let mut dedup_len = 0usize;
+        for i in 0..crit_len {
+            if dedup_len == 0
+                || (critical[dedup_len - 1] - critical[i]).abs()
+                    > 64.0
+                        * f64::EPSILON
+                        * critical[dedup_len - 1]
+                            .abs()
+                            .max(critical[i].abs())
+                            .max(1.0)
+            {
+                critical[dedup_len] = critical[i];
+                dedup_len += 1;
+            }
+        }
+        let critical = &critical[..dedup_len];
+        let norm_slice = &norm[..len];
+        let value = |parameter| polynomial_value(norm_slice, parameter);
+        let tolerance = |parameter: f64| {
+            256.0
+                * f64::EPSILON
+                * norm_slice.iter().rev().fold(0.0, |bound, coefficient| {
+                    bound * parameter.abs() + coefficient.abs()
+                })
+        };
+        for &root in critical {
+            if value(root).abs() <= tolerance(root) {
+                push_root(root)?;
+            }
+        }
+        let mut part = [0.0_f64; 34];
+        part[0] = -1.0;
+        part[1..=dedup_len].copy_from_slice(critical);
+        part[dedup_len + 1] = 1.0;
+        for pair in part[..dedup_len + 2].windows(2) {
+            let mut lower = pair[0];
+            let mut upper = pair[1];
+            let mut lower_value = value(lower);
+            let upper_value = value(upper);
+            if lower_value.abs() <= tolerance(lower) {
+                push_root(lower)?;
+                continue;
+            }
+            if upper_value.abs() <= tolerance(upper) {
+                push_root(upper)?;
+                continue;
+            }
+            if lower_value.is_sign_positive() == upper_value.is_sign_positive() {
+                continue;
+            }
+            for _ in 0..128 {
+                let middle = lower + (upper - lower) * 0.5;
+                if middle == lower || middle == upper {
+                    break;
+                }
+                let middle_value = value(middle);
+                if middle_value.abs() <= tolerance(middle) {
+                    lower = middle;
+                    upper = middle;
+                    break;
+                }
+                if middle_value.is_sign_positive() == lower_value.is_sign_positive() {
+                    lower = middle;
+                    lower_value = middle_value;
+                } else {
+                    upper = middle;
+                }
+            }
+            push_root(lower + (upper - lower) * 0.5)?;
+        }
+        Some(())
+    }
+
+    if coefficients.len() <= 16 {
+        let mut buf = [0.0_f64; 32];
+        let mut len = 0usize;
+        if solve_small(coefficients, &mut buf, &mut len).is_some() {
+            return Some(buf[..len].to_vec());
+        }
+    }
     let mut coefficients = coefficients.to_vec();
     while coefficients
         .last()
@@ -5178,8 +5860,8 @@ fn blend_rail_start_with_index_and_budget(
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<usize>, cadmpeg_core::decode::ResourceLimit> {
     let mut rail_start = None;
+    let mut contact_seeds = BlendContactSeedCache::default();
     for station in stations {
-        let mut contact_seeds = BlendContactSeedCache::default();
         let mut found = None;
         for allow_offset_contact in [false, true] {
             if let Some((_, start)) = blend_section_frame_with_index_and_budget_and_options(
@@ -5498,33 +6180,127 @@ pub fn state_blend_supports_in_rail_order(
     ir: &mut cadmpeg_ir::document::CadIr,
     completed: &CompletedRailOrders,
 ) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
+    state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
+}
+
+/// One blend whose rail order [`state_blend_supports_in_rail_order`] reads.
+struct RailCandidate<'a> {
+    surface: &'a SurfaceId,
+    procedural: &'a cadmpeg_ir::ids::ProceduralSurfaceId,
+    spine: &'a CurveId,
+    points: &'a [Point3],
+}
+
+pub(crate) mod rail_inputs;
+
+/// [`state_blend_supports_in_rail_order`], with the rail orders read as
+/// [`ReplaySolves::rail_starts`] states.
+///
+/// # Errors
+///
+/// Returns the budget refusal of a section evaluation.
+pub fn state_blend_supports_in_rail_order_with_solves(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::document::CadIr,
+    completed: &CompletedRailOrders,
+    solves: Option<&ReplaySolves>,
+) -> Result<usize, cadmpeg_core::decode::ResourceLimit> {
     let reordered = {
-        let vertices = super::pcurves::vertex_point_positions(ir);
-        let mut loop_faces = std::collections::BTreeMap::new();
+        type Lookup<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+        type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::index::FastBuildHasher>;
+        let proc_surfaces: Membership<&str> = ir
+            .geometry
+            .surfaces
+            .iter()
+            .filter_map(|surface| {
+                matches!(surface.geometry, SurfaceGeometry::Procedural { .. })
+                    .then_some(surface.id.as_str())
+            })
+            .collect();
+        if proc_surfaces.is_empty() {
+            return Ok(0);
+        }
+        let faces: Lookup<&str, &SurfaceId> = ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| proc_surfaces.contains(face.surface.as_str()))
+            .map(|face| (face.id.as_str(), &face.surface))
+            .collect();
+        if faces.is_empty() {
+            return Ok(0);
+        }
+        let mut loop_faces: Lookup<&str, &str> = Lookup::default();
         for loop_ in &ir.geometry.loops {
-            loop_faces.insert(&loop_.id, &loop_.face);
+            if faces.contains_key(loop_.face.as_str()) {
+                loop_faces.insert(loop_.id.as_str(), loop_.face.as_str());
+            }
         }
-        let mut edge_ends = std::collections::BTreeMap::new();
-        for edge in &ir.geometry.edges {
-            edge_ends.insert(&edge.id, [edge.start(), edge.end()]);
-        }
-        let mut face_points = std::collections::BTreeMap::<_, Vec<Point3>>::new();
+        let mut needed_edges: Membership<&str> = Membership::default();
         for coedge in &ir.geometry.coedges {
-            let (Some(face), Some(ends)) = (
-                loop_faces.get(&coedge.owner_loop),
-                edge_ends.get(&coedge.edge),
+            if loop_faces.contains_key(coedge.owner_loop.as_str()) {
+                needed_edges.insert(coedge.edge.as_str());
+            }
+        }
+        let mut edge_ends: Lookup<&str, [Option<&str>; 2]> = Lookup::default();
+        let mut needed_vertices: Membership<&str> = Membership::default();
+        for edge in &ir.geometry.edges {
+            if needed_edges.contains(edge.id.as_str()) {
+                let ends = [
+                    edge.start().map(cadmpeg_ir::ids::VertexId::as_str),
+                    edge.end().map(cadmpeg_ir::ids::VertexId::as_str),
+                ];
+                for v in ends.into_iter().flatten() {
+                    needed_vertices.insert(v);
+                }
+                edge_ends.insert(edge.id.as_str(), ends);
+            }
+        }
+        let mut vertex_points: Lookup<&str, &str> = Lookup::default();
+        let mut needed_points: Membership<&str> = Membership::default();
+        for vertex in &ir.geometry.vertices {
+            if needed_vertices.contains(vertex.id.as_str()) {
+                vertex_points.insert(vertex.id.as_str(), vertex.point.as_str());
+                needed_points.insert(vertex.point.as_str());
+            }
+        }
+        let points_by_id: Lookup<&str, Point3> = ir
+            .geometry
+            .points
+            .iter()
+            .filter(|point| needed_points.contains(point.id.as_str()))
+            .map(|point| (point.id.as_str(), point.position().get()))
+            .collect();
+        // The fallback order on a nested support samples vertices in
+        // coedge order, while the outer solve groups them by face.
+        let mut settled = rail_inputs::Samples::default();
+        let mut face_points = Lookup::<&str, Vec<Point3>>::default();
+        for coedge in &ir.geometry.coedges {
+            let (Some(&face), Some(&ends)) = (
+                loop_faces.get(coedge.owner_loop.as_str()),
+                edge_ends.get(coedge.edge.as_str()),
             ) else {
                 continue;
             };
-            face_points.entry(*face).or_default().extend(
-                ends.iter()
-                    .flatten()
-                    .filter_map(|vertex| vertices.get(*vertex).copied()),
-            );
+            let points = face_points.entry(face).or_default();
+            for point in ends
+                .into_iter()
+                .flatten()
+                .filter_map(|vertex| vertex_points.get(vertex).copied())
+                .filter_map(|point_id| points_by_id.get(point_id).copied())
+            {
+                points.push(point);
+                if let Some(&surface) = faces.get(face) {
+                    let ordered = settled.entry(surface).or_default();
+                    if !ordered.contains(&point) {
+                        ordered.push(point);
+                    }
+                }
+            }
         }
-        let mut surface_points = std::collections::BTreeMap::<_, Vec<Point3>>::new();
+        let mut surface_points = Lookup::<&SurfaceId, Vec<Point3>>::default();
         for face in &ir.geometry.faces {
-            if let Some(points) = face_points.get(&face.id) {
+            if let Some(points) = face_points.get(face.id.as_str()) {
                 let known = surface_points.entry(&face.surface).or_default();
                 for point in points {
                     if !known.contains(point) {
@@ -5534,7 +6310,7 @@ pub fn state_blend_supports_in_rail_order(
             }
         }
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let mut reordered = BTreeMap::new();
+        let mut candidates = Vec::new();
         for surface in &ir.geometry.surfaces {
             let SurfaceGeometry::Procedural {
                 construction,
@@ -5569,11 +6345,50 @@ pub fn state_blend_supports_in_rail_order(
             let Some(points) = surface_points.get(&surface.id) else {
                 continue;
             };
-            if blend_rail_start_at_points(&index, &surface.id, spine, points, 0, ctx)? == Some(1) {
-                reordered.insert(procedural.id.clone(), surface.id.clone());
-            }
+            candidates.push(RailCandidate {
+                surface: &surface.id,
+                procedural: &procedural.id,
+                spine,
+                points,
+            });
         }
-        reordered
+        if candidates.is_empty() {
+            return Ok(0);
+        }
+        let version = solves.and_then(ReplaySolves::version);
+        let starts = ReplaySolves::rail_starts(
+            solves,
+            ctx,
+            cadmpeg_core::parallelism(),
+            &candidates,
+            |ctx, candidate| {
+                let run = || {
+                    blend_rail_start_at_points(
+                        &index,
+                        candidate.surface,
+                        candidate.spine,
+                        candidate.points,
+                        0,
+                        ctx,
+                    )
+                };
+                match solves {
+                    None => run(),
+                    Some(shared) => {
+                        let key = version
+                            .as_ref()
+                            .and_then(|state| candidate.key(&index, state, &settled));
+                        shared.rail_order(ctx, key, run)
+                    }
+                }
+            },
+        )?;
+        candidates
+            .iter()
+            .zip(starts)
+            .filter(|(_, start)| *start == Some(1))
+            .map(|(candidate, _)| (candidate.procedural.clone(), candidate.surface.clone()))
+            .collect::<BTreeMap<_, _>>()
     };
     let mut swapped = Vec::new();
     for procedural in &mut ir.geometry.procedural_surfaces {

@@ -81,6 +81,7 @@ fn picked(kind: NameKind, key: u32) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 

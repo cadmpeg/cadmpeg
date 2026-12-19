@@ -86,6 +86,7 @@ pub(super) fn project(
             );
         }
         ir.design.sketches.push(Sketch {
+            loops: Vec::new(),
             id: source.id.clone(),
             owner: source.owner.clone(),
             name: source.name.clone(),
@@ -110,6 +111,7 @@ pub(super) fn project(
                 resolved: frame,
                 resolved_in: BTreeMap::default(),
             })),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

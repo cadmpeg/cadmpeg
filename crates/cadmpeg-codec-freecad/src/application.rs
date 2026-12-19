@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
 use serde::Serialize;
 
-use crate::native::{EntryRecord, LinkTarget, ObjectRecord, PropertyFamily, PropertyRecord};
+use crate::native::{
+    EntryFacts, EntryRecord, LinkTarget, ObjectRecord, PropertyFamily, PropertyRecord,
+};
 
 /// Write the legacy census from authoritative object, property, and entry records.
 pub(crate) fn install(
@@ -21,12 +23,12 @@ pub(crate) fn install(
 }
 
 /// Check the persisted census against the same authoritative records used for writing.
-pub(crate) fn matches_native(
+pub(crate) fn matches_native<E: EntryFacts>(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     namespace: &NativeNamespace,
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
-    entries: &[EntryRecord],
+    entries: &[E],
 ) -> Result<bool, NativeConvertError> {
     let mut expected = wire_records(objects, properties, entries);
     expected.sort_by(|left, right| left.id.cmp(&right.id));
@@ -87,10 +89,10 @@ struct ApplicationPayloadWire<'a> {
     sha256: &'a str,
 }
 
-fn wire_records<'a>(
+fn wire_records<'a, E: EntryFacts>(
     objects: &'a [ObjectRecord],
     properties: &'a [PropertyRecord],
-    entries: &'a [EntryRecord],
+    entries: &'a [E],
 ) -> Vec<ApplicationRecordWire<'a>> {
     let mut by_owner = HashMap::<&str, Vec<&PropertyRecord>>::new();
     for property in properties {

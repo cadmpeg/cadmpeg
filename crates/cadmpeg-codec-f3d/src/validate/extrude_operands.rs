@@ -260,13 +260,17 @@ pub(super) fn validate_extrude_parameter_operands(ctx: &Ctx, findings: &mut Vec<
             let has_one_against_carrier =
                 against_count <= 1 && (against_count == 1 || has_fixed_against);
             let class_296_two_faces_layout = scope
-                .reference_count_offset()
-                .checked_sub(scope.byte_offset())
-                .is_some_and(|reference_count_offset| {
+                .canonical_name_frame_length()
+                .zip(
+                    scope
+                        .reference_count_offset()
+                        .checked_sub(scope.byte_offset()),
+                )
+                .is_some_and(|(frame_length, reference_count_offset)| {
                     is_class_296_two_sided_to_faces_layout(
                         scope.class_tag.as_str(),
                         scope.paired_class_tag.as_str(),
-                        scope.frame_length(),
+                        frame_length,
                         reference_count_offset,
                         scope.reference_members().len(),
                     )

@@ -3,6 +3,9 @@
 
 use crate::records::{SketchInputKind, SketchRelationKind};
 use crate::resolved_features::markers::sketch_input_entities;
+use crate::test_support::sketch_records::{
+    sgsketch_header, shorter_line_record, shorter_point_record, ShorterHead,
+};
 
 const F32_MINUS_ONE: [u8; 4] = [0x00, 0x00, 0x80, 0xbf];
 const F64_MINUS_ONE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xf0, 0xbf];
@@ -107,4 +110,51 @@ fn an_unlisted_arc_record_keeps_the_relation_code_of_its_layout() {
             Some(SketchInputKind::Relation(SketchRelationKind::Distance))
         );
     }
+}
+
+/// Points of kinds `3` and `2` at +13, a point with selector bit 0 set and a
+/// line of kind `2` between the first two, all after 42-byte heads; the line
+/// writes no curve type.
+fn short_payload() -> (Vec<u8>, [usize; 4]) {
+    let form = ShorterHead::Bytes42;
+    let mut out = vec![0; 7];
+    sgsketch_header(&mut out, 3);
+    let first = shorter_point_record(&mut out, form, 3, 4, [0.0, 0.0]);
+    let second = shorter_point_record(&mut out, form, 2, 4, [0.01, 0.0]);
+    let helper = shorter_point_record(&mut out, form, 0, 5, [0.02, 0.0]);
+    out.extend_from_slice(&1u32.to_le_bytes());
+    let line = shorter_line_record(&mut out, form, 4, [0, 1], 2);
+    out.extend_from_slice(&[0; 36]);
+    (out, [first, second, helper, line])
+}
+
+/// Every point record and every curve record with selector bit 0 clear after
+/// a 42-byte head is a marker, whatever its kind at +13; the point records,
+/// the one with selector bit 0 set among them, are points and the line record
+/// a curve.
+#[test]
+fn records_after_a_short_head_are_markers() {
+    let (payload, [first, second, helper, line]) = short_payload();
+    let markers = sketch_input_entities(&payload, "sldprt:feature-input:resolved-features#1");
+    let marker = |offset: usize| {
+        markers
+            .iter()
+            .find(|marker| usize::try_from(marker.offset()).ok() == Some(offset))
+            .expect("record is no marker")
+    };
+    for (point, u) in [(first, 0.0), (second, 0.01), (helper, 0.02)] {
+        assert_eq!(marker(point).kind(), SketchInputKind::Point);
+        assert_eq!(
+            marker(point)
+                .coordinates_m
+                .map(cadmpeg_ir::units::FiniteVector::get),
+            Some([u, 0.0])
+        );
+    }
+    assert_eq!(marker(line).kind(), SketchInputKind::LineOrCircle);
+    assert_eq!(
+        super::super::marker_native_code(&payload, line),
+        Some(2),
+        "the native value stands at +13"
+    );
 }

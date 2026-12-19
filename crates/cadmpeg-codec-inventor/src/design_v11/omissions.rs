@@ -10,6 +10,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use crate::feature::history_bodies::{HeldBody, Role};
 use crate::feature::result::FeatureResult;
 use crate::loss::InventorLossCode;
 
@@ -21,6 +22,7 @@ pub(crate) fn charge(
     reads: Reads<'_>,
     results: &[FeatureResult],
     bodies: &HashMap<String, BodyId>,
+    held_bodies: &[HeldBody],
     losses: &mut Vec<LossNote>,
 ) {
     let mut produced = HashSet::new();
@@ -28,7 +30,7 @@ pub(crate) fn charge(
         if let (EntityRef::Body(body), Some(TopoName::Generated { feature, .. })) =
             (entity, &entry.name)
         {
-            produced.insert((body.as_str(), feature.as_str()));
+            produced.insert((body.as_str().to_owned(), feature.as_str().to_owned()));
         }
     }
     for evaluation in &ir.design.evaluations {
@@ -36,7 +38,21 @@ pub(crate) fn charge(
             (&evaluation.of, &evaluation.content)
         {
             for body in &content.delta.records.bodies {
-                produced.insert((body.id.as_str(), feature.as_str()));
+                produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
+            }
+            if held_bodies
+                .iter()
+                .any(|body| body.role == Role::Result && &body.feature == feature)
+            {
+                let Ok(state) = ir.resolved_evaluation_state(
+                    &evaluation.id,
+                    &cadmpeg_core::decode::ResourceLimits::default(),
+                ) else {
+                    continue;
+                };
+                for body in &state.records().bodies {
+                    produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
+                }
             }
         }
     }
@@ -44,7 +60,7 @@ pub(crate) fn charge(
         for state in &scope.current {
             if let Position::After(Member::Feature(feature)) = &state.at {
                 for body in &state.bodies {
-                    produced.insert((body.as_str(), feature.as_str()));
+                    produced.insert((body.as_str().to_owned(), feature.as_str().to_owned()));
                 }
             }
         }
@@ -131,7 +147,8 @@ pub(crate) fn charge(
             .iter()
             .filter_map(|wrapper| bodies.get(wrapper.as_str()))
             .filter(|body| {
-                !stored.contains(body) && !produced.contains(&(body.as_str(), id.as_str()))
+                !stored.contains(body)
+                    && !produced.contains(&(body.as_str().to_owned(), id.as_str().to_owned()))
             })
             .map(ToString::to_string)
             .collect::<BTreeSet<_>>();
@@ -193,3 +210,6 @@ pub(crate) fn charge_unprojected(ir: &CadIr, reads: Reads<'_>, losses: &mut Vec<
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -18,7 +18,7 @@ use std::process::Command;
 use cadmpeg_codec_solidcraft::SolidcraftCodec;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
+use cadmpeg_ir::design::expr::{parse, Expression, ExpressionToken, MulOp, Node};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::hash::sha256_hex;
@@ -228,13 +228,17 @@ fn parameter_edit(
         if !named(parameter) {
             continue;
         }
-        if let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
-            &mut parameter.definition
-        {
-            tokens.insert(0, ExpressionToken::Text("(".to_owned()));
-            tokens.push(ExpressionToken::Text(")".to_owned()));
-            wanted = Some(parameter.definition.clone());
+        match &mut parameter.definition {
+            ParameterDefinition::Expression(Expression::Neutral(tree)) => {
+                tree.0 = Node::mul(tree.0.clone(), MulOp::Multiply, parse("1", &[], &[])?);
+            }
+            ParameterDefinition::Expression(Expression::Source { tokens, .. }) => {
+                tokens.insert(0, ExpressionToken::Text("(".to_owned()));
+                tokens.push(ExpressionToken::Text(")".to_owned()));
+            }
+            _ => continue,
         }
+        wanted = Some(parameter.definition.clone());
     }
     let out = plan_bytes(&edited, Some(fidelity), TargetRequest::Inherit)?;
     let back = decode(&out)?;

@@ -439,7 +439,7 @@ fn decodes_complete_positional_torus_frame() {
         .frame()
         .origin()
         .into_iter()
-        .zip([1.0, 16.74, 0.0])
+        .zip([1.0, -16.74, 0.0])
         .all(|(actual, expected)| (actual - expected).abs() < 1.0e-12));
     assert!(frame
         .frame()
@@ -451,7 +451,7 @@ fn decodes_complete_positional_torus_frame() {
         .frame()
         .ref_direction()
         .into_iter()
-        .zip([-0.999_899_554_583_406_1, 0.014_173_240_416_574_131, 0.0])
+        .zip([-0.999_899_554_583_406_1, -0.014_173_240_416_574_131, 0.0])
         .all(|(actual, expected)| (actual - expected).abs() < 1.0e-12));
     assert!((frame.major_radius.get() - 4.45).abs() < 1.0e-12);
     assert!((frame.minor_radius.get() - 0.5).abs() < 1.0e-12);
@@ -472,9 +472,252 @@ fn decodes_complete_positional_torus_frame() {
         .is_none());
     payload[55] = body[49];
     payload[102] = 0x0d;
+    let quarter_minor = parameter_records(&payload)[0]
+        .positional_torus_frame()
+        .expect("0x0d minor radius decodes as 0.25");
+    assert_eq!(quarter_minor.minor_radius.get(), 0.25);
+    payload[102] = 0x18;
     assert!(parameter_records(&payload)[0]
         .positional_torus_frame()
         .is_none());
+}
+
+#[test]
+fn positional_cylinder_and_torus_origins_read_2d_positive_and_46_negative() {
+    let mut origin = Vec::new();
+    origin.push(0x2d);
+    origin.extend_from_slice(&12.5_f64.to_be_bytes()[1..]);
+    origin.push(0x46);
+    origin.extend_from_slice(&(-3.0_f64).to_be_bytes()[1..]);
+    origin.push(0x18);
+
+    let mut cylinder_payload = vec![7, 0x24, 4, 0x01, 0, 0, 0x18];
+    cylinder_payload.extend_from_slice(&[0xe4, 0x18, 0x18, 0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18]);
+    cylinder_payload.extend_from_slice(&origin);
+    cylinder_payload.extend_from_slice(&[0x2f, 0x14, 0x00, 0xe3]);
+    let cylinder = parameter_records(&cylinder_payload)
+        .remove(0)
+        .positional_cylinder_frame()
+        .expect("positional cylinder with signed origin slots");
+    assert_eq!(cylinder.frame().origin(), [12.5, -3.0, 0.0]);
+
+    let mut torus_payload = vec![7, 0x26, 4, 0x01, 0, 0, 0x18, 0xe3];
+    torus_payload.extend_from_slice(&[0xe4, 0x18, 0x18, 0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18]);
+    torus_payload.extend_from_slice(&origin);
+    torus_payload.extend_from_slice(&[0x2e, 0x08, 0x00, 0x0e, 0xe3]);
+    let torus = parameter_records(&torus_payload)
+        .remove(0)
+        .positional_torus_frame()
+        .expect("positional torus with signed origin slots");
+    assert_eq!(torus.frame().origin(), [12.5, -3.0, 0.0]);
+}
+
+#[test]
+fn positional_torus_and_sphere_rows_accept_varying_envelopes_and_quarter_radii() {
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use std::io::Cursor;
+
+    let local_sys = [
+        0xe4, 0x18, 0x18, 0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18, 0x2f, 0x00, 0x00, 0x48, 0x08, 0x00,
+        0x18,
+    ];
+    let one_and_a_half = [0x83, 0, 0, 0, 0, 0, 0];
+    let mut torus_radii = vec![0x0d];
+    torus_radii.extend_from_slice(&one_and_a_half);
+
+    let build_row = |envelope: &[u8], radii: &[u8]| {
+        let mut payload = vec![7, 0x26, 4, 0x01, 0, 0];
+        payload.extend_from_slice(envelope);
+        payload.push(0xe3);
+        payload.extend_from_slice(&local_sys);
+        payload.extend_from_slice(radii);
+        payload.push(0xe3);
+        payload
+    };
+
+    let first_torus = parameter_records(&build_row(&[0x18, 0x94, 0x3f, 0x02], &torus_radii))
+        .remove(0)
+        .positional_torus_frame()
+        .expect("first envelope torus");
+    let second_torus = parameter_records(&build_row(
+        &[0x2e, 0x10, 0x00, 0x46, 0x08, 0xe3, 0, 0, 0, 0, 0, 0, 0x18],
+        &torus_radii,
+    ))
+    .remove(0)
+    .positional_torus_frame()
+    .expect("second envelope torus");
+    assert_eq!(first_torus, second_torus);
+    assert_eq!(first_torus.major_radius.get(), 0.25);
+    assert_eq!(first_torus.minor_radius.get(), 1.5);
+    assert_eq!(first_torus.frame().origin(), [2.0, -3.0, 0.0]);
+
+    let mut sphere_radii = vec![0x18];
+    sphere_radii.extend_from_slice(&one_and_a_half);
+    let mut visibgeom = crate::test_support::visibgeom_payload(1, 0);
+    visibgeom.extend_from_slice(&build_row(&[0x00, 0x11, 0x22], &sphere_radii));
+    let decoded = crate::CreoCodec
+        .decode(
+            &mut Cursor::new(crate::test_support::build_prt(
+                "sphere",
+                &[("VisibGeom", visibgeom)],
+            )),
+            &DecodeOptions::default(),
+        )
+        .expect("decode positional sphere");
+    let surface = decoded
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .find(|surface| surface.id.as_str() == "creo:visibgeom:surface#7")
+        .expect("transferred sphere surface");
+    let Some(SolvedSurfaceGeometry::Sphere(sphere)) = surface.geometry.solved() else {
+        panic!("zero major radius row must decode as a sphere");
+    };
+    assert_eq!(sphere.radius().get(), 1.5);
+    assert_eq!(
+        [sphere.center().x, sphere.center().y, sphere.center().z],
+        [2.0, -3.0, 0.0]
+    );
+}
+
+#[test]
+fn surface_row_direction_slots_decode_near_zero_tokens_and_torus_41() {
+    let cache = crate::scalar::ScalarCache::default();
+    let near_zero_cases: &[(&[u8], u64)] = &[
+        (&[0x1a, 0x7f, 0xff], 0x3c7f_ffff_ffff_ffff),
+        (&[0x33, 0x7f, 0xff], 0xbc7f_ffff_ffff_ffff),
+        (&[0x39, 0x08, 0x00], 0xbd08_0000_0000_0000),
+        (&[0x1b, 0xf0, 0x00], 0x3cf0_0000_0000_0000),
+        (&[0x34, 0xe8, 0x00], 0xbce8_0000_0000_0000),
+        (&[0x20, 0x4a, 0x10], 0x3d4a_1000_0000_0000),
+        (&[0x1f, 0x4a, 0x10], 0x3d4a_1010_1010_1010),
+        (&[0x38, 0x4a, 0x10], 0xbd4a_1010_1010_1010),
+        (&[0x00, 0x04, 0xfe], 0x3fef_ffff_ffff_fffe),
+        (
+            &[0x37, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde],
+            0x3c12_3456_789a_bcde,
+        ),
+        (
+            &[0x36, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc],
+            0xbc12_3456_789a_bc00,
+        ),
+    ];
+
+    let assert_orthonormal = |frame: &crate::surface::PositionalFrame| {
+        let axis = frame.axis();
+        let ref_direction = frame.ref_direction();
+        let axis_norm = crate::vecmath::dot(axis, axis).sqrt();
+        let ref_norm = crate::vecmath::dot(ref_direction, ref_direction).sqrt();
+        let dot = crate::vecmath::dot(axis, ref_direction);
+        assert!((axis_norm - 1.0).abs() < 1.0e-12);
+        assert!((ref_norm - 1.0).abs() < 1.0e-12);
+        assert!(dot.abs() < 1.0e-12);
+    };
+
+    for &(token, bits) in near_zero_cases {
+        let is_unit_minus = token[0] == 0x00;
+
+        let mut cyl_local = Vec::new();
+        if is_unit_minus {
+            cyl_local.extend_from_slice(token);
+            cyl_local.extend_from_slice(&[0x18, 0x18]);
+        } else {
+            cyl_local.push(0xe4);
+            cyl_local.extend_from_slice(token);
+            cyl_local.push(0x18);
+        }
+        cyl_local.extend_from_slice(&[0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18, 0x18, 0x18, 0x18]);
+        let cyl_slots =
+            crate::scalar::decode_positional_cylinder_local_system_slots(&cyl_local, &cache)
+                .expect("cylinder local_sys decodes near-zero token")
+                .get();
+        let slot_index = usize::from(!is_unit_minus);
+        assert_eq!(cyl_slots[slot_index].to_bits(), bits);
+
+        let mut cyl_payload = vec![7, 0x24, 4, 0x01, 0, 0, 0x18];
+        cyl_payload.extend_from_slice(&cyl_local);
+        cyl_payload.extend_from_slice(&[0x2f, 0x14, 0x00, 0xe3]);
+        let cyl_frame = parameter_records(&cyl_payload)
+            .remove(0)
+            .positional_cylinder_frame()
+            .expect("cylinder row decodes near-zero token");
+        assert_orthonormal(cyl_frame.frame());
+        if !is_unit_minus {
+            assert_eq!(cyl_frame.frame().ref_direction()[1].to_bits(), bits);
+        }
+
+        let mut torus_local = Vec::new();
+        if is_unit_minus {
+            torus_local.extend_from_slice(token);
+            torus_local.extend_from_slice(&[0x18, 0x18]);
+        } else {
+            torus_local.push(0xe4);
+            torus_local.extend_from_slice(token);
+            torus_local.push(0x18);
+        }
+        torus_local.extend_from_slice(&[0x18, 0xe4, 0x18, 0x18, 0xe4, 0x18, 0x18, 0x18, 0x18]);
+        let (torus_slots, consumed) =
+            crate::scalar::decode_positional_torus_local_system_prefix(&torus_local, &cache)
+                .expect("torus local_sys decodes near-zero token");
+        assert_eq!(consumed, torus_local.len());
+        assert_eq!(torus_slots.get()[slot_index].to_bits(), bits);
+
+        let mut torus_payload = vec![7, 0x26, 4, 0x01, 0, 0, 0x18, 0xe3];
+        torus_payload.extend_from_slice(&torus_local);
+        torus_payload.extend_from_slice(&[0x2e, 0x08, 0x00, 0x0e, 0xe3]);
+        let torus_frame = parameter_records(&torus_payload)
+            .remove(0)
+            .positional_torus_frame()
+            .expect("torus row decodes near-zero token");
+        assert_orthonormal(torus_frame.frame());
+        if !is_unit_minus {
+            assert_eq!(torus_frame.frame().ref_direction()[1].to_bits(), bits);
+        }
+    }
+
+    let neg_sin_tail = [0x8d, 0x06, 0xdc, 0x20, 0x8a, 0x4d, 0xdb];
+    let neg_sin = f64::from_be_bytes([
+        0xbf,
+        neg_sin_tail[0],
+        neg_sin_tail[1],
+        neg_sin_tail[2],
+        neg_sin_tail[3],
+        neg_sin_tail[4],
+        neg_sin_tail[5],
+        neg_sin_tail[6],
+    ]);
+    let cos_x = (1.0 - neg_sin * neg_sin).sqrt();
+    let cos_bytes = cos_x.to_be_bytes();
+    assert_eq!(cos_bytes[0], 0x3f);
+
+    let mut torus_41_local = vec![0x28];
+    torus_41_local.extend_from_slice(&cos_bytes[1..]);
+    torus_41_local.push(0x41);
+    torus_41_local.extend_from_slice(&neg_sin_tail);
+    torus_41_local.extend_from_slice(&[0x18, 0x18, 0xe4, 0x18]);
+    torus_41_local.push(0x28);
+    torus_41_local.extend_from_slice(&neg_sin_tail);
+    torus_41_local.push(0x28);
+    torus_41_local.extend_from_slice(&cos_bytes[1..]);
+    torus_41_local.extend_from_slice(&[0x18, 0x18, 0x18, 0x18]);
+
+    let (slots_41, consumed) =
+        crate::scalar::decode_positional_torus_local_system_prefix(&torus_41_local, &cache)
+            .expect("torus local_sys decodes 0x41");
+    assert_eq!(consumed, torus_41_local.len());
+    assert_eq!(slots_41.get()[1].to_bits(), neg_sin.to_bits());
+
+    let mut torus_41_payload = vec![7, 0x26, 4, 0x01, 0, 0, 0x18, 0xe3];
+    torus_41_payload.extend_from_slice(&torus_41_local);
+    torus_41_payload.extend_from_slice(&[0x2e, 0x08, 0x00, 0x0e, 0xe3]);
+    let torus_41_frame = parameter_records(&torus_41_payload)
+        .remove(0)
+        .positional_torus_frame()
+        .expect("torus row with 0x41 decodes");
+    assert_orthonormal(torus_41_frame.frame());
+    assert!((torus_41_frame.frame().ref_direction()[1] - neg_sin).abs() < 1.0e-12);
 }
 
 #[test]
@@ -918,4 +1161,182 @@ fn positional_frames_admit_by_the_ir_orthonormal_frame_measurement() {
     assert!(
         PositionalFrame::new([f64::INFINITY, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]).is_none()
     );
+}
+
+struct TestArcZ<'a> {
+    center: [f64; 3],
+    radius: f64,
+    end1: [f64; 3],
+    end2: [f64; 3],
+    t0: &'a [u8],
+    t1: &'a [u8],
+    z_vec: &'a [u8],
+}
+
+fn push_arc_z_record(out: &mut Vec<u8>, arc: &TestArcZ<'_>) {
+    let push_scalar = |buf: &mut Vec<u8>, val: f64| {
+        if val == 0.0 {
+            buf.push(0x18);
+        } else {
+            buf.push(0xed);
+            buf.extend_from_slice(&val.to_be_bytes());
+        }
+    };
+    out.extend_from_slice(&[0xf6, 0x0f, 0xe2, 0x01]);
+    for c in arc.center {
+        push_scalar(out, c);
+    }
+    push_scalar(out, arc.radius);
+    for c in arc.end1 {
+        push_scalar(out, c);
+    }
+    for c in arc.end2 {
+        push_scalar(out, c);
+    }
+    out.extend_from_slice(arc.t0);
+    out.extend_from_slice(arc.t1);
+    out.extend_from_slice(arc.z_vec);
+}
+
+#[test]
+fn decodes_positional_0x2a_ruled_srf_arc_z_pair_and_preserves_linear_extrusion() {
+    let mut payload = vec![7, 0x2a, 4, 0x01, 0, 0];
+    // Identity local_sys (compact unit matrix + [0, 0, 0] origin)
+    payload.extend_from_slice(&[0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5, 0x0f, 0x18, 0xe5]);
+    // height = 10.0
+    payload.extend_from_slice(&[0x2f, 0x24, 0x00]);
+    // curve_1: radius 5 centered at (0,0,0) from (5,0,0) to (0,5,0), t in [0, pi/2], z = +Z
+    push_arc_z_record(
+        &mut payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 0.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 0.0],
+            end2: [0.0, 5.0, 0.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    payload.push(0xe3);
+    // curve_2: radius 5 centered at (0,0,10) from (5,0,10) to (0,5,10), t in [0, pi/2], z = +Z
+    push_arc_z_record(
+        &mut payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 10.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 10.0],
+            end2: [0.0, 5.0, 10.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    payload.push(0xe3);
+
+    let records = parameter_records(&payload);
+    let [record] = records.as_slice() else {
+        panic!("expected one positional 0x2a parameter record");
+    };
+    assert_eq!(record.boundary, SurfaceBodyBoundary::CompoundClose);
+    assert!(record.tabulated_cylinder_frame().is_none());
+    let ruled = record
+        .ruled_arc_z_frame()
+        .expect("positional 0x2a ruled_srf arc_z carrier");
+    assert_eq!(ruled.height, 10.0);
+    assert_eq!(
+        ruled.first.center.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        ruled.second.center.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0)
+    );
+    assert_eq!(ruled.first.radius.get(), 5.0);
+    assert_eq!(ruled.second.radius.get(), 5.0);
+    assert_eq!(ruled.first.t0, 0.0);
+    assert!((ruled.first.t1 - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert_eq!(
+        *ruled.first.axis.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
+    assert_eq!(
+        *ruled.first.ref_direction.as_raw(),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
+    );
+
+    // Leading envelope + non-identity local_sys (+1, -1, 0) rotated and translated to (1, 2, 3)
+    let mut placed_payload = vec![8, 0x2a, 4, 0x01, 0, 0];
+    // dummy envelope closed by 0xe3
+    placed_payload.extend_from_slice(&[0x18, 0x0f, 0x12, 0x18, 0x0f, 0xe3]);
+    // rotated local_sys: x=(0,1,0), y=(-1,0,0), z=(0,0,1), origin=(1,2,3) -> columns stored in explicit 12 slots:
+    // row0=[0, -1, 0], row1=[1, 0, 0], row2=[0, 0, 1], origin=[1, 2, 3]
+    placed_payload.extend_from_slice(&[0x18, 0x10, 0x18, 0x0f, 0x18, 0x18, 0x18, 0x18, 0x0f]);
+    placed_payload.push(0xed);
+    placed_payload.extend_from_slice(&1.0_f64.to_be_bytes());
+    placed_payload.push(0xed);
+    placed_payload.extend_from_slice(&2.0_f64.to_be_bytes());
+    placed_payload.push(0xed);
+    placed_payload.extend_from_slice(&3.0_f64.to_be_bytes());
+    // height = 0.0 followed by e3
+    placed_payload.extend_from_slice(&[0x18, 0xe3]);
+    push_arc_z_record(
+        &mut placed_payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 0.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 0.0],
+            end2: [0.0, 5.0, 0.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    placed_payload.push(0xe3);
+    push_arc_z_record(
+        &mut placed_payload,
+        &TestArcZ {
+            center: [0.0, 0.0, 10.0],
+            radius: 5.0,
+            end1: [5.0, 0.0, 10.0],
+            end2: [0.0, 5.0, 10.0],
+            t0: &[0x18],
+            t1: &[0x12],
+            z_vec: &[0x18, 0x18, 0x0f],
+        },
+    );
+    placed_payload.push(0xe3);
+
+    let placed_records = parameter_records(&placed_payload);
+    let placed_frame = placed_records[0]
+        .ruled_arc_z_frame()
+        .expect("placed local_sys ruled_srf arc_z carrier");
+    assert_eq!(
+        placed_frame.first.center.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0)
+    );
+    assert_eq!(
+        placed_frame.second.center.get(),
+        cadmpeg_ir::math::Point3::new(1.0, 2.0, 13.0)
+    );
+    assert_eq!(
+        *placed_frame.first.ref_direction.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0)
+    );
+
+    // Linear extrusion 0x2a row (0x00 0x0c 0x9a directrix frame) remains Tabulated
+    let mut linear_payload = vec![9, 0x2a, 4, 0x01, 0, 0];
+    linear_payload.extend_from_slice(&[
+        0x0f, 0x0f, 0xe4, // direction [0, 0, 1]
+        0x00, 0x0c, 0x9a, // tabulated directrix marker
+        0x4a, 0x00, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix start [2, 0, 0]
+        0x4a, 0x10, 0, 0, 0, 0, 0, 0x0f, 0x0f, // directrix end [4, 0, 0]
+        0xe3,
+    ]);
+    let linear_records = parameter_records(&linear_payload);
+    let [linear_record] = linear_records.as_slice() else {
+        panic!("expected one linear extrusion 0x2a record");
+    };
+    assert!(linear_record.ruled_arc_z_frame().is_none());
+    assert!(linear_record.tabulated_cylinder_frame().is_some());
 }

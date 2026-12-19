@@ -138,3 +138,25 @@ fn two_seeds_or_an_unplaced_seed_are_a_native_operation() {
     );
     assert_unjoined(&decode(&tree("8", COPY_Z), 0, &[999]), "seed stamp");
 }
+
+#[test]
+fn a_geometry_decode_states_no_component_mirror() {
+    let source = assembly(
+        &tree("8", COPY_Z),
+        &resolved_features(25, x_plane(0.0), 0, &[578]),
+        &configuration(26, 25, 25),
+    );
+    let options = DecodeOptions {
+        demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
+        ..DecodeOptions::default()
+    };
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &options)
+        .expect("decode");
+    assert_valid(&decoded);
+    assert!(decoded.ir().design.features.is_empty());
+    assert!(decoded.ir().design.containers.is_empty());
+    assert!(decoded.ir().design.scopes.is_empty());
+    assert!(!decoded.ir().model.occurrences.is_empty());
+    assert!(untyped_messages(&decoded).is_empty());
+}

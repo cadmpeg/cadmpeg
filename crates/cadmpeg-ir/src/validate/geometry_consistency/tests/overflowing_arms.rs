@@ -121,6 +121,7 @@ fn a_coedge_placed_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_na
         &crate::index::ModelIndex::new_model_only(&ir),
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .expect("check that the pcurve is consistent with the surface");
     assert!(
@@ -355,6 +356,7 @@ fn an_edge_curve_whose_end_overflows_misses_its_vertices_by_nan() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &crate::index::ModelIndex::new_model_only(&ir),
         &mut findings,
+        None,
     )
     .expect("check edge endpoint consistency");
     assert!(
@@ -386,6 +388,7 @@ fn a_coedge_use_curve_whose_end_overflows_misses_its_traversal_vertices_by_nan()
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &crate::index::ModelIndex::new_model_only(&ir),
         &mut findings,
+        None,
     )
     .expect("check edge endpoint consistency");
     assert!(

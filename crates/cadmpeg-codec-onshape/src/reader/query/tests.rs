@@ -88,3 +88,157 @@ fn query_unions_require_nonempty_operand_arrays() {
         assert!(query::resolved_leaves(&source).is_err());
     }
 }
+
+#[test]
+fn recursive_union_checks_outer_and_nested_contradictions() {
+    // Outer query record `entityType="FACE"` vs inner UNION leaf `entityType="EDGE"` must contradict.
+    let outer_edge = json!({
+        "entityType": "FACE",
+        "queryString": "query=qCompressed(1.0,\"%M2S9$queryTypeS5$UNIONSa$subqueriesA1M2S9$queryTypeS6$POCKETSa$entityTypeS4$EDGE\",id);"
+    });
+    // Nested UNION with parent `entityType="FACE"` vs child UNION leaf `entityType="EDGE"` must contradict.
+    let nested_edge = json!({
+        "queryString": "query=qCompressed(1.0,\"%M3S9$queryTypeS5$UNIONSa$entityTypeS4$FACESa$subqueriesA1M2S9$queryTypeS5$UNIONSa$subqueriesA1M2S9$queryTypeSd$SKETCH_ENTITYSa$entityTypeS4$EDGE\",id);"
+    });
+    for source in [outer_edge, nested_edge] {
+        let err = query::resolved_leaves(&source).unwrap_err();
+        assert!(err.reason.contains("contradict"), "{}", err.reason);
+    }
+}
+
+fn compressed(literal: &str) -> Value {
+    json!({"queryString":format!("query=qCompressed(1.0,{},id);",json::to_string(literal).unwrap())})
+}
+
+#[test]
+fn a_string_of_three_fragments_joins_them_and_caches_the_whole() {
+    // The fragments a, b and c take table slots 0 to 2; the joined string takes slot 3.
+    let value = query::resolved(&compressed("%A2S1.1.1$abcS-3$")).unwrap();
+    assert_eq!(value, json!(["a.b.c", "a.b.c"]));
+}
+
+#[test]
+fn a_string_with_too_many_fragments_refuses() {
+    let sizes = vec!["1"; 17].join(".");
+    let reason = query::resolved(&compressed(&format!("%S{sizes}${}", "x".repeat(17))))
+        .unwrap_err()
+        .reason;
+    assert!(reason.contains("more fragments than the limit"), "{reason}");
+}
+
+fn plain(source: &str) -> Value {
+    json!({ "queryString": source })
+}
+
+#[test]
+fn a_plain_sketch_entity_query_states_the_same_object_as_its_compressed_form() {
+    let value = query::resolved(&plain(
+        "query=sketchEntityQuery(id+\"Fa_1.wireOp\",EntityType.VERTEX,\"7f96-01\");",
+    ))
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({"queryType":"SKETCH_ENTITY","entityType":"VERTEX","historyType":"CREATION",
+        "operationId":["Fa_1.wireOp"],"sketchEntityId":"7f96-01"})
+    );
+    let expanded = query::resolved(&compressed(
+        "%M5Sa$entityTypeS6$VERTEXSb$historyTypeS8$CREATIONSb$operationIdA1Sb$Fa_1.wireOpS9$queryTypeSd$SKETCH_ENTITYSe$sketchEntityIdS7$7f96-01",
+    ))
+    .unwrap();
+    assert_eq!(value, expanded);
+}
+
+#[test]
+fn a_plain_face_query_binds_its_vertices_and_reads_whole_numbers_as_sides() {
+    let source = "{var subQ0=sketchEntityQuery(id+\"Fb_1.wireOp\",EntityType.EDGE,\"a.0.5\");\
+        var subQ1=sketchEntityQuery(id+\"Fb_1.wireOp\",EntityType.EDGE,\"a.0.4\");\
+        var subQ2=makeQuery(id+\"Fb_1.imprint\",\"INTERSECT\",EntityType.VERTEX,{\"derivedFrom\":[subQ1,subQ0]});\
+        query=makeQuery(id+\"Fb_1.imprint\",\"IMPRINT\",EntityType.FACE,{\"disambiguationData\":[topologyDisambiguation([[makeQuery(id+\"Fb_1.imprint\",\"IMPRINT\",EntityType.EDGE,{\"disambiguationData\":[topologyDisambiguation([[subQ2,1.0]])],\"derivedFrom\":subQ1}),-1.0]])]});}";
+    let value = query::resolved(&plain(source)).unwrap();
+    assert_eq!(value["queryType"], "IMPRINT");
+    assert_eq!(value["entityType"], "FACE");
+    let [edge, side] = value["disambiguationData"][0]["entities"][0]
+        .as_array()
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("{value}");
+    };
+    assert_eq!(side.as_i64(), Some(-1));
+    assert_eq!(edge["derivedFrom"]["sketchEntityId"], "a.0.4");
+    let vertex = &edge["disambiguationData"][0]["entities"][0];
+    assert_eq!(vertex[1].as_i64(), Some(1));
+    assert_eq!(vertex[0]["queryType"], "INTERSECT");
+    assert_eq!(vertex[0]["derivedFrom"][0]["sketchEntityId"], "a.0.4");
+    assert_eq!(vertex[0]["derivedFrom"][1]["sketchEntityId"], "a.0.5");
+}
+
+#[test]
+fn a_plain_query_outside_the_stated_forms_refuses_and_never_panics() {
+    let source = "query=makeQuery(id+\"Fb_1.imprint\",\"IMPRINT\",EntityType.FACE,{\"derivedFrom\":sketchEntityQuery(id+\"Fb_1.wireOp\",EntityType.EDGE,\"e\")});";
+    assert!(query::resolved(&plain(source)).is_ok());
+    for n in 0..source.len() {
+        assert!(query::resolved(&plain(&source[..n])).is_err(), "{n}");
+    }
+    for bad in [
+        "query=makeQuery(id+\"o\",\"IMPRINT\",EntityType.FACE,{\"k\":1,\"k\":2});",
+        "query=makeQuery(id+\"o\",\"IMPRINT\",EntityType.FACE,{}); query=makeQuery(",
+        "query=makeQuery(id+\"o\",\"IMPRINT\",EntityType.FACE,{\"queryType\":\"X\"});",
+        "query=makeQuery(unbound,\"IMPRINT\",EntityType.FACE);",
+        "query=sketchEntityQuery(id+\"o\",EntityType.EDGE);",
+        "query=otherQuery(id+\"o\") + makeQuery(",
+        "var subQ0=makeQuery(id+\"o\",\"A\",EntityType.FACE);var subQ0=makeQuery(id+\"o\",\"A\",EntityType.FACE);query=subQ0;makeQuery(",
+    ] {
+        assert!(query::resolved(&plain(bad)).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_plain_query_that_cannot_be_stated_stays_a_selection_by_its_ids() {
+    let node = json!({
+        "queryString": "query=makeQuery(id+\"o\",\"A\",EntityType.FACE,3);",
+        "deterministicIds": ["JGC"],
+    });
+    assert_eq!(query::resolved_leaves(&node).unwrap(), vec![node]);
+}
+
+#[test]
+fn repeated_plain_variables_charge_the_reference_budget() {
+    let mut source = String::from("{var a=makeQuery(id+\"o\",\"A\",EntityType.FACE,{\"k\":[");
+    source.push_str(&"\"xxxxxxxxxxxxxxxx\",".repeat(200));
+    source.push_str("0]});");
+    let mut last = "a".to_owned();
+    for i in 0..30 {
+        let name = format!("b{i}");
+        write!(
+            source,
+            "var {name}=makeQuery(id+\"o\",\"A\",EntityType.FACE,{{\"l\":[{last},{last}]}});"
+        )
+        .unwrap();
+        last = name;
+    }
+    write!(source, "query={last};}}").unwrap();
+    assert!(query::resolved(&plain(&source))
+        .unwrap_err()
+        .reason
+        .contains("limit"));
+}
+
+#[test]
+fn a_plain_dummy_query_states_a_built_in_operation_face() {
+    let value = query::resolved(&plain(
+        "query=dummyQuery(id+\"Front.planeOp\",EntityType.FACE);",
+    ))
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({"queryType":"DUMMY","entityType":"FACE","historyType":"CREATION",
+        "operationId":["Front.planeOp"]})
+    );
+    assert!(query::is_plain_dummy(&plain(
+        "query=dummyQuery(id+\"Front.planeOp\",EntityType.FACE);"
+    )));
+    assert!(!query::is_plain_dummy(&plain(
+        "query=sketchEntityQuery(id+\"Fa_1.wireOp\",EntityType.VERTEX,\"p\");"
+    )));
+}

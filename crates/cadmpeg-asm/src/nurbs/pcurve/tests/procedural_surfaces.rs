@@ -161,113 +161,117 @@ fn revision_deformable_surface_mode3_preserves_its_distinct_frame() {
         &cadmpeg_core::decode::DecodePolicy::default(),
     )
     .expect("test decode context");
-    for int_width in [RefWidth::Four, RefWidth::Eight] {
-        let mut bytes = vec![0x0f];
-        push_ident(&mut bytes, "defm_spl_sur");
-        push_int(&mut bytes, 0x04, 22_506, int_width);
-        push_ident(&mut bytes, "cone");
-        push_position(&mut bytes, [0.0, 0.0, 0.0]);
-        push_vector(&mut bytes, [0.0, 0.0, 1.0]);
-        push_vector(&mut bytes, [2.0, 0.0, 0.0]);
-        push_f64(&mut bytes, 1.2);
-        bytes.push(0x0b);
-        bytes.push(0x0b);
-        push_f64(&mut bytes, 0.5);
-        push_f64(&mut bytes, 0.866_025_403_784_438_6);
-        push_f64(&mut bytes, 0.25);
-        bytes.push(0x0a);
-        for bound in [0.0, 1.0, 0.0, 1.0] {
+    for revision in [22_506_i64, 22_800] {
+        for int_width in [RefWidth::Four, RefWidth::Eight] {
+            let mut bytes = vec![0x0f];
+            push_ident(&mut bytes, "defm_spl_sur");
+            push_int(&mut bytes, 0x04, revision, int_width);
+            push_ident(&mut bytes, "cone");
+            push_position(&mut bytes, [0.0, 0.0, 0.0]);
+            push_vector(&mut bytes, [0.0, 0.0, 1.0]);
+            push_vector(&mut bytes, [2.0, 0.0, 0.0]);
+            push_f64(&mut bytes, 1.2);
+            bytes.push(0x0b);
+            bytes.push(0x0b);
+            push_f64(&mut bytes, 0.5);
+            push_f64(&mut bytes, 0.866_025_403_784_438_6);
+            push_f64(&mut bytes, 0.25);
             bytes.push(0x0a);
-            push_f64(&mut bytes, bound);
-        }
-        push_int(&mut bytes, 0x04, 3, int_width);
-        for vector in [
-            [1.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.0],
-            [1.0, 1.0, 1.0],
-        ] {
-            push_vector(&mut bytes, vector);
-        }
-        push_f64(&mut bytes, 2.5);
-        bytes.extend_from_slice(&[0x0a, 0x0b, 0x0a]);
-        push_position(&mut bytes, [1.0, 2.0, 3.0]);
-        push_vector(&mut bytes, [2.0, 0.0, 0.0]);
-        push_vector(&mut bytes, [0.0, 2.0, 0.0]);
-        push_f64(&mut bytes, 3.5);
-        bytes.extend_from_slice(&[0x0b, 0x0a]);
-        for value in [4.5, 5.5, 6.5] {
-            push_f64(&mut bytes, value);
-        }
-        bytes.extend_from_slice(&[0x0a, 0x0b, 0x0a, 0x0b, 0x0a]);
-        push_f64(&mut bytes, 7.5);
-        push_int(&mut bytes, 0x04, 19, int_width);
-        push_int(&mut bytes, 0x15, 0, int_width);
-        bytes.extend_from_slice(&surface_block(int_width));
-        push_f64(&mut bytes, 0.001);
-        for _ in 0..6 {
-            push_int(&mut bytes, 0x04, 0, int_width);
-        }
-        bytes.push(0x0b);
-        bytes.push(0x10);
+            for bound in [0.0, 1.0, 0.0, 1.0] {
+                bytes.push(0x0a);
+                push_f64(&mut bytes, bound);
+            }
+            push_int(&mut bytes, 0x04, 3, int_width);
+            for vector in [
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+            ] {
+                push_vector(&mut bytes, vector);
+            }
+            push_f64(&mut bytes, 2.5);
+            bytes.extend_from_slice(&[0x0a, 0x0b, 0x0a]);
+            push_position(&mut bytes, [1.0, 2.0, 3.0]);
+            push_vector(&mut bytes, [2.0, 0.0, 0.0]);
+            push_vector(&mut bytes, [0.0, 2.0, 0.0]);
+            push_f64(&mut bytes, 3.5);
+            bytes.extend_from_slice(&[0x0b, 0x0a]);
+            for value in [4.5, 5.5, 6.5] {
+                push_f64(&mut bytes, value);
+            }
+            bytes.extend_from_slice(&[0x0a, 0x0b, 0x0a, 0x0b, 0x0a]);
+            push_f64(&mut bytes, 7.5);
+            push_int(&mut bytes, 0x04, 19, int_width);
+            push_int(&mut bytes, 0x15, 0, int_width);
+            bytes.extend_from_slice(&surface_block(int_width));
+            push_f64(&mut bytes, 0.001);
+            for _ in 0..6 {
+                push_int(&mut bytes, 0x04, 0, int_width);
+            }
+            bytes.push(0x0b);
+            bytes.push(0x10);
 
-        let tokens = lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
-        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-            &asm_decode_ctx,
-            &tokens,
-            &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
-        )
-        .transpose()
-        .expect("decode the procedural surface")
-        .unwrap_or_else(|| panic!("revision deformable surface at width {int_width}"));
-        assert_eq!(decoded.legacy_cache_fit_tolerance(), None);
-        let (definition, _) = decoded.into_parts();
-        let DecodedProceduralSurfaceDefinition::Deformable(construction) = definition else {
-            panic!("expected deformable surface");
-        };
-        let crate::nurbs::proc_surface::EmbeddedDeformableSurfaceLayout::Revision(revision_form) =
-            construction.layout
-        else {
-            panic!("expected revision form");
-        };
-        assert_eq!(revision_form.revision.get(), 22_506);
-        assert!(revision_form.cache.parameterization().is_none());
-        assert_eq!(
-            revision_form
-                .cache
-                .fit_tolerance()
-                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            Some(0.01)
-        );
-        assert_eq!(
-            revision_form.support_bounds,
-            [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
-        );
-        let crate::nurbs::proc_surface::EmbeddedDeformableSurfaceData::Resolved(data) =
-            construction.data
-        else {
-            panic!("expected resolved revision mode-3 data")
-        };
-        let cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData::RevisionMode3 {
-            leading_parameter,
-            trailing_point,
-            trailing_vectors,
-            frame_parameter,
-            parameters,
-            trailing_parameter,
-            trailing_value,
-            ..
-        } = data
-        else {
-            panic!("expected revision mode-3 data");
-        };
-        assert_eq!(leading_parameter, 2.5);
-        assert_eq!(trailing_point, Point3::new(10.0, 20.0, 30.0));
-        assert_eq!(trailing_vectors[1], Vector3::new(0.0, 2.0, 0.0));
-        assert_eq!(frame_parameter, 3.5);
-        assert_eq!(parameters, [4.5, 5.5, 6.5]);
-        assert_eq!(trailing_parameter, 7.5);
-        assert_eq!(trailing_value, 19);
+            let tokens =
+                lex_test_span(&bytes, int_width).expect("valid single-record byte fixture");
+            let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+                &asm_decode_ctx,
+                &tokens,
+                &test_table(&bytes, int_width).expect("valid single-record byte fixture"),
+            )
+            .transpose()
+            .expect("decode the procedural surface")
+            .unwrap_or_else(|| panic!("revision deformable surface at width {int_width}"));
+            assert_eq!(decoded.legacy_cache_fit_tolerance(), None);
+            let (definition, _) = decoded.into_parts();
+            let DecodedProceduralSurfaceDefinition::Deformable(construction) = definition else {
+                panic!("expected deformable surface");
+            };
+            let crate::nurbs::proc_surface::EmbeddedDeformableSurfaceLayout::Revision(
+                revision_form,
+            ) = construction.layout
+            else {
+                panic!("expected revision form");
+            };
+            assert_eq!(revision_form.revision.get(), revision);
+            assert!(revision_form.cache.parameterization().is_none());
+            assert_eq!(
+                revision_form
+                    .cache
+                    .fit_tolerance()
+                    .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+                Some(0.01)
+            );
+            assert_eq!(
+                revision_form.support_bounds,
+                [Some(0.0), Some(1.0), Some(0.0), Some(1.0)]
+            );
+            let crate::nurbs::proc_surface::EmbeddedDeformableSurfaceData::Resolved(data) =
+                construction.data
+            else {
+                panic!("expected resolved revision mode-3 data")
+            };
+            let cadmpeg_ir::geometry::deformable_surfaces::DeformableSurfaceData::RevisionMode3 {
+                leading_parameter,
+                trailing_point,
+                trailing_vectors,
+                frame_parameter,
+                parameters,
+                trailing_parameter,
+                trailing_value,
+                ..
+            } = data
+            else {
+                panic!("expected revision mode-3 data");
+            };
+            assert_eq!(leading_parameter, 2.5);
+            assert_eq!(trailing_point, Point3::new(10.0, 20.0, 30.0));
+            assert_eq!(trailing_vectors[1], Vector3::new(0.0, 2.0, 0.0));
+            assert_eq!(frame_parameter, 3.5);
+            assert_eq!(parameters, [4.5, 5.5, 6.5]);
+            assert_eq!(trailing_parameter, 7.5);
+            assert_eq!(trailing_value, 19);
+        }
     }
 }
 

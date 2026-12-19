@@ -3,10 +3,10 @@
 
 use super::operand_groups::recipe_reference_frames_match;
 use super::{
-    design_stream, native_edge_recipe_faces, push_constant_finding, reload_native_arena, Ctx,
+    design_stream, push_constant_finding, push_unread_operand_finding, reload_native_arena, Ctx,
 };
 use crate::{design, history, records};
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
@@ -14,9 +14,9 @@ use std::collections::{HashMap, HashSet};
 
 /// Validate edge operands and their recipe frames; returns their record set.
 pub(super) fn validate_edge_operands<'a>(
-    decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
+    scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let records_by_index = &ctx.records_by_index;
@@ -26,22 +26,15 @@ pub(super) fn validate_edge_operands<'a>(
         || ctx.ir.fragment && native.asm_histories.is_empty();
     let mut edge_operand_slots = HashSet::new();
     let mut edge_operand_records = HashSet::new();
-    let mut expected_edge_operands = reload_native_arena(decode, ctx.ir, "design_edge_operands")?;
-    let scope_histories = history::scope_histories::bind_scope_histories(
-        &native.design_parameter_scopes,
-        &native.design_body_bindings,
-        &native.design_body_recipe_operands,
-        native_edge_recipe_faces(native),
-        &native.asm_histories,
-        &mut Vec::new(),
-    );
+    let mut expected_edge_operands =
+        reload_native_arena(ctx.decode, ctx.ir, "design_edge_operands")?;
     let expected_face_boundaries =
         history::edge_operand_history::bind_edge_operand_history_candidates(
             &mut expected_edge_operands,
             &native.design_parameter_scopes,
             &native.construction_recipes,
             history::binding_histories::BindingHistories::Shared(&native.asm_histories),
-            &scope_histories,
+            scope_histories,
         )?;
     validate_face_boundaries(
         ctx,
@@ -65,7 +58,7 @@ pub(super) fn validate_edge_operands<'a>(
             Some(design_reference) => {
                 design::decode::operands::operand_candidates::edge_operand_candidate_faces(
                     design_reference,
-                    &native.persistent_subentity_tags,
+                    &ctx.recipe_tags,
                     Some(&operand.id),
                 )
             }
@@ -77,11 +70,7 @@ pub(super) fn validate_edge_operands<'a>(
         );
         if !historical_candidates_retained {
             for reference in &mut expected_references {
-                design::decode::dimension_frames::bind_recipe_reference_candidates(
-                    reference,
-                    &native.persistent_subentity_tags,
-                    Some(&operand.id),
-                );
+                ctx.recipe_tags.bind(reference, &operand.id);
             }
         }
         let expected_surface_patch_recipe_structure = scope
@@ -291,36 +280,24 @@ pub(super) fn validate_face_boundaries<'a>(
 }
 
 pub(super) fn validate_edge_treatment_vertex_operands<'a>(
-    decode: &DecodeContext<'_>,
     ctx: &Ctx<'a, '_>,
     findings: &mut Vec<Finding>,
+    scope_histories: &HashMap<String, String>,
 ) -> Result<HashSet<(&'a str, u32)>, CodecError> {
     let native = ctx.native;
     let mut expected = reload_native_arena::<
         records::feature::work_geometry::DesignEdgeTreatmentVertexOperand,
-    >(decode, ctx.ir, "design_edge_treatment_vertex_operands")?;
+    >(ctx.decode, ctx.ir, "design_edge_treatment_vertex_operands")?;
     for operand in &mut expected {
         for reference in &mut operand.recipe.recipe_references {
-            design::decode::dimension_frames::bind_recipe_reference_candidates(
-                reference,
-                &native.persistent_subentity_tags,
-                Some(&operand.id),
-            );
+            ctx.recipe_tags.bind(reference, &operand.id);
         }
     }
-    let scope_histories = history::scope_histories::bind_scope_histories(
-        &native.design_parameter_scopes,
-        &native.design_body_bindings,
-        &native.design_body_recipe_operands,
-        native_edge_recipe_faces(native),
-        &native.asm_histories,
-        &mut Vec::new(),
-    );
     history::vertex_recipes::bind_edge_treatment_vertex_history(
         &mut expected,
         &native.design_parameter_scopes,
         &native.asm_histories,
-        &scope_histories,
+        scope_histories,
     )?;
     let expected = expected
         .iter()
@@ -424,7 +401,7 @@ pub(super) fn validate_edge_treatment_groups<'a>(
                 recipe_backed || identity_backed
             });
         if !complete {
-            push_constant_finding(
+            push_unread_operand_finding(
                 findings,
                 Check::NativeLinks,
                 "Fusion Design edge-treatment group has incomplete selection operands",

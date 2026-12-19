@@ -18,7 +18,7 @@ fn a_polygonal_face_writes_an_embedded_mesh_that_reads_back() {
         .expect("printable field names")
         .expect("an embedded-schema transmit stream");
     assert!(records.is_terminated());
-    let parsed = mesh::parse(&stream, None);
+    let parsed = mesh::parse(&records, None);
     assert!(parsed.refusals.is_empty());
     let [surface] = parsed.surfaces.as_slice() else {
         panic!("one mesh surface");
@@ -65,7 +65,8 @@ fn a_mesh_larger_than_one_tooth_spans_several_teeth() {
         .collect::<Vec<_>>();
     let stream = write_transmit_stream(&mesh_body(vertices, triangles.clone()), &profile())
         .expect("the mesh body states a transmit stream");
-    let parsed = mesh::parse(&stream, None);
+    let records = PrimaryRecords::read(&stream).unwrap().unwrap();
+    let parsed = mesh::parse(&records, None);
     let [surface] = parsed.surfaces.as_slice() else {
         panic!("one mesh surface");
     };
@@ -86,15 +87,13 @@ fn a_shading_tessellation_writes_per_vertex_normals_that_read_back_exactly() {
     let meshed = crate::xt::encode::mesh_bodies(&source).expect("the mesh body is stated");
     let stream =
         write_transmit_stream(&meshed.ir, &profile()).expect("the mesh body states a stream");
-    let parsed = mesh::parse(&stream, None);
+    let records = PrimaryRecords::read(&stream).unwrap().unwrap();
+    let parsed = mesh::parse(&records, None);
     let [surface] = parsed.surfaces.as_slice() else {
         panic!("one mesh surface");
     };
     let written = source.model.tessellations[0].vertex_normals();
     assert_eq!(surface.normals.as_deref(), Some(written.as_slice()));
-    let records = PrimaryRecords::read(&stream)
-        .expect("printable field names")
-        .expect("an embedded-schema transmit stream");
     let psm = records
         .nodes()
         .find(|node| node.kind() == super::PSM_MESH)
@@ -107,7 +106,8 @@ fn a_polygonal_face_without_a_tessellation_states_no_normals() {
     let (vertices, triangles) = tetrahedron();
     let stream = write_transmit_stream(&mesh_body(vertices, triangles), &profile())
         .expect("the mesh body states a transmit stream");
-    let parsed = mesh::parse(&stream, None);
+    let records = PrimaryRecords::read(&stream).unwrap().unwrap();
+    let parsed = mesh::parse(&records, None);
     let [surface] = parsed.surfaces.as_slice() else {
         panic!("one mesh surface");
     };

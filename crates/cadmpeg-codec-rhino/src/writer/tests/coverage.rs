@@ -118,7 +118,7 @@ fn placed_point_product() -> CadIr {
 }
 
 #[test]
-fn unrepresented_product_structure_is_an_export_loss() {
+fn product_structure_is_represented_without_arena_omission() {
     let ir = placed_point_product();
     let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
@@ -129,7 +129,7 @@ fn unrepresented_product_structure_is_an_export_loss() {
                 RhinoArchiveVersion::V8.descriptor().id.as_str(),
             )),
         )
-        .expect("the point body is writable");
+        .expect("the point body assembly is writable");
     let omitted = plan
         .report()
         .losses
@@ -137,15 +137,7 @@ fn unrepresented_product_structure_is_an_export_loss() {
         .filter(|loss| loss.code.namespace() == "export")
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(
-        omitted,
-        [
-            "the rhino write does not represent model arena `product_definitions`: 2 record(s) \
-             omitted: cadir:model:product#pin, cadir:model:product#root",
-            "the rhino write does not represent model arena `occurrences`: 2 record(s) omitted: \
-             cadir:model:occurrence#pin.0, cadir:model:occurrence#pin.1",
-        ]
-    );
+    assert!(omitted.is_empty(), "{omitted:#?}");
 }
 
 /// Adds one parameter and one attribute on the first body: the design
@@ -206,10 +198,9 @@ fn a_body_with_design_content_is_written_and_the_content_reported() {
     assert_eq!(
         omitted,
         [
-            "the rhino write does not represent model arena `attributes`: 1 record(s) omitted: \
-             cadir:model:attribute#finish",
+            "the rhino write does not represent model arena `attributes`: 1 record(s) omitted",
             "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
-             omitted: cadir:design:parameter#height",
+             omitted",
         ]
     );
     let decoded = RhinoCodec
@@ -233,7 +224,7 @@ fn design_content_alone_writes_an_empty_archive_and_says_so() {
             "the written 3DM archive holds no object: the document states no geometry or mesh \
              this writer encodes",
             "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
-             omitted: cadir:design:parameter#height",
+             omitted",
         ]
     );
 }

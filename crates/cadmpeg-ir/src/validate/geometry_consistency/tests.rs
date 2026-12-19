@@ -585,6 +585,7 @@ fn untrimmed_pcurve_uses_a_vertex_derived_parameter_interval() {
         &crate::index::ModelIndex::new_model_only(&ir),
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .expect("check that the pcurve is consistent with the surface");
     assert!(findings.is_empty(), "{findings:#?}");
@@ -608,6 +609,7 @@ fn untrimmed_pcurve_uses_a_vertex_derived_parameter_interval() {
         &crate::index::ModelIndex::new_model_only(&mismatched),
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .expect("check that the pcurve is consistent with the surface");
     assert_eq!(findings.len(), 1);
@@ -688,6 +690,7 @@ fn trimmed_surface_pcurve_uses_the_local_parameterization_for_validation() {
         &crate::index::ModelIndex::new_model_only(&ir),
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .expect("check that the pcurve is consistent with the surface");
     assert!(findings.is_empty(), "{findings:#?}");
@@ -716,6 +719,7 @@ fn untrimmed_nurbs_pcurve_uses_its_own_endpoint_parameters() {
         &crate::index::ModelIndex::new_model_only(&ir),
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .expect("check that the pcurve is consistent with the surface");
     assert!(findings.is_empty(), "{findings:#?}");
@@ -752,6 +756,7 @@ fn stale_trimmed_pcurve_range_can_use_a_vertex_derived_interval() {
         &crate::index::ModelIndex::new_model_only(&ir),
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .expect("check that the pcurve is consistent with the surface");
     assert!(findings.is_empty(), "{findings:#?}");
@@ -1585,6 +1590,7 @@ fn a_coedge_pcurve_whose_mapped_points_overflow_misses_the_vertices_by_nan() {
         &crate::index::ModelIndex::new_model_only(&ir),
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .expect("check that the pcurve is consistent with the surface");
     assert!(
@@ -1850,6 +1856,7 @@ fn a_verified_pcurve_interval_over_dense_knots_has_no_findings() {
         &index,
         &crate::eval::admission::ModelEvaluationPass::new(),
         &mut findings,
+        None,
     )
     .unwrap();
     assert!(findings.is_empty(), "{findings:?}");

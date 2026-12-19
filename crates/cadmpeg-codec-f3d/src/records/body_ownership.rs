@@ -8,7 +8,7 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
 use crate::bytes::take_reference;
-use crate::design::presentation::BODY_PRESENTATION_TYPE_GUID;
+use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
 pub(crate) const CONTAINER_GUID: &str = "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA";
 pub(crate) const CONTAINER_BASE_GUID: &str = "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081";

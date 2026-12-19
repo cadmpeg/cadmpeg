@@ -22,7 +22,7 @@ use cadmpeg_parasolid::xt::identity::{
     ParasolidAnnotationProfile, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles,
     XtScopeRole,
 };
-use cadmpeg_parasolid::xt::issue::{exhausted_phases, intersection_rejection_message, XtLoss};
+use cadmpeg_parasolid::xt::issue::{exhausted_phases, intersection_rejection_message};
 use cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
 use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
@@ -205,7 +205,7 @@ fn transmit(
         facts
             .primary
             .iter()
-            .filter(|fact| fact.states_loss() && !colour_list(fact))
+            .filter(|fact| fact.states_loss())
             .map(ToString::to_string),
     );
     losses.extend(decoded.projection_issues.iter().map(ToString::to_string));
@@ -328,17 +328,6 @@ fn completion_messages(
     }
     messages.extend(completion.derived.refusals);
     messages
-}
-
-/// Whether `fact` names the `LIST` or `POINTER_LIS_BLOCK` nodes that hold the
-/// attribute lists, which [`face_colours`] reads.
-fn colour_list(fact: &XtLoss) -> bool {
-    use cadmpeg_parasolid::records::node_type::name;
-    matches!(
-        fact,
-        XtLoss::PrimaryFamilyUnread { kind, .. }
-            if matches!(name(*kind), Some("LIST" | "POINTER_LIS_BLOCK"))
-    )
 }
 
 /// The host state of one transmit decode.

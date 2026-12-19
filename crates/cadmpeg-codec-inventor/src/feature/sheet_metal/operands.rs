@@ -230,24 +230,34 @@ pub(crate) fn plate<'a>(
         plate_direction.as_raw().dot(*first_direction.as_raw()) <= -1.0 + EPS_PLATE_DIRECTION,
         PlateRefusal::PlateDirection,
     )?;
-    require(
-        first_direction.as_raw().dot(*u_axis.as_raw()).abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION,
-        PlateRefusal::FirstDirection,
-    )?;
-    // The second direction is perpendicular to the first direction. It has a
-    // positive component along V, or it is antiparallel to V when the first
-    // direction is antiparallel to U. An oblique second direction belongs to
-    // a plate whose sketch plane is not perpendicular to the attached face.
+    let along_u = first_direction.as_raw().dot(*u_axis.as_raw());
+    let along_v_axis = first_direction.as_raw().dot(*v_axis.as_raw());
+    let first_along_u = along_u.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
+    let first_along_v = along_v_axis.abs() >= 1.0 - EPS_ATTACHMENT_DIRECTION;
+    require(first_along_u || first_along_v, PlateRefusal::FirstDirection)?;
+    // The second direction is perpendicular to the first direction. When the
+    // first direction follows U, the second direction has a positive component
+    // along V (or is antiparallel to V when the first direction reverses U).
+    // When the first direction follows V, the second direction has a positive
+    // component along `normal x first_direction` (in the sketch plane, orthogonal
+    // to the bend line).
     let along_v = second_direction.as_raw().dot(*v_axis.as_raw());
-    let first_reversed = first_direction.as_raw().dot(*u_axis.as_raw()) < 0.0;
+    let first_reversed = along_u < 0.0;
+    let along_in_plane = second_direction
+        .as_raw()
+        .dot(normal.as_raw().cross(*first_direction.as_raw()));
     require(
         second_direction
             .as_raw()
             .dot(*first_direction.as_raw())
             .abs()
             <= EPS_ATTACHMENT_DIRECTION
-            && (along_v >= EPS_OBLIQUE_SECOND_DIRECTION
-                || (first_reversed && along_v <= -1.0 + EPS_ATTACHMENT_DIRECTION)),
+            && if first_along_u {
+                along_v >= EPS_OBLIQUE_SECOND_DIRECTION
+                    || (first_reversed && along_v <= -1.0 + EPS_ATTACHMENT_DIRECTION)
+            } else {
+                along_in_plane >= EPS_OBLIQUE_SECOND_DIRECTION
+            },
         PlateRefusal::SecondDirection,
     )?;
     require(same(*thickness, slots[3]), PlateRefusal::ThicknessReference)?;
@@ -494,48 +504,86 @@ pub(crate) fn bend<'a>(
 #[cfg(test)]
 mod tests;
 
+/// The slot of the 17-property plate that holds the joined-edge collection of
+/// a plate-and-bend face record.
+pub(crate) const JOINED_EDGE_SLOT: usize = 5;
+/// The slot of the attachment selection list.
+pub(crate) const SELECTION_LIST_SLOT: usize = 12;
+
+/// The plate slot that holds the attachment selection: the slot-12 list, or
+/// the slot-5 joined-edge collection of a 17-property plate with a null slot 12.
+pub(crate) fn selection_slot(source: &PmDcFeature) -> usize {
+    let slots = source.properties.references();
+    if PlateForm::of(source) == Some(PlateForm::Collection)
+        && slots
+            .get(SELECTION_LIST_SLOT)
+            .is_some_and(|reference| reference.index() == 0)
+    {
+        JOINED_EDGE_SLOT
+    } else {
+        SELECTION_LIST_SLOT
+    }
+}
+
+/// The edge-selector source indexes of the items of an edge collection, in
+/// item order, when every item is an edge item with source indexes and no
+/// source repeats in `sources`.
+fn collection_sources<'a>(
+    collection: &PmDcFeatureProperty,
+    property: &impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
+    sources: &mut Vec<u32>,
+) -> Option<()> {
+    let PmDcFeaturePropertyKind::References {
+        family: PmDcFeatureReferenceFamily::EdgeCollection,
+        items,
+    } = &collection.kind
+    else {
+        return None;
+    };
+    for reference in items.references() {
+        let PmDcFeaturePropertyKind::EdgeItem {
+            index_references,
+            index_reference_value: -1,
+            value: 0,
+        } = &property(*reference)?.kind
+        else {
+            return None;
+        };
+        if index_references.values().is_empty() {
+            return None;
+        }
+        for source in index_references.values() {
+            if sources.contains(source) {
+                return None;
+            }
+            sources.push(*source);
+        }
+    }
+    Some(())
+}
+
 pub(crate) fn selection_sources<'a>(
     source: &PmDcFeature,
     property: impl Fn(PmDcReference) -> Option<&'a PmDcFeatureProperty>,
 ) -> Option<Vec<u32>> {
-    let root = property(*source.properties.references().get(12)?)?;
-    let PmDcFeaturePropertyKind::References {
-        family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
-        items,
-    } = &root.kind
-    else {
-        return None;
-    };
+    let slot = selection_slot(source);
+    let root = property(*source.properties.references().get(slot)?)?;
     let mut sources = Vec::new();
-    for reference in items.references() {
-        let SheetMetalProperty::EdgeSelection { edges } = sheet(property(*reference)?)? else {
-            return None;
-        };
+    if slot == JOINED_EDGE_SLOT {
+        collection_sources(root, &property, &mut sources)?;
+    } else {
         let PmDcFeaturePropertyKind::References {
-            family: PmDcFeatureReferenceFamily::EdgeCollection,
+            family: PmDcFeatureReferenceFamily::SheetMetalAttachmentSelections,
             items,
-        } = &property(*edges)?.kind
+        } = &root.kind
         else {
             return None;
         };
         for reference in items.references() {
-            let PmDcFeaturePropertyKind::EdgeItem {
-                index_references,
-                index_reference_value: -1,
-                value: 0,
-            } = &property(*reference)?.kind
-            else {
+            let SheetMetalProperty::EdgeSelection { edges } = sheet(property(*reference)?)? else {
                 return None;
             };
-            if index_references.values().is_empty() {
-                return None;
-            }
-            for source in index_references.values() {
-                if sources.contains(source) {
-                    return None;
-                }
-                sources.push(*source);
-            }
+            collection_sources(property(*edges)?, &property, &mut sources)?;
         }
     }
     (!sources.is_empty()).then_some(sources)

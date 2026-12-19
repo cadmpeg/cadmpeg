@@ -3,133 +3,6 @@
 use cadmpeg_container::compound::CompoundClassId;
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
-/// Root class of a part document.
-pub(crate) const PART: CompoundClassId = CompoundClassId::from_guid(
-    0x23c5_2e80,
-    0x4698,
-    0x11ce,
-    [0xb3, 0x07, 0x08, 0x00, 0x36, 0x3a, 0x1e, 0x02],
-);
-/// Root class of a sheet-metal document.
-pub(crate) const SHEET_METAL: CompoundClassId = CompoundClassId::from_guid(
-    0xdd85_22e0,
-    0x2375,
-    0x11d0,
-    [0xac, 0x05, 0x08, 0x00, 0x36, 0xfd, 0x18, 0x02],
-);
-/// Root class of an assembly document.
-pub(crate) const ASSEMBLY: CompoundClassId = CompoundClassId::from_guid(
-    0x00c6_bf00,
-    0x483b,
-    0x11ce,
-    [0x95, 0x1a, 0x08, 0x00, 0x36, 0x01, 0xbe, 0x52],
-);
-/// Root class of a family-of-assemblies document.
-pub(crate) const FAMILY: CompoundClassId = CompoundClassId::from_guid(
-    0x04d6_13a0,
-    0xa322,
-    0x40b5,
-    [0xa2, 0xa4, 0x36, 0xca, 0x0d, 0xe6, 0xf5, 0xd9],
-);
-/// A root class that no Solid Edge document kind uses.
-pub(crate) const OTHER: CompoundClassId =
-    CompoundClassId::from_guid(0x0000_0001, 0x0002, 0x0003, [4, 5, 6, 7, 8, 9, 10, 11]);
-
-/// Compound document whose root holds the two named stream entries and the given class.
-pub(crate) fn compound_with(first: &str, second: &str, class: CompoundClassId) -> Vec<u8> {
-    let mut file = cadmpeg_test_support::compound::compound_fixture();
-    let directory = &mut file[512..1024];
-    directory[80..96].copy_from_slice(&class.to_bytes());
-    directory[128..192].fill(0);
-    name(&mut directory[128..256], first);
-    put_u32(directory, 128 + 72, 2);
-    let entry = &mut directory[256..384];
-    name(entry, second);
-    entry[66] = 2;
-    entry[67] = 0;
-    entry[68..80].fill(0xff);
-    put_u32(entry, 116, 0xffff_fffe);
-    file
-}
-
-pub(crate) fn compound() -> Vec<u8> {
-    compound_with("PSMroots", "JSitesList", PART)
-}
-
-fn name(entry: &mut [u8], value: &str) {
-    for (i, unit) in value.encode_utf16().enumerate() {
-        put_u16(entry, i * 2, unit);
-    }
-    put_u16(entry, 64, u16::try_from((value.len() + 1) * 2).unwrap());
-}
-
-/// A Solid Edge directory whose `PSMcluster0` stream holds `cluster`,
-/// zero-padded to the 4096-byte regular-stream cutoff.
-pub(crate) fn with_cluster(cluster: &[u8]) -> Vec<u8> {
-    assert!(cluster.len() <= 4096);
-    let mut file = compound();
-    let directory = &mut file[512..1024];
-    // JGlobal becomes empty so the cluster owns the data chain.
-    put_u32(directory, 128 + 116, 0xffff_fffe);
-    put_u32(directory, 128 + 120, 0);
-    put_u32(directory, 256 + 72, 3);
-    let entry = &mut directory[384..512];
-    entry.fill(0);
-    name(entry, "PSMcluster0");
-    entry[66] = 2;
-    entry[67] = 1;
-    entry[68..80].fill(0xff);
-    put_u32(entry, 116, 1);
-    put_u32(entry, 120, 4096);
-    let data = &mut file[1024..1024 + 4096];
-    data.fill(0);
-    data[..cluster.len()].copy_from_slice(cluster);
-    file
-}
-
-/// One property record value.
-pub(crate) enum RecordValue {
-    Word(u32, u32),
-    Real(f64),
-}
-
-/// A property set with index `index` holding `records` in order.
-pub(crate) fn property_set(index: u32, records: &[(&str, RecordValue)]) -> Vec<u8> {
-    property_set_of_form(1, index, records)
-}
-
-/// A property set with set form `form`.
-pub(crate) fn property_set_of_form(
-    form: u16,
-    index: u32,
-    records: &[(&str, RecordValue)],
-) -> Vec<u8> {
-    let mut out = vec![0, 0, 0, 0, 0x51, 0x51];
-    out.extend_from_slice(&form.to_le_bytes());
-    out.extend_from_slice(&index.to_le_bytes());
-    out.extend_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
-    for (record, (name, value)) in records.iter().enumerate() {
-        let units = name.encode_utf16().chain([0]).collect::<Vec<_>>();
-        out.extend_from_slice(&u32::try_from(units.len() * 2).unwrap().to_le_bytes());
-        for unit in units {
-            out.extend_from_slice(&unit.to_le_bytes());
-        }
-        out.extend_from_slice(&u32::try_from(record).unwrap().to_le_bytes());
-        out.extend_from_slice(&1_u32.to_le_bytes());
-        match value {
-            RecordValue::Word(kind, word) => {
-                out.extend_from_slice(&kind.to_le_bytes());
-                out.extend_from_slice(&word.to_le_bytes());
-            }
-            RecordValue::Real(real) => {
-                out.extend_from_slice(&4_u32.to_le_bytes());
-                out.extend_from_slice(&real.to_le_bytes());
-            }
-        }
-    }
-    out
-}
-
 const SECTOR: usize = 512;
 const MINI_SECTOR: usize = 64;
 const MINI_CUTOFF: usize = 4096;
@@ -159,15 +32,29 @@ fn chunks(len: usize, size: usize) -> usize {
 /// in a storage). A stream under 4096 bytes lives in the mini stream, so its
 /// length is exact.
 pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    document_with_root(
+        PART,
+        &[("PSMroots", Vec::new()), ("JSitesList", Vec::new())],
+        streams,
+    )
+}
+
+/// As [`document`], with the root class `class` and the root streams `root`
+/// in place of the two that identify an ordinary document.
+pub(crate) fn document_with_root(
+    class: CompoundClassId,
+    root: &[(&str, Vec<u8>)],
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut nodes = vec![Node {
         name: "Root Entry".into(),
         stream: None,
         parent: 0,
     }];
-    for name in ["PSMroots", "JSitesList"] {
+    for (name, data) in root {
         nodes.push(Node {
-            name: name.into(),
-            stream: Some(Vec::new()),
+            name: (*name).into(),
+            stream: Some(data.clone()),
             parent: 0,
         });
     }
@@ -299,7 +186,7 @@ pub(crate) fn document(streams: &[(&str, Vec<u8>)]) -> Vec<u8> {
         siblings.sort_by_key(|&other| name_key(&nodes[other].name));
         if index == 0 {
             entry[66] = 5;
-            entry[80..96].copy_from_slice(&PART.to_bytes());
+            entry[80..96].copy_from_slice(&class.to_bytes());
             put_u32(
                 entry,
                 116,
@@ -435,12 +322,21 @@ fn section_header(count: usize) -> Vec<u8> {
 /// A type table whose named declarations are `names` in order and whose
 /// compact records carry the values `links`.
 pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
+    type_table_with_declaration_words(names, links, &vec![0xffff; names.len()])
+}
+
+pub(crate) fn type_table_with_declaration_words(
+    names: &[&str],
+    links: &[u16],
+    words: &[u16],
+) -> Vec<u8> {
+    assert_eq!(names.len(), words.len());
     let mut table = section_header(names.len());
     for (index, name) in names.iter().enumerate() {
         table.extend_from_slice(&[u8::try_from(index).unwrap() ^ 0xa5; 16]);
         table.extend_from_slice(&u32::try_from(index).unwrap().to_le_bytes());
         table.extend_from_slice(&1_u16.to_le_bytes());
-        table.extend_from_slice(&0xffff_u16.to_le_bytes());
+        table.extend_from_slice(&words[index].to_le_bytes());
         table.extend_from_slice(&7_u32.to_le_bytes());
         table.extend_from_slice(&u16::try_from(name.len() + 1).unwrap().to_le_bytes());
         table.extend_from_slice(name.as_bytes());
@@ -455,78 +351,6 @@ pub(crate) fn type_table(names: &[&str], links: &[u16]) -> Vec<u8> {
         table.extend_from_slice(&record);
     }
     table
-}
-
-/// The navigator GUID in stored byte order.
-pub(crate) const NAVIGATOR_GUID: [u8; 16] = [
-    0x50, 0x6D, 0xF6, 0x44, 0xD1, 0x4D, 0xCE, 0x11, 0xBF, 0x4E, 0x08, 0x00, 0x36, 0x01, 0xC7, 0x2A,
-];
-
-/// The bytes after the frame of a navigator object that lists the three base
-/// planes `planes` and then `features`.
-pub(crate) fn navigator_body(planes: [u32; 3], features: &[u32]) -> Vec<u8> {
-    navigator_body_last(planes, features, features.last().copied().unwrap_or(0))
-}
-
-/// As [`navigator_body`], with the last-feature identifier `last`.
-pub(crate) fn navigator_body_last(planes: [u32; 3], features: &[u32], last: u32) -> Vec<u8> {
-    let mut body = 0_u32.to_le_bytes().to_vec();
-    body.extend_from_slice(&NAVIGATOR_GUID);
-    let word = |body: &mut Vec<u8>, value: u32| body.extend_from_slice(&value.to_le_bytes());
-    word(&mut body, 2);
-    word(&mut body, 100);
-    word(&mut body, 101);
-    word(&mut body, 1);
-    word(&mut body, 102);
-    body.extend_from_slice(&[0; 147]);
-    word(&mut body, 31);
-    body.extend_from_slice(b"JMFeatureNavigatorPartModified\0");
-    body.extend_from_slice(&[0; 68]);
-    for value in [0, 0, 1, 1] {
-        word(&mut body, value);
-    }
-    word(&mut body, 7);
-    word(&mut body, last);
-    word(
-        &mut body,
-        u32::try_from(planes.len() + features.len()).unwrap(),
-    );
-    for id in planes.iter().chain(features) {
-        word(&mut body, 0);
-        word(&mut body, *id);
-    }
-    word(&mut body, 0);
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JMPart` object with function name
-/// `function`.
-pub(crate) fn part_body(function: &str) -> Vec<u8> {
-    part_body_state(function, 0)
-}
-
-/// As [`part_body`], with the state word `state` at object offset 8.
-pub(crate) fn part_body_state(function: &str, state: u32) -> Vec<u8> {
-    // The frame is 8 bytes; the counted block starts at object offset 132.
-    let mut body = vec![0_u8; 132 - 8];
-    body[..4].copy_from_slice(&state.to_le_bytes());
-    body.extend_from_slice(&6_u32.to_le_bytes());
-    body.extend_from_slice(&[0xee; 6]);
-    body.extend_from_slice(&u32::try_from(function.len() + 1).unwrap().to_le_bytes());
-    body.extend_from_slice(function.as_bytes());
-    body.push(0);
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JMFeatureGroup` object that lists
-/// `members`, each pair led by `marker`.
-fn folder_body(members: &[u32], marker: u32) -> Vec<u8> {
-    let mut body = u32::try_from(members.len()).unwrap().to_le_bytes().to_vec();
-    for member in members {
-        body.extend_from_slice(&marker.to_le_bytes());
-        body.extend_from_slice(&member.to_le_bytes());
-    }
-    body
 }
 
 /// One feature of [`feature_document`].
@@ -558,23 +382,6 @@ pub(crate) fn feature_document(features: &[Feature<'_>]) -> Vec<u8> {
 /// `last` when given.
 pub(crate) fn feature_document_last(features: &[Feature<'_>], last: Option<u32>) -> Vec<u8> {
     feature_document_named(features, last, &[])
-}
-
-/// A `PartsLiteData` stream of `names`, each a name record of the object
-/// identifier and its name (§4.3). The records follow a leading word and an
-/// unrelated record, as the stream stores other data around them.
-pub(crate) fn names_stream(names: &[(u32, &str)]) -> Vec<u8> {
-    let mut bytes = vec![7, 0, 0, 0, 0xAA, 0xBB, 0xCC];
-    for (id, name) in names {
-        let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-        bytes.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
-        for unit in units {
-            bytes.extend_from_slice(&unit.to_le_bytes());
-        }
-        bytes.extend_from_slice(&id.to_le_bytes());
-        bytes.extend_from_slice(&[0x1A, 0, 0, 0, 0, 0, 0, 0]);
-    }
-    bytes
 }
 
 /// As [`feature_document_last`], with a `PartsLiteData` stream of `names`
@@ -669,59 +476,8 @@ pub(crate) enum Member2d {
     None,
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
-}
-
-/// The frame of a synthetic profile: origin, normal `A` and x axis `B`.
-pub(crate) struct ProfileFrame {
-    pub(crate) origin: [f64; 3],
-    pub(crate) normal: [f64; 3],
-    pub(crate) x_axis: [f64; 3],
-}
-
-fn put_reals(body: &mut [u8], at: usize, values: &[f64]) {
-    // `at` is an object offset and `body` starts after the 8-byte frame.
-    for (index, value) in values.iter().enumerate() {
-        let start = at - 8 + index * 8;
-        body[start..start + 8].copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-fn put_words(body: &mut [u8], at: usize, values: &[u32]) {
-    for (index, value) in values.iter().enumerate() {
-        let start = at - 8 + index * 4;
-        body[start..start + 4].copy_from_slice(&value.to_le_bytes());
-    }
-}
-
-/// The bytes after the frame of a `CLSID_JProfile` object.
-pub(crate) fn profile_body(frame: &ProfileFrame, members: u32, plane: u32) -> Vec<u8> {
-    let mut body = vec![0_u8; 304 - 8];
-    put_reals(&mut body, 26, &frame.origin);
-    put_reals(&mut body, 50, &frame.normal);
-    put_reals(&mut body, 74, &frame.x_axis);
-    put_words(&mut body, 127, &[members]);
-    put_words(&mut body, 292, &[0x10, 0x8000_0000, plane]);
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JProfile2d` object.
-pub(crate) fn profile_2d_body(members: &[u32]) -> Vec<u8> {
-    let mut body = Vec::new();
-    body.extend_from_slice(&u32::try_from(members.len()).unwrap().to_le_bytes());
-    for id in members {
-        body.extend_from_slice(&id.to_le_bytes());
-    }
-    body
-}
-
-/// The bytes after the frame of a `CLSID_JMPart` object whose function block
-/// stores `profile` at the offset after the function name that `after` gives.
-pub(crate) fn part_body_with_profile(function: &str, after: usize, profile: u32) -> Vec<u8> {
-    let mut body = part_body(function);
-    // The stored profile identifier is `after` bytes past the name's end.
-    body.resize(body.len() + after, 0);
-    body.extend_from_slice(&profile.to_le_bytes());
-    body
+    /// A hole position by x and y.
+    Hole([f64; 2]),
 }
 
 /// The cluster objects of a profile group `set`, `set + 1`, `set + 2`, with the
@@ -768,6 +524,11 @@ pub(crate) fn profile_group(
             Member2d::Arc(values) => (10, arc_body(values)),
             Member2d::Keypoint => (11, vec![0; 8]),
             Member2d::Constraint => (12, vec![0; 8]),
+            Member2d::Hole(values) => {
+                let mut bytes = vec![0_u8; 24 - 8];
+                put_reals(&mut bytes, 8, &values[..]);
+                (17, bytes)
+            }
         };
         stored.push(Object {
             id,
@@ -837,6 +598,16 @@ pub(crate) fn sketch_document(
 /// A document with one base-plane triple, the feature object 10 with body
 /// `body`, the objects `extra` and a navigator that lists the feature.
 fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> Vec<u8> {
+    feature_with_streams(body, extra, classes, &[])
+}
+
+/// [`feature_with_groups`] with the streams `streams` beside the cluster.
+fn feature_with_streams(
+    body: Vec<u8>,
+    extra: Vec<Object>,
+    classes: &[&str],
+    streams: &[(&str, Vec<u8>)],
+) -> Vec<u8> {
     let mut objects = Vec::new();
     for id in 1..=3 {
         objects.push(Object {
@@ -873,15 +644,17 @@ fn feature_with_groups(body: Vec<u8>, extra: Vec<Object>, classes: &[&str]) -> V
     objects.extend(extra);
     objects.sort_by_key(|object| object.id);
     let (cluster, map) = cluster_and_map(&objects);
-    document(&[
+    let mut all = vec![
         ("PSMcluster0", cluster),
         ("PSMspacemap/0x00000000", map),
         ("PSMtypetable", type_table(classes, &[])),
-    ])
+    ];
+    all.extend(streams.iter().cloned());
+    document(&all)
 }
 
 /// The class names of [`extent_document`], by form.
-pub(crate) const EXTENT_CLASSES: [&str; 17] = [
+pub(crate) const EXTENT_CLASSES: [&str; 19] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
     "CLSID_JMGroup",
@@ -899,17 +672,25 @@ pub(crate) const EXTENT_CLASSES: [&str; 17] = [
     "Double Value Object",
     "CLSID_JDim",
     "CLSID_JMRefAxis",
+    "CLSID_JMKeyPointExtent",
+    "CLSID_JMTopologyProxy",
 ];
 
 /// An object a feature's parameter slot names.
 #[derive(Clone, Copy)]
 pub(crate) enum Slot {
+    /// A key-point extent that names a vertex proxy with a model point in metres.
+    KeyPoint([f64; 3]),
     /// The slot holds `0`.
     Empty,
     /// A `Double Value Object` with this value.
     Double(f64),
-    /// A `CLSID_JDim` with this value.
+    /// A `CLSID_JDim` with this value, in the layout with `p` = 148.
     Dim(f64),
+    /// A `CLSID_JDim` with this value, in the layout with `p` = 144.
+    DimCompact(f64),
+    /// A `CLSID_JDim` whose repeated target differs from its target.
+    DimBroken(f64),
     /// A `CLSID_JMRefAxis` through `point` along `direction`.
     Axis {
         point: [f64; 3],
@@ -932,15 +713,28 @@ const SLOT_OBJECT: u32 = 400;
 /// The profile set of [`extent_document`].
 pub(crate) const EXTENT_SET: u32 = 100;
 
+/// The bytes after the frame of a `CLSID_JDim` with `p`, the target and its
+/// repeat, and the value (§7.1).
+fn dim_body(p: usize, target: u32, repeat: u32, value: f64) -> Vec<u8> {
+    let mut body = vec![0_u8; p + 62 - 8];
+    put_words(&mut body, p - 4, &[1, target]);
+    put_words(&mut body, p + 50, &[repeat]);
+    put_reals(&mut body, p + 54, &[value]);
+    body
+}
+
 fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     let (form, body) = match slot {
+        Slot::KeyPoint(_) => {
+            let mut body = vec![0_u8; 360 - 8];
+            put_words(&mut body, 200, &[id + 1000]);
+            (17, body)
+        }
         Slot::Empty => return None,
         Slot::Double(value) => (14, value.to_le_bytes().to_vec()),
-        Slot::Dim(value) => {
-            let mut body = vec![0_u8; 202 - 8];
-            body.extend_from_slice(&value.to_le_bytes());
-            (15, body)
-        }
+        Slot::Dim(value) => (15, dim_body(148, 7, 7, value)),
+        Slot::DimCompact(value) => (15, dim_body(144, 7, 7, value)),
+        Slot::DimBroken(value) => (15, dim_body(148, 7, 8, value)),
         Slot::Axis { point, direction } => {
             let mut body = vec![0_u8; 61 - 8];
             body[12 - 8] = 3;
@@ -957,6 +751,90 @@ fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     })
 }
 
+/// [`extent_document`] of an extent between two planes, each a point in
+/// metres and a normal.
+pub(crate) fn limit_plane_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+) -> Vec<u8> {
+    limit_extent_document(function, frame, members, planes, EndLimits::PLANE, 1)
+}
+
+/// The side and the end operands of [`limit_extent_document`].
+#[derive(Clone, Copy)]
+pub(crate) struct EndLimits {
+    pub(crate) side: f64,
+    pub(crate) plane: bool,
+    pub(crate) face: bool,
+}
+
+impl EndLimits {
+    pub(crate) const PLANE: Self = Self {
+        side: 2.0,
+        plane: true,
+        face: false,
+    };
+}
+
+pub(crate) fn limit_extent_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+    limits: EndLimits,
+    count: usize,
+) -> Vec<u8> {
+    let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
+    let base = body.len() - 72 - 4;
+    let end = base + 20 * (count - 1);
+    body.resize(end + 304, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = EXTENT_SET + u32::try_from(index).unwrap() * 1000;
+        let at = base + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, set + 100, members));
+    }
+    for (after, id, value) in [
+        (100, SLOT_OBJECT, 15.0),
+        (128, SLOT_OBJECT + 3, limits.side),
+    ] {
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        extra.extend(slot_object(id, Slot::Double(value)));
+    }
+    for (id, after, (point, normal)) in [
+        (SLOT_OBJECT + 1, 268, planes[0]),
+        (SLOT_OBJECT + 2, 296, planes[1]),
+    ] {
+        if after == 296 && !limits.plane {
+            continue;
+        }
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        let mut plane = vec![0_u8; 61 - 8];
+        put_reals(&mut plane, 13, &point);
+        put_reals(&mut plane, 37, &normal);
+        extra.push(Object {
+            id,
+            form: 0,
+            flags: 0,
+            body: plane,
+        });
+    }
+    if limits.face {
+        let id = SLOT_OBJECT + 4;
+        body[end + 240..end + 244].copy_from_slice(&id.to_le_bytes());
+        extra.push(Object {
+            id,
+            form: 18,
+            flags: 0,
+            body: vec![],
+        });
+    }
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
+}
+
 /// A document with one feature of `function` whose profile is a group of
 /// `members` on `frame` and whose slots hold `slots`. The feature is object
 /// 10.
@@ -965,6 +843,17 @@ pub(crate) fn extent_document(
     frame: &ProfileFrame,
     members: &[Member2d],
     slots: Slots,
+) -> Vec<u8> {
+    extent_document_with_streams(function, frame, members, slots, &[])
+}
+
+/// [`extent_document`] with the streams `streams` beside the cluster.
+pub(crate) fn extent_document_with_streams(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    slots: Slots,
+    streams: &[(&str, Vec<u8>)],
 ) -> Vec<u8> {
     let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
     let end = body.len() - 72 - 4;
@@ -982,10 +871,335 @@ pub(crate) fn extent_document(
             let at = end + after;
             body[at..at + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(object);
+            if let Slot::KeyPoint(point) = slot {
+                let mut proxy = vec![0_u8; 16];
+                proxy.extend_from_slice(&[0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
+                proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2]);
+                for value in point {
+                    proxy.extend_from_slice(&value.to_le_bytes());
+                }
+                extra.push(Object {
+                    id: id + 1000,
+                    form: 18,
+                    flags: 0,
+                    body: proxy,
+                });
+            }
+        }
+    }
+    feature_with_streams(body, extra, &EXTENT_CLASSES, streams)
+}
+
+/// A feature of `count` profiles. Profile `broken` has a frame without a
+/// normal, which does not read.
+pub(crate) fn multi_profile_extent_document(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    broken: Option<usize>,
+    profile_side: Slot,
+    depth: Slot,
+) -> Vec<u8> {
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut body = part_body_with_profile(function, 72, 101);
+    let end = body.len() - 72 - 4;
+    let shift = 20 * (count - 1);
+    body.resize(end + shift + 216 + 4, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = 100 + u32::try_from(index).unwrap() * 1000;
+        let profile = if duplicate && index == count - 1 {
+            101
+        } else {
+            set + 1
+        };
+        let at = end + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
+        let frame = ProfileFrame {
+            normal: if broken == Some(index) {
+                [0.0; 3]
+            } else {
+                frame.normal
+            },
+            ..frame
+        };
+        extra.extend(profile_group(
+            set,
+            &frame,
+            1,
+            set + 100,
+            &[Member2d::Circle([
+                f64::from(u32::try_from(index).unwrap()) * 0.01,
+                0.0,
+                0.001,
+            ])],
+        ));
+    }
+    for (index, (after, slot)) in [
+        (100, Slot::Double(13.0)),
+        (128, Slot::Double(2.0)),
+        (156, profile_side),
+        (184, depth),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+        if let Some(object) = slot_object(id, slot) {
+            let at = end + after + shift;
+            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(object);
         }
     }
     feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
+
+/// A `CustomPropertyVariableInfo` stream that lists `records` as (index,
+/// value) pairs (§15.1). The table states `count` records.
+pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&count.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    for &(index, value) in records {
+        let mut record = [0_u8; 24];
+        let key = if index < 4 {
+            ((index - 1) << 24) | 2
+        } else {
+            index << 24
+        };
+        record[0..4].copy_from_slice(&key.to_le_bytes());
+        record[4..8].copy_from_slice(&index.to_le_bytes());
+        record[8..12].copy_from_slice(&(1000 + index).to_le_bytes());
+        record[12..14].copy_from_slice(&1_u16.to_le_bytes());
+        record[16..24].copy_from_slice(&value.to_le_bytes());
+        bytes.extend_from_slice(&record);
+    }
+    bytes
+}
+
+/// The class names of [`dressup_document`], by form.
+pub(crate) const DRESSUP_CLASSES: [&str; 20] = [
+    "ReferencePlaneObject",
+    "CLSID_JMPart",
+    "CLSID_JMGroup",
+    "CLSID_JMPartOwner",
+    "FeatureNavigatorObject",
+    "CLSID_JProfileSet",
+    "CLSID_JProfile",
+    "CLSID_JProfile2d",
+    "CLSID_JLine2d",
+    "CLSID_JCircle2d",
+    "CLSID_JArc2d",
+    "CLSID_JKeyPoint2d",
+    "CLSID_JConstraint2d",
+    "CLSID_JPatternProfile",
+    "Double Value Object",
+    "CLSID_JDim",
+    "CLSID_JMRefAxis",
+    "CLSID_JHole2d",
+    "CLSID_JMHolePropData",
+    "CLSID_JMTopologyProxy",
+];
+
+/// The parameters of a `CLSID_JMHolePropData` object (§7.2).
+#[derive(Clone, Copy)]
+pub(crate) struct HoleProps {
+    pub(crate) kind: u32,
+    pub(crate) diameter: f64,
+    pub(crate) head_diameter: f64,
+    pub(crate) head_depth: f64,
+    pub(crate) sink_degrees: f64,
+    pub(crate) depth: f64,
+    /// The thread depth at object offset 92, in millimetres; `0` leaves the
+    /// bytes zero and the object at its other length.
+    pub(crate) thread_depth: f64,
+    /// The thread block at object offset 1053: minor and major diameter in
+    /// millimetres and the designation. `None` leaves the object 80 bytes.
+    pub(crate) thread: Option<(f64, f64, &'static str)>,
+}
+
+/// An object a hole, round or chamfer slot names.
+#[derive(Clone, Copy)]
+pub(crate) enum Dress {
+    /// A slot object of [`Slot`].
+    Value(Slot),
+    /// A `CLSID_JMTopologyProxy` without a geometry record.
+    Proxy,
+    /// A `CLSID_JMTopologyProxy` that holds a straight edge, in metres.
+    Edge {
+        start: [f64; 3],
+        direction: [f64; 3],
+        length: f64,
+    },
+    /// A `CLSID_JMTopologyProxy` that holds a vertex, in metres.
+    Vertex([f64; 3]),
+    /// A `CLSID_JMHolePropData`.
+    Props(HoleProps),
+}
+
+/// The body of a synthetic topology proxy up to its geometry record: leading
+/// bytes and the end of the geometry class identifier.
+fn proxy_geometry_prefix() -> Vec<u8> {
+    let mut bytes = vec![0_u8; 16];
+    bytes.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
+    bytes
+}
+
+/// Bytes after the function name that every synthetic hole, round or chamfer
+/// block holds, so that an empty slot reads as `0`.
+const MIN_BLOCK: usize = 264;
+
+/// A document with one feature of `function` whose slots hold `slots`, each
+/// by its byte count after the function name. A `profile` is stored 68 bytes
+/// after the name, as a hole stores it. The feature is object 10.
+pub(crate) fn dressup_document(
+    function: &str,
+    profile: Option<(&ProfileFrame, &[Member2d])>,
+    slots: &[(usize, Dress)],
+) -> Vec<u8> {
+    let mut body = part_body(function);
+    let end = body.len();
+    let last = slots.iter().map(|(after, _)| *after).max().unwrap_or(0);
+    body.resize(end + last.max(MIN_BLOCK) + 4, 0);
+    let mut extra = Vec::new();
+    if let Some((frame, members)) = profile {
+        body[end + 68..end + 72].copy_from_slice(&(EXTENT_SET + 1).to_le_bytes());
+        extra = profile_group(EXTENT_SET, frame, 1, 200, members);
+    }
+    for (index, (after, dress)) in slots.iter().enumerate() {
+        let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+        let object = match dress {
+            Dress::Value(slot) => slot_object(id, *slot),
+            Dress::Proxy => Some(Object {
+                id,
+                form: 19,
+                flags: 0,
+                body: vec![0; 8],
+            }),
+            Dress::Edge {
+                start,
+                direction,
+                length,
+            } => {
+                let mut bytes = proxy_geometry_prefix();
+                bytes.push(3);
+                for value in start.iter().chain(direction.iter()) {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                for value in [0.0, *length, 0.0] {
+                    bytes.extend_from_slice(&f64::to_le_bytes(value));
+                }
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Vertex(point) => {
+                let mut bytes = proxy_geometry_prefix();
+                for value in point {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                Some(Object {
+                    id,
+                    form: 19,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+            Dress::Props(props) => {
+                let mut bytes = vec![0_u8; 80 - 8];
+                put_words(&mut bytes, 8, &[props.kind]);
+                put_reals(&mut bytes, 12, &[props.diameter, props.head_diameter]);
+                put_reals(&mut bytes, 28, &[props.head_depth, props.sink_degrees]);
+                put_reals(&mut bytes, 72, &[props.depth]);
+                if props.thread_depth != 0.0 {
+                    bytes.resize(bytes.len().max(100 - 8), 0);
+                    put_reals(&mut bytes, 92, &[props.thread_depth]);
+                }
+                if let Some((minor, major, designation)) = props.thread {
+                    let units: Vec<u16> = designation.encode_utf16().collect();
+                    bytes.resize(1073 - 8 + units.len() * 2, 0);
+                    put_reals(&mut bytes, 1053, &[minor, major]);
+                    put_words(&mut bytes, 1069, &[u32::try_from(units.len()).unwrap()]);
+                    for (index, unit) in units.iter().enumerate() {
+                        let at = 1073 - 8 + index * 2;
+                        bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
+                    }
+                }
+                Some(Object {
+                    id,
+                    form: 18,
+                    flags: 0,
+                    body: bytes,
+                })
+            }
+        };
+        if let Some(object) = object {
+            body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(object);
+        }
+    }
+    feature_with_groups(body, extra, &DRESSUP_CLASSES)
+}
+
+pub(crate) mod sweep;
+
+pub(crate) mod loft;
+
+mod container;
+use container::name;
+pub(crate) use container::{
+    compound, compound_with, property_set, property_set_of_form, with_cluster, RecordValue,
+    ASSEMBLY, FAMILY, OTHER, PART, SHEET_METAL,
+};
+
+mod navigator;
+use navigator::folder_body;
+pub(crate) use navigator::{
+    names_stream, navigator_body, navigator_body_last, part_body, part_body_state,
+};
+
+mod profiles;
+pub(crate) use profiles::{part_body_with_profile, profile_2d_body, profile_body, ProfileFrame};
+use profiles::{put_reals, put_words};
+
+mod patterns;
+pub(crate) use patterns::{
+    mirror_document, mirror_document_listing, pattern_document, MirrorSpec, PatternSpec,
+};
+
+mod assembly;
+pub(crate) use assembly::{
+    assembly_document, assembly_document_unprefixed, assembly_document_with_list,
+    assembly_document_with_relation_classes, assembly_document_with_relations,
+    assembly_document_with_structure, assembly_document_with_table,
+    assembly_document_with_visibility, assembly_pattern_document, family_document,
+    family_document_with_streams, family_info, link_stream, member_table, member_table_of,
+    member_table_with_replacements, plane_pick_bytes, relation_list_body, structure_entry,
+    structure_items, structure_node, structure_stream, visibility_stream, AssemblyPatternSpec,
+    MemberSpec, OccurrenceSpec, RecordSpec, RelationSpec, SiteSpec, PATTERN_OBJECT, PATTERN_SITE,
+};
+
+mod flange;
+pub(crate) use flange::{flange_document, FlangeSpec};
+
+mod kinds;
+pub(crate) use kinds::{bends_proxy, kind_document, BendSpec, EdgeSpec, Operand};
+
+mod helix;
+pub(crate) use helix::{helix_document, HelixSpec};
+
+mod charts;
+pub(crate) use charts::{
+    chart_partition, drawing_group, drawing_sheet, nurbs_isoline_intersection_partition,
+    trimmed_chart_partition,
+};
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {
     let fat = 2 + 8 * streams.len();
@@ -1065,617 +1279,45 @@ fn entry(
     bytes[120..128].copy_from_slice(&(if sector.is_some() { 4096u64 } else { 0 }).to_le_bytes());
 }
 
-pub(crate) fn sphere_partition() -> Vec<u8> {
-    let description = b": TRANSMIT FILE (partition)";
-    let schema = b"SCH_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
-    bytes.extend_from_slice(&0u32.to_be_bytes());
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    for _ in 0..6 {
-        pointer(&mut bytes, 1);
-    }
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    for _ in 0..3 {
-        pointer(&mut bytes, 1);
-    }
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    for _ in 0..6 {
-        pointer(&mut bytes, 1);
-    }
-    node(&mut bytes, 13, 3);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 2);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 4);
-    for _ in 0..4 {
-        pointer(&mut bytes, 1);
-    }
-    node(&mut bytes, 14, 4);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    real(&mut bytes, 0.0);
-    for _ in 0..3 {
-        pointer(&mut bytes, 1);
-    }
-    pointer(&mut bytes, 3);
-    pointer(&mut bytes, 5);
-    bytes.push(b'+');
-    for _ in 0..5 {
-        pointer(&mut bytes, 1);
-    }
-    node(&mut bytes, 53, 5);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, 2);
-    for _ in 0..3 {
-        pointer(&mut bytes, 1);
-    }
-    bytes.push(b'+');
-    for value in [0.0, 0.0, 0.0, 0.007, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] {
-        real(&mut bytes, value);
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
+/// Point the directory entry `value` at a sector that no chain holds, so the
+/// stream does not open.
+pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
+    let mut key: Vec<u8> = value.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    key.extend_from_slice(&[0, 0]);
+    let at = file
+        .windows(key.len())
+        .position(|window| window == key)
+        .unwrap();
+    put_u32(&mut file[at..at + 128], 116, 0xffff_fff0);
+    file
 }
 
-/// The sphere partition whose body owns one attribute of the definition
-/// named `definition`, with the character value `role`.
-pub(crate) fn role_partition(definition: &str, role: &str) -> Vec<u8> {
-    role_partition_with_identifier(definition, role, None)
-}
+mod partitions;
+pub(crate) use partitions::{
+    body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
+    intersection_ring_partition, intersection_swept_support_partition, role_partition,
+    role_partition_with_identifier, solid_regions_with_void_shell_partition,
+    solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
+    two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
+    wire_members_partition,
+};
+use partitions::{integer, node, pointer, pointers, real, vector};
 
-/// [`role_partition`] whose attribute also holds a `REAL_VALUES` node of the
-/// body identifier and the entry ordinal, when `identifier` is set.
-pub(crate) fn role_partition_with_identifier(
-    definition: &str,
-    role: &str,
-    identifier: Option<f64>,
-) -> Vec<u8> {
-    const KEY: u16 = 20;
-    const DEFINITION: u16 = 21;
-    const VALUES: u16 = 22;
-    const ATTRIBUTE: u16 = 23;
-    const IDENTIFIER: u16 = 24;
-    const BODY: u16 = 2;
-    let mut bytes = sphere_partition();
-    bytes.truncate(bytes.len() - 4);
-    for (kind, index, text) in [(79, KEY, definition), (84, VALUES, role)] {
-        bytes.extend_from_slice(&u16::to_be_bytes(kind));
-        integer(&mut bytes, u32::try_from(text.len()).unwrap());
-        pointer(&mut bytes, index);
-        bytes.extend_from_slice(text.as_bytes());
-    }
-    if let Some(identifier) = identifier {
-        bytes.extend_from_slice(&83u16.to_be_bytes());
-        integer(&mut bytes, 2);
-        pointer(&mut bytes, IDENTIFIER);
-        real(&mut bytes, identifier);
-        real(&mut bytes, 1.0);
-    }
-    bytes.extend_from_slice(&80u16.to_be_bytes());
-    integer(&mut bytes, 2);
-    pointer(&mut bytes, DEFINITION);
-    pointer(&mut bytes, 1);
-    pointer(&mut bytes, KEY);
-    integer(&mut bytes, 9);
-    bytes.extend_from_slice(&[0; 8]);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1; 14]);
-    bytes.extend_from_slice(&[1, 2]);
-    bytes.extend_from_slice(&81u16.to_be_bytes());
-    integer(&mut bytes, if identifier.is_some() { 2 } else { 1 });
-    pointer(&mut bytes, ATTRIBUTE);
-    integer(&mut bytes, 7);
-    pointer(&mut bytes, DEFINITION);
-    pointer(&mut bytes, BODY);
-    for _ in 0..4 {
-        pointer(&mut bytes, 1);
-    }
-    if identifier.is_some() {
-        pointer(&mut bytes, IDENTIFIER);
-    }
-    pointer(&mut bytes, VALUES);
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
+mod reference_planes;
+pub(crate) use reference_planes::reference_plane_document;
 
-/// A `PartsLiteData` body entry (`solidedge.md` §7.2) with the given flag
-/// A `PartsLiteData` body entry (`solidedge.md` §9.2) with the given flag
-/// word, entry kind, body identifier and feature name.
-pub(crate) fn body_entry(flags: u32, kind: u32, identifier: u32, name: &str) -> Vec<u8> {
-    let units: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    let mut bytes = b"QQQQ".to_vec();
-    for word in [
-        8,
-        flags,
-        0,
-        kind,
-        identifier,
-        1,
-        u32::try_from(units.len()).unwrap(),
-    ] {
-        bytes.extend_from_slice(&word.to_le_bytes());
-    }
+pub(crate) mod scale;
+
+/// The name and links of an assembly copy definition (§9.16).
+pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {
+    let units: Vec<_> = name.encode_utf16().collect();
+    let mut body = vec![0; 4];
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes());
     for unit in units {
-        bytes.extend_from_slice(&unit.to_le_bytes());
+        body.extend_from_slice(&unit.to_le_bytes());
     }
-    bytes
-}
-
-/// One solid body holding two solid regions and the void region, each solid
-/// region owning one shell with one face on the shared sphere surface.
-pub(crate) fn two_solid_regions_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', false)
-}
-
-/// One solid body holding a solid region with one face and a void region with
-/// one cavity shell and one face, besides the exterior void region that owns
-/// no shell.
-pub(crate) fn solid_with_cavity_partition() -> Vec<u8> {
-    shell_regions_partition(b'V', false)
-}
-
-/// The two solid regions of [`two_solid_regions_partition`], with a shell that
-/// holds no face under the exterior void region.
-pub(crate) fn solid_regions_with_void_shell_partition() -> Vec<u8> {
-    shell_regions_partition(b'S', true)
-}
-
-/// A body with a region of type `S` owning shell 3 and a region of type
-/// `second` owning shell 6, each shell with one face, then the exterior void
-/// region, which owns shell 11 without a face when `exterior_shell` is set.
-fn shell_regions_partition(second: u8, exterior_shell: bool) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1, 1, 1, 8, 1, 1]);
-    for (shell, face, region) in [(3u16, 4u16, 8u16), (6, 7, 9)] {
-        node(&mut bytes, 13, shell);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, face, 1, 1, region, 1]);
-        node(&mut bytes, 14, face);
-        integer(&mut bytes, 0);
-        pointer(&mut bytes, 1);
-        real(&mut bytes, 0.0);
-        pointers(&mut bytes, &[1, 1, 1, shell, 5]);
-        bytes.push(b'+');
-        pointers(&mut bytes, &[1; 5]);
-    }
-    if exterior_shell {
-        node(&mut bytes, 13, 11);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1, 1, 10, 1]);
-    }
-    node(&mut bytes, 53, 5);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-    bytes.push(b'+');
-    for value in [0.0, 0.0, 0.0, 0.007, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0] {
-        real(&mut bytes, value);
-    }
-    for (region, next, previous, shell, kind) in [
-        (8u16, 9u16, 1u16, 3u16, b'S'),
-        (9, 10, 8, 6, second),
-        (10, 1, 9, if exterior_shell { 11 } else { 1 }, b'V'),
-    ] {
-        node(&mut bytes, 19, region);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, next, previous, shell]);
-        bytes.push(kind);
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-fn node(bytes: &mut Vec<u8>, kind: u16, index: u16) {
-    bytes.extend_from_slice(&kind.to_be_bytes());
-    pointer(bytes, index);
-}
-fn pointer(bytes: &mut Vec<u8>, value: u16) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-fn integer(bytes: &mut Vec<u8>, value: u32) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-fn real(bytes: &mut Vec<u8>, value: f64) {
-    bytes.extend_from_slice(&value.to_be_bytes());
-}
-
-pub(crate) fn cube_partition() -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    let coordinates = [
-        [0.0, 0.0, 0.0],
-        [0.002, 0.0, 0.0],
-        [0.002, 0.002, 0.0],
-        [0.0, 0.002, 0.0],
-        [0.0, 0.0, 0.002],
-        [0.002, 0.0, 0.002],
-        [0.002, 0.002, 0.002],
-        [0.0, 0.002, 0.002],
-    ];
-    let rings = [
-        [0usize, 3, 2, 1],
-        [4, 5, 6, 7],
-        [0, 1, 5, 4],
-        [1, 2, 6, 5],
-        [2, 3, 7, 6],
-        [3, 0, 4, 7],
-    ];
-    let edge_ends = [
-        [0usize, 1],
-        [1, 2],
-        [2, 3],
-        [3, 0],
-        [4, 5],
-        [5, 6],
-        [6, 7],
-        [7, 4],
-        [0, 4],
-        [1, 5],
-        [2, 6],
-        [3, 7],
-    ];
-    let normals = [
-        [0.0, 0.0, -1.0],
-        [0.0, 0.0, 1.0],
-        [0.0, -1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [-1.0, 0.0, 0.0],
-    ];
-    let x_axes = [
-        [1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
-    ];
-    let mut incidences = Vec::new();
-    for (face, ring) in rings.iter().enumerate() {
-        for side in 0..4 {
-            let ends = [ring[side], ring[(side + 1) % 4]];
-            let edge = edge_ends
-                .iter()
-                .position(|pair| *pair == ends || *pair == [ends[1], ends[0]])
-                .unwrap();
-            incidences.push((face, side, edge, ends, edge_ends[edge] == ends));
-        }
-    }
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1; 6]);
-    node(&mut bytes, 13, 3);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 4, 1, 1, 1, 1]);
-    for face in 0..6 {
-        node(&mut bytes, 14, wire_id(4, face));
-        integer(&mut bytes, 0);
-        pointer(&mut bytes, 1);
-        real(&mut bytes, 0.0);
-        pointers(
-            &mut bytes,
-            &[
-                if face == 5 { 1 } else { wire_id(5, face) },
-                if face == 0 { 1 } else { wire_id(3, face) },
-                wire_id(16, face),
-                3,
-                wire_id(10, face),
-            ],
-        );
-        bytes.push(b'+');
-        pointers(&mut bytes, &[1; 5]);
-        node(&mut bytes, 50, wire_id(10, face));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(&mut bytes, coordinates[rings[face][0]]);
-        vector(&mut bytes, normals[face]);
-        vector(&mut bytes, x_axes[face]);
-        node(&mut bytes, 15, wire_id(16, face));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, wire_id(62, face * 4), wire_id(4, face), 1]);
-    }
-    for (vertex, position) in coordinates.iter().enumerate() {
-        let point = 37 - u16::try_from(vertex).unwrap();
-        node(&mut bytes, 18, wire_id(22, vertex));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 1, 1, 1, point]);
-        real(&mut bytes, 0.0);
-        pointer(&mut bytes, 2);
-        node(&mut bytes, 29, point);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1]);
-        vector(&mut bytes, *position);
-    }
-    for (edge, [start, end]) in edge_ends.iter().copied().enumerate() {
-        let fin = incidences
-            .iter()
-            .position(|incidence| incidence.2 == edge)
-            .unwrap();
-        node(&mut bytes, 16, wire_id(38, edge));
-        integer(&mut bytes, 0);
-        pointer(&mut bytes, 1);
-        real(&mut bytes, 0.0);
-        pointers(
-            &mut bytes,
-            &[wire_id(62, fin), 1, 1, wire_id(50, edge), 1, 1, 2],
-        );
-        node(&mut bytes, 30, wire_id(50, edge));
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(&mut bytes, coordinates[start]);
-        vector(
-            &mut bytes,
-            std::array::from_fn(|axis| (coordinates[end][axis] - coordinates[start][axis]) / 0.002),
-        );
-    }
-    for (fin, (face, side, edge, ends, forward)) in incidences.iter().copied().enumerate() {
-        let other = incidences
-            .iter()
-            .enumerate()
-            .position(|(index, incidence)| index != fin && incidence.2 == edge)
-            .unwrap();
-        node(&mut bytes, 17, wire_id(62, fin));
-        pointers(
-            &mut bytes,
-            &[
-                1,
-                wire_id(16, face),
-                wire_id(62, face * 4 + (side + 1) % 4),
-                wire_id(62, face * 4 + (side + 3) % 4),
-                wire_id(22, ends[1]),
-                wire_id(62, other),
-                wire_id(38, edge),
-                1,
-                1,
-            ],
-        );
-        bytes.push(if forward { b'+' } else { b'-' });
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-/// A planar disc face of radius 5 mm bounded by one ring edge on a circle, with
-/// no vertex: the single fin is its own successor and predecessor.
-pub(crate) fn disc_partition() -> Vec<u8> {
-    ring_face_partition(None)
-}
-
-/// The ring face of `disc_partition` on a `SWEPT_SURF` whose section is the
-/// ring's circle, swept along +Z with the stated scale.
-pub(crate) fn swept_ring_partition(scale: f64) -> Vec<u8> {
-    ring_face_partition(Some(scale))
-}
-
-/// The ring face of `disc_partition` whose edge names no curve and whose fin
-/// names an `SP_CURVE` (type 137, node 10) on no surface: the edge has
-/// neither a vertex nor a carrier.
-pub(crate) fn uncarried_ring_partition() -> Vec<u8> {
-    uncarried(disc_partition())
-}
-
-/// The ring face of `swept_ring_partition` with the edge and fin of
-/// `uncarried_ring_partition`.
-pub(crate) fn uncarried_swept_ring_partition(scale: f64) -> Vec<u8> {
-    uncarried(swept_ring_partition(scale))
-}
-
-fn uncarried(mut bytes: Vec<u8>) -> Vec<u8> {
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&bytes)
-        .unwrap()
-        .unwrap();
-    let curve = |kind: u16| {
-        records
-            .nodes()
-            .find(|node| node.kind() == kind)
-            .unwrap()
-            .field_range("curve")
-            .unwrap()
-    };
-    let (edge, fin) = (curve(16), curve(17));
-    bytes[edge].copy_from_slice(&1u16.to_be_bytes());
-    bytes[fin].copy_from_slice(&10u16.to_be_bytes());
-    bytes.truncate(bytes.len() - 4);
-    node(&mut bytes, 137, 10);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 5]);
-    bytes.push(b'+');
-    pointers(&mut bytes, &[1; 3]);
-    real(&mut bytes, 0.0);
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-fn ring_face_partition(swept: Option<f64>) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let header_len = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..header_len].to_vec();
-    node(&mut bytes, 12, 2);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1; 6]);
-    real(&mut bytes, 1.0e-8);
-    real(&mut bytes, 1.0e-8);
-    pointers(&mut bytes, &[1; 3]);
-    bytes.push(0);
-    pointer(&mut bytes, 1);
-    bytes.extend_from_slice(&[1, 0]);
-    pointer(&mut bytes, 3);
-    pointers(&mut bytes, &[1; 6]);
-    node(&mut bytes, 13, 3);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 4, 1, 1, 1, 1]);
-    node(&mut bytes, 14, 4);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    real(&mut bytes, 0.0);
-    pointers(&mut bytes, &[1, 1, 6, 3, 5]);
-    bytes.push(b'+');
-    pointers(&mut bytes, &[1; 5]);
-    if let Some(scale) = swept {
-        node(&mut bytes, 67, 5);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        pointer(&mut bytes, 9);
-        vector(&mut bytes, [0.0, 0.0, 1.0]);
-        real(&mut bytes, scale);
-    } else {
-        node(&mut bytes, 50, 5);
-        integer(&mut bytes, 0);
-        pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-        bytes.push(b'+');
-        vector(&mut bytes, [0.0, 0.0, 0.0]);
-        vector(&mut bytes, [0.0, 0.0, 1.0]);
-        vector(&mut bytes, [1.0, 0.0, 0.0]);
-    }
-    node(&mut bytes, 15, 6);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 7, 4, 1]);
-    node(&mut bytes, 16, 8);
-    integer(&mut bytes, 0);
-    pointer(&mut bytes, 1);
-    real(&mut bytes, 0.0);
-    pointers(&mut bytes, &[7, 1, 1, 9, 1, 1, 2]);
-    node(&mut bytes, 31, 9);
-    integer(&mut bytes, 0);
-    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
-    bytes.push(b'+');
-    vector(&mut bytes, [0.0, 0.0, 0.0]);
-    vector(&mut bytes, [0.0, 0.0, 1.0]);
-    vector(&mut bytes, [1.0, 0.0, 0.0]);
-    real(&mut bytes, 0.005);
-    node(&mut bytes, 17, 7);
-    pointers(&mut bytes, &[1, 6, 7, 7, 1, 1, 8, 1, 1]);
-    bytes.push(b'+');
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-fn wire_id(base: u16, index: usize) -> u16 {
-    base + u16::try_from(index).unwrap()
-}
-fn pointers(bytes: &mut Vec<u8>, values: &[u16]) {
-    for value in values {
-        pointer(bytes, *value);
-    }
-}
-fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
-    for value in values {
-        real(bytes, value);
-    }
-}
-
-pub(crate) fn chart_partition(scale: f64) -> Vec<u8> {
-    let sphere = sphere_partition();
-    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
-        .unwrap()
-        .unwrap();
-    let start = records.nodes().next().unwrap().range().start;
-    let mut bytes = sphere[..start].to_vec();
-    node(&mut bytes, 38, 2);
-    integer(&mut bytes, 0);
-    for _ in 0..5 {
-        pointer(&mut bytes, 1);
-    }
-    bytes.push(b'+');
-    for reference in [3, 4, 5, 6, 7] {
-        pointer(&mut bytes, reference);
-    }
-    let points = [
-        [0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.0],
-        [1.0, 1.0, 0.0],
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0],
-    ];
-    bytes.extend_from_slice(&40u16.to_be_bytes());
-    integer(&mut bytes, u32::try_from(points.len()).unwrap());
-    pointer(&mut bytes, 5);
-    real(&mut bytes, 0.0);
-    real(&mut bytes, scale);
-    integer(&mut bytes, u32::try_from(points.len()).unwrap());
-    real(&mut bytes, 1.0e-6);
-    real(&mut bytes, 0.0);
-    real(&mut bytes, -3.14158e13);
-    real(&mut bytes, -3.14158e13);
-    for value in points.into_iter().flatten() {
-        real(&mut bytes, value);
-    }
-    for index in [6, 7] {
-        bytes.extend_from_slice(&41u16.to_be_bytes());
-        integer(&mut bytes, 1);
-        pointer(&mut bytes, index);
-        bytes.push(b'H');
-        for _ in 0..3 {
-            real(&mut bytes, 0.0);
-        }
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
-}
-
-/// The chart partition plus trimmed curves: node 8 restricts the
-/// intersection, node 9 restricts node 8, node 10 restricts itself and node 11
-/// restricts a node that is absent.
-pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
-    let mut bytes = chart_partition(1.0);
-    bytes.truncate(bytes.len() - 4);
-    for (index, basis) in [(8, 2), (9, 8), (10, 10), (11, 99)] {
-        node(&mut bytes, 133, index);
-        integer(&mut bytes, 0);
-        for _ in 0..5 {
-            pointer(&mut bytes, 1);
-        }
-        bytes.push(b'+');
-        pointer(&mut bytes, basis);
-        for _ in 0..6 {
-            real(&mut bytes, 0.0);
-        }
-        real(&mut bytes, 0.0);
-        real(&mut bytes, 1.0);
-    }
-    bytes.extend_from_slice(&[0, 1, 0, 1]);
-    bytes
+    body.extend_from_slice(&2_u32.to_le_bytes());
+    body.extend_from_slice(&reference.to_le_bytes());
+    body.extend_from_slice(&plane.to_le_bytes());
+    body
 }

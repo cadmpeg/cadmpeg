@@ -68,19 +68,18 @@ pub(crate) fn is_one_sided_layout(
 pub(super) fn exact_one_sided_extrude_prologue(
     bytes: &[u8],
     start: usize,
-    paired_at: usize,
+    canonical_frame_length: usize,
     class_tag: &str,
     paired_class_tag: &str,
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
     const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
-    let frame_length = paired_at.checked_sub(start)?;
     let reference_count_delta = reference_count_at.checked_sub(start)?;
     let variant = variant(
         class_tag,
         paired_class_tag,
-        u64::try_from(frame_length).ok()?,
+        u64::try_from(canonical_frame_length).ok()?,
         u64::try_from(reference_count_delta).ok()?,
         reference_members.len(),
     )?;
@@ -112,7 +111,7 @@ pub(super) fn exact_one_sided_extrude_prologue(
             None,
         ),
     };
-    if paired_at != start.checked_add(expected_frame_length)?
+    if canonical_frame_length != expected_frame_length
         || reference_count_at != start.checked_add(reference_count_offset)?
         || reference_members.len() != reference_count
         || View::u32_le_at(bytes, start.checked_add(to_face::PREFIX_CONSTANT)?)?

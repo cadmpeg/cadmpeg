@@ -45,8 +45,292 @@ fn a_pattern_axis_tail_belongs_to_the_open_pattern() {
         value: V::List(Vec::new()),
     });
     let axis = [0.0, 1.0, 2.0, 3.0, 0.0, 0.0, 1.0];
-    reader.note_pattern_axis(&V::List(axis.into_iter().map(V::F).collect()), 1);
+    reader.note_pattern_axis(&V::List(axis.into_iter().map(V::F).collect()), 1, true);
     assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
-    reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0);
+    assert!(reader.pattern_seeds[0].axis_line);
+    reader.note_pattern_axis(&V::List(vec![V::F(0.0); 6]), 0, false);
     assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 1)));
+    assert!(reader.pattern_seeds[0].axis_line);
+}
+
+/// An `sgSketch` plane pointer records the `moCompRefPlane_c` object it
+/// names: written in place at the pointer, or read earlier for a
+/// back-reference (`sldprt.md` §2.3).
+#[test]
+fn sketch_plane_pointers_name_their_plane_object() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let plane = || -> Arc<str> { PLANE_CLASS.into() };
+    let earlier = PlaneObject {
+        start: 20,
+        end: 180,
+        feature: Some(2),
+    };
+    let in_place = PlaneObject {
+        start: 300,
+        end: 420,
+        feature: None,
+    };
+    reader.positions.insert(7, 20);
+    reader.plane_objects.insert(20, earlier);
+    reader.plane_objects.insert(300, in_place);
+    reader.positions.insert(8, 40);
+    let snapshot = reader.snapshot();
+    for (site, pointer, named) in [
+        (
+            300,
+            Ptr::Obj {
+                class: plane(),
+                value: V::None,
+            },
+            Some(in_place),
+        ),
+        (
+            500,
+            Ptr::Ref {
+                index: 7,
+                class: Some(plane()),
+            },
+            Some(earlier),
+        ),
+        // An object of another class.
+        (
+            510,
+            Ptr::Ref {
+                index: 7,
+                class: Some("moCompFace_c".into()),
+            },
+            None,
+        ),
+        // An index this stream did not read, or read without its end.
+        (
+            520,
+            Ptr::Ref {
+                index: 9,
+                class: Some(plane()),
+            },
+            None,
+        ),
+        (
+            530,
+            Ptr::Ref {
+                index: 8,
+                class: Some(plane()),
+            },
+            None,
+        ),
+        (540, Ptr::Null, None),
+    ] {
+        reader.note_sketch_plane(site, &pointer);
+        assert_eq!(
+            reader.sketch_planes.last(),
+            Some(&SketchPlanePointer { site, plane: named }),
+            "{pointer:?}"
+        );
+    }
+    reader.restore(snapshot);
+    assert!(reader.sketch_planes.is_empty());
+}
+
+#[test]
+fn walked_face_references_record_hops_and_pointer_scopes_and_restore() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let snap = reader.snapshot();
+
+    // First id-rep object (index 10 at position 100) and moFR_c (index 9 at 90).
+    reader.open.push(("moFR_c".into(), 90));
+    reader.positions.insert(9, 90);
+    reader.note_fr(42, 0x1234_5678);
+    reader.open.pop();
+
+    reader.open.push(("moFromSktEntSurfIdRep_c".into(), 100));
+    reader.positions.insert(10, 100);
+    reader.note_id_rep("moFromSktEntSurfIdRep_c", 42, 0x1234_5678, vec![3, 0, 0, 0]);
+    reader.open.pop();
+
+    // Inside moCompRefPlane_c (200) -> moFaceRef_c (250) reading an inline hop and a Ptr::Ref hop.
+    reader.open.push((PLANE_CLASS.into(), 200));
+    reader.positions.insert(11, 200);
+    reader.open.push(("moFaceRef_c".into(), 250));
+    reader.positions.insert(12, 250);
+    reader.begin_face_ref(250, 272);
+    reader.note_id_rep("moSurfaceIdRep_c", 43, 0x1234_5679, Vec::new());
+    reader.note_ref_pointer(10);
+    reader.p = 320;
+    reader.end_face_ref(true);
+    reader.open.pop();
+    reader.open.pop();
+
+    assert_eq!(reader.face_refs.len(), 1);
+    assert_eq!(reader.face_refs[0].start, 250);
+    assert_eq!(reader.face_refs[0].end, 320);
+    assert_eq!(reader.face_refs[0].marker, 272);
+    assert_eq!(reader.face_refs[0].hops.len(), 2);
+    assert_eq!(reader.face_refs[0].hops[0].fid, 43);
+    assert_eq!(reader.face_refs[0].hops[1].fid, 42);
+    assert_eq!(reader.plane_face_refs.get(&200), Some(&vec![0]));
+
+    // A second moCompRefPlane_c (400) referencing the earlier plane (index 11) via Ptr::Ref.
+    reader.open.push((PLANE_CLASS.into(), 400));
+    reader.note_ref_pointer(11);
+    reader.open.pop();
+    assert_eq!(reader.plane_face_refs.get(&400), Some(&vec![0]));
+
+    reader.restore(snap);
+    assert!(reader.face_refs.is_empty());
+    assert!(reader.plane_face_refs.is_empty());
+}
+
+#[test]
+fn pattern_mirror_plane_pointers_resolve_inline_and_back_ref_planes() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let plane = || -> Arc<str> { PLANE_CLASS.into() };
+    let earlier = PlaneObject {
+        start: 20,
+        end: 180,
+        feature: Some(4),
+    };
+    let in_place = PlaneObject {
+        start: 300,
+        end: 420,
+        feature: Some(5),
+    };
+    reader.positions.insert(7, 20);
+    reader.plane_objects.insert(20, earlier);
+    reader.plane_objects.insert(300, in_place);
+    reader.open.push(("moMirrorPattern_c".into(), 100));
+    reader.note_pattern_seeds(&Ptr::Obj {
+        class: "suObList".into(),
+        value: V::List(Vec::new()),
+    });
+    let snapshot = reader.snapshot();
+    for (site, pointer, expected) in [
+        (
+            300,
+            Ptr::Obj {
+                class: plane(),
+                value: V::None,
+            },
+            Some(in_place),
+        ),
+        (
+            500,
+            Ptr::Ref {
+                index: 7,
+                class: Some(plane()),
+            },
+            Some(earlier),
+        ),
+        (
+            510,
+            Ptr::Ref {
+                index: 7,
+                class: Some("moCompFace_c".into()),
+            },
+            None,
+        ),
+        (520, Ptr::Null, None),
+    ] {
+        reader.pattern_seeds[0].mirror_plane = None;
+        reader.note_pattern_mirror_plane(site, &pointer);
+        assert_eq!(
+            reader.pattern_seeds[0].mirror_plane, expected,
+            "{pointer:?}"
+        );
+    }
+    reader.restore(snapshot);
+    assert_eq!(reader.pattern_seeds[0].mirror_plane, None);
+}
+
+#[test]
+fn a_short_fillet_end_names_the_chamfer_open_at_the_stop() {
+    let ctx = service_decode_context();
+    let mut reader = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+
+    reader.note_refused_class("Chamfer_c", 80);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
+
+    reader.note_fillet_end(FilletEnd::Entries);
+    reader.note_refused_class("Chamfer_c", 80);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
+
+    // A refusal inside the chamfer names the chamfer, not the refused object.
+    reader.open.push(("Chamfer_c".into(), 80));
+    reader.note_refused_class("moUnknown_c", 120);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
+    reader.open.clear();
+    reader.note_refused_class("Fillet_c", 40);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
+
+    // A speculative read that is undone loses the note. One taken after the note keeps it,
+    // and undoing the read clears the chamfer named at the stop.
+    let mut rolled = Reader::new(&ctx, &[], 0, HashMap::new(), 0, None);
+    let before = rolled.snapshot();
+    rolled.note_fillet_end(FilletEnd::Entries);
+    rolled.restore(before);
+    rolled.note_refused_class("Chamfer_c", 80);
+    assert_eq!(rolled.stopped_chamfer_after_short_end(), None);
+
+    reader.note_fillet_end(FilletEnd::Entries);
+    reader.note_refused_class("Chamfer_c", 80);
+    reader.stop_site = Some(StopSite {
+        class: Some("Chamfer_c".into()),
+        at: 80,
+        tag: 0,
+    });
+    let kept = reader.snapshot();
+    reader.restore(kept);
+    assert!(reader.stop_site.is_none());
+    assert_eq!(reader.stopped_chamfer_after_short_end(), None);
+    reader.note_refused_class("Chamfer_c", 80);
+    assert_eq!(reader.stopped_chamfer_after_short_end(), Some(80));
+}
+
+#[test]
+fn a_swallowed_depth_stop_cannot_register_objects_or_resolve_later_tags() {
+    use crate::test_support::carchive::inline_declaration;
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceLimits};
+
+    for tag in [vec![1, 0x80], inline_declaration("moNodeName_c")] {
+        let mut bytes = tag;
+        bytes.extend([2, 0]);
+        let policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: 0,
+                ..ResourceLimits::desktop()
+            },
+        };
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let known = HashMap::from([(1, Arc::from("moNodeName_c"))]);
+        let mut reader = Reader::new(&ctx, &bytes, 0, known.clone(), 2, None);
+        let snapshot = reader.snapshot();
+        let Ok(_) = reader.ptr(None) else {
+            assert_eq!(reader.counter, 2);
+            assert!(reader.objs.is_empty());
+            assert!(reader.positions.is_empty());
+            assert_eq!(reader.known, known);
+            reader.p = bytes.len() - 2;
+            assert_eq!(reader.ptr(None), Err(Stop::DepthLimit));
+            reader.restore(snapshot);
+            let at = reader.p;
+            assert_eq!(reader.u8(), Err(Stop::DepthLimit));
+            assert_eq!(reader.u16(), Err(Stop::DepthLimit));
+            assert_eq!(reader.u32(), Err(Stop::DepthLimit));
+            assert_eq!(reader.u64(), Err(Stop::DepthLimit));
+            assert_eq!(reader.f64(), Err(Stop::DepthLimit));
+            assert_eq!(reader.cstring(), Err(Stop::DepthLimit));
+            assert_eq!(reader.read_bytes(0), Err(Stop::DepthLimit));
+            assert_eq!(
+                reader.open_object(Arc::from("moNodeName_c"), 0, None),
+                Err(Stop::DepthLimit)
+            );
+            assert_eq!(reader.p, at);
+            assert_eq!(reader.counter, 2);
+            continue;
+        };
+        panic!("the object must exceed the depth limit");
+    }
 }

@@ -7,6 +7,8 @@
 //! cannot hold stays as the source stores it, and a retained record the archive
 //! cannot hold is left out; the report names each (§3.4, Paths item 4).
 
+mod parametric;
+mod raw_member;
 mod synthesis;
 pub(crate) mod target;
 mod topology;
@@ -14,7 +16,7 @@ mod topology;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{Seek, Write};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{edit_dropped, evaluation_stale, NativeDispositions};
 use cadmpeg_ir::native::NativeNamespace;
@@ -24,8 +26,8 @@ use serde::de::DeserializeOwned;
 use zip::write::SimpleFileOptions;
 
 use crate::native::{
-    ArchiveSpan, ArchiveSpanRole, EntryRecord, ExtensionRecord, ObjectRecord, PropertyBody,
-    PropertyRecord, ValueRecord,
+    ArchiveSpan, ArchiveSpanRole, EntryEncoding, EntryFacts, ExtensionRecord, ObjectRecord,
+    PropertyBody, PropertyRecord, ValueRecord,
 };
 use crate::persistence::{Graph, Vocabulary};
 use target::Resolution;
@@ -80,11 +82,19 @@ fn recover(error: CodecError) -> Result<(), CodecError> {
 }
 
 /// The records of `arena` that read as `T`, and the ids of those that do not.
-fn read_arena<T: DeserializeOwned>(
+/// An arena that reads whole reads on workers; any other is read again one
+/// record at a time from this context's counters.
+fn read_arena<T: DeserializeOwned + Send>(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
     arena: &str,
 ) -> Result<(Vec<T>, Vec<String>), CodecError> {
+    let scratch = DecodeArena::new();
+    if let Ok(read) = ctx.try_transaction(&scratch, |ctx| {
+        namespace.arena_as_for_decode_par(ctx, arena)
+    }) {
+        return Ok((read, Vec::new()));
+    }
     let ids = namespace
         .arenas()
         .get(arena)
@@ -157,16 +167,28 @@ fn write_seekable(
         let file_options = SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
             .last_modified_time(zip::DateTime::default());
-        let ordered = std::iter::once(("Document.xml", written.xml.as_bytes())).chain(
-            entry_order(entries, &physical_ledger)
-                .into_iter()
-                .map(|entry| (entry.name(), entry.data())),
-        );
-        for (name, data) in ordered {
-            archive
-                .start_file(name, file_options)
-                .map_err(|error| std::io::Error::other(format!("cannot write {name}: {error}")))?;
-            archive.write_all(data)?;
+        let write =
+            |archive: &mut zip::ZipWriter<_>, name: &str, data: &[u8]| -> Result<(), CodecError> {
+                archive.start_file(name, file_options).map_err(|error| {
+                    std::io::Error::other(format!("cannot write {name}: {error}"))
+                })?;
+                archive.write_all(data)?;
+                Ok(())
+            };
+        write(&mut archive, "Document.xml", written.xml.as_bytes())?;
+        for entry in entry_order(entries, &physical_ledger) {
+            let name = entry.name();
+            let copied = entry.encoding() == EntryEncoding::Deflate
+                && raw_member::copy(
+                    &mut archive,
+                    name,
+                    entry.data(),
+                    entry.crc32(),
+                    entry.byte_len(),
+                )?;
+            if !copied {
+                write(&mut archive, name, &entry.expanded(ctx)?)?;
+            }
         }
         archive.finish().map_err(|error| {
             std::io::Error::other(format!("cannot finish FCStd archive: {error}"))
@@ -218,10 +240,7 @@ struct WriteOutcome {
 /// The retained entries in the source archive's order: each at the lowest
 /// offset of a local header the physical ledger states for its name, then
 /// those the ledger places nowhere, in arena order.
-fn entry_order<'e>(
-    entries: &'e [EntryRecord],
-    physical_ledger: &[ArchiveSpan],
-) -> Vec<&'e EntryRecord> {
+fn entry_order<'e, E: EntryFacts>(entries: &'e [E], physical_ledger: &[ArchiveSpan]) -> Vec<&'e E> {
     let mut offsets = HashMap::new();
     for span in physical_ledger {
         if let ArchiveSpanRole::LocalSignature(name) = &span.role {
@@ -387,7 +406,7 @@ fn written_document(
 ) -> Result<WrittenDocument, CodecError> {
     let source = resolution.document_xml();
     let held = std::iter::once("Document.xml")
-        .chain(resolution.entries().iter().map(EntryRecord::name))
+        .chain(resolution.entries().iter().map(EntryFacts::name))
         .collect::<HashSet<_>>();
     let removed = properties
         .iter()
@@ -829,21 +848,13 @@ fn read_back(
         if !resolve {
             return Ok(graph);
         }
-        let mut views = BTreeMap::new();
-        views.insert(
-            "Document.xml".to_owned(),
-            cadmpeg_core::decode::View::over_retained(resolution.document_xml().as_bytes()),
-        );
-        for entry in resolution.entries() {
-            views.insert(
-                entry.name().to_owned(),
-                cadmpeg_core::decode::View::over_retained(entry.data()),
-            );
-        }
+        let held = std::iter::once("Document.xml")
+            .chain(resolution.entries().iter().map(EntryFacts::name))
+            .collect::<HashSet<_>>();
         crate::persistence::resolve_side_entries(
             ctx,
             &mut graph.properties,
-            &views,
+            &|name| held.contains(name),
             &std::collections::BTreeSet::new(),
             &mut graph.losses,
         )?;

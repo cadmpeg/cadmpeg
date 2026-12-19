@@ -227,6 +227,7 @@ fn mirrored(orientation: Option<MirrorOrientation>, result: Transform) -> CadIr 
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     ir.design.features[0].definition.operation =
         FeatureOperation::MirrorComponents(Box::new(MirrorComponents {

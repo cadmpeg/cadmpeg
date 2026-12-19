@@ -790,7 +790,11 @@ impl<'a> Nodes<'a> {
                     Reference::Face(_) => None,
                 };
                 if let Some((origin, normal, u_axis)) = frame {
-                    frames[index] = Some((moved(origin, normal, distance.get()), normal, u_axis));
+                    frames[index] = Some((
+                        moved(origin, normal, distance.get() / normal.norm()),
+                        normal,
+                        u_axis,
+                    ));
                     changed = true;
                 }
             }

@@ -1,10 +1,7 @@
 use crate::classification::PrincipalPlane;
 use crate::design_read::sketches::{Sketch, SketchPlacement};
 use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
-use crate::resolved_features::transforms::{
-    component_sketch_marker_transform, feature_sketch_marker_transform,
-    record_component_marker_coordinates,
-};
+use crate::resolved_features::transforms::sketch_frame_marker_transform;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -20,13 +17,23 @@ fn sketch() -> Sketch {
     }
 }
 
+/// A marker sketch on its support plane's frame.
+fn marker_sketch(plane: PrincipalPlane) -> Sketch {
+    let (origin, normal, u_axis) = principal_sketch_frame(plane);
+    Sketch {
+        id: SketchId::mint("sldprt:model:sketch#markers:1:30").unwrap(),
+        placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
+        ..sketch()
+    }
+}
+
 #[test]
 fn top_component_rectangle_and_blind_travel_use_intrinsic_coordinates() {
-    let sketch = sketch();
+    let sketch = marker_sketch(PrincipalPlane::Top);
     let (origin, normal, u_axis) = principal_sketch_frame(PrincipalPlane::Top);
     let v_axis = normal.cross(u_axis);
     assert_eq!(normal, Vector3::new(0.0, 1.0, 0.0));
-    let transform = component_sketch_marker_transform(&sketch, 1.0, true).unwrap();
+    let transform = sketch_frame_marker_transform(&sketch, 1.0).unwrap();
     for (stored, expected) in [
         ((2, 3), Point3::new(2.0, 0.0, -3.0)),
         ((7, 3), Point3::new(7.0, 0.0, -3.0)),
@@ -46,42 +53,6 @@ fn top_component_rectangle_and_blind_travel_use_intrinsic_coordinates() {
             .translated(v_axis, -cadmpeg_core::convert::f64_from_i64(v).unwrap());
         assert_ne!(mirrored, expected);
     }
-}
-
-#[test]
-fn custom_top_frame_keeps_ascending_model_axis_projection() {
-    let sketch = sketch();
-    assert_eq!(
-        component_sketch_marker_transform(&sketch, 1.0, false)
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, -3))
-    );
-    assert_eq!(
-        component_sketch_marker_transform(&sketch, 1.0, true)
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, 3))
-    );
-}
-
-#[test]
-fn top_coordinate_provenance_follows_the_sketch_binding() {
-    let sketch = sketch();
-    let mut node = super::sketch_node(Some(sketch.id.clone()), "");
-    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Top));
-    assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[node])
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, 3))
-    );
-    assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[])
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, -3))
-    );
 }
 
 /// The assumed-binding loss names the sketches whose frame the Top plane
@@ -191,8 +162,8 @@ fn assumed_plane_binding_names_each_route_and_its_plane() {
     );
     let mut routes = PlaneBindings::default();
     let borrowed = PlaneBinding::Borrowed { own_records: false };
-    routes.record(&lane.id, borrowed);
     routes.record(&context.id, borrowed);
+    routes.record(&lane.id, PlaneBinding::LaneDefault { own_records: false });
     routes.record(
         &conflicting.id,
         PlaneBinding::Borrowed { own_records: true },
@@ -212,12 +183,15 @@ fn assumed_plane_binding_names_each_route_and_its_plane() {
     assert_eq!(
         note.message,
         "5 profile sketch(es) lie on a plane the decoder assumes (sldprt-open-items.md DI-73): \
-         2 take the plane that the plane reference of the preceding feature object or the \
-         lane's default reference names, and their own object holds no plane record the \
-         decoder reads (1 on the Front plane (Sketch1), 1 on the Right plane (Sketch4)); 1 take \
-         the plane that the plane reference of the preceding feature object or the lane's \
-         default reference names, because the plane records of their own object give no single \
-         plane (1 on the Front plane (Sketch6)); 1 are legacy configuration sketches with no \
+         1 take the plane that the plane reference of the object before them in the lane names, \
+         and neither their own object nor a plane object that the plane pointer of their sketch \
+         names holds a plane record the decoder reads (1 on the Right plane (Sketch4)); 1 take the \
+         plane that the plane reference of the object before them in the lane names, because the \
+         plane records of their own object give no single plane and no plane object that the plane \
+         pointer of their sketch names gives one (1 on the Front plane (Sketch6)); 1 take the plane \
+         that the lane's default plane reference names, and neither their own object nor a plane \
+         object that the plane pointer of their sketch names holds a plane record the decoder \
+         reads (1 on the Front plane (Sketch1)); 1 are legacy configuration sketches with no \
          frame of their own that take the only frame of the other sketches of their \
          configuration lane (1 on the Front plane (Sketch7)); 1 lie on the Front lane fallback \
          frame (origin 0,0,0, normal -Y, u-axis -Z), which no plane of the part stores, because \
@@ -232,28 +206,67 @@ fn assumed_plane_binding_names_each_route_and_its_plane() {
 
 #[test]
 fn right_component_markers_are_sketch_coordinates_on_the_right_plane() {
+    let sketch = marker_sketch(PrincipalPlane::Right);
     let (origin, normal, u_axis) = principal_sketch_frame(PrincipalPlane::Right);
-    let sketch = Sketch {
-        placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
-        ..sketch()
-    };
     let v_axis = normal.cross(u_axis);
-    let transform = component_sketch_marker_transform(&sketch, 1.0, true).unwrap();
+    let transform = sketch_frame_marker_transform(&sketch, 1.0).unwrap();
     assert_eq!(transform.apply((2, 3)), Some((2, 3)));
     let point = origin.translated(u_axis, 2.0).translated(v_axis, 3.0);
     assert_eq!(point, Point3::new(0.0, 3.0, -2.0));
-    assert_eq!(
-        component_sketch_marker_transform(&sketch, 1.0, false)
-            .unwrap()
-            .apply((2, 3)),
-        Some((-3, 2))
+}
+
+/// The routes of a padded declared record, of principal-plane records that
+/// turn their plane's axes in different ways, and of a single-frame component
+/// frame record with the trailer-kind word `3` are each named with the plane
+/// they gave.
+#[test]
+fn assumed_record_routes_are_named() {
+    use crate::resolved_features::compact_reference_planes::{PlaneBinding, PlaneBindings};
+    let on = |id: &str, name: &str, plane| {
+        let (origin, normal, u_axis) = principal_sketch_frame(plane);
+        Sketch {
+            id: SketchId::mint(id).unwrap(),
+            name: Some(String::from(name)),
+            placement: SketchPlacement::try_resolved(origin, normal, u_axis).unwrap(),
+            ..sketch()
+        }
+    };
+    let padded = on(
+        "sldprt:model:sketch#markers:1:3",
+        "Sketch1",
+        PrincipalPlane::Front,
     );
-    let mut node = super::sketch_node(Some(sketch.id.clone()), "");
-    record_component_marker_coordinates(&mut node, Some(PrincipalPlane::Right));
+    let axes = on(
+        "sldprt:model:sketch#markers:1:5",
+        "Sketch2",
+        PrincipalPlane::Top,
+    );
+    let kind_three = on(
+        "sldprt:model:sketch#markers:1:7",
+        "Sketch3",
+        PrincipalPlane::Right,
+    );
+    let mut routes = PlaneBindings::default();
+    routes.record(
+        &padded.id,
+        PlaneBinding::PaddedReference(PrincipalPlane::Front),
+    );
+    routes.record(
+        &axes.id,
+        PlaneBinding::PrincipalAxesAssumed(PrincipalPlane::Top),
+    );
+    routes.record(&kind_three.id, PlaneBinding::KindThreeFrame);
+    let note = routes.note(&[padded, axes, kind_three]).expect("one note");
     assert_eq!(
-        feature_sketch_marker_transform(&sketch, 1.0, &[node])
-            .unwrap()
-            .apply((2, 3)),
-        Some((2, 3))
+        note.message,
+        "3 profile sketch(es) lie on a plane the decoder assumes (sldprt-open-items.md DI-73): \
+         1 lie on the principal plane that the principal-plane component records of their own \
+         object name, with that plane's principal axes, because the records turn the plane's \
+         axes in different ways (sldprt.md §2) (1 on the Top plane (Sketch2)); 1 lie on the \
+         principal plane that the selector of a padded declared `moCompRefPlane_c` record of \
+         their own object names: a record whose u32 at +4 is zero and whose u32 at +0 is a time \
+         stamp is taken for the padded form (sldprt.md §2) (1 on the Front plane (Sketch1)); 1 \
+         take the frame of a single-frame component frame record of their own object whose \
+         trailer-kind word is `3`, open item DI-73 (1 on the Right plane (Sketch3))."
     );
 }

@@ -180,6 +180,7 @@ impl Names {
             domain: None,
             witness: self.witnesses.get(&(kind, id)).cloned(),
             resolved: None,
+            resolution: None,
         }
     }
 

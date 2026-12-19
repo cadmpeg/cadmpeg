@@ -63,3 +63,34 @@ pub(super) fn wall(
         partial: true,
     })
 }
+
+/// Project the flange sweep with unread attachment and dimensional roles.
+pub(super) fn flange(
+    angle: Option<cadmpeg_ir::scalar::Angle>,
+    native_options: NativeOptions,
+) -> Projected {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::sheet_metal::{BendSpec, Flange, SheetMetal, SheetMetalKind};
+    Projected {
+        operation: FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::Flange(Flange {
+                edges: selections::unread(),
+                height: None,
+                angle: angle.map(Dimension::Literal),
+                width: None,
+                bend: BendSpec {
+                    radius: None,
+                    radius_side: None,
+                    relief: None,
+                },
+                rule: None,
+                height_datum: None,
+                position: None,
+                outline: None,
+            }),
+            native_options,
+            source_settings: NativeOptions::new(),
+        })),
+        partial: true,
+    }
+}

@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::Value as Json;
 
 use super::strings::string_values;
-use super::{ids, reached};
+use super::{ids, reach_in_blocks, reached};
 use crate::document::Topology;
 use crate::ids::BodyId;
 use crate::schema::ArenaRecord;
@@ -241,4 +241,224 @@ fn a_body_reaches_what_its_records_name_but_not_the_parents_of_a_named_record() 
         expected
     );
     assert_eq!(reached(&topology, &[cube, copy]).unwrap(), ids(&topology));
+}
+
+/// The ids `bodies` reach where a record names each string value of its
+/// JSON rendering that is another record's id, other than a reference to
+/// its parent.
+fn string_reach(topology: &Topology, bodies: &[BodyId]) -> BTreeSet<String> {
+    use cadmpeg_core::serde_erase::ErasedSerialize;
+    use std::collections::{HashMap, HashSet};
+
+    let mut records: HashMap<&str, &dyn ErasedSerialize> = HashMap::new();
+    macro_rules! index {
+        ($($field:ident $arm:ident),*) => {
+            $(for record in &topology.$field {
+                records.insert(record.record_identity(), record);
+            })*
+        };
+    }
+    topology_arenas!(index);
+    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut parents: HashSet<(&str, &str)> = HashSet::new();
+    macro_rules! adopt {
+        ($arena:ident, $parent:ident) => {
+            for record in &topology.$arena {
+                children
+                    .entry(record.$parent.as_str())
+                    .or_default()
+                    .push(record.id.as_str());
+                parents.insert((record.id.as_str(), record.$parent.as_str()));
+            }
+        };
+    }
+    adopt!(regions, body);
+    adopt!(shells, region);
+    adopt!(faces, shell);
+    adopt!(loops, face);
+    adopt!(coedges, owner_loop);
+    let mut held = BTreeSet::new();
+    let mut stack: Vec<&str> = bodies
+        .iter()
+        .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
+        .collect();
+    while let Some(id) = stack.pop() {
+        if !held.insert(id.to_owned()) {
+            continue;
+        }
+        if let Some(items) = children.get(id) {
+            stack.extend(items);
+        }
+        string_values(records[id], &mut |text| {
+            if text != id {
+                if let Some((&named, _)) = records.get_key_value(text) {
+                    if !parents.contains(&(id, named)) {
+                        stack.push(named);
+                    }
+                }
+            }
+        })
+        .unwrap();
+    }
+    held
+}
+
+/// `topology` with every id that `rename` maps rewritten, through the JSON
+/// rendering.
+fn renamed(topology: &Topology, rename: impl Fn(&str) -> Option<String>) -> Topology {
+    let mut text = serde_json::to_string(topology).unwrap();
+    for id in ids(topology) {
+        if let Some(to) = rename(&id) {
+            let quoted = serde_json::to_string(&id).unwrap();
+            text = text.replace(&quoted, &serde_json::to_string(&to).unwrap());
+        }
+    }
+    serde_json::from_str(&text).unwrap()
+}
+
+#[test]
+fn the_typed_reach_is_the_reach_through_string_values() {
+    let (mut crossed, _) = two_cubes();
+    let named = crossed.coedges[0].clone();
+    let partner = copied(named.id.as_str());
+    crossed
+        .coedges
+        .iter_mut()
+        .find(|coedge| coedge.id.as_str() == partner)
+        .unwrap()
+        .radial_next = named.id.clone();
+    // A coedge of the cube shares its id with a face of the copy and its
+    // loop with the copy's shell: the last record of an id names for it,
+    // and each record of an id keeps its parent pointer out of the walk.
+    let (shared, _) = two_cubes();
+    let face = copied(shared.faces[0].id.as_str());
+    let shell = copied(shared.shells[0].id.as_str());
+    let coedge = shared.coedges[0].id.as_str().to_owned();
+    let owner_loop = shared.coedges[0].owner_loop.as_str().to_owned();
+    let shared = renamed(&shared, |id| {
+        (id == face)
+            .then(|| coedge.clone())
+            .or_else(|| (id == shell).then(|| owner_loop.clone()))
+    });
+    let mut topologies = examples();
+    topologies.extend([crossed, shared]);
+    let mut compared = 0;
+    for topology in &topologies {
+        let bodies: Vec<BodyId> = topology.bodies.iter().map(|body| body.id.clone()).collect();
+        let mut sets: Vec<Vec<BodyId>> = bodies.iter().map(|body| vec![body.clone()]).collect();
+        sets.extend([Vec::new(), bodies.clone()]);
+        for set in sets {
+            let expected = string_reach(topology, &set);
+            assert_eq!(reached(topology, &set).unwrap(), expected, "{set:?}");
+            for block in [1, 2, 3] {
+                let reach = reach_in_blocks(topology, &set, block).unwrap();
+                let held: BTreeSet<String> =
+                    reach.held_ids().into_iter().map(str::to_owned).collect();
+                assert_eq!(held, expected, "{set:?} in blocks of {block}");
+            }
+            compared += 1;
+        }
+    }
+    assert!(compared >= 8);
+}
+
+#[test]
+fn reach_and_extent_parts_match_reference_with_orphans_and_partial_subsets() {
+    use crate::design::evaluation::{CurrentState, EvaluationStatus};
+    use crate::design::ids::ContainerId;
+    use crate::design::refs::Position;
+    use crate::design::scope::DesignScope;
+    use crate::ids::{CurveId, PointId, ProductDefinitionId, SurfaceId};
+
+    let mut ir = crate::examples::unit_cube().unwrap();
+    let cube_only = ir.geometry.clone();
+    let all_bodies: Vec<BodyId> = cube_only.bodies.iter().map(|b| b.id.clone()).collect();
+    let def = ProductDefinitionId::mint("test:edit:product-definition#root").unwrap();
+    let cid = ContainerId::mint("test:edit:container#1").unwrap();
+    ir.design.scopes.push(DesignScope {
+        definition: def.clone(),
+        roots: vec![cid.clone()],
+        active_configuration: None,
+        active_arrangements: BTreeSet::new(),
+        occurrences: BTreeMap::new(),
+        current: Vec::new(),
+        unproduced: BTreeSet::new(),
+        unstated: None,
+    });
+
+    // Without orphans, full bodies reach 100% of topology (Borrowed cow).
+    let current_all = CurrentState {
+        at: Position::Start(cid.clone()),
+        bodies: all_bodies.clone(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    };
+    let full_reach = reach_in_blocks(&ir.geometry, &all_bodies, 2).unwrap();
+    assert!(full_reach.whole);
+    let (records, _) = ir.extent_parts(&def, &current_all).unwrap();
+    assert!(matches!(records, std::borrow::Cow::Borrowed(_)));
+
+    // Add orphan entities (unreferenced point/curve/surface); reach must exclude them.
+    let mut with_orphans = two_cubes().0;
+    let orphan_pt = PointId::mint("test:model:point#orphan").unwrap();
+    let orphan_cv = CurveId::mint("test:model:curve#orphan").unwrap();
+    let orphan_sf = SurfaceId::mint("test:model:surface#orphan").unwrap();
+    let mut pt = with_orphans.points[0].clone();
+    pt.id = orphan_pt.clone();
+    with_orphans.points.push(pt);
+    let mut cv = with_orphans.curves[0].clone();
+    cv.id = orphan_cv.clone();
+    with_orphans.curves.push(cv);
+    let mut sf = with_orphans.surfaces[0].clone();
+    sf.id = orphan_sf.clone();
+    with_orphans.surfaces.push(sf);
+
+    let orphan_bodies: Vec<BodyId> = with_orphans.bodies.iter().map(|b| b.id.clone()).collect();
+    let orphan_reach = reach_in_blocks(&with_orphans, &orphan_bodies, 2).unwrap();
+    assert!(!orphan_reach.whole);
+    assert_eq!(
+        reached(&with_orphans, &orphan_bodies).unwrap(),
+        string_reach(&with_orphans, &orphan_bodies)
+    );
+    assert!(!orphan_reach.contains(orphan_pt.as_str()));
+    assert!(!orphan_reach.contains(orphan_cv.as_str()));
+    assert!(!orphan_reach.contains(orphan_sf.as_str()));
+
+    ir.geometry = with_orphans;
+    let partial = CurrentState {
+        at: Position::Start(cid),
+        bodies: vec![orphan_bodies[0].clone()],
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    };
+    let (subset_records, _) = ir.extent_parts(&def, &partial).unwrap();
+    assert!(matches!(subset_records, std::borrow::Cow::Owned(_)));
+    let expected_ids = string_reach(&ir.geometry, &partial.bodies);
+    assert_eq!(ids(&subset_records), expected_ids);
+    assert_eq!(
+        subset_records
+            .faces
+            .iter()
+            .map(|f| f.id.as_str())
+            .collect::<Vec<_>>(),
+        ir.geometry
+            .faces
+            .iter()
+            .filter(|f| expected_ids.contains(f.id.as_str()))
+            .map(|f| f.id.as_str())
+            .collect::<Vec<_>>()
+    );
+
+    // Empty body list on a non-empty topology must yield an empty selection without panicking.
+    let empty_current = CurrentState {
+        at: partial.at.clone(),
+        bodies: Vec::new(),
+        poses: BTreeMap::new(),
+        status: EvaluationStatus::Current,
+        native_ref: None,
+    };
+    let (empty_records, _) = ir.extent_parts(&def, &empty_current).unwrap();
+    assert!(ids(&empty_records).is_empty());
 }

@@ -31,6 +31,7 @@
 //! ```
 
 mod aggregate;
+mod ahead;
 mod area;
 mod body;
 mod boundary;
@@ -46,6 +47,7 @@ mod face;
 mod failure;
 mod flux;
 mod geom;
+mod instances;
 mod length;
 mod loss;
 mod mesh;
@@ -95,6 +97,19 @@ pub use session::{
     body_boxes, check_findings, findings, Density, MeasureError, MeasureInput, MeasureOptions,
     Measurer,
 };
+
+/// Distinct bodies placed by active, non-suppressed root assembly instances.
+///
+/// Matches the body scope of [`Selection::instances`]: returns an empty set
+/// when instance enumeration fails.
+pub fn placed_instance_bodies(
+    ir: &cadmpeg_ir::CadIr,
+) -> std::collections::BTreeSet<cadmpeg_ir::ids::BodyId> {
+    match instances::enumerate_instances(ir) {
+        Ok(list) => list.into_iter().map(|inst| inst.body.clone()).collect(),
+        Err(_) => std::collections::BTreeSet::new(),
+    }
+}
 
 #[cfg(test)]
 mod integration_tests;

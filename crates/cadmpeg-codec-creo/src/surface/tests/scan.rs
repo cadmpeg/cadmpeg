@@ -314,8 +314,10 @@ fn torus_parameter_trailer_retains_tagged_radius_overrides() {
             Some(0)
         );
         assert!(result.report().losses.iter().any(|loss| {
-            loss.message
-                .contains("Retained 1 tagged type-26 radius override(s)")
+            loss.code == crate::loss::CreoLossCode::CarrierTorusParameterRetention.kind()
+                && loss
+                    .message
+                    .contains("Retained 1 tagged type-26 radius override(s)")
         }));
     }
 }

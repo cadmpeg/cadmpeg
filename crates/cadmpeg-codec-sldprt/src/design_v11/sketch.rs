@@ -4,7 +4,8 @@
 //! A sketch feature whose sketch the decoder typed names a sketch record that
 //! holds its entities and relations. The plane is a construction: one
 //! `Coincident` input on the built-in plane the sketch's profile names where
-//! that plane precedes the sketch and the stored frame lies in it, else the
+//! that plane precedes the sketch and the stored frame lies in it with the
+//! plane's normal sense, else the
 //! `Unread` input of §5.9, with the stored frame as its value. A point record
 //! that several curves name is one point entity with a role for each, so a
 //! coincidence of two of its ends is that entity's. An entity is
@@ -75,17 +76,23 @@ use super::parameters::Entries;
 use super::profile_check;
 
 mod curves;
+mod helpers;
 mod points;
 pub(super) mod records;
 mod relations;
 pub(super) mod spatial;
+mod text;
 
 use curves::{ends, frame, planar_curve};
+pub(super) use helpers::{
+    leave_out, name_hole_positions, selector_zero_position_note, BuiltLine, Helpers, LeftOut,
+    Repeated,
+};
 use points::Points;
 use records::{first, only, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
-use crate::design_read::nodes::{Node, Role};
+use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::resolved_features::profiles::BLOCK_PROFILE_SKETCH_KEY;
@@ -137,6 +144,12 @@ pub(super) struct Sketches {
     pub(super) outside: Vec<Feature>,
     /// The entities with no planar curve, stated by their native kind.
     pub(super) native_entities: Vec<SketchEntityId>,
+    /// The texts, each of which drops the glyph outlines it stores.
+    pub(super) texts: Vec<SketchEntityId>,
+    /// The texts with no anchor, stated by their native kind.
+    pub(super) unplaced_texts: Vec<SketchEntityId>,
+    /// The texts that state no font or no cap height, with the cause.
+    pub(super) unstyled_texts: Vec<(SketchEntityId, &'static str)>,
     /// The dimensions that bind no parameter of the design.
     pub(super) unbound: Vec<SketchConstraintId>,
     /// The relations on a curve's start, end, or center that state the curve
@@ -151,6 +164,20 @@ pub(super) struct Sketches {
     pub(super) single_point: Vec<SketchConstraintId>,
     /// The relations stated by their native kind.
     pub(super) native_relations: Vec<SketchConstraintId>,
+    /// The helpers that the design leaves out where nothing else names them.
+    pub(super) helpers: Helpers,
+    /// The state `0` curves left out for the state `1` curve they repeat.
+    pub(super) repeated: Vec<Repeated>,
+    /// The lines built for relations left out for the line record between
+    /// the same points; their relations name the line record.
+    pub(super) built_lines: Vec<BuiltLine>,
+    /// Each curve left out for the stored curve it repeats, with that curve: for
+    /// the readers of features that name the left-out curve or count its
+    /// record.
+    pub(super) merged: Vec<(SketchEntity<Planar>, SketchEntityId)>,
+    /// The point records that are no position of a hole
+    /// ([`sketches::Helper::no_position`]), each with its helper kind.
+    pub(super) helper_points: HashMap<SketchEntityId, sketches::Helper>,
     /// What the decoder read of each planar sketch besides its records.
     pub(super) stored: HashMap<SketchId, Stored>,
     /// The spatial sketches, each the operation of its owner.
@@ -161,6 +188,9 @@ pub(super) struct Sketches {
 pub(super) struct Stored {
     pub(super) configuration: Option<String>,
     pub(super) frame: Option<Frame>,
+    /// Whether the record of the frame marks a normal that points into the
+    /// face the sketch lies on.
+    pub(super) inward: bool,
     pub(super) loops: Vec<Vec<SketchEntityId>>,
 }
 
@@ -277,6 +307,20 @@ impl DimensionCircle {
         };
         format!("{} ({reading}; {outcome})", self.entity.as_str())
     }
+
+    /// Whether the design leaves out a value of its own here: the circle
+    /// states a curve that no stored curve of its sketch states, or one that
+    /// more than one stored curve states, or its dimension does not name the
+    /// curve it was read on.
+    pub(super) fn charged(&self) -> bool {
+        !matches!(
+            (&self.reading, &self.outcome),
+            (
+                Reading::Repeats(Candidate { among: 1, .. }),
+                Outcome::Redirected(_)
+            )
+        )
+    }
 }
 
 /// What the projection reads besides the sketch records.
@@ -329,9 +373,47 @@ pub(super) fn project(
         }
         preceding.insert(feature.id.clone());
     }
+    let mut enclosed = HashMap::new();
+    for feature in features.iter() {
+        if let Some(record) = enclosed_profile(feature, context.records) {
+            *enclosed.entry(&record.id).or_insert(0usize) += 1;
+        }
+    }
+    for feature in features.iter() {
+        let Some(record) = enclosed_profile(feature, context.records) else {
+            continue;
+        };
+        if enclosed.get(&record.id) == Some(&1)
+            && !out.records.iter().any(|sketch| sketch.id == record.id)
+        {
+            restate(
+                &feature.id,
+                record,
+                context,
+                Holder::Ordered(None),
+                &mut out,
+            )?;
+        }
+    }
     out.outside = outside(features, context, &mut out)?;
     block_instances(context.records, &mut out);
     Ok(out)
+}
+
+fn enclosed_profile<'a>(feature: &Feature, records: &Records<'a>) -> Option<&'a sketches::Sketch> {
+    let (Role::Extrude(profile) | Role::Revolve(profile) | Role::Sweep { profile, .. }) =
+        &records.node(&feature.id)?.role
+    else {
+        return None;
+    };
+    let Profile::Sketch(sketch) = profile else {
+        return None;
+    };
+    let planar = records.planar(sketch)?;
+    if planar.owner.is_some() {
+        return None;
+    }
+    planar.record
 }
 
 /// The frame in which the placement of a block instance reads. A sketch the
@@ -537,6 +619,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                         block: definition.clone(),
                         angle: Some(Dimension::Literal(angle)),
                         scale: Some(Dimension::Literal(scale)),
+                        placement: None,
                     })),
                     solved: None,
                 };
@@ -767,6 +850,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                     block: block_sketch.clone(),
                     angle,
                     scale,
+                    placement: None,
                 })),
                 solved: None,
             },
@@ -1029,6 +1113,7 @@ fn restate(
     let records::Planar {
         entities,
         constraints: relations,
+        texts,
         ..
     } = context.records.planar(&record.id).unwrap_or(&unread);
     let mut sketch_entities = Vec::with_capacity(entities.len());
@@ -1207,7 +1292,79 @@ fn restate(
         .map(|(_, circle)| &circle.entity)
         .collect::<HashSet<_>>();
     sketch_entities.retain(|kept| !left_out.contains(&kept.id));
+    let uses = record
+        .profiles
+        .iter()
+        .flatten()
+        .map(|usage| &usage.entity)
+        .collect::<HashSet<_>>();
+    let repeated = helpers::repeats(
+        entities,
+        context.outside_profile,
+        |id| needed.contains(&id) || uses.contains(&id),
+        &mut constraints,
+    );
+    let built = helpers::built_lines(
+        entities,
+        |id| needed.contains(&id) || uses.contains(&id),
+        &mut constraints,
+    );
+    let pairs = repeated
+        .iter()
+        .map(|repeat| (&repeat.dropped, &repeat.kept))
+        .chain(built.iter().map(|line| (&line.dropped, &line.kept)))
+        .collect::<HashMap<_, _>>();
+    let gone = pairs.keys().copied().collect::<HashSet<_>>();
+    let tied = repeated
+        .iter()
+        .flat_map(|repeat| &repeat.tied)
+        .collect::<HashSet<_>>();
+    out.merged.extend(
+        sketch_entities
+            .iter()
+            .filter_map(|entity| Some((entity.clone(), (*pairs.get(&entity.id)?).clone()))),
+    );
+    sketch_entities.retain(|kept| !gone.contains(&kept.id));
+    for kept in &mut sketch_entities {
+        kept.roles.retain(|role| !gone.contains(&role.of));
+    }
+    outside_profile.retain(|id| !gone.contains(id));
+    out.native_entities.retain(|id| !gone.contains(id));
+    out.unbound.retain(|id| !tied.contains(id));
+    out.unplaced.retain(|id| !tied.contains(id));
+    let stored_ids = entities
+        .iter()
+        .map(|entity| entity.id())
+        .collect::<HashSet<_>>();
+    let sketch_helpers = helpers::sketch_helpers(
+        entities,
+        sketch_entities
+            .iter()
+            .filter(|entity| !stored_ids.contains(&&entity.id)),
+        &uses,
+        &constraints,
+    );
+    out.helpers.records.extend(sketch_helpers.records);
+    out.helpers.point_types.extend(sketch_helpers.point_types);
+    out.helpers.curves.extend(sketch_helpers.curves);
+    out.helpers
+        .selector_zero
+        .extend(sketch_helpers.selector_zero);
+    out.helper_points.extend(
+        entities
+            .iter()
+            .filter(|entity| matches!(entity.geometry.definition(), Geometry::Point { .. }))
+            .filter_map(|entity| {
+                let helper = entity.helper.filter(|helper| helper.no_position())?;
+                Some((entity.id().clone(), helper))
+            }),
+    );
+    out.helpers.derived.extend(sketch_helpers.derived);
+    out.helpers.relations.extend(sketch_helpers.relations);
+    out.repeated.extend(repeated);
+    out.built_lines.extend(built);
     out.records.push(Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: owner.clone(),
         name: record.name.clone(),
@@ -1217,6 +1374,7 @@ fn restate(
                 SketchPlane::Placed(Box::new(placement(record.placement, holder)))
             }
         },
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -1230,6 +1388,7 @@ fn restate(
         Stored {
             configuration: record.configuration.clone(),
             frame: record.resolved_placement(),
+            inward: record.placement.inward_normal(),
             loops: record
                 .profiles
                 .iter()
@@ -1241,6 +1400,9 @@ fn restate(
         },
     );
     out.entities.extend(sketch_entities);
+    for stored in texts {
+        text::restate(stored, out);
+    }
     out.outside_profile.extend(outside_profile);
     out.dimension_circles.extend(
         dimension_circles
@@ -1345,7 +1507,7 @@ fn placement(
 }
 
 /// Whether `frame`'s plane is the principal plane `entity`: its normal is the
-/// plane's axis, either way, and its origin lies on it.
+/// plane's axis, in the axis's sense, and its origin lies on it.
 fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
     let axis = match entity {
         PrincipalEntity::XyPlane => 2,
@@ -1360,7 +1522,7 @@ fn in_principal_plane(frame: &FrameValue, entity: PrincipalEntity) -> bool {
     let scale = origin
         .iter()
         .fold(1.0_f64, |scale, value| scale.max(value.abs()));
-    (normal[axis].abs() - 1.0).abs() <= EPS_SKETCH_INCIDENCE
+    (normal[axis] - 1.0).abs() <= EPS_SKETCH_INCIDENCE
         && origin[axis].abs() <= EPS_SKETCH_INCIDENCE * scale
 }
 
@@ -1373,6 +1535,7 @@ pub(super) fn pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -1474,17 +1637,9 @@ fn reading(
         return Some(Reading::RepeatsBuilt(circle.id().clone()));
     }
     let placement = record.resolved_placement();
-    if let Some((origin, normal, u_axis)) = placement {
-        let v_axis = [
-            normal.y * u_axis.z - normal.z * u_axis.y,
-            normal.z * u_axis.x - normal.x * u_axis.z,
-            normal.x * u_axis.y - normal.y * u_axis.x,
-        ];
-        let at = [
-            origin.x + center[0] * u_axis.x + center[1] * v_axis[0],
-            origin.y + center[0] * u_axis.y + center[1] * v_axis[1],
-            origin.z + center[0] * u_axis.z + center[1] * v_axis[2],
-        ];
+    if let Some(frame) = placement {
+        let (_, normal, _) = frame;
+        let at = model_point(frame, center);
         if surfaces
             .iter()
             .any(|surface| on_cylinder(surface, [normal.x, normal.y, normal.z], at, radius))
@@ -1676,6 +1831,21 @@ fn redirect(relation: &mut SketchRelation<Planar>, from: &SketchEntityId, to: &S
     }
 }
 
+/// The model point at `at` in the sketch frame `frame`, whose second axis
+/// is the normal across the first.
+pub(super) fn model_point((origin, normal, u_axis): Frame, at: [f64; 2]) -> [f64; 3] {
+    let v_axis = [
+        normal.y * u_axis.z - normal.z * u_axis.y,
+        normal.z * u_axis.x - normal.x * u_axis.z,
+        normal.x * u_axis.y - normal.y * u_axis.x,
+    ];
+    [
+        origin.x + at[0] * u_axis.x + at[1] * v_axis[0],
+        origin.y + at[0] * u_axis.y + at[1] * v_axis[1],
+        origin.z + at[0] * u_axis.z + at[1] * v_axis[2],
+    ]
+}
+
 /// Whether `surface` is a cylinder of `radius` whose axis lies along
 /// `normal` through `at`.
 fn on_cylinder(
@@ -1684,17 +1854,79 @@ fn on_cylinder(
     at: [f64; 3],
     radius: f64,
 ) -> bool {
+    cylinder_through(surface, normal, at)
+        .is_some_and(|size| (size - radius).abs() <= LINEAR_RESOLUTION_MM)
+}
+
+/// Whether `surface` is solved and is no plane parallel to the plane of
+/// the sketch frame `frame`.
+pub(super) fn off_plane(surface: &cadmpeg_ir::geometry::Surface, (_, normal, _): Frame) -> bool {
+    match surface.geometry.solved() {
+        Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Plane(plane)) => {
+            let axis = plane.frame().axis().as_raw();
+            let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
+            (alignment.abs() - 1.0).abs() > EPS_AXIS_ALONG_NORMAL
+        }
+        Some(_) => true,
+        None => false,
+    }
+}
+
+/// The distance from `at` to the surface of `geometry`, where the decoder
+/// solves that distance for the kind of surface.
+pub(super) fn surface_distance(
+    geometry: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    at: [f64; 3],
+) -> Option<f64> {
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    let offset =
+        |origin: cadmpeg_ir::math::Point3| [at[0] - origin.x, at[1] - origin.y, at[2] - origin.z];
+    let along = |offset: [f64; 3], axis: cadmpeg_ir::math::Vector3| {
+        offset[0] * axis.x + offset[1] * axis.y + offset[2] * axis.z
+    };
+    match geometry {
+        SolvedSurfaceGeometry::Plane(plane) => {
+            let axis = *plane.frame().axis().as_raw();
+            let offset = offset(plane.origin().get());
+            Some(along(offset, axis).abs())
+        }
+        SolvedSurfaceGeometry::Cylinder(cylinder) => {
+            let axis = *cylinder.frame().axis().as_raw();
+            let offset = offset(cylinder.origin().get());
+            let run = along(offset, axis);
+            let across = [
+                offset[0] - run * axis.x,
+                offset[1] - run * axis.y,
+                offset[2] - run * axis.z,
+            ];
+            let radius = cylinder.radius().get();
+            Some((across[0].hypot(across[1]).hypot(across[2]) - radius).abs())
+        }
+        SolvedSurfaceGeometry::Sphere(sphere) => {
+            let offset = offset(sphere.center().get());
+            let radius = sphere.radius().get();
+            Some((offset[0].hypot(offset[1]).hypot(offset[2]) - radius).abs())
+        }
+        _ => None,
+    }
+}
+
+/// The radius of `surface` where it is a cylinder whose axis lies along
+/// `normal` through `at`.
+pub(super) fn cylinder_through(
+    surface: &cadmpeg_ir::geometry::Surface,
+    normal: [f64; 3],
+    at: [f64; 3],
+) -> Option<f64> {
     let Some(cadmpeg_ir::geometry::SolvedSurfaceGeometry::Cylinder(cylinder)) =
         surface.geometry.solved()
     else {
-        return false;
+        return None;
     };
     let axis = cylinder.frame().axis().as_raw();
     let alignment = axis.x * normal[0] + axis.y * normal[1] + axis.z * normal[2];
-    if !((alignment.abs() - 1.0).abs() <= EPS_AXIS_ALONG_NORMAL
-        && (cylinder.radius().get() - radius).abs() <= LINEAR_RESOLUTION_MM)
-    {
-        return false;
+    if (alignment.abs() - 1.0).abs() > EPS_AXIS_ALONG_NORMAL {
+        return None;
     }
     let origin = cylinder.origin().get();
     let offset = [at[0] - origin.x, at[1] - origin.y, at[2] - origin.z];
@@ -1704,7 +1936,8 @@ fn on_cylinder(
         offset[1] - along * axis.y,
         offset[2] - along * axis.z,
     ];
-    off_axis[0].hypot(off_axis[1]).hypot(off_axis[2]) <= LINEAR_RESOLUTION_MM
+    (off_axis[0].hypot(off_axis[1]).hypot(off_axis[2]) <= LINEAR_RESOLUTION_MM)
+        .then(|| cylinder.radius().get())
 }
 
 /// Whether the decoder built `entity` from a relation record: its geometry
@@ -1770,6 +2003,129 @@ fn needed_state_zero<'a>(
     profile_check::needed(sketch, &live, &state_zero)
 }
 
+/// A solid extrude of the closed profile of `sketch`, after helpers that
+/// those loops do not name are left out. The entity ids that remain, the
+/// extrude's profile picks, and the loss when a projected helper leaves.
+#[cfg(test)]
+pub(crate) fn solid_extrude_leaves_unprofiled_helpers(
+    sketch: &sketches::Sketch,
+    entities: &[sketches::SketchEntity],
+) -> (
+    Vec<SketchEntityId>,
+    Vec<SketchEntityId>,
+    Option<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let uses = sketch
+        .profiles
+        .iter()
+        .flatten()
+        .map(|usage| &usage.entity)
+        .collect::<HashSet<_>>();
+    let refs = entities.iter().collect::<Vec<_>>();
+    let constraints: &[SketchConstraint<Planar>] = &[];
+    let helpers = helpers::sketch_helpers(
+        &refs,
+        std::iter::empty::<&SketchEntity<Planar>>(),
+        &uses,
+        constraints,
+    );
+    let ir = |entity: &sketches::SketchEntity| {
+        let definition = match planar_curve(&entity.geometry) {
+            Some(form) => EntityDefinition::Free(form),
+            None => EntityDefinition::Defined {
+                form: Box::new(EntityForm::Native(native_name(entity_kind(
+                    &entity.geometry,
+                )))),
+                solved: None,
+            },
+        };
+        SketchEntity {
+            id: entity.id().clone(),
+            sketch: entity.sketch.clone(),
+            definition,
+            roles: Vec::new(),
+            construction: None,
+            centerline: None,
+            native: None,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    };
+    let profile: OrderedSelection = Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(
+            Members::new(
+                uses.iter()
+                    .map(|id| pick(PickTarget::SketchEntity((*id).clone())))
+                    .collect(),
+            )
+            .expect("profile members are distinct"),
+        ),
+        native: None,
+    };
+    let mut design = cadmpeg_ir::document::Design {
+        sketch_entities: entities.iter().map(ir).collect(),
+        features: vec![Feature {
+            id: FeatureId::mint("synthetic:test:feature#extrude").expect("identity grammar"),
+            name: None,
+            suppressed: None,
+            definition: DesignDefinition {
+                operation: FeatureOperation::Extrude(Box::new(
+                    cadmpeg_ir::design::ops::swept::Extrude {
+                        profile,
+                        loops: None,
+                        direction: None,
+                        origin: None,
+                        span: None,
+                        draft: None,
+                        fit: None,
+                        outside: None,
+                        sheet_cut: None,
+                        output: cadmpeg_ir::design::options::SolidOutput {
+                            body: Some(cadmpeg_ir::design::options::BodyForm::Solid),
+                            boolean: None,
+                        },
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
+                    },
+                )),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: None,
+        }],
+        ..cadmpeg_ir::document::Design::default()
+    };
+    let left_out = leave_out(&mut design, &helpers);
+    let note = super::sketch_helper_left_out_note(&left_out);
+    let remaining = design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.clone())
+        .collect();
+    let picks = match &design.features[0].definition.operation {
+        FeatureOperation::Extrude(extrude) => match &extrude.profile.picks {
+            Picks::Named(members) => members
+                .as_slice()
+                .iter()
+                .filter_map(|picked| match &picked.target {
+                    PickTarget::SketchEntity(id) => Some(id.clone()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    (remaining, picks, note)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1780,6 +2136,31 @@ mod tests {
     use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
     use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
+
+    #[test]
+    fn a_frame_whose_normal_opposes_a_principal_plane_is_not_on_that_plane() {
+        use cadmpeg_ir::design::selection::PrincipalEntity;
+        use cadmpeg_ir::math::{Point3, Vector3};
+
+        let frame = |normal: Vector3, u_axis: Vector3| {
+            super::curves::frame(
+                crate::design_read::sketches::SketchPlacement::try_resolved(
+                    Point3::new(0.0, 0.0, 0.0),
+                    normal,
+                    u_axis,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let front = frame(Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
+        let reversed = frame(Vector3::new(0.0, 0.0, -1.0), Vector3::new(-1.0, 0.0, 0.0));
+        assert!(super::in_principal_plane(&front, PrincipalEntity::XyPlane));
+        assert!(!super::in_principal_plane(
+            &reversed,
+            PrincipalEntity::XyPlane
+        ));
+    }
 
     #[test]
     fn block_entities_keep_translation_rotation_scale_and_native_refusals() {
@@ -1805,7 +2186,6 @@ mod tests {
             suppressed: false,
             native_ref: String::new(),
             role: Role::Block(Some(definition.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -2041,7 +2421,6 @@ mod tests {
             suppressed: false,
             native_ref: "synthetic:native:feature#one".into(),
             role,
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -2077,10 +2456,12 @@ mod tests {
             ..Default::default()
         };
         let record = |id, owner| Sketch {
+            loops: Vec::new(),
             id,
             owner,
             name: None,
             plane: SketchPlane::Block,
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

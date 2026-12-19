@@ -13,7 +13,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
@@ -21,10 +21,10 @@ use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::canonical::placement::Placement;
-use crate::canonical::surface::canal::CanalColumn;
+use crate::canonical::surface::canal::{CanalColumn, CanalFrame, FootGrid};
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
-use crate::{fast_map, FastMap};
+use crate::FastMap;
 
 /// The smallest pass allowance: one full face slice.
 pub const MEASURE_PASS_WORK_FLOOR: usize = 1 << 26;
@@ -237,14 +237,44 @@ impl PassAllowance {
     }
 
     fn slice(&self, limit: usize) -> ItemBudget<'_> {
+        MEASURING.fetch_add(1, Ordering::Relaxed);
         ItemBudget {
             work: self.work.charging_slice(limit),
             truncated: self.work.remaining() < limit,
             pass: self,
-            reused: RefCell::new(fast_map()),
-            columns: RefCell::default(),
+            memo: RwLock::default(),
+            clears: Cell::new(0),
+            ahead: None,
+            measuring: true,
         }
     }
+
+    /// A face slice that measures ahead of the item whose slice keeps
+    /// `memo` and forgot its columns `clears` times: it reads `memo`, and
+    /// records what it charged, the kept values it looked up and missed,
+    /// and the values it kept ([`ItemBudget::record`]).
+    pub(crate) fn ahead_slice<'a>(&'a self, memo: &'a Memo, clears: usize) -> ItemBudget<'a> {
+        let mut slice = self.face_slice();
+        slice.ahead = Some(Ahead {
+            memo,
+            clears,
+            missed: RefCell::default(),
+            kept: RefCell::default(),
+            diverged: Cell::new(false),
+        });
+        slice
+    }
+}
+
+/// Top-level item slices alive in this process: the threads that measure an
+/// item.
+static MEASURING: AtomicUsize = AtomicUsize::new(0);
+
+/// The worker threads of this call that no item measurement uses.
+pub(crate) fn idle_threads() -> usize {
+    cadmpeg_core::parallelism()
+        .checked_sub(MEASURING.load(Ordering::Relaxed))
+        .map_or(0, |n| n)
 }
 
 /// An evaluator call whose value depends only on what it evaluates and
@@ -302,20 +332,181 @@ pub(crate) struct ItemBudget<'pass> {
     work: WorkBudget,
     truncated: bool,
     pass: &'pass PassAllowance,
-    /// Values of reusable calls made under this slice, with the work each
-    /// charged.
-    reused: RefCell<FastMap<Reusable, (Kept, usize)>>,
-    /// Canal columns computed under this slice, with the work each charged.
-    columns: RefCell<ReusedColumns>,
+    /// Values computed under this slice, with the work each charged.
+    memo: RwLock<Memo>,
+    /// Times the slice forgot the canal columns it kept.
+    clears: Cell<usize>,
+    /// The memos and records of a slice that measures ahead of an item.
+    ahead: Option<Ahead<'pass>>,
+    /// Whether the slice counts in [`MEASURING`].
+    measuring: bool,
+}
+
+impl Drop for ItemBudget<'_> {
+    fn drop(&mut self) {
+        if self.measuring {
+            MEASURING.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The values an item slice keeps, with the work each charged.
+#[derive(Default)]
+pub(crate) struct Memo {
+    /// Values of reusable calls.
+    reused: FastMap<Reusable, (Kept, usize)>,
+    /// Canal columns and foot grids.
+    columns: ReusedColumns,
+}
+
+/// A value an item slice keeps, by the identity of what it evaluates.
+#[derive(Clone, Copy, PartialEq)]
+enum MemoKey {
+    Reused(Reusable),
+    Frame((usize, Placement), u64),
+    Column((usize, Placement), u64),
+    Grid((usize, Placement), usize),
+}
+
+/// A value an item slice kept, with the work it charged.
+enum Insert {
+    Reused(Reusable, Kept, usize),
+    Frame((usize, Placement), f64, CanalFrame, usize),
+    Column(
+        (usize, Placement),
+        f64,
+        Box<CanalColumn>,
+        usize,
+        Option<usize>,
+    ),
+    Grid((usize, Placement), usize, FootGrid, usize),
+}
+
+impl Insert {
+    fn canal(&self) -> Option<(usize, Placement)> {
+        match self {
+            Self::Reused(..) => None,
+            Self::Frame(canal, ..) | Self::Column(canal, ..) | Self::Grid(canal, ..) => {
+                Some(*canal)
+            }
+        }
+    }
+}
+
+/// What a slice that measures ahead of an item reads and records.
+struct Ahead<'a> {
+    memo: &'a Memo,
+    clears: usize,
+    /// Keys looked up that neither the item's memos nor this slice held.
+    missed: RefCell<Vec<MemoKey>>,
+    /// Values this slice kept, in order.
+    kept: RefCell<Vec<Insert>>,
+    /// Whether this slice declined to keep a value that the item slice
+    /// would keep.
+    diverged: Cell<bool>,
+}
+
+impl Ahead<'_> {
+    fn miss(&self, key: MemoKey) {
+        self.missed.borrow_mut().push(key);
+    }
+
+    fn keep(&self, insert: Insert, kept: bool) {
+        if !kept {
+            self.diverged.set(true);
+        }
+        self.kept.borrow_mut().push(insert);
+    }
+}
+
+/// What one computation under a slice that measured ahead of an item
+/// charged and kept, which the item's slice commits in place of running it
+/// ([`ItemBudget::admits`], [`ItemBudget::commit`]).
+pub(crate) struct Record {
+    units: usize,
+    clears: usize,
+    missed: Vec<MemoKey>,
+    kept: Vec<Insert>,
+    diverged: bool,
+}
+
+/// Cached canal frame or full column at one spine parameter.
+#[derive(Clone, Copy)]
+enum CanalEntry {
+    Frame {
+        frame: CanalFrame,
+        units: usize,
+    },
+    Column {
+        column: CanalColumn,
+        total_units: usize,
+        frame_units: Option<usize>,
+    },
 }
 
 /// The canal columns an item slice keeps: each canal by its blend and body
-/// placement, and each column by its canal and the bits of its spine
-/// parameter.
+/// placement, each column by its canal and the bits of its spine parameter,
+/// and each support foot grid by its canal and support.
 #[derive(Default)]
 struct ReusedColumns {
     canals: Vec<(usize, Placement)>,
-    columns: FastMap<(usize, u64), (CanalColumn, usize)>,
+    columns: FastMap<(usize, u64), CanalEntry>,
+    grids: FastMap<(usize, usize), (FootGrid, usize)>,
+}
+
+impl ReusedColumns {
+    fn column(&self, canal: (usize, Placement), t: u64) -> Option<(CanalColumn, usize)> {
+        let canal = self.canals.iter().position(|known| *known == canal)?;
+        match self.columns.get(&(canal, t)).copied()? {
+            CanalEntry::Column {
+                column,
+                total_units,
+                ..
+            } => Some((column, total_units)),
+            CanalEntry::Frame { .. } => None,
+        }
+    }
+
+    fn frame(&self, canal: (usize, Placement), t: u64) -> Option<(CanalFrame, usize)> {
+        let canal = self.canals.iter().position(|known| *known == canal)?;
+        match self.columns.get(&(canal, t)).copied()? {
+            CanalEntry::Frame { frame, units } => Some((frame, units)),
+            CanalEntry::Column {
+                column,
+                frame_units: Some(units),
+                ..
+            } => Some((column.centre(), units)),
+            CanalEntry::Column {
+                frame_units: None, ..
+            } => None,
+        }
+    }
+
+    fn grid(&self, canal: (usize, Placement), support: usize) -> Option<(FootGrid, usize)> {
+        let canal = self.canals.iter().position(|known| *known == canal)?;
+        self.grids.get(&(canal, support)).cloned()
+    }
+
+    fn holds(&self, key: MemoKey) -> bool {
+        match key {
+            MemoKey::Reused(_) => false,
+            MemoKey::Frame(canal, t) => self.frame(canal, t).is_some(),
+            MemoKey::Column(canal, t) => self.column(canal, t).is_some(),
+            MemoKey::Grid(canal, support) => self.grid(canal, support).is_some(),
+        }
+    }
+
+    /// The position of `canal`, added while fewer than
+    /// [`MAX_REUSED_CANALS`] are kept.
+    fn canal(&mut self, canal: (usize, Placement)) -> Option<usize> {
+        let known = self.canals.iter().position(|known| *known == canal);
+        known.or_else(|| {
+            (self.canals.len() < MAX_REUSED_CANALS).then(|| {
+                self.canals.push(canal);
+                self.canals.len() - 1
+            })
+        })
+    }
 }
 
 impl ItemBudget<'_> {
@@ -325,8 +516,107 @@ impl ItemBudget<'_> {
             work: self.work.charging_slice(limit),
             truncated: self.truncated && self.work.remaining() < limit,
             pass: self.pass,
-            reused: RefCell::new(fast_map()),
-            columns: RefCell::default(),
+            memo: RwLock::default(),
+            clears: Cell::new(0),
+            ahead: None,
+            measuring: false,
+        }
+    }
+
+    /// The values this slice keeps, which slices on other threads read
+    /// while it keeps none.
+    pub(crate) const fn memo(&self) -> &RwLock<Memo> {
+        &self.memo
+    }
+
+    /// Times this slice forgot the canal columns it kept.
+    pub(crate) fn clears(&self) -> usize {
+        self.clears.get()
+    }
+
+    fn read(&self) -> RwLockReadGuard<'_, Memo> {
+        self.memo.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Memo> {
+        self.memo.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What this slice, measuring ahead of an item, charged and kept.
+    /// `None` for a slice that does not measure ahead, or that refused a
+    /// charge.
+    pub(crate) fn record(&self) -> Option<Record> {
+        let ahead = self.ahead.as_ref()?;
+        (!self.work.exhausted()).then(|| Record {
+            units: self.work.consumed(),
+            clears: ahead.clears,
+            missed: ahead.missed.take(),
+            kept: ahead.kept.take(),
+            diverged: ahead.diverged.get(),
+        })
+    }
+
+    /// Whether running the computation `record` records on this slice, now,
+    /// would charge what it records, refuse nothing and keep what it
+    /// records: every value the computation looked up and missed is still
+    /// missing here, this slice forgot no column since the record's memos,
+    /// keeps every value it records without forgetting any, and can pay
+    /// its units.
+    pub(crate) fn admits(&self, ctx: &DecodeContext<'_>, record: &Record) -> bool {
+        if record.diverged
+            || record.clears != self.clears.get()
+            || ctx.resource_refusal().is_some()
+            || self.pass.unwanted()
+            || record.units > self.work.remaining()
+            || self.work.exhausted()
+        {
+            return false;
+        }
+        let memo = self.read();
+        let (reused, columns) = (&memo.reused, &memo.columns);
+        let held = |key: MemoKey| match key {
+            MemoKey::Reused(call) => reused.contains_key(&call),
+            key => columns.holds(key),
+        };
+        if record.missed.iter().any(|key| held(*key)) {
+            return false;
+        }
+        let count =
+            |kind: fn(&Insert) -> bool| record.kept.iter().filter(|insert| kind(insert)).count();
+        let mut canals: Vec<(usize, Placement)> = Vec::new();
+        for canal in record.kept.iter().filter_map(Insert::canal) {
+            if !columns.canals.contains(&canal) && !canals.contains(&canal) {
+                canals.push(canal);
+            }
+        }
+        reused.len() + count(|insert| matches!(insert, Insert::Reused(..)))
+            <= MAX_REUSED_EVALUATIONS
+            && columns.columns.len()
+                + count(|insert| matches!(insert, Insert::Column(..) | Insert::Frame(..)))
+                <= MAX_REUSED_CANAL_COLUMNS
+            && columns.canals.len() + canals.len() <= MAX_REUSED_CANALS
+    }
+
+    /// Charge and keep what `record` records, which [`Self::admits`]
+    /// admitted.
+    pub(crate) fn commit(&self, record: Record) {
+        // discarded-value: `admits` checked that the slice can pay the units.
+        let _ = self.work.charge_by(record.units);
+        for insert in record.kept {
+            match insert {
+                Insert::Reused(call, value, units) => {
+                    self.write().reused.insert(call, (value, units));
+                }
+                Insert::Frame(canal, t, frame, units) => {
+                    self.keep_canal_frame(canal, t, frame, units);
+                }
+                Insert::Column(canal, t, column, units, frame_units) => {
+                    self.keep_canal_column(canal, t, *column, units, frame_units);
+                }
+                Insert::Grid(canal, support, grid, units) => {
+                    self.keep_foot_grid(canal, support, grid, units);
+                }
+            }
         }
     }
 
@@ -383,7 +673,15 @@ impl ItemBudget<'_> {
             EvaluationAdmission<'slice, 'slice>,
         ) -> Result<T, EvaluationFailure<R>>,
     ) -> Measure<T> {
-        let known = self.reused.borrow().get(&call).copied();
+        let own = self.read().reused.get(&call).copied();
+        let known = own.or_else(|| {
+            let ahead = self.ahead.as_ref()?;
+            let known = ahead.memo.reused.get(&call).copied();
+            if known.is_none() {
+                ahead.miss(MemoKey::Reused(call));
+            }
+            known
+        });
         if let Some((value, units)) = known.and_then(|(kept, units)| Some((T::of(kept)?, units))) {
             if self.repay(ctx, units) {
                 return Ok(value);
@@ -391,12 +689,76 @@ impl ItemBudget<'_> {
         }
         let (result, units) = self.charged(ctx, || self.evaluate(ctx, run));
         if let (Ok(value), Some(units)) = (&result, units) {
-            let mut reused = self.reused.borrow_mut();
-            if reused.len() < MAX_REUSED_EVALUATIONS {
-                reused.insert(call, (value.kept(), units));
+            let mut memo = self.write();
+            let kept = memo.reused.len() < MAX_REUSED_EVALUATIONS;
+            if kept {
+                memo.reused.insert(call, (value.kept(), units));
+            }
+            if let Some(ahead) = &self.ahead {
+                ahead.keep(Insert::Reused(call, value.kept(), units), kept);
             }
         }
         result
+    }
+
+    /// The section frame of the canal of blend `blend` under `placement` at
+    /// spine parameter `t` that this slice kept, charging the work it
+    /// charged.
+    pub(crate) fn known_canal_frame(
+        &self,
+        ctx: &DecodeContext<'_>,
+        canal: (usize, Placement),
+        t: f64,
+    ) -> Option<CanalFrame> {
+        let own = self.read().columns.frame(canal, t.to_bits());
+        let (frame, units) = own.or_else(|| {
+            let ahead = self.ahead.as_ref()?;
+            let known = ahead.memo.columns.frame(canal, t.to_bits());
+            if known.is_none() {
+                ahead.miss(MemoKey::Frame(canal, t.to_bits()));
+            }
+            known
+        })?;
+        self.repay(ctx, units).then_some(frame)
+    }
+
+    /// Keep `frame`, the section frame of the canal of `canal` at spine
+    /// parameter `t`, whose computation charged `units`.
+    pub(crate) fn keep_canal_frame(
+        &self,
+        canal: (usize, Placement),
+        t: f64,
+        frame: CanalFrame,
+        units: usize,
+    ) {
+        let mut memo = self.write();
+        let reused = &mut memo.columns;
+        let position = reused.canal(canal);
+        let mut kept = position.is_some();
+        if let Some(canal_idx) = position {
+            let key = (canal_idx, t.to_bits());
+            match reused.columns.get_mut(&key) {
+                Some(CanalEntry::Column { frame_units, .. }) => {
+                    if frame_units.is_none() {
+                        *frame_units = Some(units);
+                    }
+                }
+                Some(CanalEntry::Frame { .. }) => {}
+                None => {
+                    if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+                        reused.columns.clear();
+                        self.clears.set(self.clears.get() + 1);
+                        kept = false;
+                    }
+                    reused
+                        .columns
+                        .insert(key, CanalEntry::Frame { frame, units });
+                }
+            }
+        }
+        if let Some(ahead) = &self.ahead {
+            ahead.keep(Insert::Frame(canal, t, frame, units), kept);
+        }
     }
 
     /// The column of the canal of blend `blend` under `placement` at spine
@@ -409,13 +771,16 @@ impl ItemBudget<'_> {
         (blend, placement): (usize, Placement),
         t: f64,
     ) -> Option<CanalColumn> {
-        let reused = self.columns.borrow();
-        let canal = reused
-            .canals
-            .iter()
-            .position(|known| *known == (blend, placement))?;
-        let (column, units) = reused.columns.get(&(canal, t.to_bits())).copied()?;
-        drop(reused);
+        let canal = (blend, placement);
+        let own = self.read().columns.column(canal, t.to_bits());
+        let (column, units) = own.or_else(|| {
+            let ahead = self.ahead.as_ref()?;
+            let known = ahead.memo.columns.column(canal, t.to_bits());
+            if known.is_none() {
+                ahead.miss(MemoKey::Column(canal, t.to_bits()));
+            }
+            known
+        })?;
         self.repay(ctx, units).then_some(column)
     }
 
@@ -428,23 +793,89 @@ impl ItemBudget<'_> {
         t: f64,
         column: CanalColumn,
         units: usize,
+        frame_units: Option<usize>,
     ) {
-        let mut reused = self.columns.borrow_mut();
-        let known = reused
-            .canals
-            .iter()
-            .position(|known| *known == (blend, placement));
-        let canal = known.or_else(|| {
-            (reused.canals.len() < MAX_REUSED_CANALS).then(|| {
-                reused.canals.push((blend, placement));
-                reused.canals.len() - 1
-            })
-        });
-        if let Some(canal) = canal {
-            if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+        let mut memo = self.write();
+        let reused = &mut memo.columns;
+        let position = reused.canal((blend, placement));
+        let mut kept = position.is_some();
+        if let Some(canal) = position {
+            let key = (canal, t.to_bits());
+            let existing_frame_units = match reused.columns.get(&key) {
+                Some(CanalEntry::Frame { units, .. }) => Some(*units),
+                Some(CanalEntry::Column { frame_units, .. }) => *frame_units,
+                None => None,
+            };
+            let merged_frame_units = frame_units.or(existing_frame_units);
+            if !reused.columns.contains_key(&key)
+                && reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS
+            {
                 reused.columns.clear();
+                self.clears.set(self.clears.get() + 1);
+                kept = false;
             }
-            reused.columns.insert((canal, t.to_bits()), (column, units));
+            reused.columns.insert(
+                key,
+                CanalEntry::Column {
+                    column,
+                    total_units: units,
+                    frame_units: merged_frame_units,
+                },
+            );
+        }
+        if let Some(ahead) = &self.ahead {
+            ahead.keep(
+                Insert::Column((blend, placement), t, Box::new(column), units, frame_units),
+                kept,
+            );
+        }
+    }
+
+    /// The foot grid of support `support` of the canal of blend `blend`
+    /// under `placement` that this slice kept, charging the work it charged.
+    /// `None`, charging nothing, when the slice kept no such grid or cannot
+    /// pay that work: the grid is then evaluated again.
+    pub(crate) fn known_foot_grid(
+        &self,
+        ctx: &DecodeContext<'_>,
+        canal: (usize, Placement),
+        support: usize,
+    ) -> Option<FootGrid> {
+        let own = self.read().columns.grid(canal, support);
+        let (grid, units) = own.or_else(|| {
+            let ahead = self.ahead.as_ref()?;
+            let known = ahead.memo.columns.grid(canal, support);
+            if known.is_none() {
+                ahead.miss(MemoKey::Grid(canal, support));
+            }
+            known
+        })?;
+        self.repay(ctx, units).then_some(grid)
+    }
+
+    /// Keep `grid`, the foot grid of support `support` of the canal of blend
+    /// `blend` under `placement`, whose evaluation charged `units` as
+    /// [`Self::charged`] records them.
+    pub(crate) fn keep_foot_grid(
+        &self,
+        canal: (usize, Placement),
+        support: usize,
+        grid: FootGrid,
+        units: usize,
+    ) {
+        let mut memo = self.write();
+        let reused = &mut memo.columns;
+        let position = reused.canal(canal);
+        if let Some(position) = position {
+            reused
+                .grids
+                .insert((position, support), (Arc::clone(&grid), units));
+        }
+        if let Some(ahead) = &self.ahead {
+            ahead.keep(
+                Insert::Grid(canal, support, grid, units),
+                position.is_some(),
+            );
         }
     }
 
@@ -512,6 +943,39 @@ mod tests {
     };
     use crate::failure::MeasureFailure;
     use crate::reason::UnavailableReason;
+
+    #[test]
+    fn a_record_is_admitted_only_while_its_missed_values_stay_missing_and_its_units_fit() {
+        use std::sync::Arc;
+
+        use crate::canonical::placement::Placement;
+        use crate::canonical::surface::canal::FootGrid;
+        use crate::test_support::builders::service_context;
+
+        let ctx = service_context();
+        let canal = (0, Placement::identity());
+        let grid: FootGrid = Arc::from(vec![([0.0, 0.0], None)]);
+        let pass = PassAllowance::new(64);
+        let slice = pass.face_slice();
+        let record = |units: usize| {
+            let ahead = PassAllowance::new(1 << 20);
+            let memo = slice.memo().read().unwrap();
+            let measured = ahead.ahead_slice(&memo, slice.clears());
+            assert!(measured.known_foot_grid(&ctx, canal, 0).is_none());
+            measured.charge(units).unwrap();
+            measured.keep_foot_grid(canal, 0, Arc::clone(&grid), units);
+            measured.record().unwrap()
+        };
+        assert!(slice.admits(&ctx, &record(64)));
+        assert!(!slice.admits(&ctx, &record(65)));
+        let admitted = record(20);
+        let stale = record(0);
+        assert!(slice.admits(&ctx, &admitted));
+        slice.commit(admitted);
+        assert_eq!(pass.used(), 20);
+        assert!(slice.known_foot_grid(&ctx, canal, 0).is_some());
+        assert!(!slice.admits(&ctx, &stale));
+    }
 
     #[test]
     fn pass_allowance_scales_with_items_above_the_floor() {

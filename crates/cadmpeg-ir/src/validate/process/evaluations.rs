@@ -582,7 +582,7 @@ pub(super) fn check_resolved_states(
         &records.design,
         ids,
         |state| setup_of_state(records, state).and_then(|setup| records.scope_of_setup(setup)),
-        cadmpeg_core::parallelism(),
+        cadmpeg_core::parallelism().min(4),
         findings,
     )
 }
@@ -595,7 +595,7 @@ pub(crate) fn visit_resolved_states(
     ir: &CadIr,
     visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
 ) -> Result<(), ResourceLimit> {
-    let design = std::rc::Rc::new(DesignRecords::new(ir));
+    let design = std::sync::Arc::new(DesignRecords::new(ir));
     let records = ProcessRecords::new(design.clone());
     visit_states(
         ctx,

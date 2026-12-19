@@ -103,7 +103,7 @@ fn parameter_target(native: &crate::native::F3dNative, id: &ParameterId) -> Opti
     let record = native
         .design_parameters
         .iter()
-        .find(|record| crate::ids::neutral_parameter_id(record) == *id)?;
+        .find(|record| crate::record_ids::neutral_parameter_id(record) == *id)?;
     let target = native
         .design_parameter_owners
         .iter()
@@ -122,7 +122,7 @@ fn feature_target(native: &crate::native::F3dNative, id: &FeatureId) -> Option<C
     let scope = native
         .design_parameter_scopes
         .iter()
-        .find(|scope| crate::ids::neutral_feature_id(scope) == *id)?;
+        .find(|scope| crate::record_ids::neutral_feature_id(scope) == *id)?;
     (records(native).scope(scope.record_index)?.id == scope.id)
         .then_some(ColumnTarget::Feature(scope.record_index))
 }
@@ -404,7 +404,7 @@ pub(crate) fn own(ir: &CadIr, parameter: &ParameterId) -> (String, f64) {
     let record = f3d_native(ir)
         .design_parameters
         .into_iter()
-        .find(|record| crate::ids::neutral_parameter_id(record) == *parameter)
+        .find(|record| crate::record_ids::neutral_parameter_id(record) == *parameter)
         .expect("the stored record");
     (record.expression().to_owned(), millimetres.get())
 }

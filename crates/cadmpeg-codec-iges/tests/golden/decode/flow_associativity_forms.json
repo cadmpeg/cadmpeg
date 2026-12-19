@@ -252,7 +252,62 @@
       "occurrences": [],
       "physical_materials": [],
       "physics_scenes": [],
-      "pmi": [],
+      "pmi": [
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "left",
+              "vertical": "baseline"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "note"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "plane",
+              "value": {
+                "at": [
+                  0.0,
+                  0.0
+                ],
+                "plane": [
+                  [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    1.0,
+                    0.0,
+                    0.0
+                  ],
+                  [
+                    0.0,
+                    0.0,
+                    1.0,
+                    0.0
+                  ]
+                ],
+                "rotation": 0.0
+              }
+            },
+            "semantics": [],
+            "text": "FLOW",
+            "text_style": {
+              "height": 1.0
+            }
+          },
+          "id": "iges:model:pmi#D5:1",
+          "native_options": {},
+          "source_settings": {},
+          "targets": [],
+          "visible": true
+        }
+      ],
       "point_clouds": [],
       "presentation_layers": [
         {
@@ -1180,7 +1235,26 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "annotation.note-width-not-stated",
+            "kind": "metadata_not_transferred",
+            "namespace": "iges"
+          }
+        },
+        "message": "string 1 states no box width: its font does not give the character widths",
+        "provenance": {
+          "format": "iges",
+          "offset": 567,
+          "stream": "iges",
+          "tag": "directory_entry:D5"
+        },
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "entities=9",
       "entity.110.form.0=2",
@@ -1218,7 +1292,7 @@
         {
           "outcome": {
             "kind": "retained",
-            "note": "native record retained; semantic projection emitted",
+            "note": "native record retained; semantic projection emitted with an attributed loss",
             "target": "iges:entity:directory#5"
           },
           "source": "D5"

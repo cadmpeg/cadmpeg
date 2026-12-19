@@ -5,7 +5,7 @@
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::design::selection::SketchRegion;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,12 @@ pub(crate) enum DesignSelectedProfile {
     Regions(DesignSelectedRegions),
     /// Curves of a sketch.
     Entities(Vec<SketchEntityId>),
+    /// Curves of a spatial sketch.
+    SpatialEntities(Vec<SpatialSketchEntityId>),
+    /// Unresolved selection within a known planar sketch.
+    WithinSketch(SketchId),
+    /// Unresolved selection within a known spatial sketch.
+    WithinSpatialSketch(SpatialSketchId),
 }
 
 /// Regions of a sketch.
@@ -65,14 +71,27 @@ pub(crate) struct DesignProfileRegions {
     pub(crate) selected: DesignSelectedRegions,
 }
 
+/// The profile selected by one construction operand group.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignGroupProfile {
+    /// The record of the operand group.
+    pub(crate) group_record_index: u32,
+    pub(crate) selected: DesignSelectedProfile,
+}
+
 rewrite_native_record!(DesignSweptSelection, []; {profile, axis});
 rewrite_native_enum!(DesignSelectedProfile, []; {
     Sketch(sketch),
     Regions(regions),
     Entities(entities),
+    SpatialEntities(entities),
+    WithinSketch(sketch),
+    WithinSpatialSketch(sketch),
 }; native selected_profile);
 rewrite_native_record!(DesignSelectedRegions, []; {sketch, regions});
 rewrite_native_record!(DesignProfileRegions, []; {selected});
+rewrite_native_record!(DesignGroupProfile, []; {selected});
 
 fn selected_profile(
     ctx: &DecodeContext<'_>,
@@ -84,9 +103,13 @@ fn selected_profile(
         return Ok(());
     };
     match kind.as_deref() {
-        Some("sketch") => SketchId::rewrite_native_value(ctx, held, map),
+        Some("sketch" | "within_sketch") => SketchId::rewrite_native_value(ctx, held, map),
         Some("regions") => DesignSelectedRegions::rewrite_native_value(ctx, held, map),
         Some("entities") => Vec::<SketchEntityId>::rewrite_native_value(ctx, held, map),
+        Some("spatial_entities") => {
+            Vec::<SpatialSketchEntityId>::rewrite_native_value(ctx, held, map)
+        }
+        Some("within_spatial_sketch") => SpatialSketchId::rewrite_native_value(ctx, held, map),
         _ => Ok(()),
     }
 }

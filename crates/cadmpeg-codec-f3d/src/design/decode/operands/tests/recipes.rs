@@ -7,7 +7,7 @@ use crate::test_support::indexed_header;
 
 fn parse_edge_operand(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     ordinal: u32,
     header: &DesignRecordHeader,
@@ -32,7 +32,7 @@ fn parse_edge_operand(
 
 fn parse_face_operand(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     (ordinal, group_ownership): (u32, Option<(u32, u32)>),
     next_byte_offset: Option<u64>,
@@ -62,7 +62,7 @@ fn parse_face_operand(
 
 fn parse_vertex_recipe(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     stream: &str,
     header: &DesignRecordHeader,
     recipes: &[ConstructionRecipe],

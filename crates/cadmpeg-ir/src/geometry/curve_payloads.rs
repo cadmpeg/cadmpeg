@@ -381,6 +381,11 @@ struct OffsetCurveConstructionWire {
 }
 
 impl OffsetCurveConstruction {
+    /// Return the signed constant distance.
+    pub fn distance(&self) -> FiniteReal {
+        self.distance
+    }
+
     /// Build a uniform directional offset from admitted finite source parts.
     /// Only the destination's nonzero direction condition remains to check.
     pub fn from_admitted_direction(

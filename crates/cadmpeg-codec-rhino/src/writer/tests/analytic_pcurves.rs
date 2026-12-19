@@ -1132,7 +1132,7 @@ fn an_uncovered_loop_outweighs_a_refused_edge() {
 /// give each circle's height, radius and the angle of its vertex. The low
 /// ring runs counterclockwise about the axis and the high ring clockwise,
 /// or counterclockwise too where `same_way`.
-fn band_between(
+pub(super) fn band_between(
     surface: SolvedSurfaceGeometry,
     low: [f64; 3],
     high: [f64; 3],
@@ -1301,7 +1301,7 @@ fn with_other_face(band: &CadIr, edge: &str, coedge: &str, pcurve: Option<&str>)
 
 /// The test band as a reversed face: its rings run the other way about the
 /// axis, so the material lies on the other side of the surface.
-fn reversed(mut ir: CadIr) -> CadIr {
+pub(super) fn reversed(mut ir: CadIr) -> CadIr {
     ir.geometry.faces[0].sense = Sense::Reversed;
     for coedge in &mut ir.geometry.coedges {
         coedge.sense = match coedge.sense {

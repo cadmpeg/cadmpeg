@@ -248,6 +248,7 @@ fn history_records_are_native_members_of_one_group_holding_their_descendants() {
         kind,
         native_options,
         source_settings,
+        ..
     } = &feature.definition.operation
     else {
         panic!("a native operation");

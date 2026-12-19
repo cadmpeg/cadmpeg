@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{membership, terminal_membership, COMPONENT_GUID};
-use crate::design::presentation::BODY_PRESENTATION_TYPE_GUID;
+use crate::records::presentation::BODY_PRESENTATION_TYPE_GUID;
 
 fn reference(bytes: &mut Vec<u8>, target: u64, guid: &str) {
     bytes.push(1);

@@ -44,9 +44,21 @@ pub(super) struct Context<'a> {
     pub(super) stated_profiles: HashMap<String, crate::design_read::nodes::Profile>,
     /// The entities of those sketches.
     pub(super) entities: &'a [SketchEntity<Planar>],
+    /// Each curve left out for a curve it repeats, with that curve.
+    pub(super) merged: &'a [(SketchEntity<Planar>, SketchEntityId)],
+    /// The point records that are no position of a hole, each with its
+    /// helper kind ([`crate::design_read::sketches::Helper::no_position`]).
+    pub(super) helper_points: &'a HashMap<SketchEntityId, crate::design_read::sketches::Helper>,
+    /// The helper curves that no profile of a feature takes.
+    pub(super) helper_curves: &'a HashSet<SketchEntityId>,
     /// What the decoder read of those sketches besides their records.
     pub(super) stored: &'a HashMap<SketchId, Stored>,
     pub(super) surfaces: &'a [Surface],
+    /// The faces of the stored solid.
+    pub(super) faces: &'a [cadmpeg_ir::topology::Face],
+    /// The last feature of the timeline that makes or changes a body: the
+    /// stored solid is its result.
+    pub(super) last_body: Option<FeatureId>,
     /// What the solid says of an extrude's travel.
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
@@ -69,23 +81,34 @@ impl Context<'_> {
     }
 }
 
-/// Whether `feature` is an unsuppressed feature that makes or changes a body.
-pub(super) fn makes_body(feature: &Feature) -> bool {
-    let reference = match &feature.definition.operation {
+/// Whether `feature` is an unsuppressed feature that makes or changes a body:
+/// no reference geometry, cosmetic thread, sketch picture or timeline
+/// marker.
+pub(super) fn changes_body(feature: &Feature, read: &Read<'_>) -> bool {
+    let other = match &feature.definition.operation {
         FeatureOperation::Unresolved { family, .. } => matches!(
             family,
             OperationFamily::Curve
                 | OperationFamily::Datum
                 | OperationFamily::Sketch
                 | OperationFamily::SpatialSketch
+                | OperationFamily::Thread
         ),
         FeatureOperation::Curve(_)
         | FeatureOperation::Datum(_)
         | FeatureOperation::Sketch(_)
-        | FeatureOperation::SpatialSketch(_) => true,
+        | FeatureOperation::SpatialSketch(_)
+        | FeatureOperation::Thread(_)
+        | FeatureOperation::Native {
+            marker: Some(_), ..
+        } => true,
         _ => false,
     };
-    !reference && !suppressed(feature)
+    !other
+        && !suppressed(feature)
+        && read
+            .record(feature)
+            .is_none_or(|record| record.input_class.as_deref() != Some("moSketchBitmap_c"))
 }
 
 pub(super) fn suppressed(feature: &Feature) -> bool {
@@ -115,6 +138,7 @@ fn check(sketch: &SketchId, context: &Context<'_>, solid: bool) -> Profiled {
     let loops = stored.map_or(&[][..], |stored| &stored.loops[..]);
     let inspection = (|| {
         let mut curves = profile_check::curves(sketch, context.entities)?;
+        curves.retain(|id, _| !context.helper_curves.contains(*id));
         let differences = profile_check::check(sketch, loops, &curves)?;
         if !solid || differences.is_empty() || context.outside_profile.is_empty() {
             return Ok((differences, None));

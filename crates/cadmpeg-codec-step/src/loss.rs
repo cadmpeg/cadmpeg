@@ -91,6 +91,8 @@ pub(crate) enum StepLossCode {
     UncertaintyLengthUnresolved,
     /// The document length unit did not resolve.
     DocumentLengthUnitUnresolved,
+    /// No document length unit was declared; coordinates use millimetre default.
+    DocumentLengthUnitAssumed,
     /// The document plane-angle unit did not resolve.
     DocumentAngleUnitUnresolved,
     /// A LINE parameter scale did not resolve.
@@ -447,6 +449,9 @@ pub(crate) enum StepLossCode {
     /// The faces on a spindle `TOROIDAL_SURFACE` do not select one sheet, so
     /// the surface carries no sheet selection.
     TorusSheetUnresolved,
+    /// The boundary of the faces on a spindle `TOROIDAL_SURFACE` lies outside
+    /// its tolerance of both sheets; the nearer sheet is assumed.
+    TorusSheetAssumed,
     /// Several text occurrences of one callout each stay their own presentation.
     CalloutTextApart,
     /// A shape aspect that PMI names has no geometric item, so it stays unresolved.
@@ -527,6 +532,7 @@ impl StepLossCode {
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
             Self::UncertaintyLengthUnresolved => "geometry.uncertainty-length-unresolved",
             Self::DocumentLengthUnitUnresolved => "geometry.document-length-unit-unresolved",
+            Self::DocumentLengthUnitAssumed => "geometry.document-length-unit-assumed",
             Self::DocumentAngleUnitUnresolved => "geometry.document-angle-unit-unresolved",
             Self::LineParameterScaleUnresolved => "geometry.line-parameter-scale-unresolved",
             Self::TopologyAliasRootNameDropped => "topology.alias-root-name-dropped",
@@ -705,6 +711,7 @@ impl StepLossCode {
             Self::CsgProfileGapClosed => "csg.profile-gap-closed",
             Self::CsgDesignUnscoped => "csg.design-unscoped",
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
+            Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
@@ -934,10 +941,12 @@ impl StepLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::CsgProfileGapClosed
+            | Self::DocumentLengthUnitAssumed
             | Self::AngleUnitFactorCorrected
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
-            | Self::TorusSheetUnresolved => LossTaxonomy::DecodeDiagnostic,
+            | Self::TorusSheetUnresolved
+            | Self::TorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable
             | Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
@@ -1086,6 +1095,7 @@ mod tests {
                 "geometry.uncertainty-length-ambiguous",
                 "geometry.uncertainty-length-unresolved",
                 "geometry.document-length-unit-unresolved",
+                "geometry.document-length-unit-assumed",
                 "geometry.document-angle-unit-unresolved",
                 "geometry.line-parameter-scale-unresolved",
                 "topology.alias-root-name-dropped",
@@ -1246,6 +1256,7 @@ mod tests {
                 "csg.profile-gap-closed",
                 "csg.design-unscoped",
                 "geometry.torus-sheet-unresolved",
+                "geometry.torus-sheet-assumed",
                 "pmi.callout-text-apart",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",

@@ -424,6 +424,17 @@ pub(crate) fn lp_utf16_bytes(value: &str) -> Result<Vec<u8>, CodecError> {
     Ok(out)
 }
 
+/// Zero-fill `bytes` to `length`, or truncate it when it is longer.
+pub(crate) fn zero_fill_to(bytes: &mut Vec<u8>, length: usize) {
+    if let Some(additional) = length.checked_sub(bytes.len()) {
+        for _ in 0..additional {
+            bytes.push(0);
+        }
+    } else {
+        bytes.truncate(length);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -198,6 +198,33 @@ fn a_written_crate_layer_reads_as_its_text_layer() {
     }
 }
 
+/// A USDC layer, whose numeric arrays the writer holds beside the layer
+/// text, is the USDC layer of the USDA text the writer writes.
+#[test]
+fn a_crate_layer_is_the_crate_layer_of_the_written_text() {
+    use cadmpeg_ir::codec::write::target::TargetRequest;
+    let mut models: Vec<(String, cadmpeg_ir::CadIr)> = crate::integration_tests::fixtures()
+        .into_iter()
+        .filter_map(|(name, bytes)| {
+            let text = std::str::from_utf8(&bytes).ok()?;
+            Some((name, crate::test_support::decode(text).ir().clone()))
+        })
+        .collect();
+    models.push((
+        "graded sheet".into(),
+        super::derived_trims::graded_sheet().0,
+    ));
+    for (name, ir) in models {
+        let text = crate::test_support::encode_bytes(&ir, TargetRequest::Explicit("usda-1.0"));
+        let from_text = crate::test_support::with_context(&text, |ctx| {
+            let layer = crate::text::grammar::parse_layer(ctx, &text).expect("parse");
+            crate::usdc::write::write(&layer).expect("write").0
+        });
+        let written = crate::test_support::encode_bytes(&ir, TargetRequest::Explicit("usdc"));
+        assert!(written == from_text, "{name}");
+    }
+}
+
 /// A field whose value has no USDC form is left out of its spec and named,
 /// and the layer reads back with the rest of the spec.
 #[test]

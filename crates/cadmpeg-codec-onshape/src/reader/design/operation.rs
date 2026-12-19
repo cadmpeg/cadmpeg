@@ -362,7 +362,19 @@ fn read<'a>(
                     })
                     .map_err(|refusal| unresolved(source, refusal));
             }
-            Some("hole") => Some(dressup::hole(source, context)),
+            Some("hole") => {
+                return dressup::hole(source, context)
+                    .map(|(operation, defaulted)| {
+                        (
+                            operation,
+                            defaulted.then_some((
+                                OnshapeLossCode::HoleDefaultAssumed,
+                                dressup::HOLE_DEFAULTS,
+                            )),
+                        )
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
             Some("helix") => Some(helix::standalone(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("loft") => Some(loft(source, context)),
@@ -378,7 +390,7 @@ fn read<'a>(
             Some("mirror") => Some(solid::mirror(source, context)),
             Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
-            Some("importDerived") => Some(linked(source)),
+            Some("importDerived" | "derived") => Some(linked(source)),
             _ => None,
         };
         if let Some(typed) = typed {
@@ -394,7 +406,15 @@ fn read<'a>(
     }
     match &source.read {
         Read::Plane(plane) => offset_plane(*plane, source)
-            .map(|datum| (FeatureOperation::Datum(Box::new(datum)), None))
+            .map(|datum| {
+                (
+                    FeatureOperation::Datum(Box::new(datum)),
+                    plane.axis_assumed.then_some((
+                        OnshapeLossCode::PlaneAxisAssumed,
+                        crate::reader::planes::FACE_AXIS_ASSUMED,
+                    )),
+                )
+            })
             .map_err(|refusal| unresolved(source, refusal)),
         Read::Variable => Err(Fallback {
             operation: native(source, source.unread()),
@@ -440,6 +460,7 @@ fn native(source: &Source<'_>, native_options: NativeOptions) -> FeatureOperatio
             source.kind().unwrap_or("feature"),
         )
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("onshape:feature")),
+        marker: None,
         native_options,
         source_settings: NativeOptions::new(),
     }
@@ -727,6 +748,7 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         Limit::Amount(amount) if symmetric => Span::Symmetric {
             amount: Some(amount),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         },
         end => Span::Between {
             start: Box::new(if second {
@@ -994,6 +1016,7 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             Span::Symmetric {
                 amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             }
         }
         end => Span::Between {
@@ -1065,7 +1088,9 @@ fn axis_construction(axis: &Axis) -> Reading<Construction<kinds::Axis>> {
 
 /// An offset input on the resolved support plane (§6.2).
 fn offset_plane(
-    OffsetPlane { support, distance }: OffsetPlane,
+    OffsetPlane {
+        support, distance, ..
+    }: OffsetPlane,
     source: &Source<'_>,
 ) -> Reading<Datum> {
     let axis = |axis: [f64; 3]| {
@@ -1286,8 +1311,14 @@ fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
 }
 
 fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
+    use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::feature::{Link, StoredOrigin};
-    use cadmpeg_ir::design::selection::DefinitionRef;
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::{
+        DefinitionRef, Members, PickContext, Picked, Picks, SetSelection,
+    };
 
     let (document, version, element) = crate::reader::derived::reference(source.record)?;
     let part_studio = features::parameter(source.record, "partStudio")?;
@@ -1335,15 +1366,69 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             "mateConnectorIndexInFeature",
         ]);
     }
+    let def_ref = DefinitionRef {
+        definition: super::external_definition_id(document, version, element)?,
+        configuration: None,
+    };
+    let mut source_selection = None;
+    let mut source_settings = NativeOptions::new();
+    if let Some(captured) = &source.derived {
+        let mut picks = Vec::with_capacity(captured.bodies.len());
+        let mut bindings = Vec::with_capacity(captured.bodies.len());
+        for body in &captured.bodies {
+            let picked = Picked {
+                target: match &body.ref_topo_name {
+                    Some(topo_name) => PickTarget::Entity(topo_name.clone()),
+                    None => PickTarget::Native { within: None },
+                },
+                context: Some(PickContext::Definition(def_ref.clone())),
+                native: body.ref_native_name.clone(),
+                domain: None,
+                witness: None,
+                resolved: Some(vec![EntityRef::Body(body.ref_body_id.clone())]),
+                resolution: None,
+            };
+            let selection =
+                SetSelection {
+                    at: Anchor::Current,
+                    picks: Picks::Named(Members::new(vec![picked.clone()]).map_err(|_| {
+                        Refusal::new(Cause::Other, "duplicate derived body binding")
+                    })?),
+                    native: None,
+                };
+            let host_native = NonBlankString::new(body.host_native_key.clone())
+                .ok_or_else(|| Refusal::new(Cause::Other, "blank host derived body id"))?;
+            bindings.push(NativeOption::List(vec![
+                NativeOption::Text(Dimension::Literal(host_native)),
+                NativeOption::Selection(selection),
+            ]));
+            picks.push(picked);
+        }
+        if !picks.is_empty() {
+            source_selection = Some(SetSelection {
+                at: Anchor::Current,
+                picks: Picks::Named(
+                    Members::new(picks)
+                        .map_err(|_| Refusal::new(Cause::Other, "duplicate derived body pick"))?,
+                ),
+                native: None,
+            });
+        }
+        if !bindings.is_empty() {
+            if let Some(key) = CodecName::new(
+                &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+                "body_bindings",
+            ) {
+                source_settings.insert(key, NativeOption::List(bindings));
+            }
+        }
+    }
     Ok(FeatureOperation::Stored {
         bodies: None,
         tessellations: Vec::new(),
         origin: StoredOrigin::Linked(Box::new(Link {
-            source: None,
-            document: Some(DefinitionRef {
-                definition: super::external_definition_id(document, version, element)?,
-                configuration: None,
-            }),
+            source: source_selection,
+            document: Some(def_ref),
             transform: None,
             scale: None,
             associative: None,
@@ -1351,7 +1436,7 @@ fn linked(source: &Source<'_>) -> Reading<FeatureOperation> {
             native_ref: None,
         })),
         native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        source_settings,
     })
 }
 

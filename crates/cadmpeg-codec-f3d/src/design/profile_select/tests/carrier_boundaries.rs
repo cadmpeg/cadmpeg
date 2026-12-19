@@ -52,6 +52,7 @@ fn transition_profile_prefers_consistent_side_loops_and_combines_cap_boundaries(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };

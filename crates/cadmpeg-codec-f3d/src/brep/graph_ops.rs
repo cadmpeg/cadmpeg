@@ -101,14 +101,16 @@ fn add_dependencies<T: RewriteIdentities>(
 }
 
 impl Brep {
-    /// Retain the dependencies rooted at the selected native body selectors.
+    /// Retain the dependencies rooted at the selected native body selectors,
+    /// read as body ordinals when `ordinals`.
     pub(crate) fn retain_body_keys(
         &mut self,
         ctx: &DecodeContext<'_>,
         selected_keys: &HashSet<u64>,
+        ordinals: bool,
     ) -> Result<(), CodecError> {
         let selected: Vec<_> = self
-            .body_selectors_for(selected_keys)?
+            .body_selectors_for(selected_keys, ordinals)?
             .into_keys()
             .collect();
         self.retain_bodies(ctx, &selected)
@@ -131,7 +133,22 @@ impl Brep {
         {
             return Ok(0);
         }
-        let regions = self.sketch_region_bodies();
+        let regions = if ctx.wants_native("f3d") {
+            self.sketch_region_bodies()
+        } else {
+            let edges = self
+                .asm
+                .attributes
+                .iter()
+                .filter_map(|attribute| {
+                    let AttributeTarget::Edge(edge) = &attribute.target.entity else {
+                        return None;
+                    };
+                    super::stores_sketch_curve_link(attribute).then_some(edge.as_str())
+                })
+                .collect();
+            region_bodies(&self.asm, &edges)
+        };
         if regions.is_empty() {
             return Ok(0);
         }
@@ -216,6 +233,8 @@ impl Brep {
             self.asm.body_native_keys => |body_keys| body_keys.body.as_str();
             self.asm.wire_topologies => |wires| wires.shell.as_str();
             self.asm.unbounded_faces => |unbounded| unbounded.face.as_str();
+            self.asm.undecoded_procedural_curve_edges => |undecoded_edge| undecoded_edge.edge.as_str();
+            self.asm.approximated_procedural_curve_edges => |approximated_edge| approximated_edge.edge.as_str();
             self.asm.unknowns => |unknowns| unknowns.id().as_str();
             self.asm.procedural_surfaces => |procedural_surfaces| procedural_surfaces.0.as_str();
             self.asm.procedural_curves => |procedural_curves| procedural_curves.0.as_str();
@@ -635,7 +654,7 @@ mod tests {
             let error = if qualification {
                 brep.qualify_ids(&ctx, crate::ids::ID_FORMAT, "source")
             } else {
-                brep.retain_body_keys(&ctx, &HashSet::new())
+                brep.retain_body_keys(&ctx, &HashSet::new(), false)
             }
             .unwrap_err();
             let CodecError::ResourceLimit(first) = error else {
@@ -690,7 +709,7 @@ mod tests {
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-        brep.retain_body_keys(&ctx, &HashSet::new()).unwrap();
+        brep.retain_body_keys(&ctx, &HashSet::new(), false).unwrap();
         assert_eq!(brep.asm.procedural_surfaces.len(), 1);
         assert!(brep
             .asm

@@ -4,7 +4,7 @@
 
 use super::registry_ids::FORMAT;
 use super::{
-    classify_layers, dialect_loss, kernel_dialect_loss, F3dDialect, DECLARED_ROOT_DOCUMENT_MEMBERS,
+    dialect_loss, kernel_dialect_loss, F3dDialect, DECLARED_ROOT_DOCUMENT_MEMBERS,
     DECLARED_TOP_LEVEL_MANIFEST_VERSION,
 };
 use crate::loss::F3dLossCode;
@@ -35,7 +35,7 @@ fn duplicate_kernel_identity_is_omitted_with_a_typed_loss() {
     let mut scan = crate::container::scan(&ctx, root).unwrap();
     scan.breps.push(scan.breps[0].clone());
 
-    let (layers, losses) = classify_layers(&scan).unwrap();
+    let (layers, losses) = crate::report::classify_layers(&scan).unwrap();
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, F3dLossCode::DialectLayerCollision.kind());
     assert_eq!(

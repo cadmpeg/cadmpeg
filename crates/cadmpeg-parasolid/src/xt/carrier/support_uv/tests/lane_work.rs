@@ -150,7 +150,9 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
             ),
         ];
         let lane_work = SupportUvLaneWork::new(LANE_WORK);
-        let complete = |pending: &[_]| {
+        // The work recorded is the work charged on this thread, so the
+        // lanes run on it alone.
+        let complete_on = |pending: &[_], workers| {
             let mut ir = ir.clone();
             let support_budget = cadmpeg_core::decode::WorkBudget::new(usize::MAX);
             let coupled_support_budget = cadmpeg_core::decode::WorkBudget::new(usize::MAX);
@@ -169,11 +171,13 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
                         raises: &raises,
                         endpoint_witnesses: &mut endpoint_witnesses,
                         lane_work,
+                        workers,
                     },
                 )
             });
             (ir, exhausted.unwrap(), work)
         };
+        let complete = |pending: &[_]| complete_on(pending, 1);
         let (_, off_exhausted, off_work) = complete(&pending[..1]);
         let (_, _, on_work) = complete(&pending[1..]);
         let (ir, exhausted, work) = complete(&pending);
@@ -194,6 +198,9 @@ fn a_support_uv_lane_that_spends_its_work_leaves_a_later_lane_its_own() {
         };
         assert!(!completed(0));
         assert!(completed(1));
+        let (on_workers, exhausted_on_workers, _) = complete_on(&pending, 4);
+        assert_eq!(exhausted_on_workers, exhausted);
+        assert_eq!(on_workers.geometry, ir.geometry);
         assert!(geometry_ctx.resource_refusal().is_none());
     });
 }

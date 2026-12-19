@@ -261,7 +261,10 @@ fn projects_thicken_with_native_selection_thickness_and_ordered_results() {
     let (operation, result) = generated_thicken(|_, _| {}, DecodePolicy::service())
         .expect("thicken candidate")
         .expect("thicken projection");
-    let Operation::Thicken { faces, thickness } = operation else {
+    let Operation::Thicken {
+        faces, thickness, ..
+    } = operation
+    else {
         panic!("thicken operation")
     };
     assert!(
@@ -288,7 +291,10 @@ fn projects_thicken_with_native_selection_thickness_and_ordered_results() {
         );
     }
     let family = owner::FeatureFamily::Thicken;
-    assert_eq!(family.class_ids(), &[owner::THICKEN_CLASS_ID]);
+    assert_eq!(
+        family.class_ids(),
+        &[owner::THICKEN_CLASS_ID, owner::THICKEN_SURFACE_CLASS_ID]
+    );
     assert_eq!(family.output_slot(&super::test_feature(100, 18, &[])), 15);
 }
 
@@ -560,6 +566,7 @@ fn retained_offset_selection_loss_requires_a_thicken_source() {
     let operations = BTreeMap::from([(
         node.record.clone(),
         Operation::OffsetFaces {
+            unread_controls: false,
             faces: FaceRead::Native("inventor:synthetic-selection".into()),
             distance: Length::new(4.0).expect("offset"),
         },

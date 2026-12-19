@@ -220,10 +220,7 @@ fn taken<'a>(
         .values()
         .filter_map(|parameter| Some((&parameter.id, parameter.name.as_ref()?.as_str())))
         .collect::<HashMap<_, _>>();
-    let vocabulary = scoped
-        .values()
-        .filter_map(|parameter| Some((parameter.name.as_ref()?.as_str(), &parameter.id)))
-        .collect::<HashMap<&str, &ParameterId>>();
+    let vocabulary = super::Vocabulary::new(scoped.values().copied());
     let differs = |parameter: &DesignParameter, value: &Option<ParameterValue>| {
         let typed = |value: &Option<ParameterValue>| {
             value
@@ -254,9 +251,9 @@ fn taken<'a>(
         }
         let text = match &expression {
             Some(expression) => {
-                let Some(text) = spelled(expression, &names).filter(|text| {
-                    &super::expression(text, parameter.kind.as_ref(), &vocabulary) == expression
-                }) else {
+                let Some(text) = spelled(expression, &names)
+                    .filter(|text| &vocabulary.expression(text, parameter) == expression)
+                else {
                     continue;
                 };
                 Some(text)

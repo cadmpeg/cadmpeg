@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact bounds of closed surface domains.
 
-mod spindle;
+pub(super) mod spindle;
 
 use std::f64::consts::TAU;
 
@@ -18,7 +18,7 @@ use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
 
 use super::Builder;
 use crate::geometry;
-use crate::writer::{refs, Ref};
+use crate::writer::{push_ref, push_refs, Ref, StepEmit};
 
 #[derive(Clone)]
 pub(super) enum ClosedBound {
@@ -125,96 +125,137 @@ impl Builder<'_> {
             Ok(None)
         }
     }
+}
 
-    pub(super) fn emit_closed_bound(
-        &mut self,
-        bound: ClosedBound,
-        surface: Ref,
-        flag: &str,
-    ) -> Option<Vec<Ref>> {
-        match bound {
-            ClosedBound::Stated => Some(Vec::new()),
-            ClosedBound::Spindle(spindle) => self.emit_spindle_bound(&spindle, surface, flag),
-            ClosedBound::Poles(poles) => Some(
-                poles
-                    .into_iter()
-                    .map(|point| {
-                        let point = geometry::point(&mut self.emitter, point);
-                        let vertex = self.emitter.emit("VERTEX_POINT", &format!("'',{point}"));
-                        let lp = self.emitter.emit("VERTEX_LOOP", &format!("'',{vertex}"));
-                        self.emitter.emit("FACE_BOUND", &format!("'',{lp},{flag}"))
+pub(super) fn emit_closed_bound(
+    e: &mut impl StepEmit,
+    bound: &ClosedBound,
+    surface: Ref,
+    flag: &str,
+) -> Option<Vec<Ref>> {
+    match bound {
+        ClosedBound::Stated => Some(Vec::new()),
+        ClosedBound::Spindle(_) => None,
+        ClosedBound::Poles(poles) => Some(
+            poles
+                .iter()
+                .map(|&point| {
+                    let point = geometry::point(e, point);
+                    let vertex = e.emit_entity("VERTEX_POINT", |out| {
+                        out.push_str("'',");
+                        push_ref(out, point);
+                    });
+                    let lp = e.emit_entity("VERTEX_LOOP", |out| {
+                        out.push_str("'',");
+                        push_ref(out, vertex);
+                    });
+                    e.emit_entity("FACE_BOUND", |out| {
+                        out.push_str("'',");
+                        push_ref(out, lp);
+                        out.push(',');
+                        out.push_str(flag);
                     })
-                    .collect(),
-            ),
-            ClosedBound::Seams(seams) => self
-                .emit_closed_seams(&seams, surface, flag)
-                .map(|bound| vec![bound]),
+                })
+                .collect(),
+        ),
+        ClosedBound::Seams(seams) => {
+            emit_closed_seams(e, seams, surface, flag).map(|bound| vec![bound])
         }
     }
+}
 
-    fn emit_closed_seams(&mut self, seams: &Seams, surface: Ref, flag: &str) -> Option<Ref> {
-        let point = geometry::point(&mut self.emitter, seams.point);
-        let vertex = self.emitter.emit("VERTEX_POINT", &format!("'',{point}"));
-        let [[u0, u1], [v0, v1]] = seams.domain;
-        let traces = [
-            [
-                (Point2::new(0.0, v0), Point2::new(1.0, 0.0)),
-                (Point2::new(0.0, v1), Point2::new(1.0, 0.0)),
-            ],
-            [
-                (Point2::new(u1, 0.0), Point2::new(0.0, 1.0)),
-                (Point2::new(u0, 0.0), Point2::new(0.0, 1.0)),
-            ],
-        ];
-        let context = self.pcurve_context();
-        let mut edges = Vec::new();
-        for (curve, traces) in seams.curves.iter().zip(traces) {
-            let curve = geometry::curve(&mut self.emitter, curve)?;
-            let mut pcurves = Vec::new();
-            for (origin, direction) in traces {
-                let trace = LinePcurve::try_new(origin, direction).ok()?;
-                let trace = geometry::pcurve(&mut self.emitter, &PcurveGeometry::Line(trace))?;
-                let representation = self.emitter.emit(
-                    "DEFINITIONAL_REPRESENTATION",
-                    &format!("'',({trace}),{context}"),
-                );
-                pcurves.push(
-                    self.emitter
-                        .emit("PCURVE", &format!("'',{surface},{representation}")),
-                );
-            }
-            let seam = self.emitter.emit(
-                "SEAM_CURVE",
-                &format!("'',{curve},{},.CURVE_3D.", refs(&pcurves)),
-            );
-            let edge = self
-                .emitter
-                .emit("EDGE_CURVE", &format!("'',{vertex},{vertex},{seam},.T."));
-            edges.push((edge, pcurves));
+fn emit_closed_seams(
+    e: &mut impl StepEmit,
+    seams: &Seams,
+    surface: Ref,
+    flag: &str,
+) -> Option<Ref> {
+    let point = geometry::point(e, seams.point);
+    let vertex = e.emit_entity("VERTEX_POINT", |out| {
+        out.push_str("'',");
+        push_ref(out, point);
+    });
+    let [[u0, u1], [v0, v1]] = seams.domain;
+    let traces = [
+        [
+            (Point2::new(0.0, v0), Point2::new(1.0, 0.0)),
+            (Point2::new(0.0, v1), Point2::new(1.0, 0.0)),
+        ],
+        [
+            (Point2::new(u1, 0.0), Point2::new(0.0, 1.0)),
+            (Point2::new(u0, 0.0), Point2::new(0.0, 1.0)),
+        ],
+    ];
+    let context = e.pcurve_context();
+    let mut edges = Vec::new();
+    for (curve, traces) in seams.curves.iter().zip(traces) {
+        let curve = geometry::curve(e, curve)?;
+        let mut pcurves = Vec::new();
+        for (origin, direction) in traces {
+            let trace = LinePcurve::try_new(origin, direction).ok()?;
+            let trace = geometry::pcurve(e, &PcurveGeometry::Line(trace))?;
+            let representation = e.emit_entity("DEFINITIONAL_REPRESENTATION", |out| {
+                out.push_str("'',(");
+                push_ref(out, trace);
+                out.push_str("),");
+                push_ref(out, context);
+            });
+            pcurves.push(e.emit_entity("PCURVE", |out| {
+                out.push_str("'',");
+                push_ref(out, surface);
+                out.push(',');
+                push_ref(out, representation);
+            }));
         }
-        let order = if seams.forward {
-            [(0, 0, true), (1, 0, true), (0, 1, false), (1, 1, false)]
-        } else {
-            [(1, 1, true), (0, 1, true), (1, 0, false), (0, 0, false)]
-        };
-        let uses = order
-            .into_iter()
-            .map(|(edge, trace, forward)| {
-                let sense = if forward { ".T." } else { ".F." };
-                self.emitter.emit(
-                    "SEAM_EDGE",
-                    &format!("'',*,*,{},{sense},{}", edges[edge].0, edges[edge].1[trace]),
-                )
-            })
-            .collect::<Vec<_>>();
-        let lp = self
-            .emitter
-            .emit("EDGE_LOOP", &format!("'',{}", refs(&uses)));
-        Some(
-            self.emitter
-                .emit("FACE_OUTER_BOUND", &format!("'',{lp},{flag}")),
-        )
+        let seam = e.emit_entity("SEAM_CURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, curve);
+            out.push(',');
+            push_refs(out, &pcurves);
+            out.push_str(",.CURVE_3D.");
+        });
+        let edge = e.emit_entity("EDGE_CURVE", |out| {
+            out.push_str("'',");
+            push_ref(out, vertex);
+            out.push(',');
+            push_ref(out, vertex);
+            out.push(',');
+            push_ref(out, seam);
+            out.push_str(",.T.");
+        });
+        edges.push((edge, pcurves));
     }
+    let order = if seams.forward {
+        [(0, 0, true), (1, 0, true), (0, 1, false), (1, 1, false)]
+    } else {
+        [(1, 1, true), (0, 1, true), (1, 0, false), (0, 0, false)]
+    };
+    let uses = order
+        .into_iter()
+        .map(|(edge, trace, forward)| {
+            let sense = if forward { ".T." } else { ".F." };
+            let edge_ref = edges[edge].0;
+            let pcurve_ref = edges[edge].1[trace];
+            e.emit_entity("SEAM_EDGE", |out| {
+                out.push_str("'',*,*,");
+                push_ref(out, edge_ref);
+                out.push(',');
+                out.push_str(sense);
+                out.push(',');
+                push_ref(out, pcurve_ref);
+            })
+        })
+        .collect::<Vec<_>>();
+    let lp = e.emit_entity("EDGE_LOOP", |out| {
+        out.push_str("'',");
+        push_refs(out, &uses);
+    });
+    Some(e.emit_entity("FACE_OUTER_BOUND", |out| {
+        out.push_str("'',");
+        push_ref(out, lp);
+        out.push(',');
+        out.push_str(flag);
+    }))
 }
 
 fn domain(knots: &[f64], degree: u32, count: usize) -> Option<[f64; 2]> {

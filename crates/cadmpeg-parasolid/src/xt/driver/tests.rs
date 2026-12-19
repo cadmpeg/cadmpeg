@@ -290,6 +290,7 @@ fn surface_curve_fixture() -> (
     .expect("a surface-curve state");
     let view = crate::xt::graph::StreamView {
         source: &[],
+        primary: None,
         graph: std::rc::Rc::new(crate::xt::topology::Graph::default()),
         offset_surfaces: Vec::new(),
         blend_surfaces: Vec::new(),

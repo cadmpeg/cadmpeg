@@ -177,7 +177,19 @@ fn a_group_takes_the_edges_that_its_records_show() {
     .unwrap()
     .into_groups();
     let mut bound = groups.clone();
-    super::group_edges::bind(&mut bound, &resolved, &[], &identities);
+    super::group_edges::bind(
+        &mut bound,
+        &super::group_edges::BindInputs {
+            scopes: &scopes,
+            histories: &[],
+            scope_histories: &std::collections::HashMap::default(),
+            selected: &resolved,
+            operands: &[],
+            identities: &identities,
+            equal_radius_blend_groups: &std::collections::HashSet::default(),
+        },
+        &mut Vec::new(),
+    );
     let selected = bound[0].selected.as_ref().expect("selected edges");
     assert_eq!(selected.state_id, 7);
     assert_eq!(selected.slots, [17, 19]);
@@ -1831,6 +1843,8 @@ fn sweep_recipe_edge_requires_incidence_and_two_reference_faces() {
 }
 
 mod candidate_intersection;
+
+mod fillet_selection_evidence;
 
 mod first_side_pairs;
 

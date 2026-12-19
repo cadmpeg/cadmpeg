@@ -447,13 +447,13 @@ fn decode_places_complete_positional_torus() {
         let major_radius = torus_surface.major_radius().get();
         let minor_radius = torus_surface.minor_radius().get();
                     (center.x - 1.0).abs() < EPS_ANALYTIC_FRAME
-                        && (center.y - 16.74).abs() < EPS_ANALYTIC_FRAME
+                        && (center.y + 16.74).abs() < EPS_ANALYTIC_FRAME
                         && center.z.abs() < EPS_ANALYTIC_FRAME
                         && axis.x.abs() < EPS_ANALYTIC_FRAME
                         && axis.y.abs() < EPS_ANALYTIC_FRAME
                         && (axis.z - 1.0).abs() < EPS_ANALYTIC_FRAME
                         && (ref_direction.x + 0.999_899_554_583_406_1).abs() < EPS_ANALYTIC_FRAME
-                        && (ref_direction.y - 0.014_173_240_416_574_131).abs() < EPS_ANALYTIC_FRAME
+                        && (ref_direction.y + 0.014_173_240_416_574_131).abs() < EPS_ANALYTIC_FRAME
                         && ref_direction.z.abs() < EPS_ANALYTIC_FRAME
                         && (major_radius - 4.45).abs() < EPS_ANALYTIC_FRAME
                         && (minor_radius - 0.5).abs() < EPS_ANALYTIC_FRAME

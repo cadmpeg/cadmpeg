@@ -8,7 +8,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, Sketch, SketchPlane};
 use cadmpeg_ir::design::ops::swept::Revolve;
-use cadmpeg_ir::design::options::{BodyForm, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BodyForm, LoopNesting, SymmetricMeasure};
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
@@ -42,15 +42,21 @@ fn world_point(frame: &cadmpeg_ir::design::construction::FrameValue, p: [f64; 2]
 fn profile_sign(
     ir: &CadIr,
     sketch: &Sketch,
-    profile: &cadmpeg_ir::design::options::ProfileRef,
+    revolve: &Revolve,
     origin: Point3,
     axis: Vector3,
 ) -> Result<bool, CodecError> {
     let frame = frame(sketch)?;
     let normal = Vector3::from(frame.z_axis);
     let arrangement = Arrangement::new(&ir.design.sketch_entities, &sketch.id).map_err(refuse)?;
-    let taken = arrangement.taken(profile).map_err(refuse)?;
     let faces = arrangement.faces().map_err(refuse)?;
+    let taken = if revolve.loops == Some(LoopNesting::EveryLevel) {
+        vec![(0..faces.faces().len()).collect()]
+    } else {
+        arrangement
+            .taken_in(&revolve.profile, sketch)
+            .map_err(refuse)?
+    };
     for index in taken.into_iter().flatten() {
         let face = faces
             .faces()
@@ -91,7 +97,12 @@ fn profile_sign(
                     end,
                 }) => {
                     let p = center.get();
-                    [start.get(), end.get(), start.get().midpoint(end.get())]
+                    let start = start.get();
+                    // The sample is the counter-clockwise mid-turn. The mean of
+                    // the stored angles lies off that turn when the end comes
+                    // before the start.
+                    let sweep = super::sketch::ccw_sweep(start, end.get());
+                    [start, start + sweep / 2.0, start + sweep]
                         .into_iter()
                         .map(|a| [p.u + radius.get() * a.cos(), p.v + radius.get() * a.sin()])
                         .collect()
@@ -145,13 +156,11 @@ pub(super) fn record(
     name: &str,
     suppressed: bool,
 ) -> Result<Value, CodecError> {
-    if revolve.loops.is_some()
-        || revolve.fit.is_some()
-        || !matches!(revolve.output.body, None | Some(BodyForm::Solid))
-    {
+    if revolve.fit.is_some() || !matches!(revolve.output.body, None | Some(BodyForm::Solid)) {
         return Err(refuse("has unsupported options"));
     }
-    let (sketch, sketch_id, profiles) = super::extrude::profile(ir, lineage, &revolve.profile)?;
+    let (sketch, sketch_id, profiles) =
+        super::extrude::profile(ir, lineage, &revolve.profile, revolve.loops)?;
     let construction = revolve.axis.as_ref().ok_or_else(|| refuse("has no axis"))?;
     let mut reversed = false;
     for step in &construction.after {
@@ -272,7 +281,7 @@ pub(super) fn record(
     let sign_reversed = profile_sign(
         ir,
         sketch,
-        &revolve.profile,
+        revolve,
         axis_origin,
         axis_dir.scale(if reversed { -1.0 } else { 1.0 }),
     )?;
@@ -325,6 +334,7 @@ pub(super) fn record(
         Some(Span::Symmetric {
             amount: Some(value),
             measure: Some(measure),
+            limit: None,
         }) => {
             let text = angle(value)?;
             result["angle"] = json!(if *measure == SymmetricMeasure::PerSide {
@@ -338,4 +348,21 @@ pub(super) fn record(
     }
     super::extrude::set_targets(&mut result, lineage, revolve.output.boolean.as_ref())?;
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+    #[test]
+    fn a_clockwise_stored_arc_samples_the_long_turn() {
+        let start = FRAC_PI_2;
+        let sweep = super::super::sketch::ccw_sweep(start, 0.0);
+        let mid = (start + sweep / 2.0).rem_euclid(TAU);
+        assert!((sweep - 3.0 * FRAC_PI_2).abs() <= super::PROFILE_AXIS_SIGN_TOLERANCE);
+        assert!((mid - (PI + FRAC_PI_4)).abs() <= super::PROFILE_AXIS_SIGN_TOLERANCE);
+        assert!(mid - FRAC_PI_4 > 1.0);
+        assert_eq!(super::super::sketch::ccw_sweep(0.0, TAU), 0.0);
+        assert_eq!(super::super::sketch::ccw_sweep(0.0, FRAC_PI_2), FRAC_PI_2);
+    }
 }

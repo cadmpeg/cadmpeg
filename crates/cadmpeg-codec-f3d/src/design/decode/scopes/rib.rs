@@ -4,8 +4,9 @@
 use super::shared_frames::marked_record_reference;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{
-    rib_scope_head as rib_head, rib_scope_tail as tail, rib_wall_controls as wall,
-    web_scope_head as web_head,
+    rib_scope_head as rib_head, rib_scope_head_no_block as rib_no_block_head,
+    rib_scope_tail as tail, rib_wall_controls as wall, web_scope_head as web_head,
+    web_scope_head_no_block as web_no_block_head,
 };
 use crate::records::feature::rib::DesignRibOperation;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -25,6 +26,8 @@ const EXTENT_BY_DEPTH: u32 = 1;
 
 /// The head offsets of one scope form.
 struct Head {
+    property_presence: u8,
+    zero_word: Option<usize>,
     extended: Option<usize>,
     one_word: usize,
     first_curve: usize,
@@ -34,6 +37,8 @@ struct Head {
 }
 
 const RIB_HEAD: Head = Head {
+    property_presence: rib_head::PROPERTY_PRESENCE_VALUE,
+    zero_word: Some(rib_head::ZERO_WORD),
     extended: None,
     one_word: rib_head::ONE_WORD,
     first_curve: rib_head::FIRST_CURVE,
@@ -42,13 +47,37 @@ const RIB_HEAD: Head = Head {
     len: rib_head::LEN,
 };
 
+const RIB_NO_BLOCK_HEAD: Head = Head {
+    property_presence: rib_no_block_head::PROPERTY_PRESENCE_VALUE,
+    zero_word: None,
+    extended: None,
+    one_word: rib_no_block_head::ONE_WORD,
+    first_curve: rib_no_block_head::FIRST_CURVE,
+    group_marker: rib_no_block_head::GROUP_MARKER,
+    group_count: rib_no_block_head::GROUP_COUNT,
+    len: rib_no_block_head::LEN,
+};
+
 const WEB_HEAD: Head = Head {
+    property_presence: web_head::PROPERTY_PRESENCE_VALUE,
+    zero_word: Some(web_head::ZERO_WORD),
     extended: Some(web_head::EXTENDED),
     one_word: web_head::ONE_WORD,
     first_curve: web_head::FIRST_CURVE,
     group_marker: web_head::GROUP_MARKER,
     group_count: web_head::GROUP_COUNT,
     len: web_head::LEN,
+};
+
+const WEB_NO_BLOCK_HEAD: Head = Head {
+    property_presence: web_no_block_head::PROPERTY_PRESENCE_VALUE,
+    zero_word: None,
+    extended: Some(web_no_block_head::EXTENDED),
+    one_word: web_no_block_head::ONE_WORD,
+    first_curve: web_no_block_head::FIRST_CURVE,
+    group_marker: web_no_block_head::GROUP_MARKER,
+    group_count: web_no_block_head::GROUP_COUNT,
+    len: web_no_block_head::LEN,
 };
 
 /// The prefix of a `Rib` or `Web` scope whose type registration and every
@@ -58,9 +87,17 @@ pub(super) fn decode(
     scope: &DesignParameterScope,
     types: &HashMap<u64, (&str, u32)>,
 ) -> Option<DesignRibOperation> {
-    let (guid, version, head) = match scope.kind() {
-        DesignFeatureKind::Rib => (RIB_TYPE_GUID, RIB_TYPE_VERSION, RIB_HEAD),
-        DesignFeatureKind::Web => (WEB_TYPE_GUID, WEB_TYPE_VERSION, WEB_HEAD),
+    let (guid, version, heads) = match scope.kind() {
+        DesignFeatureKind::Rib => (
+            RIB_TYPE_GUID,
+            RIB_TYPE_VERSION,
+            [RIB_HEAD, RIB_NO_BLOCK_HEAD],
+        ),
+        DesignFeatureKind::Web => (
+            WEB_TYPE_GUID,
+            WEB_TYPE_VERSION,
+            [WEB_HEAD, WEB_NO_BLOCK_HEAD],
+        ),
         _ => return None,
     };
     let (stored_guid, stored_version) = types.get(&u64::from(scope.record_index))?;
@@ -82,10 +119,17 @@ pub(super) fn decode(
             })
     };
 
-    if bytes.get(at(rib_head::ZERO_RUN)?..at(rib_head::MARKER)?)?
-        != [0; rib_head::MARKER - rib_head::ZERO_RUN]
-        || *bytes.get(at(rib_head::MARKER)?)? != rib_head::MARKER_VALUE
-        || View::u32_le_at(bytes, at(rib_head::ZERO_WORD)?)? != rib_head::ZERO_WORD_VALUE
+    let presence = *bytes.get(at(rib_head::PROPERTY_PRESENCE)?)?;
+    let head = heads
+        .into_iter()
+        .find(|head| head.property_presence == presence)?;
+    let empty_block = match head.zero_word {
+        Some(offset) => View::u32_le_at(bytes, at(offset)?)? == rib_head::ZERO_WORD_VALUE,
+        None => true,
+    };
+    if bytes.get(at(rib_head::ZERO_RUN)?..at(rib_head::PROPERTY_PRESENCE)?)?
+        != [0; rib_head::PROPERTY_PRESENCE - rib_head::ZERO_RUN]
+        || !empty_block
         || View::u32_le_at(bytes, at(head.one_word)?)? != rib_head::ONE_WORD_VALUE
         || *bytes.get(at(head.group_marker)?)? != rib_head::GROUP_MARKER_VALUE
     {

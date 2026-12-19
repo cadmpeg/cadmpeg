@@ -32,7 +32,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
-use crate::decode::geometry_admission::Note;
+use crate::geometry_admission::Note;
 use crate::history::stored_states::{Blob, Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -53,6 +53,7 @@ mod hidden_bodies;
 mod member_bindings;
 mod native_carry;
 mod revision_changes;
+mod suppressed_groups;
 
 fn point(name: &str, x: f64) -> Point {
     Point::new(
@@ -169,12 +170,14 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
         _ if name.starts_with("cut") => FeatureOperation::Native {
             kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
+            marker: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
         _ if name.starts_with("component") => FeatureOperation::Native {
             kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "NewComponent")
                 .expect("a codec name"),
+            marker: None,
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         },
@@ -280,7 +283,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let scope_histories = std::collections::HashMap::new();
     let history_owners = std::collections::HashMap::new();
     let walk = super::super::Walk {
-        scan: &scan,
+        histories: crate::design_v11::states::HistorySource::Member(&scan),
         scope_histories: &scope_histories,
         history_owners: &history_owners,
         fidelity: &fidelity,
@@ -578,7 +581,7 @@ fn walks(
         .map(EntityRef::id)
         .collect::<std::collections::HashSet<_>>();
     let records = Current::new(current.records());
-    let native = std::cell::OnceCell::new();
+    let native = std::sync::OnceLock::new();
     let mut reach = Reach::default();
     let mut out = Vec::new();
     for (at, read) in reads.iter().enumerate() {
@@ -753,7 +756,7 @@ fn run_stopping(
         ir: &design.ir,
         fidelity,
     };
-    let walks = walks(
+    let mut walks = walks(
         stopping.then_some(&stops),
         reads,
         &histories,
@@ -773,7 +776,6 @@ fn run_stopping(
         wants: &wants,
         histories: &histories,
         heads: &heads,
-        reads: &walks,
         held: &held,
         owners: &owners,
         consumed,
@@ -786,6 +788,7 @@ fn run_stopping(
     let mut stops = Vec::new();
     let mut marks = Marks::new();
     let mut reader = Reader {
+        workers: 1,
         projected_ends: 0,
         ctx: &ctx,
         ir: &design.ir,
@@ -799,7 +802,14 @@ fn run_stopping(
     };
     stops.extend(
         reader
-            .emit(&chain, None, &mut marks, &mut evaluations, &mut carried)
+            .emit(
+                &chain,
+                &mut walks,
+                None,
+                &mut marks,
+                &mut evaluations,
+                &mut carried,
+            )
             .expect("the states emit"),
     );
     losses.extend(
@@ -1310,7 +1320,7 @@ fn the_states_after_the_last_item_that_moves_occurrences_take_no_pose_loss() {
 }
 
 #[test]
-fn an_item_followed_only_by_stateless_items_holds_the_current_state() {
+fn a_stored_state_before_a_stateless_suffix_keeps_its_feature_key() {
     let stored = [Stored {
         name: "BREP.x",
         states: &[1, 2],
@@ -1330,9 +1340,11 @@ fn an_item_followed_only_by_stateless_items_holds_the_current_state() {
         &no_fidelity(),
     );
     assert!(outcome.losses.is_empty(), "{:#?}", outcome.losses);
-    let [a] = outcome.evaluations.as_slice() else {
-        panic!("one evaluation: {:#?}", outcome.evaluations);
+    let [b, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
     };
+    assert_eq!(b.of, after("b"));
+    assert_eq!(content(b).0, &StateBase::Current(design.scope.at.clone()));
     assert_eq!(a.of, after("a"));
     let design = self::design(&["a", "u", "group"], "group", Vec::new());
     let outcome = run(
@@ -1502,6 +1514,7 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
 fn a_grounding_and_a_rigid_group_change_no_state() {
     let native = |kind| FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), kind).expect("a codec name"),
+        marker: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };
@@ -1955,3 +1968,4 @@ fn a_member_scope_reads_the_histories_of_its_own_document() {
 }
 
 mod current_body;
+mod geometric_relationship;

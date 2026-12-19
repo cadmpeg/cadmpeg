@@ -82,8 +82,13 @@ const COLON_NAMESPACES: [&str; 2] = ["export", "measure"];
 ///   `shared/<taxonomy>` for a code of the shared taxonomy.
 #[must_use]
 pub fn code_name(kind: &LossKind) -> String {
-    let namespace = kind.namespace();
-    let code = kind.local_code();
+    code_name_in(kind.namespace(), kind.local_code())
+}
+
+/// The [`code_name`] of the local code `code` in `namespace`. A code of the
+/// shared taxonomy has the namespace `shared` and its taxonomy name as code.
+#[must_use]
+pub fn code_name_in(namespace: &str, code: &str) -> String {
     if COLON_NAMESPACES.contains(&namespace) {
         format!("{namespace}:{code}")
     } else if BARE_SHARED_CODES.iter().any(|(shared, _)| *shared == code) {

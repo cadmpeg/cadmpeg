@@ -129,7 +129,15 @@ fn check(
         }
     }
     let mut entity_dispositions = BTreeMap::new();
-    let mut charged = Charged::default();
+    let mut charged = Charged {
+        face_names: losses
+            .iter()
+            .filter(|loss| loss.starts_with("IGES face name "))
+            .filter_map(|loss| loss.rsplit_once(": "))
+            .map(|(_, face)| face.to_owned())
+            .collect(),
+        ..Charged::default()
+    };
     let mut sequences = Vec::new();
     for record in arenas.get("entities").into_iter().flatten() {
         let disposition = of("entities", record.id());
@@ -935,6 +943,7 @@ fn a_body_name_written_on_a_trimmed_surface_restates_the_shell_name() {
         ("iges:entity:directory#25", NativeDisposition::Dropped),
         ("iges:entity:directory#27", NativeDisposition::Regenerated),
         ("iges:entity:directory#23", NativeDisposition::Dropped),
+        ("iges:entity:directory#21", NativeDisposition::Regenerated),
     ] {
         assert_eq!(
             checked.native.disposition("iges", "entities", id),
@@ -942,6 +951,36 @@ fn a_body_name_written_on_a_trimmed_surface_restates_the_shell_name() {
             "{id}"
         );
     }
+    let face_names = checked
+        .losses
+        .iter()
+        .filter(|loss| loss.starts_with("IGES face name "))
+        .collect::<Vec<_>>();
+    assert_eq!(face_names.len(), 1, "{:#?}", checked.losses);
+    let named = |ir: &cadmpeg_ir::CadIr| {
+        (
+            ir.geometry
+                .faces
+                .iter()
+                .filter_map(|face| face.name.clone())
+                .collect::<Vec<_>>(),
+            ir.geometry
+                .bodies
+                .iter()
+                .filter_map(|body| body.name.clone())
+                .collect::<Vec<_>>(),
+        )
+    };
+    assert_eq!(
+        named(&checked.source),
+        (vec!["FACENAME".to_owned()], vec!["BODYNAME".to_owned()])
+    );
+    assert_eq!(
+        named(&checked.output),
+        (Vec::new(), vec!["BODYNAME".to_owned()])
+    );
+    assert!(face_names[0]
+        .contains("the Type 143 or 144 that writes the face states the name of its sheet body"));
 }
 
 /// A free line whose Directory status blanks it.

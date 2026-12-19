@@ -435,6 +435,9 @@ pub(super) fn validate_sketch_relation_owners(ctx: &Ctx, findings: &mut Vec<Find
             pair.loci()[0].geometry_index(),
             pair.loci()[1].geometry_index(),
         ] {
+            if !owned_sketch_records.contains(&(native_stream, member)) {
+                continue;
+            }
             if relation_owners
                 .insert((native_stream, member), owner)
                 .is_some_and(|existing| existing != owner)
@@ -455,6 +458,9 @@ pub(super) fn validate_sketch_relation_owners(ctx: &Ctx, findings: &mut Vec<Find
             .map(|locus| locus.geometry_record_index)
             .chain(group.loci.iter().map(|locus| locus.returned.value))
         {
+            if !owned_sketch_records.contains(&(native_stream, member)) {
+                continue;
+            }
             if relation_owners
                 .insert((native_stream, member), group.owner_reference)
                 .is_some_and(|existing| existing != group.owner_reference)
@@ -481,9 +487,11 @@ pub(super) fn validate_sketch_relation_owners(ctx: &Ctx, findings: &mut Vec<Find
         let Some(owner) = owner else {
             continue;
         };
-        if relation_owners
-            .insert((native_stream, pair.loci()[1].geometry_index()), owner)
-            .is_some_and(|existing| existing != owner)
+        let member = pair.loci()[1].geometry_index();
+        if owned_sketch_records.contains(&(native_stream, member))
+            && relation_owners
+                .insert((native_stream, member), owner)
+                .is_some_and(|existing| existing != owner)
         {
             emit_sketch_relation_finding(
                 findings,
