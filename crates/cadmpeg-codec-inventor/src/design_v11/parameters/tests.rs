@@ -32,7 +32,6 @@ fn project_parameters(parameters: &[ReadParameter]) -> CadIr {
         &ctx,
         &mut ir,
         parameters,
-        &[],
         super::super::ParameterRecords::default(),
     )
     .expect("projection");
@@ -175,7 +174,6 @@ fn declared_unit_joins_native_parameter_and_unit_records() {
         &ctx,
         &mut ir,
         &[read],
-        &[],
         super::super::ParameterRecords::default(),
     )
     .expect("projection");
@@ -247,10 +245,8 @@ fn a_parameter_is_placed_by_its_table_member_list() {
             &ctx,
             &mut ir,
             &admitted,
-            &[],
             super::super::ParameterRecords {
                 parameters: &[first.clone(), second.clone()],
-                text_parameters: &[],
                 tables,
             },
         )

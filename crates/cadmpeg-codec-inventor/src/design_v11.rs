@@ -45,7 +45,6 @@ mod sweep;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ParameterRecords<'a> {
     pub(crate) parameters: &'a [crate::design::PmDcParameter],
-    pub(crate) text_parameters: &'a [crate::design::PmDcTextParameter],
     pub(crate) tables: &'a [crate::design::scope::PmDcParameterTable],
 }
 
@@ -54,7 +53,6 @@ pub(crate) struct ParameterRecords<'a> {
 #[derive(Clone, Copy)]
 pub(crate) struct Reads<'a> {
     pub(crate) parameters: &'a [crate::design::ReadParameter],
-    pub(crate) text_parameters: &'a [crate::design::ReadTextParameter],
     pub(crate) sketches: &'a crate::sketch::read::SketchReads,
     /// The history nodes, and the operation records keyed by their record id.
     pub(crate) nodes: Nodes<'a>,
@@ -64,7 +62,6 @@ impl Reads<'static> {
     /// Nothing read. A test that builds nothing passes this.
     pub(crate) const EMPTY: Self = Self {
         parameters: &[],
-        text_parameters: &[],
         sketches: &crate::sketch::read::SketchReads::EMPTY,
         nodes: Nodes::EMPTY,
     };
@@ -93,7 +90,7 @@ pub(crate) fn project(
     let parameters = records.parameters;
     let has_rules = !features.sheet_metal_styles.is_empty();
     project_history(ctx, ir, reads, has_rules, losses)?;
-    parameters::project(ctx, ir, reads.parameters, reads.text_parameters, records)?;
+    parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads)?);
     sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
     finish(

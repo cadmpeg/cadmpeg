@@ -756,9 +756,9 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 ### DE-56. Text parameter records
 
-**Question.** Does the record layout read for a text parameter hold in every segment major version, what does the u32 word between the name and the text state, and does a parameter table list a text parameter in its member list and name map?
+**Question.** What does a record of type `25b16783d011f8d10008cabc0663dc09` store, and does a parameter table list it in its member list and name map?
 
-**Known.** A record of type `25b16783d011f8d10008cabc0663dc09` is read as the content header of section 12, a counted UTF-16LE name, a u32 flag, and a counted UTF-16LE text, and transfers with the kind `text` under the owner its parameter table establishes, the same rule as a numeric parameter. The reading rests on the record layout only and is charged `parameter.text-layout-assumed`. No file the decoder was checked against holds a record of this type, so the layout, the flag word, and the table membership are unconfirmed.
+**Known.** No file the decoder was checked against holds a record of this type. The decoder reads no record of type `25b16783d011f8d10008cabc0663dc09`: it keeps its stored bytes with its identity, and no layout, flag word, table membership, or ownership rule is stated for it.
 
 **Need.** A part that holds a text parameter, saved in two releases with only the text changed between saves. Compare the record bytes, the flag word, and the parameter table member list and name map to confirm the layout and the ownership rule.
 

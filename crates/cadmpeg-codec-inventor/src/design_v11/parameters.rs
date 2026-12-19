@@ -19,7 +19,7 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::CadIr;
 
 use crate::design::scope::PmDcParameterTable;
-use crate::design::{PmDcUnitDimension, ReadParameter, ReadTextParameter};
+use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::record_identity::{Located, RecordPayload};
 
 /// States the part's parameters from `admitted`, each read from its
@@ -30,14 +30,9 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     admitted: &[ReadParameter],
-    text: &[ReadTextParameter],
     records: super::ParameterRecords<'_>,
 ) -> Result<(), CodecError> {
-    let super::ParameterRecords {
-        parameters,
-        text_parameters,
-        tables,
-    } = records;
+    let super::ParameterRecords { parameters, tables } = records;
     let Some(part) = ir
         .model
         .product_definitions
@@ -48,11 +43,6 @@ pub(super) fn project(
     };
     let raw = unique_index(
         parameters
-            .iter()
-            .map(|parameter| (parameter.id(), parameter)),
-    );
-    let raw_text = unique_index(
-        text_parameters
             .iter()
             .map(|parameter| (parameter.id(), parameter)),
     );
@@ -73,15 +63,6 @@ pub(super) fn project(
         })
         .collect::<Vec<_>>();
     let places = positions(&placed_reads, &raw, tables);
-    let text_placed = text
-        .iter()
-        .map(|parameter| Placed {
-            id: &parameter.id,
-            native_ref: &parameter.native_ref,
-            owner: parameter.owner.as_ref(),
-        })
-        .collect::<Vec<_>>();
-    let text_places = positions(&text_placed, &raw_text, tables);
     for parameter in admitted {
         ctx.charge_entities(1, "project Inventor v11 parameter")?;
         let (kind, value) = (
@@ -101,29 +82,6 @@ pub(super) fn project(
             unit,
             definition,
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: native_record_id(parameter.native_ref.clone()),
-        });
-    }
-    for parameter in text {
-        ctx.charge_entities(1, "project Inventor v11 parameter")?;
-        ir.design.parameters.push(DesignParameter {
-            id: parameter.id.clone(),
-            scope: part.id.clone(),
-            owner: parameter.owner.clone().map(ParameterOwner::Feature),
-            position: text_places.get(&parameter.id).copied(),
-            name: NonBlankString::new(parameter.name.clone()),
-            kind: Some(ValueKind::Text),
-            unit: None,
-            definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Text(
-                parameter.text.clone(),
-            )))),
-            value: Some(ParameterValue::Text(parameter.text.clone())),
             display: None,
             tolerance: None,
             decimals: None,
