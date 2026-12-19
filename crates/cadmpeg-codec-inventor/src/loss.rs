@@ -95,6 +95,8 @@ pub(crate) enum InventorLossCode {
     SketchTextMemberNative,
     /// A sketch box frame or box group record stores no curve; it stays native.
     SketchBoxMemberNative,
+    /// A sketch member group stores no curve; it stays native.
+    SketchGroupMemberNative,
     /// A sketch box member record names entities that do not fill the roles
     /// that its layout assigns; the record stays native.
     SketchBoxRoleMismatch,
@@ -115,6 +117,14 @@ pub(crate) enum InventorLossCode {
     SketchEllipseCurveNative,
     /// A midpoint relation retains unresolved curve locus semantics.
     SketchMidpointCurveNative,
+    /// A sketch relation transfers as a native relation with its operands;
+    /// its constraint maps stay native, their locus semantics outside the
+    /// solved solver hints unresolved.
+    SketchConstraintMapNative,
+    /// A dimension relation transfers as a native relation with its operands
+    /// and no parameter binding; the parameter record stays native with its
+    /// own loss.
+    SketchDimensionParameterNative,
     /// A spatial sketch member record has a kind that is not read, did not
     /// parse exactly, resolves to no transferable curve, or carries a role
     /// whose point position disagrees with its curve; it stays native.
@@ -650,6 +660,7 @@ impl InventorLossCode {
             Self::SketchMemberNative => "sketch.member-native",
             Self::SketchTextMemberNative => "sketch.text-member-native",
             Self::SketchBoxMemberNative => "sketch.box-member-native",
+            Self::SketchGroupMemberNative => "sketch.group-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
             Self::SketchMemberCurveNative => "sketch.member-curve-native",
             Self::SketchMemberCurveWeightsNative => "sketch.member-curve-weights-native",
@@ -659,6 +670,8 @@ impl InventorLossCode {
             Self::SketchSplineCurveNative => "sketch.spline-curve-native",
             Self::SketchEllipseCurveNative => "sketch.ellipse-curve-native",
             Self::SketchMidpointCurveNative => "sketch.midpoint-curve-native",
+            Self::SketchConstraintMapNative => "sketch.constraint-map-native",
+            Self::SketchDimensionParameterNative => "sketch.dimension-parameter-native",
             Self::SketchSpatialMemberNative => "sketch.spatial-member-native",
             Self::SketchSpatialConstraintNative => "sketch.spatial-constraint-native",
             Self::SketchSpatialConstraintCurveUnevaluated => {
@@ -1115,6 +1128,7 @@ impl InventorLossCode {
             | Self::SketchMemberNative
             | Self::SketchTextMemberNative
             | Self::SketchBoxMemberNative
+            | Self::SketchGroupMemberNative
             | Self::SketchBoxRoleMismatch
             | Self::SketchMemberCurveWeightsNative
             | Self::SketchMemberCurveNative
@@ -1124,6 +1138,8 @@ impl InventorLossCode {
             | Self::SketchSplineCurveNative
             | Self::SketchEllipseCurveNative
             | Self::SketchMidpointCurveNative
+            | Self::SketchConstraintMapNative
+            | Self::SketchDimensionParameterNative
             | Self::SketchSpatialMemberNative
             | Self::SketchSpatialConstraintNative
             | Self::SketchSpatialConstraintCurveUnevaluated
@@ -1272,6 +1288,7 @@ mod tests {
                 "sketch.member-native",
                 "sketch.text-member-native",
                 "sketch.box-member-native",
+                "sketch.group-member-native",
                 "sketch.box-role-mismatch",
                 "sketch.member-curve-native",
                 "sketch.member-curve-weights-native",
@@ -1281,6 +1298,8 @@ mod tests {
                 "sketch.spline-curve-native",
                 "sketch.ellipse-curve-native",
                 "sketch.midpoint-curve-native",
+                "sketch.constraint-map-native",
+                "sketch.dimension-parameter-native",
                 "sketch.spatial-member-native",
                 "sketch.spatial-constraint-native",
                 "sketch.spatial-constraint-curve-unevaluated",

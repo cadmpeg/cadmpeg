@@ -1731,6 +1731,18 @@ fn decode_container<'a>(
             unresolved.sketch_entities,
             unresolved.sketch_constraints,
         ));
+        if unresolved.sketch_relation_map_native != 0 {
+            losses.push(InventorLossCode::SketchConstraintMapNative.note(format!(
+                "Transferred {} Inventor sketch relation(s) as native relations with their operands: the constraint maps stay native, their locus semantics outside the solved solver hints unresolved.",
+                unresolved.sketch_relation_map_native
+            )));
+        }
+        if unresolved.sketch_relation_parameter_native != 0 {
+            losses.push(InventorLossCode::SketchDimensionParameterNative.note(format!(
+                "Transferred {} Inventor dimension relation(s) as native relations with their operands and no parameter binding: the parameter record stays native with its own loss.",
+                unresolved.sketch_relation_parameter_native
+            )));
+        }
         if unresolved.sketch_construction != 0 {
             losses.push(InventorLossCode::SketchConstructionUnresolved.note(format!(
                 "{} Inventor sketch curve(s) carry entity flags whose construction meaning is unresolved; they project as geometry and stay out of the sketch profile tables.",
@@ -2474,6 +2486,12 @@ struct UnresolvedDesign {
     sketches: usize,
     sketch_entities: usize,
     sketch_constraints: usize,
+    /// Relations transferred as native relations because their constraint
+    /// maps hold unresolved loci.
+    sketch_relation_map_native: usize,
+    /// Dimension relations transferred as native relations because their
+    /// parameter record did not project.
+    sketch_relation_parameter_native: usize,
     features: usize,
     feature_states: usize,
     profile_bodies: usize,
@@ -2590,6 +2608,8 @@ fn project_design(
             sketches: sketches.unresolved_sketches,
             sketch_entities: sketches.unresolved_entities,
             sketch_constraints: sketches.unresolved_constraints,
+            sketch_relation_map_native: sketches.relation_map_native,
+            sketch_relation_parameter_native: sketches.relation_parameter_native,
             features: features.unresolved_features,
             feature_states: features.unresolved_states,
             profile_bodies: profile_bodies.undecoded,
