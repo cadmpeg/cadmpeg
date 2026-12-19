@@ -2151,6 +2151,7 @@ const NATIVE_CLASSES: &[([u8; 16], &str)] = &[
         ],
         "SheetMetalCornerSeam",
     ),
+    (sheet_metal::HEM_CLASS_BYTES, "SheetMetalHem"),
     (
         [
             0x85, 0x5b, 0x33, 0xe7, 0x04, 0x45, 0xdf, 0x5c, 0x25, 0xb4, 0x8c, 0xb8, 0xa8, 0xb2,
