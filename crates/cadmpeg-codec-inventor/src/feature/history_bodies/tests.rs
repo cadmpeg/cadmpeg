@@ -401,6 +401,7 @@ fn a_second_named_body_gives_up_only_the_feature_that_cannot_keep_it() {
         records: records.to_vec(),
         unread: None,
         bodies: built,
+        step_effects: BTreeMap::new(),
     });
     assert!(notes
         .iter()
@@ -517,6 +518,7 @@ fn the_losses_name_each_count() {
             },
             ..Built::default()
         },
+        step_effects: BTreeMap::new(),
     });
     let codes = notes
         .iter()
@@ -561,6 +563,7 @@ fn each_given_up_body_is_charged_by_its_id() {
             },
             ..Built::default()
         },
+        step_effects: BTreeMap::new(),
     });
     let charges = notes
         .iter()

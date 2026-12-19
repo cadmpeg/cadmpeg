@@ -883,6 +883,9 @@ pub(crate) struct Projection {
     pub(crate) schema_assumed: usize,
     /// History bodies of the joined features.
     pub(crate) bodies: super::history_bodies::Built,
+    /// The classified effect of each joined feature's step on the part
+    /// solids, keyed by the feature's native record id.
+    pub(crate) step_effects: BTreeMap<String, super::step_effects::StepEffect>,
 }
 
 impl Projection {
@@ -892,6 +895,7 @@ impl Projection {
             unread,
             schema_assumed: 0,
             bodies: super::history_bodies::Built::default(),
+            step_effects: BTreeMap::new(),
         }
     }
 }
@@ -926,11 +930,14 @@ pub(crate) fn project(
     )?;
     let schema_assumed = schema_assumed(&records, &closed.index);
     let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
+    let part_keys = super::step_effects::part_solid_keys(inputs.kernel_links, carrier);
+    let step_effects = super::step_effects::classify(ctx, closed, &records, &part_keys)?;
     Ok(Projection {
         records,
         unread: None,
         schema_assumed,
         bodies,
+        step_effects,
     })
 }
 

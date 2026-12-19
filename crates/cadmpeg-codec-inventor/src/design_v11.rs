@@ -38,6 +38,7 @@ pub(crate) mod outputs;
 mod parameters;
 pub(crate) mod sheet_metal;
 mod sketches;
+pub(crate) mod step_effects;
 mod sweep;
 
 /// The native records the parameters of a part project from.
