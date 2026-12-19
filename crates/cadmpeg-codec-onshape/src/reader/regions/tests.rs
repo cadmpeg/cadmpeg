@@ -1018,3 +1018,15 @@ fn a_walk_around_an_inner_circle_stays_open() {
     assert!(!result.unwrap());
     assert_eq!(edges.len(), 1);
 }
+
+#[test]
+fn a_walk_that_a_closed_curve_crosses_stays_open() {
+    let mut sketch = walk_sketch();
+    sketch.push((
+        "crossing",
+        json!({"kind":"circle","center":{"u":4.2,"v":1.0},"radius":0.5}),
+    ));
+    let (result, edges) = walk_case(&sketch);
+    assert!(!result.unwrap());
+    assert_eq!(edges.len(), 1);
+}

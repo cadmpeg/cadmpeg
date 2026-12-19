@@ -1218,11 +1218,19 @@ fn walk_boundary(
     for (entity, from, to) in &walked {
         closing.push(closing_edge(entity, solved, peers, *from, *to)?);
     }
+    let crossers: Vec<Edge> = solved
+        .all_entities()
+        .filter(|e| !e.construction && !closing.iter().any(|own| own.id == e.id))
+        .filter_map(|entity| Edge::new(entity.id.clone(), &entity.wire(&solved.id)).ok())
+        .collect();
+    budget.work(
+        crossers
+            .len()
+            .checked_mul(closing.len())
+            .ok_or(BUDGET_LOSS)?,
+    )?;
     for segment in &closing {
-        for (_, other) in &pool {
-            if closing.iter().any(|own| own.id == other.id) {
-                continue;
-            }
+        for other in &crossers {
             if crossed_inside(segment, other)? {
                 return Ok(false);
             }
