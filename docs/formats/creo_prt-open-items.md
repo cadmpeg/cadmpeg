@@ -1906,3 +1906,11 @@ part.
 
 **Need.** Save a box with one edge rounded, then with a different single edge rounded, then with two edges, and again for a chamfer of one edge. Compare the stored arrays of each save. The save in which the roster changes with the edge, or a second array that changes with it, names the selection field. A roster that is the same for different edges states that the field is elsewhere.
 
+
+### DE-54. Placement of a positional section without a section placement record
+
+**Question.** Which bytes place the section of a class-911 hole feature whose positional definition stores no section placement record, and which coordinate system its section-location frame belongs to?
+
+**Known.** `creo_prt.md` §8.2 reads a positional section placement from a `07 S2D<N> 00` or `07 NONAME 00` record, and reads the section-location frame of a bounded `e3 S2D<digits> 00` definition. A hole-profile definition can store the frame and no placement record: the bytes between its two `e1` closes carry a class reference and an array of section-entity rows instead of the flip, sketch-plane and reference-row fields. The decoder reads no sketch plane, plane flip or reference rows for it, so it states no section transform. The definition has no owner of its own; its class-911 feature identifier and its `S2D` name do not select the owning feature, and the labelled sibling record of the same class carries no `local_sys` or `transf` field. The frame of such a definition is a rotation with a zero origin, and the same placement states no relation to the hole's own position, which the hole feature stores separately and the decoder leaves unread.
+
+**Need.** A model with one hole whose placement is edited: save the hole on a face, then the same hole moved by a known offset, then on a different face. Compare the stored section frame with the hole placement records. A frame that changes with the hole states the section placement; a frame that stays constant states hole-local coordinates, and the hole placement record then supplies the model transform.
