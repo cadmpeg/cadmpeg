@@ -374,15 +374,20 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
         "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
+        "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
         "JMScaleBodyFunction" => OperationFamily::TransformBodies,
         "JMHoleFunction" => OperationFamily::Hole,
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
         "JMThinwallAssocFunctionNew" => OperationFamily::Shell,
-        "JMBaseTabFunction" | "JMFlangeFunction" | "JMMultiFlangeFunction" => {
-            OperationFamily::SheetMetal
-        }
+        "JMBaseTabFunction"
+        | "JMFlangeFunction"
+        | "JMMultiFlangeFunction"
+        | "JMBaseContourFlangeFunction"
+        | "JMHemAssocFunction"
+        | "JMUnfoldFunction"
+        | "JMRefoldFunction" => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -392,6 +397,7 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let family = match kind {
         Kind::Group => Some(OperationFamily::Pattern),
         Kind::Function(Some(function)) => function_family(function),
+        Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
         Kind::Function(None) | Kind::Other(_) => None,
         Kind::Folder(_) | Kind::Unreadable => return None,
     };
@@ -990,11 +996,17 @@ pub(crate) fn project<'a>(
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
+    crate::helix::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::hem::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::contour::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::unfold::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::corner::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
+    crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&listed, ir);

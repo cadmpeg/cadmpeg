@@ -436,6 +436,25 @@ fn flange(
         reported(losses, object, &reason);
         unread_edges()
     });
+    let height_datum = take(
+        losses,
+        object,
+        slots.double(flange_slots::DIMENSION_SIDE, "dimension side"),
+    )
+    .and_then(|code| {
+        if is(code, 97.0) {
+            Some(HeightDatum::InnerSharp)
+        } else if is(code, 98.0) {
+            Some(HeightDatum::OuterSharp)
+        } else {
+            unread(
+                losses,
+                object,
+                &format!("the dimension side {code} is not 97 or 98"),
+            );
+            None
+        }
+    });
     let height = take(
         losses,
         object,
@@ -579,6 +598,28 @@ fn flange(
     }
     .unzip();
     let mut native_options = NativeOptions::new();
+    let mut options = vec![
+        (flange_slots::RELIEF_EXTENSION, "relief_extension", 44.0),
+        (flange_slots::OPTION_MASK, "flange_options", 0.0),
+    ];
+    if let Some(shift) = shift {
+        options.push((flange_slots::CORNER_RELIEF + shift, "corner_relief", 56.0));
+    }
+    for (after, name, default) in options {
+        let Some(value) = take(losses, object, slots.double(after, name)) else {
+            continue;
+        };
+        if is(value, default) {
+            continue;
+        }
+        let Some(value) = FiniteReal::new(value) else {
+            unread(losses, object, &format!("the {name} is not finite"));
+            continue;
+        };
+        if let Some(key) = option_key(name) {
+            native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+        }
+    }
     for name in zeros.into_iter().flatten() {
         if let (Some(key), Some(zero)) = (option_key(name), millimetres(0.0)) {
             native_options.insert(key, NativeOption::Length(Dimension::Literal(zero)));
@@ -622,7 +663,7 @@ fn flange(
                 .sheet_metal_rules
                 .first()
                 .map(|rule| rule.id.clone()),
-            height_datum: Some(HeightDatum::OuterSharp),
+            height_datum,
             position,
             outline: None,
         }),

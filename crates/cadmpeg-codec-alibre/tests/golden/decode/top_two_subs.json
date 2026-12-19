@@ -5608,6 +5608,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         },
         {
@@ -5659,6 +5662,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         },
         {
@@ -6266,7 +6272,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_box: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -6338,7 +6344,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_cylinder: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -7367,7 +7373,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c54ba03916122e8df867096f687ba5721b477f1d07cc7a2e6bb86c0f20f70969",
+    "content_digest": "f5a9ec2673c6b1413936f4e4acde852f9a662bb592bfe761926ad8aa1e0cb25b",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
     "file_digests": {},
     "retained_records": {},

@@ -4637,6 +4637,7 @@ precedes the selecting feature, whether or not the body holds the edge, and
 leaves each other member as a native pick of its identifier. A roster that has a
 repeated identifier, or no edge in the body, stays a native selection. A
 member with no topology row has no join to a model edge.
+The roster lists affected edges and is not proven to contain the edge that a round or chamfer replaces (DE-53). The decoder reads the roster as the selection and does not replace it with an edge chosen by face adjacency.
 The bodies containing those selected edges are the feature's modified outputs.
 In the legacy ASCII feature graph, the unique Sld_Features root owns direct
 first_feat_ptr and next_feat_ptr feature nodes. A feature node has one scalar

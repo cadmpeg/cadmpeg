@@ -979,6 +979,7 @@ mod synthetic {
             indexed: std::collections::BTreeMap::new(),
             first_unread: None,
             losses: Vec::new(),
+            ..History::default()
         }
     }
 
@@ -1187,6 +1188,7 @@ mod synthetic {
             30,
             "E",
             Operation::Extrude {
+                cut: Some(false),
                 sketch: 1,
                 end: End::Blind(0),
                 reversed: false,
@@ -1204,25 +1206,28 @@ mod synthetic {
 
     #[test]
     fn an_extrusion_after_an_unread_state_states_no_boolean() {
-        let mut h = history();
-        h.features.truncate(2);
-        // A state between the sketch and the extrusion did not read: it may
-        // have made the body that the extrusion joins or cuts.
-        h.first_unread = Some(2);
-        h.features.push(feature(
-            30,
-            "E",
-            Operation::Extrude {
-                sketch: 1,
-                end: End::Blind(0),
-                reversed: false,
-            },
-        ));
-        let (ir, _) = project_of(&h);
-        let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
-            panic!("extrusion");
-        };
-        assert_eq!(extrude.output.boolean, None);
+        for cut in [Some(false), Some(true)] {
+            let mut h = history();
+            h.features.truncate(2);
+            // A state between the sketch and the extrusion did not read: it may
+            // have made or removed the bodies that the extrusion joins or cuts.
+            h.first_unread = Some(2);
+            h.features.push(feature(
+                30,
+                "E",
+                Operation::Extrude {
+                    cut,
+                    sketch: 1,
+                    end: End::Blind(0),
+                    reversed: false,
+                },
+            ));
+            let (ir, _) = project_of(&h);
+            let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
+                panic!("extrusion");
+            };
+            assert_eq!(extrude.output.boolean, None, "cut {cut:?}");
+        }
     }
 
     #[test]
@@ -1514,6 +1519,47 @@ mod synthetic {
 }
 
 #[test]
+fn corpus_extrusions_preserve_join_and_cut() {
+    use cadmpeg_ir::design::options::Boolean;
+    for (bytes, last) in [
+        (
+            super::T03A,
+            Boolean::Apply {
+                op: cadmpeg_ir::design::options::BooleanOp::Join,
+                targets: Some(cadmpeg_ir::design::options::Targets::All),
+            },
+        ),
+        (
+            super::T04A,
+            Boolean::Apply {
+                op: cadmpeg_ir::design::options::BooleanOp::Cut,
+                targets: Some(cadmpeg_ir::design::options::Targets::All),
+            },
+        ),
+    ] {
+        let result = decode(bytes);
+        let actual: Vec<_> = timeline(result.ir())
+            .into_iter()
+            .filter_map(|f| match &f.definition.operation {
+                FeatureOperation::Extrude(e) => Some(e.output.boolean.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            vec![
+                Some(Boolean::NewBody),
+                Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Join,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All)
+                }),
+                Some(last)
+            ]
+        );
+    }
+}
+
+#[test]
 fn corpus_pair_constraints_use_documented_operand_classes() {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -1676,4 +1722,18 @@ fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
             "{file}: no direction loss"
         );
     }
+}
+
+#[test]
+fn primary_length_unit_agrees_with_dimension_format() {
+    let result = decode(BOX);
+    let units = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|definition| definition.units.as_ref())
+        .unwrap();
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert!(units.angle.is_none());
 }
