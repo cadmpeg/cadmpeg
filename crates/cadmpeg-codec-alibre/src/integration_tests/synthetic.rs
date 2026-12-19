@@ -108,6 +108,11 @@ struct Mating {
     second: (usize, String),
     /// The distance in centimetres, or the angle in radians.
     value: f64,
+    /// The logical at attribute 3, which is true in a concentric and an angle
+    /// mate.
+    first_logical: bool,
+    /// The logical at attribute 5, which is true in a concentric mate.
+    odd_logical: Option<bool>,
 }
 
 impl Mating {
@@ -118,7 +123,18 @@ impl Mating {
             first: (first.0, first.1.to_owned()),
             second: (second.0, second.1.to_owned()),
             value: 0.0,
+            first_logical: matches!(entity, "CONCENTRICMATEOPERATION" | "ANGLEMATEOPERATION"),
+            odd_logical: None,
         }
+    }
+}
+
+/// The logical at attribute 5 of a synthetic mate.
+fn odd(state: Option<bool>, usual: bool) -> &'static str {
+    if state.unwrap_or(usual) {
+        ".T."
+    } else {
+        ".F."
     }
 }
 
@@ -340,36 +356,47 @@ impl Synth {
             }
             let (a, b) = (proxies[0], proxies[1]);
             let operation = id();
+            let aligned = if mate.first_logical { ".T." } else { ".F." };
             match mate.entity {
                 "COINCIDENTMATEOPERATION" => writeln!(
                     out,
-                    "#{operation}=COINCIDENTMATEOPERATION((),#{a},(#{b}),.F.,.T.,.F.,.F.,1,.F.);"
+                    "#{operation}=COINCIDENTMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,1,.F.);",
+                    odd(mate.odd_logical, false)
                 )
                 .unwrap(),
                 "CONCENTRICMATEOPERATION" => writeln!(
                     out,
-                    "#{operation}=CONCENTRICMATEOPERATION((),#{a},(#{b}),.T.,.T.,.T.,.F.,4,.T.);"
+                    "#{operation}=CONCENTRICMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,4,.T.);",
+                    odd(mate.odd_logical, true)
                 )
                 .unwrap(),
                 "DISTANCEMATEOPERATION" => {
                     let parameter = id();
+                    let second = id();
                     writeln!(
                         out,
                         "#{parameter}=DOUBLEPARAMETER('Mate','',$,'',0,0,'',$,.F.,.F.,.F.,{:?},0);\n\
-                         #{operation}=DISTANCEMATEOPERATION((),#{a},(#{b}),.F.,.T.,.F.,.F.,2,.F.,#{parameter},.F.,2,$);",
-                        mate.value
+                         #{second}=DOUBLEPARAMETER('D2','',$,'',0,0,'',$,.F.,.F.,.F.,0.,0);\n\
+                         #{operation}=DISTANCEMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,2,.F.,#{parameter},.F.,2,#{second});",
+                        mate.value,
+                        odd(mate.odd_logical, false)
                     )
                     .unwrap();
                 }
                 "ANGLEMATEOPERATION" => {
                     let parameter = id();
                     let angle = id();
+                    let direction = id();
+                    let vector = id();
                     writeln!(
                         out,
                         "#{angle}=ANGLEUV({:?});\n\
                          #{parameter}=ANGLEPARAMETER('Angle','',$,'',0,1,'',$,.F.,.F.,.F.,#{angle},0);\n\
-                         #{operation}=ANGLEMATEOPERATION((),#{a},(#{b}),.T.,.T.,.F.,.F.,8,.F.,#{parameter},$,2,$);",
-                        mate.value
+                         #{direction}=DIRECTION($,(1.,0.,0.));\n\
+                         #{vector}=VECTOR($,#{direction},1.);\n\
+                         #{operation}=ANGLEMATEOPERATION((),#{a},(#{b}),{aligned},.T.,{},.F.,8,.F.,#{parameter},#{vector},2,$);",
+                        mate.value,
+                        odd(mate.odd_logical, false)
                     )
                     .unwrap();
                 }
@@ -1177,8 +1204,53 @@ fn constraints_on_datums_state_joints_and_the_others_are_reported() {
     assert!(losses[0].contains("(angle 0.5 rad)"), "{}", losses[0]);
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
-        1
+        0
     );
+}
+
+#[test]
+fn a_mate_logical_that_differs_from_its_class_is_reported_and_keeps_the_joint() {
+    use crate::assembly::DatumKind;
+    let plane = box_datum(DatumKind::Plane, [0.0, 0.0, 1.0]);
+    let usual = Mating::new(
+        "COINCIDENTMATEOPERATION",
+        (0, plane.as_str()),
+        (1, plane.as_str()),
+    );
+    let mut first = usual.clone();
+    first.first_logical = true;
+    let mut third = usual.clone();
+    third.odd_logical = Some(true);
+    for (mate, stated) in [
+        (usual, None),
+        (first, Some("attribute 3 is T")),
+        (third, Some("attribute 5 is T")),
+    ] {
+        let mut synth = Synth::new(vec![
+            Inc::new("a/asm_box", BOX_GUID),
+            Inc::new("a/asm_box", BOX_GUID),
+        ]);
+        synth.mates = vec![mate];
+        let result = decode_synth(&synth, &Beside::parts());
+        assert_eq!(
+            count_loss(&result, AlibreLossCode::AssemblyConstraintUnresolved),
+            0,
+            "{stated:?}"
+        );
+        let losses = losses_of(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped);
+        match stated {
+            None => assert!(losses.is_empty(), "{losses:?}"),
+            Some(field) => {
+                assert_eq!(losses.len(), 1, "{losses:?}");
+                assert!(
+                    losses[0].starts_with("1 of 1 constraint(s) state fields that differ")
+                        && losses[0].contains(field),
+                    "{}",
+                    losses[0]
+                );
+            }
+        }
+    }
 }
 
 #[test]

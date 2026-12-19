@@ -1407,21 +1407,34 @@ fn describe(constraint: &Constraint) -> String {
     }
 }
 
-/// The loss for the attributes of the constraints that no joint carries.
+/// The loss for the constraints that state fields other than the values of
+/// their class, which no joint carries.
 fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
-    let first = constraints.first()?;
-    let flags = first
-        .flags
+    let deviating = constraints
         .iter()
-        .map(|flag| if *flag { 'T' } else { 'F' })
-        .collect::<String>();
+        .filter(|constraint| !constraint.deviations.is_empty())
+        .collect::<Vec<_>>();
+    if deviating.is_empty() {
+        return None;
+    }
+    let shown = deviating
+        .iter()
+        .take(MAX_LOSS_EXAMPLES)
+        .map(|constraint| {
+            format!(
+                "#{} {:?} states {}",
+                constraint.id,
+                constraint.name,
+                constraint.deviations.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
     Some(AlibreLossCode::AssemblyConstraintFieldUnmapped.note(format!(
-        "{} constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; \
-         the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; \
-         #{} {:?} states the logicals {flags}",
+        "{} of {} constraint(s) state fields that differ from the values of their class and that no joint carries: {shown}{}",
+        deviating.len(),
         constraints.len(),
-        first.id,
-        first.name
+        more(deviating.len())
     )))
 }
 

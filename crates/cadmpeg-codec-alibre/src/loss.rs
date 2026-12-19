@@ -132,7 +132,7 @@ pub(crate) enum AlibreLossCode {
     AssemblyMemberToleranceUnmerged,
     /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the solved placements do not hold the value of the mate.
     AssemblyConstraintUnresolved,
-    /// An assembly constraint states attributes that its joint does not carry.
+    /// An assembly constraint states a field that differs from the value of its mate class, which its joint does not carry.
     AssemblyConstraintFieldUnmapped,
 }
 }
