@@ -1472,7 +1472,10 @@ pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Res<Option<usize>> {
     }
     let n = usize::from(r.byte(s + 3)?);
     let e = s + 4 + 2 * n;
-    Ok((r.eq(e, &[0x00, 0xff, 0xff, 0x00, 0x00]) && r.eq(e + 54, &[0x02, 0x00])).then_some(e))
+    Ok((r.byte(e).is_ok_and(|flag| flag <= 1)
+        && r.eq(e + 1, &[0xff, 0xff, 0x00, 0x00])
+        && r.eq(e + 54, &[0x02, 0x00]))
+    .then_some(e))
 }
 
 /// The block bytes between a rebuild message and the block's tail string.
