@@ -1225,8 +1225,18 @@ fn lex_fast<const WIDE: bool>(
     Ok(out)
 }
 
+/// The value of the integer between the entity id and the pattern reference in
+/// every record of the specimens that store the extended entity base.
+pub const EXTENDED_BASE_INTEGER: i64 = -1;
+
+/// The value of the integer a `body` record stores before its first-lump
+/// reference in every such specimen.
+pub const EXTENDED_BODY_INTEGER: i64 = 0;
+
 /// The integers [`normalize_extended_base`] removed. Neither integer has a
-/// neutral projection, and the source states neither one.
+/// neutral projection, and the source states neither one. A removed integer
+/// that equals [`EXTENDED_BASE_INTEGER`] or [`EXTENDED_BODY_INTEGER`] loses no
+/// information; the deviation counts hold the others.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExtendedBaseRemoval {
     /// Records that lost the integer between the entity id and the pattern
@@ -1235,6 +1245,10 @@ pub struct ExtendedBaseRemoval {
     /// `body` records that also lost the integer before the first-lump
     /// reference.
     pub body_integers: usize,
+    /// Removed base integers that differ from [`EXTENDED_BASE_INTEGER`].
+    pub base_deviations: usize,
+    /// Removed body integers that differ from [`EXTENDED_BODY_INTEGER`].
+    pub body_deviations: usize,
 }
 
 impl ExtendedBaseRemoval {
@@ -1242,6 +1256,13 @@ impl ExtendedBaseRemoval {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.base_integers == 0 && self.body_integers == 0
+    }
+
+    /// Whether a removed integer has another value than the constant of its
+    /// position.
+    #[must_use]
+    pub const fn deviates(&self) -> bool {
+        self.base_deviations != 0 || self.body_deviations != 0
     }
 }
 
@@ -1281,6 +1302,9 @@ pub fn normalize_extended_base(
             continue;
         }
         removed.base_integers += 1;
+        if !matches!(value(2), Some(Token::Long(EXTENDED_BASE_INTEGER))) {
+            removed.base_deviations += 1;
+        }
         let mut drop = vec![value_positions[2]];
         if record.head() == "body"
             && matches!(value(3), Some(Token::Ref(_)))
@@ -1288,6 +1312,9 @@ pub fn normalize_extended_base(
         {
             drop.push(value_positions[4]);
             removed.body_integers += 1;
+            if !matches!(value(4), Some(Token::Long(EXTENDED_BODY_INTEGER))) {
+                removed.body_deviations += 1;
+            }
         }
         let kept: Vec<Token> = record
             .tokens
@@ -3172,10 +3199,13 @@ mod tests {
             removed,
             super::ExtendedBaseRemoval {
                 base_integers: 2,
-                body_integers: 1
+                body_integers: 1,
+                base_deviations: 2,
+                body_deviations: 1,
             }
         );
         assert!(!removed.is_empty());
+        assert!(removed.deviates());
         assert_eq!(
             *records[0].tokens,
             [reference(-1), Token::Long(5), reference(-1), reference(2)]
@@ -3189,6 +3219,39 @@ mod tests {
             "attribute records keep their form"
         );
         assert_eq!(records[3].tokens.len(), 3);
+    }
+
+    #[test]
+    fn extended_base_constants_are_removed_without_a_deviation() {
+        let mut records = vec![
+            base_record(
+                "body",
+                vec![
+                    Token::Ref(-1),
+                    Token::Long(5),
+                    Token::Long(super::EXTENDED_BASE_INTEGER),
+                    Token::Ref(-1),
+                    Token::Long(super::EXTENDED_BODY_INTEGER),
+                    Token::Ref(2),
+                ],
+            ),
+            base_record(
+                "face",
+                vec![
+                    Token::Ref(-1),
+                    Token::Long(6),
+                    Token::Long(super::EXTENDED_BASE_INTEGER),
+                    Token::Ref(-1),
+                ],
+            ),
+        ];
+        let removed = super::normalize_extended_base(&mut records, Some(3300));
+        assert_eq!(removed.base_integers, 2);
+        assert_eq!(removed.body_integers, 1);
+        assert!(!removed.is_empty());
+        assert!(!removed.deviates());
+        assert_eq!(records[0].tokens.len(), 4);
+        assert_eq!(records[1].tokens.len(), 3);
     }
 
     #[test]
