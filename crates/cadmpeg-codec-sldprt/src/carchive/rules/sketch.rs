@@ -5044,6 +5044,17 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             let mut n = cseh_transforms(r)?;
             n.set("context", V::from(c2));
             return Ok(n);
+        } else if r.eq(r.p, &zeros12_then(&[0xff; 4]))
+            && (0..3).all(|i| {
+                r.pf64(r.p + CSEH_POINT_LEAD + 8 * i)
+                    .is_ok_and(f64::is_finite)
+            })
+            && objat(r, r.p + CSEH_POINT_LEAD + 24)
+        {
+            // Twelve zero bytes, i32 `-1` and a point (three f64) before the next object.
+            r.skip(CSEH_POINT_LEAD);
+            let point = f64s(r, 3)?;
+            return Ok(V::map([("context", V::from(c2)), ("point", point)]));
         } else {
             let mut x = zeros12_then(&[0xff; 4]);
             x.extend_from_slice(&[0, 0]);
@@ -5229,6 +5240,8 @@ const ENTITY_NAME_LONG_LEAD: usize = 12;
 /// The most zero bytes between a handle tail's context component and the
 /// entity name.
 const CSEH_NAME_REACH: usize = 32;
+/// The twelve zero bytes and i32 `-1` before the point of a context component's tail.
+const CSEH_POINT_LEAD: usize = 16;
 
 /// The most items a sheet-metal sketch's bend block writes.
 const BEND_ITEMS_MAX: usize = 256;

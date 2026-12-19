@@ -306,6 +306,27 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             // The plane is the stream's last object.
             return Ok(done);
         }
+        if r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0]) && objat(r, r.p + 4) {
+            // u16 `0`, u16 `1`, a component and a copy of the face's geometry,
+            // up to the next named object.
+            let start = r.p;
+            r.skip(4);
+            let component = r.ptr(None)?;
+            let Some(next) = super::next_named_object(r, r.p, PLANE_REF_GEOMETRY_REACH)? else {
+                return Err(bad(format!(
+                    "plane by references: component tail at {start}"
+                )));
+            };
+            if r.find(&[0xff, 0xff, 0x01, 0x00], r.p, next).is_some() {
+                return Err(bad(format!(
+                    "plane by references: object in the face geometry at {start}"
+                )));
+            }
+            r.p = next;
+            let mut done = done;
+            done.set("component", V::from(component));
+            return Ok(done);
+        }
         let values = 8 * PLANE_REF_TAIL_VALUES;
         let short = 4 + values + PLANE_REF_SHORT_TAIL;
         let tail = if r.zeros(r.p, 4) && objat(r, r.p + 4 + values + PLANE_REF_TAIL) {
@@ -416,6 +437,8 @@ fn byref_tail_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 /// The f64 values at the end of a plane by references.
+/// How far a plane tail's copy of the face geometry can run.
+const PLANE_REF_GEOMETRY_REACH: usize = 2048;
 const PLANE_REF_TAIL_VALUES: usize = 7;
 
 /// The bytes after those values before the next object.

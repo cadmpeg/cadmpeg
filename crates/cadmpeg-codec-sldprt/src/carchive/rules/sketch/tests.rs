@@ -1355,3 +1355,28 @@ mod axis_tail_after_reference;
 mod before_8000;
 
 mod plane_value_tail;
+
+/// A handle tail whose context component is followed by twelve zero bytes,
+/// i32 `-1` and a point (three f64) ends at the next object.
+#[test]
+fn a_handle_tail_context_component_can_end_with_a_point() {
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(crate::test_support::carchive::declaration(
+        "moGlobalVarRefWrapper_c",
+    ));
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0xff; 4]);
+    for value in [-0.23_f64, -0.12, -1.25] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    let end = bytes.len();
+    bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(16000));
+    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
+    assert!(tail.get("point").truthy());
+    assert_eq!(reader.p, end);
+}
