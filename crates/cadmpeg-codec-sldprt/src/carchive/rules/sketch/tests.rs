@@ -1360,6 +1360,59 @@ fn a_point_handle_tail_can_end_with_a_zero_word() {
     assert_eq!(reader.p, end);
 }
 
+/// Reads the end of a dimension tail at the start of `bytes` under the class map `known`.
+fn tail_handle_end_of(bytes: &[u8], known: &[(u32, &str)]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = known
+        .iter()
+        .map(|&(index, name)| (index, Arc::<str>::from(name)))
+        .collect();
+    let reader = Reader::new(&ctx, bytes, 0, known, 8, Some(18000));
+    super::tail_handle_end(&reader).expect("the tail reads")
+}
+
+/// A dimension tail's three u16 and u16 `0`, then `handle`, the handle's ten bytes and `zeros`
+/// zero bytes.
+fn tail_with_handle(handle: &[u8], zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![1, 0, 1, 0, 1, 0, 0, 0];
+    bytes.extend_from_slice(handle);
+    bytes.extend_from_slice(&[0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    bytes.extend(vec![0; zeros]);
+    bytes
+}
+
+#[test]
+fn a_dimension_tail_can_end_with_a_declared_plane_handle_and_zero_bytes() {
+    let mut bytes = tail_with_handle(
+        &crate::test_support::carchive::declaration("sg3DPlaneHandle"),
+        26,
+    );
+    let end = bytes.len();
+    bytes.extend(crate::test_support::carchive::declaration(
+        "sgPntPntVertDist",
+    ));
+    assert_eq!(tail_handle_end_of(&bytes, &[]), Some(end));
+}
+
+#[test]
+fn a_dimension_tail_can_end_with_a_tagged_plane_handle_and_zero_bytes() {
+    let mut bytes = tail_with_handle(&0x8003_u16.to_le_bytes(), 24);
+    let end = bytes.len();
+    bytes.extend(0x8005_u16.to_le_bytes());
+    let known = [(3, "sg3DPlaneHandle"), (5, "sgPntPntDist")];
+    assert_eq!(tail_handle_end_of(&bytes, &known), Some(end));
+}
+
+#[test]
+fn a_dimension_tail_with_another_object_after_its_words_has_no_handle_end() {
+    let mut bytes = tail_with_handle(&0x8003_u16.to_le_bytes(), 24);
+    bytes.extend(0x8005_u16.to_le_bytes());
+    let known = [(3, "moCompFace_c"), (5, "sgPntPntDist")];
+    assert_eq!(tail_handle_end_of(&bytes, &known), None);
+}
+
 mod reference_curve;
 
 mod spatial_sketch;
