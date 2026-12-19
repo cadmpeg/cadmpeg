@@ -1413,7 +1413,7 @@ One flange control form has the following values and reference relations. Direct
 | Bend property count | 11 with the 17-property plate; 9 with the 15-property plate |
 | Bend slot 5 | Null in the 11-property form; same reference as plate slot 6 in the 9-property form |
 | Bend slot 6 | Feature-dimension reference list |
-| Bend slot 8 | Scalar 6, state 1 in the 11-property form; scalar 0 without a state in the 9-property form |
+| Bend slot 8 | Scalar 6, state 1 in the 11-property form; scalar 0 without a state in the 9-property form. In save-version major 20, the 11-property form stores scalar 0 without a state |
 | Bend slot 10 | Boolean true in the 11-property form |
 | Bend slots 0, 2, 3, 4, 7 | Same references as plate slots 7, 3, 4, 10, 11 respectively |
 | Bend slot 9 | Same reference as plate slot 15 in the 11-property form |
