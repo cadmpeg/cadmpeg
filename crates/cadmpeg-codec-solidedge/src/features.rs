@@ -377,6 +377,7 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
+        "JMScaleBodyFunction" => OperationFamily::TransformBodies,
         "JMHoleFunction" => OperationFamily::Hole,
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
@@ -826,6 +827,7 @@ pub(crate) fn project<'a>(
     snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     definition: &ProductDefinitionId,
+    body_keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -999,6 +1001,7 @@ pub(crate) fn project<'a>(
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
     crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
+    crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
     let pending = ir

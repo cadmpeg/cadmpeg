@@ -750,6 +750,21 @@ straight-edge proxy of size `S` starts at offset `S` - 439. A proxy of 563
 bytes stores an 8-byte header extension. A proxy of 575 bytes stores two more
 `(u32 0, u32 n << 16)` pairs in its name list.
 
+### 7.7 Scale Body
+
+`JMScaleBodyFunction` scales one body about a vertex in the part frame.
+The parameter offsets are relative to the end of the function name.
+The body reference is at +72 and the origin reference is at +100.
+The x, y and z factors are Double Value Object references at +160, +180
+and +200. Each factor slot occupies 20 bytes. The two reserved value slots
+at +220 and +240 hold zero. The factors apply independently along the
+part axes. The body proxy stores its body key as a `u32` at object offset
+21. This key is the body role identifier (§12.1) and the PartsLiteData
+body identifier (§12.2). The vertex proxy stores three `f64` coordinates
+in metres at object offset 136. The decoder retains each readable operand
+when another operand is unread. An unread factor or origin marks the feature
+as incomplete.
+
 ## 8. Patterns and mirrors
 
 ### 8.1 Pattern features
