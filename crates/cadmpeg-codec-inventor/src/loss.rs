@@ -484,14 +484,19 @@ pub(crate) enum InventorLossCode {
     /// placement, and hidden state stay in the native records.
     AssemblyOccurrenceWithoutBlock,
     /// An assembly constraint node stores a kind that has no neutral joint
-    /// mapping; the constraint stays in the native records (AS-13).
+    /// mapping, or a rotational, rigid, or cylindrical joint that stores no
+    /// length value or whose copy is not a unit right-handed frame; the
+    /// constraint stays in the native records (AS-13).
     AssemblyConstraintKindNative,
     /// An assembly constraint's two sides are a pair its kind's neutral joint
     /// mapping does not take; the constraint stays in the native records.
     AssemblyConstraintOperandsNative,
-    /// An assembly constraint side names a path through a sub-assembly, the
-    /// assembly's own geometry, or an occurrence the decode did not place;
-    /// the constraint stays in the native records.
+    /// An assembly constraint side names a path the decode cannot place: the
+    /// first occurrence is not placed or is ambiguous, a path longer than one
+    /// step stores no level matrix for a later step, or an angle path is
+    /// longer than one step. An empty path or a longer path whose copy is not
+    /// decoded, or whose sides are not a pair its kind maps, stays here too.
+    /// The constraint stays in the native records.
     AssemblyConstraintPathNative,
     /// An assembly constraint side's geometry copy is a type the reader does
     /// not decode; the constraint stays in the native records.
