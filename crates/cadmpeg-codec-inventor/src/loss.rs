@@ -520,10 +520,17 @@ pub(crate) enum InventorLossCode {
     /// face of a body, and the join from that face to a transferred occurrence
     /// is not established (AS-05).
     AssemblySketchFaceNative,
-    /// The changed solids of an assembly's own features stay in the native
-    /// records: the occurrence path, the body descriptor join, or the kernel
-    /// stream decode did not close, so no changed solid is transferred.
+    /// The changed solids of an assembly's own features and the weld bead
+    /// bodies of a weldment stay in the native records: the occurrence path,
+    /// the body descriptor join, the weldment record join, or the kernel
+    /// stream decode did not close, so no stored solid of the `AmBRep`
+    /// segment is transferred.
     AssemblyChangedSolidNative,
+    /// The cosmetic welds of a weldment stay in the native records: their
+    /// body descriptor states kind 4 and names no solid, so the wire geometry
+    /// they store is not transferred while the changed solids and the weld
+    /// bead body of the same stream are.
+    AssemblyCosmeticWeldNative,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -896,6 +903,7 @@ impl InventorLossCode {
             Self::AssemblyFeatureOperandsNative => "assembly.feature-operands-native",
             Self::AssemblySketchFaceNative => "assembly.sketch-face-native",
             Self::AssemblyChangedSolidNative => "assembly.changed-solid-native",
+            Self::AssemblyCosmeticWeldNative => "assembly.cosmetic-weld-native",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -953,7 +961,8 @@ impl InventorLossCode {
             }
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred
-            | Self::AssemblyChangedSolidNative => LossTaxonomy::GeometryNotTransferred,
+            | Self::AssemblyChangedSolidNative
+            | Self::AssemblyCosmeticWeldNative => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
                 LossTaxonomy::TopologyNotTransferred
             }
@@ -1460,6 +1469,7 @@ mod tests {
                 "assembly.feature-operands-native",
                 "assembly.sketch-face-native",
                 "assembly.changed-solid-native",
+                "assembly.cosmetic-weld-native",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
