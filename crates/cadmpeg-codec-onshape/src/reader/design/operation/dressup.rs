@@ -35,6 +35,11 @@ use std::collections::BTreeSet;
 pub(super) const CHAMFER_SIDE: &str =
     "the first chamfer setback is read on the face whose loop runs along the edge when oppositeDirection is false (ONSHAPE-013)";
 
+/// The assumption a constant-radius fillet states when its record omits
+/// `crossSection`.
+pub(super) const FILLET_SECTION: &str =
+    "a fillet that states no crossSection takes the circular cross section";
+
 /// The assumption a variable fillet states when an item names only one end
 /// of a selected edge: the other end takes the feature's `radius`.
 pub(super) const FILLET_END: &str =
@@ -106,8 +111,11 @@ pub(super) fn fillet(
     source: &Source<'_>,
     context: &Context<'_, '_>,
 ) -> Reading<(FeatureOperation, bool)> {
+    let section = source.tag("crossSection");
     if source.tag("filletType").is_some_and(|kind| kind != "EDGE")
-        || source.tag("crossSection") != Some("CIRCULAR")
+        || section.map_or(!features::circular_section(source.record), |kind| {
+            kind != "CIRCULAR"
+        })
     {
         return Err("filletType or crossSection is outside the circular edge form".into());
     }
@@ -626,7 +634,10 @@ pub(super) fn shell(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<F
         )
     } else {
         source.usage.account(&["parts"]);
-        (None, picks::selected(source, "entities")?)
+        (
+            None,
+            picks::selected_in(source, "entities", context.state(source).as_deref())?,
+        )
     };
     Ok(FeatureOperation::Shell(Box::new(ShellFeature {
         bodies,
@@ -760,7 +771,11 @@ pub(super) fn hole(
                 .partial("startStyle", "uses SKETCH as the hole depth reference");
             None
         }
-        Some("PLANE") => Some(picks::selected(source, "startBoundEntity")?),
+        Some("PLANE") => Some(picks::selected_in(
+            source,
+            "startBoundEntity",
+            context.state(source).as_deref(),
+        )?),
         _ => return Err("startStyle does not name a supported hole start".into()),
     };
     let owned = |role| context.owned(source, role);

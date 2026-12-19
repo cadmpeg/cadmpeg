@@ -782,8 +782,14 @@ pub(super) fn validate_dependencies(
                 if leaf_ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
                 }
+                let face_axis = matches!((operation, key), (Operation::Revolve, "axis"));
                 for selected in leaf_ids {
-                    let producer = inputs.producer(ordinal, selected, kind)?;
+                    let producer = match inputs.producer(ordinal, selected, kind) {
+                        Err(reason) if face_axis => inputs
+                            .producer(ordinal, selected, topology::OperandKind::Face)
+                            .map_err(|_| reason)?,
+                        found => found?,
+                    };
                     superseded += explicit
                         .iter()
                         .filter(|named| {
@@ -1224,7 +1230,7 @@ pub(super) fn map(
         }
         kind @ ("fillet" | "chamfer") => {
             if kind == "fillet"
-                && (value(feature, "crossSection") != Some("CIRCULAR")
+                && (!circular_section(feature)
                     || value(feature, "filletType").is_some_and(|s| s != "EDGE"))
             {
                 return Err("only circular constant-radius edge fillets are supported yet".into());
@@ -1664,3 +1670,12 @@ pub(super) fn pitch_mm(source: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the fillet `feature` has the circular cross section: stated, or
+/// absent on a constant-radius fillet, where the enumeration defaults to it.
+pub(super) fn circular_section(feature: &Value) -> bool {
+    match value(feature, "crossSection") {
+        Some(section) => section == "CIRCULAR",
+        None => enabled(feature, "isVariable") == Ok(false),
+    }
+}

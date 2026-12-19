@@ -231,6 +231,18 @@ resolve uniquely in that response. Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
+A face selection that names a face of the consuming feature's rollback
+response carries the face surface as a witness. The surface `origin` in
+metres is the witness point in millimetres. A `PLANE` surface gives its unit
+`normal` as the witness direction. For a `CYLINDER` surface, the decoder assumes that `axis` gives the
+witness direction, normalizes it, and charges
+`topology.cylinder-axis-assumed`. A
+plane has no stored in-plane axis and a cylinder has no stored reference
+direction, so the witness holds no frame and no surface. A face with another
+surface type, a missing or non-finite origin or direction, or an id that is
+absent from the response has no witness. A cylinder surface with no `axis`
+charges `topology.cylinder-axis-missing`. Other omitted witnesses have no loss.
+
 A feature with a nonblank `namespace` is a custom feature. Its stored
 parameters do not state the operation it performs. The decoder states it as
 `Native` of kind `onshape:<featureType>`, or as `Unresolved` of the family that
@@ -324,6 +336,9 @@ parameters `offset`, `offsetAll`, `entitiesToOffset`, `offsetDistance`,
 `SUBTRACTION` with the default `offset` has one target body and one or more
 disjoint tool bodies, each present in the rollback state before the feature.
 Each body resolves to the single feature that made it in the rollback history.
+`asVersion` names the FeatureScript version of the feature and does not change
+the operation. A `tools` query that stores a `queryString` together with
+deterministic IDs selects the bodies of those IDs.
 
 ### 3.2 Design projection
 
@@ -1062,6 +1077,14 @@ A circular pattern stores `axis`, `angle`, and `instanceCount`.
 a full turn distributes the instances around the axis without a repeated
 endpoint. With `equalSpace` false, `angle` is the increment between instances.
 `oppositeDirection` reverses the angular sense.
+A pattern or revolve `axis` query that selects one cylindrical face takes the
+axis of that face's cylinder: the stored surface `origin` and `axis` in the
+rollback state before the feature. A revolve that takes its axis from a face
+depends on the rollback producer of that face. A circular `PART` pattern with
+`operationType` `ADD`, a stored `defaultScope` row with the value false and an
+empty `booleanScope` merges into no body, so its instances stay new bodies, as
+with `NEW`. Without a stored `defaultScope` row, the default scope applies and
+the pattern stays unresolved.
 
 Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 `INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
@@ -1131,7 +1154,9 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 `fillet` stores its edge query in `entities`, with `filletType` `EDGE`,
 `crossSection` `CIRCULAR`, `blendControlType` `RADIUS` or `WIDTH`, and the
 default `radius`. With `isVariable` false, `radius` is the constant radius of
-the edge set.
+the edge set. A constant-radius fillet that states no `crossSection` takes
+`CIRCULAR`, the default of the enumeration, and charges
+`history.fillet-cross-section-assumed`; a variable fillet states it.
 
 With `isVariable` true, `vertexSettings` is an array whose items state
 `vertex` (a query that names one edge end vertex) and `vertexRadius`, and can
@@ -1375,6 +1400,18 @@ open curve that touches no other sketch curve is clear. An open line that does
 not enter that face is clear: it meets the loop only at its own ends and lies
 outside it, or it lies inside a hole. Any other open curve refuses. A vertex that stores order data keeps the trimming
 refusal.
+
+A boundary that lists whole untrimmed lines, with no trimming vertices, closes
+by a walk when the listed edges chain to one open end and one open start and
+the whole-loop-edge rule above names no face. The walk also applies when the
+source loops of the sketch tie. The region lies on the side of the directed
+listed edges. At each vertex the walk takes the sketch line that turns furthest
+toward that side, and a line that repeats another line through the same two
+vertices counts once. The closure applies only when no two lines tie for that
+turn, the walk reaches the open start, no sketch curve crosses a walked line,
+and no other sketch curve has an end point inside the closed boundary. The
+reader records `sketch.region-boundary-inferred`. A walk through an arc,
+through a listed line, or into a dead end leaves the boundary open.
 
 A query string that is a script outside the stated query forms, such as a
 face of an earlier body, refuses with its own reason.

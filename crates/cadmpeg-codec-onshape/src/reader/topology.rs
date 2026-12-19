@@ -106,11 +106,22 @@ pub(in crate::reader) struct Cylinder {
     pub(in crate::reader) high: f64,
 }
 
+/// The analytic frame of one face of a stored state, in millimetres: a point
+/// of its surface and the direction that fixes its orientation. A plane gives
+/// its origin and normal; a cylinder gives a point of its axis and the axis.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct FaceSample {
+    pub(in crate::reader) face: String,
+    pub(in crate::reader) origin: [f64; 3],
+    pub(in crate::reader) direction: [f64; 3],
+}
+
 /// The stored state before one feature.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
+    pub(in crate::reader) faces: Vec<FaceSample>,
 }
 
 pub(crate) struct State {
@@ -955,16 +966,60 @@ fn load_response(
         }
     }
     text(feature, "featureId")?;
+    let faces_sampled = faces
+        .iter()
+        .filter_map(|(id, face)| {
+            if face.get("surface").is_some_and(|surface| {
+                surface.get("type").and_then(Value::as_str) == Some("CYLINDER")
+            }) {
+                let (code, message) = if face["surface"].get("axis").is_some() {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisAssumed,
+                        "the cylinder axis is read from the `axis` field, which no recorded sample settles",
+                    )
+                } else {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisMissing,
+                        "cylinder surface axis is missing; omitted the face witness direction",
+                    )
+                };
+                report.push_coded(
+                    id,
+                    code,
+                    format!("rollback index {ordinal}: {message}"),
+                );
+            }
+            face_sample(id, face)
+        })
+        .collect();
     Ok(State {
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
+            faces: faces_sampled,
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
         vertices,
+    })
+}
+
+/// The witness frame of a face whose surface is a plane or a cylinder. Any
+/// other surface, or a surface with a missing or non-finite frame, has none.
+fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
+    let surface = face.get("surface")?;
+    let origin = vector(surface.get("origin")?, 1000.0).ok()?;
+    let direction = match text(surface, "type").ok()? {
+        "PLANE" => surface.get("normal")?,
+        "CYLINDER" => surface.get("axis")?,
+        _ => return None,
+    };
+    Some(FaceSample {
+        face: id.to_owned(),
+        origin,
+        direction: unit(vector(direction, 1.0).ok()?).ok()?,
     })
 }
 
@@ -1362,7 +1417,15 @@ impl State {
     }
 
     pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Reading<Axis> {
-        let selection = self.selection(feature, key, OperandKind::Edge)?;
+        let selection = match self.selection(feature, key, OperandKind::Edge) {
+            Ok(selection) => selection,
+            Err(refusal) => {
+                return match self.selection(feature, key, OperandKind::Face) {
+                    Ok(faces) => self.cylinder_axis(&faces),
+                    Err(_) => Err(refusal),
+                }
+            }
+        };
         let [edge_id] = selection.ids.as_slice() else {
             return Err("a revolve axis needs exactly one straight input edge".into());
         };
@@ -1375,6 +1438,34 @@ impl State {
             origin: vector(curve.get("origin").ok_or("axis origin is missing")?, 1000.0)?,
             direction: unit(vector(
                 curve.get("direction").ok_or("axis direction is missing")?,
+                1.0,
+            )?)?,
+            line: None,
+        })
+    }
+}
+
+impl State {
+    /// The axis of the one cylindrical input face that `faces` selects.
+    fn cylinder_axis(&self, faces: &Picked) -> Reading<Axis> {
+        let [face_id] = faces.ids.as_slice() else {
+            return Err("an axis from a face needs exactly one cylindrical face".into());
+        };
+        let surface = self
+            .faces
+            .get(face_id)
+            .and_then(|face| face.get("surface"))
+            .ok_or("the axis face surface is missing")?;
+        if text(surface, "type")? != "CYLINDER" {
+            return Err("an axis from a face needs a cylindrical face".into());
+        }
+        Ok(Axis {
+            origin: vector(
+                surface.get("origin").ok_or("axis origin is missing")?,
+                1000.0,
+            )?,
+            direction: unit(vector(
+                surface.get("axis").ok_or("axis direction is missing")?,
                 1.0,
             )?)?,
             line: None,
@@ -1398,6 +1489,7 @@ impl State {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
+                faces: Vec::new(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),

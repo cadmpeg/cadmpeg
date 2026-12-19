@@ -7089,7 +7089,8 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// `loopRadiusObject_c`: a fillet loop's radius, its display dimension.
+/// `loopRadiusObject_c`, `featRadiusObject_c`: a fillet loop's or a whole feature's radius, its
+/// display dimension.
 pub(crate) fn loopradius(r: &mut Reader<'_>) -> Res<V> {
     let dim = r.ptr(None)?;
     Ok(V::from(dim))

@@ -42,6 +42,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "edgeRadiusObject_c" => |r| feature::edgeradius(r),
         "edgeParamsObject_c" => |r| feature::edgeparams(r),
         "faceRadiusObject_c" => |r| feature::faceradius(r),
+        "featRadiusObject_c" => |r| feature::loopradius(r),
         "gcCurvatureObject_c" => |r| config::curvature(r),
         "gcXhatch_c" => |r| config::xhatch(r),
         "mbBodyImportIDMaps_c" => |r| feature::idmaps(r),
@@ -239,7 +240,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatSurfaceBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatureDimHandle_c" => |r| feature::dimension::featdimhandle(r),
         "moRefDimHandle_c" => |r| feature::dimension::refdimhandle(r),
-        "moRefDim2E_c" => |r| either(r, feature::dimension::refdim2e, refdim::refdim),
+        "moRefDim2E_c" | "moRefDim1E_c" => {
+            |r| either(r, feature::dimension::refdim2e, refdim::refdim)
+        }
         "moFilletSurfIdRep_c" => |r| idrep::rep(r),
         "moFixedRefPlnData_c" => |r| feature::ref_plane::refplndata(r),
         "moFlatPattern_c" => |r| sheetmetal::flatpattern(r),
@@ -461,7 +464,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moOffsetRefSurface_c" => |r| feature::surfacefeature(r),
         "moSolidToSheetMetal_c" => |r| feature::framedfeature(r),
         "moCosmeticThread_c" | "moDerivedCosmeticThread_c" => |r| feature::framedfeature(r),
-        "moSplit_c" => |r| feature::framedfeature(r),
+        "moSplit_c" | "moCreateAssemFeat_c" => |r| feature::framedfeature(r),
         "moSplitItem_c" => |r| feature::split_item(r),
         "moCThreadData_c" => |r| feature::threaddata(r),
         "moRevolvSurfData_c" => |r| feature::revolvsurfdata(r),
@@ -598,7 +601,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "sgPGMProfileData_c" => |r| sketch::pgmprofile(r),
         "sgPntLineDist" => |r| sketch::pntpntdist(r),
         "sgPntPntDist" => |r| sketch::pntpntdist(r),
-        "sgPoint3DPlaneDist" => |r| sketch::pntpntdist(r),
+        "sgPoint3DPlaneDist" | "sgLine3DPlaneDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorzDist" => |r| sketch::pntpntdist(r),
         "sgPntPntVerDist" => |r| sketch::pntpntdist(r),

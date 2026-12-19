@@ -353,14 +353,19 @@ fn read<'a>(
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
+                let default_section = source.peek_tag("crossSection").is_none();
                 return dressup::fillet(source, context)
                     .map(|(operation, filled)| {
                         (
                             operation,
-                            filled.then_some((
-                                OnshapeLossCode::FilletEndRadiusAssumed,
-                                dressup::FILLET_END,
-                            )),
+                            if filled {
+                                Some((OnshapeLossCode::FilletEndRadiusAssumed, dressup::FILLET_END))
+                            } else {
+                                default_section.then_some((
+                                    OnshapeLossCode::FilletCrossSectionAssumed,
+                                    dressup::FILLET_SECTION,
+                                ))
+                            },
                         )
                     })
                     .map_err(|refusal| unresolved(source, refusal));
@@ -698,13 +703,14 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         Some("THROUGH_ALL") => Limit::ThroughAll,
         Some("UP_TO_NEXT") => Limit::Next,
         Some(bound @ ("UP_TO_SURFACE" | "UP_TO_BODY")) => Limit::ToGeometry {
-            target: picks::selected(
+            target: picks::selected_in(
                 source,
                 if bound == "UP_TO_SURFACE" {
                     "endBoundEntityFace"
                 } else {
                     "endBoundEntityBody"
                 },
+                context.state(source).as_deref(),
             )?,
             offset: source
                 .flag("hasOffset")?
@@ -812,7 +818,11 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
                 source.usage.account(&["startOffsetDistance"]);
                 source.usage.account(&["startOffsetOppositeDirection"]);
                 ExtrudeOrigin::Faces {
-                    faces: picks::selected(source, "startOffsetEntity")?,
+                    faces: picks::selected_in(
+                        source,
+                        "startOffsetEntity",
+                        context.state(source).as_deref(),
+                    )?,
                     offset: None,
                 }
             }
@@ -1214,9 +1224,10 @@ fn sweep(
         None => None,
         Some("NONE") => Some(SweepOrientation::FollowPath),
         Some("KEEP_ORIENTATION") => Some(SweepOrientation::Fixed),
-        Some("LOCK_FACES") => Some(SweepOrientation::Surface(picks::selected(
+        Some("LOCK_FACES") => Some(SweepOrientation::Surface(picks::selected_in(
             source,
             "lockFaces",
+            context.state(source).as_deref(),
         )?)),
         Some("LOCK_DIRECTION") => {
             let axis = features::load(context.topology, source.ordinal, source.record)?
