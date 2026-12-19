@@ -268,10 +268,14 @@ pub(super) fn member_loss_counts<'a>(
     losses
 }
 
-/// The unqualified constraint-header word assumed to name no parameter.
+/// The unqualified constraint-header word that geometric relations store in
+/// the parameter field. The word is a parameter reference only when its top
+/// bit is set; an unqualified word is a plain number and names no parameter.
 const NO_PARAMETER: u32 = 16;
 
-/// Whether a constraint-header parameter reference names no parameter.
+/// Whether a constraint-header parameter word names no parameter: the null
+/// word or the unqualified plain word geometric relations store. Other
+/// unqualified words do not occur in the records read and stay native.
 fn names_no_parameter(parameter: super::PmDcReference) -> bool {
     parameter.index() == 0 || (!parameter.qualified() && parameter.index() == NO_PARAMETER)
 }
@@ -334,14 +338,6 @@ pub(crate) fn relation_losses(inventory: &SketchInventory) -> Vec<LossNote> {
             .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
         {
             native_count += 1;
-        } else if constraint
-            .header
-            .parameter
-            .is_some_and(|parameter| !parameter.qualified() && parameter.index() == NO_PARAMETER)
-        {
-            losses.push(InventorLossCode::SketchMidpointParameterAssumed.note(
-                "Read the unqualified midpoint constraint-header parameter word 16 as naming no parameter. See DE-03."
-            ));
         }
     }
     if native_count != 0 {
