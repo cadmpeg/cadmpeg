@@ -11,6 +11,7 @@ use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::CadIr;
 
 pub(crate) mod constraints;
+pub(crate) mod features;
 
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,

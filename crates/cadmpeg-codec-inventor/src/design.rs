@@ -221,7 +221,8 @@ pub(crate) struct DesignInventory {
 
 /// The design records of an assembly's own `AmDc` segment, read with the
 /// grammars of the part segment. The browser root node and the end marker are
-/// read as identities only; the feature items are counted, not parsed.
+/// read as identities only; the feature items are parsed and join in their
+/// own pass.
 #[derive(Debug, Default)]
 pub(crate) struct AssemblyDesignRecords {
     /// The feature labels of the segment, among them the label of the browser
@@ -243,8 +244,10 @@ pub(crate) struct AssemblyDesignRecords {
     /// The face-placement records of the segment, which name the transform
     /// record of a sketch placed on a face of a body.
     pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
-    /// The feature items of the browser tree, counted.
-    pub(crate) feature_items: usize,
+    /// The feature items of the browser tree, parsed.
+    pub(crate) feature_items: Vec<Located<crate::assembly::features::FeatureItemPayload>>,
+    /// The feature item records seen, parsed or not.
+    pub(crate) feature_item_records: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -727,9 +730,20 @@ pub(crate) fn inventory(
             } else if segment.kind == SegmentKind::AmDc
                 && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE
             {
-                ctx.charge_entities(1, "admit Inventor AmDc feature item record")?;
-                inventory.assembly.feature_items += 1;
-                Ok(())
+                inventory.assembly.feature_item_records += 1;
+                crate::assembly::features::parse_feature_item(record.payload, version).and_then(
+                    |value| {
+                        push_record(
+                            ctx,
+                            &mut inventory.assembly.feature_items,
+                            value,
+                            record.type_id,
+                            segment.pair.token.key(),
+                            record.ordinal,
+                            "admit Inventor AmDc feature item record",
+                        )
+                    },
+                )
             } else if segment.kind == SegmentKind::AmDc
                 && record.type_id == scope::PARAMETER_TABLE_TYPE
             {

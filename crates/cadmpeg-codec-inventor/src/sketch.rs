@@ -243,7 +243,7 @@ pub(crate) const FACE_PLACEMENT_TYPE: [u8; 16] = inventor_id(0x9087_4d23);
 const POINT_TYPE: [u8; 16] = sketch_entity_id(0xce52_df35);
 const LINE_TYPE: [u8; 16] = sketch_entity_id(0xce52_df3a);
 const CIRCLE_TYPE: [u8; 16] = sketch_entity_id(0xce52_df3b);
-const DIRECTION_TYPE: [u8; 16] = sketch_entity_id(0xce52_df40);
+pub(crate) const DIRECTION_TYPE: [u8; 16] = sketch_entity_id(0xce52_df40);
 const ELLIPSE_TYPE: [u8; 16] = [
     0x60, 0xd4, 0x07, 0x45, 0xd1, 0x11, 0xbe, 0xe6, 0x80, 0x00, 0x6f, 0xb1, 0xe1, 0x35, 0x54, 0xc7,
 ];
