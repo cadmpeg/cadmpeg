@@ -1207,7 +1207,15 @@ impl State {
     }
 
     pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Reading<Axis> {
-        let selection = self.selection(feature, key, OperandKind::Edge)?;
+        let selection = match self.selection(feature, key, OperandKind::Edge) {
+            Ok(selection) => selection,
+            Err(refusal) => {
+                return match self.selection(feature, key, OperandKind::Face) {
+                    Ok(faces) => self.cylinder_axis(&faces),
+                    Err(_) => Err(refusal),
+                }
+            }
+        };
         let [edge_id] = selection.ids.as_slice() else {
             return Err("a revolve axis needs exactly one straight input edge".into());
         };
@@ -1220,6 +1228,34 @@ impl State {
             origin: vector(curve.get("origin").ok_or("axis origin is missing")?, 1000.0)?,
             direction: unit(vector(
                 curve.get("direction").ok_or("axis direction is missing")?,
+                1.0,
+            )?)?,
+            line: None,
+        })
+    }
+}
+
+impl State {
+    /// The axis of the one cylindrical input face that `faces` selects.
+    fn cylinder_axis(&self, faces: &Picked) -> Reading<Axis> {
+        let [face_id] = faces.ids.as_slice() else {
+            return Err("an axis from a face needs exactly one cylindrical face".into());
+        };
+        let surface = self
+            .faces
+            .get(face_id)
+            .and_then(|face| face.get("surface"))
+            .ok_or("the axis face surface is missing")?;
+        if text(surface, "type")? != "CYLINDER" {
+            return Err("an axis from a face needs a cylindrical face".into());
+        }
+        Ok(Axis {
+            origin: vector(
+                surface.get("origin").ok_or("axis origin is missing")?,
+                1000.0,
+            )?,
+            direction: unit(vector(
+                surface.get("axis").ok_or("axis direction is missing")?,
                 1.0,
             )?)?,
             line: None,

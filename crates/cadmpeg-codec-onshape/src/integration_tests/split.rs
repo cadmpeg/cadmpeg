@@ -228,6 +228,38 @@ fn a_circular_part_add_pattern_with_an_empty_merge_scope_keeps_its_instances_sep
 }
 
 #[test]
+fn a_circular_pattern_takes_its_axis_from_a_cylindrical_face_only() {
+    for (surface, expected) in [("CYLINDER", "pattern"), ("PLANE", "unresolved")] {
+        let mut parameters = pattern();
+        parameters
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| row["parameterId"] != "axis");
+        parameters
+            .as_array_mut()
+            .unwrap()
+            .push(query("axis", "barrel"));
+        set(&mut parameters, "equalSpace", &json!(true));
+        let bytes = review::edit(&bundle("circularPattern", &parameters), |path, value| {
+            if path == "partstudios/studio/bodydetails/2.json" {
+                value["bodies"][0]["faces"] = json!([{
+                    "id":"barrel", "loops":[],
+                    "surface":{"type":surface,"radius":0.004,
+                        "origin":{"x":0.01,"y":0.0,"z":0.0},
+                        "axis":{"x":0.0,"y":0.0,"z":1.0}}
+                }]);
+            }
+        });
+        let result = review::decode(&bytes);
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], expected, "{surface}");
+        if expected == "pattern" {
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
 fn pattern_requires_stored_defaults() {
     for key in ["patternType", "operationType", "equalSpace"] {
         let mut parameters = pattern();
