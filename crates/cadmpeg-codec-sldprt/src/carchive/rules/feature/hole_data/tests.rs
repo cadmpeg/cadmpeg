@@ -343,9 +343,30 @@ fn a_record_end_without_its_word_refuses_a_far_object_another_byte_and_a_missing
     // A byte above one does not end a record.
     let other = record_lead(&[0, 0, 2, 0], &[1, 128]);
     assert!(record_end_from(&other).is_err());
-    // No object follows.
-    assert!(record_end_from(&[0; 8]).is_err());
+    // Nothing follows the record's f64.
     assert!(record_end_from(&[]).is_err());
+}
+
+#[test]
+fn a_record_end_without_its_word_can_run_to_the_stream_end() {
+    assert_eq!(record_end_from(&[0; 8]), Ok(8));
+    assert_eq!(record_end_from(&[0; 47]), Ok(47));
+    assert!(record_end_from(&[0; 65]).is_err());
+}
+
+#[test]
+fn a_thread_pitch_can_stand_after_twenty_zero_bytes_of_a_record_end() {
+    let mut lead = vec![0; 20];
+    lead.extend_from_slice(&0.00125_f64.to_le_bytes());
+    lead.extend_from_slice(&1_u32.to_le_bytes());
+    lead.extend_from_slice(&[0; 11]);
+    assert_eq!(
+        record_end_from(&record_lead(&lead, &[1, 128])),
+        Ok(lead.len())
+    );
+    let mut farther = vec![0; 24];
+    farther.extend_from_slice(&lead[20..]);
+    assert!(record_end_from(&record_lead(&farther, &[1, 128])).is_err());
 }
 
 #[test]

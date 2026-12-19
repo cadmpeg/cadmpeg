@@ -35,6 +35,7 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];
@@ -149,6 +150,7 @@ fn compact_exteriors_bind_for_a_join_from_a_face_without_cap_assumptions() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];

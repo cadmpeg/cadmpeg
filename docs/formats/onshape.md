@@ -592,6 +592,22 @@ selects the tip rather than the shoulder as the depth reference. A stored
 thread `pitch` that cannot be read as a finite positive millimetre pitch
 charges `record.malformed`; the thread stays without a pitch.
 
+A standard value that omits `hand`, `modeled` or `cosmetic` states no value
+for it. A `Clearance` entry needs no hand. A `Tapped` entry without `hand`
+reads as right-handed, and an omitted `modeled` or `cosmetic` field reads as
+`false`. A blind hole whose record holds none of `tipAngleStyle`, `tipAngle`
+and `tipAngleV2` reads as the Onshape default drill point of 118 degrees with
+the depth measured to the shoulder, which needs no `depthToTip`. The stored
+body details of such holes show this reading: the hole adds a cylinder that
+ends at the stated depth and a cone with half-angle 59 degrees whose apex lies
+`radius / tan(59 degrees)` beyond that depth. When the stated depth passes
+through the body, the hole adds no cone. A blind hole without `tappedDepth`
+reads as a thread over the whole hole depth. Each of these readings charges
+`history.hole-default-assumed` (ONSHAPE-005). A `hand` value other than `left`
+or `right`, a `CUSTOM` `tipAngleStyle` without `tipAngle`, and a drill point
+other than flat or the omitted-row default without `depthToTip` still refuse
+the construction.
+
 ### Versioned hole rows
 
 A hole uses `SIMPLE`, `C_BORE`, or `C_SINK` style and a `BLIND`, `THROUGH`, or
@@ -1288,6 +1304,28 @@ no non-construction sketch curve crosses the interior of a closing segment. The
 reader records `sketch.region-boundary-inferred`. More than one gap, no choice,
 several choices and a crossing curve refuse. Regions from more than one sketch
 stay unsupported.
+
+A region query can list one whole, untrimmed edge of a closed source loop. When
+the directed side of the edge lies inside the loop, the region is that loop
+with the loops directly inside it as holes, and the reader records
+`sketch.region-boundary-inferred`. A directed side outside the loop, loops
+nested more than one level, and an open divider that is not isolated refuse.
+
+Source loops can tie: more than two non-construction curves end at one
+vertex, as where rectangles share a corner and overlap along a line. The
+curves then form no separate rings. A query `qSketchRegion(sketch, true)` that
+stores deterministic ids reads such a sketch as follows. All non-construction
+curves must be lines. Lines split where another line crosses, meets or overlaps
+them. The resulting net must be one connected piece, no line end may lie
+free, and each line piece must bound a face. A line piece that bounds no
+face can join an inner loop to an outer loop, and the filter then removes the
+face of the inner loop. The query selects the whole sketch when the
+count of stored ids equals the count of bounded faces, `edges - vertices + 1`. A
+different count, a curve other than a line, a free line end, a line piece that
+bounds no face, several separate nets, or no stored ids keep the feature
+native. The count is the only check of
+the reading, so the decoder charges `sketch.region-tied-loops-assumed`. The
+decoder does not map a single id to a face.
 
 A revolve axis can be any solved sketch line, including a line a sketch mirror
 produced; a construction flag is not required.

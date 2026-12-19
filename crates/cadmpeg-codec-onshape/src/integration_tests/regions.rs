@@ -630,3 +630,64 @@ fn plain_picks_of_one_region_under_two_ids_refuse() {
     );
     review::validate(result);
 }
+
+// A square plate with a round hole. The query lists one whole edge of the plate outline. The
+// face on the inner side of that edge is the plate with the hole; the outer side is no face.
+#[test]
+fn a_region_query_that_lists_one_whole_loop_edge_selects_the_face_inside_the_loop() {
+    for side in [1_i64, -1] {
+        let bytes = changed(|response| {
+            response["features"][0]["constraints"] = json!([]);
+            response["features"][0]["entities"] = json!([
+                {"btType":"BTMSketchCurveSegment-155","entityId":"bottom","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.0,"dirX":1.0,"dirY":0.0}},
+                {"btType":"BTMSketchCurveSegment-155","entityId":"right","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.0,"dirX":0.0,"dirY":1.0}},
+                {"btType":"BTMSketchCurveSegment-155","entityId":"top","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.01,"dirX":-1.0,"dirY":0.0}},
+                {"btType":"BTMSketchCurveSegment-155","entityId":"left","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.01,"dirX":0.0,"dirY":-1.0}},
+                {"btType":"BTMSketchCurve-4","entityId":"hole","geometry":{
+                    "btType":"BTCurveGeometryCircle-115","xCenter":0.005,"yCenter":0.005,
+                    "radius":0.002,"xDir":1.0,"yDir":0.0}},
+            ]);
+            let mut face = query::resolved(selected(response)).unwrap();
+            let operation = face["operationId"][0]
+                .as_str()
+                .unwrap()
+                .strip_suffix(".imprint")
+                .unwrap()
+                .to_owned();
+            face["disambiguationData"][0]["entities"] = json!([[
+                {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
+                "operationId":[format!("{operation}.imprint")],
+                "derivedFrom":{"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
+                "operationId":[format!("{operation}.wireOp")],"sketchEntityId":"bottom"}},side]]);
+            replace_query(selected(response), &face);
+        });
+        let result = review::decode(&bytes);
+        let refused = result.report().losses.iter().any(|l| {
+            l.code.to_string() == "onshape/history.not-supported"
+                && l.message
+                    .contains("the directed sketch-region side lies outside its source loop")
+        });
+        if side < 0 {
+            assert!(refused, "{:?}", result.report().losses);
+            continue;
+        }
+        let pad = review::design_operation(result.ir(), "raised-plate");
+        assert_region_picks(&result, &[4]);
+        let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+        assert_eq!(region["holes"].as_array().unwrap().len(), 1, "{pad}");
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
+            "{:?}",
+            result.report().losses
+        );
+        review::validate(result);
+    }
+}

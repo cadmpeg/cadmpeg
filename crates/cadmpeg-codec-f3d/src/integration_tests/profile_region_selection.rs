@@ -158,6 +158,7 @@ fn fixture_with_pieces(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -998,6 +999,7 @@ fn split_curve_carrier_pieces_resolve_when_secondary_ids_change_and_reject_paral
         name: None,
         visible: None,
         frame,
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };

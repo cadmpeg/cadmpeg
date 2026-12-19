@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::CompoundSnapshot;
+use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -201,11 +201,6 @@ fn rule(
             unstated.push((name, index));
         }
     }
-    if depth.is_some() {
-        losses.push(SolidEdgeLossCode::SheetMetalReliefDepthAssumed.note(
-            "the relief length of the sheet-metal rule is assumed to be the depth of its bend relief",
-        ));
-    }
     let relief = (width.is_some() || depth.is_some()).then_some(Relief {
         shape: None,
         width,
@@ -298,7 +293,7 @@ fn rule(
 /// `sheet-metal.rule-unread`.
 pub(crate) fn project_rule<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     definition: &ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
@@ -439,6 +434,51 @@ pub(crate) fn project_base_tabs(
         }
     }
 }
+
+/// The `CLSID_JMPart` features of `listed` with function `function`: each
+/// feature's object identifier, its object and the offset after its function
+/// name.
+fn features_of<'a>(
+    cluster: &Cluster<'a>,
+    types: &TypeTable,
+    listed: &[Listed],
+    function: &str,
+) -> Vec<(u32, crate::psm::Object<'a>, usize)> {
+    let mut found = Vec::new();
+    for entry in listed {
+        let Kind::Function(Some(name)) = &entry.kind else {
+            continue;
+        };
+        if name != function {
+            continue;
+        }
+        let Some(object) = cluster.object(entry.object) else {
+            continue;
+        };
+        if types.class_name(object.form, object.flags) != Some(PART_CLASS) {
+            continue;
+        }
+        let Some((_, end)) = function_span(&object) else {
+            continue;
+        };
+        found.push((entry.object, object, end));
+    }
+    found
+}
+
+/// A whole-number code stored as an `f64`.
+fn code_of(value: f64) -> Option<i64> {
+    const CODE_MAX: i32 = 1023;
+    (0..=CODE_MAX)
+        .find(|n| is(value, f64::from(*n)))
+        .map(i64::from)
+}
+
+pub(crate) mod contour;
+pub(crate) mod corner;
+pub(crate) mod flange;
+pub(crate) mod hem;
+pub(crate) mod unfold;
 
 #[cfg(test)]
 mod tests;

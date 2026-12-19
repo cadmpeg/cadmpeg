@@ -1202,4 +1202,193 @@ mod tests {
         close(upper.value.get(), 0.2);
         assert_eq!(limit_form_losses(&losses), 1);
     }
+
+    /// What one owner's dimension attributes transfer to, with the target the
+    /// annotation element links to, if any (`true`: from edge links).
+    fn transferred_dimension(
+        attributes: &[(&'static [u8], Value<'static>)],
+        target_from_edges: Option<bool>,
+        length_scale_mm: Option<f64>,
+    ) -> (Vec<PmiAnnotation>, Vec<LossNote>) {
+        let attributes: Vec<_> = attributes
+            .iter()
+            .zip(1_usize..)
+            .map(|((name, value), offset)| {
+                Some(Attribute {
+                    name,
+                    value: *value,
+                    owner: Some(7),
+                    owner_type: Some(3),
+                    unit: b"",
+                    offset: offset * 10,
+                    end: offset * 10 + 1,
+                })
+            })
+            .collect();
+        let elements = [(
+            "BasFullData",
+            vec![Some(Element {
+                owner: 7,
+                owner_type: 3,
+                annotation: Some(4),
+                annotation_type: Some(8),
+            })],
+        )];
+        let mut dimension_targets = BTreeMap::new();
+        if let Some(from_edges) = target_from_edges {
+            dimension_targets.insert(
+                ("BasFullData", 4),
+                super::super::targets::DimensionTarget {
+                    faces: Vec::new(),
+                    from_edges,
+                },
+            );
+        }
+        let index = AnnotationIndex {
+            elements: &elements,
+            dimension_targets: &dimension_targets,
+        };
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        crate::decode::with_service_context(|ctx| {
+            transfer(
+                ctx,
+                &attributes,
+                &index,
+                &DimensionSource {
+                    length_scale_mm,
+                    release_major: None,
+                },
+                &mut ir,
+                &mut AnnotationBuilder::new(),
+                &mut losses,
+            )
+        })
+        .expect("dimension transfers");
+        (ir.model.pmi, losses)
+    }
+
+    fn charged(losses: &[LossNote], code: CreoLossCode) -> usize {
+        let kind = code.kind();
+        losses.iter().filter(|loss| loss.code == kind).count()
+    }
+
+    #[test]
+    fn a_length_dimension_without_a_unit_system_states_its_assumptions() {
+        let radius: &[(&'static [u8], Value<'static>)] = &[
+            (b"PTC_DIM_TYPE", Value::Text(b"Radius")),
+            (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(5.0))),
+        ];
+        let (pmi, losses) = transferred_dimension(radius, None, None);
+        assert_eq!(pmi.len(), 1);
+        assert_eq!(charged(&losses, CreoLossCode::PmiLengthUnitAssumed), 1);
+        assert_eq!(charged(&losses, CreoLossCode::PmiAssociationsUnresolved), 2);
+        assert_eq!(charged(&losses, CreoLossCode::PmiModifiersUnresolved), 1);
+        for code in [
+            CreoLossCode::PmiAngularUnitAssumed,
+            CreoLossCode::PmiDimensionKindInferred,
+            CreoLossCode::PmiFirstAttributeAssumed,
+            CreoLossCode::PmiDimensionTargetInferred,
+            CreoLossCode::PmiRecordUnresolved,
+        ] {
+            assert_eq!(charged(&losses, code), 0, "{code:?}");
+        }
+        let (_, scaled) = transferred_dimension(radius, None, Some(25.4));
+        assert_eq!(charged(&scaled, CreoLossCode::PmiLengthUnitAssumed), 0);
+    }
+
+    #[test]
+    fn an_angle_without_a_stated_unit_is_charged_and_a_stated_unit_is_not() {
+        let angle = |unit: Option<&'static [u8]>| {
+            let mut attributes: Vec<(&'static [u8], Value<'static>)> = vec![
+                (b"PTC_DIM_TYPE", Value::Text(b"Angle")),
+                (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(1.0))),
+            ];
+            if let Some(unit) = unit {
+                attributes.push((b"PTC_DIM_ANGULARDIM_UNIT", Value::Text(unit)));
+            }
+            transferred_dimension(&attributes, None, None).1
+        };
+        let assumed = angle(None);
+        assert_eq!(charged(&assumed, CreoLossCode::PmiAngularUnitAssumed), 1);
+        assert_eq!(charged(&assumed, CreoLossCode::PmiLengthUnitAssumed), 0);
+        for unit in [&b"Degrees"[..], b"Radians"] {
+            assert_eq!(
+                charged(&angle(Some(unit)), CreoLossCode::PmiAngularUnitAssumed),
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn an_unrecognized_kind_stays_native_and_is_read_as_a_length() {
+        let (pmi, losses) = transferred_dimension(
+            &[
+                (b"PTC_DIM_TYPE", Value::Text(b"Ordinate")),
+                (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(5.0))),
+            ],
+            None,
+            None,
+        );
+        assert_eq!(charged(&losses, CreoLossCode::PmiDimensionKindInferred), 1);
+        let PmiDefinition::Dimension(dimension) = &pmi[0].definition else {
+            panic!("dimension definition")
+        };
+        assert!(matches!(dimension.dimension, DimensionKind::Native(_)));
+    }
+
+    #[test]
+    fn conflicting_dimension_attributes_keep_the_first_value() {
+        let (pmi, losses) = transferred_dimension(
+            &[
+                (b"PTC_DIM_TYPE", Value::Text(b"Linear")),
+                (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(5.0))),
+                (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(6.0))),
+            ],
+            None,
+            Some(1.0),
+        );
+        assert_eq!(charged(&losses, CreoLossCode::PmiFirstAttributeAssumed), 1);
+        let PmiDefinition::Dimension(dimension) = &pmi[0].definition else {
+            panic!("dimension definition")
+        };
+        close(
+            dimension.literal_nominal().expect("nominal").value.get(),
+            5.0,
+        );
+    }
+
+    #[test]
+    fn a_dimension_attribute_of_another_value_type_is_counted_as_unresolved() {
+        let (pmi, losses) = transferred_dimension(
+            &[
+                (b"PTC_DIM_TYPE", Value::Text(b"Linear")),
+                (b"PTC_DIM_NOMINAL_VAL", Value::Text(b"5")),
+            ],
+            None,
+            Some(1.0),
+        );
+        assert_eq!(pmi.len(), 1);
+        assert_eq!(charged(&losses, CreoLossCode::PmiRecordUnresolved), 1);
+    }
+
+    #[test]
+    fn a_dimension_target_from_surfaces_or_edges_is_charged_apart() {
+        let linear: &[(&'static [u8], Value<'static>)] = &[
+            (b"PTC_DIM_TYPE", Value::Text(b"Linear")),
+            (b"PTC_DIM_NOMINAL_VAL", Value::Real(Some(5.0))),
+        ];
+        for from_edges in [false, true] {
+            let (_, losses) = transferred_dimension(linear, Some(from_edges), Some(1.0));
+            assert_eq!(
+                charged(&losses, CreoLossCode::PmiDimensionTargetInferred),
+                1
+            );
+            let note = losses
+                .iter()
+                .find(|loss| loss.code == CreoLossCode::PmiDimensionTargetInferred.kind())
+                .expect("target note");
+            assert_eq!(note.message.contains("two edges"), from_edges);
+        }
+    }
 }
