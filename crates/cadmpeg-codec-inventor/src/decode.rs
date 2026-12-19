@@ -844,8 +844,10 @@ fn decode_container<'a>(
             &ir,
             &container.rse,
             &design_inventory,
-            &sketch_inventory,
-            &spatial_inventory,
+            &SketchInventories {
+                sketch: &sketch_inventory,
+                spatial: &spatial_inventory,
+            },
             &feature_inventory,
             result_states,
         )?)
@@ -2286,18 +2288,25 @@ struct ProjectedDesign {
         BTreeMap<cadmpeg_ir::design::ids::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
 }
 
+/// The sketch inventories read from a document: the planar sketches and the
+/// spatial sketches read beside them.
+struct SketchInventories<'a> {
+    sketch: &'a crate::sketch::SketchInventory,
+    spatial: &'a crate::sketch::spatial::Inventory,
+}
+
 /// Reads the design inventories of a document.
-#[allow(clippy::too_many_arguments)] // Each inventory is an independent input.
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     rse: &crate::rse::RseInventory<'_>,
     design: &crate::design::DesignInventory,
-    sketch: &crate::sketch::SketchInventory,
-    spatial: &crate::sketch::spatial::Inventory,
+    sketches: &SketchInventories<'_>,
     feature: &crate::feature::FeatureInventory,
     result_states: Option<&dyn crate::feature::history_views::ResultStates>,
 ) -> Result<ProjectedDesign, CodecError> {
+    let sketch = sketches.sketch;
+    let spatial = sketches.spatial;
     let mut admitted_entities = 0_u64;
     let scopes = crate::design::parameter_scopes(design)?;
     let parameters =
