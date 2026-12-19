@@ -139,7 +139,6 @@ fn fixture() -> (FeatureInventory, TestFeature) {
             repeated_attribute: false,
             qualifier_assumed: false,
             unshared_family: false,
-            identical_owners: false,
             form: face_selection::SelectorForm::Direct,
             item: 6,
             surface: Surface::Plane,

@@ -549,7 +549,7 @@ fn a_face_join_reads_any_qualifier_and_states_the_assumption() {
         owners.push(matched(12, 2, schema, 9, 7, 0));
         let face = run(&owners, schema).expect("selected");
         assert_eq!(face.owner, 1);
-        assert!(face.identical_owners && face.qualifier_assumed);
+        assert!(face.owners.len() > 1 && face.qualifier_assumed);
     }
 }
 
@@ -657,7 +657,6 @@ fn selected_face(owner: i64, item: u32, surface: Surface) -> SelectedFace {
         repeated_attribute: false,
         qualifier_assumed: false,
         unshared_family: false,
-        identical_owners: false,
         form: SelectorForm::Naming,
         surface,
         state: 0,
@@ -1330,17 +1329,19 @@ fn several_owners_of_identical_surface_geometry_select_the_lowest_entity_index()
     for schema in [38, 44] {
         let face = run(&two_owners(schema, cone(4, 0.0, 0.25), false), schema).expect("selected");
         assert_eq!(face.owner, 1);
-        assert!(face.identical_owners);
+        assert!(face.owners.len() > 1);
         // Record order does not choose the owner.
         let mut reordered = two_owners(schema, cone(4, 0.0, 0.25), false);
         reordered.reverse();
         let face = run(&reordered, schema).expect("selected");
         assert_eq!(face.owner, 1);
         // A single owner states no such assumption.
-        assert!(
-            !run(&archive(schema), schema)
+        assert_eq!(
+            run(&archive(schema), schema)
                 .expect("selected")
-                .identical_owners
+                .owners
+                .len(),
+            1
         );
     }
 }
@@ -1398,7 +1399,8 @@ fn assumption_losses_state_identical_owners_for_every_face_selecting_kind() {
         .faces
         .get_mut(&(TOKEN.to_owned(), 41))
         .expect("face")
-        .identical_owners = true;
+        .owners
+        .push(6);
     assert!(assumption_losses(std::slice::from_ref(&feature), &inventory).is_empty());
     project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
     let notes = assumption_losses(std::slice::from_ref(&feature), &inventory);

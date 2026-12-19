@@ -101,12 +101,13 @@ pub(in crate::feature) enum SelectorForm {
 
 /// A face revision that a selector selects.
 #[derive(Debug)]
-#[allow(clippy::struct_excessive_bools)]
 pub(in crate::feature) struct SelectedFace {
     pub(super) schema: u32,
     /// Entity index of the matched face revision.
     pub(super) owner: i64,
-    /// Entity indexes of every matched owner, ascending.
+    /// Entity indexes of every matched owner, ascending. Several owners
+    /// state identical surface geometry and sense, and `owner` is the one
+    /// with the lowest entity index.
     pub(super) owners: Vec<i64>,
     /// Length of the generator array of the selector.
     pub(super) generators: usize,
@@ -120,9 +121,6 @@ pub(in crate::feature) struct SelectedFace {
     /// A generated-name family of the owner shares no feature source index
     /// with the generator array, and another family of the owner does.
     pub(super) unshared_family: bool,
-    /// The pair has several matched owners with identical surface geometry
-    /// and sense, and `owner` is the one with the lowest entity index.
-    pub(super) identical_owners: bool,
     /// The selector form. A face selection of Move Face, Shell, Thread, and
     /// Thicken does not join the direct form.
     pub(super) form: SelectorForm,
@@ -418,8 +416,9 @@ fn is_face(record: &Record) -> bool {
 /// A pair with several owners of different or unstored surfaces, or with an
 /// owner of another kind, selects nothing. The result states when the pair
 /// repeats its attribute on an owner, when another family of an owner shares
-/// no generator, when several owners were identical, and when a matched
-/// attribute carries a qualifier other than one.
+/// no generator, and when a matched attribute carries a qualifier other than
+/// one; the owners list states several matched owners of identical surface
+/// geometry.
 pub(super) fn selected(
     records: &[Record],
     selectors: &[FaceSelector],
@@ -542,7 +541,6 @@ pub(super) fn selected(
                 repeated_attribute,
                 qualifier_assumed,
                 unshared_family,
-                identical_owners,
                 form: if selector.direct {
                     SelectorForm::Direct
                 } else {
@@ -948,7 +946,7 @@ pub(crate) fn assumption_losses(
     let repeated = count(&ids(|face| face.repeated_attribute));
     let unshared = count(&ids(|face| face.unshared_family));
     let selecting = joined.len();
-    let identical = count(&ids(|face| face.identical_owners));
+    let identical = count(&ids(|face| face.owners.len() > 1));
     let qualifier = count(&ids(|face| face.qualifier_assumed));
     let thread_count = |flag: &dyn Fn(Surface, Option<f64>) -> bool| {
         joined
