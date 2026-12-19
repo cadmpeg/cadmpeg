@@ -558,7 +558,6 @@ pub(crate) struct SketchProjection {
     /// lines, or one projected line and one projected circle, that both carry
     /// the stored point.
     pub(crate) unprojected_paired: usize,
-<<<<<<< HEAD
     /// Relations transferred as native relations with their operands because
     /// their constraint maps hold loci outside the solved solver hints.
     pub(crate) relation_map_native: usize,
@@ -566,12 +565,9 @@ pub(crate) struct SketchProjection {
     /// operands and no parameter binding; the parameter record did not
     /// project.
     pub(crate) relation_parameter_native: usize,
-||||||| 76b6d8d7dc
-=======
     /// Spline-point relations that stay native: the spline did not resolve
     /// to a polynomial curve, or the point does not lie on that curve.
     pub(crate) native_spline_points: usize,
->>>>>>> slice/sketchmisc
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2312,29 +2308,17 @@ pub(crate) fn project(
                 project_constraint(ctx, constraint, &read_by_key, &parameter_index, &axis_lines)
                     .transpose()?
             {
-<<<<<<< HEAD
-                projected_constraint_keys.insert((
-                    constraint.identity.segment_token.as_str(),
-                    constraint.identity.record_ordinal,
-                ));
-                match projected.fallback {
-                    Some(NativeFallback::Map) => relation_map_native += 1,
-                    Some(NativeFallback::Parameter) => relation_parameter_native += 1,
-                    None => {}
-                }
-||||||| 76b6d8d7dc
-                projected_constraint_keys.insert((
-                    constraint.identity.segment_token.as_str(),
-                    constraint.identity.record_ordinal,
-                ));
-=======
                 on_curve = spline_point
                     && matches!(
                         projected.relation.decision,
                         read::RelationDecision::Coincident(_)
                     );
                 projected_constraint_keys.insert(key);
->>>>>>> slice/sketchmisc
+                match projected.fallback {
+                    Some(NativeFallback::Map) => relation_map_native += 1,
+                    Some(NativeFallback::Parameter) => relation_parameter_native += 1,
+                    None => {}
+                }
                 relations.push(projected.relation);
             }
         }
@@ -2526,13 +2510,9 @@ pub(crate) fn project(
         assembly_face_entities: 0,
         assembly_face_constraints: 0,
         unprojected_paired,
-<<<<<<< HEAD
         relation_map_native,
         relation_parameter_native,
-||||||| 76b6d8d7dc
-=======
         native_spline_points,
->>>>>>> slice/sketchmisc
     })
 }
 
