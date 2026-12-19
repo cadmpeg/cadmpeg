@@ -1343,3 +1343,13 @@ or `external.member-missing`), projecting `RefTarget::External` against a
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable
 forward reference.
+
+### Malformed history records
+
+A creation query that states one creator binds its body target to that
+creator. When the stored topology names a later producer for the body, the
+creator must precede it; otherwise the dependency is refused.
+
+A `booleanScope` whose `queries` value is not a list stays native and charges
+`onshape/history.scope-malformed`. The reader does not select a default body
+scope for it.
