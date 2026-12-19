@@ -342,17 +342,22 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             }),
             (0, 0),
         ),
-        // Save format 220 and later terminate the extension fields with a
-        // LONG zero.
+        // Save formats 220 to 224 end at the record boundary, as 218 and 219 do.
         (
-            modern(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
+            modern(&[Token::Ref(-1), Token::Long(0)]),
             220,
             Some(TolerantCoedgeExtension::Empty { target: None }),
             (0, 0),
         ),
         (
-            embedded(&[Token::False, Token::False, Token::Long(0)]),
-            220,
+            modern(&[Token::Ref(7), Token::Long(0)]),
+            224,
+            Some(TolerantCoedgeExtension::Empty { target: Some(7) }),
+            (0, 0),
+        ),
+        (
+            embedded(&[Token::False, Token::False]),
+            221,
             Some(TolerantCoedgeExtension::EmbeddedCurve {
                 target: None,
                 curve_reversed: false,
@@ -361,11 +366,52 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             }),
             (0, 0),
         ),
-        // A modern record without the terminating LONG zero keeps its
-        // interval and reports the unread tail.
+        (
+            embedded(&[
+                Token::True,
+                Token::Double(2.0),
+                Token::True,
+                Token::Double(9.0),
+            ]),
+            223,
+            Some(TolerantCoedgeExtension::EmbeddedCurve {
+                target: None,
+                curve_reversed: false,
+                payload_token_count: 13,
+                parameter_range: Some(
+                    cadmpeg_ir::units::FiniteVector::new([2.0, 9.0]).expect("finite interval"),
+                ),
+            }),
+            (0, 0),
+        ),
+        // A terminating LONG zero is the tail of save format 225 and later,
+        // and it is not the tail of save formats 220 to 224.
+        (
+            modern(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
+            222,
+            Some(TolerantCoedgeExtension::None {}),
+            (0, 1),
+        ),
+        (
+            modern(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
+            225,
+            Some(TolerantCoedgeExtension::Empty { target: None }),
+            (0, 0),
+        ),
+        (
+            embedded(&[Token::False, Token::False, Token::Long(0)]),
+            230,
+            Some(TolerantCoedgeExtension::EmbeddedCurve {
+                target: None,
+                curve_reversed: false,
+                payload_token_count: 13,
+                parameter_range: None,
+            }),
+            (0, 0),
+        ),
         (
             modern(&[Token::Ref(-1), Token::Long(0)]),
-            220,
+            225,
             Some(TolerantCoedgeExtension::None {}),
             (0, 1),
         ),
@@ -1234,7 +1280,8 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
         &records,
         CoedgeDecodeInputs {
             token_table: &table,
-            save_format_major: Some(220),
+            // Save format 225 stores the terminating LONG zero on this record.
+            save_format_major: Some(225),
         },
         &Carriers::default(),
         &reach,
