@@ -275,7 +275,8 @@ fn loft_keeps_section_order_and_unknown_construction() {
     assert!(partial.rails.is_empty());
     assert!(partial.centerline.is_none());
     assert!(!partial.closed);
-    assert!(!partial.point_map);
+    assert!(partial.point_map.is_empty());
+    assert!(!partial.point_map_native);
     let reads = std::collections::BTreeMap::new();
     let selections = partial
         .sections
@@ -458,10 +459,144 @@ fn loft_closed_loop_and_point_map_slots_are_retained() {
     );
     let partial = loft_sections(&slotted, lookup(&properties)).expect("closed loop");
     assert!(partial.closed);
-    assert!(partial.point_map);
+    // Slot 8 names no record in the fixture, so the operand stays native.
+    assert!(partial.point_map_native);
+    assert!(partial.point_map.is_empty());
     // A true slot 2 Boolean keeps the loft native.
     prop_mut(&mut properties, 2).edit(|record| record.kind = boolean(true));
     assert!(loft_sections(&slotted, lookup(&properties)).is_none());
+}
+
+#[test]
+fn loft_point_map_members_decode_and_project_as_retained_options() {
+    use crate::feature::node::{Node, NodeKind, Nodes};
+    use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
+
+    let (_, mut properties) = loft_fixture();
+    properties.push(test_property(
+        30,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::MappedPoints,
+            items: list(&[31, 32]),
+        },
+    ));
+    properties.push(test_property(
+        31,
+        PmDcFeaturePropertyKind::MappedPoint {
+            curve: reference(40),
+            endpoint: cadmpeg_ir::scalar::FiniteReal::new(0.0).expect("finite"),
+        },
+    ));
+    properties.push(test_property(
+        32,
+        PmDcFeaturePropertyKind::MappedPoint {
+            curve: reference(41),
+            endpoint: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite"),
+        },
+    ));
+    for (ordinal, type_id) in [
+        (30, crate::feature::loft_sweep::POINT_MAP_TYPE),
+        (31, crate::feature::loft_sweep::MAPPED_POINT_TYPE),
+        (32, crate::feature::loft_sweep::MAPPED_POINT_TYPE),
+    ] {
+        prop_mut(&mut properties, ordinal).identity.type_id =
+            crate::record_identity::RecordTypeId::from_bytes(type_id);
+    }
+    let source = test_feature(
+        20,
+        14,
+        &[(0, 0), (1, 1), (2, 2), (8, 30), (9, 3), (10, 4), (13, 5)],
+    );
+    let partial = loft_sections(&source, lookup(&properties)).expect("point map");
+    assert!(!partial.point_map_native);
+    assert_eq!(partial.point_map.len(), 2);
+    assert_eq!(partial.point_map[0].endpoint.get(), 0.0);
+    assert_eq!(partial.point_map[1].endpoint.get(), 1.0);
+
+    // A slot-8 record that is not a point-map list stays native.
+    prop_mut(&mut properties, 30).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::LoftSections,
+            items: list(&[31]),
+        }
+    });
+    let partial = loft_sections(&source, lookup(&properties)).expect("wrong slot 8 kind");
+    assert!(partial.point_map_native);
+    assert!(partial.point_map.is_empty());
+    prop_mut(&mut properties, 30).edit(|record| {
+        record.kind = PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::MappedPoints,
+            items: list(&[31, 32]),
+        }
+    });
+
+    let node = Node {
+        id: crate::feature::history_feature_id(&source.identity).expect("feature id"),
+        record: source.id(),
+        ordinal: 0,
+        name: None,
+        suppressed: Some(false),
+        placed: true,
+        below_end: false,
+        flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
+        kind: NodeKind::Feature("Loft".to_owned()),
+    };
+    let nodes = [node.clone()];
+    let reads = crate::design_v11::Reads {
+        nodes: Nodes {
+            nodes: &nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..crate::design_v11::Reads::EMPTY
+    };
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut ir = crate::test_support::root_part_ir();
+    let mut losses = Vec::new();
+    crate::design_v11::project_history(&ctx, &mut ir, reads, false, &mut losses).expect("history");
+    let mut inventory = FeatureInventory::default();
+    inventory.features.push(source);
+    inventory.properties.extend(properties);
+    project(
+        &ctx,
+        &mut ir,
+        &inventory,
+        &[],
+        reads,
+        &std::collections::BTreeMap::new(),
+        &mut losses,
+    )
+    .expect("partial projection");
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == node.id)
+        .expect("part feature");
+    let FeatureOperation::Loft(loft) = &feature.definition.operation else {
+        panic!("typed partial feature")
+    };
+    let option = |name: &str| {
+        loft.native_options
+            .get(format!("inventor:{name}").as_str())
+            .expect("option")
+    };
+    assert!(matches!(
+        option("loft_point_map_0"),
+        NativeOption::Text(Dimension::Literal(_))
+    ));
+    assert!(matches!(
+        option("loft_point_map_1_endpoint"),
+        NativeOption::Real(Dimension::Literal(value)) if value.get() == 1.0
+    ));
+    let codes = losses
+        .iter()
+        .map(|note| note.code.local_code())
+        .collect::<Vec<_>>();
+    assert!(codes.contains(&"feature.loft-point-map-pairing-unresolved"));
+    assert!(!codes.contains(&"feature.loft-point-map-native"));
 }
 
 #[test]

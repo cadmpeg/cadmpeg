@@ -355,6 +355,12 @@ pub(crate) enum PmDcFeaturePropertyKind {
         source_value: u32,
         option: crate::pmdc::PmDcReference,
     },
+    /// One mapped point of a loft point map: the sketch curve reference and
+    /// the endpoint selector, 0 for the curve start and 1 for the curve end.
+    MappedPoint {
+        curve: crate::pmdc::PmDcReference,
+        endpoint: cadmpeg_ir::scalar::FiniteReal,
+    },
     Placement {
         transform: crate::pmdc::PmDcReference,
         point: crate::pmdc::PmDcReference,
@@ -493,6 +499,8 @@ pub(crate) enum PmDcFeatureReferenceFamily {
     EdgeCollection,
     FaceCollection,
     LoftSections,
+    /// The mapped-point list of a loft slot-8 operand.
+    MappedPoints,
     SheetMetalAttachmentSelections,
     TransformList,
     BodySelection,
@@ -1299,6 +1307,8 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
     match type_id {
         loft_sweep::SECTION_LIST_TYPE => Some(loft_sweep::parse_sections),
         loft_sweep::SECTION_TYPE => Some(loft_sweep::parse_section),
+        loft_sweep::POINT_MAP_TYPE => Some(loft_sweep::parse_point_map),
+        loft_sweep::MAPPED_POINT_TYPE => Some(loft_sweep::parse_mapped_point),
         loft_sweep::LOFT_MODE_TYPE
         | loft_sweep::SECTION_CONDITION_TYPE
         | loft_sweep::SWEEP_MODE_TYPE

@@ -212,6 +212,30 @@ pub(super) fn project(
             }
             None => None,
         };
+        for (index, point) in partial.point_map.iter().enumerate() {
+            let record_key = cadmpeg_ir::design::names::CodecName::new(
+                &cadmpeg_ir::codec_id!("inventor"),
+                &format!("loft_point_map_{index}"),
+            )
+            .ok_or_else(|| CodecError::malformed("Inventor mapped-point key is blank"))?;
+            let endpoint_key = cadmpeg_ir::design::names::CodecName::new(
+                &cadmpeg_ir::codec_id!("inventor"),
+                &format!("loft_point_map_{index}_endpoint"),
+            )
+            .ok_or_else(|| CodecError::malformed("Inventor mapped-point key is blank"))?;
+            ctx.charge_entities(2, "retain Inventor loft mapped point")?;
+            options.insert(
+                record_key,
+                NativeOption::Text(Dimension::Literal(
+                    cadmpeg_core::text::NonBlankString::new(point.record.id())
+                        .ok_or_else(|| CodecError::malformed("Inventor record id is blank"))?,
+                )),
+            );
+            options.insert(
+                endpoint_key,
+                NativeOption::Real(Dimension::Literal(point.endpoint)),
+            );
+        }
         feature.definition.operation = FeatureOperation::Loft(Box::new(Loft {
             start: None,
             sections,
@@ -283,11 +307,20 @@ pub(super) fn project(
                 source.id()
             )));
         }
-        if partial.point_map {
+        if partial.point_map_native {
             losses.push(InventorLossCode::FeatureLoftPointMapNative.note(format!(
                 "Loft {} keeps its mapped-point operand record native; the record type is not read.",
                 source.id()
             )));
+        }
+        if !partial.point_map.is_empty() {
+            losses.push(
+                InventorLossCode::FeatureLoftPointMapPairingUnresolved.note(format!(
+                    "Loft {} reads {} mapped-point record(s) with their curve references and endpoint selectors; how the points pair across the sections is unresolved (DE-54).",
+                    source.id(),
+                    partial.point_map.len()
+                )),
+            );
         }
         let non_free = partial
             .conditions
@@ -354,6 +387,14 @@ fn unread(record: &PmDcFeatureProperty) -> Option<OrderedSelection> {
     })
 }
 
+/// One decoded mapped point of a loft point map.
+pub(super) struct MappedPoint<'a> {
+    /// The mapped-point member record.
+    pub(super) record: &'a PmDcFeatureProperty,
+    /// The endpoint selector: 0 the curve start, 1 the curve end.
+    pub(super) endpoint: cadmpeg_ir::scalar::FiniteReal,
+}
+
 /// The retained operands of a partial loft.
 pub(super) struct PartialLoft<'a> {
     /// The section records, in list order.
@@ -368,8 +409,10 @@ pub(super) struct PartialLoft<'a> {
     pub(super) centerline: Option<&'a PmDcFeatureProperty>,
     /// Whether the closed-loop Boolean is true.
     pub(super) closed: bool,
-    /// Whether slot 8 selects a mapped-point record.
-    pub(super) point_map: bool,
+    /// The decoded mapped points of the slot-8 point map.
+    pub(super) point_map: Vec<MappedPoint<'a>>,
+    /// Whether slot 8 selects a record that is not a decoded point map.
+    pub(super) point_map_native: bool,
 }
 
 /// The native condition of an admitted section; `None` is the free condition.
@@ -596,6 +639,38 @@ pub(super) fn loft_sections<'a>(
     } else if mode == 1 {
         return None;
     }
+    let mut point_map = Vec::new();
+    let mut point_map_native = false;
+    if slots[8].index() != 0 {
+        match resolve(source, &property, slots[8]) {
+            Some(record) => match &record.kind {
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::MappedPoints,
+                    items,
+                } => {
+                    for member in items.references() {
+                        let Some(member_record) = resolve(source, &property, *member) else {
+                            point_map_native = true;
+                            break;
+                        };
+                        let endpoint = match &member_record.kind {
+                            PmDcFeaturePropertyKind::MappedPoint { endpoint, .. } => *endpoint,
+                            _ => {
+                                point_map_native = true;
+                                break;
+                            }
+                        };
+                        point_map.push(MappedPoint {
+                            record: member_record,
+                            endpoint,
+                        });
+                    }
+                }
+                _ => point_map_native = true,
+            },
+            None => point_map_native = true,
+        }
+    }
     Some(PartialLoft {
         sections,
         conditions,
@@ -603,7 +678,8 @@ pub(super) fn loft_sections<'a>(
         rails,
         centerline,
         closed,
-        point_map: slots[8].index() != 0,
+        point_map,
+        point_map_native,
     })
 }
 

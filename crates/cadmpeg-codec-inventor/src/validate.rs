@@ -1213,6 +1213,9 @@ fn validate_features_with_raw(
                 parameters[1].index(),
                 option.index(),
             ]),
+            PmDcFeaturePropertyKind::MappedPoint { curve, .. } => {
+                references.push(curve.index());
+            }
             PmDcFeaturePropertyKind::Placement {
                 transform,
                 point,
