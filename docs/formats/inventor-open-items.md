@@ -114,6 +114,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** The naming joins of `inventor.md` §13 read the integers of these attribute records by position. A join at save format 21100 requires the meaning of the integers after the block.
 
+### KE-06. Stored body descriptors of segment major versions 10 and 13
+
+**Question.** Which fields does the 27-byte stored-body descriptor of segment major versions 10 and 13 hold, and which body of its carrier does each descriptor name?
+
+**Known.** `inventor.md` §5.1 reads the kind of each stored body from the 23-byte kernel-entity link of the carrier's `PmBRep` segment, for segment major versions 15 through 23 and 25 through 31. A `PmBRep` segment of segment major version 10 or 13 is not read, so its parts state no body kind. `PmDc` records of those versions carry a class-offset word before a field of the record, and each word equals its own payload offset (section 5). The descriptor of those versions is 27 bytes long, four bytes longer than the 23-byte form.
+
+**Need.** Each descriptor requires its field order, the body it names, and the kind it states, checked against the stored solid of the same part. The reader then states the kind of the stored bodies of those releases, and their solid bodies become the kind-0 set.
+
 ## 3. Product structure
 
 ### AS-01. Local prototypes and parent records
