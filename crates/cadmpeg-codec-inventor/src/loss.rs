@@ -521,11 +521,14 @@ pub(crate) enum InventorLossCode {
     /// take, stay here. The constraint stays in the native records.
     AssemblyConstraintOperandsNative,
     /// An assembly constraint side names a path the decode cannot place: the
-    /// first occurrence is not placed or is ambiguous, a path longer than one
-    /// step stores no level matrix for a later step, or an angle path is
-    /// longer than one step, including an angle with an explicit reference.
-    /// An empty path or a longer path whose copy is not decoded, or whose
-    /// sides are not a pair its kind maps, stays here too.
+    /// first occurrence is not placed or is ambiguous, or a path longer than
+    /// one step stores no level matrix for a later step. An explicit angle
+    /// whose path is longer than one step, and a line and plane mate whose
+    /// path is longer than one step, stay here. An empty path or a longer
+    /// path whose copy is not decoded, or whose sides are not a pair its
+    /// kind maps, stays here too. A turned line mate with a nonzero offset,
+    /// only the side-2 turn, or a nonzero status, and an ordinary angle
+    /// outside one half turn, stay here when a path is not one step.
     /// The constraint stays in the native records.
     AssemblyConstraintPathNative,
     /// An assembly constraint side's geometry copy is a type the reader does
