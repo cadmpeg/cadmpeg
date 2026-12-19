@@ -549,7 +549,7 @@ Segment major versions 13 and 14 add 4-byte values to this payload: one u32 afte
 
 The `key` is the graphics face's Design-join key. It joins the face to the unique transferred ASM face whose `face.chunk[1]` has the same nonnegative value. Graphics face records with keys absent from the transferred B-rep do not bind active topology.
 
-A `PmGraphics` record with type identifier `0786eb48d2110c076000f99ac5361ab0` stores an object-style collection as one node-reference list. In segment major versions 14 and below, a u32 value precedes the list. A graphics face's non-null `styles_reference` selects this record by its one-based reference in the same segment.
+A `PmGraphics` record with type identifier `0786eb48d2110c076000f99ac5361ab0` stores an object-style collection as one node-reference list. In segment major versions 14 and below, a u32 value precedes the list. A graphics face's non-null `styles_reference` selects this record by its one-based reference in the same segment. An empty node-reference list stores a collection with no style member. The face appearance is the document-default appearance.
 
 A `PmGraphics` record with type identifier `0f5648afd411c78d1000d58dc04a0ab5` stores a primary-color style. For segment major versions above 14, its 94-byte payload contains:
 

@@ -397,6 +397,10 @@ fn project_face_bindings(
             continue;
         }
         let collection = collections[0];
+        // An empty member list stores no style. The face keeps the document default.
+        if collection.style_references.references().is_empty() {
+            continue;
+        }
         let mut color_styles = Vec::new();
         let mut additional_styles = false;
         for ordinal in collection
@@ -2033,6 +2037,26 @@ mod tests {
             .expect("face binding projection");
         assert_eq!(projection.bindings.len(), 1);
         assert_eq!(projection.additional_style_bindings, 1);
+        assert!(projection.unresolved_face_overrides.is_empty());
+    }
+
+    #[test]
+    fn empty_style_collection_keeps_the_document_default() {
+        let mut inventory = face_override_inventory(42, true);
+        inventory.graphics_style_collections[0].edit(|collection| {
+            collection.style_references =
+                PmDcPairedReferenceList::new(None, Vec::new()).expect("empty style list");
+        });
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("empty collection projection");
+        assert!(projection.bindings.is_empty());
+        assert!(projection.appearances.is_empty());
+        assert_eq!(projection.additional_style_bindings, 0);
         assert!(projection.unresolved_face_overrides.is_empty());
     }
 
