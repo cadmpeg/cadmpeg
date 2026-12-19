@@ -144,6 +144,28 @@ fn kind(query: &Value, entity: &str, query_type: &str) -> Mapping<()> {
     Ok(())
 }
 
+/// Whether a trimmed conic edge lists one `INTERSECT` vertex only. A conic that one point cuts
+/// is one closed edge that starts and ends at that point, so the edge is the whole conic.
+fn whole_conic_edge(edge: &Value, native: &str) -> Mapping<bool> {
+    let Ok([data]) = rows(edge, "disambiguationData") else {
+        return Ok(false);
+    };
+    if text(data, "disambiguationType")? != "TOPOLOGY" {
+        return Ok(false);
+    }
+    let [pair] = rows(data, "entities")? else {
+        return Ok(false);
+    };
+    let Some([vertex, side]) = pair.as_array().map(Vec::as_slice) else {
+        return Ok(false);
+    };
+    if !matches!(side.as_i64(), Some(-1 | 1)) {
+        return Ok(false);
+    }
+    kind(vertex, "VERTEX", "INTERSECT")?;
+    Ok(operation(vertex, ".imprint")? == native && vertex.get("disambiguationData").is_none())
+}
+
 struct FaceRegion {
     sketch: SketchId,
     region: TrimmedRegion,
@@ -224,7 +246,8 @@ fn face_region(
             .unwrap_or("");
         let is_line = curve_kind == "line";
         let is_ellipse = curve_kind == "ellipse";
-        let has_trim = edge.get("disambiguationData").is_some();
+        let has_trim = edge.get("disambiguationData").is_some()
+            && (is_line || !whole_conic_edge(edge, native)?);
         outside &= (!has_trim || single_boundary)
             && match curve_kind {
                 "circle" => true,
@@ -578,7 +601,7 @@ pub(super) fn filtered_profile(
 }
 
 /// The face that one untrimmed boundary edge names when that edge is a whole edge of a closed
-/// source loop and the directed side lies inside the loop. The face is the loop less the loops
+/// source loop, or the whole of a closed curve and the directed side lies inside the loop. The face is the loop less the loops
 /// directly inside it. A side outside the loop, a loop in a deeper nest, or an open divider that
 /// is not isolated names no face here.
 fn loop_face(
@@ -591,15 +614,14 @@ fn loop_face(
     let ([edge], [None]) = (edges, joins) else {
         return Ok(None);
     };
-    if edge.closed {
-        return Ok(None);
-    }
     let Recovery { budget, loops } = recovery;
-    let topology = loops
+    let Ok(topology) = loops
         .entry(sketch.to_owned())
         .or_insert_with(|| source_loops(sketch, sketches, budget))
         .as_ref()
-        .map_err(Clone::clone)?;
+    else {
+        return Ok(None);
+    };
     let mut holder = None;
     for (index, ring) in topology.rings.iter().enumerate() {
         budget.work(ring.edges.len())?;
@@ -610,7 +632,13 @@ fn loop_face(
         }
     }
     let Some((outer_index, ring_reverse)) = holder else {
-        return Ok(None);
+        if edge.closed {
+            return Ok(None);
+        }
+        return Err(
+            "the sketch-region query lists one untrimmed edge that lies on no closed source loop; the rest of its boundary is not among the sketch curves"
+                .into(),
+        );
     };
     let outer = topology.rings.get(outer_index).ok_or(BUDGET_LOSS)?;
     let same_direction = (edge.side < 0) == ring_reverse;
@@ -623,8 +651,15 @@ fn loop_face(
             "the sketch region has source loops nested more than one level inside its loop".into(),
         );
     }
-    for open in &topology.open {
-        if !isolated(open, topology, budget)? {
+    let hole_rings: Vec<&Ring> = topology
+        .rings
+        .iter()
+        .zip(&containers)
+        .filter(|(_, held)| held.as_slice() == [outer_index])
+        .map(|(ring, _)| ring)
+        .collect();
+    for divider in &topology.open {
+        if !divider_clear(divider, outer, &hole_rings, budget)? {
             return Err("the sketch region has an unresolved open divider".into());
         }
     }
@@ -645,6 +680,45 @@ fn loop_face(
         outer: outer.oriented(true)?,
         holes,
     }))
+}
+
+/// Whether an open line stays out of the face between `outer` and its `holes`: it meets the
+/// outer ring only at its own ends and lies outside it, or it lies inside a hole.
+fn divider_clear(
+    divider: &Edge,
+    outer: &Ring,
+    holes: &[&Ring],
+    budget: &mut Budget,
+) -> Mapping<bool> {
+    if text(&divider.geometry, "kind")? != "line" {
+        return Ok(false);
+    }
+    let roundoff = boundary_roundoff(std::slice::from_ref(divider));
+    for ring in std::iter::once(outer).chain(holes.iter().copied()) {
+        for (edge, _) in &ring.edges {
+            budget.work(1)?;
+            for point in intersections(divider, edge)? {
+                if distance(point, divider.a) > roundoff && distance(point, divider.b) > roundoff {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    let middle = [
+        f64::midpoint(divider.a[0], divider.b[0]),
+        f64::midpoint(divider.a[1], divider.b[1]),
+    ];
+    budget.work(outer.edges.len())?;
+    if !outer.contains(middle)? {
+        return Ok(true);
+    }
+    for hole in holes {
+        budget.work(hole.edges.len())?;
+        if hole.contains(middle)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// For each source ring, the rings that contain it.

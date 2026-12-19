@@ -791,3 +791,99 @@ fn a_second_description_of_a_decoded_id_that_cannot_be_read_is_not_checked() {
         }
     }
 }
+
+// A disc with an inner circle and a stub line that ends on the disc outline. The query lists the
+// disc outline with the one vertex where the stub meets it. The disc outline is the whole source
+// loop, so the face is the disc with the inner circle as a hole when the stub lies outside the
+// disc. A stub inside the disc divides the face, and a vertex that stores order data names more
+// than one crossing; both keep a refusal.
+#[test]
+fn a_circle_listed_with_one_intersection_vertex_names_the_face_inside_its_loop() {
+    for case in ["outside", "inside", "ordered"] {
+        let bytes = changed(|response| {
+            let circle = |name: &str, radius: f64| {
+                json!({"btType":"BTMSketchCurve-4","entityId":name,"geometry":{
+                    "btType":"BTCurveGeometryCircle-115","xCenter":0.005,"yCenter":0.005,
+                    "radius":radius,"xDir":1.0,"yDir":0.0}})
+            };
+            let direction = if case == "inside" { -1.0 } else { 1.0 };
+            response["features"][0]["entities"] = json!([
+                circle("disc", 0.004),
+                circle("inner", 0.001),
+                {"btType":"BTMSketchCurveSegment-155","entityId":"stub","startParam":0.0,"endParam":0.002,
+                "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.009,"pntY":0.005,
+                "dirX":direction,"dirY":0.0}},
+            ]);
+            response["features"][0]["constraints"] = json!([]);
+            let mut face = query::resolved(selected(response)).unwrap();
+            let operation = face["operationId"][0]
+                .as_str()
+                .unwrap()
+                .strip_suffix(".imprint")
+                .unwrap()
+                .to_owned();
+            let source = |name: &str| {
+                json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
+                "operationId":[format!("{operation}.wireOp")],"sketchEntityId":name})
+            };
+            let mut vertex = json!({"entityType":"VERTEX","historyType":"CREATION",
+                "queryType":"INTERSECT","operationId":[format!("{operation}.imprint")],
+                "derivedFrom":[source("disc"), source("stub")]});
+            if case == "ordered" {
+                vertex["disambiguationData"] = json!([{"disambiguationType":"ORDER","order":0}]);
+            }
+            let edge = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
+                "operationId":[format!("{operation}.imprint")],"derivedFrom":source("disc"),
+                "disambiguationData":[{"disambiguationType":"TOPOLOGY","entities":[[vertex, -1]]}]});
+            face["disambiguationData"][0]["entities"] = json!([[edge, 1]]);
+            replace_query(selected(response), &face);
+        });
+        let result = review::decode(&bytes);
+        match case {
+            "ordered" => assert!(
+                region_refused(
+                    &result,
+                    "the sketch-region intersection trimming is not supported yet"
+                ),
+                "{:?}",
+                result.report().losses
+            ),
+            "inside" => assert!(
+                region_refused(&result, "the sketch region has an unresolved open divider"),
+                "{:?}",
+                result.report().losses
+            ),
+            _ => {
+                assert_region_picks(&result, &[1]);
+                let pad = review::design_operation(result.ir(), "raised-plate");
+                let region =
+                    &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+                assert_eq!(region["holes"].as_array().unwrap().len(), 1, "{pad}");
+                assert!(
+                    has_loss(&result, OnshapeLossCode::RegionBoundaryInferred),
+                    "{:?}",
+                    result.report().losses
+                );
+                review::validate(result);
+            }
+        }
+    }
+}
+
+// The listed edge lies on an open chain, so the rest of the face boundary is not among the sketch
+// curves.
+#[test]
+fn a_region_query_that_lists_one_edge_of_no_closed_loop_refuses_with_its_reason() {
+    let bytes = changed(|response| {
+        let face = plate_face(response, &json!("bottom"), 1);
+        let entities = response["features"][0]["entities"].as_array_mut().unwrap();
+        entities.retain(|entity| entity["entityId"] != "left");
+        replace_query(selected(response), &face);
+    });
+    let result = review::decode(&bytes);
+    assert!(
+        region_refused(&result, "lies on no closed source loop"),
+        "{:?}",
+        result.report().losses
+    );
+}

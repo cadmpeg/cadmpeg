@@ -1321,6 +1321,14 @@ undecoded description against the decoded region. The feature dependency of
 such a description is the producer that the decoded description of the same
 ids names. A description of an id that no description decodes refuses.
 
+A conic boundary edge that lists one `INTERSECT` vertex without order data
+names one arc of a conic that other curves meet. The reader reads the face on
+the stated side of the whole source loop of that conic, by the rule above. An
+open line that does not enter that face is clear: it meets the loop only at its
+own ends and lies outside it, or it lies inside a hole. An open curve that
+enters the face refuses. A vertex that stores order data keeps the trimming
+refusal.
+
 A query string that is a script outside the stated query forms, such as a
 face of an earlier body, refuses with its own reason.
 
