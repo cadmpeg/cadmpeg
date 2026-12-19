@@ -1721,9 +1721,9 @@ fn decode_container<'a>(
             )));
         }
         if unresolved.display_conflicts != (0, 0) {
-            let (parameters, literals) = unresolved.display_conflicts;
+            let (parameters, _) = unresolved.display_conflicts;
             losses.push(InventorLossCode::ParameterDisplayUnitConflict.note(format!(
-                "Transferred {parameters} Inventor parameter(s) and {literals} expression literal(s) in the document's stated display unit against a unit record that states a different display unit; the document's unit is assumed."
+                "Transferred {parameters} Inventor parameter(s) in the document's stated display unit against a unit record that states a different display unit."
             )));
         }
         losses.extend(crate::sketch::graph_loss(
@@ -2498,8 +2498,9 @@ struct UnresolvedDesign {
     /// Parameters and expression literals rendered in a display unit no
     /// settled document statement gives, as (parameters, literal uses).
     display_assumed: (usize, usize),
-    /// Parameters and expression literals rendered in the document's stated
-    /// display unit against a unit record that states another.
+    /// Parameters rendered in the document unit against a unit record that
+    /// states another display unit, as (parameters, literal uses). Expression
+    /// literals are not counted.
     display_conflicts: (usize, usize),
     sketches: usize,
     sketch_entities: usize,

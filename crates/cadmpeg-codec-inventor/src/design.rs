@@ -892,9 +892,9 @@ pub(crate) struct ParameterProjection {
     /// Parameters and expression literals rendered in a display unit no
     /// settled document statement gives, as (parameters, literal uses).
     pub(crate) display_assumed: (usize, usize),
-    /// Parameters and expression literals rendered in the document's stated
-    /// display unit against a unit record that states another, as
-    /// (parameters, literal uses).
+    /// Parameters rendered in the document unit against a unit record that
+    /// states another display unit, as (parameters, literal uses). Expression
+    /// literals are not counted.
     pub(crate) display_conflicts: (usize, usize),
 }
 
@@ -1755,8 +1755,26 @@ fn value_text(
         return None;
     };
     let unit = resolve_unit(token, expression.unit.index(), units)?;
-    let (symbol, scale_to_internal, use_) = choose_display(&unit, display);
+    let (symbol, scale_to_internal, use_) = literal_display(&unit, display);
     literal_text(value.get(), symbol, scale_to_internal).map(|text| (text, use_))
+}
+
+/// The displayed unit of one value literal.
+///
+/// A unit record that states a display unit names the literal's unit. The
+/// document unit applies only when the record does not state one.
+fn literal_display<'a>(
+    own: &ResolvedUnit<'a>,
+    display: &DocumentDisplayUnits,
+) -> (&'a str, f64, DisplayUse) {
+    if own.states_display {
+        return (
+            own.symbol,
+            own.scale_to_internal.get(),
+            DisplayUse::Document,
+        );
+    }
+    choose_display(own, display)
 }
 
 /// The text of an internal value as a literal in the unit `symbol` names at
