@@ -1581,6 +1581,33 @@ impl<'a> Read<'a> {
         self.datum(plane)
     }
 
+    /// The plane of the Sketch that the primary identity of `selection` names,
+    /// where the selection has no secondary identity and the Sketch is a
+    /// planar Sketch of the design.
+    pub(super) fn selected_sketch_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignHoleFaceSelection,
+    ) -> Option<Picked> {
+        if selection.secondary.is_some() {
+            return None;
+        }
+        let stream = native_stream(&scope.id)?;
+        let PickTarget::Native {
+            within: Some(NativeOwner::Sketch(sketch)),
+        } = self.within(stream, selection.primary_identity)?
+        else {
+            return None;
+        };
+        Some(named(
+            PickTarget::SketchFrame {
+                sketch,
+                entity: PrincipalEntity::XyPlane,
+            },
+            selection.record_index,
+        ))
+    }
+
     pub(super) fn coil_support(
         &self,
         scope: &'a DesignParameterScope,
