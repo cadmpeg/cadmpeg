@@ -122,6 +122,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** Each descriptor requires its field order, the body it names, and the kind it states, checked against the stored solid of the same part. The reader then states the kind of the stored bodies of those releases, and their solid bodies become the kind-0 set.
 
+### KE-07. Tolerant-coedge extension fields of save formats 21300 and 21500
+
+**Question.** Which extension fields follow the parameter interval of a `tcoedge` record in kernel streams of save formats 21300 and 21500?
+
+**Known.** `asm.md` §5.2 settles the extension fields of save formats 21400 through 21900 except 21500: save formats 21400, 21600, and 21700 end the record after the parameters and one nullable reference, and save formats 21800 and 21900 store a nullable reference and a LONG selector whose fields end at the record boundary. The `coedge` records of save formats 21300 and 21400 carry no reserved integer, so a `tcoedge` record of those save formats places its parameters at chunks 10 and 11. The extension fields of save formats 21300 and 21500 are unverified; the decoder reads no extension fields at save format 21300 and one nullable reference at chunk 13 at save format 21500.
+
+**Need.** A part of save format 21300 or 21500 whose stored solid holds a tolerant coedge. Its record bytes settle whether the record ends after the parameters, after one reference, or after a selector, and the decoder then reads those fields.
+
 ## 3. Product structure
 
 ### AS-01. Local prototypes and parent records
