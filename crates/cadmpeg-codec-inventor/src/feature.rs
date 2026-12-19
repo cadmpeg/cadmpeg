@@ -3635,6 +3635,7 @@ fn project_extrusion(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     let cut = label.class_id() == sheet_cut::CLASS_ID;
     let compact_cut = cut && source.properties.references().len() == 20;
@@ -3653,7 +3654,11 @@ fn project_extrusion(
         direction,
         origin,
         extent,
+        plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Solid)?;
+    if plane_side_assumed {
+        losses.push(plane_side_loss());
+    }
     let slots = if compact_cut {
         ResultSlots::COMPACT_CUT
     } else {
@@ -3670,6 +3675,7 @@ fn project_extrusion(
         Some(boundary) => boundary.resolve(index),
         None => native_profile?,
     };
+    let bodies = body_targets(source, slots, op, index);
     let operation = Operation::Extrude {
         profile_normal,
         profile,
@@ -3678,9 +3684,33 @@ fn project_extrusion(
         extent: Box::new(extent),
         op,
         solid: true,
+        bodies,
     };
     index.note_operation(&source.id(), operation);
     Some(Ok(result))
+}
+
+/// The bodies of the result collection, for an operation that changes existing
+/// bodies. The versions whose result is one body-reference record store no
+/// collection.
+fn body_targets(
+    source: &PmDcFeature,
+    slots: ResultSlots,
+    op: operation::BodyBoolean,
+    index: &ProjectionIndex<'_>,
+) -> maps::BodyOperand {
+    if matches!(op, operation::BodyBoolean::NewBody)
+        || crate::pmdc::class_offsets::stores_class_offsets(source.save_version_major())
+    {
+        return maps::BodyOperand::set(Vec::new());
+    }
+    extrusion::target_bodies(source, Some(slots.collection), index)
+}
+
+fn plane_side_loss() -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.note(
+        "An extrusion to a plane keeps the stored reverse direction: the records state no side of the profile plane for the terminating plane.",
+    )
 }
 
 /// Slots of a surface extrusion that hold no operand. Slot 14 is null or
@@ -3738,6 +3768,7 @@ fn project_surface_extrusion(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
     let profile = surface_extrusion_profile(source, label, index)?;
     let extrusion::Operands {
@@ -3746,7 +3777,11 @@ fn project_surface_extrusion(
         direction,
         origin,
         extent,
+        plane_side_assumed,
     } = extrusion::indexed_operands(source, label, index, extrusion::Output::Surface)?;
+    if plane_side_assumed {
+        losses.push(plane_side_loss());
+    }
     let operation = Operation::Extrude {
         profile_normal,
         profile,
@@ -3755,6 +3790,7 @@ fn project_surface_extrusion(
         extent: Box::new(extent),
         op,
         solid: false,
+        bodies: maps::BodyOperand::set(Vec::new()),
     };
     index.note_operation(&source.id(), operation);
     let result = match body_result(ctx, source, 16, index)? {
@@ -6441,7 +6477,7 @@ pub(crate) mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("projection context");
-        let result = super::project_extrusion(&ctx, &feature, &label, &index)?;
+        let result = super::project_extrusion(&ctx, &feature, &label, &index, &mut Vec::new())?;
         Some(result.map(|result| {
             (
                 index

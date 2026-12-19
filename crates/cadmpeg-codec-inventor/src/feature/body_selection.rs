@@ -432,7 +432,9 @@ pub(crate) fn project(
             .flatten();
         let qualified_target = operation.is_split_body()
             && source.is_some_and(|source| qualified_split_target(source, &inventory.properties));
-        operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
+        if operation.resolves_bodies(geometry.bodies.len()) {
+            operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
+        }
     }
     name_bodies(geometry, bodies, inventory);
 }

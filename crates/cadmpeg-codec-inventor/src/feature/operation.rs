@@ -282,6 +282,9 @@ pub(crate) enum Operation {
         extent: Box<Extent>,
         op: BodyBoolean,
         solid: bool,
+        /// The bodies the result collection names: the body a new body makes,
+        /// or the bodies a cut, join, or intersection changes.
+        bodies: BodyOperand,
     },
     Coil {
         profile: ProfileRead,
@@ -485,6 +488,15 @@ impl Operation {
         }
     }
 
+    /// Whether the reader resolves an operation's body operands against the
+    /// current bodies. An extrusion's result collection names the bodies a
+    /// cut, join, or intersection changes, and the reader states them as
+    /// targets only where the current state holds several bodies: with one
+    /// body the list names no choice, and the targets stay unread.
+    pub(crate) fn resolves_bodies(&self, current_bodies: usize) -> bool {
+        current_bodies > 1 || !matches!(self, Self::Extrude { .. })
+    }
+
     /// Resolve body operands against the body map and earlier features.
     pub(crate) fn resolve(
         &mut self,
@@ -540,9 +552,19 @@ impl Operation {
                     }
                 }
             }
+            // A new body's list names the body it makes, which the result
+            // states; the other operations name the bodies they change.
+            Self::Extrude {
+                op,
+                bodies: operand,
+                ..
+            } => {
+                if *op != BodyBoolean::NewBody {
+                    operand.resolve(bodies, None, None);
+                }
+            }
             Self::Stitch { .. }
             | Self::SplitFace { .. }
-            | Self::Extrude { .. }
             | Self::Coil { .. }
             | Self::Revolve { .. }
             | Self::Sweep { .. }

@@ -155,6 +155,8 @@ pub(crate) enum InventorLossCode {
     FeatureExtrusionTargetFaceNative,
     /// The start-plane Boolean of a length-from-a-start-plane extent has no established construction meaning.
     FeatureExtrusionStartControlUnread,
+    /// An extrusion to a plane keeps the stored reverse direction because the plane lies on no resolved side of the profile plane.
+    FeatureExtrusionPlaneSideAssumed,
     /// Rectangular patterns retain construction operands outside the fixed-spacing feature form.
     FeatureRectangularPatternOperandsNative,
     /// A rectangular pattern with the Adjust or Optimized option is read as translated copies of its seeds.
@@ -552,6 +554,7 @@ impl InventorLossCode {
             }
             Self::FeatureExtrusionTargetFaceNative => "feature.extrusion-target-face-native",
             Self::FeatureExtrusionStartControlUnread => "feature.extrusion-start-control-unread",
+            Self::FeatureExtrusionPlaneSideAssumed => "feature.extrusion-plane-side-assumed",
             Self::FeatureOperationGraphOpen => "feature.operation-graph-open",
             Self::FeatureEdgeSelectionEmptyItemsNative => {
                 "feature.edge-selection-empty-items-native"
@@ -825,6 +828,7 @@ impl InventorLossCode {
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
             | Self::FeatureExtrusionStartControlUnread
+            | Self::FeatureExtrusionPlaneSideAssumed
             | Self::FeatureRectangularPatternOperandsNative
             | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureCircularPatternOperandsNative
@@ -1089,6 +1093,7 @@ mod tests {
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
                 "feature.extrusion-start-control-unread",
+                "feature.extrusion-plane-side-assumed",
                 "feature.rectangular-pattern-operands-native",
                 "feature.rectangular-pattern-computation-assumed",
                 "feature.circular-pattern-operands-native",

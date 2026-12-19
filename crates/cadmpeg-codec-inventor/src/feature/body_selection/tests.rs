@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::feature::maps::{BodyDecision, BodyOperand};
+use crate::feature::maps::{BodyDecision, BodyOperand, ProfileRead};
 use crate::feature::node::{Node, NodeKind, Nodes};
-use crate::feature::operation::{CombineOp, Operation, PatternLaw, Seed, SplitTool, TrimSide};
+use crate::feature::operation::{
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PatternLaw, Seed, Side, SplitTool,
+    Termination, TrimSide,
+};
 use crate::feature::result::FeatureResult;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::NonZeroLength;
+use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 pub(crate) fn body(value: &str) -> BodyId {
@@ -29,6 +34,33 @@ fn read_combine(tools: BodyOperand) -> Operation {
         op: CombineOp::Cut,
         keep_tools: false,
     }
+}
+
+fn read_extrude() -> Operation {
+    Operation::Extrude {
+        profile_normal: None,
+        profile: ProfileRead::Native("profile".into()),
+        direction: UnitVector3::normalized_nonzero(
+            FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("vector"),
+        )
+        .expect("unit"),
+        origin: ExtrudeOrigin::ProfilePlane,
+        extent: Box::new(Extent::One(Side {
+            termination: Termination::Blind(NonZeroLength::new(1.0).expect("length")),
+            draft: None,
+        })),
+        op: BodyBoolean::Cut,
+        solid: true,
+        bodies: BodyOperand::set(Vec::new()),
+    }
+}
+
+#[test]
+fn extrude_body_targets_resolve_only_with_several_current_bodies() {
+    let extrude = read_extrude();
+    assert!(!extrude.resolves_bodies(1));
+    assert!(extrude.resolves_bodies(2));
+    assert!(read_combine(BodyOperand::one("tool".into())).resolves_bodies(1));
 }
 
 #[test]

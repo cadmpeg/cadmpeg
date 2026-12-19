@@ -77,6 +77,7 @@ fn extrude_record() -> operation::Operation {
         }),
         op: operation::BodyBoolean::Cut,
         solid: true,
+        bodies: maps::BodyOperand::set(Vec::new()),
     }
 }
 
@@ -249,6 +250,7 @@ fn extrude_keeps_direction_sides_and_output() {
     };
     assert_eq!(direction.resolved.expect("direction").as_raw().z, -1.0);
 }
+
 #[test]
 fn symmetric_extrude_keeps_total_travel() {
     let mut recorded = extrude_record();
@@ -1852,6 +1854,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
+mod extrude_bodies;
 mod pattern_pitches;
 mod pattern_runs;
 mod review;

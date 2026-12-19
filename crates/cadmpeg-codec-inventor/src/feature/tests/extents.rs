@@ -65,6 +65,23 @@ fn work_plane(ordinal: u32) -> PmDcWorkPlane {
     )
 }
 
+/// [`work_plane`] at `origin`, in centimetres, with +x as its u axis and +y as
+/// its v axis.
+fn work_plane_at(ordinal: u32, origin: [f64; 3]) -> PmDcWorkPlane {
+    let mut plane = work_plane(ordinal);
+    plane.edit(|payload| payload.origin = reals(origin));
+    plane
+}
+
+/// [`work_plane`] whose normal tilts from +z by 45 degrees, so the plane is
+/// not perpendicular to a +z travel.
+fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
+    let mut plane = work_plane(ordinal);
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    plane.edit(|payload| payload.v_axis = reals([0.0, s, s]));
+    plane
+}
+
 /// Extrusion fixture with a kernel-entity profile link, a configurable
 /// extent value and symmetric Boolean, and additional slots.
 fn extent_extrusion(
@@ -131,6 +148,7 @@ fn placed_extent_extrusion(
             extent,
             symmetric,
             solid_input: SolidInput::None,
+            plane_side_assumed: false,
         },
         slots,
         extra,
@@ -150,6 +168,9 @@ struct ExtentCase {
     symmetric: bool,
     /// A new-body solid extrusion stores the slot-14 wrapper as its result.
     solid_input: SolidInput,
+    /// The terminating plane states no side of the profile plane, so the
+    /// stored reverse Boolean supplies the travel.
+    plane_side_assumed: bool,
 }
 
 /// Where the solid extrusion that stores the slot-14 wrapper stands in the
@@ -203,6 +224,7 @@ fn build_extent_extrusion(
         extent,
         symmetric,
         solid_input,
+        plane_side_assumed,
     } = case;
     let raw_parameters = vec![
         raw_parameter(70),
@@ -486,7 +508,13 @@ fn build_extent_extrusion(
             test_label(101, 6, EXTRUSION_CLASS_ID, &[51]),
         )
     });
-    let planes = vec![work_plane(40), work_plane(41)];
+    let planes = vec![
+        work_plane(40),
+        work_plane(41),
+        work_plane_at(42, [1.0, -2.0, -0.5]),
+        work_plane_at(43, [1.0, -2.0, 0.0]),
+        work_plane_tilted(44),
+    ];
     let mut index = test_projection_index(
         &properties,
         &raw_parameters,
@@ -589,6 +617,18 @@ fn build_extent_extrusion(
         note.code.local_code()
             != crate::loss::InventorLossCode::FeatureExtrusionStartControlUnread.code()
     });
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|note| note.code.local_code()
+                == crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code())
+            .count(),
+        usize::from(plane_side_assumed)
+    );
+    losses.retain(|note| {
+        note.code.local_code()
+            != crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code()
+    });
     if output == Output::Surface {
         let profile_losses = losses
             .iter()
@@ -667,8 +707,8 @@ fn plane_surface_with(ordinal: u32, extension: Option<u32>) -> PmDcFeatureProper
             surface_form: PLANE_SURFACE_FORM,
             value: 0,
             origin: reals([0.0, 0.0, 4.0]),
-            u_axis: reals([0.0, 1.0, 0.0]),
-            v_axis: reals([0.0, 0.0, 1.0]),
+            u_axis: reals([1.0, 0.0, 0.0]),
+            v_axis: reals([0.0, 1.0, 0.0]),
         },
     );
     surface.edit(|payload| payload.save_version_major = if extension.is_some() { 22 } else { 19 });
@@ -754,8 +794,8 @@ fn extrusion_extent_branches_project_exactly() {
     assert_to_plane(
         &side.termination,
         [0.0, 0.0, 40.0],
+        [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
         &plane_surface(21).id(),
     );
     assert!(extent_extrusion(
@@ -805,6 +845,95 @@ fn extrusion_extent_branches_project_exactly() {
         vec![enum_property(22, PmDcFeatureEnumFamily::Extent, 1)],
     )
     .is_none());
+}
+
+/// The profile-normal sense an extrusion states.
+fn assert_normal_sense(operation: &Operation, expected: Option<bool>) {
+    let Operation::Extrude { profile_normal, .. } = operation else {
+        panic!("not an extrusion")
+    };
+    assert_eq!(*profile_normal, expected);
+}
+
+/// Slot 3, a true reverse Boolean.
+fn reverse_boolean() -> Vec<PmDcFeatureProperty> {
+    vec![test_property(
+        4,
+        PmDcFeaturePropertyKind::Boolean {
+            name: String::new(),
+            name_value: 0,
+            value: true,
+        },
+    )]
+}
+
+#[test]
+fn extent_to_plane_travels_towards_the_terminating_plane() {
+    // The plane lies 5 mm ahead of the profile plane.
+    let ahead = extent_extrusion(7, false, &[(11, 40)], Vec::new()).expect("plane ahead");
+    assert_normal_sense(&ahead, Some(false));
+    // The same plane with a true reverse Boolean: the plane states the side.
+    let ahead_reversed = extent_extrusion(7, false, &[(11, 40)], reverse_boolean())
+        .expect("plane ahead under a reverse Boolean");
+    assert_normal_sense(&ahead_reversed, Some(false));
+    // The plane lies 5 mm behind the profile plane.
+    let behind = extent_extrusion(7, false, &[(11, 42)], Vec::new()).expect("plane behind");
+    assert_normal_sense(&behind, Some(true));
+    let behind_reversed = extent_extrusion(7, false, &[(11, 42)], reverse_boolean())
+        .expect("plane behind under a reverse Boolean");
+    assert_normal_sense(&behind_reversed, Some(true));
+}
+
+#[test]
+fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
+    // The plane runs through the profile origin, so it states no side.
+    let case = ExtentCase {
+        output: Output::Solid,
+        operation: 3,
+        extent: 7,
+        symmetric: false,
+        solid_input: SolidInput::None,
+        plane_side_assumed: true,
+    };
+    let feature = build_extent_extrusion(
+        case,
+        &[(11, 43)],
+        reverse_boolean(),
+        IDENTITY_MATRIX,
+        |_| {},
+        |_, _, _, projected| {
+            assert_normal_sense(
+                projected.expect("plane through the profile origin"),
+                Some(true),
+            );
+        },
+    );
+    assert!(feature.is_some());
+}
+
+#[test]
+fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
+    // The terminating plane is not perpendicular to the travel, so its
+    // position states no side: the stored direction supplies the travel.
+    let case = ExtentCase {
+        output: Output::Solid,
+        operation: 3,
+        extent: 7,
+        symmetric: false,
+        solid_input: SolidInput::None,
+        plane_side_assumed: true,
+    };
+    let feature = build_extent_extrusion(
+        case,
+        &[(11, 44)],
+        Vec::new(),
+        IDENTITY_MATRIX,
+        |_| {},
+        |_, _, _, projected| {
+            assert_normal_sense(projected.expect("slanted terminating plane"), Some(false));
+        },
+    );
+    assert!(feature.is_some());
 }
 
 fn push_f64s(bytes: &mut Vec<u8>, values: &[f64]) {
@@ -1269,6 +1398,7 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
         extent: 1,
         symmetric: false,
         solid_input: SolidInput::None,
+        plane_side_assumed: false,
     };
     let reversed = || {
         vec![test_property(
