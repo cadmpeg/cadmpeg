@@ -1692,6 +1692,14 @@ fn decode_container<'a>(
                         document.extended_lod_table_entries
                     )));
                 }
+                if document.reference_trailer_count != 0 {
+                    losses.push(InventorLossCode::AssemblyReferenceTrailerUnattributed.note(
+                        format!(
+                            "Read {} external-reference trailer(s) without neutral semantics.",
+                            document.reference_trailer_count
+                        ),
+                    ));
+                }
                 let name_blocks = document
                     .occurrences
                     .iter()
