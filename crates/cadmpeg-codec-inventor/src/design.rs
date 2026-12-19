@@ -1477,13 +1477,21 @@ impl<'a, 'b> ExpressionEvaluator<'a, 'b> {
     }
 }
 
+/// The relative tolerance within which a worked-out formula reproduces the
+/// stored model value.
+const FORMULA_VALUE_RELATIVE_TOLERANCE: f64 = 1e-9;
+/// The absolute floor in internal units for a stored value at zero.
+const FORMULA_VALUE_ABSOLUTE_FLOOR: f64 = 1e-12;
+
 /// Whether an evaluated formula reproduces the stored model value: within
-/// 1e-9 relative, with an absolute floor of 1e-12 in internal units for a
-/// stored value at zero.
+/// [`FORMULA_VALUE_RELATIVE_TOLERANCE`] relative, with an absolute floor of
+/// [`FORMULA_VALUE_ABSOLUTE_FLOOR`] in internal units for a stored value at
+/// zero.
 fn formula_reproduces(evaluated: f64, stored: f64) -> bool {
     evaluated.is_finite() && {
         let difference = (evaluated - stored).abs();
-        difference <= 1e-9 * stored.abs() || difference <= 1e-12
+        difference <= FORMULA_VALUE_RELATIVE_TOLERANCE * stored.abs()
+            || difference <= FORMULA_VALUE_ABSOLUTE_FLOOR
     }
 }
 
