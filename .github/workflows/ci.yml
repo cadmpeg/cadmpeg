@@ -34,10 +34,8 @@ env:
   RUST_BACKTRACE: 1
   # Throwaway runners get nothing from incremental compilation or debuginfo;
   # both slow the build (debuginfo dominates MSVC link time in particular)
-  # and inflate the cargo cache. `[profile.test]` in Cargo.toml sets `debug`
-  # explicitly, and a manifest value beats one inherited from `dev`, so the
-  # test profile needs its own variable to reach the test binaries. The cost
-  # is `file:line` in a CI backtrace; local runs keep it.
+  # and inflate the cargo cache. Both env vars stay set so dev and test builds
+  # omit debuginfo on CI; local runs inherit `line-tables-only` from `[profile.dev]`.
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
@@ -259,7 +257,7 @@ jobs:
         run: |
           set +e
           format_check() {
-            cargo fmt --all --check
+            python3 scripts/check-fmt.py
           }
           format_check > "$RUNNER_TEMP/format.log" 2>&1 &
           formatter=$!
@@ -267,11 +265,11 @@ jobs:
           lint=$?
           wait "$formatter"
           format=$?
-          echo "::group::cargo fmt --all --check"
+          echo "::group::python3 scripts/check-fmt.py"
           cat "$RUNNER_TEMP/format.log"
           echo "::endgroup::"
           if [ "$format" != 0 ]; then
-            echo "::error::cargo fmt --all --check failed"
+            echo "::error::python3 scripts/check-fmt.py failed"
           fi
           [ "$lint" = 0 ] && [ "$format" = 0 ]
 
