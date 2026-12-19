@@ -1437,6 +1437,9 @@ pub(crate) struct MetaSectionRecord {
     pub(crate) discriminator: u32,
     pub(crate) payload_len: u64,
     pub(crate) payload_sha256: String,
+    /// Section 5 type-table indexes when the payload is that sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) type_indexes: Vec<u32>,
     #[serde(
         default,
         deserialize_with = "deserialize_untyped_payload",
@@ -2097,9 +2100,11 @@ mod tests {
             payload_len: 3,
             payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
             long_references: Vec::new(),
+            type_indexes: Vec::new(),
             untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
         };
         let wire = json::to_value(&record).expect("serialize section");
+        assert!(wire.get("type_indexes").is_none());
         assert_eq!(wire["untyped_payload"], "35a217");
         assert_eq!(
             json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),

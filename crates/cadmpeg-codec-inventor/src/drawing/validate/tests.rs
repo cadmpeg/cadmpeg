@@ -38,6 +38,7 @@ fn section(records: &[MetadataReference]) -> Result<MetaSectionRecord, std::num:
         discriminator: u32::try_from(records.len())?,
         payload_len: cadmpeg_core::decode::u64_from_index(bytes.len()),
         payload_sha256: cadmpeg_ir::hash::sha256_hex(&bytes),
+        type_indexes: Vec::new(),
     })
 }
 

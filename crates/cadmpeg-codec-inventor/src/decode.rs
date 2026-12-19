@@ -1375,13 +1375,17 @@ fn decode_container<'a>(
                 face.face.as_str()
             )));
         }
-        if meta_sections
-            .iter()
-            .any(|section| section.untyped_payload.is_some())
-        {
-            losses.push(InventorLossCode::RseAuxiliarySectionUntyped.note(
-                "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics.",
-            ));
+        let mut untyped_sections = Vec::new();
+        for section in meta_sections {
+            if section.untyped_payload.is_some() && !untyped_sections.contains(&section.number) {
+                untyped_sections.push(section.number);
+            }
+        }
+        if !untyped_sections.is_empty() {
+            losses.push(
+                InventorLossCode::RseAuxiliarySectionUntyped
+                    .note(crate::records::untyped_auxiliary_note(&untyped_sections)),
+            );
         }
         let unread_pmdc_records = container
             .rse
