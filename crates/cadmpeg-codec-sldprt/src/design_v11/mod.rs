@@ -815,6 +815,7 @@ pub(crate) fn project(
             let caps = states::between::Caps {
                 sketches: &sketches.records,
                 entities: &sketches.entities,
+                generators: names.generators(),
                 producers: timeline
                     .features
                     .iter()
