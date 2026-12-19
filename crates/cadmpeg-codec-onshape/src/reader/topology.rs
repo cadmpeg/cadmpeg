@@ -664,6 +664,9 @@ struct Operand<'a> {
 }
 
 const F64_EXACT_INTEGER_LIMIT: u64 = 9_007_199_254_740_992;
+/// Relative distance below which the stored start and end points of an ellipse edge coincide, so the
+/// edge is closed and states no traversal.
+const ELLIPSE_CLOSED_RELATIVE: f64 = 1e-9;
 
 fn stored_equal(first: &Value, second: &Value) -> bool {
     if std::ptr::eq(first, second) {
@@ -1019,7 +1022,7 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 .map(|n| n.abs())
                 .fold(1.0_f64, f64::max);
             let gap = sub(end, start);
-            if dot(gap, gap).sqrt() <= 1e-9 * scale {
+            if dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale {
                 return Err("a closed ellipse edge does not state its traversal direction".into());
             }
             let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
