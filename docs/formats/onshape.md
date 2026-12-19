@@ -1368,6 +1368,18 @@ not enter that face is clear: it meets the loop only at its own ends and lies
 outside it, or it lies inside a hole. Any other open curve refuses. A vertex that stores order data keeps the trimming
 refusal.
 
+A boundary that lists whole untrimmed lines, with no trimming vertices, closes
+by a walk when the listed edges chain to one open end and one open start and
+the whole-loop-edge rule above names no face. The walk also applies when the
+source loops of the sketch tie. The region lies on the side of the directed
+listed edges. At each vertex the walk takes the sketch line that turns furthest
+toward that side, and a line that repeats another line through the same two
+vertices counts once. The closure applies only when no two lines tie for that
+turn, the walk reaches the open start, no sketch curve crosses a walked line,
+and no other sketch curve has an end point inside the closed boundary. The
+reader records `sketch.region-boundary-inferred`. A walk through an arc,
+through a listed line, or into a dead end leaves the boundary open.
+
 A query string that is a script outside the stated query forms, such as a
 face of an earlier body, refuses with its own reason.
 
