@@ -1572,6 +1572,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -1699,14 +1702,15 @@
           "extra": [
             {
               "admission": {
-                "kind": "admitted"
+                "kind": "unverified",
+                "using": "save-format-217"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-33"
+              "dialect": "acis:save-format-binary-other"
             }
           ],
           "primary": {
@@ -1741,14 +1745,15 @@
         "extra": [
           {
             "admission": {
-              "kind": "admitted"
+              "kind": "unverified",
+              "using": "save-format-217"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-33"
+            "dialect": "acis:save-format-binary-other"
           }
         ],
         "primary": {
@@ -1790,6 +1795,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "source.kernel-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -1807,7 +1824,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -2070,7 +2087,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "d42cbb43289c8a88dd6ab0691649d03a440bb9abeef3a4effc132d673812cc56",
+    "content_digest": "bc383325fd72f22bd6af2b13e581a1266a976a74accf69796961d6e932d18247",
     "decode_digest": "f89c07eb29466302d8aa7994905573b3dcb5261b44e5304f0cba2ba0b5e843bf",
     "file_digests": {},
     "retained_records": {},

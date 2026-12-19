@@ -5586,14 +5586,15 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "admitted"
+                        "kind": "unverified",
+                        "using": "save-format-217"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-33"
+                      "dialect": "acis:save-format-binary-other"
                     }
                   ],
                   "primary": {
@@ -5607,6 +5608,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         },
         {
@@ -5636,14 +5640,15 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "admitted"
+                        "kind": "unverified",
+                        "using": "save-format-217"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-33"
+                      "dialect": "acis:save-format-binary-other"
                     }
                   ],
                   "primary": {
@@ -5657,6 +5662,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         },
         {
@@ -6235,6 +6243,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "assembly.member-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_box: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6252,7 +6272,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_box: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -6295,6 +6315,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "assembly.member-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_cylinder: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6312,7 +6344,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_cylinder: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -7341,7 +7373,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "3ec6a13864f90e72b2824706ccb858b17e637716e1707b3083fe7aedabeeef8d",
+    "content_digest": "f5a9ec2673c6b1413936f4e4acde852f9a662bb592bfe761926ad8aa1e0cb25b",
     "decode_digest": "f402bc466920ce46c68d963755c5ea1dcbe12e1f50202ff44ce4a9edbe4dfcc9",
     "file_digests": {},
     "retained_records": {},

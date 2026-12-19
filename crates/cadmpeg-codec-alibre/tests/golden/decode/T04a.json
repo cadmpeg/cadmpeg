@@ -7490,6 +7490,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -7986,14 +7989,15 @@
           "extra": [
             {
               "admission": {
-                "kind": "admitted"
+                "kind": "unverified",
+                "using": "save-format-217"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-33"
+              "dialect": "acis:save-format-binary-other"
             }
           ],
           "primary": {
@@ -8028,14 +8032,15 @@
         "extra": [
           {
             "admission": {
-              "kind": "admitted"
+              "kind": "unverified",
+              "using": "save-format-217"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-33"
+            "dialect": "acis:save-format-binary-other"
           }
         ],
         "primary": {
@@ -8071,6 +8076,18 @@
           }
         },
         "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.kernel-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -8118,7 +8135,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -9597,7 +9614,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5dff7558d97f280fe23afc6a84ced70e345d69490064804db5143cc031745501",
+    "content_digest": "4114cc7fddbb63f15f5a3b4507364d7e33c1fbb23a51161b866c9623de877c07",
     "decode_digest": "b598f9b6fc90607ca5d5fdb669b841371d72853d860a9d2edfefd26d4441eb68",
     "file_digests": {},
     "retained_records": {},

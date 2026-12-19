@@ -4176,14 +4176,15 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "admitted"
+                        "kind": "unverified",
+                        "using": "save-format-217"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-33"
+                      "dialect": "acis:save-format-binary-other"
                     }
                   ],
                   "primary": {
@@ -4197,6 +4198,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -4599,6 +4603,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "assembly.member-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P01a: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -4616,7 +4632,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component P01a: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -5403,7 +5419,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "485c21eb38a0e21ff85a2b70fc16fb81bcb5429b500d06f4ac1319c855679d8c",
+    "content_digest": "78842d479335ac26abb482de1b839fe753ff6844c60dddbb73a9ba551429ef4a",
     "decode_digest": "1788996a638e08ac9a00c1d6fb571d0684fe62cf4af103eaa67135618126bcc9",
     "file_digests": {},
     "retained_records": {},

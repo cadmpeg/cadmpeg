@@ -187,11 +187,18 @@ pub(super) fn read_zero_suffix(reader: &mut Reader<'_>, what: &str) -> Res<()> {
 /// The most bytes of `0` and `1` that end a record where it writes no [`RECORD_END`] word.
 const RECORD_END_LEAD: usize = 64;
 
-/// The start of the next object when bytes of `0` and `1` end the record before it, within
-/// [`RECORD_END_LEAD`] bytes.
+/// The start of the next object, or the end of the stream, when bytes of `0` and `1` end the
+/// record before it, within [`RECORD_END_LEAD`] bytes.
 fn record_end_object(reader: &Reader<'_>) -> Option<usize> {
     let end = reader.p.checked_add(RECORD_END_LEAD)?.min(reader.len());
-    (reader.p + 1..end).find(|&at| super::objat(reader, at) && record_end_lead(reader, at))
+    (reader.p + 1..end)
+        .find(|&at| super::objat(reader, at) && record_end_lead(reader, at))
+        .or_else(|| {
+            (reader.len() > reader.p
+                && reader.len() - reader.p <= RECORD_END_LEAD
+                && record_end_lead(reader, reader.len()))
+            .then_some(reader.len())
+        })
 }
 
 /// Whether the bytes from the reader to `at` hold bytes of `0` and `1`, with at most one thread
@@ -271,7 +278,7 @@ const LIST_MAX: u32 = 4096;
 /// The u32 `1` that the flagged instance list holds in its tail's first flag word.
 const LIST_FLAG_ONE: [u8; 4] = [1, 0, 0, 0];
 /// The most zero bytes before a Hole Wizard's thread pitch.
-const PITCH_LEAD: usize = 8;
+const PITCH_LEAD: usize = 20;
 /// A thread pitch is less than this many metres.
 const PITCH_MAX_M: f64 = 1.0;
 /// The least length in metres that a thread pitch among the bytes of `0` and `1` can state. A

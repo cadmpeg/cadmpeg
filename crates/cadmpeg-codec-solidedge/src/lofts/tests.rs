@@ -294,6 +294,10 @@ fn extent_value_44_in_both_slots_is_an_open_loft() {
 fn an_unknown_extent_value_states_no_closed_option() {
     let result = decode(loft_document_with(&two_sections(), &[], Some(13.0)));
     assert_eq!(loft(&result).shape.closed, None);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }
 
 #[test]
@@ -308,4 +312,15 @@ fn extent_slots_of_a_three_section_loft_are_read_20_bytes_later() {
         Some(47.0),
     ));
     assert_eq!(loft(&result).shape.closed, Some(Dimension::Literal(true)));
+}
+
+#[test]
+fn unread_named_extent_marks_members() {
+    let result = decode(loft_document_with(&two_sections(), &[], Some(f64::NAN)));
+    assert_eq!(loft(&result).shape.closed, None);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
 }
