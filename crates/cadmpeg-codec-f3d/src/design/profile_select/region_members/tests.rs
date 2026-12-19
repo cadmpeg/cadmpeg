@@ -46,6 +46,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         name: None,
         visible: None,
         frame: xy_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -175,6 +176,7 @@ fn sketch_of(id: SketchId) -> Sketch {
         name: None,
         visible: None,
         frame: xy_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }

@@ -108,6 +108,7 @@ fn make_sketch(id: &str, profiles: Vec<Vec<SketchEntityId>>) -> Sketch {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: sketch_profiles,
         native_ref: None,
     }

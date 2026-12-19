@@ -114,3 +114,38 @@ fn a_handle_block_that_starts_with_one_sentinel_is_refused() {
     let bytes = plane_geometry(&block, 0, 41);
     assert!(matches!(read(&bytes).0, Err(Stop::Bad(_))));
 }
+
+/// [`read`] in a file of `swVersion` `version`.
+fn read_at(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(version));
+    let result = reader.ptr(None).map(|_| ());
+    (result, reader.p)
+}
+
+/// The handle block of two i32 `-12345`, u32 `0` and `version`, with no zero bytes after it.
+fn gapless_block(version: u32) -> Vec<u8> {
+    let mut block = short_block(version);
+    block.truncate(block.len() - 8);
+    block
+}
+
+#[test]
+fn a_plane_copy_below_9000_reads_with_or_without_the_eight_zero_bytes() {
+    for version in [7000, 8000] {
+        for block in [short_block(version), gapless_block(version)] {
+            let bytes = plane_geometry(&block, 0, 41);
+            assert_eq!(read_at(&bytes, version), (Ok(()), bytes.len()), "{version}");
+        }
+    }
+}
+
+#[test]
+fn a_plane_copy_from_9000_needs_the_eight_zero_bytes() {
+    let bytes = plane_geometry(&gapless_block(9000), 0, 41);
+    assert!(matches!(read_at(&bytes, 9000).0, Err(Stop::Bad(_))));
+    let bytes = plane_geometry(&short_block(9000), 0, 41);
+    assert_eq!(read_at(&bytes, 9000), (Ok(()), bytes.len()));
+}
