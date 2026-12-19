@@ -685,6 +685,10 @@ pub(crate) enum F3dLossCode {
     /// An evaluation before an unread timeline item that moves, creates, or
     /// re-owns occurrences takes the current poses and occurrence membership.
     HistoryStatePosesAssumed,
+    /// The state after a timeline item that creates, moves, or re-owns
+    /// occurrences and stores no history state is taken to be the state of
+    /// each history at the item, which no assembly item changes.
+    HistoryStateHeld,
     /// The state after a timeline item is taken from the chain of the
     /// history that the walk places it in, which its scope tail does not
     /// state.
@@ -1858,6 +1862,7 @@ impl F3dLossCode {
             Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
+            Self::HistoryStateHeld => "history.state-held",
             Self::HistoryStateInferred => "history.state-inferred",
             Self::HistorySketchOwnerAssumed => "history.sketch-owner-assumed",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
@@ -2753,6 +2758,7 @@ impl F3dLossCode {
             | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
+            | Self::HistoryStateHeld
             | Self::HistoryStateInferred
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
@@ -3391,6 +3397,7 @@ impl F3dLossCode {
             | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
+            | Self::HistoryStateHeld
             | Self::HistoryStateInferred
             | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
@@ -4178,6 +4185,7 @@ mod tests {
                 "history.state-member-body-inherited",
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
+                "history.state-held",
                 "history.state-inferred",
                 "history.sketch-owner-assumed",
                 "history.member-component-unstated",
