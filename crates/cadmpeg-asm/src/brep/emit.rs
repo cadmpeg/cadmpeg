@@ -158,7 +158,7 @@ use super::dense::{
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
     record_reversed, reverse_curve_geometry, scale_point, straight_parameter_scale,
-    tolerant_coedge_extension, vertex_point_ref,
+    tolerant_coedge_extension, vertex_point_ref, ExtensionTail,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -4906,8 +4906,21 @@ pub(super) fn emit_coedges_dense(
             ) {
                 (Some(Token::Double(start)), Some(Token::Double(end))) => {
                     let extension = match save_format_major {
-                        Some(major) if major > 219 => tolerant_coedge_extension(r),
-                        Some(215..=219) => match view.chunk(pos, r, 13) {
+                        Some(major) if major > 219 => {
+                            tolerant_coedge_extension(r, 13, ExtensionTail::LongZero)
+                        }
+                        Some(218..=219) => tolerant_coedge_extension(
+                            r,
+                            parameter_start + 2,
+                            ExtensionTail::RecordEnd,
+                        ),
+                        Some(214 | 216..=217) => match view.chunk(pos, r, parameter_start + 2) {
+                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
+                                target: (*target >= 0).then_some(*target),
+                            }),
+                            _ => Some(TolerantCoedgeExtension::None {}),
+                        },
+                        Some(215) => match view.chunk(pos, r, 13) {
                             Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
                                 target: (*target >= 0).then_some(*target),
                             }),

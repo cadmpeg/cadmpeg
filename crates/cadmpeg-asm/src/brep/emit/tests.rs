@@ -164,24 +164,30 @@ fn face_sidedness_retains_the_decode_time_carrier_flip() {
 
 #[test]
 fn tolerant_coedge_extension_retains_the_release_band() {
-    for (major, suffix, expected) in [
-        (214, vec![], TolerantCoedgeExtension::None {}),
-        (
-            215,
-            vec![Token::Ref(-1)],
-            TolerantCoedgeExtension::Reference { target: None },
-        ),
-        (
-            219,
-            vec![Token::Ref(-1)],
-            TolerantCoedgeExtension::Reference { target: None },
-        ),
-        (
-            220,
-            vec![Token::Ref(-1), Token::Long(0), Token::Long(0)],
-            TolerantCoedgeExtension::Empty { target: None },
-        ),
-    ] {
+    // Base layout without the reserved integer: the pcurve reference sits at
+    // chunk 9 and the parameters at chunks 10 and 11 (save formats 214, 216,
+    // 217).
+    let legacy = |suffix: &[Token]| {
+        let mut tokens = vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Ref(0),
+            Token::Ref(0),
+            Token::Ref(-1),
+            Token::Ref(1),
+            Token::False,
+            Token::Ref(2),
+            Token::Ref(-1),
+            Token::Double(0.0),
+            Token::Double(1.0),
+        ];
+        tokens.extend_from_slice(suffix);
+        tokens
+    };
+    // Base layout with the reserved integer: the pcurve reference sits at
+    // chunk 10 and the parameters at chunks 11 and 12.
+    let modern = |suffix: &[Token]| {
         let mut tokens = vec![
             Token::Ref(-1),
             Token::Long(-1),
@@ -197,7 +203,34 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Token::Double(0.0),
             Token::Double(1.0),
         ];
-        tokens.extend(suffix);
+        tokens.extend_from_slice(suffix);
+        tokens
+    };
+    // One balanced embedded curve payload between the subtype delimiters.
+    let embedded = |suffix: &[Token]| {
+        let mut tokens = modern(&[
+            Token::Ref(-1),
+            Token::Long(1),
+            Token::False,
+            Token::SubtypeOpen,
+            Token::Ident("exact_int_cur".into()),
+            Token::Ident("nubs".into()),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+        ]);
+        for point in [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]] {
+            tokens.extend(point.map(Token::Double));
+        }
+        tokens.push(Token::SubtypeClose);
+        tokens.extend_from_slice(suffix);
+        tokens
+    };
+    let decode = |tokens: Vec<Token>, major: u32| -> Option<TolerantCoedgeExtension> {
         let records = [Record {
             index: 0,
             name: "tcoedge".into(),
@@ -225,8 +258,101 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             crate::asm_format!("f3d"),
         )
         .unwrap();
-        assert_eq!(out.tolerant_coedge_parameters.len(), 1);
-        assert_eq!(out.tolerant_coedge_parameters[0].extension, expected);
+        assert!(out.tolerant_coedge_parameters.len() <= 1);
+        out.tolerant_coedge_parameters
+            .first()
+            .map(|parameters| parameters.extension.clone())
+    };
+    for (tokens, major, expected) in [
+        // Save formats 214, 216, and 217 end the record after one nullable
+        // reference that follows the parameters.
+        (
+            legacy(&[Token::Ref(5)]),
+            214,
+            Some(TolerantCoedgeExtension::Reference { target: Some(5) }),
+        ),
+        (
+            legacy(&[Token::Ref(5)]),
+            216,
+            Some(TolerantCoedgeExtension::Reference { target: Some(5) }),
+        ),
+        (
+            legacy(&[Token::Ref(-1)]),
+            217,
+            Some(TolerantCoedgeExtension::Reference { target: None }),
+        ),
+        // A record without the reference reads no extension fields.
+        (legacy(&[]), 216, Some(TolerantCoedgeExtension::None {})),
+        // Save formats 218 and 219 carry a selector that ends at the record
+        // boundary: zero selects no curve payload.
+        (
+            modern(&[Token::Ref(-1), Token::Long(0)]),
+            218,
+            Some(TolerantCoedgeExtension::Empty { target: None }),
+        ),
+        (
+            modern(&[Token::Ref(7), Token::Long(0)]),
+            219,
+            Some(TolerantCoedgeExtension::Empty { target: Some(7) }),
+        ),
+        // One inlines a curve whose suffix ends at the record boundary.
+        (
+            embedded(&[Token::False, Token::False]),
+            218,
+            Some(TolerantCoedgeExtension::EmbeddedCurve {
+                target: None,
+                curve_reversed: false,
+                payload_token_count: 13,
+                parameter_range: None,
+            }),
+        ),
+        (
+            embedded(&[
+                Token::True,
+                Token::Double(2.0),
+                Token::True,
+                Token::Double(9.0),
+            ]),
+            219,
+            Some(TolerantCoedgeExtension::EmbeddedCurve {
+                target: None,
+                curve_reversed: false,
+                payload_token_count: 13,
+                parameter_range: Some(
+                    cadmpeg_ir::units::FiniteVector::new([2.0, 9.0]).expect("finite interval"),
+                ),
+            }),
+        ),
+        // Save format 220 and later terminate the extension fields with a
+        // LONG zero.
+        (
+            modern(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
+            220,
+            Some(TolerantCoedgeExtension::Empty { target: None }),
+        ),
+        (
+            embedded(&[Token::False, Token::False, Token::Long(0)]),
+            220,
+            Some(TolerantCoedgeExtension::EmbeddedCurve {
+                target: None,
+                curve_reversed: false,
+                payload_token_count: 13,
+                parameter_range: None,
+            }),
+        ),
+        // A modern record without the terminating LONG zero reads no
+        // extension fields.
+        (modern(&[Token::Ref(-1), Token::Long(0)]), 220, None),
+        // Save format 215 keeps its previous reading, and lower save formats
+        // read no extension fields.
+        (
+            modern(&[Token::Ref(-1)]),
+            215,
+            Some(TolerantCoedgeExtension::Reference { target: None }),
+        ),
+        (modern(&[]), 214, Some(TolerantCoedgeExtension::None {})),
+    ] {
+        assert_eq!(decode(tokens, major), expected, "save format {major}");
     }
 }
 

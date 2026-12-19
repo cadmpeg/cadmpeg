@@ -367,9 +367,29 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
             {
                 let mut bytes = Vec::new();
                 t_ref(&mut bytes, 17);
+                t_long(&mut bytes, 0);
                 bytes
             },
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Reference { target: Some(17) },
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: Some(17) },
+        ),
+        (
+            21800u32,
+            {
+                let mut bytes = Vec::new();
+                t_ref(&mut bytes, -1);
+                t_long(&mut bytes, 1);
+                bytes.extend_from_slice(&[0x0b, 0x0f]);
+                t_long(&mut bytes, 21800);
+                bytes.push(0x10);
+                bytes.extend_from_slice(&[0x0b, 0x0b]);
+                bytes
+            },
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
+                target: None,
+                curve_reversed: false,
+                payload_token_count: 1,
+                parameter_range: None,
+            },
         ),
         (
             21400u32,
