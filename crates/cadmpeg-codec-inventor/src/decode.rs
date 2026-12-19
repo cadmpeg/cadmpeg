@@ -123,6 +123,8 @@ fn decode_container<'a>(
     let mut property_set_issues = Vec::new();
     let mut malformed_property_set_count = 0;
     let mut assumed_property_code_pages = 0;
+    let mut length_unit_code: Option<i64> = None;
+    let mut angle_unit_code: Option<i64> = None;
     for descriptor in &container.property_sets {
         match &descriptor.state {
             PropertySetState::Unread => {
@@ -160,6 +162,20 @@ fn decode_container<'a>(
                     let Some(section) = section else { continue };
                     assumed_property_code_pages += usize::from(section.code_page_assumed);
                     let set_name = property_set_name(section);
+                    if section.fmtid == MODEL_INFORMATION_FMTID {
+                        for property in &section.properties {
+                            let code = match &property.value {
+                                PropertyValue::Signed { value, .. } => Some(*value),
+                                PropertyValue::Unsigned { value, .. } => i64::try_from(*value).ok(),
+                                _ => None,
+                            };
+                            match (property.id, code) {
+                                (8, Some(code)) => length_unit_code = Some(code),
+                                (9, Some(code)) => angle_unit_code = Some(code),
+                                _ => {}
+                            }
+                        }
+                    }
                     let identity_matches = set_name
                         .as_deref()
                         .and_then(known_property_set_fmtid)
@@ -258,6 +274,8 @@ fn decode_container<'a>(
             }
         }
     }
+    design_inventory.display_units =
+        crate::design::DocumentDisplayUnits::from_codes(length_unit_code, angle_unit_code);
     let protein_state = project_protein_state(ctx, &container.protein)?;
     let protein = container.protein.read_instances(ctx)?;
     let protein_parts = protein.give_ups(ctx)?;
@@ -1640,6 +1658,18 @@ fn decode_container<'a>(
         losses.extend(crate::design::bounded_expression_loss(
             unresolved.bounded_parameters,
         ));
+        if unresolved.display_assumed != (0, 0) {
+            let (parameters, literals) = unresolved.display_assumed;
+            losses.push(InventorLossCode::ParameterDisplayUnitAssumed.note(format!(
+                "Transferred {parameters} Inventor parameter(s) and {literals} expression literal(s) in an assumed display unit: the model-information property set states no unit code for the dimension, a code no rule maps, or a code whose unit is not settled."
+            )));
+        }
+        if unresolved.display_conflicts != (0, 0) {
+            let (parameters, literals) = unresolved.display_conflicts;
+            losses.push(InventorLossCode::ParameterDisplayUnitConflict.note(format!(
+                "Transferred {parameters} Inventor parameter(s) and {literals} expression literal(s) in the document's stated display unit against a unit record that states a different display unit; the document's unit is assumed."
+            )));
+        }
         losses.extend(crate::sketch::graph_loss(
             unresolved.sketches,
             unresolved.sketch_entities,
@@ -2349,6 +2379,12 @@ struct UnresolvedDesign {
     value_only_parameters: usize,
     layout_assumed_parameters: std::collections::BTreeMap<[u8; 16], usize>,
     formula_mismatches: usize,
+    /// Parameters and expression literals rendered in a display unit no
+    /// settled document statement gives, as (parameters, literal uses).
+    display_assumed: (usize, usize),
+    /// Parameters and expression literals rendered in the document's stated
+    /// display unit against a unit record that states another.
+    display_conflicts: (usize, usize),
     text_parameters: usize,
     sketches: usize,
     sketch_entities: usize,
@@ -2409,8 +2445,13 @@ fn project_design(
     let spatial = sketches.spatial;
     let mut admitted_entities = 0_u64;
     let scopes = crate::design::parameter_scopes(design)?;
-    let parameters =
-        crate::design::project_parameters(ctx, design, &scopes, &mut admitted_entities)?;
+    let parameters = crate::design::project_parameters(
+        ctx,
+        design,
+        &scopes,
+        &design.display_units,
+        &mut admitted_entities,
+    )?;
     let text_parameters =
         crate::design::project_text_parameters(ctx, design, &scopes, &mut admitted_entities)?;
     let sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
@@ -2454,6 +2495,8 @@ fn project_design(
             value_only_parameters: parameters.value_only,
             layout_assumed_parameters: parameters.layout_assumed,
             formula_mismatches: parameters.formula_mismatches,
+            display_assumed: parameters.display_assumed,
+            display_conflicts: parameters.display_conflicts,
             text_parameters: text_parameters.reads.len(),
             sketches: sketches.unresolved_sketches,
             sketch_entities: sketches.unresolved_entities,
@@ -3578,6 +3621,12 @@ fn property_set_name(section: &PropertySection<'_>) -> Option<String> {
         .and_then(|property| property.value.scalar_text())
 }
 
+/// The FMTID of the model-information property set that states the document's
+/// display units.
+const MODEL_INFORMATION_FMTID: [u8; 16] = [
+    0x90, 0x69, 0x58, 0xbb, 0x3e, 0xaf, 0xd3, 0x11, 0x95, 0xa9, 0x00, 0xa0, 0xc9, 0xb6, 0xe3, 0x7a,
+];
+
 fn known_property_set_fmtid(set_name: &str) -> Option<[u8; 16]> {
     match set_name {
         "Design Tracking Control" => Some([
@@ -3600,10 +3649,7 @@ fn known_property_set_fmtid(set_name: &str) -> Option<[u8; 16]> {
             0x0f, 0x3f, 0x85, 0x32, 0x44, 0x34, 0xd1, 0x11, 0x9e, 0x93, 0x00, 0x60, 0xb0, 0x3c,
             0x1c, 0xa6,
         ]),
-        "_Private Model Information" => Some([
-            0x90, 0x69, 0x58, 0xbb, 0x3e, 0xaf, 0xd3, 0x11, 0x95, 0xa9, 0x00, 0xa0, 0xc9, 0xb6,
-            0xe3, 0x7a,
-        ]),
+        "_Private Model Information" => Some(MODEL_INFORMATION_FMTID),
         _ => None,
     }
 }

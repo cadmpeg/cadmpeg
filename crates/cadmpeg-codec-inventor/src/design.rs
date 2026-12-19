@@ -94,6 +94,111 @@ const UNDEFINED_BASE_UNIT_TYPE: [u8; 16] = [
     0x70, 0x5e, 0xfe, 0x5d, 0x42, 0x4e, 0x6e, 0x12, 0x69, 0x2a, 0x3e, 0xb4, 0x19, 0xb8, 0x8a, 0x89,
 ];
 
+/// A display unit a document states for its length or angle values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DisplayUnit {
+    /// The symbol written after a displayed value.
+    pub(crate) symbol: &'static str,
+    /// Internal units (centimetres for a length, radians for an angle) in one
+    /// displayed unit.
+    pub(crate) scale_to_internal: f64,
+    /// Whether the unit code that states this unit is settled.
+    pub(crate) settled: bool,
+}
+
+/// The display units a document states for its length and angle values, from
+/// the unit codes of its model-information property set.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct DocumentDisplayUnits {
+    pub(crate) length: Option<DisplayUnit>,
+    pub(crate) angle: Option<DisplayUnit>,
+}
+
+impl DocumentDisplayUnits {
+    /// The display units the length and angle unit codes state. A code no rule
+    /// maps states no display unit.
+    pub(crate) fn from_codes(length: Option<i64>, angle: Option<i64>) -> Self {
+        Self {
+            length: length.and_then(length_display_unit),
+            angle: angle.and_then(angle_display_unit),
+        }
+    }
+
+    /// The display unit the document states for `dimension`, if any.
+    fn of(&self, dimension: PmDcUnitDimension) -> Option<DisplayUnit> {
+        match dimension {
+            PmDcUnitDimension::Length => self.length,
+            PmDcUnitDimension::Angle => self.angle,
+            PmDcUnitDimension::Dimensionless => None,
+        }
+    }
+}
+
+/// The display unit a length unit code states.
+fn length_display_unit(code: i64) -> Option<DisplayUnit> {
+    let (symbol, scale_to_internal, settled) = match code {
+        11268 => ("cm", 1.0, false),
+        11269 => ("mm", 0.1, true),
+        11272 => ("in", 2.54, true),
+        _ => return None,
+    };
+    Some(DisplayUnit {
+        symbol,
+        scale_to_internal,
+        settled,
+    })
+}
+
+/// The display unit an angle unit code states.
+fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
+    let (symbol, scale_to_internal) = match code {
+        11278 => ("rad", 1.0),
+        11279 => ("deg", std::f64::consts::PI / 180.0),
+        _ => return None,
+    };
+    Some(DisplayUnit {
+        symbol,
+        scale_to_internal,
+        settled: true,
+    })
+}
+
+/// How a value's displayed unit was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DisplayUse {
+    /// The document states the unit and no unit record states another.
+    Document,
+    /// The document states the unit against a unit record that states another.
+    Conflict,
+    /// No settled document statement gives the unit.
+    Assumed,
+    /// The dimension takes no display unit.
+    Native,
+}
+
+/// The displayed unit of a value whose own unit record reads `own`, under the
+/// document's stated display units: the document's unit for the dimension,
+/// against a record that states another unit, or the record's own unit when
+/// no settled document statement gives one.
+fn choose_display<'a>(
+    own: &ResolvedUnit<'a>,
+    display: &DocumentDisplayUnits,
+) -> (&'a str, f64, DisplayUse) {
+    if own.dimension == PmDcUnitDimension::Dimensionless {
+        return (own.symbol, own.scale_to_internal.get(), DisplayUse::Native);
+    }
+    let Some(unit) = display.of(own.dimension) else {
+        return (own.symbol, own.scale_to_internal.get(), DisplayUse::Assumed);
+    };
+    if own.states_display && own.symbol != unit.symbol {
+        return (unit.symbol, unit.scale_to_internal, DisplayUse::Conflict);
+    }
+    if !unit.settled {
+        return (unit.symbol, unit.scale_to_internal, DisplayUse::Assumed);
+    }
+    (unit.symbol, unit.scale_to_internal, DisplayUse::Document)
+}
+
 #[derive(Debug)]
 pub(crate) struct DesignInventory {
     pub(crate) parameters: Vec<PmDcParameter>,
@@ -110,6 +215,8 @@ pub(crate) struct DesignInventory {
     pub(crate) opaque_base_units: HashMap<(String, u32), [u8; 16]>,
     /// The design records of an assembly's own `AmDc` segment.
     pub(crate) assembly: AssemblyDesignRecords,
+    /// The display units the document states for its length and angle values.
+    pub(crate) display_units: DocumentDisplayUnits,
 }
 
 /// The design records of an assembly's own `AmDc` segment, read with the
@@ -410,6 +517,7 @@ pub(crate) fn inventory(
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
         assembly: AssemblyDesignRecords::default(),
+        display_units: DocumentDisplayUnits::default(),
     };
     for segment in &document.segments {
         let role = match segment.kind {
@@ -735,8 +843,10 @@ pub(crate) struct ReadParameter {
     /// The cached number: a length in millimetres, an angle in radians, or
     /// the dimensionless value. `None` is an absent cache.
     pub(crate) number: Option<FiniteReal>,
-    /// The unit symbol the parameter's unit record declares. `None` when the
-    /// read carries no unit record. An empty symbol is the record's own.
+    /// The unit symbol the parameter displays in: the document's stated
+    /// display unit for its dimension, or its unit record's own symbol when
+    /// no settled document statement gives one. `None` when the read carries
+    /// no unit record. An empty symbol is the record's own.
     pub(crate) symbol: Option<String>,
     pub(crate) native_ref: String,
 }
@@ -854,6 +964,13 @@ pub(crate) struct ParameterProjection {
     /// Projected records whose stored formula does not reproduce their stored
     /// value; they carry that value as a literal expression.
     pub(crate) formula_mismatches: usize,
+    /// Parameters and expression literals rendered in a display unit no
+    /// settled document statement gives, as (parameters, literal uses).
+    pub(crate) display_assumed: (usize, usize),
+    /// Parameters and expression literals rendered in the document's stated
+    /// display unit against a unit record that states another, as
+    /// (parameters, literal uses).
+    pub(crate) display_conflicts: (usize, usize),
 }
 
 /// The loss for parameter records whose root literal unit is a base-unit
@@ -902,6 +1019,7 @@ pub(crate) fn project_parameters(
     ctx: &DecodeContext<'_>,
     inventory: &DesignInventory,
     scopes: &ParameterScopes,
+    display: &DocumentDisplayUnits,
     admitted_entities: &mut u64,
 ) -> Result<ParameterProjection, CodecError> {
     let expressions = unique_index(inventory.expressions.iter().map(|record| {
@@ -931,7 +1049,7 @@ pub(crate) fn project_parameters(
             record,
         )
     }));
-    let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters);
+    let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters, display);
     let mut evaluator = ExpressionEvaluator::new(ctx, &expressions, &parameters);
     let mut projected: Vec<ReadParameter> = Vec::new();
     let mut unresolved = 0usize;
@@ -939,6 +1057,8 @@ pub(crate) fn project_parameters(
     let mut unresolved_scopes = 0usize;
     let mut value_only = 0usize;
     let mut formula_mismatches = 0usize;
+    let mut display_assumed_parameters = 0usize;
+    let mut display_conflict_parameters = 0usize;
     let mut layout_assumed = BTreeMap::<[u8; 16], usize>::new();
     for parameter in &inventory.parameters {
         let token = parameter.identity.segment_token.as_str();
@@ -967,6 +1087,12 @@ pub(crate) fn project_parameters(
             unresolved += 1;
             continue;
         };
+        let (symbol, scale_to_internal, display_use) = choose_display(&unit, display);
+        match display_use {
+            DisplayUse::Conflict => display_conflict_parameters += 1,
+            DisplayUse::Assumed => display_assumed_parameters += 1,
+            DisplayUse::Document | DisplayUse::Native => {}
+        }
         let opaque_unit = opaque_literal_formula(
             token,
             parameter.formula.index(),
@@ -1030,7 +1156,7 @@ pub(crate) fn project_parameters(
             match evaluator.evaluate(token, parameter.formula.index())? {
                 Some(evaluated) if !formula_reproduces(evaluated, parameter.model_value.get()) => {
                     formula_mismatches += 1;
-                    match literal_text(parameter.model_value.get(), &unit) {
+                    match literal_text(parameter.model_value.get(), symbol, scale_to_internal) {
                         Some(literal) => (literal, Vec::new()),
                         None => (text, dependencies),
                     }
@@ -1048,7 +1174,7 @@ pub(crate) fn project_parameters(
             dependencies,
             dimension: unit.dimension,
             number: Some(number),
-            symbol: Some(unit.symbol.to_owned()),
+            symbol: Some(symbol.to_owned()),
             native_ref: parameter.id(),
         });
     }
@@ -1062,6 +1188,11 @@ pub(crate) fn project_parameters(
         value_only,
         layout_assumed,
         formula_mismatches,
+        display_assumed: (display_assumed_parameters, renderer.literal_assumed.get()),
+        display_conflicts: (
+            display_conflict_parameters,
+            renderer.literal_conflicts.get(),
+        ),
     })
 }
 
@@ -1196,6 +1327,23 @@ struct ResolvedUnit<'a> {
     dimension: PmDcUnitDimension,
     symbol: &'a str,
     scale_to_internal: FiniteReal,
+    /// Whether the base-unit record states a display unit rather than only
+    /// the dimension of the value.
+    states_display: bool,
+}
+
+/// Whether a base-unit record type states a display unit rather than only the
+/// dimension of the values that name it.
+fn states_display_unit(type_id: &crate::record_identity::RecordTypeId) -> bool {
+    [
+        METRE_TYPE,
+        INCH_TYPE,
+        FOOT_TYPE,
+        RADIAN_TYPE,
+        SECOND_DEGREE_TYPE,
+    ]
+    .iter()
+    .any(|stated| *type_id == crate::record_identity::RecordTypeId::from_bytes(*stated))
 }
 
 fn resolve_unit<'a>(
@@ -1236,6 +1384,7 @@ fn resolve_unit<'a>(
         dimension: *dimension,
         symbol,
         scale_to_internal: *scale_to_internal,
+        states_display: states_display_unit(&base.identity.type_id),
     })
 }
 
@@ -1298,8 +1447,14 @@ struct ExpressionRenderer<'a, 'b> {
     expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
     units: &'b HashMap<(&'a str, u32), Option<&'a PmDcUnit>>,
     parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    display: &'b DocumentDisplayUnits,
     measured: HashMap<(&'a str, u32), MeasuredExpression>,
     visiting: HashSet<(&'a str, u32)>,
+    /// Literal uses rendered in the document's unit against a record that
+    /// states another.
+    literal_conflicts: std::cell::Cell<usize>,
+    /// Literal uses rendered in a unit no settled document statement gives.
+    literal_assumed: std::cell::Cell<usize>,
 }
 
 impl<'a, 'b> ExpressionRenderer<'a, 'b> {
@@ -1308,14 +1463,18 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
         expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
         units: &'b HashMap<(&'a str, u32), Option<&'a PmDcUnit>>,
         parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+        display: &'b DocumentDisplayUnits,
     ) -> Self {
         Self {
             ctx,
             expressions,
             units,
             parameters,
+            display,
             measured: HashMap::new(),
             visiting: HashSet::new(),
+            literal_conflicts: std::cell::Cell::new(0),
+            literal_assumed: std::cell::Cell::new(0),
         }
     }
 
@@ -1360,7 +1519,7 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
     ) -> Result<MeasuredExpression, CodecError> {
         Ok(match &expression.kind {
             PmDcExpressionKind::Value { .. } => MeasuredExpression::leaf(
-                value_text(token, expression, self.units).map(|text| text.len()),
+                value_text(token, expression, self.units, self.display).map(|(text, _)| text.len()),
             ),
             PmDcExpressionKind::ParameterReference { operand } => MeasuredExpression::leaf(
                 self.reference_target(token, operand.index())
@@ -1458,10 +1617,20 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 .and_then(|ordinal| self.expressions.get(&(token, ordinal)).copied().flatten())
                 .ok_or_else(expression_changed_after_measure)?;
             match &expression.kind {
-                PmDcExpressionKind::Value { .. } => text.push_str(
-                    &value_text(token, expression, self.units)
-                        .ok_or_else(expression_changed_after_measure)?,
-                ),
+                PmDcExpressionKind::Value { .. } => {
+                    let (literal, use_) = value_text(token, expression, self.units, self.display)
+                        .ok_or_else(expression_changed_after_measure)?;
+                    match use_ {
+                        DisplayUse::Conflict => {
+                            self.literal_conflicts.set(self.literal_conflicts.get() + 1);
+                        }
+                        DisplayUse::Assumed => {
+                            self.literal_assumed.set(self.literal_assumed.get() + 1);
+                        }
+                        DisplayUse::Document | DisplayUse::Native => {}
+                    }
+                    text.push_str(&literal);
+                }
                 PmDcExpressionKind::ParameterReference { operand } => {
                     let target = self
                         .reference_target(token, operand.index())
@@ -1649,25 +1818,29 @@ fn formula_reproduces(evaluated: f64, stored: f64) -> bool {
 }
 
 /// The text of a value expression, or `None` when its unit or its value in
-/// that unit does not resolve.
+/// that unit does not resolve. With the text, how its displayed unit was
+/// chosen.
 fn value_text(
     token: &str,
     expression: &PmDcExpression,
     units: &HashMap<(&str, u32), Option<&PmDcUnit>>,
-) -> Option<String> {
+    display: &DocumentDisplayUnits,
+) -> Option<(String, DisplayUse)> {
     let PmDcExpressionKind::Value { value, .. } = &expression.kind else {
         return None;
     };
     let unit = resolve_unit(token, expression.unit.index(), units)?;
-    literal_text(value.get(), &unit)
+    let (symbol, scale_to_internal, use_) = choose_display(&unit, display);
+    literal_text(value.get(), symbol, scale_to_internal).map(|text| (text, use_))
 }
 
-/// The text of an internal value as a literal in the unit `unit` declares.
-fn literal_text(value: f64, unit: &ResolvedUnit) -> Option<String> {
-    let mut text = displayed_value(value, unit.scale_to_internal.get())?;
-    if !unit.symbol.is_empty() {
+/// The text of an internal value as a literal in the unit `symbol` names at
+/// `scale_to_internal` internal units per displayed unit.
+fn literal_text(value: f64, symbol: &str, scale_to_internal: f64) -> Option<String> {
+    let mut text = displayed_value(value, scale_to_internal)?;
+    if !symbol.is_empty() {
         text.push(' ');
-        text.push_str(unit.symbol);
+        text.push_str(symbol);
     }
     Some(text)
 }
@@ -2242,12 +2415,12 @@ mod tests {
         parse_binary_expression, parse_function_expression, parse_parameter, parse_text_parameter,
         parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
         project_text_parameters, ratio_parameter_records, scope, BaseUnitScale, DesignInventory,
-        ExpressionRenderer, ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind,
-        PmDcExpressionPayload, PmDcParameterPayload, PmDcTextParameterPayload, PmDcUnaryOperation,
-        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE,
-        DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
-        EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE,
-        TEXT_PARAMETER_TYPE, UNIT_TYPE,
+        DocumentDisplayUnits, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
+        PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcTextParameterPayload,
+        PmDcUnaryOperation, PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter,
+        DEGREE_TYPE, DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE,
+        EXPRESSION_REFERENCE_TYPE, EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES,
+        PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE, TEXT_PARAMETER_TYPE, UNIT_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::loss::InventorLossCode;
@@ -2617,7 +2790,9 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("empty fixture view");
-        let mut renderer = ExpressionRenderer::new(&ctx, &expressions, &units, &parameters);
+        let display = DocumentDisplayUnits::default();
+        let mut renderer =
+            ExpressionRenderer::new(&ctx, &expressions, &units, &parameters, &display);
         assert_eq!(
             renderer
                 .shape(token.as_str(), 1)
@@ -2963,14 +3138,21 @@ mod tests {
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
             assembly: crate::design::AssemblyDesignRecords::default(),
+            display_units: DocumentDisplayUnits::default(),
         };
         let scopes = document_scopes(&[("width", 3), ("height", 5)]);
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("empty fixture view");
         let mut admitted_entities = 0;
-        let projection = project_parameters(&ctx, &inventory, &scopes, &mut admitted_entities)
-            .expect("parameter projection");
+        let projection = project_parameters(
+            &ctx,
+            &inventory,
+            &scopes,
+            &DocumentDisplayUnits::default(),
+            &mut admitted_entities,
+        )
+        .expect("parameter projection");
         assert_eq!(
             (
                 projection.unresolved,
@@ -3087,6 +3269,7 @@ mod tests {
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
             assembly: crate::design::AssemblyDesignRecords::default(),
+            display_units: DocumentDisplayUnits::default(),
         }
     }
 
@@ -3135,6 +3318,7 @@ mod tests {
             &ctx,
             inventory,
             &document_scopes(&[("ratio", 3)]),
+            &DocumentDisplayUnits::default(),
             &mut admitted_entities,
         )
         .expect("fixture projects")
@@ -3283,6 +3467,7 @@ mod tests {
             &ctx,
             &inventory,
             &document_scopes(&[("ratio", 3)]),
+            &DocumentDisplayUnits::default(),
             &mut admitted_entities,
         )
         .map(|projection| projection.reads)
@@ -3469,7 +3654,9 @@ mod tests {
         let units = HashMap::new();
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
-        let mut renderer = ExpressionRenderer::new(&ctx, &expressions, &units, &parameters);
+        let display = DocumentDisplayUnits::default();
+        let mut renderer =
+            ExpressionRenderer::new(&ctx, &expressions, &units, &parameters, &display);
         match renderer.shape(token.as_str(), root)? {
             ExpressionShape::Text(length) => renderer.emit(token.as_str(), root, length).map(Some),
             ExpressionShape::Open | ExpressionShape::Bounded => Ok(None),
@@ -3866,6 +4053,7 @@ mod tests {
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
             assembly: crate::design::AssemblyDesignRecords::default(),
+            display_units: DocumentDisplayUnits::default(),
         }
     }
 
@@ -3892,7 +4080,13 @@ mod tests {
             .iter()
             .map(|parameter| (parameter.name.as_str(), parameter.identity.record_ordinal))
             .collect::<Vec<_>>();
-        project_parameters(&ctx, inventory, &document_scopes(&named), &mut 0)
+        project_parameters(
+            &ctx,
+            inventory,
+            &document_scopes(&named),
+            &DocumentDisplayUnits::default(),
+            &mut 0,
+        )
     }
 
     #[test]
@@ -4220,5 +4414,6 @@ mod tests {
         assert!(projection.reads.is_empty());
     }
 
+    mod display_units;
     mod serialization;
 }

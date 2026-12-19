@@ -410,6 +410,7 @@ mod tests {
             issues: Vec::new(),
             opaque_base_units: HashMap::new(),
             assembly,
+            display_units: crate::design::DocumentDisplayUnits::default(),
         }
     }
 

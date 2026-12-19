@@ -220,6 +220,7 @@ fn thread_projects_native_faces_without_size_or_result_bodies() -> TestResult {
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
         assembly: crate::design::AssemblyDesignRecords::default(),
+        display_units: crate::design::DocumentDisplayUnits::default(),
     };
     let sketch = crate::sketch::SketchInventory {
         projection_links: Vec::new(),
