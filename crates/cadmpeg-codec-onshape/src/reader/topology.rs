@@ -8,6 +8,9 @@ use serde_json::Value;
 
 mod next;
 
+const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
+const PROFILE_PLANE_OFFSET_TOLERANCE_MM: f64 = 1e-6;
+
 use super::refusal::{Cause, Reading, Refusal};
 use super::selection::{Axis, Picked};
 use super::{archive::Bundle, coordinate, features::queries, optional_rows, rows, text, Mapping};
@@ -1208,6 +1211,53 @@ impl State {
                 "UP_TO_NEXT needs exact coverage and first intersection over the complete profile: {reason}"
             )
         })
+    }
+
+    pub(in crate::reader) fn profile_face_frame(&self, id: &str) -> Mapping<Value> {
+        let mut frame = self.face_frame(id)?;
+        let oriented = self
+            .faces
+            .get(id)
+            .and_then(|face| face.pointer("/surface/isOrientedWithFace"))
+            .and_then(Value::as_bool)
+            .ok_or("the profile surface orientation is missing")?;
+        if !oriented {
+            let normal = vector(&frame["normal"], -1.0)?;
+            frame["normal"] = point(normal);
+        }
+        Ok(frame)
+    }
+
+    pub(in crate::reader) fn require_profile_plane(&self, selection: &Picked) -> Mapping<()> {
+        let mut plane: Option<([f64; 3], [f64; 3])> = None;
+        if selection.ids.is_empty() {
+            return Err("the body-face profile is empty".into());
+        }
+        for id in &selection.ids {
+            let frame = self.profile_face_frame(id)?;
+            let origin = vector(&frame["origin"], 1.0)?;
+            let normal = vector(&frame["normal"], 1.0)?;
+            if let Some((first_origin, first_normal)) = plane {
+                let parallel = cross(first_normal, normal);
+                let offset = sub(origin, first_origin);
+                if parallel
+                    .iter()
+                    .any(|v| v.abs() > PROFILE_NORMAL_PARALLEL_TOLERANCE)
+                    || offset
+                        .iter()
+                        .zip(first_normal)
+                        .map(|(a, b)| a * b)
+                        .sum::<f64>()
+                        .abs()
+                        > PROFILE_PLANE_OFFSET_TOLERANCE_MM
+                {
+                    return Err("the body-face profile faces are not coplanar".into());
+                }
+            } else {
+                plane = Some((origin, normal));
+            }
+        }
+        Ok(())
     }
 
     pub(in crate::reader) fn require_planes(&self, selection: &Picked) -> Mapping<()> {

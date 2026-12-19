@@ -1437,3 +1437,119 @@ fn versioned_hole_refuses_an_additional_dimension() {
             && loss.message.contains("neckDiameterV2")));
     validate(result);
 }
+
+fn body_face_extrude(surface: &str, selected: &str, reversed: bool) -> Vec<u8> {
+    edit(&fixture("plate-fillet"), |path, document| {
+        if path == "partstudios/studio/features.json" {
+            let mut extrude = document["features"][1].clone();
+            extrude["featureId"] = json!("Face cut");
+            extrude["name"] = json!("Face cut");
+            parameter(&mut extrude, "operationType")["value"] = json!("REMOVE");
+            rows(&mut extrude).push(json!({"parameterId":"defaultScope","value":true}));
+            parameter(&mut extrude, "entities")["queries"] = json!([{
+                "btType":"BTMIndividualQuery-138",
+                "queryString":"query = makeQuery({queryType: CAP_FACE});",
+                "deterministicIds":[selected]
+            }]);
+            rows(&mut extrude).push(json!({"parameterId":"oppositeDirection","value":reversed}));
+            document["features"][2] = extrude;
+        }
+        if path == "partstudios/studio/bodydetails/2.json" {
+            document["bodies"][0]["faces"] = json!([{
+                "id":"profile-face", "loops":[], "orientation":true,
+                "surface":{"type":surface,"isOrientedWithFace":true,
+                    "origin":{"x":0,"y":0,"z":0},
+                    "normal":{"x":0,"y":0,"z":1}}
+            }]);
+        }
+    })
+}
+
+#[test]
+fn planar_body_face_extrude_keeps_profile_and_direction() {
+    for reversed in [false, true] {
+        let result = decode(&body_face_extrude("PLANE", "profile-face", reversed));
+        let operation = design_operation(result.ir(), "Face cut");
+        assert_eq!(operation["kind"], "extrude");
+        assert_eq!(operation["value"]["direction"]["kind"], "profile_normal");
+        assert_eq!(
+            operation["value"]["direction"]["reversed"],
+            json!({"kind":"literal","value":reversed})
+        );
+        assert!(operation["value"]["profile"]
+            .to_string()
+            .contains("profile-face"));
+        assert!(operation["value"]["profile"]
+            .to_string()
+            .contains(&id("feature", "Plate")));
+        validate(result);
+    }
+}
+
+#[test]
+fn body_face_extrude_refuses_non_planar_and_missing_faces() {
+    for (surface, selected, reason) in [
+        ("CYLINDER", "profile-face", "not planar"),
+        ("PLANE", "absent-face", "absent"),
+    ] {
+        let result = decode(&body_face_extrude(surface, selected, false));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(reason)));
+        assert_ne!(design_operation(result.ir(), "Face cut")["kind"], "extrude");
+    }
+}
+
+#[test]
+fn body_face_extrude_refuses_separate_planes() {
+    let bytes = edit(
+        &body_face_extrude("PLANE", "profile-face", false),
+        |path, document| {
+            if path == "partstudios/studio/bodydetails/2.json" {
+                let mut face = document["bodies"][0]["faces"][0].clone();
+                face["id"] = json!("other-face");
+                face["surface"]["origin"]["z"] = json!(0.01);
+                document["bodies"][0]["faces"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(face);
+            }
+            if path == "partstudios/studio/features.json" {
+                parameter(&mut document["features"][2], "entities")["queries"][0]
+                    ["deterministicIds"] = json!(["profile-face", "other-face"]);
+            }
+        },
+    );
+    let result = decode(&bytes);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("not coplanar")));
+    assert_ne!(design_operation(result.ir(), "Face cut")["kind"], "extrude");
+}
+
+#[test]
+fn body_face_extrude_witness_uses_the_oriented_face_normal() {
+    for aligned in [false, true] {
+        let bytes = edit(
+            &body_face_extrude("PLANE", "profile-face", false),
+            |path, document| {
+                if path == "partstudios/studio/bodydetails/2.json" {
+                    document["bodies"][0]["faces"][0]["surface"]["isOrientedWithFace"] =
+                        json!(aligned);
+                }
+            },
+        );
+        let result = decode(&bytes);
+        let operation = design_operation(result.ir(), "Face cut");
+        let pick = &operation["value"]["profile"]["picks"]["value"][0];
+        assert_eq!(
+            pick["witness"]["direction"]["z"],
+            json!(if aligned { 1.0 } else { -1.0 })
+        );
+        validate(result);
+    }
+}

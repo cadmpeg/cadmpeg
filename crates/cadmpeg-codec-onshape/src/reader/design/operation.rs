@@ -490,7 +490,9 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
+    let code = if refusal.cause == Cause::BodyFaceProfile {
+        OnshapeLossCode::ExtrudeBodyFaceUnsupported
+    } else if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
     } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
         OnshapeLossCode::HoleVersionUnsupported
@@ -558,6 +560,17 @@ fn source_profile(
     key: &'static str,
     context: &Context<'_, '_>,
 ) -> Reading<cadmpeg_ir::design::selection::OrderedSelection> {
+    if source
+        .record
+        .get("featureType")
+        .and_then(serde_json::Value::as_str)
+        == Some("extrude")
+        && key == "entities"
+        && features::body_face_profile(source.record, key)?
+    {
+        features::face_profile(source.record, source.ordinal, context.topology)?;
+        return picks::face_profile(source, context);
+    }
     let profile = features::profile(source.record, key, context.topology)?;
     let picks = picks::profile(&profile, context)?;
     source.usage.account(&[key]);
@@ -883,11 +896,11 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,
-        direction: (source.peek_flag("hasExtrudeDirection") == Ok(false)).then_some(
-            ExtrudeDirection::ProfileNormal {
-                reversed: Some(Dimension::Literal(reversed)),
-            },
-        ),
+        direction: (source.peek_flag("hasExtrudeDirection") == Ok(false)
+            || features::body_face_profile(source.record, "entities")?)
+        .then_some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(reversed)),
+        }),
         origin: Some(origin),
         span: (!span_unresolved).then_some(span),
         draft,

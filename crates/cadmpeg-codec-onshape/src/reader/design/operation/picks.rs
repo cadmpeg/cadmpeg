@@ -192,6 +192,30 @@ pub(super) fn blend<O: MemberOrder>(
     })
 }
 
+pub(super) fn face_profile(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<OrderedSelection> {
+    let state = features::load(context.topology, source.ordinal, source.record)?;
+    let mut picks = Vec::new();
+    for id in ids(source, "entities")? {
+        let frame = state.profile_face_frame(id)?;
+        let origin = crate::reader::topology::vector(&frame["origin"], 1.0)?;
+        let normal = crate::reader::topology::vector(&frame["normal"], 1.0)?;
+        let mut picked = native(
+            id,
+            source.producer("entities", id).map(NativeOwner::Feature),
+        )?;
+        picked.witness = Some(Witness {
+            point: FinitePoint3::new(origin.into()),
+            direction: UnitVector3::new(normal.into()),
+            ..Witness::default()
+        });
+        picks.push(picked);
+    }
+    Ok(selection(picks)?)
+}
+
 pub(super) fn selected<O: MemberOrder>(
     source: &Source<'_>,
     key: &'static str,

@@ -1356,8 +1356,17 @@ not enter that face is clear: it meets the loop only at its own ends and lies
 outside it, or it lies inside a hole. Any other open curve refuses. A vertex that stores order data keeps the trimming
 refusal.
 
-A query string that is a script outside the stated query forms, such as a
-face of an earlier body, refuses with its own reason.
+A solid extrude can select planar faces of an earlier body. `makeQuery`
+scripts with `CAP_FACE`, `SWEPT_FACE`, or `SPLIT` select the stored
+`deterministicIds` in the rollback state before the extrude. Each face pick
+keeps the rollback producer as its dependency. The positive direction is the
+oriented face normal, not the sketch normal. `oppositeDirection` reverses it.
+The surface normal agrees with the face when `isOrientedWithFace` is true;
+otherwise its negative is the face normal. The native face profile keeps
+this orientation under rebuild. Missing ids, non-planar faces, and faces
+outside one plane refuse with `extrude.body-face-unsupported`. A face without
+its stored surface orientation also refuses. `UP_TO_NEXT` from a body face still refuses.
+Other scripts outside the stated query forms refuse with their own reason.
 
 Source loops can tie: more than two non-construction curves end at one
 vertex, as where rectangles share a corner and overlap along a line. The
