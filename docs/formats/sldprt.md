@@ -2878,6 +2878,8 @@ The thread's values can hold a class tag's bytes; the next object stands after i
 
 A sheet-metal flat pattern (`moTemplateFlatPattern_c`, and `moFlatPattern_c` after a `moSheetMetal_c`, in files of `swVersion` 16000) writes the feature, whose block holds its bend-lines sketch features (and, for `moFlatPattern_c`, a `moFoldUpDownSketchFolder_c`, whose children can be followed by `moProfileRef_w` references (each to a `moCompProfile_c`; a child's reference can stand before the next child), followed by a `moFoldUpDownSketchXformData_c` of sixteen zero bytes and a `moFoldUpDownFeatXformData_c` of eight zero bytes before the block's twelve zero bytes), then 122 bytes (as a sheet-metal feature's), a null pointer and a `moCompFeature_c`.
 
+A sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes the feature, whose block holds a `moFoldUpDownSketchFolder_c`, then 58 bytes (fourteen zero bytes and three little-endian u32 with zero bytes between them), a mark record, a little-endian u16 count and that many little-endian u16 identities, the fixed face (`moCompFace_c`), u16 `0`, a little-endian u32 flag (`0` or `1`) and a `moCompFeature_c`. An unfold then writes a transform (sixteen f64), a `moCompEdge_c` and an f64. A fold writes u16 `0`.
+
 A `moTemplateFlatPattern_c` then writes 269 bytes ending in u32 `4` four times, i32 `-1`, u32 `0`, u32 `1` and an identifier, and a `moPerBodySheetMetalDataNew_c` (a little-endian u16 count, that many little-endian u32 body identifiers, and two u32). A `moFlatPattern_c` can write, in place of the 17 bytes and the sheet-metal component, values up to its two fixed faces (`moCompFace_c`, u16 `0` between), then values, the u32 run `4`, `4`, `4`, `4`, i32 `-1`, u32 `0` and two little-endian u32, and a `moPerBodySheetMetalDataNew_c`.
 
 A `moPerBodySheetMetalDataNew_c` can have a long class tag. A `moFlatPattern_c` writes 17 bytes, a `moCompSheetmetalFeat_c`, sixteen zero bytes, its two fixed faces (`moCompFace_c`, u16 `0` between), 66 bytes (two f64 `0.005` among them) or fourteen bytes and a `featureStateData_c` (two little-endian u32, an optional nested `featureStateData_c` and bytes holding the two f64 up to the next object), a `moCompFeature_c` (optionally followed by six zero bytes, u32 `1`, a little-endian u16 count and that many further `moCompFeature_c` objects) and 168 bytes of f64 values that end the stream (open item EV-23), or block values (four u32 `4` among them) and a `moPerBodySheetMetalDataNew_c` before the next object.
@@ -3173,6 +3175,8 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moGeneralCurveRef_w` | either | no | §2 |
 | `moHeader_c` | either | no | §2.2 |
 | `moFlatPattern_c` | `ResolvedFeatures` | yes | §2 |
+| `moFold_c` | `ResolvedFeatures` | yes | §2 |
+| `moUnFold_c` | `ResolvedFeatures` | yes | §2 |
 | `moFoldUpDownFeatXformData_c` | `ResolvedFeatures` | no | §2 |
 | `moFoldUpDownSketchXformData_c` | `ResolvedFeatures` | no | §2 |
 | `moFoldUpDownSketchXformPropertyData_c` | `ResolvedFeatures` | no | §2 |
