@@ -739,7 +739,7 @@ fn plane_row(id: u32) -> crate::surface::SurfaceRow {
         reversed: false,
         boundary_type: crate::surface::BoundaryType::Code00,
         next_surface: 0,
-        offset: id as usize,
+        offset: 0,
     }
 }
 
@@ -756,7 +756,7 @@ fn plane_frame(id: u32, height: f64) -> crate::surface::OutlinePlane {
         origin: [0.0, 0.0, height],
         normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
         u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
-        offset: id as usize,
+        offset: 0,
     }
 }
 
@@ -771,7 +771,7 @@ fn edge_row(id: u32, cylinder: u32, plane: u32) -> crate::curve::CurveTopologyRo
             std::num::NonZeroU32::new(plane),
         ],
         next_edges: [id, id],
-        offset: id as usize,
+        offset: 0,
     }
 }
 
@@ -824,8 +824,7 @@ fn two_patch_scan(
     ir.geometry
         .curves
         .extend([boundary_circle(), second_boundary_circle()]);
-    for (index, plane) in second_patch_planes.iter().enumerate() {
-        let id = 14 + index as u32;
+    for (id, plane) in (14..).zip(second_patch_planes) {
         let height = match plane {
             1 => 0.0,
             3 => 2.0,
