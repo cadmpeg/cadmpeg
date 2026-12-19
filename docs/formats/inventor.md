@@ -764,7 +764,7 @@ The point list of a circle or ellipse starts with two members. Two null referenc
 
 A full circle, a closed ellipse, or a closed periodic polynomial spline forms a closed profile by itself. Line, arc, and ellipse piece records form a profile loop when every endpoint in their connected component has degree two and the ordered traversal closes.
 
-Type `d42f37f9d11115d3000847b00524dc09` stores a planar spline. After the planar-entity prefix it stores a type-2 point-reference list, nine u32 values, a type-2 u32 list, `state:u32`, a primary spline curve, `curve_state:u8`, two type-2 auxiliary reference lists, three u32 values, `secondary_prefix:u8`, `secondary_present:u32`, `secondary_state:u8`, a secondary spline curve, and nine terminal u32 values.
+Type `d42f37f9d11115d3000847b00524dc09` stores a planar spline. After the planar-entity prefix it stores a type-2 point-reference list, a curve tail, seven handle words, a type-2 u32 list, `state:u32`, a primary spline curve, `curve_state:u8`, two type-2 auxiliary reference lists, three u32 values, `secondary_prefix:u8`, `secondary_present:u32`, `secondary_state:u8`, a secondary spline curve, and nine terminal u32 values. The curve tail is one type-2 reference list, empty in every record read, or a gate pair `n, 0` whose gate `1, 0` stores two type-2 reference lists, the first empty in every record read; the form is read from the bytes, since a list starts with the type-2 marker word and a gate with its count word. The seven handle words follow the tail.
 
 A form-1 spline curve has this fixed prefix:
 
@@ -787,7 +787,7 @@ terminal_value f64
 scalar_width u32 = 8
 ```
 
-The poles use internal centimetres. The degree is positive. The knot vector is the full nondecreasing vector, with `knot_count = pole_count + degree + 1`. `curve_state = 2`, curve values `1, 1`, equal primary and secondary curves, equal first and last poles, and clamped endpoint knots define a closed periodic polynomial spline. Each endpoint knot has multiplicity `degree + 1`. Its interval is the knot domain from knot `degree` through knot `pole_count`, with a lower first value than last value. The listed points are not the spline's control polygon or its two boundary endpoints. In this closed branch, the initial nine values, the three auxiliary values, both secondary one-byte values, the spline state, the two knot values, and the curve terminal value are zero. The nine terminal u32 values are `2, 0, 0, 0, 0, 0, 0, 0, 0`; `pole_value` equals `pole_count`.
+The poles use internal centimetres. The degree is positive. The knot vector is the full nondecreasing vector, with `knot_count = pole_count + degree + 1`. `curve_state = 2`, curve values `1, 1`, equal primary and secondary curves, equal first and last poles, and clamped endpoint knots define a closed periodic polynomial spline. Each endpoint knot has multiplicity `degree + 1`. Its interval is the knot domain from knot `degree` through knot `pole_count`, with a lower first value than last value. The listed points are not the spline's control polygon or its two boundary endpoints. In this closed branch, the curve tail is the gate pair `0, 0`; the seven handle words, the three auxiliary values, both secondary one-byte values, the spline state, the two knot values, and the curve terminal value are zero. The nine terminal u32 values are `2, 0, 0, 0, 0, 0, 0, 0, 0`; `pole_value` equals `pole_count`.
 
 The endpoint-bound open cubic form has segment major version 23 and `entity_flags = 0x40`. Its two point references select distinct point records in the owning sketch. The point list and the u32 point-value list have type 2 and metadata `2, 0`. The point-value list is `0, 1`. The first point position equals the first primary pole, and the second point position equals the last primary pole. The first and last poles differ. Increasing knot parameter runs from the first point to the second.
 
@@ -795,7 +795,8 @@ This open form has equal primary and secondary arrays. It uses the spline curve 
 
 | Field | Value |
 | --- | --- |
-| Initial nine u32 values | `0x30000002, 0, 0, 0, 0, 0, 0, 0, 0` |
+| Curve tail | One empty type-2 reference list |
+| Handle words | Seven zero u32 values |
 | Spline state | `0` |
 | Curve state | `2` |
 | Auxiliary lists | Two empty type-2 lists |
@@ -813,7 +814,9 @@ This open form has equal primary and secondary arrays. It uses the spline curve 
 
 The open cubic knot vector has `knot_count = pole_count + 4`. Each endpoint knot has multiplicity four. Its interval is the full nonempty knot domain from knot 3 through knot `pole_count`. The curve is polynomial and nonperiodic.
 
-Type `46737b31d3117c7a60001cb3d1c1fbb0` stores a planar curve member. After the planar-entity prefix it stores a type-2 point-reference list, the auxiliary lists, `body_kind:u32`, `state:u32`, and a body. The auxiliary lists use the line encoding: one type-2 list, or a u32 gate pair. Gate `0, 0` stores no list. Gate `1, 0` stores one or two type-2 lists. Body kind 5 stores `value:u32` and ends the record; the curve is not stored in the record. Body kind 4 stores one curve:
+The u32 list after the handle words orders the listed points along the curve. Its entries are indices into the point-reference list, and its first and last entries select the curve's end points. Outside the two forms above, the reader projects the primary spline curve when all of these hold: the primary and secondary curves are equal; the primary curve is a clamped polynomial B-spline over its whole knot domain, that is, `knot_count = pole_count + degree + 1` nondecreasing knots with each end knot repeated `degree + 1` times and the interval equal to the domain from knot `degree` through knot `pole_count`; the order list holds at least two entries, each a valid index into the point-reference list; and the two selected end points are point records of the owning sketch, of the same save version, whose positions equal the first and last poles within the kernel linear tolerance. A record that lists several points selects two distinct end points. The projected curve is periodic when its first and last poles are equal and nonperiodic otherwise. A record whose interval trims the knot domain, whose primary and secondary curves differ, or whose selected end points do not resolve stays native and is reported with the loss `sketch.spline-curve-native`.
+
+Type `46737b31d3117c7a60001cb3d1c1fbb0` stores a planar curve member. After the planar-entity prefix it stores a type-2 point-reference list, the auxiliary lists, `body_kind:u32`, `state:u32`, and a body. The auxiliary lists use the line encoding: one type-2 list, or a u32 gate pair. Gate `0, 0` stores no list. Gate `1, 0` stores one or two type-2 lists. Body kind 5 stores `value:u32` and ends the record; the curve is not stored in the record. The segment that holds the member also holds one record of type `5c5945f6d5113313100060a6bba647b5` whose payload is a short prefix followed by an ASM BinaryFile stream; what the value names in that stream is unresolved, so the member stays native. Body kind 4 stores one curve:
 
 | Field | Type |
 | --- | --- |

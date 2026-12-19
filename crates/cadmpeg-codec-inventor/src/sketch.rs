@@ -3436,15 +3436,17 @@ fn placed_endpoint_refs(
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
     placement: &BlockPlacement,
 ) -> Vec<String> {
-    let ends = match &entity.kind {
+    let ends: Vec<PmDcReference> = match &entity.kind {
         PmDcSketchEntityKind::Spline { data }
             if spline::resolved_curve(entity, entities).is_some_and(|curve| !curve.periodic()) =>
         {
-            data.points.references()
+            data.ordered_end_references()
         }
-        PmDcSketchEntityKind::Line { points, .. } => points.references().get(..2).unwrap_or(&[]),
+        PmDcSketchEntityKind::Line { points, .. } => {
+            points.references().get(..2).unwrap_or(&[]).to_vec()
+        }
         PmDcSketchEntityKind::Circle { points, .. } => match curve_ends(points) {
-            Some(CurveEnds::Bounded(..)) => &points.references()[..2],
+            Some(CurveEnds::Bounded(..)) => points.references()[..2].to_vec(),
             _ => return Vec::new(),
         },
         _ => return Vec::new(),
