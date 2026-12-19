@@ -3,13 +3,13 @@
 
 use crate::bytes::{is_guid_relaxed, lp_utf16_bounded};
 use crate::container::ContainerScan;
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::design::decode::text::design_record_id;
 use crate::ids::native_stream;
 use crate::layout::{
     body_recipe_family_name_frame as body_recipe_end,
     indexed_design_record_header as indexed_header,
 };
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};

@@ -6,7 +6,6 @@ mod declared_counts;
 mod nesting;
 
 use cadmpeg_core::serde_erase::json;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
@@ -20,8 +19,8 @@ use super::{
     normalize_periodic_surface, parse_analytic_surface, parse_binary_edge_representation,
     parse_binary_prefix, parse_edge_representation, parse_payloads, parse_text,
     AnalyticSurfaceKind, BinaryCursor, LocationRef, ShapePayload, ShapePayloadRecord, TableRef,
-    TextCurve, TextCurve2d, TextEdgeRepresentation, TextShapeKind, TextSurface, TextTShape,
-    TextTShapeGeometry, TextTShapeWire, TextTShapes, TokenCursor,
+    TextCurve, TextCurve2d, TextEdgeRepresentation, TextLexer, TextShapeKind, TextSurface,
+    TextTShape, TextTShapeGeometry, TextTShapeWire, TextTShapes,
 };
 use crate::native::{EntryRecord, PropertyRecord};
 use crate::test_support::test_archive::archive_entries;
@@ -352,12 +351,13 @@ fn binary_edge_continuity_retains_decimal_byte_spelling() {
 #[test]
 fn parses_joined_seam_pcurve_continuity_token() {
     let tokens = ["1", "2CN", "1", "0", "0", "10"];
-    let mut cursor = TokenCursor::new(&tokens);
-    let counts = BTreeMap::from([
-        ("Curve2ds".to_owned(), 2),
-        ("Surfaces".to_owned(), 1),
-        ("Locations".to_owned(), 0),
-    ]);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
+    let counts = super::SectionCounts {
+        curve2ds: 2,
+        surfaces: 1,
+        ..Default::default()
+    };
     let record =
         parse_edge_representation(3, &mut cursor, &counts, 1).expect("joined pcurve continuity");
     let TextEdgeRepresentation::PcurvePair {
@@ -374,7 +374,8 @@ fn parses_joined_seam_pcurve_continuity_token() {
 #[test]
 fn indirect_surface_frames_turn_the_neutral_normal_around() {
     let parse = |kind, tokens: &[&str]| {
-        parse_analytic_surface(kind, &mut TokenCursor::new(tokens)).expect("analytic surface")
+        parse_analytic_surface(kind, &mut TextLexer::new(&tokens.join(" ")))
+            .expect("analytic surface")
     };
     // Origin, axis, x direction, then a y direction along or against axis × x.
     let direct = ["0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "1", "0"];
@@ -408,7 +409,8 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
         "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2", "0.5",
     ];
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let cone =
         parse_analytic_surface(AnalyticSurfaceKind::Cone, &mut cursor).expect("indirect cone");
     assert!(matches!(
@@ -424,7 +426,8 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
         "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "2",
     ];
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let sphere =
         parse_analytic_surface(AnalyticSurfaceKind::Sphere, &mut cursor).expect("indirect sphere");
     assert!(matches!(
@@ -439,7 +442,8 @@ fn retains_indirect_analytic_surface_parameter_frames() {
     let tokens = [
         "0", "0", "0", "0", "0", "1", "1", "0", "0", "0", "-1", "0", "4", "1",
     ];
-    let mut cursor = TokenCursor::new(&tokens);
+    let text = tokens.join(" ");
+    let mut cursor = TextLexer::new(&text);
     let torus =
         parse_analytic_surface(AnalyticSurfaceKind::Torus, &mut cursor).expect("indirect torus");
     assert!(matches!(
@@ -1022,6 +1026,20 @@ fn rejects_oversized_and_out_of_order_text_tables() {
         .expect_err("out-of-order table")
         .to_string()
         .contains("out of order"));
+}
+
+#[test]
+fn text_header_is_recognized_in_the_prologue_once() {
+    let header = "CASCADE Topology V1, (c) Matra-Datavision";
+    let sections = "Locations 0\r\nCurve2ds 0\tCurves 0 Polygon3D 0 PolygonOnTriangulations 0 Surfaces 0 Triangulations 0 TShapes 0 *";
+    let text = format!("DBRep_DrawableShape\n{header}\r\n{sections}");
+    test_parse_text(text.as_bytes()).expect("mixed whitespace");
+    let mixed = format!("CASCADE Topology V3, (c) Open Cascade\n{text}");
+    assert!(test_parse_text(mixed.as_bytes())
+        .unwrap_err()
+        .to_string()
+        .contains("multiple topology headers"));
+    assert!(test_parse_text(format!("{text}\n{header}").as_bytes()).is_err());
 }
 
 #[test]

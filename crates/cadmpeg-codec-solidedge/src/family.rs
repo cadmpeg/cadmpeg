@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Family-of-assemblies documents (`docs/formats/solidedge.md` §1.1): the
+//! active member, the occurrences the member table lists for it and the
+//! occurrences it excludes.
+
+use std::collections::BTreeSet;
+
+use cadmpeg_core::decode::View;
+
+use crate::layout::{
+    family_block, family_excluded_entry, family_member_header, family_occurrence_entry,
+    family_replacement_entry, family_replacement_tail,
+};
+
+/// The stream of the master storage that holds the member table.
+pub(crate) const MEMBERS_PATH: &str = "Master\u{1}/Family of Assemblies Members";
+
+/// Tag of a member record, followed by the `u32` member identifier.
+const RECORD_TAG: [u8; 4] = *b"QQQ\0";
+/// Identifiers of members are `0xa000` plus a nonzero ordinal.
+const MEMBER_ID_BASE: u32 = 0xa000;
+/// Bit of the last word of the first record that is set while the first
+/// member is the active member.
+const FIRST_ACTIVE_BIT: u32 = 2;
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    View::u32_le_at(bytes, at)
+}
+
+/// A name stored as a `u32` count of UTF-16LE units that includes the
+/// terminating zero unit, then the units. Returns the name and the byte length
+/// it occupies.
+fn name_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    let count = usize::try_from(u32_at(bytes, at)?).ok()?;
+    let start = at.checked_add(4)?;
+    let mut units = (0..count)
+        .map(|unit| View::u16_le_at(bytes, start.checked_add(unit.checked_mul(2)?)?))
+        .collect::<Option<Vec<u16>>>()?;
+    if units.pop() != Some(0) || units.is_empty() || units.contains(&0) {
+        return None;
+    }
+    Some((String::from_utf16(&units).ok()?, 4 + count * 2))
+}
+
+/// The name of the active member, from the `FamilyInfo` stream.
+pub(crate) fn active_name(bytes: &[u8]) -> Option<String> {
+    name_at(bytes, 0).map(|(name, _)| name)
+}
+
+/// The record tags of the member table: byte offsets of a record tag followed
+/// by a member identifier.
+fn record_starts(table: &[u8]) -> Vec<usize> {
+    (0..table
+        .len()
+        .checked_sub(family_member_header::LEN)
+        .map_or(0, |last| last + 1))
+        .filter(|&at| {
+            table[at..at + 4] == RECORD_TAG
+                && u32_at(table, at + family_member_header::MEMBER)
+                    .is_some_and(|id| id > MEMBER_ID_BASE && id & 0xffff_f000 == MEMBER_ID_BASE)
+        })
+        .collect()
+}
+
+/// One member record of the member table.
+struct Record {
+    /// The identifiers of the first list: the occurrences the member excludes.
+    excluded: BTreeSet<u32>,
+    /// The identifiers of the second list: the occurrences of the family.
+    listed: BTreeSet<u32>,
+    /// The last word of the record.
+    word: u32,
+    has_replacements: bool,
+}
+
+/// The occurrences of the family and the exclusions of the active member.
+pub(crate) struct Selection {
+    /// The occurrence object identifiers the active member's record lists.
+    pub(crate) listed: BTreeSet<u32>,
+    /// The occurrence object identifiers the active member excludes.
+    pub(crate) excluded: BTreeSet<u32>,
+    /// Whether the table does not determine the active member.
+    pub(crate) unresolved: bool,
+    pub(crate) has_replacements: bool,
+}
+
+/// `count` entries of `u32` words from `at`, when they lie in `record`.
+fn words_at(record: &[u8], at: usize, count: usize) -> Option<BTreeSet<u32>> {
+    (count <= record.len().checked_sub(at)? / 4).then_some(())?;
+    (0..count)
+        .map(|entry| u32_at(record, at.checked_add(entry * 4)?))
+        .collect()
+}
+
+/// The record at `start` of `table`, which ends at `end`. After the name the
+/// record holds the exclusion count and identifiers, a replacement count and
+/// triples, two zero words, two blocks, a `u32` count `n`, `n` occurrence
+/// entries that start with the `u32` object identifier, and further bytes that
+/// end with a `u32` word.
+fn record_at(table: &[u8], start: usize, end: usize) -> Option<Record> {
+    let (_, name_len) = name_at(table, start + family_member_header::LEN)?;
+    let record = table.get(start..end)?;
+    let after_name = family_member_header::LEN + name_len;
+    let prefix = usize::try_from(u32_at(record, after_name)?).ok()?;
+    let first_at = after_name.checked_add(4)?;
+    let excluded = words_at(record, first_at, prefix)?;
+    let replacement_at = first_at.checked_add(prefix.checked_mul(family_excluded_entry::LEN)?)?;
+    let replacements = usize::try_from(u32_at(record, replacement_at)?).ok()?;
+    let blocks = replacement_at
+        .checked_add(4)?
+        .checked_add(replacements.checked_mul(family_replacement_entry::LEN)?)?
+        .checked_add(family_replacement_tail::LEN)?;
+    for block in 0..2 {
+        let at = blocks.checked_add(block * family_block::LEN)?;
+        (u32_at(record, at)? == family_block::OPENING_VALUE
+            && u32_at(record, at.checked_add(family_block::CLOSING)?)?
+                == family_block::CLOSING_VALUE)
+            .then_some(())?;
+    }
+    let count_at = blocks.checked_add(2 * family_block::LEN)?;
+    let count = usize::try_from(u32_at(record, count_at)?).ok()?;
+    let first = count_at.checked_add(4)?;
+    let room = record.len().checked_sub(first)? / family_occurrence_entry::LEN;
+    (count <= room).then_some(())?;
+    let listed = (0..count)
+        .map(|entry| {
+            u32_at(
+                record,
+                first.checked_add(entry * family_occurrence_entry::LEN)?,
+            )
+        })
+        .collect::<Option<BTreeSet<u32>>>()?;
+    let after_list = first.checked_add(count * family_occurrence_entry::LEN)?;
+    let word = u32_at(record, record.len().checked_sub(4)?)?;
+    (record.len() >= after_list.checked_add(4)?).then_some(())?;
+    Some(Record {
+        excluded,
+        listed,
+        word,
+        has_replacements: replacements != 0,
+    })
+}
+
+/// The active member's occurrences and exclusions. `named` is the member the
+/// `FamilyInfo` stream names. The first record is the active member's when its
+/// last word holds `FIRST_ACTIVE_BIT`; otherwise the second record is, in a
+/// table of two. The named member's record is used where neither determines the
+/// active member, and where the first record is active and another is named.
+pub(crate) fn select(table: &[u8], named: &str) -> Option<Selection> {
+    let starts = record_starts(table);
+    let records: Vec<Option<Record>> = starts
+        .iter()
+        .enumerate()
+        .map(|(index, &start)| {
+            let end = starts.get(index + 1).copied().unwrap_or(table.len());
+            record_at(table, start, end)
+        })
+        .collect();
+    // The active record can be another one than the named one, so the named
+    // member needs only its name to read.
+    let named_index = starts.iter().position(|&start| {
+        name_at(table, start + family_member_header::LEN)
+            .is_some_and(|(name, _)| name.eq_ignore_ascii_case(named))
+    })?;
+    let mut active = named_index;
+    let mut unresolved = false;
+    match records.first().and_then(Option::as_ref) {
+        Some(first) if first.word & FIRST_ACTIVE_BIT != 0 => unresolved = named_index != 0,
+        Some(_) if records.len() == 2 => active = 1,
+        _ => unresolved = true,
+    }
+    let record = records.into_iter().nth(active)??;
+    Some(Selection {
+        listed: record.listed,
+        excluded: record.excluded,
+        unresolved,
+        has_replacements: record.has_replacements,
+    })
+}
+
+#[cfg(test)]
+mod tests;

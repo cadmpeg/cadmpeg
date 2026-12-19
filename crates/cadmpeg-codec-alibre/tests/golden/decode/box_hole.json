@@ -332,6 +332,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -1238,6 +1241,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#182",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#215",
           "plane": {
@@ -1305,6 +1309,7 @@
         },
         {
           "id": "alibre:step:sketch#183",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#217",
           "plane": {
@@ -2114,7 +2119,6 @@
               "alibre:brep:entity#21"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#22"
@@ -2127,7 +2131,6 @@
               "alibre:brep:entity#31"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#32"
@@ -2140,7 +2143,6 @@
               "alibre:brep:entity#48"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#49"
@@ -2154,7 +2156,6 @@
               "alibre:brep:entity#60"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#77"
@@ -2168,7 +2169,6 @@
               "alibre:brep:entity#15"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2181,7 +2181,6 @@
               "alibre:brep:entity#13"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2195,7 +2194,6 @@
               "alibre:brep:entity#69"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#71"
@@ -2647,7 +2645,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -4717,6 +4715,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -5134,7 +5135,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -5165,24 +5166,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6120,7 +6109,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "00722f7beb868379d4b90b0aa1433dd16df02eb95e86e1e7789ffc97acbc23db",
+    "content_digest": "972781b6ac0ad88b42eed4067d45ea43c235887cfe408a82c0e1b538ad240ed7",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

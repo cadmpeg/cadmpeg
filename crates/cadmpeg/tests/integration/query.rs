@@ -176,7 +176,7 @@ fn summary_exposes_document_and_decode_dialect_identity() {
                     "source_dialect_admission\tadmitted",
                 ))
                 .and(predicate::str::contains(
-                    "source_dialect_declared\t{\"archive_version\":\"80\"}",
+                    "source_dialect_declared\tarchive_version=80",
                 )),
         );
 
@@ -215,13 +215,13 @@ fn summary_exposes_document_and_decode_dialect_identity() {
         .success()
         .stdout(
             predicate::str::contains("decode_dialect_layers\t2")
-                .and(predicate::str::contains("decode_dialects\t{\"primary\":"))
+                .and(predicate::str::contains("decode_dialects\t").not())
                 .and(predicate::str::contains("decode_dialect\tf3d:archive-2"))
                 .and(predicate::str::contains(
                     "decode_dialect_admission\tadmitted",
                 ))
                 .and(predicate::str::contains(
-                    "decode_dialect_declared\t{\"manifest_version\":\"2\"}",
+                    "decode_dialect_declared\tmanifest_version=2",
                 )),
         );
 }
@@ -328,12 +328,10 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
     assert!(output.status.success(), "{:?}", output.status);
     let stdout = String::from_utf8(output.stdout).unwrap();
     for expected in [
-        "refusal_dialects\t{\"primary\":",
         "refusal_dialect\trhino:unknown",
-        "refusal_dialect_declared\t{\"archive_version\":\"100\"}",
-        "inspect_dialects\t{\"primary\":",
+        "refusal_dialect_declared\tarchive_version=100",
         "inspect_dialect\trhino:archive-80",
-        "inspect_dialect_declared\t{\"archive_version\":\"80\"}",
+        "inspect_dialect_declared\tarchive_version=80",
         "export_payload\tnative",
         "export_target\tstep:ap242-e3",
     ] {
@@ -343,6 +341,7 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
         );
     }
     assert!(!stdout.contains("_extra_"), "{stdout}");
+    assert!(!stdout.contains("_dialects\t"), "{stdout}");
 
     let json = cadmpeg()
         .args(["query", "summary", "--json", report.to_str().unwrap()])
@@ -365,8 +364,8 @@ fn summary_exposes_inspect_export_and_refusal_identity_without_positional_layers
         .assert()
         .success()
         .stdout(
-            "severity\tcode\tmessage\n\
-             warning\trhino/source.dialect-unverified\tarchive word is residual\n",
+            "severity\tcode\tcount\tmessage\n\
+             warning\trhino/source.dialect-unverified\t\tarchive word is residual\n",
         );
 }
 
@@ -409,10 +408,12 @@ fn summary_projects_structured_target_refusals() {
     assert!(output.status.success(), "{:?}", output.status);
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(
-        stdout.contains("refusal_target\t{\"available\":[{"),
+        stdout.contains(
+            "refusal_target\tavailable=aliases=5.3,default=true,id=iges:5.3-fixed-ascii,\
+             format=iges,kind=unknown_explicit,requested=9.9\n"
+        ),
         "{stdout}"
     );
-    assert!(stdout.contains("\"kind\":\"unknown_explicit\""), "{stdout}");
 
     let output = cadmpeg()
         .args(["query", "summary", "--json", report.to_str().unwrap()])
@@ -457,9 +458,9 @@ fn findings_and_losses_project_tsv_with_a_header() {
         .assert()
         .success()
         .stdout(
-            "severity\tcheck\trule\tentity\tmessage\n\
-             error\tidentity\tidentity.duplicate-id\te1\tduplicate id\n\
-             warning\ttolerances\ttolerances.negative-radius\t\tnegative radius\n",
+            "index\tseverity\tcheck\trule\tentity\tmessage\n\
+             0\terror\tidentity\tidentity.duplicate-id\te1\tduplicate id\n\
+             1\twarning\ttolerances\ttolerances.negative-radius\t\tnegative radius\n",
         );
 
     cadmpeg()
@@ -467,9 +468,44 @@ fn findings_and_losses_project_tsv_with_a_header() {
         .assert()
         .success()
         .stdout(
-            "severity\tcode\tmessage\n\
-             warning\tshared/topology_not_transferred\twire dropped\n",
+            "severity\tcode\tcount\tmessage\n\
+             warning\tshared/topology_not_transferred\t\twire dropped\n",
         );
+}
+
+#[test]
+fn losses_project_the_count_of_a_note_that_states_one() {
+    let dir = tempdir().unwrap();
+    let mut wire: serde_json::Value = serde_json::from_str(CHECK_REPORT).unwrap();
+    let mut decode = loss_decode_report();
+    let mut counted = decode["losses"][0].clone();
+    counted["message"] = "arena dropped".into();
+    counted["count"] = 42.into();
+    decode["losses"].as_array_mut().unwrap().push(counted);
+    wire["decode_report"] = decode;
+    let report = write(dir.path(), "report.json", &wire.to_string());
+
+    cadmpeg()
+        .args(["query", "losses", report.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(
+            "severity\tcode\tcount\tmessage\n\
+             warning\tshared/topology_not_transferred\t\twire dropped\n\
+             warning\tshared/topology_not_transferred\t42\tarena dropped\n",
+        );
+
+    let output = cadmpeg()
+        .args(["query", "losses", "--json", report.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    let rows = value["payload"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].get("count").is_none(), "{}", rows[0]);
+    assert_eq!(rows[1]["count"], 42);
+    assert_eq!(rows[1]["message"], "arena dropped");
 }
 
 #[test]
@@ -645,7 +681,54 @@ fn a_non_json_file_is_an_operational_error() {
         .args(["query", "summary", stray.to_str().unwrap()])
         .assert()
         .code(2)
-        .stderr(predicate::str::contains("not a JSON object"));
+        .stderr(predicate::str::contains("unrecognized format"));
+}
+
+#[test]
+fn check_and_summary_report_the_limits_of_a_partial_document() {
+    use cadmpeg_core::decode::{ContentScope, Product};
+    let dir = tempdir().unwrap();
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    ir.set_scope(ContentScope::design());
+    let complete = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    assert!(json::to_value(&complete).unwrap().get("coverage").is_none());
+    ir.omitted_mut().insert(Product::ModelingHistory);
+    let model = crate::support::fixture(dir.path(), "partial.json", &ir);
+    let report = dir.path().join("report.json");
+    cadmpeg()
+        .arg("check")
+        .arg(&model)
+        .arg("--report")
+        .arg(&report)
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "check: OK (partial — not checked: modeling_history)",
+        ));
+    let output = cadmpeg()
+        .args(["query", "summary", "--json"])
+        .arg(&report)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let summary: serde_json::Value = json::from_slice(&output).unwrap();
+    assert_eq!(summary["payload"]["check_coverage"], "partial");
+    assert_eq!(
+        summary["payload"]["check_omitted"],
+        cadmpeg_core::json!(["modeling_history"])
+    );
+
+    let mut shallow = cadmpeg_ir::CadIr::empty();
+    shallow.set_scope(ContentScope::geometry());
+    let coverage = cadmpeg_ir::validate::validate_neutral(&shallow)
+        .unwrap()
+        .coverage;
+    assert_eq!(
+        json::to_value(&coverage).unwrap(),
+        cadmpeg_core::json!({"excluded_classes": ["design", "process"]})
+    );
 }
 
 #[test]
@@ -660,7 +743,7 @@ fn query_projects_a_real_check_report_end_to_end() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()
@@ -703,7 +786,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     fs::write(&model, ir.to_canonical_json().unwrap()).unwrap();
     let report = dir.path().join("cube.measure.json");
     cadmpeg()
-        .args(["measure", model.to_str().unwrap(), "-o"])
+        .args(["measure", model.to_str().unwrap(), "--report"])
         .arg(&report)
         .assert()
         .success();
@@ -767,7 +850,7 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
     let ir = unit_cube().expect("unit cube fixture is admitted");
     fs::write(&cube, ir.to_canonical_json().unwrap()).unwrap();
     cadmpeg()
-        .args(["measure", cube.to_str().unwrap(), "-o"])
+        .args(["measure", cube.to_str().unwrap(), "--report"])
         .arg(&measured_cube)
         .assert()
         .success();
@@ -786,14 +869,14 @@ fn summary_names_a_measure_report_and_counts_its_rows_and_unavailable_values() {
         .arg(&report)
         .assert()
         .success()
-        .stdout("severity\tcheck\trule\tentity\tmessage\n")
+        .stdout("index\tseverity\tcheck\trule\tentity\tmessage\n")
         .stderr(predicate::str::contains("this command did not check"));
     cadmpeg()
         .args(["query", "losses"])
         .arg(&report)
         .assert()
         .success()
-        .stdout("severity\tcode\tmessage\n")
+        .stdout("severity\tcode\tcount\tmessage\n")
         .stderr(predicate::str::contains(
             "measure report has no decode stage",
         ));
@@ -1110,7 +1193,7 @@ fn item_rejects_report_and_sidecar() {
         .stderr(
             predicate::str::contains("command report")
                 .and(predicate::str::contains("query findings"))
-                .and(predicate::str::contains("dump SOURCE")),
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 
     let sidecar = write(dir.path(), "model.fidelity.json", SIDECAR);
@@ -1125,7 +1208,8 @@ fn item_rejects_report_and_sidecar() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("fidelity.json").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("fidelity.json")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 
@@ -1529,7 +1613,8 @@ fn schema_document_unknown_arena_lists_counts() {
         .assert()
         .code(2)
         .stderr(
-            predicate::str::contains("command report").and(predicate::str::contains("dump SOURCE")),
+            predicate::str::contains("command report")
+                .and(predicate::str::contains("SOURCE` on the CAD file")),
         );
 }
 
@@ -1570,7 +1655,7 @@ fn a_written_report_carries_the_generator_and_summary_prints_it() {
         .args([
             "check",
             model.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .assert()
@@ -1863,6 +1948,6 @@ fn summary_projects_cadir_export_without_a_native_target() {
         .args(["query", "losses", report.to_str().unwrap()])
         .assert()
         .success()
-        .stdout("severity\tcode\tmessage\n")
+        .stdout("severity\tcode\tcount\tmessage\n")
         .stderr("");
 }

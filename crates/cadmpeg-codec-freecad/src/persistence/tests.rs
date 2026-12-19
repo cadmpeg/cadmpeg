@@ -916,7 +916,7 @@ fn only_the_direct_part_entry_of_an_exact_shape_must_resolve() {
                 let result = super::resolve_side_entries(
                     ctx,
                     &mut graph.properties,
-                    &entries,
+                    &|name: &str| entries.contains_key(name),
                     &std::collections::BTreeSet::new(),
                     &mut losses,
                 );
@@ -961,7 +961,7 @@ fn a_missing_optional_side_entry_is_noted_once_with_a_floor() {
             super::resolve_side_entries(
                 ctx,
                 &mut graph.properties,
-                &entries,
+                &|name: &str| entries.contains_key(name),
                 &unreadable,
                 &mut losses,
             )
@@ -1033,7 +1033,7 @@ fn only_a_payload_entry_drops_or_requires_its_geometry_property() {
                 )
                 .expect("bounded geometry property");
                 let payload = b"payload".to_vec();
-                let present = [
+                let present: std::collections::BTreeMap<String, _> = [
                     "Box.Shape.brp",
                     "MeshKernel.bms",
                     "PointKernel.bin",
@@ -1051,7 +1051,7 @@ fn only_a_payload_entry_drops_or_requires_its_geometry_property() {
                 let resolves = super::resolve_side_entries(
                     ctx,
                     &mut absent.properties,
-                    &present,
+                    &|name: &str| present.contains_key(name),
                     &std::collections::BTreeSet::new(),
                     &mut Vec::new(),
                 )

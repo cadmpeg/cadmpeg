@@ -5,6 +5,7 @@ pub(super) mod axes;
 pub(super) mod dependencies;
 pub(super) mod dimensions;
 pub(super) mod draft;
+pub(super) mod flange;
 pub(super) mod knit;
 pub(super) mod link;
 pub(super) mod named;

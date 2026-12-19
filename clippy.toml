@@ -3,11 +3,11 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 
 disallowed-methods = [
-  "alloc::vec::Vec::with_capacity",
-  "alloc::vec::Vec::reserve",
-  "alloc::vec::Vec::reserve_exact",
-  "alloc::vec::Vec::resize",
-  "alloc::vec::Vec::resize_with",
-  "core::iter::repeat_n",
-  "std::io::Read::read_to_end",
+  { path = "alloc::vec::Vec::with_capacity", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
+  { path = "alloc::vec::Vec::reserve", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
+  { path = "alloc::vec::Vec::reserve_exact", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
+  { path = "alloc::vec::Vec::resize", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
+  { path = "alloc::vec::Vec::resize_with", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
+  { path = "core::iter::repeat_n", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
+  { path = "std::io::Read::read_to_end", reason = "bound the read with DecodeContext::read_bounded or Read::take before allocating" },
 ]

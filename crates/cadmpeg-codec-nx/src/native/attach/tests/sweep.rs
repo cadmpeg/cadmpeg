@@ -44,3 +44,28 @@ fn nx_swp104_family_follows_its_parameter_class() {
         );
     }
 }
+
+#[test]
+fn nx_skin_definition_follows_its_parameter_class() {
+    let skin = |class| {
+        label_definition(
+            "SKIN",
+            LabelSources {
+                skin_class: class,
+                ..LabelSources::default()
+            },
+        )
+    };
+    assert_eq!(skin(Some("UGS::FF_SWEPT_PARMS")), Definition::Sweep);
+    assert_eq!(skin(Some("UGS::FF_RULED_PARMS")), Definition::RuledSurface);
+    assert_eq!(
+        skin(Some("UGS::FF_BOUNDED_PLANE_PARMS")),
+        Definition::BoundedPlane
+    );
+    for class in [Some("UGS::SKIN_PARMS"), Some("UGS::OTHER"), None] {
+        assert!(
+            matches!(skin(class), Definition::Native { .. }),
+            "{class:?}"
+        );
+    }
+}

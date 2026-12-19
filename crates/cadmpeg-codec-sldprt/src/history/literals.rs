@@ -272,6 +272,16 @@ fn strip_radius_modifier(expression: &str) -> Option<&str> {
         .or_else(|| expression.strip_prefix("&lt;MOD-RHO&gt;"))
 }
 
+/// The number greater than 0 and less than 1 after a `<MOD-RHO>` or
+/// `&lt;MOD-RHO&gt;` prefix. A fillet binds that number as its conic ratio
+/// only on a dimension other than the radius. On the radius, and on any
+/// other feature, the prefix is the radius display.
+pub(crate) fn conic_rho_number(expression: &str) -> Option<f64> {
+    let rest = strip_radius_modifier(expression)?.trim();
+    let number = rest.parse::<f64>().ok()?;
+    (number.is_finite() && number > 0.0 && number < 1.0).then_some(number)
+}
+
 pub(crate) fn format_parameter_value(value: &ParameterValue) -> String {
     match value {
         ParameterValue::Length(value) => format_length_mm(*value),

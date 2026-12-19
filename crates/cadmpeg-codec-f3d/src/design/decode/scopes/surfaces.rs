@@ -11,7 +11,6 @@ use crate::design::decode::operands::construction_groups::parse_construction_ope
 use crate::design::decode::operands::construction_groups::ConstructionOperandGroupParse;
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::parameters::parse_parameter_owner;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::fixed_guid_end;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::design::design_feature_family;
@@ -23,6 +22,7 @@ use crate::layout::surface_boundary_group_tail_88 as tail_88;
 use crate::layout::surface_extend_scope_prologue as extend;
 use crate::layout::surface_extend_short_prologue as short_extend;
 use crate::layout::surface_untrim_prologue as untrim;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignRuledSurfaceCorner;
 use crate::records::feature::surface_ops::DesignRuledSurfaceMethod;

@@ -19,6 +19,7 @@ const OUTSIDE: u32 = 94;
 enum Prefix {
     Cornered,
     Compact,
+    CompactTwelveZero,
     Marked,
     Counted(Vec<u32>),
 }
@@ -88,7 +89,7 @@ impl Fixture {
                 bytes.push(self.tangent_chain);
                 bytes.push(self.rounded_corners);
             }
-            Prefix::Compact => {
+            Prefix::Compact | Prefix::CompactTwelveZero => {
                 bytes.extend_from_slice(&[0; 10]);
                 bytes.push(self.flag);
             }
@@ -109,7 +110,7 @@ impl Fixture {
             }
         }
         match &self.prefix {
-            Prefix::Cornered => bytes.extend_from_slice(&[0; 12]),
+            Prefix::Cornered | Prefix::CompactTwelveZero => bytes.extend_from_slice(&[0; 12]),
             Prefix::Compact | Prefix::Marked => bytes.extend_from_slice(&[0; 8]),
             Prefix::Counted(auxiliary) => {
                 bytes.extend_from_slice(&[0; 4]);
@@ -594,14 +595,37 @@ fn the_marked_prefix_constants_admit_the_form() {
         fixture.class_tag = class_tag;
         assert_eq!(fixture.decode().unwrap().thickness_record_index, INSIDE);
     }
-    for (offset, value) in [(11, 1), (20, 0), (22, 1), (25, 0), (37, 1)] {
+    for (offset, value) in [(11, 1), (20, 0), (22, 1), (25, 2), (37, 1)] {
         let mut fixture = prefixed(Prefix::Marked, Some(INSIDE), None);
         fixture.corrupt = Some((offset, value));
         assert_eq!(fixture.decode(), None, "offset {offset}");
     }
+    let mut marked_zero = prefixed(Prefix::Marked, Some(INSIDE), None);
+    marked_zero.corrupt = Some((25, 0));
+    assert_eq!(marked_zero.decode().unwrap().thickness_record_index, INSIDE);
+
+    let mut counted_unmarked = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
+    counted_unmarked.corrupt = Some((25, 0));
+    assert_eq!(counted_unmarked.decode(), None);
+
     let mut counted_separator = prefixed(Prefix::Counted(Vec::new()), Some(INSIDE), None);
     counted_separator.corrupt = Some((26, 2));
     assert_eq!(counted_separator.decode(), None);
+}
+
+#[test]
+fn compact_shell_prefix_admits_twelve_zero_tail() {
+    for outside in [None, Some(OUTSIDE)] {
+        let inside = outside.is_none().then_some(INSIDE);
+        let mut fixture = prefixed(Prefix::CompactTwelveZero, inside, outside);
+        fixture.class_tag = *b"511";
+        let actual = fixture.decode().expect("compact 12-zero shell");
+        assert_eq!(actual.outward, outside.is_some());
+        assert_eq!(
+            actual.thickness_record_index,
+            if outside.is_some() { OUTSIDE } else { INSIDE }
+        );
+    }
 }
 
 #[test]

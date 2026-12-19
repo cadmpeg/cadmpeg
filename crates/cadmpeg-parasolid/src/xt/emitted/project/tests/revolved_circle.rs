@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Revolved-circle pcurve derivation on a self-intersecting torus.
+
+use std::f64::consts::PI;
+
+use cadmpeg_ir::geometry::analytic::{CircleCurve, TorusSurface};
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, FaceId, LoopId, ShellId, SurfaceId};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, Sense};
+
+use crate::xt::emitted::project::{derive_revolved_circle_pcurves, BrepArenas, ProjectedBrep};
+use crate::xt::identity::XtScopeRole;
+
+/// One torus with a face on it and one coedge on a coaxial circle.
+fn coaxial_circle_fixture(torus: TorusSurface, circle: CircleCurve) -> ProjectedBrep {
+    let surface_id = SurfaceId::mint("test:revolved:surface#1").expect("identity grammar");
+    let curve_id = CurveId::mint("test:revolved:curve#1").expect("identity grammar");
+    let face_id = FaceId::mint("test:revolved:face#1").expect("identity grammar");
+    let shell_id = ShellId::mint("test:revolved:shell#1").expect("identity grammar");
+    let loop_id = LoopId::mint("test:revolved:loop#1").expect("identity grammar");
+    let coedge_id = CoedgeId::mint("test:revolved:coedge#1").expect("identity grammar");
+    let edge_id = EdgeId::mint("test:revolved:edge#1").expect("identity grammar");
+    ProjectedBrep {
+        surfaces: vec![Surface {
+            id: surface_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)),
+            source_object: None,
+        }],
+        curves: vec![Curve {
+            parameter_range: None,
+            id: curve_id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+            source_object: None,
+        }],
+        faces: vec![Face {
+            non_boundary_wires: Vec::new(),
+            id: face_id.clone(),
+            shell: shell_id,
+            surface: surface_id,
+            sense: Sense::Forward,
+            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
+            name: None,
+            color: None,
+            tolerance: None,
+        }],
+        loops: vec![Loop {
+            id: loop_id.clone(),
+            face: face_id,
+            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
+                cadmpeg_ir::topology::LoopRing::new(vec![coedge_id.clone()], Vec::new())
+                    .expect("valid loop ring"),
+            ),
+        }],
+        coedges: vec![Coedge {
+            id: coedge_id,
+            owner_loop: loop_id,
+            edge: edge_id.clone(),
+            radial_next: CoedgeId::mint("test:revolved:coedge#2").expect("identity grammar"),
+            sense: Sense::Forward,
+            pcurves: Vec::new(),
+            use_curve: None,
+        }],
+        edges: vec![Edge {
+            id: edge_id,
+            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id)),
+            ends: None,
+            tolerance: None,
+        }],
+        ..Default::default()
+    }
+}
+
+fn torus(major: f64, minor: f64) -> TorusSurface {
+    TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        major,
+        minor,
+    )
+    .expect("valid torus fixture")
+}
+
+fn coaxial_circle(height: f64, radius: f64) -> CircleCurve {
+    CircleCurve::try_new(
+        Point3::new(0.0, 0.0, height),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    )
+    .expect("valid coaxial circle fixture")
+}
+
+fn derived_lines(brep: &ProjectedBrep) -> Vec<(f64, f64, f64, f64)> {
+    derive_revolved_circle_pcurves(
+        BrepArenas::of(brep),
+        &super::DerivedPassPolicy,
+        XtScopeRole::Stream(0),
+        "revolved",
+    )
+    .expect("revolved-circle pcurve derivation")
+    .derived
+    .into_iter()
+    .map(|(_, pcurve)| {
+        let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) = &pcurve.geometry else {
+            panic!("expected an affine line pcurve");
+        };
+        let origin = line.origin().as_raw();
+        let direction = line.direction().as_raw();
+        (origin.u, origin.v, direction.u, direction.v)
+    })
+    .collect()
+}
+
+/// The circle point at its own parameter, in millimetres.
+fn circle_point(circle: &CircleCurve, t: f64) -> Point3 {
+    let center = circle.center().get();
+    let axis = circle.frame().axis().as_raw();
+    let reference = circle.frame().reference().as_raw();
+    let transverse = axis.cross(*reference);
+    let radius = circle.radius().get();
+    Point3::new(
+        center.x + radius * (t.cos() * reference.x + t.sin() * transverse.x),
+        center.y + radius * (t.cos() * reference.y + t.sin() * transverse.y),
+        center.z + radius * (t.cos() * reference.z + t.sin() * transverse.z),
+    )
+}
+
+/// The torus point of the table at `(u, v)`, in millimetres.
+fn torus_point(major: f64, minor: f64, u: f64, v: f64) -> Point3 {
+    let ring = major + minor * v.cos();
+    Point3::new(ring * u.cos(), ring * u.sin(), minor * v.sin())
+}
+
+fn assert_maps_the_circle(brep: &ProjectedBrep, major: f64, minor: f64, circle: &CircleCurve) {
+    let lines = derived_lines(brep);
+    assert_eq!(lines.len(), 1);
+    let (u, v, du, dv) = lines[0];
+    for t in [0.0, 0.4, 1.0, 3.0, 2.0 * PI] {
+        let image = torus_point(major, minor, u + t * du, v + t * dv);
+        let on_circle = circle_point(circle, t);
+        let gap = (image.x - on_circle.x)
+            .hypot(image.y - on_circle.y)
+            .hypot(image.z - on_circle.z);
+        assert!(
+            gap <= 1.0e-12,
+            "the pcurve leaves the circle at t={t}: {gap}"
+        );
+    }
+}
+
+#[test]
+fn an_inner_sheet_circle_takes_the_inner_sheets_latitude() {
+    // (rho + R)^2 + z^2 = r^2 at radius 2 and height 3 for R = 2 and r = 5.
+    let circle = coaxial_circle(3.0, 2.0);
+    let brep = coaxial_circle_fixture(torus(2.0, 5.0), circle);
+    let (u, v, _, _) = derived_lines(&brep)[0];
+    assert!((u - PI).abs() <= 1.0e-12, "the inner sheet lies at u + pi");
+    let expected = 3.0_f64.atan2(-4.0);
+    assert!((v - expected).abs() <= 1.0e-12);
+    assert_maps_the_circle(&brep, 2.0, 5.0, &circle);
+}
+
+#[test]
+fn an_outer_sheet_circle_keeps_the_outer_sheets_latitude() {
+    // (rho - R)^2 + z^2 = r^2 at radius 6 and height 3 for R = 2 and r = 5.
+    let circle = coaxial_circle(3.0, 6.0);
+    let brep = coaxial_circle_fixture(torus(2.0, 5.0), circle);
+    let (u, v, _, _) = derived_lines(&brep)[0];
+    assert!(u.abs() <= 1.0e-12, "the outer sheet keeps the azimuth");
+    assert!((v - 3.0_f64.atan2(4.0)).abs() <= 1.0e-12);
+    assert_maps_the_circle(&brep, 2.0, 5.0, &circle);
+}
+
+#[test]
+fn a_circle_on_neither_sheet_withholds_the_derived_pcurve() {
+    let brep = coaxial_circle_fixture(torus(2.0, 5.0), coaxial_circle(3.0, 3.0));
+    assert!(derived_lines(&brep).is_empty());
+}
+
+#[test]
+fn a_circle_on_a_ring_torus_keeps_its_own_latitude() {
+    // R = 5 and r = 2 hold one sheet only, so the inner-sheet test cannot
+    // admit a circle that lies off it.
+    let circle = coaxial_circle(1.0, 5.0 + 3.0_f64.sqrt());
+    let brep = coaxial_circle_fixture(torus(5.0, 2.0), circle);
+    let (u, v, _, _) = derived_lines(&brep)[0];
+    assert!(u.abs() <= 1.0e-12);
+    assert!((v - 1.0_f64.atan2(3.0_f64.sqrt())).abs() <= 1.0e-12);
+    assert_maps_the_circle(&brep, 5.0, 2.0, &circle);
+}

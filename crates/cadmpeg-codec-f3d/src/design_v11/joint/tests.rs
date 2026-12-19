@@ -503,6 +503,7 @@ fn a_slider_on_a_joint_origin_keeps_a_disabled_rest_as_a_source_setting() {
             "origin",
             FeatureOperation::Native {
                 kind: codec_name("JointOrigin").unwrap(),
+                marker: None,
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
             },
@@ -1354,6 +1355,7 @@ fn a_datum_of_another_definition_is_picked_through_its_occurrence() {
         "b-origin",
         FeatureOperation::Native {
             kind: codec_name("JointOrigin").unwrap(),
+            marker: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -1393,6 +1395,7 @@ fn a_datum_of_an_unplaced_definition_is_picked_in_it() {
         "loose-origin",
         FeatureOperation::Native {
             kind: codec_name("JointOrigin").unwrap(),
+            marker: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         },
@@ -1526,6 +1529,7 @@ fn a_joint_without_a_joint_feature_is_named() {
     );
 }
 
+mod geometric_relationship;
 mod motion_suppression;
 mod projection;
 

@@ -278,6 +278,32 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
                 );
             }
         });
+        let assemble = DesignParameterScope::empty(
+            &format!("{segment}/BulkStream.dat:design-parameter-scope#3"),
+            DesignFeatureKind::Assemble,
+            3,
+        );
+        let mut types = std::collections::HashMap::from([
+            (
+                3,
+                (crate::design::decode::scopes::assembly_v3::TYPE_GUID, 3),
+            ),
+            (64, ("2E3AC990-483D-4A55-8662-C064B976A957", version)),
+        ]);
+        let DesignAssemblyOperandQualifier::OccurrencePath { path } =
+            &placement_operands[0].qualifier
+        else {
+            panic!("occurrence path")
+        };
+        assert!(crate::validate::assembly::valid_assembly_operand_path_link(
+            &assemble, path, 41, &types,
+        ));
+        types.get_mut(&64).unwrap().1 = 1;
+        assert!(
+            !crate::validate::assembly::valid_assembly_operand_path_link(
+                &assemble, path, 41, &types,
+            )
+        );
         if !matches!(length, 97 | 225) {
             let mut placement = DesignParameterScope::empty(
                 &format!("{segment}/BulkStream.dat:design-parameter-scope#4"),

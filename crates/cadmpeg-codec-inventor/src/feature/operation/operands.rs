@@ -17,6 +17,12 @@ pub(crate) struct GeneratedEdge {
     pub(crate) local_id: NonBlankString,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContourAttachment {
+    pub(crate) native: String,
+    pub(crate) selectors: Vec<u32>,
+}
+
 /// An edge of the body state that the feature takes in.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct InputEdge {

@@ -550,3 +550,89 @@ proptest::proptest! {
         );
     }
 }
+
+/// Values that reach every case of a cross product component: zeros of
+/// both signs, exact cancellation, subnormal and huge products, and
+/// non-finite components.
+const CROSS_COMPONENTS: [f64; 14] = [
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    3.0,
+    0.1,
+    1.0 + f64::EPSILON,
+    1.0e-160,
+    -2.5e-170,
+    1.0e160,
+    -3.0e200,
+    f64::MIN_POSITIVE,
+    f64::INFINITY,
+    f64::NAN,
+];
+
+#[test]
+fn cross_has_the_bits_of_the_plain_dot_components() {
+    let component = |a: f64, b: f64, c: f64, d: f64| {
+        crate::math::sum::plain_dot([a, -b], [c, d]).map(|value| value.get().to_bits())
+    };
+    for &a in &CROSS_COMPONENTS {
+        for &b in &CROSS_COMPONENTS {
+            for &c in &CROSS_COMPONENTS {
+                for &d in &CROSS_COMPONENTS {
+                    assert_eq!(
+                        super::plain_cross_component(a, b, c, d).map(f64::to_bits),
+                        component(a, b, c, d),
+                        "{a} {b} {c} {d}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn vector3_cross_single_component_cancellation_bit_identical() {
+    let reference = |a: Vector3, b: Vector3| {
+        let comp = |p: f64, q: f64, r: f64, s: f64| {
+            super::sum::finite_dot([p, -q], [r, s]).map_or_else(|plain| plain, FiniteReal::get)
+        };
+        Vector3::new(
+            comp(a.y, a.z, b.z, b.y),
+            comp(a.z, a.x, b.x, b.z),
+            comp(a.x, a.y, b.y, b.x),
+        )
+    };
+    let cases = [
+        (Vector3::new(1.0, 2.0, 0.0), Vector3::new(3.0, 6.0, 4.0)),
+        (
+            Vector3::new(1.0 + f64::EPSILON, 3.0, 5.0),
+            Vector3::new(2.0 + 2.0 * f64::EPSILON, 6.0, 7.0),
+        ),
+        (
+            Vector3::new(1.0e-160, 1.0, 2.0),
+            Vector3::new(3.0, 1.0e-160, 4.0),
+        ),
+        (
+            Vector3::new(0.0, -0.0, 1.0e160),
+            Vector3::new(1.0e160, 1.0, -0.0),
+        ),
+        (
+            Vector3::new(f64::INFINITY, 1.0, 2.0),
+            Vector3::new(1.0, f64::NAN, 3.0),
+        ),
+    ];
+    for (a, b) in cases {
+        let actual = a.cross(b);
+        let expected = reference(a, b);
+        assert_eq!(
+            [actual.x.to_bits(), actual.y.to_bits(), actual.z.to_bits()],
+            [
+                expected.x.to_bits(),
+                expected.y.to_bits(),
+                expected.z.to_bits(),
+            ],
+            "{a:?} x {b:?}"
+        );
+    }
+}

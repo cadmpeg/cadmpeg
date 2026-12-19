@@ -184,19 +184,32 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
         group.scope_reference_ordinal = ordinal;
         let scope =
             DesignParameterScope::empty("f3d:test:scope#10", DesignFeatureKind::Extrude, 10);
-        let previous = state(1);
-        let current = state(if missing_transition { 2 } else { 1 });
-        let history = AsmHistory::new("f3d:test:history#1".into(), 0, None, false, Vec::new());
-        let states = HashMap::new();
+        let fallback_previous = state(1);
+        let fallback_current = state(2);
+        let history = if missing_transition {
+            AsmHistory::new("f3d:test:history#1".into(), 0, None, false, Vec::new())
+        } else {
+            crate::test_support::history::history(
+                "f3d:test:history#1".into(),
+                0,
+                None,
+                false,
+                vec![(state(1), Some(topology.clone()), Vec::new())],
+            )
+        };
+        let (previous, current) = if missing_transition {
+            (&fallback_previous, &fallback_current)
+        } else {
+            (&history.states()[0], &history.states()[0])
+        };
         let histories = Vec::new();
         let held = crate::history_records::HeldTopologies::new(&histories);
         let transition = FaceOperandTransition {
             scope: &scope,
             history: &history,
-            state: &current,
-            previous: &previous,
+            state: current,
+            previous,
             topology: &topology,
-            states: &states,
             held: &held,
         };
         let mut withdrawals = Withdrawals::default();
@@ -222,4 +235,57 @@ fn check_profile_binding(missing_transition: bool, complete_boundary: bool) {
             ))
         ]);
     }
+}
+
+#[test]
+fn stale_positive_references_require_one_complete_token_boundary() {
+    let mut topology = topology();
+    let mut operand = operand();
+    for (ordinal, reference) in operand.recipe_references.iter_mut().enumerate() {
+        topology
+            .persistent_subentity_tags
+            .push(AsmHistoricalPersistentSubentityTag {
+                entity_kind: AsmHistoricalEntityKind::Face,
+                entity_ref: 100 + i64::try_from(ordinal).unwrap(),
+                selector: 1,
+                token: reference.token.clone(),
+                token_integer: reference.token_integer,
+                design_references: vec![1000],
+                ordinal: 0,
+            });
+        reference.candidate_faces.clear();
+    }
+    let index = crate::history::face_recipe::FaceRecipeIndex::new(&topology);
+    assert_eq!(
+        super::super::stale_reference_face(&operand, &topology, &index).unwrap(),
+        Some(100)
+    );
+    assert!(operand
+        .recipe_references
+        .iter()
+        .all(|reference| reference.candidate_faces.is_empty()));
+    operand.recipe_nodes.pop();
+    assert_eq!(
+        super::super::stale_reference_face(&operand, &topology, &index).unwrap(),
+        None
+    );
+}
+
+#[test]
+fn stale_reference_reading_keeps_an_exact_or_negative_lane() {
+    let topology = topology();
+    let index = crate::history::face_recipe::FaceRecipeIndex::new(&topology);
+    let mut operand = operand();
+    assert_eq!(
+        super::super::stale_reference_face(&operand, &topology, &index).unwrap(),
+        None
+    );
+    for reference in &mut operand.recipe_references {
+        reference.candidate_faces.clear();
+    }
+    operand.recipe_references[0].design_reference = -1;
+    assert_eq!(
+        super::super::stale_reference_face(&operand, &topology, &index).unwrap(),
+        None
+    );
 }

@@ -13,11 +13,13 @@ use super::{read_desktop, refuses, to_value};
 use crate::design::construction::SourceMode;
 use crate::design::dimension::Dimension;
 use crate::design::expr::{self, AddOp, Expression, ExpressionDialect, MulOp, Neutral, Node};
-use crate::design::names::{NameTable, TopoName};
+use crate::design::names::{NameTable, SplitSide, TopoName};
+use crate::design::ops::sketch::SketchLoop;
 use crate::design::options::{Boolean, BooleanOp, Hand};
-use crate::design::refs::{Evaluated, StateRef};
+use crate::design::refs::{EntityRef, Evaluated, StateRef};
 use crate::design::selection::{
-    Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks, Unordered, Witness,
+    BoundaryUse, Keyed, Members, Ordered, PickDomain, PickKey, PickResolution, PickTarget, Picked,
+    Picks, Unordered, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
@@ -158,6 +160,93 @@ fn an_option_field_is_omitted_and_a_list_field_is_always_written() {
     assert_eq!(
         to_value(&picked(1)),
         json!({"target": {"kind": "entity", "value": entity}})
+    );
+}
+
+/// `side` and `piece` are separate keys. Each may be present alone, both may
+/// be present, and neither key is written when absent. An omitted `side`
+/// reads as absence. An explicit null is refused, and under a permissive
+/// read it is repaired to absence, on the same rule as `piece`.
+#[test]
+fn a_split_states_side_and_piece_as_separate_keys() {
+    const NULL_RULE: &str = "this key states a value or is left out; it does not state null";
+    let from = to_value(&fixtures::generated(1));
+    for (piece, side) in [
+        (None, None),
+        (Some(3), None),
+        (None, Some(SplitSide::Left)),
+        (Some(3), Some(SplitSide::Positive)),
+    ] {
+        let name = TopoName::Split {
+            feature: None,
+            from: Box::new(fixtures::generated(1)),
+            piece,
+            side,
+        };
+        let value = to_value(&name);
+        assert_eq!(
+            value["value"].get("piece").is_some(),
+            piece.is_some(),
+            "{value}"
+        );
+        assert_eq!(
+            value["value"].get("side").is_some(),
+            side.is_some(),
+            "{value}"
+        );
+        assert_eq!(read_desktop::<TopoName>(&value.to_string()).unwrap(), name);
+    }
+    let omitted = json!({"kind": "split", "value": {"from": from.clone(), "piece": 4}});
+    let TopoName::Split {
+        piece: Some(4),
+        side: None,
+        ..
+    } = read_desktop::<TopoName>(&omitted.to_string()).unwrap()
+    else {
+        panic!("an omitted side is absent");
+    };
+    let piece_null = json!({"kind": "split", "value": {"from": from.clone(), "piece": null}});
+    let side_null = json!({"kind": "split", "value": {"from": from, "side": null}});
+    let piece_refusal = refuses::<TopoName>(&piece_null.to_string());
+    let side_refusal = refuses::<TopoName>(&side_null.to_string());
+    assert!(
+        piece_refusal.contains(&format!("piece: {NULL_RULE}")),
+        "{piece_refusal}"
+    );
+    assert!(
+        side_refusal.contains(&format!("side: {NULL_RULE}")),
+        "{side_refusal}"
+    );
+    let (piece_read, piece_repairs) =
+        cadmpeg_core::read_session::run(|| read_desktop::<TopoName>(&piece_null.to_string()));
+    let (side_read, side_repairs) =
+        cadmpeg_core::read_session::run(|| read_desktop::<TopoName>(&side_null.to_string()));
+    assert!(matches!(
+        piece_read,
+        Ok(TopoName::Split {
+            piece: None,
+            side: None,
+            ..
+        })
+    ));
+    assert!(matches!(
+        side_read,
+        Ok(TopoName::Split {
+            piece: None,
+            side: None,
+            ..
+        })
+    ));
+    assert_eq!(piece_repairs.len(), 1);
+    assert_eq!(side_repairs.len(), 1);
+    assert_eq!(
+        piece_repairs[0].repair,
+        cadmpeg_core::read_session::Repair::Spelling
+    );
+    assert_eq!(piece_repairs[0].repair, side_repairs[0].repair);
+    assert_eq!(
+        piece_repairs[0].what.replace("`piece`", "`field`"),
+        side_repairs[0].what.replace("`side`", "`field`")
     );
 }
 
@@ -540,4 +629,127 @@ fn unit_system_omits_an_unstated_angle_and_refuses_null() {
         units
     );
     refuses::<UnitSystem>(r#"{"length":"in","angle":null}"#);
+}
+
+/// A boundary use states its direction and its ends only where the source
+/// gives them, and refuses `null` for either.
+#[test]
+fn a_boundary_use_omits_an_unstated_direction_and_fragment_ends() {
+    let whole = BoundaryUse::whole(id("sketch-entity", 1));
+    let entity = to_value(&whole.entity);
+    assert_eq!(to_value(&whole), json!({"entity": entity}));
+    let piece = fixtures::sketch_region().outer.remove(1);
+    let written = to_value(&piece);
+    assert_eq!(written["reversed"], json!(true));
+    assert_eq!(
+        written["fragment"],
+        json!({"index": 0, "count": 2, "ends": [{"u": 1.0, "v": 0.0}, {"u": 1.0, "v": 2.0}]})
+    );
+    assert_eq!(
+        read_desktop::<BoundaryUse>(&written.to_string()).unwrap(),
+        piece
+    );
+    refuses::<BoundaryUse>(&json!({"entity": entity, "reversed": null}).to_string());
+    refuses::<BoundaryUse>(&json!({"entity": entity, "direction": "reverse"}).to_string());
+    let point = json!({"u": 1.0, "v": 0.0});
+    refuses::<BoundaryUse>(&json!({"entity": entity, "ends": [point, point]}).to_string());
+    let fragment = |ends: serde_json::Value| {
+        json!({"entity": entity, "fragment": {"index": 0, "count": 2, "ends": ends}}).to_string()
+    };
+    refuses::<BoundaryUse>(&fragment(serde_json::Value::Null));
+    refuses::<BoundaryUse>(&fragment(json!([point])));
+}
+
+/// A loop of a sketch's inventory is `unread` with no value, or its boundary.
+#[test]
+fn a_sketch_loop_is_unread_or_a_boundary() {
+    assert_eq!(to_value(&SketchLoop::Unread), json!({"kind": "unread"}));
+    let entity = to_value(&id::<crate::design::ids::SketchEntityId>(
+        "sketch-entity",
+        1,
+    ));
+    assert_eq!(
+        to_value(&SketchLoop::Boundary(vec![BoundaryUse::whole(id(
+            "sketch-entity",
+            1
+        ))])),
+        json!({"kind": "boundary", "value": [{"entity": entity}]})
+    );
+    refuses::<SketchLoop>(r#"{"kind": "unread", "value": []}"#);
+    refuses::<SketchLoop>(r#"{"kind": "unread", "value": null}"#);
+    refuses::<SketchLoop>(r#"{"kind": "boundary"}"#);
+    refuses::<SketchLoop>(r#"{"kind": "boundary", "value": [], "extra": 1}"#);
+}
+
+/// A region picked by loop index writes every index list, also an empty one.
+#[test]
+fn a_loop_region_pick_names_its_loops_by_index() {
+    let sketch = id::<crate::design::ids::SketchId>("sketch", 1);
+    let target = PickTarget::SketchLoopRegion {
+        sketch: sketch.clone(),
+        outer: 0,
+        holes: Vec::new(),
+    };
+    let sketch = to_value(&sketch);
+    assert_eq!(
+        to_value(&target),
+        json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": []}})
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0}}).to_string(),
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": -1, "holes": []}})
+            .to_string(),
+    );
+    refuses::<PickTarget>(
+        &json!({"kind": "sketch_loop_region", "value": {"sketch": sketch, "outer": 0, "holes": [], "loops": []}})
+            .to_string(),
+    );
+}
+
+/// `Picked.resolution` records alias and structured unresolved evidence, and
+/// rejects null fields or extra payloads.
+#[test]
+fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
+    let edge = EntityRef::Edge(id("edge", 1));
+    let mut alias = picked(1);
+    alias.resolved = Some(vec![edge.clone()]);
+    alias.resolution = Some(PickResolution::Alias);
+    let alias_json = json::to_string(&alias).unwrap();
+    let back: Picked = read_desktop(&alias_json).unwrap();
+    assert_eq!(back, alias);
+
+    for reason in [
+        UnresolvedPickReason::NotFound,
+        UnresolvedPickReason::ConflictingIdentities,
+        UnresolvedPickReason::MultipleCandidates,
+        UnresolvedPickReason::DifferentEvaluation,
+    ] {
+        let mut unresolved = picked(2);
+        unresolved.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
+            reason,
+            candidates: (reason == UnresolvedPickReason::MultipleCandidates)
+                .then(|| vec![edge.clone()]),
+        }));
+        let written = json::to_string(&unresolved).unwrap();
+        let back: Picked = read_desktop(&written).unwrap();
+        assert_eq!(back, unresolved);
+    }
+
+    let base = to_value(&picked(3));
+    let with_resolution = |value: serde_json::Value| {
+        let mut object = base.as_object().unwrap().clone();
+        object.insert("resolution".to_owned(), value);
+        serde_json::Value::Object(object).to_string()
+    };
+    assert!(refuses::<Picked>(&with_resolution(json!(null))).contains("null"));
+    refuses::<Picked>(&with_resolution(json!({"kind": "alias", "value": null})));
+    refuses::<Picked>(&with_resolution(
+        json!({"kind": "unresolved", "reason": "other"}),
+    ));
+    assert!(refuses::<Picked>(&with_resolution(
+        json!({"kind": "unresolved", "reason": "not_found", "candidates": null})
+    ))
+    .contains("null"));
 }

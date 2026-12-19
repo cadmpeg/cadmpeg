@@ -563,6 +563,39 @@ fn sliced_inversion(
     )
 }
 
+#[test]
+fn surface_inversion_with_its_point_answers_as_inversion_then_evaluation() {
+    let standard = || crate::eval::admission::EvaluationAdmission::Standard;
+    for surface in [quarter_cylinder(), cubic_patch()] {
+        for point in [Point3::new(1.3, 1.1, 0.7), Point3::new(2.5, 0.4, 2.0)] {
+            for seed in [None, Some(Point2::new(0.9, 0.1))] {
+                let parameters =
+                    nurbs_surface_parameter_near_point(standard(), &surface, point, seed)
+                        .expect("an unlimited inversion")
+                        .expect("a candidate");
+                let (with_point, position) =
+                    crate::eval::nurbs_surface_parameter_and_point_near_point(
+                        standard(),
+                        &surface,
+                        point,
+                        seed,
+                    )
+                    .expect("an unlimited inversion")
+                    .expect("a candidate");
+                let evaluated = crate::eval::decode::nurbs_surface_point(
+                    standard(),
+                    &surface,
+                    parameters.u,
+                    parameters.v,
+                )
+                .expect("surface point");
+                assert_eq!(with_point, parameters);
+                assert_eq!(position, evaluated);
+            }
+        }
+    }
+}
+
 /// Reusing a kept evaluation answers and charges as evaluating again does,
 /// under every budget up to the complete run.
 fn reuse_answers_and_charges_as_recomputation(
@@ -660,6 +693,17 @@ fn surface_inversions_that_reuse_evaluations_answer_and_charge_as_recomputation(
                         .within_work_slice(budget, |admission| {
                             Ok::<_, crate::eval::EvaluationFailure<()>>(
                                 nurbs_surface_parameter_near_point(
+                                    admission, &surface, point, seed,
+                                ),
+                            )
+                        });
+                    format!("{answer:?}")
+                });
+                charged += reuse_answers_and_charges_as_recomputation(&|ctx, budget| {
+                    let answer = crate::eval::admission::EvaluationAdmission::Decode(ctx)
+                        .within_work_slice(budget, |admission| {
+                            Ok::<_, crate::eval::EvaluationFailure<()>>(
+                                crate::eval::nurbs_surface_parameter_and_point_near_point(
                                     admission, &surface, point, seed,
                                 ),
                             )
@@ -774,4 +818,81 @@ fn surface_jets_that_pay_their_work_at_once_answer_and_charge_as_each_step() {
         }
     }
     assert!(charged > 0);
+}
+
+#[test]
+fn periodic_nurbs_inversion_wraps_seed_across_the_seam() {
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
+    // Full-turn rational quadratic NURBS cylinder periodic along `v` over `[0, TAU]`.
+    let q = FRAC_PI_2;
+    let v_knots = vec![
+        0.0,
+        0.0,
+        0.0,
+        q,
+        q,
+        2.0 * q,
+        2.0 * q,
+        3.0 * q,
+        3.0 * q,
+        TAU,
+        TAU,
+        TAU,
+    ];
+    let w = FRAC_1_SQRT_2;
+    let ring = [
+        (10.0, 0.0, 1.0),
+        (10.0, 10.0, w),
+        (0.0, 10.0, 1.0),
+        (-10.0, 10.0, w),
+        (-10.0, 0.0, 1.0),
+        (-10.0, -10.0, w),
+        (0.0, -10.0, 1.0),
+        (10.0, -10.0, w),
+        (10.0, 0.0, 1.0),
+    ];
+    let rows = [0.0, 5.0]
+        .into_iter()
+        .map(|z| ring.iter().map(|&(x, y, _)| Point3::new(x, y, z)).collect())
+        .collect();
+    let weights = (0..2)
+        .map(|_| ring.iter().map(|&(_, _, wt)| wt).collect())
+        .collect();
+    let surface = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(2, v_knots, true),
+        NurbsSurfaceLanes::new(rows, Some(weights)),
+        false,
+    )
+    .unwrap();
+    let admission = crate::eval::admission::EvaluationAdmission::Standard;
+    let target = crate::eval::decode::nurbs_surface_point(admission, &surface, 0.5, TAU - 0.1)
+        .unwrap()
+        .get();
+    let solved = crate::eval::nurbs_surface_parameter_near_point(
+        admission,
+        &surface,
+        target,
+        Some(crate::math::Point2::new(0.5, 0.05)),
+    )
+    .unwrap()
+    .expect("wraps across v seam");
+    let image = crate::eval::decode::nurbs_surface_point(
+        admission,
+        &surface,
+        solved.get().u,
+        solved.get().v,
+    )
+    .unwrap()
+    .get();
+    assert!(
+        image.distance(target) < 1.0e-9,
+        "solved={:?} image={image:?} target={target:?}",
+        solved.get()
+    );
+    assert!(
+        solved.get().v > std::f64::consts::PI,
+        "expected wrapped v near TAU - 0.1, got {}",
+        solved.get().v
+    );
 }

@@ -561,7 +561,7 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
         u_axis: Vector3::new(1.0, 0.0, 0.0),
         v_axis: Vector3::new(0.0, 1.0, 0.0),
     };
-    let (geometry, _) = super::project_edge(
+    let (geometry, start_aligned) = super::project_edge(
         &edge,
         &vertices,
         &points,
@@ -579,8 +579,10 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
     else {
         panic!("the edge is an arc");
     };
-    assert!(start_angle.get().abs() < EPS_ANGLE);
-    assert!((end_angle.get() + std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE);
+    assert!(!start_aligned);
+    assert!((start_angle.get() + std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE);
+    assert!(end_angle.get().abs() < EPS_ANGLE);
+    assert!(end_angle.get() > start_angle.get());
 }
 
 #[test]
@@ -884,5 +886,111 @@ fn a_ring_edge_circle_takes_the_shared_point_on_its_curve() {
             point: SketchLocus::End(SketchEntityId::mint("synthetic:test:id#first").unwrap()),
             entity: SketchEntityId::mint("synthetic:test:id#ring").unwrap(),
         }
+    );
+}
+
+#[test]
+fn an_unparameterized_arc_crossing_pi_and_negative_axis_projects_ccw() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier};
+
+    let curve_id = CurveId::mint("test:model:curve#arc").expect("curve id");
+    let start_vertex = VertexId::mint("test:model:vertex#start").expect("start vertex id");
+    let end_vertex = VertexId::mint("test:model:vertex#end").expect("end vertex id");
+    let start_point = PointId::mint("test:model:point#start").expect("start point id");
+    let end_point = PointId::mint("test:model:point#end").expect("end point id");
+    let edge = Edge {
+        id: EdgeId::mint("test:model:edge#arc").expect("edge id"),
+        carrier: EdgeCarrier::unbounded(Some(curve_id.clone())),
+        ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
+            start_vertex.clone(),
+            end_vertex.clone(),
+        )),
+        tolerance: None,
+    };
+    let a = 2.5_f64;
+    let b = -2.5_f64;
+    let pt_a = Point3::new(a.cos(), a.sin(), 0.0);
+    let pt_b = Point3::new(b.cos(), b.sin(), 0.0);
+    let frame = super::SketchPlaneFrame {
+        origin: Point3::new(0.0, 0.0, 0.0),
+        u_axis: Vector3::new(1.0, 0.0, 0.0),
+        v_axis: Vector3::new(0.0, 1.0, 0.0),
+    };
+
+    // Case 1: +z carrier axis, CCW from +2.5 to -2.5 crosses +-pi.
+    let vertices = HashMap::from([(&start_vertex, &start_point), (&end_vertex, &end_point)]);
+    let points = HashMap::from([(&start_point, pt_a), (&end_point, pt_b)]);
+    let pos_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("valid circle"),
+    ));
+    let (geom_pos, start_aligned_pos) = super::project_edge(
+        &edge,
+        &vertices,
+        &points,
+        &HashMap::from([(&curve_id, &pos_circle)]),
+        frame,
+        None,
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
+    )
+    .expect("positive arc projects");
+    let crate::design_read::sketches::SketchGeometryDefinition::Arc {
+        start_angle,
+        end_angle,
+        ..
+    } = geom_pos.definition()
+    else {
+        panic!("expected arc");
+    };
+    assert!(start_aligned_pos);
+    assert!(end_angle.get() > start_angle.get());
+    assert!((start_angle.get() - a).abs() < EPS_ANGLE);
+    assert!(
+        ((end_angle.get() - start_angle.get()) - (std::f64::consts::TAU - 5.0)).abs() < EPS_ANGLE
+    );
+
+    // Case 2: -z carrier axis from -2.5 to +2.5 turns CW, so CCW runs from +2.5 to -2.5 with start_aligned = false.
+    let points_neg = HashMap::from([(&start_point, pt_b), (&end_point, pt_a)]);
+    let neg_circle = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, -1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("valid circle"),
+    ));
+    let (geom_neg, start_aligned_neg) = super::project_edge(
+        &edge,
+        &vertices,
+        &points_neg,
+        &HashMap::from([(&curve_id, &neg_circle)]),
+        frame,
+        None,
+        &mut cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new(),
+    )
+    .expect("negative arc projects");
+    let crate::design_read::sketches::SketchGeometryDefinition::Arc {
+        start_angle,
+        end_angle,
+        ..
+    } = geom_neg.definition()
+    else {
+        panic!("expected arc");
+    };
+    assert!(!start_aligned_neg);
+    assert!(end_angle.get() > start_angle.get());
+    assert!((start_angle.get() - a).abs() < EPS_ANGLE);
+    assert!(
+        ((end_angle.get() - start_angle.get()) - (std::f64::consts::TAU - 5.0)).abs() < EPS_ANGLE
     );
 }

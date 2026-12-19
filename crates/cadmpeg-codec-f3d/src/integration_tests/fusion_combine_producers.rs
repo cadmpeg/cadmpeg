@@ -88,7 +88,7 @@ fn producers(result: &DecodeResult) -> (crate::native::F3dNative, DesignCombineB
             .design
             .features
             .iter()
-            .find(|feature| feature.id == crate::ids::neutral_feature_id(producer))
+            .find(|feature| feature.id == crate::record_ids::neutral_feature_id(producer))
             .expect("producer feature");
         assert_eq!(feature.name.as_deref(), Some(name));
     }

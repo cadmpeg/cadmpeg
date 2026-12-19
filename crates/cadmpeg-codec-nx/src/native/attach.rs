@@ -2076,6 +2076,10 @@ fn attach_feature_operations(
                             &label.id,
                             native_parameters,
                         )?,
+                        skin_class: features
+                            .feature_skin_parameter_classes
+                            .get(label.id.as_str())
+                            .map(String::as_str),
                         sweep_class: features
                             .feature_swp104_parameter_classes
                             .get(label.id.as_str())

@@ -385,3 +385,70 @@ fn a_one_sided_face_target_can_lack_only_its_termination_group() {
         [Some(Start)].into_iter()
     ));
 }
+
+#[test]
+fn localized_extrude_scopes_validate_by_canonical_name_frame_length() {
+    use crate::records::decal::DesignRecordHeader;
+    use crate::records::identity::ReferenceRun;
+    let stream = "f3d:Design/BulkStream.dat";
+
+    let mut scope = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#10"),
+        DesignFeatureKind::Extrude,
+        10,
+    );
+    scope.class_tag = "357".to_owned().try_into().unwrap();
+    scope.paired_class_tag = "258".to_owned().try_into().unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = 100;
+            draft.reference_count_offset = 392;
+            draft.reference_members = ReferenceRun::unlocated((101..=113).collect());
+            draft.layout_fixture_references();
+            // Canonical class 357 length is 538; "Extrudieren" adds 8 UTF-16 bytes.
+            draft.frame_length = 546;
+            draft.paired_byte_offset = 646;
+            draft.feature_ordinal_offset = draft.kind_offset + 22;
+            draft.payload = crate::records::feature::scope::DesignScopePayload::Extrude(Some(
+                crate::records::feature::scope::DesignExtrudeScope {
+                    extrude_prologue: Some(DesignExtrudePrologue::ShiftedReferenceAware {
+                        operation: DesignExtrudeOperation::NewBody,
+                        operation_offset: 127,
+                        direction_face_extend_values: [2, 1],
+                        side_extent_discriminators: [2, 0],
+                        side_extent_discriminator_offsets: [216, 388],
+                        extent: DesignExtrudeExtent::TwoSidedToFaces,
+                        direction_face_extend_offsets: [131, 135],
+                        direction_reversed: false,
+                        direction_reversed_offset: 139,
+                        solid_operation: true,
+                        solid_operation_offset: 140,
+                        start: DesignExtrudeStart::ProfilePlane,
+                        start_offset: 141,
+                    }),
+                    ..Default::default()
+                },
+            ));
+        })
+        .unwrap();
+    scope.source_kind = Some("Extrudieren".to_owned());
+
+    let mut native = crate::native::F3dNative::default();
+    for record_index in std::iter::once(10).chain(101..=113) {
+        native.design_record_headers.push(DesignRecordHeader {
+            id: format!("{stream}:design-record-header#{record_index}"),
+            record_index,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            byte_offset: u64::from(record_index),
+        });
+    }
+    native.design_parameter_scopes.push(scope);
+
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let ctx = super::super::Ctx::new(&ir, &native, decode);
+        let mut findings = Vec::new();
+        super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
+        assert!(findings.is_empty(), "{findings:?}");
+    });
+}

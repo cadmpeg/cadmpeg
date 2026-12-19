@@ -15,9 +15,12 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{HashMap, HashSet};
 
 /// Largest distance, in millimetres, from a line end to the end of the arc or
@@ -25,12 +28,157 @@ use std::collections::{HashMap, HashSet};
 /// curve end.
 const LINE_END_JOIN_MM: f64 = 1.0e-2;
 
+/// Largest deviation of the direction of one axis from another axis parallel
+/// to it.
+const AXIS_ALONG: f64 = 1.0e-8;
+
+/// Largest distance from a point to a plane that holds it, as a fraction of the
+/// coordinate scale of the point and the plane origin.
+const ORIGIN_ON_PLANE: f64 = 1.0e-9;
+
 /// Sketches and their projected entities and constraints.
 #[derive(Default)]
 pub(crate) struct ProjectedSketches {
     pub(crate) sketches: Vec<Sketch>,
     pub(crate) entities: Vec<SketchEntity>,
     pub(crate) constraints: Vec<SketchConstraint>,
+    /// The retained support-face snapshots, whose planes a later stage sets
+    /// against the planes of the decoded sketches.
+    pub(crate) support_faces: Vec<SupportFace>,
+}
+
+/// The planes of the faces of a retained support-face snapshot, and where its
+/// native stream sits.
+pub(crate) struct SupportFace {
+    native_ref: String,
+    stream_ordinal: usize,
+    stream_offset: usize,
+    /// The count of the snapshot's faces, planar or not.
+    faces: usize,
+    /// The plane of each planar face.
+    planes: Vec<FacePlane>,
+}
+
+/// The plane of one planar face: a point on it and its unit normal.
+#[derive(Clone, Copy)]
+struct FacePlane {
+    origin: Point3,
+    normal: Vector3,
+}
+
+impl FacePlane {
+    /// Whether this plane holds the frame of `origin` and `normal`: the two
+    /// normals are parallel, either way, and `origin` lies on this plane.
+    fn holds(&self, origin: Point3, normal: Vector3) -> bool {
+        let axis = self.normal;
+        let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
+        if (alignment.abs() - 1.0).abs() > AXIS_ALONG {
+            return false;
+        }
+        let distance = (origin.x - self.origin.x) * axis.x
+            + (origin.y - self.origin.y) * axis.y
+            + (origin.z - self.origin.z) * axis.z;
+        let scale = [
+            self.origin.x,
+            self.origin.y,
+            self.origin.z,
+            origin.x,
+            origin.y,
+            origin.z,
+        ]
+        .into_iter()
+        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+        distance.abs() <= LINEAR_RESOLUTION_MM.max(ORIGIN_ON_PLANE * scale)
+    }
+}
+
+impl SupportFace {
+    /// The snapshot of `brep`, whose stream is transmit `stream_ordinal` at
+    /// `stream_offset` in `native_ref`.
+    fn of(
+        brep: &crate::brep::site::Brep,
+        stream_ordinal: usize,
+        stream_offset: usize,
+        native_ref: &str,
+    ) -> Self {
+        let surfaces = brep
+            .surfaces
+            .iter()
+            .map(|surface| (&surface.id, &surface.geometry))
+            .collect::<HashMap<_, _>>();
+        let planes = brep
+            .faces
+            .iter()
+            .filter_map(|face| {
+                let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) =
+                    surfaces.get(&face.surface).copied()
+                else {
+                    return None;
+                };
+                Some(FacePlane {
+                    origin: plane.origin().get(),
+                    normal: *plane.frame().axis().as_raw(),
+                })
+            })
+            .collect();
+        Self {
+            native_ref: native_ref.to_owned(),
+            stream_ordinal,
+            stream_offset,
+            faces: brep.faces.len(),
+            planes,
+        }
+    }
+
+    /// Whether every face of the snapshot is planar on one plane, and that
+    /// plane is the plane of a sketch of the part.
+    fn on_sketch_plane(&self, sketches: &[Sketch]) -> bool {
+        let Some(first) = self.planes.first() else {
+            return false;
+        };
+        if self.planes.len() != self.faces
+            || !self
+                .planes
+                .iter()
+                .all(|plane| first.holds(plane.origin, plane.normal))
+        {
+            return false;
+        }
+        sketches
+            .iter()
+            .any(|sketch| match sketch.resolved_placement() {
+                Some((origin, normal, _)) => first.holds(origin.get(), normal.get()),
+                None => false,
+            })
+    }
+
+    /// What the retained snapshot states where no sketch of the part lies on
+    /// its plane.
+    fn retained_message(&self) -> String {
+        format!(
+            "Nested support-face transmit {} at offset {} is retained in {}; its faces are not sketch profiles and do not all lie on the plane of a sketch of the part.",
+            self.stream_ordinal, self.stream_offset, self.native_ref
+        )
+    }
+}
+
+/// Charge `feature.input-support-face-retained` for each retained support-face
+/// snapshot whose faces do not all lie on the plane of a sketch of the part.
+/// The sketch states that plane wherever they do.
+pub(crate) fn note_support_faces(
+    snapshots: &[SupportFace],
+    sketches: &[Sketch],
+    losses: &mut Vec<LossNote>,
+) {
+    for snapshot in snapshots {
+        if snapshot.on_sketch_plane(sketches) {
+            continue;
+        }
+        losses.push(
+            crate::loss::SldprtLossCode::FeatureInputSupportFaceRetained
+                .note(snapshot.retained_message()),
+        );
+    }
 }
 
 /// Worker threads that decode the nested streams of one section.
@@ -78,15 +226,15 @@ pub(crate) fn sketches(
         let streams = source.ps_streams();
         let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>,
                       stream: &crate::parasolid::ExtractedStream| {
-            crate::brep::xt_host::decode_bodies(
+            crate::brep::xt_host::decode_bodies_for_sketch(
                 ctx,
-                &[(
+                &crate::brep::xt_host::BodyStream::new(
                     stream.payload.as_slice(),
                     &stream.header,
                     source_stream
                         .clone()
                         .with_suffix(format_args!("@{}", stream.offset)),
-                )],
+                ),
                 source_stream,
             )
         };
@@ -126,20 +274,30 @@ pub(crate) fn sketches(
                     continue;
                 }
             };
-            if is_kernel_transmit_header(&stream.header.description)
-                && !brep.stats.synthetic_body_grouping
-                && brep
-                    .bodies
-                    .iter()
-                    .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
-            {
-                losses.push(crate::loss::SldprtLossCode::FeatureInputSolidBodyRetained.note(
-                    format!(
-                        "Nested solid-body transmit {stream_ordinal} at offset {} is retained in {native_ref}; its faces are not sketch profiles.",
-                        stream.offset
-                    ),
-                ));
-                continue;
+            match kernel_snapshot_kind(
+                &stream.header,
+                &brep.bodies,
+                brep.stats.synthetic_body_grouping,
+            ) {
+                Some(cadmpeg_ir::topology::BodyKind::Solid) => {
+                    losses.push(crate::loss::SldprtLossCode::FeatureInputSolidBodyRetained.note(
+                        format!(
+                            "Nested solid-body transmit {stream_ordinal} at offset {} is retained in {native_ref}; its faces are not sketch profiles.",
+                            stream.offset
+                        ),
+                    ));
+                    continue;
+                }
+                Some(cadmpeg_ir::topology::BodyKind::Sheet) => {
+                    projected.support_faces.push(SupportFace::of(
+                        &brep,
+                        stream_ordinal,
+                        stream.offset,
+                        &native_ref,
+                    ));
+                    continue;
+                }
+                _ => {}
             }
             let configuration = configuration(section);
             let node_indices = stream_node_indices(&stream.payload, &brep.annotations);
@@ -169,6 +327,41 @@ pub(crate) fn sketches(
 /// header, which names no sketch.
 fn is_kernel_transmit_header(description: &str) -> bool {
     description.starts_with(": TRANSMIT FILE")
+}
+
+/// Whether `schema` is a numeric Parasolid kernel schema (`SCH_<n>_...`) rather
+/// than a `SolidWorks` profile schema (`SCH_SW_...`).
+fn is_numeric_kernel_schema(schema: &str) -> bool {
+    schema
+        .strip_prefix("SCH_")
+        .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
+}
+
+/// Returns the retained body kind when a nested kernel transmit in
+/// `ResolvedFeatures` is a body or support-face snapshot rather than a
+/// sketch profile.
+pub(crate) fn kernel_snapshot_kind(
+    header: &crate::parasolid::StreamHeader,
+    bodies: &[cadmpeg_ir::topology::Body],
+    synthetic_body_grouping: bool,
+) -> Option<cadmpeg_ir::topology::BodyKind> {
+    if !is_kernel_transmit_header(&header.description) || synthetic_body_grouping {
+        return None;
+    }
+    if bodies
+        .iter()
+        .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Solid)
+    } else if is_numeric_kernel_schema(header.schema.value())
+        && bodies
+            .iter()
+            .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Sheet)
+    } else {
+        None
+    }
 }
 
 /// The id of the sketch that planar face `face_ordinal` of nested stream
@@ -248,6 +441,7 @@ fn project_brep(
         sketches,
         entities,
         constraints,
+        ..
     } = projected;
     let BrepSketchSource {
         block_offset,

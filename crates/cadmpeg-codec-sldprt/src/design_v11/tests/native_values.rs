@@ -176,6 +176,10 @@ fn a_classless_node_names_its_unresolved_role() {
     )
     .unwrap();
     assert!(note.message.contains(feature.id.as_str()));
+    assert!(note.message.contains("native history type \"CustomNode\""));
+    assert!(note
+        .message
+        .contains("no bound input class, decoded operands"));
 }
 
 #[test]
@@ -281,4 +285,45 @@ fn a_block_instance_loss_names_its_missing_operands() {
     assert!(note.message.contains(instance.id.as_str()));
     assert!(note.message.contains("block definition reference"));
     assert!(note.message.contains("instance placement"));
+}
+
+#[test]
+fn light_type_tokens_leave_later_history_reachable() {
+    for kind in [
+        "Ambient",
+        "Umgebung",
+        "Gerichtet",
+        "Directional1",
+        "Gerichtet2",
+        "Point3",
+        "Punkt4",
+        "Spot5",
+    ] {
+        let xml = format!(
+            "<Keywords Name=\"Part\"><Feature Name=\"Light\" Type=\"{kind}\" id=\"91\"/><Feature Name=\"Later\" Type=\"CustomNode\" id=\"92\"/></Keywords>"
+        );
+        let source = with_history(sldprt_with_body(&triangle_body()), xml.as_bytes(), &[]);
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&source)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        assert!(!result
+            .ir()
+            .design
+            .features
+            .iter()
+            .any(|f| f.name.as_deref() == Some("Light")));
+        let later = feature_named(result.ir(), "Later");
+        assert!(matches!(
+            later.definition.operation,
+            FeatureOperation::Native { .. }
+        ));
+        assert!(noted(
+            &result.report().losses,
+            SldprtLossCode::FeatureSceneRoleAssumed
+        )
+        .is_some());
+    }
 }

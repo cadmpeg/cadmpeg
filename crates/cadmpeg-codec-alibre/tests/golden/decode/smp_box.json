@@ -324,6 +324,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -1407,6 +1410,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#165",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#192",
           "plane": {
@@ -2089,7 +2093,6 @@
               "alibre:brep:entity#19"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#20"
@@ -2102,7 +2105,6 @@
               "alibre:brep:entity#30"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#31"
@@ -2115,7 +2117,6 @@
               "alibre:brep:entity#42"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#51"
@@ -2128,7 +2129,6 @@
               "alibre:brep:entity#7"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#8"
@@ -2141,7 +2141,6 @@
               "alibre:brep:entity#78"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#79"
@@ -2154,7 +2153,6 @@
               "alibre:brep:entity#12"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#13"
@@ -2513,7 +2511,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -4263,6 +4261,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -4642,7 +4643,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4673,24 +4674,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -5477,7 +5466,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "93c5365bf2b0f5906cac0f21a5eeb1a91604ddf9ed87fa7ca9ca0e22fa9f5c25",
+    "content_digest": "ed1709973400abbc598f5b3417cb13d6f382cdfe111570b428991653897a51df",
     "decode_digest": "2c59fb42c87dfd04875a8ad95fa7a20d0594d308525482bbba21893a894b7d2e",
     "file_digests": {},
     "retained_records": {},

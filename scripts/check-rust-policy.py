@@ -25,13 +25,41 @@ caps = load("shared_resource_caps", "check-resource-caps.py")
 panic = load("shared_panic_macros", "census-panic-calls.py")
 
 
+def _run_caps_bucket(sources, target_paths):
+    _, cap_findings = caps.census(caps.ROOT, sources, target_paths or None)
+    return cap_findings
+
+
+def _run_caps_doc(sources, _payload):
+    doc = caps.ROOT / caps.DOC_REL
+    if not doc.is_file():
+        return [f"{caps.DOC_REL.as_posix()}: missing"]
+    return caps.stored_totals(doc.read_text(encoding="utf-8"))
+
+
+def _run_panic_bucket(sources, bucket):
+    return panic.panic_findings(sources, bucket or None)
+
+
 @policy.analysis_session
 def scan():
     """Return the findings from the checks over one source snapshot."""
     sources = policy.read_sources()
-    source_findings = policy.check_source(sources, workers=1)
-    _, cap_findings = caps.census(caps.ROOT, sources)
-    panic_findings = panic.panic_findings(sources)
+    source_findings, extras = policy.check_source(
+        sources,
+        extra_tasks={
+            "caps_bucket": _run_caps_bucket,
+            "caps_doc": _run_caps_doc,
+            "panic_buckets": _run_panic_bucket,
+        },
+    )
+    cap_findings = extras.get("caps", []) + extras.get("caps_bucket", [])
+    doc_findings = extras.get("caps_doc", [])
+    # Deduplicate doc finding when running sequentially without target_paths.
+    for item in doc_findings:
+        if item not in cap_findings:
+            cap_findings.append(item)
+    panic_findings = sorted(extras.get("panic_buckets", []))
     return source_findings, cap_findings, panic_findings
 
 

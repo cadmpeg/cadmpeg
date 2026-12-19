@@ -18,12 +18,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::history::{currents, Graph, History, Node, Order, Step};
+use super::history::{currents, Graph, History, Step};
 use super::listed::ListedBodies;
 use super::members::shift_for_remove;
 use super::states::{compose, ids, reached, remove};
 use super::wire::{clear_resolved, names_deleted, positions, re_anchor, retarget, rewrite, Target};
-use super::{malformed, EditError};
+use super::{malformed, ContainerOrder, DependencyNode, EditError};
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::{StateBase, StateContent, StateDelta};
 use crate::design::feature::FeatureOperation;
@@ -282,7 +282,7 @@ impl CadIr {
                 return None;
             };
             let (order, _) = history.members(container.as_str())?;
-            (*order == Order::Unstated).then_some(container)
+            (*order == ContainerOrder::Unstated).then_some(container)
         });
         if let Some(container) = unstated {
             return Err(EditError::Unstated(container.as_str().to_owned()));
@@ -290,32 +290,28 @@ impl CadIr {
         let removal = self.removal(&history, member);
         self.refuse_created_occurrences(&history, member, &removal)?;
         let held = self.held_listed_bodies();
-        let stale = if step.order == Order::Ordered {
+        let stale = if step.order == ContainerOrder::Ordered {
             self.features_after_edit(&history, member)?
         } else {
             Graph::new(&self.design, &history)?
                 .dependents(
                     &history,
                     &currents(&self.design),
-                    removal.features.iter().cloned().map(Node::Feature),
+                    removal
+                        .features
+                        .iter()
+                        .cloned()
+                        .map(DependencyNode::Feature),
                 )
                 .features
         };
         self.mark_states_stale(&history, &stale);
-        let before = if step.order == Order::Ordered {
-            let (_, members) = history
-                .members(&step.container)
-                .ok_or_else(|| EditError::NotAMember(member.clone()))?;
-            let previous = members[..step.index]
-                .iter()
-                .rev()
-                .find(|member| matches!(member, Member::Feature(_)));
-            Some(match previous {
-                Some(previous) => Position::After(previous.clone()),
-                None => {
-                    Position::Start(ContainerId::mint(step.container.clone()).map_err(malformed)?)
-                }
-            })
+        let before = if step.order == ContainerOrder::Ordered {
+            Some(
+                history
+                    .entering(&step)
+                    .ok_or_else(|| EditError::NotAMember(member.clone()))?,
+            )
         } else {
             None
         };
@@ -377,7 +373,7 @@ impl CadIr {
                 rewrite(&mut self.process, |json| Ok(re_anchor(json, &from)))?;
             }
         }
-        let stored: BTreeSet<String> = if step.order == Order::Ordered {
+        let stored: BTreeSet<String> = if step.order == ContainerOrder::Ordered {
             BTreeSet::new()
         } else {
             self.design
@@ -750,7 +746,7 @@ impl CadIr {
             .design
             .containers
             .iter_mut()
-            .find(|candidate| candidate.id().as_str() == step.container)
+            .find(|candidate| candidate.id() == &step.container)
             .ok_or_else(|| EditError::NotAMember(member.clone()))?;
         match record {
             Container::Ordered {

@@ -71,14 +71,6 @@ impl<'a> DesignRecord<'a> {
 /// The error of a give-up for `cause` with the text `message`: a malformed
 /// input for [`Cause::Unreadable`], and a form without a reading for
 /// [`Cause::Undecoded`], so the loss text states the cause the loss charges.
-pub(crate) fn give_up_error(cause: Cause, message: impl std::fmt::Display) -> CodecError {
-    match cause {
-        Cause::Unreadable => CodecError::malformed(message),
-        Cause::Undecoded => CodecError::NotImplemented(message.to_string()),
-    }
-}
-
-/// The part kind of a Design record given up with its frame.
 pub(crate) const DESIGN_RECORD_PART: &str = "design-record";
 
 /// The frame of a Design record: bytes `start..end` of the archive stream
@@ -157,7 +149,11 @@ impl GivenUpFrame {
             [ArenaClass::Design],
         )
         .in_stream(stream);
-        ctx.give_up_part(part, self.cause, give_up_error(self.cause, self.error))
+        ctx.give_up_part(
+            part,
+            self.cause,
+            crate::loss::give_up_error(self.cause, self.error),
+        )
     }
 }
 

@@ -23,8 +23,8 @@ use crate::design::configuration::DesignConfiguration;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ops::sketch::{
-    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, Operand, Planar,
-    PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
+    AngleOperands, BlockInstance, DefiningRole, DistanceAxis, EntityDefinition, EntityForm,
+    Operand, Planar, PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
 use crate::design::selection::PrincipalEntity;
 use crate::math::{portable::Portable, Vector3};
@@ -91,6 +91,16 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             continue;
         };
         let held = entities.get(id).map(Vec::as_slice).unwrap_or_default();
+        let block_instances: BTreeMap<&str, &BlockInstance> = held
+            .iter()
+            .filter_map(|entity| match &entity.definition {
+                EntityDefinition::Defined { form, .. } => match &**form {
+                    EntityForm::BlockInstance(block) => Some((entity.id.as_str(), block)),
+                    _ => None,
+                },
+                EntityDefinition::Free(_) => None,
+            })
+            .collect();
         let sketch = Sketch {
             index,
             chain,
@@ -132,10 +142,18 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             };
             let point = coordinates(*point);
             for role in &entity.roles {
-                let Some(curve) = sketch.curves.get(role.of.as_str()) else {
-                    continue;
+                let expected = match (&role.role, sketch.curves.get(role.of.as_str())) {
+                    (_, Some(curve)) => role_position(curve, &role.role),
+                    (DefiningRole::Insertion, None) => block_instances
+                        .get(role.of.as_str())
+                        .and_then(|block| block.placement)
+                        .map(|placement| {
+                            let rows = placement.affine_rows();
+                            [rows[0][2], rows[1][2]]
+                        }),
+                    (_, None) => None,
                 };
-                let Some(expected) = role_position(curve, &role.role) else {
+                let Some(expected) = expected else {
                     continue;
                 };
                 let distance = (point[0] - expected[0]).portable_hypot(point[1] - expected[1]);
@@ -151,6 +169,41 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
                         ),
                     );
                 }
+            }
+        }
+        for (instance_id, block) in &block_instances {
+            let Some(placement) = block.placement else {
+                continue;
+            };
+            let (Some(angle), Some(scale)) = (
+                block
+                    .angle
+                    .as_ref()
+                    .and_then(|angle| dimension_value(index, &sketch.chain, angle)),
+                block
+                    .scale
+                    .as_ref()
+                    .and_then(|scale| dimension_value(index, &sketch.chain, scale)),
+            ) else {
+                continue;
+            };
+            let (sin, cos) = angle.get().portable_sin_cos();
+            let scale = scale.get();
+            let rows = placement.affine_rows();
+            let actual_x = [rows[0][0], rows[1][0]];
+            let actual_y = [rows[0][1], rows[1][1]];
+            let expected_x = [scale * cos, scale * sin];
+            let expected_y = [-scale * sin, scale * cos];
+            let bound = angular * scale.abs();
+            if between(actual_x, expected_x) > bound || between(actual_y, expected_y) > bound {
+                warning(
+                    findings,
+                    instance_id,
+                    crate::rule!(
+                        "design.blockinstance-placement-not-angle-scale",
+                        "a BlockInstance's placement linear part does not agree with its angle and scale"
+                    ),
+                );
             }
         }
     }

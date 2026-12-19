@@ -40,8 +40,8 @@
                   "value": {
                     "size": [
                       {
-                        "kind": "literal",
-                        "value": 20.0
+                        "kind": "parameter",
+                        "value": "solidcraft:design:parameter#w"
                       },
                       {
                         "kind": "literal",
@@ -72,19 +72,11 @@
           "definition": {
             "kind": "expression",
             "value": {
-              "kind": "source",
+              "kind": "neutral",
               "value": {
-                "dialect": {
-                  "kind": "native",
-                  "value": "solidcraft"
-                },
-                "tokens": [
-                  {
-                    "kind": "text",
-                    "value": "20 mm"
-                  }
-                ],
-                "unplaced": []
+                "measures": [],
+                "refs": [],
+                "text": "20[mm]"
               }
             }
           },
@@ -169,7 +161,7 @@
       "surfaces": [],
       "vertices": []
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -324,9 +316,9 @@
       "provenance": {}
     },
     "codec_digests": {
-      "solidcraft_document_local_sha256": "9d97169ed2a48044d6aa5db42225fdc31728f0dcd7dd10a361f6bd78bcfa51b2"
+      "solidcraft_document_local_sha256": "a7e05597d400d535bc5e716fa61b62b067fc7bdc3dac633e6b4f5c811116c0f3"
     },
-    "content_digest": "ad51156c8aa24e15a1ee8c896cc62f485b0273d8575569d3039cdce5f63e08cf",
+    "content_digest": "c3314f3eb182bc036685d4a85ce96fd17284ede424459f3b19ad7fcb0710500e",
     "decode_digest": "476a1e8ae38db28e1012cd8498a313946618a0999f93adf8205a3df5c361b527",
     "file_digests": {},
     "retained_records": {

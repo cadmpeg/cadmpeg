@@ -91,7 +91,7 @@ fn documents(
         &mut Vec::new(),
     );
     let documents = crate::test_support::with_decode_context(|ctx| {
-        super::timeline::project(ctx, &stored, scopes, timelines, types, &mut losses)
+        super::timeline::project(ctx, &stored, scopes, timelines, types, &[], &mut losses)
     })
     .unwrap();
     (documents, losses)
@@ -613,6 +613,7 @@ fn a_base_feature_binding_only_bodies_of_its_owner_names_the_owner() {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: format!("{STREAM}:design-body-binding#{}", suffix * 100),
             stream: "FusionAssetName[Active]/Design1/BulkStream.dat".to_owned(),
@@ -1087,13 +1088,17 @@ fn parameters_state_literals_and_source_text_in_their_scope() {
     assert_eq!(definition("d1"), number(10.0, Some(UnitSymbol::Mm)));
     assert_eq!(
         definition("d2"),
-        source(vec![
-            ExpressionToken::Reference(ParameterRef {
-                target: RefTarget::Parameter(by_name["d1"].id.clone()),
-                through: None,
-            }),
-            ExpressionToken::Text(" * 2".to_owned()),
-        ])
+        Expression::Neutral(Neutral(
+            cadmpeg_ir::design::expr::parse(
+                "$0 * 2",
+                &[ParameterRef {
+                    target: RefTarget::Parameter(by_name["d1"].id.clone()),
+                    through: None,
+                }],
+                &[],
+            )
+            .unwrap()
+        ))
     );
     assert_eq!(
         definition("alias"),
@@ -1768,6 +1773,7 @@ fn an_owned_parameter_is_placed_by_its_owner_record() {
     );
 }
 
+mod definition_incomplete;
 mod member_component;
 mod parameter_display;
 mod timeline_items;

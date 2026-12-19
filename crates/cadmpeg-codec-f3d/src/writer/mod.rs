@@ -31,7 +31,7 @@ impl<'a> RetainedArchive<'a> {
     pub(crate) fn read(ctx: &DecodeContext<'a>, bytes: &'a [u8]) -> Result<Self, CodecError> {
         let root = ctx.open_input(bytes, "F3D retained source archive")?;
         let scan = crate::container::scan_for_write(ctx, root)?;
-        let decoded = match ctx.run_part(|| crate::decode::decode_scanned(ctx, &scan))? {
+        let decoded = match ctx.run_part(|| crate::f3z::decode_scanned(ctx, &scan))? {
             Ok(decoded) => decoded,
             Err(error @ CodecError::ResourceLimit(_)) => {
                 return Err(CodecError::NotImplemented(format!(

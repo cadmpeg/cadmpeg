@@ -276,21 +276,21 @@ fn an_empty_configuration_resolves_to_the_base() {
             (
                 feature_id(1),
                 ConfiguredFeature {
-                    suppressed: false,
+                    suppressed: Some(false),
                     definition: None
                 }
             ),
             (
                 feature_id(2),
                 ConfiguredFeature {
-                    suppressed: true,
+                    suppressed: Some(true),
                     definition: None
                 }
             ),
             (
                 feature_id(3),
                 ConfiguredFeature {
-                    suppressed: false,
+                    suppressed: None,
                     definition: None
                 }
             ),
@@ -381,17 +381,17 @@ fn a_child_override_wins_over_its_parent_and_the_base() {
     let features = document
         .configured_feature_states(&scope(), &configuration(2))
         .unwrap();
-    assert!(!features[&feature_id(1)].suppressed);
+    assert_eq!(features[&feature_id(1)].suppressed, Some(false));
     assert_eq!(
         features[&feature_id(1)].definition,
         Some(definition(OperationFamily::Revolve))
     );
-    assert!(features[&feature_id(3)].suppressed);
-    assert!(features[&feature_id(2)].suppressed);
+    assert_eq!(features[&feature_id(3)].suppressed, Some(true));
+    assert_eq!(features[&feature_id(2)].suppressed, Some(true));
     let parent_features = document
         .configured_feature_states(&scope(), &configuration(1))
         .unwrap();
-    assert!(parent_features[&feature_id(1)].suppressed);
+    assert_eq!(parent_features[&feature_id(1)].suppressed, Some(true));
 
     let states = occurrences(&document, 2);
     assert_eq!(x(states[&occurrence_id(1)].transform), 20.0);
@@ -651,4 +651,44 @@ fn a_nested_override_resolves_per_field() {
     assert_eq!(first.nested.len(), 1);
     assert_eq!(x(first.nested[0].transform), 9.0);
     assert_eq!(first.nested[0].visible, Some(false));
+}
+
+/// With no configuration named, the base resolves with the scope's own
+/// active arrangements in force, and a feature that states no suppression
+/// stays unknown.
+#[test]
+fn the_base_resolves_with_the_scope_arrangements_in_force() {
+    let mut document = assembly();
+    document.design.arrangements = vec![Arrangement {
+        id: id("arrangement", 1),
+        scope: scope(),
+        name: NonBlankString::new("A1".to_owned()),
+        kind: Some(ArrangementKind::Positional),
+        configuration: None,
+        overrides: Overrides {
+            parameters: BTreeMap::from([(
+                parameter_id(1),
+                length_override(Some("25[mm]"), Some(25.0)),
+            )]),
+            ..Overrides::default()
+        },
+        appearances: Vec::new(),
+        moves: Vec::new(),
+        nested: Vec::new(),
+        unstated: None,
+        native_ref: None,
+    }];
+    document.design.scopes[0].active_arrangements =
+        BTreeSet::<ArrangementId>::from([id("arrangement", 1)]);
+
+    let parameters = document.configured_parameters(&scope(), None).unwrap();
+    assert_eq!(parameters[&parameter_id(1)].value, Some(number(25.0)));
+    assert!(parameters[&parameter_id(1)].overridden);
+    assert_eq!(parameters[&parameter_id(3)].value, Some(number(30.0)));
+    assert!(!parameters[&parameter_id(3)].overridden);
+
+    let features = document.configured_feature_states(&scope(), None).unwrap();
+    assert_eq!(features[&feature_id(1)].suppressed, Some(false));
+    assert_eq!(features[&feature_id(2)].suppressed, Some(true));
+    assert_eq!(features[&feature_id(3)].suppressed, None);
 }

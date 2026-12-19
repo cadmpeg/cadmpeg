@@ -3,24 +3,31 @@
 
 use super::options::{self, BooleanAt};
 use super::{error, picks, warning, Site};
-use crate::design::construction::{InputReference, Relation};
+use std::collections::BTreeSet;
+
+use super::super::frames;
+use super::super::records::DesignRecords;
+use crate::design::construction::{kinds, Construction, FrameValue, InputReference, Relation};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
 use crate::design::names::{GenerationRole, HoleFaceRole, TopoName};
 use crate::design::ops::datum::DatumElement;
 use crate::design::ops::dressup::{
-    Along, BlendControls, Bore, Chamfer, ChamferSize, ConicShape, Decal, Dome, Draft, DraftAngle,
-    Emboss, Fillet, FilletProfile, FilletSet, FilletSize, Hole, HoleBottom, HoleHead,
+    Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSize, ConicShape, Decal, Dome, Draft,
+    DraftAngle, Emboss, Fillet, FilletProfile, FilletSet, FilletSize, Hole, HoleBottom, HoleHead,
     HolePositions, HoleShape, Offset, OffsetResult, RoundSide, Setbacks, ShellFeature, SlotLength,
     StageHole, StationAt, Stations, Thicken, Thread, ThreadLength, ThreadSpec, Transition,
     TransitionKind,
 };
 use crate::design::ops::shared::Limit;
-use crate::design::selection::{DatumPart, PickTarget, PrincipalEntity};
+use crate::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane, SpatialCurve};
+use crate::design::selection::{
+    DatumPart, OrderedSelection, PickTarget, Picked, PrincipalEntity, SetSelection,
+};
+use crate::math::{Point3, Vector3};
 use crate::report::check::Finding;
 use crate::scalar::PositiveLength;
-
-use super::super::records::DesignRecords;
+use crate::units::FinitePoint2;
 
 pub(super) fn check_fillet(site: Site<'_, '_>, fillet: &Fillet, findings: &mut Vec<Finding>) {
     if fillet.sets.is_empty() {
@@ -525,82 +532,26 @@ pub(super) fn check_hole(
 ) {
     match &hole.positions {
         HolePositions::Points { points, centers } => {
-            let whole = picks::named(points).is_some_and(|picks| {
-                picks
-                    .iter()
-                    .any(|pick| matches!(pick.target, PickTarget::Sketch(_)))
-            });
-            if centers.is_some() && !whole && picks::named(points).is_some() {
-                error(
-                    findings,
-                    site.entity,
-                    crate::rule!("design.holepositions-points-centers-present-where-no", "HolePositions::Points.centers is present where no pick targets a whole sketch"),
-                );
-            }
-            let allowed = |class| picks::is_point(class) || class == picks::Class::Sketch;
-            if let Some(class) = picks::refused(points, allowed) {
-                error(
-                    findings,
-                    site.entity,
-                    crate::rule!(
-                        "design.holepositions-points-picks-not-point-sketch",
-                        "HolePositions::Points picks {class}, not a point or a sketch"
-                    ),
-                );
-            }
-            let no_point = picks::named(points).unwrap_or_default().iter().any(|pick| {
-                super::sketches::picks_no_point(index, &pick.target)
-                    || picks_no_datum_point(index, &pick.target)
-                    || matches!(
-                        pick.target,
-                        PickTarget::SketchFrame { entity, .. } if entity != PrincipalEntity::Origin
-                    )
-            });
-            if no_point {
-                error(
-                    findings,
-                    site.entity,
-                    crate::rule!("design.holepositions-points-picks-sketch-entity-datum", "HolePositions::Points picks a sketch entity, a datum, or a sketch frame entity that is no point"),
-                );
-            }
+            check_hole_points(index, site, points, centers.as_ref(), findings);
         }
         HolePositions::Placed(placed) => {
-            if placed.is_empty() {
-                error(
-                    findings,
-                    site.entity,
-                    crate::rule!(
-                        "design.holepositions-placed-holds-no-construction",
-                        "HolePositions::Placed holds no construction"
-                    ),
-                );
-            }
-            if let Some(start) = &hole.start {
-                let restates = placed.iter().flat_map(|c| &c.inputs).any(|input| {
-                    let coincident = input
-                        .role
-                        .as_ref()
-                        .is_some_and(|role| role.relation == Relation::Coincident);
-                    let same = match &input.reference {
-                        Some(InputReference::Picks(selection)) => {
-                            picks::named(selection).is_some()
-                                && picks::named(selection) == picks::named(start)
-                        }
-                        _ => false,
-                    };
-                    coincident && same
-                });
-                if restates {
-                    error(
-                        findings,
-                        site.entity,
-                        crate::rule!(
-                            "design.placed-hole-position-coincident-hole-start",
-                            "a placed hole position is Coincident with Hole.start, which states it"
-                        ),
-                    );
-                }
-            }
+            check_hole_placed(site, hole.start.as_ref(), placed, findings);
+        }
+        HolePositions::PointsAndPlaced {
+            points,
+            centers,
+            placed,
+        } => {
+            check_hole_points(index, site, points, centers.as_ref(), findings);
+            check_hole_placed(site, hole.start.as_ref(), placed, findings);
+            check_hole_points_placed_agreement(
+                index,
+                site,
+                points,
+                centers.as_ref(),
+                placed,
+                findings,
+            );
         }
     }
     check_hole_shape(site, &hole.shape, hole.extent.as_ref(), findings);
@@ -619,6 +570,328 @@ pub(super) fn check_hole(
     }
     options::check_targets(index, site, hole.targets.as_ref(), findings);
     check_series(index, site, hole, findings);
+}
+
+fn check_hole_points(
+    index: &DesignRecords<'_>,
+    site: Site<'_, '_>,
+    points: &OrderedSelection,
+    centers: Option<&BTreeSet<CenterSource>>,
+    findings: &mut Vec<Finding>,
+) {
+    let whole = picks::named(points).is_some_and(|picks| {
+        picks
+            .iter()
+            .any(|pick| matches!(pick.target, PickTarget::Sketch(_)))
+    });
+    if centers.is_some() && !whole && picks::named(points).is_some() {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.holepositions-points-centers-present-where-no",
+                "HolePositions::Points.centers is present where no pick targets a whole sketch"
+            ),
+        );
+    }
+    let allowed = |class| picks::is_point(class) || class == picks::Class::Sketch;
+    if let Some(class) = picks::refused(points, allowed) {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.holepositions-points-picks-not-point-sketch",
+                "HolePositions::Points picks {class}, not a point or a sketch"
+            ),
+        );
+    }
+    let no_point = picks::named(points).unwrap_or_default().iter().any(|pick| {
+        super::sketches::picks_no_point(index, &pick.target)
+            || picks_no_datum_point(index, &pick.target)
+            || matches!(
+                pick.target,
+                PickTarget::SketchFrame { entity, .. } if entity != PrincipalEntity::Origin
+            )
+    });
+    if no_point {
+        error(
+            findings,
+            site.entity,
+            crate::rule!("design.holepositions-points-picks-sketch-entity-datum", "HolePositions::Points picks a sketch entity, a datum, or a sketch frame entity that is no point"),
+        );
+    }
+}
+
+fn check_hole_placed(
+    site: Site<'_, '_>,
+    start: Option<&SetSelection>,
+    placed: &[Construction<kinds::Point>],
+    findings: &mut Vec<Finding>,
+) {
+    if placed.is_empty() {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.holepositions-placed-holds-no-construction",
+                "HolePositions::Placed holds no construction"
+            ),
+        );
+    }
+    if let Some(start) = start {
+        let restates = placed.iter().flat_map(|c| &c.inputs).any(|input| {
+            let coincident = input
+                .role
+                .as_ref()
+                .is_some_and(|role| role.relation == Relation::Coincident);
+            let same = match &input.reference {
+                Some(InputReference::Picks(selection)) => {
+                    picks::named(selection).is_some()
+                        && picks::named(selection) == picks::named(start)
+                }
+                _ => false,
+            };
+            coincident && same
+        });
+        if restates {
+            error(
+                findings,
+                site.entity,
+                crate::rule!(
+                    "design.placed-hole-position-coincident-hole-start",
+                    "a placed hole position is Coincident with Hole.start, which states it"
+                ),
+            );
+        }
+    }
+}
+
+fn check_hole_points_placed_agreement(
+    index: &DesignRecords<'_>,
+    site: Site<'_, '_>,
+    points: &OrderedSelection,
+    centers: Option<&BTreeSet<CenterSource>>,
+    placed: &[Construction<kinds::Point>],
+    findings: &mut Vec<Finding>,
+) {
+    let Some(picks) = picks::named(points) else {
+        return;
+    };
+    let Some(hole_frame) = frames::values_frame(index, site.feature, None) else {
+        return;
+    };
+    let mut placed_points = Vec::with_capacity(placed.len());
+    for construction in placed {
+        let Some(resolved) = construction.resolved else {
+            return;
+        };
+        let Some(point) = frames::point(hole_frame, resolved.get()) else {
+            return;
+        };
+        placed_points.push(point);
+    }
+    let mut selected_points = Vec::new();
+    let mut has_whole_sketch = false;
+    for pick in picks {
+        let Some(resolved) = resolve_pick_points(index, pick, centers, &mut has_whole_sketch)
+        else {
+            return;
+        };
+        selected_points.extend(resolved);
+    }
+    let tol = index.ir.tolerances.linear.get();
+    let agrees = if selected_points.len() != placed_points.len() {
+        false
+    } else if !has_whole_sketch {
+        selected_points
+            .iter()
+            .zip(&placed_points)
+            .all(|(selected, placed)| selected.distance(*placed) <= tol)
+    } else {
+        points_match_bijection(&selected_points, &placed_points, tol)
+    };
+    if !agrees {
+        error(
+            findings,
+            site.entity,
+            crate::rule!(
+                "design.holepositions-points-and-placed-disagree",
+                "HolePositions::PointsAndPlaced selected locations disagree with placed constructions"
+            ),
+        );
+    }
+}
+
+fn sketch_point_to_3d(frame: &FrameValue, point: FinitePoint2) -> Point3 {
+    let p = point.get();
+    let d = Vector3::from(frame.x_axis).scale(p.u) + Vector3::from(frame.y_axis).scale(p.v);
+    let o = frame.origin.get();
+    Point3::new(o.x + d.x, o.y + d.y, o.z + d.z)
+}
+
+fn resolve_pick_points(
+    index: &DesignRecords<'_>,
+    pick: &Picked,
+    centers: Option<&BTreeSet<CenterSource>>,
+    has_whole_sketch: &mut bool,
+) -> Option<Vec<Point3>> {
+    match &pick.target {
+        PickTarget::SketchEntity(entity_id) => {
+            let entity = index.sketch_entities.get(entity_id.as_str())?;
+            let curve = match &entity.definition {
+                EntityDefinition::Free(curve) => curve,
+                EntityDefinition::Defined {
+                    solved: Some(curve),
+                    ..
+                } => curve,
+                EntityDefinition::Defined { solved: None, .. } => return None,
+            };
+            let sketch = index.sketches.get(entity.sketch.as_str())?;
+            let owner_frame = frames::values_frame(index, sketch.owner.as_str(), None)?;
+            match curve {
+                PlanarCurve::Point(pt2) => {
+                    let SketchPlane::Placed(plane) = &sketch.plane else {
+                        return None;
+                    };
+                    let frame = plane.resolved.as_ref()?;
+                    let pt3 = frames::point(owner_frame, sketch_point_to_3d(frame, *pt2))?;
+                    Some(vec![pt3])
+                }
+                PlanarCurve::Spatial(SpatialCurve::Point(pt3)) => {
+                    Some(vec![frames::point(owner_frame, pt3.get())?])
+                }
+                _ => None,
+            }
+        }
+        PickTarget::SpatialSketchEntity(entity_id) => {
+            let entity = index.spatial_sketch_entities.get(entity_id.as_str())?;
+            let curve = match &entity.definition {
+                EntityDefinition::Free(curve) => curve,
+                EntityDefinition::Defined {
+                    solved: Some(curve),
+                    ..
+                } => curve,
+                EntityDefinition::Defined { solved: None, .. } => return None,
+            };
+            let SpatialCurve::Point(pt3) = curve else {
+                return None;
+            };
+            let sketch = index.spatial_sketches.get(entity.sketch.as_str())?;
+            let owner_frame = frames::values_frame(index, sketch.owner.as_str(), None)?;
+            Some(vec![frames::point(owner_frame, pt3.get())?])
+        }
+        PickTarget::Sketch(sketch_id) => {
+            *has_whole_sketch = true;
+            let sketch = index.sketches.get(sketch_id.as_str())?;
+            let SketchPlane::Placed(plane) = &sketch.plane else {
+                return None;
+            };
+            let frame = plane.resolved.as_ref()?;
+            let owner_frame = frames::values_frame(index, sketch.owner.as_str(), None)?;
+            let want_points = centers.is_none_or(|c| c.contains(&CenterSource::Points));
+            let want_circles = centers.is_some_and(|c| c.contains(&CenterSource::Circles));
+            let want_arcs = centers.is_some_and(|c| c.contains(&CenterSource::Arcs));
+            let mut out = Vec::new();
+            for entity in index.sketch_entities_of(sketch_id.as_str()) {
+                let curve = match &entity.definition {
+                    EntityDefinition::Free(curve) => curve,
+                    EntityDefinition::Defined {
+                        solved: Some(curve),
+                        ..
+                    } => curve,
+                    EntityDefinition::Defined { solved: None, .. } => return None,
+                };
+                match curve {
+                    PlanarCurve::Point(pt) if want_points => {
+                        out.push(frames::point(owner_frame, sketch_point_to_3d(frame, *pt))?);
+                    }
+                    PlanarCurve::Circle { center, .. } if want_circles => {
+                        out.push(frames::point(
+                            owner_frame,
+                            sketch_point_to_3d(frame, *center),
+                        )?);
+                    }
+                    PlanarCurve::Arc { center, .. } if want_arcs => {
+                        out.push(frames::point(
+                            owner_frame,
+                            sketch_point_to_3d(frame, *center),
+                        )?);
+                    }
+                    PlanarCurve::Spatial(SpatialCurve::Point(pt3)) if want_points => {
+                        out.push(frames::point(owner_frame, pt3.get())?);
+                    }
+                    _ => {}
+                }
+            }
+            Some(out)
+        }
+        PickTarget::SketchFrame {
+            sketch: sketch_id,
+            entity: PrincipalEntity::Origin,
+        } => {
+            let sketch = index.sketches.get(sketch_id.as_str())?;
+            let SketchPlane::Placed(plane) = &sketch.plane else {
+                return None;
+            };
+            let frame = plane.resolved.as_ref()?;
+            let owner_frame = frames::values_frame(index, sketch.owner.as_str(), None)?;
+            Some(vec![frames::point(owner_frame, frame.origin.get())?])
+        }
+        PickTarget::Datum { feature, part } => {
+            let record = index.features.get(feature.as_str())?;
+            let FeatureOperation::Datum(datum) = &record.definition.operation else {
+                return None;
+            };
+            let DatumElement::Points(points) = &datum.element else {
+                return None;
+            };
+            let construction = match part {
+                None => (points.len() == 1).then(|| &points[0])?,
+                Some(DatumPart::Point(idx)) => points.get(usize::try_from(*idx).ok()?)?,
+                Some(DatumPart::Principal(_)) => return None,
+            };
+            let resolved = construction.resolved?;
+            let owner_frame = frames::values_frame(index, feature.as_str(), None)?;
+            Some(vec![frames::point(owner_frame, resolved.get())?])
+        }
+        PickTarget::Principal {
+            entity: PrincipalEntity::Origin,
+            container: None,
+        } => Some(vec![Point3::new(0.0, 0.0, 0.0)]),
+        _ => None,
+    }
+}
+
+fn points_match_bijection(selected: &[Point3], placed: &[Point3], tol: f64) -> bool {
+    fn augment(
+        u: usize,
+        selected: &[Point3],
+        placed: &[Point3],
+        tol: f64,
+        visited: &mut [bool],
+        matched: &mut [Option<usize>],
+    ) -> bool {
+        for (v, p) in placed.iter().enumerate() {
+            if visited[v] || selected[u].distance(*p) > tol {
+                continue;
+            }
+            visited[v] = true;
+            if matched[v].is_none_or(|prev| augment(prev, selected, placed, tol, visited, matched))
+            {
+                matched[v] = Some(u);
+                return true;
+            }
+        }
+        false
+    }
+    let mut matched = vec![None; placed.len()];
+    for u in 0..selected.len() {
+        let mut visited = vec![false; placed.len()];
+        if !augment(u, selected, placed, tol, &mut visited, &mut matched) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether a pick targets a datum, or a part of one, that its feature's

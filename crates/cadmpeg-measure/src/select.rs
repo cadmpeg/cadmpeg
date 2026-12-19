@@ -28,6 +28,10 @@ pub struct Selection {
     /// Each places the definition that owns the next, and the last places
     /// the owner of `occurrence`.
     pub occurrence_above: Vec<OccurrenceId>,
+    /// Enumerate every placed instance of the root definition's bodies
+    /// (and unlisted bodies), placing each by its occurrence chain and its
+    /// own transform. Mutually exclusive with `occurrence`.
+    pub instances: bool,
     /// Measure every face in scope.
     pub all_faces: bool,
     /// Measure every edge in scope.

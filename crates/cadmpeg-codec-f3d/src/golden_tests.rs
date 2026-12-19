@@ -1023,11 +1023,8 @@ fn an_edit_survives_the_patch_writer() {
                     .expect("a finite position is a point"),
                 );
                 let mut projection_notes = Vec::new();
-                crate::decode::geometry_admission::project_line_endpoints(
-                    ir,
-                    &mut projection_notes,
-                )
-                .expect("the edited line endpoints are admitted");
+                crate::geometry_admission::project_line_endpoints(ir, &mut projection_notes)
+                    .expect("the edited line endpoints are admitted");
                 true
             },
             |outcome| match outcome {
@@ -1052,10 +1049,12 @@ fn an_edit_survives_the_patch_writer() {
                             "fixture `{name}`: the patched container decodes to a different document: {mismatch}"
                         );
                     }
+                    // The decode states each opened gap as its vertex's
+                    // tolerance, which enters the measures' model tolerance.
                     if let Some(report) =
-                        measures_decide(name, edited).expect("the fixture is measured")
+                        measures_decide(name, &expected).expect("the fixture is measured")
                     {
-                        measures_agree_with(name, edited, report, round_trip.ir())
+                        measures_agree_with(name, &expected, report, round_trip.ir())
                             .expect("the round trip keeps its measured geometry");
                         measured_count += 1;
                     }
@@ -1238,7 +1237,7 @@ fn a_point_only_patch_writes_dependent_line_parameters() {
                 let mut expected = edited.clone();
                 let mut projection_notes = Vec::new();
                 assert_eq!(
-                    crate::decode::geometry_admission::project_line_endpoints(
+                    crate::geometry_admission::project_line_endpoints(
                         &mut expected,
                         &mut projection_notes,
                     )

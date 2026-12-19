@@ -96,6 +96,7 @@ pub(super) fn base(
             &cadmpeg_ir::codec_id!("f3d"),
             source.scope.kind_name(),
         )?,
+        marker: None,
         native_options: NativeOptions::from([(
             cadmpeg_ir::codec_name!("f3d:body_entity_suffixes"),
             NativeOption::List(suffixes),

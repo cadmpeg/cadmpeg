@@ -63,7 +63,8 @@ pub(in crate::inspect) struct DiffSummary {
     len_b: u64,
     /// Count of differing bytes inside the compared prefix.
     differing: u64,
-    /// Differing spans after coalescing, in offset order.
+    pub(super) run_count: usize,
+    /// Requested prefix of the coalesced spans, in offset order.
     runs: Vec<DiffRun>,
 }
 
@@ -109,9 +110,11 @@ impl DiffSummary {
 /// Two differing spans separated by `gap` or fewer equal bytes are reported as
 /// one run, so a changed multi-field record reads as a single region instead of
 /// one run per byte.
-pub(super) fn compare(a: &[u8], b: &[u8], gap: u64) -> DiffSummary {
+pub(super) fn compare(a: &[u8], b: &[u8], gap: u64, limit: super::CountLimit) -> DiffSummary {
     let compared = a.len().min(b.len());
     let mut runs: Vec<DiffRun> = Vec::new();
+    let mut run_count = 0;
+    let mut last_end = 0;
     let mut differing = 0u64;
     for offset in 0..compared {
         if a[offset] == b[offset] {
@@ -119,19 +122,23 @@ pub(super) fn compare(a: &[u8], b: &[u8], gap: u64) -> DiffSummary {
         }
         differing += 1;
         let offset = cadmpeg_core::decode::u64_from_index(offset);
-        match runs.last_mut() {
-            Some(last) => match last.end().checked_add(gap) {
-                Some(end) if offset <= end => last.extend_to(offset),
-                None => last.extend_to(offset),
-                Some(_) => runs.push(DiffRun::single(offset)),
-            },
-            None => runs.push(DiffRun::single(offset)),
+        if run_count == 0 || offset - last_end > gap {
+            run_count += 1;
+            if limit.is_none_or(|max| runs.len() < max.get()) {
+                runs.push(DiffRun::single(offset));
+            }
+        } else if runs.len() == run_count {
+            if let Some(last) = runs.last_mut() {
+                last.extend_to(offset);
+            }
         }
+        last_end = offset + 1;
     }
     DiffSummary {
         len_a: cadmpeg_core::decode::u64_from_index(a.len()),
         len_b: cadmpeg_core::decode::u64_from_index(b.len()),
         differing,
+        run_count,
         runs,
     }
 }
@@ -155,7 +162,7 @@ mod tests {
 
     #[test]
     fn identical_inputs_produce_no_runs() {
-        let summary = compare(b"abcd", b"abcd", 0);
+        let summary = compare(b"abcd", b"abcd", 0, None);
         assert!(summary.identical());
         assert_eq!(summary.differing, 0);
         assert_eq!(summary.first(), None);
@@ -164,7 +171,7 @@ mod tests {
 
     #[test]
     fn a_length_difference_alone_is_not_identical() {
-        let summary = compare(b"abcd", b"abcdef", 0);
+        let summary = compare(b"abcd", b"abcdef", 0, None);
         assert!(!summary.identical());
         assert_eq!(summary.compared(), 4);
         assert_eq!(summary.differing, 0);
@@ -175,7 +182,7 @@ mod tests {
     #[test]
     fn reports_the_first_difference_and_each_byte_at_gap_zero() {
         // Differ at offsets 1 and 3 only.
-        let summary = compare(b"abcde", b"aXcYe", 0);
+        let summary = compare(b"abcde", b"aXcYe", 0, None);
         assert_eq!(summary.first(), Some(1));
         assert_eq!(summary.differing, 2);
         assert_eq!(summary.runs, [DiffRun::single(1), DiffRun::single(3),]);
@@ -184,27 +191,40 @@ mod tests {
     #[test]
     fn coalesces_spans_separated_by_at_most_the_gap() {
         // Differ at 1 and 3, so one equal byte lies between them.
-        let summary = compare(b"abcde", b"aXcYe", 1);
+        let summary = compare(b"abcde", b"aXcYe", 1, None);
         assert_eq!(summary.differing, 2);
         assert_eq!(summary.runs, [run(1, 3)]);
 
         // Differ at 0 and 4, so three equal bytes lie between them.
-        let wide = compare(b"abcde", b"XbcdY", 1);
+        let wide = compare(b"abcde", b"XbcdY", 1, None);
         assert_eq!(wide.runs, [DiffRun::single(0), DiffRun::single(4),]);
-        let merged = compare(b"abcde", b"XbcdY", 3);
+        let merged = compare(b"abcde", b"XbcdY", 3, None);
         assert_eq!(merged.runs, [run(0, 5)]);
     }
 
     #[test]
     fn a_run_of_adjacent_differences_merges_at_any_gap() {
-        let summary = compare(&[0, 0, 0, 0], &[0, 1, 2, 3], 0);
+        let summary = compare(&[0, 0, 0, 0], &[0, 1, 2, 3], 0, None);
         assert_eq!(summary.runs, [run(1, 3)]);
         assert_eq!(summary.differing, 3);
     }
 
     #[test]
+    fn limited_runs_still_count_coalesced_differences_after_the_prefix() {
+        let summary = compare(
+            b"abcdefghij",
+            b"XXcdXfXhiX",
+            1,
+            std::num::NonZeroUsize::new(1),
+        );
+        assert_eq!(summary.runs(), &[run(0, 2)]);
+        assert_eq!(summary.run_count, 3);
+        assert_eq!(summary.differing(), 5);
+    }
+
+    #[test]
     fn empty_inputs_compare_cleanly() {
-        let summary = compare(&[], &[], 0);
+        let summary = compare(&[], &[], 0, None);
         assert!(summary.identical());
         assert_eq!(summary.compared(), 0);
     }

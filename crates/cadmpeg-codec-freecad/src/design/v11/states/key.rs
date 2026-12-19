@@ -6,10 +6,9 @@
 //! replaced by a placeholder. Two values of one type have equal keys exactly
 //! when their wire values are equal after these replacements.
 
-use std::collections::HashMap;
 use std::fmt;
 
-use cadmpeg_core::serde_erase::{serialize_with, ErasedSerialize};
+use super::IdMap;
 use cadmpeg_core::CodecError;
 use serde::ser::{self, Serialize};
 
@@ -20,7 +19,7 @@ pub(super) type Open<'a> = &'a dyn Fn(&str) -> Option<usize>;
 /// order it names them.
 pub(super) struct Key<'a> {
     out: Vec<u8>,
-    map: &'a HashMap<String, String>,
+    map: &'a IdMap,
     open: Option<Open<'a>>,
     held: Vec<usize>,
     skip: &'a [&'a str],
@@ -32,7 +31,7 @@ pub(super) struct Key<'a> {
 }
 
 impl<'a> Key<'a> {
-    pub(super) fn new(map: &'a HashMap<String, String>, open: Option<Open<'a>>) -> Self {
+    pub(super) fn new(map: &'a IdMap, open: Option<Open<'a>>) -> Self {
         Self {
             out: Vec::new(),
             map,
@@ -48,7 +47,7 @@ impl<'a> Key<'a> {
 
     /// A key that also records each string the map holds no image for: the
     /// key stays the same until the map gains an image for one of them.
-    pub(super) fn recording_misses(map: &'a HashMap<String, String>) -> Self {
+    pub(super) fn recording_misses(map: &'a IdMap) -> Self {
         Self {
             missed: Some(Vec::new()),
             ..Self::new(map, None)
@@ -77,12 +76,13 @@ impl<'a> Key<'a> {
     /// Append `value` without its top-level fields `skip`.
     pub(super) fn value(
         &mut self,
-        value: &dyn ErasedSerialize,
+        value: &impl Serialize,
         skip: &'a [&'a str],
     ) -> Result<(), CodecError> {
         self.skip = skip;
         self.depth = 0;
-        serialize_with(&mut *self, |adapter| value.erased_serialize(adapter.0))
+        value
+            .serialize(self)
             .map_err(|error| CodecError::malformed(error.to_string()))
     }
 

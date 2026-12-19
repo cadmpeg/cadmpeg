@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::HashMap;
 use super::{
     bounded_pcurve_range, close_radial_rings, edge_endpoint_uses, is_identity,
     normalize_occt_curve_range, normalize_pcurve_parameter_range, occurrence_label,
@@ -21,7 +22,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use std::collections::HashMap;
 use std::io::Cursor;
 
 const EPS_RANGE_PAD: f64 = 1.0e-11;
@@ -1062,9 +1062,7 @@ Co 1001000 +2 0 *
         Some(0.25)
     );
     let namespace = result.ir().native.namespace("fcstd").expect("native");
-    let census = namespace
-        .arena_as::<crate::native::CarrierCensusRecord>("carrier_census")
-        .expect("carrier census");
+    let census = crate::test_support::carrier_census(result.ir());
     assert_eq!(census.len(), 1);
     assert_eq!(census[0].topology_version, 1);
     assert_eq!(census[0].curves_2d["line"], 3);

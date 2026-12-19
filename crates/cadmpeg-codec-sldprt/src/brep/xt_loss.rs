@@ -7,6 +7,7 @@ use cadmpeg_parasolid::xt::driver::XtStats;
 use cadmpeg_parasolid::xt::issue::{
     exhausted_phases, intersection_rejection_message, XtLoss, XtProjectIssue,
 };
+use cadmpeg_parasolid::xt::topology::FaceLoopFailure;
 
 use crate::loss::SldprtLossCode;
 
@@ -39,9 +40,9 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
         | XtLoss::IntersectionOffEdgeBoundaryAssumed { .. }
         | XtLoss::IntersectionChartCountAssumed { .. } => Code::GeometryCarrierAssumed,
         XtLoss::CarrierPolylineNotTransferred { .. }
-        | XtLoss::CarrierMeshNotTransferred { .. }
         | XtLoss::IntersectionRecordUnresolved { .. }
         | XtLoss::IntersectionIdentityDuplicated { .. } => Code::GeometryCarrierNotTransferred,
+        XtLoss::CarrierMeshNotTransferred { .. } => Code::GeometryMeshBodyNotTransferred,
         XtLoss::SurfaceCurveParametersUnconverted { .. }
         | XtLoss::SurfaceCurveUnserialized { .. } => Code::GeometryPcurveNotTransferred,
         XtLoss::IntersectionLimitAbsent { .. } => Code::GeometryIntersectionTerminatorAbsent,
@@ -68,6 +69,10 @@ pub(super) fn xt_loss(fact: &XtLoss) -> Option<LossNote> {
 /// Maps one shared projection decision to the SLDPRT loss vocabulary.
 pub(super) fn project_issue_loss(issue: &XtProjectIssue) -> LossNote {
     let code = match issue {
+        XtProjectIssue::FaceLoopUnresolved {
+            failure: FaceLoopFailure::LoopChainCut { .. },
+            ..
+        } => SldprtLossCode::TopologyLoopChainCut,
         XtProjectIssue::LoopRingUnresolved { .. }
         | XtProjectIssue::FaceLoopUnresolved { .. }
         | XtProjectIssue::FaceBoundaryUnstated { .. } => SldprtLossCode::TopologyNotTransferred,

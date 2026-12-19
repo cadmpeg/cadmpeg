@@ -491,7 +491,7 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
              writes with its own values: iges:presentation:display-attributes#D1",
             "the IGES write omits 1 native record(s) of `iges` arena \
              `product_occurrence_expansion` which the bounded semantic writer does not \
-             regenerate: iges:product:occurrence-expansion#state",
+             regenerate",
         ]
     );
     let round_trip = IgesCodec

@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ops::dressup::{
@@ -12,17 +11,44 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::body::{Source, MM_PER_CM};
 use super::read::Read;
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignParameterScope;
-use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
+use crate::records::feature::thread::DesignThreadConstruction;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 mod helix_hand;
+
+pub(super) fn result_scope<'a>(
+    hole: &'a DesignParameterScope,
+    scopes: &'a [DesignParameterScope],
+) -> Option<&'a DesignParameterScope> {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    if hole.kind() != DesignFeatureKind::Hole {
+        return None;
+    }
+    let stream = native_stream(&hole.id)?;
+    let mut threads = scopes.iter().filter(|scope| {
+        native_stream(&scope.id) == Some(stream)
+            && scope
+                .thread_construction()
+                .and_then(|stored| stored.form.hole_reference())
+                .is_some_and(|reference| reference.value.get() == hole.record_index)
+    });
+    let thread = threads.next()?;
+    (threads.next().is_none()
+        && hole.history_state_id().is_some()
+        && thread.previous_history_state_id() == hole.history_state_id()
+        && thread.history_state_id().is_some()
+        && !hole.output_bodies.is_empty()
+        && thread.output_bodies == hole.output_bodies)
+        .then_some(thread)
+}
 
 /// A thread of the faces of its groups. A thread that names a hole is the
 /// hole's (`of_hole`).
@@ -94,7 +120,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    if stored.external() != Some(false) {
+    if stored.external() == Some(false) {
+        hole.native_options.extend(flank_angle(stored));
+    } else {
         hole.native_options.extend(options(stored));
     }
 }
@@ -105,29 +133,32 @@ fn detail(
     scope: &DesignParameterScope,
     source: &mut Source<'_>,
 ) {
-    let starts_off = matches!(stored.form, DesignThreadForm::CompactExtended(_))
-        && source
-            .read
-            .local_owner(scope, 0)
-            .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
+    let starts_off = source
+        .read
+        .local_owner(scope, 0)
+        .is_some_and(|owner| owner.evaluated_value().get() > 0.0);
     if starts_off {
         source.unstated("the start of the thread");
-    }
-    let mut text = format!(
-        "its thread {} retains its flank angle of {} degrees in its native construction; its groove profile table is unresolved",
-        scope.id,
-        stored.angle.degrees(),
-    );
-    if stored.external().is_none() {
-        text.push_str("; its side is unread");
     }
     let hand = stored
         .extended
         .as_ref()
         .and_then(|extended| extended.right_handed);
-    if hand.is_none() {
-        text.push_str("; its hand is unread");
+    let mut unread = Vec::new();
+    if stored.external().is_none() {
+        unread.push("its side");
     }
+    if hand.is_none() {
+        unread.push("its hand");
+    }
+    if unread.is_empty() {
+        return;
+    }
+    let text = format!(
+        "its thread {} does not state {}; the thread specification leaves it unread",
+        scope.id,
+        unread.join(" or "),
+    );
     source.assume(F3dLossCode::ThreadDetailNative, text);
 }
 
@@ -218,13 +249,24 @@ fn extent(
 }
 
 fn options(stored: &DesignThreadConstruction) -> NativeOptions {
-    stored
-        .external()
+    let mut options = flank_angle(stored);
+    options.extend(stored.external().into_iter().map(|external| {
+        (
+            cadmpeg_ir::codec_name!("f3d:external"),
+            NativeOption::Bool(Dimension::Literal(external)),
+        )
+    }));
+    options
+}
+
+/// The stored angle between the flanks, in radians.
+fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
+    Angle::new(stored.angle.degrees().to_radians())
         .into_iter()
-        .map(|external| {
+        .map(|angle| {
             (
-                cadmpeg_ir::codec_name!("f3d:external"),
-                NativeOption::Bool(Dimension::Literal(external)),
+                cadmpeg_ir::codec_name!("f3d:flank_angle"),
+                NativeOption::Angle(Dimension::Literal(angle)),
             )
         })
         .collect()
@@ -237,7 +279,7 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
             standard: stored.profile.clone(),
             kind: None,
             size: Some(Dimension::Literal(stored.designation.clone())),
-            class: stored.class().and_then(NonBlankString::new),
+            class: Some(stored.class.clone()),
         }),
         major_diameter: millimetres(stored.diameters.major()),
         minor_diameter: millimetres(stored.diameters.minor()),

@@ -9,11 +9,73 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use serde_json::{Map, Value};
 
+// resource-cap: MAX_OCCURRENCE_PATH_DEPTH = N
+const MAX_OCCURRENCE_PATH_DEPTH: usize = 64;
+// resource-cap: MAX_OCCURRENCE_PATHS = N
+const MAX_OCCURRENCE_PATHS: usize = 100_000;
+
+struct OccurrenceEdge {
+    id: u64,
+    component: u64,
+    hidden: bool,
+}
+
 pub(super) struct AssemblyPlan {
     pub components: BTreeMap<cadmpeg_ir::ids::ProductDefinitionId, u64>,
     pub occurrences: BTreeMap<cadmpeg_ir::ids::OccurrenceId, u64>,
     pub component_records: Vec<Value>,
     pub occurrence_records: Vec<Value>,
+    pub has_grounded_occurrence: bool,
+    pub hidden_occurrences: Vec<Vec<u64>>,
+}
+
+fn hidden_occurrence_paths(
+    edges_by_parent: &BTreeMap<u64, Vec<OccurrenceEdge>>,
+    hidden_count: usize,
+) -> Result<Vec<Vec<u64>>, cadmpeg_core::CodecError> {
+    if hidden_count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut found = std::collections::BTreeSet::new();
+    let mut paths = Vec::new();
+    let mut stack = vec![(0_u64, Vec::new())];
+    let mut placements = 0;
+    while let Some((parent, path)) = stack.pop() {
+        for edge in edges_by_parent.get(&parent).into_iter().flatten().rev() {
+            if path.len() == MAX_OCCURRENCE_PATH_DEPTH {
+                return Err(cadmpeg_core::CodecError::NotImplemented(
+                    "hidden occurrence path exceeds the placement depth limit".into(),
+                ));
+            }
+            placements += 1;
+            if placements > MAX_OCCURRENCE_PATHS {
+                return Err(cadmpeg_core::CodecError::NotImplemented(
+                    "hidden occurrence paths exceed the placement count limit".into(),
+                ));
+            }
+            if path.contains(&edge.id) {
+                return Err(cadmpeg_core::CodecError::NotImplemented(
+                    "hidden occurrence paths contain a component cycle".into(),
+                ));
+            }
+            let mut child_path = path.clone();
+            child_path.push(edge.id);
+            if edge.hidden {
+                found.insert(edge.id);
+                paths.push(child_path.clone());
+            }
+            if edges_by_parent.contains_key(&edge.component) {
+                stack.push((edge.component, child_path));
+            }
+        }
+    }
+    if found.len() != hidden_count {
+        return Err(cadmpeg_core::CodecError::NotImplemented(
+            "hidden occurrence is unreachable from the assembly root".into(),
+        ));
+    }
+    paths.sort_unstable();
+    Ok(paths)
 }
 
 impl AssemblyPlan {
@@ -36,6 +98,12 @@ impl AssemblyPlan {
             components.insert(root.clone(), 0);
         }
         for product in &ir.model.product_definitions {
+            if product.active == Some(false) || !product.instance_bodies.is_empty() {
+                return Err(cadmpeg_core::CodecError::NotImplemented(format!(
+                    "unsupported assembly state for product {}",
+                    product.id
+                )));
+            }
             if Some(&product.id) != root {
                 components.insert(
                     product.id.clone(),
@@ -49,16 +117,19 @@ impl AssemblyPlan {
                 continue;
             };
             for occurrence in &product.occurrences {
-                owners.insert(occurrence.clone(), owner);
+                if owners.insert(occurrence.clone(), owner).is_some() {
+                    return Err(cadmpeg_core::CodecError::NotImplemented(
+                        "occurrence has multiple owners".into(),
+                    ));
+                }
             }
         }
         let mut occurrences = BTreeMap::new();
         let mut occurrence_records = Vec::new();
+        let mut has_grounded_occurrence = false;
+        let mut edges_by_parent = BTreeMap::<u64, Vec<OccurrenceEdge>>::new();
         for occurrence in &ir.model.occurrences {
-            if occurrence.suppressed == Some(true)
-                || occurrence.visible == Some(false)
-                || !occurrence.overrides.is_empty()
-            {
+            if occurrence.suppressed == Some(true) || !occurrence.overrides.is_empty() {
                 return Err(cadmpeg_core::CodecError::NotImplemented(
                     "unsupported occurrence state".into(),
                 ));
@@ -75,7 +146,19 @@ impl AssemblyPlan {
                 cadmpeg_core::CodecError::NotImplemented("occurrence prototype missing".into())
             })?;
             let id = cadmpeg_core::decode::u64_from_index(occurrences.len() + 1);
-            occurrences.insert(occurrence.id.clone(), id);
+            if occurrences.insert(occurrence.id.clone(), id).is_some() {
+                return Err(cadmpeg_core::CodecError::NotImplemented(
+                    "occurrence identity is ambiguous".into(),
+                ));
+            }
+            edges_by_parent
+                .entry(parent)
+                .or_default()
+                .push(OccurrenceEdge {
+                    id,
+                    component,
+                    hidden: occurrence.visible == Some(false),
+                });
             let rows = occurrence.transform.unwrap_or_default().affine_rows();
             let matrix = [0, 1, 2, 3].map(|column| {
                 [
@@ -91,8 +174,16 @@ impl AssemblyPlan {
                 .iter()
                 .filter_map(|scope| scope.occurrences.get(&occurrence.id))
                 .any(|state| state.grounded == Some(true));
+            has_grounded_occurrence |= grounded;
             occurrence_records.push(json!({"id": id, "component": component, "parent": parent, "name": occurrence.name.as_deref().unwrap_or("Occurrence"), "transform": matrix, "grounded": grounded}));
         }
+        let hidden_count = ir
+            .model
+            .occurrences
+            .iter()
+            .filter(|occurrence| occurrence.visible == Some(false))
+            .count();
+        let hidden_occurrences = hidden_occurrence_paths(&edges_by_parent, hidden_count)?;
         let component_records = ir.model.product_definitions.iter().filter_map(|product| {
             let id = *components.get(&product.id)?;
             if id == 0 { return None; }
@@ -104,6 +195,8 @@ impl AssemblyPlan {
             occurrences,
             component_records,
             occurrence_records,
+            has_grounded_occurrence,
+            hidden_occurrences,
         })
     }
 }
@@ -287,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_suppressed_hidden_and_overridden_occurrences() {
+    fn refuses_suppressed_and_overridden_occurrences_and_maps_hidden_paths() {
         let mut ir = assembly_ir();
         ir.model.occurrences[0].suppressed = Some(true);
         assert!(matches!(
@@ -297,10 +390,8 @@ mod tests {
 
         let mut ir = assembly_ir();
         ir.model.occurrences[0].visible = Some(false);
-        assert!(matches!(
-            AssemblyPlan::build(&ir),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
+        let plan = AssemblyPlan::build(&ir).unwrap();
+        assert_eq!(plan.hidden_occurrences, [vec![1]]);
 
         let mut ir = assembly_ir();
         ir.model.occurrences[0]

@@ -3,12 +3,12 @@
 
 use super::shared_frames::rigid_transform_at;
 use crate::bytes::lp_utf16_bounded;
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::layout::{
     copy_paste_identity_source_prefix as copy_identity_prefix, copy_paste_prefix as copy_prefix,
     cut_paste_prefix as cut_prefix, indexed_design_record_header as indexed_header,
     paste_context_owner_tail as context_tail, paste_typed_context_owner_tail as typed_context_tail,
 };
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::occurrence_transfer::{
     DesignOccurrenceTransfer, DesignOccurrenceTransferSource, DesignPasteOwner, COMPONENT_TYPE,
     CONTEXT_TYPE, OWNER_TYPE,

@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used)]
 
 use super::{Cluster, SpaceMap, TypeTable};
+use crate::layout::{type_declaration, type_table_section_header};
 use crate::test_support::{cluster_and_map, type_table, Object};
 
 fn objects() -> Vec<Object> {
@@ -54,6 +55,54 @@ fn type_table_parses_declarations_and_compact_records() {
     assert_eq!(table.class_name(2, 0), Some("Alpha"));
     let empty = TypeTable::parse(&type_table(&[], &[])).unwrap();
     assert_eq!(empty.class_name(0, 0), None);
+}
+
+#[test]
+fn type_table_accepts_the_declaration_link_word() {
+    let mut bytes = type_table(&["Alpha", "Beta"], &[1, 0]);
+    // The `u16` at declaration offset 22 does not take part in the class rule.
+    bytes[20 + 22..20 + 24].copy_from_slice(&0x000e_u16.to_le_bytes());
+    let table = TypeTable::parse(&bytes).unwrap();
+    assert_eq!(table.class_name(0, 0), Some("Beta"));
+    assert_eq!(table.class_name(1, 0), Some("Alpha"));
+}
+
+#[test]
+fn type_table_accepts_an_earlier_relation_word() {
+    let mut bytes = type_table(&["Alpha", "Beta"], &[]);
+    let second = type_table_section_header::LEN
+        + type_declaration::LEN
+        + b"Alpha\0".len()
+        + 2
+        + b"x\0".len();
+    let word = second + type_declaration::RELATION_WORD;
+    bytes[word..word + 2].copy_from_slice(&0_u16.to_le_bytes());
+    let table = TypeTable::parse(&bytes).unwrap();
+    assert_eq!(table.class_name(0, 0), Some("Alpha"));
+    assert_eq!(table.class_name(1, 0), Some("Beta"));
+}
+
+#[test]
+fn type_table_counts_relation_words_at_or_above_their_own_index() {
+    let bytes = type_table(&["Alpha", "Beta"], &[]);
+    let second = type_table_section_header::LEN
+        + type_declaration::LEN
+        + b"Alpha\0".len()
+        + 2
+        + b"x\0".len();
+    for (at, value) in [
+        (type_table_section_header::LEN, 0_u16),
+        (second, 1),
+        (second, 2),
+        (second, u16::MAX - 1),
+    ] {
+        let mut later = bytes.clone();
+        let word = at + type_declaration::RELATION_WORD;
+        later[word..word + 2].copy_from_slice(&value.to_le_bytes());
+        let table = TypeTable::parse(&later).expect("relation word");
+        assert_eq!(table.finite_relations(), 1);
+        assert_eq!(table.class_name(1, 0), Some("Beta"));
+    }
 }
 
 #[test]
@@ -164,6 +213,21 @@ fn type_table_rejects_what_does_not_walk() {
     // The first name ends at declaration offset 30 + 6.
     no_terminator[20 + 30 + 5] = b'!';
     assert!(TypeTable::parse(&no_terminator).is_none());
+}
+
+#[test]
+fn paired_declaration_words_preserve_all_class_routes() {
+    use crate::test_support::type_table_with_declaration_words;
+
+    for words in [[0xffff, 0xffff, 0xffff], [0xffff, 0x000e, 0x000e]] {
+        let bytes =
+            type_table_with_declaration_words(&["Alpha", "Beta", "Gamma"], &[2, 0xffff], &words);
+        let table = TypeTable::parse(&bytes).unwrap();
+        assert_eq!(table.class_name(0, 0), Some("Gamma"));
+        assert_eq!(table.class_name(0, 0x2000), Some("Alpha"));
+        assert_eq!(table.class_name(1, 0), Some("Beta"));
+        assert_eq!(table.class_name(2, 0), Some("Gamma"));
+    }
 }
 
 #[test]

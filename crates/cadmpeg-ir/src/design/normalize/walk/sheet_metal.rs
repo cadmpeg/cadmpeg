@@ -292,6 +292,12 @@ impl Walk for SheetMetalKind {
                 size: _,
                 shape: _,
             } => corners.walk(into),
+            Self::CornerSeam {
+                corners,
+                seam: _,
+                relief: _,
+                rule: _,
+            } => corners.walk(into),
             Self::ExtendWall { edge, to } => {
                 edge.walk(into)?;
                 to.walk(into)?;

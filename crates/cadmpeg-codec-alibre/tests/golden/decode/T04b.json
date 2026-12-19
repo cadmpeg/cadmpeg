@@ -344,6 +344,9 @@
                   "kind": "profile_plane"
                 },
                 "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
                   "boolean": {
                     "kind": "new_body"
                   }
@@ -501,7 +504,20 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "join"
+                    },
+                    "targets": {
+                      "kind": "all"
+                    }
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -564,7 +580,20 @@
                 "origin": {
                   "kind": "profile_plane"
                 },
-                "output": {},
+                "output": {
+                  "body": {
+                    "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "cut"
+                    },
+                    "targets": {
+                      "kind": "all"
+                    }
+                  }
+                },
                 "profile": {
                   "at": {
                     "kind": "input"
@@ -2068,6 +2097,7 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#270",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#311",
           "plane": {
@@ -2135,6 +2165,7 @@
         },
         {
           "id": "alibre:step:sketch#271",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#314",
           "plane": {
@@ -2195,6 +2226,7 @@
         },
         {
           "id": "alibre:step:sketch#272",
+          "loops": [],
           "native_options": {},
           "owner": "alibre:step:feature#316",
           "plane": {
@@ -3689,7 +3721,6 @@
               "alibre:brep:entity#67"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#148"
@@ -3702,7 +3733,6 @@
               "alibre:brep:entity#20"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#21"
@@ -3715,7 +3745,6 @@
               "alibre:brep:entity#160"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#161"
@@ -3728,7 +3757,6 @@
               "alibre:brep:entity#191"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#192"
@@ -3741,7 +3769,6 @@
               "alibre:brep:entity#196"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#206"
@@ -3754,7 +3781,6 @@
               "alibre:brep:entity#31"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#32"
@@ -3767,7 +3793,6 @@
               "alibre:brep:entity#234"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#252"
@@ -3780,7 +3805,6 @@
               "alibre:brep:entity#183"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#274"
@@ -3794,7 +3818,6 @@
               "alibre:brep:entity#86"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#32"
@@ -3807,7 +3830,6 @@
               "alibre:brep:entity#8"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -3820,7 +3842,6 @@
               "alibre:brep:entity#73"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#85"
@@ -3833,7 +3854,6 @@
               "alibre:brep:entity#13"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -3847,7 +3867,6 @@
               "alibre:brep:entity#162"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#122"
@@ -4620,7 +4639,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -8610,6 +8629,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -9294,7 +9316,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -9349,24 +9371,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.direction-flag-assumed",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the logical of a blind end condition is read as the reversal of the sketch normal",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -11165,7 +11175,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c27c2a9dba6016005280697dd1f41cbc204ff994d9cb7efaf07e07a3d80048ed",
+    "content_digest": "8a934104b7aca8c4ff76305a1b6a795c0375e96f5e2f118afe19c83816d2e222",
     "decode_digest": "ad0a80884e56ced3ebd492d31337393331fb6229070b8a41d5f68aaa40a16c77",
     "file_digests": {},
     "retained_records": {},

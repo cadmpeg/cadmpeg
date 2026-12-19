@@ -15,7 +15,9 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::NativeNameValue;
-use cadmpeg_ir::design::ops::sketch::{Operand, Planar, SketchPlane, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::{
+    EntityDefinition, Operand, Planar, SketchPlane, SketchRelation,
+};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
@@ -160,6 +162,54 @@ fn a_block_definition_is_a_sketch_without_a_plane_that_its_timeline_feature_owns
 }
 
 #[test]
+fn a_sketch_feature_whose_points_the_decoder_read_in_model_space_owns_the_spatial_sketch() {
+    use crate::design_read::spatial_sketches::SpatialSketch;
+    use cadmpeg_ir::design::ids::SpatialSketchId;
+
+    let (mut ir, native, mut read) = reading();
+    let id = SpatialSketchId::mint("synthetic:test:spatial-sketch#model-space").unwrap();
+    let node = read
+        .nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap();
+    let owner = node.id.clone();
+    node.role = Role::SpatialSketch(Some(id.clone()));
+    read.sketches.clear();
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    read.spatial_sketches.push(SpatialSketch {
+        id: id.clone(),
+        name: Some("Sketch1".into()),
+        configuration: None,
+        native_ref: None,
+    });
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == owner)
+        .unwrap();
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::SpatialSketch(id.clone())
+    );
+    let [sketch] = ir.design.spatial_sketches.as_slice() else {
+        panic!("one spatial sketch: {:#?}", ir.design.spatial_sketches);
+    };
+    assert_eq!(sketch.owner, owner);
+    assert!(in_timeline(&ir, &owner));
+    assert!(!has_group(&ir), "{:#?}", ir.design.containers);
+}
+
+#[test]
 fn a_sketch_of_one_configuration_lane_is_the_sketch_of_its_timeline_feature() {
     const LANE: &str = "sldprt:model:sketch#markers:2:8";
     let (mut ir, native, mut read) = reading();
@@ -252,7 +302,8 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
                 end: Point3::new(0.0, 30.0, 40.0),
             })
             .unwrap(),
-        ),
+        )
+        .with_construction(false),
         SpatialSketchEntity::new(
             point.clone(),
             spatial.clone(),
@@ -261,8 +312,50 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
             })
             .unwrap(),
         )
+        .with_construction(true)
         .with_native_ref(Some("point".into())),
+        SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint("sldprt:model:spatial-sketch-entity#path:unread").unwrap(),
+            spatial.clone(),
+            SpatialSketchGeometry::try_from(Geometry::Line {
+                start: Point3::new(0.0, 0.0, 0.0),
+                end: Point3::new(10.0, 0.0, 0.0),
+            })
+            .unwrap(),
+        ),
     ];
+    for (suffix, geometry, construction) in [
+        (
+            "point-ordinary",
+            Geometry::Point {
+                position: Point3::new(1.0, 2.0, 3.0),
+            },
+            Some(false),
+        ),
+        (
+            "point-unread",
+            Geometry::Point {
+                position: Point3::new(4.0, 5.0, 6.0),
+            },
+            None,
+        ),
+        (
+            "path-construction",
+            Geometry::Line {
+                start: Point3::new(1.0, 0.0, 0.0),
+                end: Point3::new(2.0, 0.0, 0.0),
+            },
+            Some(true),
+        ),
+    ] {
+        let mut entity = SpatialSketchEntity::new(
+            SpatialSketchEntityId::mint(format!("{SPATIAL}:{suffix}")).unwrap(),
+            spatial.clone(),
+            SpatialSketchGeometry::try_from(geometry).unwrap(),
+        );
+        entity.construction = construction;
+        read.spatial_sketch_entities.push(entity);
+    }
     let constraint = |key: &str, kind: Kind| SpatialSketchConstraint {
         id: SpatialSketchConstraintId::mint(format!("sldprt:model:sketch-constraint#path:{key}"))
             .unwrap(),
@@ -323,7 +416,18 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
     );
     assert!(in_timeline(&ir, &owner));
     assert!(!has_group(&ir), "{:#?}", ir.design.containers);
-    assert_eq!(ir.design.spatial_sketch_entities.len(), 2);
+    assert_eq!(ir.design.spatial_sketch_entities.len(), 6);
+    assert_eq!(
+        ir.design
+            .spatial_sketch_entities
+            .iter()
+            .map(|entity| entity.construction)
+            .collect::<Vec<_>>(),
+        vec![Some(false), Some(true), None, Some(false), None, Some(true)]
+    );
+    for entity in &ir.design.spatial_sketch_entities {
+        assert!(matches!(entity.definition, EntityDefinition::Free(_)));
+    }
     let [constraint, native] = ir.design.spatial_sketch_constraints.as_slice() else {
         panic!("two constraints");
     };
@@ -828,4 +932,86 @@ fn an_arc_angle_a_coradial_pair_and_a_repeated_diameter_state_their_operands_and
         cadmpeg_core::json!({"kind": "parameter", "value": diameter})
     );
     super::assert_no_design_findings(&ir);
+}
+
+/// A helper curve that the design still states is a curve the sketch's
+/// entity list holds nothing for, and the loss names it and no curve that
+/// left.
+#[test]
+fn a_helper_curve_that_stays_is_charged() {
+    use crate::design_read::sketches::{
+        Helper, SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+
+    let sketch = SketchId::mint("sldprt:model:sketch#test:helper-curves").unwrap();
+    let stated = SketchEntityId::mint("sldprt:model:sketch-entity#test:stated-curve").unwrap();
+    let left = SketchEntityId::mint("sldprt:model:sketch-entity#test:left-curve").unwrap();
+    let mut entities = [&stated, &left]
+        .into_iter()
+        .map(|id| {
+            let mut entity = SketchEntity::new(
+                id.clone(),
+                sketch.clone(),
+                SketchGeometry::try_from(Geometry::Line {
+                    start: cadmpeg_ir::math::Point2::new(0.0, 0.0),
+                    end: cadmpeg_ir::math::Point2::new(10.0, 0.0),
+                })
+                .expect("a finite line"),
+            );
+            entity.helper = Some(Helper::Stated);
+            entity
+        })
+        .collect::<Vec<_>>();
+    assert!(super::super::sketch_helper_curve_stated_note(&entities, |_| false).is_none());
+    entities[1].helper = None;
+    let note = super::super::sketch_helper_curve_stated_note(&entities, |id| *id == stated)
+        .expect("a helper curve stays");
+    assert_eq!(
+        note.code,
+        crate::loss::SldprtLossCode::DesignSketchHelperCurveStated.kind()
+    );
+    assert!(note.message.contains(stated.as_str()));
+    assert!(!note.message.contains("left-curve"));
+}
+
+/// The loss of the helper records that leave counts the records whose value
+/// the design does not state: a record a curve or a point of the sketch
+/// restates and a point the decoder built leave with no charge.
+#[test]
+fn helper_records_that_leave_charge_only_for_the_value_the_design_lacks() {
+    let left = super::super::sketch::LeftOut {
+        records: vec![
+            entity_id("alone"),
+            entity_id("folded"),
+            entity_id("restated"),
+            entity_id("built"),
+        ],
+        folded: vec![entity_id("folded")],
+        restated: vec![entity_id("restated")],
+        built: vec![entity_id("built")],
+        ..super::super::sketch::LeftOut::default()
+    };
+    let note = super::super::sketch_helper_left_out_note(&left).expect("a record leaves");
+    assert_eq!(
+        note.code,
+        crate::loss::SldprtLossCode::DesignSketchHelperLeftOut.kind()
+    );
+    assert!(note.message.starts_with("1 helper record leaves"));
+    assert!(note.message.contains("test:alone"));
+    assert!(!note.message.contains("test:folded"));
+    assert!(!note.message.contains("test:restated"));
+    assert!(!note.message.contains("test:built"));
+    let covered = super::super::sketch::LeftOut {
+        records: vec![
+            entity_id("folded"),
+            entity_id("restated"),
+            entity_id("built"),
+        ],
+        folded: vec![entity_id("folded")],
+        restated: vec![entity_id("restated")],
+        built: vec![entity_id("built")],
+        ..super::super::sketch::LeftOut::default()
+    };
+    assert!(super::super::sketch_helper_left_out_note(&covered).is_none());
 }

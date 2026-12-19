@@ -8,6 +8,7 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 
 mod assembly_losses;
 mod native_admission;
+mod pmdc_versions;
 mod presentation_admission;
 mod property_admission;
 

@@ -20,11 +20,9 @@ pub(crate) mod face_resolve;
 pub(crate) mod feature_project;
 pub(crate) mod features;
 pub(crate) mod geometry;
-pub(crate) mod owners;
 pub(crate) mod parameters;
 pub(crate) mod patch;
 pub(crate) mod position;
-pub(crate) mod presentation;
 pub(crate) mod primitive;
 pub(crate) mod profile_select;
 pub(crate) mod profiles;
@@ -35,7 +33,6 @@ pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
 pub(crate) mod sketches;
 pub(crate) mod stored_results;
-pub(crate) mod swept_selections;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]

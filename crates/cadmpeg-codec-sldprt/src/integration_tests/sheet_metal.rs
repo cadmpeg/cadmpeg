@@ -2,13 +2,14 @@
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::parameter::ParameterOwner;
 
 use crate::test_support::history::sldprt_with_keyword_classes;
 
 const ROOT: &str = "sldprt:model:product-definition#root";
 
 #[test]
-fn template_defaults_reference_the_projected_parameters_and_keep_the_native_operation() {
+fn template_defaults_reference_the_projected_parameters_and_apply_the_rule() {
     let decoded = super::decode(sldprt_with_keyword_classes(
         br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="D2">0.31</Dimension><Dimension Name="Thickness">1.3mm</Dimension></Feature></Keywords>"#,
         &[("moTemplateSheetMetal_c", "Rule", 31)],
@@ -26,12 +27,23 @@ fn template_defaults_reference_the_projected_parameters_and_keep_the_native_oper
     let Some(Dimension::Parameter(radius)) = &rule.bend.radius else {
         panic!("parameter reference");
     };
-    for (id, name) in [(thickness, "Thickness"), (radius, "D1")] {
+    for (id, name, expected) in [(thickness, "Thickness", 1.3), (radius, "D1", 3.7)] {
         let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
         assert!(parameter
             .name
             .as_ref()
             .is_some_and(|stored| *stored == name));
+        assert_eq!(
+            parameter.kind,
+            Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                cadmpeg_ir::design::units::Quantity::LENGTH
+            ))
+        );
+        let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) = parameter.value
+        else {
+            panic!("numeric length");
+        };
+        assert!((value.get() - expected).abs() < 1.0e-12);
     }
     let feature = ir
         .design
@@ -39,10 +51,35 @@ fn template_defaults_reference_the_projected_parameters_and_keep_the_native_oper
         .iter()
         .find(|feature| feature.native_ref.as_ref() == rule.native_ref.as_ref())
         .unwrap();
+    let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation else {
+        panic!("typed template");
+    };
     assert!(matches!(
-        feature.definition.operation,
-        FeatureOperation::Native { .. } | FeatureOperation::Unresolved { .. }
+        &sheet.kind,
+        cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind::ApplyRule { rule: id, bodies: None }
+        if id == &rule.id
     ));
+    for name in ["D1", "Thickness"] {
+        assert!(
+            sheet
+                .native_options
+                .keys()
+                .any(|key| key.as_str().ends_with(name)),
+            "template value {name} is stated"
+        );
+    }
+    // `D2` has no unit without a readable allowance form.
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignNativeValueOmitted.kind()
+            && loss.message.contains("native parameter D2")
+    }));
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignSheetTemplateFieldsUnread.kind()
+    }));
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::FeatureNativeKindRetained.kind()
+    }));
+    crate::design_v11::tests::assert_no_design_findings(ir);
 }
 
 #[test]
@@ -53,6 +90,12 @@ fn a_template_without_defaults_states_no_rule() {
     ));
     let ir = decoded.ir();
     assert!(ir.design.sheet_metal_rules.is_empty());
+    assert!(ir.design.features.iter().all(|feature| {
+        !matches!(
+            feature.definition.operation,
+            FeatureOperation::SheetMetal(_)
+        )
+    }));
 }
 
 #[test]
@@ -224,4 +267,260 @@ fn flanges_use_the_design_feature_identity() {
         .unwrap();
         assert_eq!(design.id, expected, "{name}");
     }
+}
+
+/// Whether the parameter `id` of `ir` is a length.
+fn is_length(ir: &cadmpeg_ir::document::CadIr, id: &cadmpeg_ir::design::ids::ParameterId) -> bool {
+    ir.design.parameters.iter().any(|p| {
+        &p.id == id
+            && p.kind
+                == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
+                    cadmpeg_ir::design::units::Quantity::LENGTH,
+                ))
+    })
+}
+
+/// The one rule of a part whose template states the Keywords `dimensions`.
+fn rule_of(dimensions: &str) -> Vec<cadmpeg_ir::design::ops::sheet_metal::SheetMetalRule> {
+    let keywords = format!(
+        r#"<Keywords><Feature Name="Rule" Type="Label A" id="31">{dimensions}</Feature></Keywords>"#
+    );
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        keywords.as_bytes(),
+        &[("moTemplateSheetMetal_c", "Rule", 31)],
+    ));
+    decoded.ir().design.sheet_metal_rules.clone()
+}
+
+#[test]
+fn a_thickness_named_in_another_language_is_the_rules_thickness() {
+    for class in ["moTemplateSheetMetal_c", "moSheetMetal_c"] {
+        let decoded = super::decode(sldprt_with_keyword_classes(
+            br#"<Keywords><Feature Name="Rule" Type="Label A" id="31"><Dimension Name="Label B">1.3</Dimension><Dimension Name="D1">R3.7</Dimension><Dimension Name="D2">0.31</Dimension></Feature></Keywords>"#,
+            &[(class, "Rule", 31)],
+        ));
+        let ir = decoded.ir();
+        let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+            panic!("one rule from {class}");
+        };
+        let Some(Dimension::Parameter(thickness)) = &rule.thickness else {
+            panic!("thickness parameter from {class}");
+        };
+        let parameter = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| &p.id == thickness)
+            .unwrap();
+        assert!(parameter
+            .name
+            .as_ref()
+            .is_some_and(|name| *name == "Label B"));
+        assert!(is_length(ir, thickness), "{class}");
+    }
+}
+
+#[test]
+fn a_template_without_exactly_one_unnamed_dimension_states_no_thickness() {
+    for dimensions in [
+        r#"<Dimension Name="D1">R3.7mm</Dimension><Dimension Name="D2">0.31</Dimension>"#,
+        r#"<Dimension Name="Label B">1.3mm</Dimension><Dimension Name="Label C">1.3mm</Dimension><Dimension Name="D1">R3.7mm</Dimension>"#,
+    ] {
+        let rules = rule_of(dimensions);
+        let [rule] = rules.as_slice() else {
+            panic!("one rule from its radius");
+        };
+        assert!(rule.thickness.is_none());
+        assert!(rule.bend.radius.is_some());
+    }
+}
+
+#[test]
+fn a_bodys_sheet_metal_copies_state_no_rule() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Body" Type="Sheet-Metal" id="31"><Dimension Name="D7">1.3</Dimension><Dimension Name="D1">R3.7</Dimension></Feature></Keywords>"#,
+        &[("moSheetMetal_c", "Body", 31)],
+    ));
+    assert!(decoded.ir().design.sheet_metal_rules.is_empty());
+}
+
+#[test]
+fn the_flange_length_of_an_edge_flange_and_its_bend_child_is_a_length() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Edge" Type="Edge-Flange" id="31"><Dimension Name="D7">30</Dimension></Feature><Feature Name="Bend" Type="Label A" id="32"><Dimension Name="D7">30</Dimension></Feature><Feature Name="Hem" Type="Label B" id="33"><Dimension Name="D7">10</Dimension></Feature><Feature Name="Fold" Type="Label C" id="34"><Dimension Name="D7">10</Dimension></Feature></Keywords>"#,
+        &[
+            ("moEdgeFlange_c", "Edge", 31),
+            ("moOneBend_c", "Bend", 32),
+            ("moHem_c", "Hem", 33),
+            ("moOneBend_c", "Fold", 34),
+        ],
+    ));
+    let ir = decoded.ir();
+    let length_of = |owner: &str| {
+        let feature = ir
+            .design
+            .features
+            .iter()
+            .find(|feature| feature.name.as_deref() == Some(owner))
+            .expect("a design feature");
+        let parameter = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| {
+                p.name.as_ref().is_some_and(|name| *name == "D7")
+                    && p.owner == Some(ParameterOwner::Feature(feature.id.clone()))
+            })
+            .expect("its D7");
+        is_length(ir, &parameter.id)
+    };
+    assert!(length_of("Edge"));
+    assert!(length_of("Bend"));
+    assert!(!length_of("Fold"));
+}
+
+/// A `ResolvedFeatures` lane with a template whose thickness dimension object
+/// states `template` metres, a base flange after it, and a body sheet-metal
+/// feature whose `D7` scalar states `body` metres (`sldprt.md` §2, sheet
+/// metal).
+fn sheet_lane(template: f64, body: f64) -> Vec<u8> {
+    use crate::test_support::history::resolved_feature_classes_with_ids;
+    let mut payload = resolved_feature_classes_with_ids(&[("moTemplateSheetMetal_c", "Rule", 31)]);
+    payload.extend_from_slice(b"\xff\xff\x01\x00\x1a\x00ParallelPlaneDistanceDim_c");
+    payload.extend_from_slice(&[0; 40]);
+    let first = payload.len();
+    payload.resize(first + 194 + 8, 0);
+    for gap in [0, 24, 170, 194] {
+        payload[first + gap..first + gap + 8].copy_from_slice(&template.to_le_bytes());
+    }
+    payload.extend_from_slice(&[0; 30]);
+    payload.extend(resolved_feature_classes_with_ids(&[
+        ("moSMBaseFlange_c", "Flange", 32),
+        ("moSheetMetal_c", "Body", 33),
+    ]));
+    payload.extend_from_slice(&[0x04, 0x80, 0xff, 0xfe, 0xff, 2]);
+    for unit in "D7".encode_utf16() {
+        payload.extend_from_slice(&unit.to_le_bytes());
+    }
+    payload.extend_from_slice(&[
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+        0x00, 0xff, 0xfe, 0xff, 0x00, 0x00, 0x00,
+    ]);
+    payload.extend_from_slice(&body.to_le_bytes());
+    payload.extend_from_slice(&[0; 40]);
+    payload
+}
+
+fn sheet_part(template: f64, body: f64) -> Vec<u8> {
+    use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
+    use crate::test_support::parasolid::triangle_body;
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="Label B">1.3</Dimension><Dimension Name="D1">R3.7</Dimension></Feature><Feature Name="Flange" Type="Base-Flange" id="32"/><Feature Name="Body" Type="Sheet-Metal" id="33"><Dimension Name="D7">2</Dimension><Dimension Name="D1">R3.7</Dimension></Feature></Keywords>"#,
+    ));
+    source.extend(make_block(
+        0x42,
+        "Contents/Config-0-ResolvedFeatures",
+        &sheet_lane(template, body),
+    ));
+    native_envelope_fixture(&source)
+}
+
+fn wall_messages(decoded: &cadmpeg_test_support::EditableDecodeResult) -> Vec<String> {
+    let code = crate::loss::SldprtLossCode::DesignSheetWallUnread.kind();
+    decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .map(|loss| loss.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_body_thickness_other_than_the_templates_keeps_the_base_flange_native() {
+    let decoded = super::decode(sheet_part(0.0013, 0.002));
+    let flange = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Flange"))
+        .expect("the base flange is a design feature");
+    assert!(matches!(
+        flange.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let messages = wall_messages(&decoded);
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].contains("DR-1261"), "{}", messages[0]);
+}
+
+/// The fixture states no side of the flange's thickness, so the flange stays
+/// native either way: the equal body thickness is not what stops it, and the
+/// flange reaches the step after the thickness comparison (`sldprt.md` §2,
+/// sheet metal, open item DR-1261).
+#[test]
+fn a_body_thickness_equal_to_the_templates_does_not_mark_the_flange() {
+    let decoded = super::decode(sheet_part(0.0013, 0.0013));
+    let flange = decoded
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Flange"))
+        .expect("the base flange is a design feature");
+    assert!(matches!(
+        flange.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let messages = wall_messages(&decoded);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains(flange.id.as_str()), "{}", messages[0]);
+    assert!(
+        messages[0].contains("the flange's flag words state no side of its thickness"),
+        "{}",
+        messages[0]
+    );
+    assert!(!messages[0].contains("DR-1261"), "{}", messages[0]);
+}
+
+#[test]
+fn a_localized_template_thickness_keeps_its_parameter_link() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Blech" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Dicke">1.3mm</Dimension></Feature></Keywords>"#,
+        &[("moTemplateSheetMetal_c", "Rule", 31)],
+    ));
+    let ir = decoded.ir();
+    let [rule] = ir.design.sheet_metal_rules.as_slice() else {
+        panic!("one rule");
+    };
+    let Some(Dimension::Parameter(id)) = &rule.thickness else {
+        panic!("linked thickness");
+    };
+    let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
+    assert_eq!(parameter.name.as_ref().unwrap().as_str(), "Dicke");
+    let Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) = parameter.value else {
+        panic!("numeric thickness");
+    };
+    assert!((value.get() - 1.3).abs() < 1.0e-12);
+}
+
+#[test]
+fn competing_template_thickness_names_bind_thickness_and_charge_the_conflict() {
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Thickness">1.3mm</Dimension><Dimension Name="Dicke">2mm</Dimension></Feature></Keywords>"#,
+        &[("moTemplateSheetMetal_c", "Rule", 31)],
+    ));
+    let ir = decoded.ir();
+    let Some(Dimension::Parameter(id)) = &ir.design.sheet_metal_rules[0].thickness else {
+        panic!("linked thickness");
+    };
+    let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
+    assert_eq!(parameter.name.as_ref().unwrap().as_str(), "Thickness");
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignSheetThicknessNameConflict.kind()
+    }));
 }

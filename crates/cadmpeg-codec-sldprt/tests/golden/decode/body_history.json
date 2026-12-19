@@ -570,7 +570,7 @@
             "namespace": "sldprt"
           }
         },
-        "message": "sldprt:history:feature-history#247 keeps Keywords order for 2 features: active configuration roster is absent or conflicting",
+        "message": "sldprt:history:feature-history#247 keeps Keywords order for 2 construction features: active configuration roster is absent or conflicting",
         "severity": "warning"
       },
       {
@@ -595,6 +595,18 @@
           }
         },
         "message": "operands of features that the decoder does not read: the operands of a composite or equation curve: sldprt:model:feature#247:1; the profile of an extrude: sldprt:model:feature#247:0",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "design.configuration-suppression-unread",
+            "kind": "parametric_record_omitted",
+            "namespace": "sldprt"
+          }
+        },
+        "message": "1 configurations have no lane whose suppression flags are read; their features keep the base suppression: sldprt:model:configuration#247:0",
         "severity": "warning"
       },
       {

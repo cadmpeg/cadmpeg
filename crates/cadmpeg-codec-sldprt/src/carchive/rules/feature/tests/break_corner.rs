@@ -2,9 +2,10 @@ use super::corner_relief::{
     known, named_object, relief_with_gap, tail, FIRST_INDEX, OBJECT_CLASS, ONE_OFFSETS, TAIL_LEN,
     UNKNOWN_CLASS, ZERO_RANGES,
 };
-use super::{declaration, feature_bytes, flange_display, name_and_id};
+use super::{declaration, feature_bytes, name_and_id};
 use crate::carchive::reader::{Reader, Stop};
 use crate::carchive::rules::feature::{break_corner, corner_relief, feature};
+use crate::test_support::carchive::flange_display;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// The most bytes that lie between the display objects of a break corner and its named object in these inputs.

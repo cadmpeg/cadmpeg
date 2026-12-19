@@ -62,6 +62,7 @@ fn validation_body_bounds(with_binding: bool) -> crate::native::F3dNative {
                 component_owner: None,
                 component_owner_unresolved: false,
                 history_only: false,
+                selector_ordinal: false,
                 consumers: Vec::new(),
                 id: binding_id.into(),
                 stream: "Design/BulkStream.dat".into(),
@@ -154,7 +155,7 @@ fn history_only_binding(
 }
 
 #[test]
-fn history_only_binding_names_no_solved_body_or_owner_and_no_retained_key() {
+fn history_only_binding_names_no_solved_body_or_owner_and_allows_retained_keys() {
     assert!(history_only_binding(cadmpeg_core::json!({})).is_ok());
     assert!(history_only_binding(cadmpeg_core::json!({"body": "f3d:brep:entity#1"})).is_err());
     assert!(
@@ -184,7 +185,7 @@ fn history_only_binding_names_no_solved_body_or_owner_and_no_retained_key() {
             }))
             .unwrap(),
         );
-        assert_eq!(findings(&native).len(), 1);
+        assert!(findings(&native).is_empty());
     });
 }
 

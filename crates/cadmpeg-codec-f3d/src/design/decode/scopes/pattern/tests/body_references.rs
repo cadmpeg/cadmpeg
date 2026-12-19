@@ -125,7 +125,7 @@ fn one_body_reference_after_a_zero_byte_can_store_four_zero_bytes() {
 #[test]
 fn a_distribution_block_records_its_seed_kind_and_unregistered_body_references() {
     let (scope, construction, direction) = super::distribution_inputs();
-    let browser_node = crate::design::presentation::BROWSER_NODE_TYPE_GUID;
+    let browser_node = crate::records::presentation::BROWSER_NODE_TYPE_GUID;
     let types = std::collections::HashMap::from([
         (30, (browser_node, 1)),
         (31, ("19031004-3AB6-4D13-ABBF-C51EE214688D", 1)),

@@ -107,22 +107,23 @@ fn vertex_tolerance(edge: &Record, records: &HashMap<i64, &Record>, slot: usize)
 }
 
 /// Geometry of a stored edge revision on a straight, elliptical, or spline
-/// carrier. Only a decode-session resource refusal is an error.
+/// carrier, and whether it samples a fitted spline approximation. Only a
+/// decode-session resource refusal is an error.
 pub(super) fn revision(
     ctx: &DecodeContext<'_>,
     edge: &Record,
     records: &HashMap<i64, &Record>,
     subtypes: &SubtypeTable,
-) -> Result<Option<EdgeGeometry>, CodecError> {
+) -> Result<Option<(EdgeGeometry, bool)>, CodecError> {
     let Some(carrier) = edge.ref_at(8).and_then(|index| records.get(&index)) else {
         return Ok(None);
     };
-    match carrier.head() {
-        "straight" => Ok(line(edge, records)),
-        "ellipse" => Ok(ellipse(edge, records)),
-        "intcurve" => spline(ctx, edge, records, subtypes),
-        _ => Ok(None),
-    }
+    Ok(match carrier.head() {
+        "straight" => line(edge, records).map(|geometry| (geometry, false)),
+        "ellipse" => ellipse(edge, records).map(|geometry| (geometry, false)),
+        "intcurve" => spline(ctx, edge, records, subtypes)?,
+        _ => None,
+    })
 }
 
 /// The optional parameter bounds of an `ellipse` carrier. After the ratio the
@@ -157,21 +158,23 @@ fn ellipse_range(curve: &Record) -> Option<(Option<f64>, Option<f64>)> {
     Some((ends[0], ends[1]))
 }
 
-/// Geometry of an edge revision on an `intcurve` carrier whose stored
-/// B-spline is exact. The carrier point at edge parameter `t` is the stored
+/// Geometry of an edge revision on an `intcurve` carrier, sampled on its
+/// stored B-spline. The carrier point at edge parameter `t` is the stored
 /// B-spline (polynomial or rational) at `s * t`, where `s` is -1 when exactly
 /// one of the carrier sense and the edge sense is reversed and +1 otherwise.
 /// The scaled first and last parameters must lie in the knot domain, and each
-/// carrier point must equal its stored vertex. A carrier with a procedural
-/// construction other than the exact cache, a nonzero fit tolerance, a
-/// periodic spline, and an edge whose vertices coincide are refused: the
-/// vertices of a closed edge do not fix the sense of its parameters.
+/// carrier point must equal its stored vertex. An exact cache has fit
+/// tolerance zero. Another construction stores a fitted approximation with a
+/// positive fit tolerance: its carrier points must equal the vertices within
+/// that tolerance, and the flag of the result is set. A periodic spline and an
+/// edge whose vertices coincide are refused: the vertices of a closed edge do
+/// not fix the sense of its parameters.
 fn spline(
     ctx: &DecodeContext<'_>,
     edge: &Record,
     records: &HashMap<i64, &Record>,
     subtypes: &SubtypeTable,
-) -> Result<Option<EdgeGeometry>, CodecError> {
+) -> Result<Option<(EdgeGeometry, bool)>, CodecError> {
     let Some(((start, end), carrier)) =
         endpoints(edge, records).zip(edge.ref_at(8).and_then(|index| records.get(&index)))
     else {
@@ -188,10 +191,13 @@ fn spline(
         Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
         Some(Err(_)) | None => return Ok(None),
     };
-    if !matches!(decoded.construction, ProceduralCurveConstruction::Exact)
-        || decoded.cache_fit_tolerance != Some(0.0)
-        || decoded.curve.periodic()
-    {
+    let exact = matches!(decoded.construction, ProceduralCurveConstruction::Exact);
+    let fit = match decoded.cache_fit_tolerance {
+        Some(fit) if exact && fit == 0.0 => 0.0,
+        Some(fit) if !exact && fit.is_finite() && fit > 0.0 => fit,
+        _ => return Ok(None),
+    };
+    if decoded.curve.periodic() {
         return Ok(None);
     }
     let edge_reversed = match edge.chunk(9) {
@@ -225,8 +231,11 @@ fn spline(
     let (Some(first_point), Some(last_point)) = (at(u_first)?, at(u_last)?) else {
         return Ok(None);
     };
-    if !near(start, first_point, vertex_tolerance(edge, records, 3))
-        || !near(end, last_point, vertex_tolerance(edge, records, 5))
+    if !near(
+        start,
+        first_point,
+        vertex_tolerance(edge, records, 3).max(fit),
+    ) || !near(end, last_point, vertex_tolerance(edge, records, 5).max(fit))
     {
         return Ok(None);
     }
@@ -244,11 +253,16 @@ fn spline(
         sign * direction.y,
         sign * direction.z,
     ))
-    .map(|tangent| EdgeGeometry {
-        start,
-        end,
-        interior,
-        tangent,
+    .map(|tangent| {
+        (
+            EdgeGeometry {
+                start,
+                end,
+                interior,
+                tangent,
+            },
+            !exact,
+        )
     }))
 }
 

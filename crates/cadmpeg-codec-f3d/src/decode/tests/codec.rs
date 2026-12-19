@@ -383,16 +383,27 @@ fn asm_history_preamble_need_not_name_the_head_state() {
 fn decode_retains_generated_asm_history_graph() {
     let f3d = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
     let result = F3dCodec
-        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&f3d), &DecodeOptions::default())
         .unwrap();
 
-    assert_eq!(f3d_native(result.ir()).asm_histories.len(), 1);
-    let history = &f3d_native(result.ir()).asm_histories[0];
+    let native = f3d_native(result.ir());
+    assert_eq!(native.asm_histories.len(), 1);
+    let history = &native.asm_histories[0];
     assert_eq!(history.stream_size(), Some(2));
     assert_eq!(history.history_entry_count(), Some(99));
     assert_eq!(history.states().len(), 2);
     assert_eq!(history.states()[0].state_id, 2);
     assert_eq!(history.states()[0].next_ref, Some(1));
+    assert_eq!(history.states()[1].previous_ref, Some(0));
+    assert_eq!(history.states()[1].next_ref, None);
+    // The source image holds the bulletin boards and history records.
+    assert!(history.holds_state_headers_only());
+    assert!(crate::history::graph_is_coherent(history));
+    assert!(result.report().geometry_transferred());
+
+    let [history] = crate::test_support::history::with_state_children(&f3d, result.ir())
+        .try_into()
+        .unwrap();
     assert_eq!(history.states()[0].bulletin_boards.len(), 1);
     assert_eq!(history.states()[0].bulletin_boards[0].changes.len(), 2);
     assert_eq!(history.states()[0].records.len(), 1);
@@ -410,9 +421,7 @@ fn decode_retains_generated_asm_history_graph() {
         history.states()[0].bulletin_boards[0].changes[1].kind,
         crate::history_records::AsmEntityChangeKind::Insert { .. }
     ));
-    assert_eq!(history.states()[1].previous_ref, Some(0));
-    assert_eq!(history.states()[1].next_ref, None);
-    assert!(result.report().geometry_transferred());
+    assert!(crate::history::graph_is_coherent(&history));
 }
 
 #[test]
@@ -422,7 +431,9 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
         .decode(&mut Cursor::new(&source), &DecodeOptions::default())
         .expect("generated history decode");
     let (mut edited, _, fidelity) = decoded.into_parts();
+    let histories = crate::test_support::history::with_state_children(&source, &edited);
     update_f3d_native(&mut edited, |native| {
+        native.asm_histories = histories;
         let history = &mut native.asm_histories[0];
         assert!(history.byte_offset > 0);
         assert!(history.states()[0].byte_offset > 0);
@@ -451,10 +462,11 @@ fn generated_f3d_rewrites_fixed_delta_state_header() {
     crate::test_support::plan_inherited_write(&edited, &fidelity, &mut regenerated)
         .expect("delta-state owner regeneration");
     let round_trip = F3dCodec
-        .decode(&mut Cursor::new(regenerated), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&regenerated), &DecodeOptions::default())
         .expect("regenerated history decode");
-    let native = f3d_native(round_trip.ir());
-    let state = &native.asm_histories[0].states()[0];
+    let histories =
+        crate::test_support::history::with_state_children(&regenerated, round_trip.ir());
+    let state = &histories[0].states()[0];
     assert_eq!(
         f3d_native(round_trip.ir()).asm_histories[0].stream_size(),
         Some(8)
@@ -983,4 +995,91 @@ fn historyless_interned_brep_transfers_geometry() {
     assert!(decoded.report().geometry_transferred());
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
+}
+
+#[test]
+fn selected_streams_share_the_retained_limit_and_refuse_at_the_serial_charge() {
+    use crate::decode::SelectedBreps;
+    use crate::test_support::body_map_fixture::f3d_with_breps_and_design;
+    use crate::test_support::zip_fixture::with_scan;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+    let bytes = synthetic_geometry_smbh();
+    let archive = f3d_with_breps_and_design(
+        &[("BREP.first.smbh", &bytes), ("BREP.second.smbh", &bytes)],
+        &[],
+        &[],
+    );
+    with_scan(&archive, |scan| {
+        let selected = SelectedBreps {
+            qualify_ids: true,
+            ..SelectedBreps::default()
+        };
+        let breps = crate::container::design_breps(scan).collect::<Vec<_>>();
+        assert_eq!(breps.len(), 2);
+        let read = |workers, limit| {
+            let mut policy = DecodePolicy::service();
+            policy.limits.max_retained_bytes = limit;
+            let arena = DecodeArena::new();
+            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+            let available = ctx.retained_allowance();
+            let mut faces = Vec::new();
+            for stream in selected.decode(&ctx, scan, &breps, workers).0 {
+                match stream {
+                    Ok(stream) => {
+                        faces.extend(stream.part.unwrap().asm.faces.into_iter().map(|f| f.id))
+                    }
+                    Err(cadmpeg_core::CodecError::ResourceLimit(limit)) => {
+                        return Err((faces, limit))
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            }
+            Ok((faces, available - ctx.retained_allowance()))
+        };
+        let (faces, bytes) = read(1, u64::MAX).unwrap();
+        assert_eq!(faces.len(), 2);
+        assert_ne!(faces[0], faces[1]);
+        assert_eq!(read(2, bytes), Ok((faces, bytes)));
+        let refusal = read(1, bytes - 1).unwrap_err();
+        assert_eq!(refusal.0.len(), 1);
+        assert_eq!(read(2, bytes - 1), Err(refusal));
+    });
+}
+
+#[test]
+fn equal_brep_offsets_refer_to_their_own_archive_entries() {
+    use crate::test_support::body_map_fixture::{f3d_with_model_breps, ModelBlob};
+
+    let smbh = synthetic_geometry_smbh();
+    let first = "BREP.a.smbh";
+    let second = "BREP.z%20.smbh";
+    for names in [[first, second], [second, first]] {
+        let archive = f3d_with_model_breps(&names.map(|basename| ModelBlob {
+            basename,
+            smbh: &smbh,
+            selector: 42,
+        }));
+        let decoded = F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .unwrap();
+        let bodies = &decoded.ir().geometry.bodies;
+        assert_eq!(bodies.len(), 2);
+        assert!(bodies[0].id.as_str().contains("/a.smbh/"));
+        assert!(bodies[1].id.as_str().contains("/z%20.smbh/"));
+        let provenance = &decoded.source_fidelity().annotations.provenance;
+        let a = &provenance[bodies[0].id.as_str()];
+        let z = &provenance[bodies[1].id.as_str()];
+        assert!(a.offset.is_some());
+        assert_eq!(a.offset, z.offset);
+        assert_eq!(a.tag.as_deref(), Some("body"));
+        assert_eq!(a.tag, z.tag);
+        assert_eq!(
+            a.stream(),
+            "f3d:FusionAssetName[Active]/Breps.BlobParts/BREP.a.smbh"
+        );
+        assert_eq!(
+            z.stream(),
+            "f3d:FusionAssetName[Active]/Breps.BlobParts/BREP.z%2520.smbh"
+        );
+    }
 }

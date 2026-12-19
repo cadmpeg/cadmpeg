@@ -8,9 +8,15 @@ use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, Placed, Sheet, SheetSize, View};
+use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -113,7 +119,7 @@ fn clipping_plane_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bo
         }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DrawingPropertyValue<'a> {
     Name(&'a [u8]),
     Size(FiniteVector<2>),
@@ -178,18 +184,21 @@ fn conflicting_drawing_property_forms(
     values.any(|value| value != first)
 }
 
+/// Checks each view, drawing, and view relationship, and returns in
+/// `pending` the view and sheet records of those that it admits.
 pub(super) fn project(
-    _ir: &mut CadIr,
     directory: &[DirectoryEntry],
     parameters: &[ParameterRecord],
     trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
+    pending: &mut Vec<PendingDrawing>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
+    let mut view_transforms = BTreeMap::new();
 
     for entry in directory
         .iter()
@@ -335,7 +344,10 @@ pub(super) fn project(
                         &mut BTreeSet::new(),
                         ctx,
                     ) {
-                        Ok(_) => true,
+                        Ok(transform) => {
+                            view_transforms.insert(entry.sequence, transform);
+                            true
+                        }
                         Err(error) => {
                             error.non_resource()?;
                             false
@@ -610,7 +622,596 @@ pub(super) fn project(
         }
     }
 
+    let drawings = Drawings {
+        records: &records,
+        entries: &entries,
+        trailing_pointer_analysis,
+    };
+    let units = drawing_units(directory, &drawings, &decoded, global, &mut losses);
+    let view_units = view_units(directory, &records, &decoded, &units);
+    let views = project_views(
+        directory,
+        &records,
+        &Views {
+            decoded: &decoded,
+            transforms: &view_transforms,
+            units: &view_units,
+            global,
+        },
+        pending,
+        &mut losses,
+    );
+    project_sheets(
+        directory,
+        &drawings,
+        &decoded,
+        &units,
+        &views,
+        pending,
+        &mut losses,
+    );
+
     Ok(ProjectionOutcome { decoded, losses })
+}
+
+/// The id of the neutral drawing record of the entity of Directory sequence
+/// `sequence`.
+fn drawing_id(sequence: u32) -> DrawingId {
+    crate::ids::drawing(&crate::ids::Stem::directory(sequence))
+}
+
+/// The view frame of a Type 410 Form 0 view in model space.
+struct ViewFrame {
+    /// The view frame's z axis.
+    direction: NonzeroVector<3>,
+    /// The view frame's x axis.
+    x_direction: NonzeroVector<3>,
+    /// The model point at the view frame's origin, millimetres.
+    origin: FinitePoint3,
+}
+
+/// The view frame of the model-to-view transformation `model_to_view`. The
+/// rows of its rotation are the view frame's x, y, and z axes in model space,
+/// and the z axis points toward the viewer.
+fn view_frame(model_to_view: Transform) -> Result<ViewFrame, &'static str> {
+    const NO_FRAME: &str = "the model-to-view transformation gives no view frame";
+    let [x_row, y_row, z_row] = model_to_view.affine_rows();
+    let axis = |row: [f64; 4]| NonzeroVector::new([row[0], row[1], row[2]]);
+    let determinant = x_row[0] * (y_row[1] * z_row[2] - y_row[2] * z_row[1])
+        - x_row[1] * (y_row[0] * z_row[2] - y_row[2] * z_row[0])
+        + x_row[2] * (y_row[0] * z_row[1] - y_row[1] * z_row[0]);
+    if determinant.is_finite() && determinant < 0.0 {
+        return Err(
+            "the model-to-view transformation reflects, so its view frame is not right-handed",
+        );
+    }
+    Ok(ViewFrame {
+        direction: axis(z_row).ok_or(NO_FRAME)?,
+        x_direction: axis(x_row).ok_or(NO_FRAME)?,
+        origin: model_to_view
+            .try_inverse_affine()
+            .ok()
+            .and_then(|inverse| inverse.apply_point(Point3::new(0.0, 0.0, 0.0)))
+            .ok_or(NO_FRAME)?,
+    })
+}
+
+/// A view or sheet record that waits for the entity budget that every other
+/// record leaves.
+pub(crate) struct PendingDrawing {
+    drawing: Drawing,
+    /// Where the source states the record.
+    provenance: cadmpeg_ir::SourceProvenance,
+}
+
+/// States each record of `pending` that the entity budget left by every other
+/// record admits, in order. Each record takes one entity and a refused one
+/// takes none, so once a view is refused every later record is refused too,
+/// and no stated sheet places a view whose record is not stated.
+pub(crate) fn admit(
+    ir: &mut CadIr,
+    pending: Vec<PendingDrawing>,
+    losses: &mut Vec<LossNote>,
+    ctx: &DecodeContext<'_>,
+) {
+    for PendingDrawing {
+        mut drawing,
+        provenance,
+    } in pending
+    {
+        if !crate::native::delivers_native_arenas(ctx) {
+            drawing.native_ref = None;
+        }
+        if ctx
+            .admit_optional(0, 1, "admit IGES drawing record")
+            .is_err()
+        {
+            losses.push(
+                IgesLossCode::DrawingRecordNotProjected
+                    .note(
+                        "the record is not stated: the entities budget left by the model cannot \
+                         hold it",
+                    )
+                    .with_provenance(provenance),
+            );
+            continue;
+        }
+        ir.model.drawings.push(drawing);
+    }
+}
+
+/// The millimetre length of the drawing-space unit of each decoded Type 404
+/// drawing, by Directory sequence, or `None` where it does not resolve.
+fn drawing_units(
+    directory: &[DirectoryEntry],
+    drawings: &Drawings<'_>,
+    decoded: &BTreeSet<u32>,
+    global: &ProjectedGlobal,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<u32, Option<f64>> {
+    directory
+        .iter()
+        .filter(|entry| entry.entity_type == 404 && decoded.contains(&entry.sequence))
+        .filter_map(|entry| {
+            let record = drawings.records.get(&entry.sequence).copied()?;
+            Some((
+                entry.sequence,
+                drawings.unit_mm(entry, record, global, losses),
+            ))
+        })
+        .collect()
+}
+
+/// The drawing unit of a view: the millimetre length of the one unit of the
+/// decoded drawings that place it.
+#[derive(Clone, Copy)]
+enum ViewUnit {
+    Placed(f64),
+    Unplaced,
+    Unresolved,
+}
+
+/// The drawing unit of each decoded Type 410 view, from the decoded Type 404
+/// drawings that place it and their units `units`.
+fn view_units(
+    directory: &[DirectoryEntry],
+    records: &BTreeMap<u32, &ParameterRecord>,
+    decoded: &BTreeSet<u32>,
+    units: &BTreeMap<u32, Option<f64>>,
+) -> BTreeMap<u32, ViewUnit> {
+    let mut placing: BTreeMap<u32, Vec<Option<f64>>> = BTreeMap::new();
+    for entry in directory
+        .iter()
+        .filter(|entry| entry.entity_type == 404 && decoded.contains(&entry.sequence))
+    {
+        let (Some(record), Some(&unit)) =
+            (records.get(&entry.sequence), units.get(&entry.sequence))
+        else {
+            continue;
+        };
+        let width = if entry.form == 0 { 3 } else { 4 };
+        for index in 0..record.count(1).unwrap_or_default() {
+            if let Some(view) = record
+                .integer(2 + index * width)
+                .and_then(|value| u32::try_from(value).ok())
+            {
+                placing.entry(view).or_default().push(unit);
+            }
+        }
+    }
+    directory
+        .iter()
+        .filter(|entry| entry.entity_type == 410 && decoded.contains(&entry.sequence))
+        .map(|entry| {
+            let unit = match placing.get(&entry.sequence).map(Vec::as_slice) {
+                None | Some([]) => ViewUnit::Unplaced,
+                Some([first, rest @ ..]) => first
+                    .filter(|unit| rest.iter().all(|other| *other == Some(*unit)))
+                    .map_or(ViewUnit::Unresolved, ViewUnit::Placed),
+            };
+            (entry.sequence, unit)
+        })
+        .collect()
+}
+
+/// What a Type 410 view reads besides its own record.
+struct Views<'a> {
+    decoded: &'a BTreeSet<u32>,
+    transforms: &'a BTreeMap<u32, Transform>,
+    units: &'a BTreeMap<u32, ViewUnit>,
+    global: &'a ProjectedGlobal,
+}
+
+/// Builds the view record of each decoded Type 410 Form 0 view, and the
+/// native record of each decoded Type 410 Form 1 view, into `pending`, and
+/// returns the record id of each, by Directory sequence.
+fn project_views(
+    directory: &[DirectoryEntry],
+    records: &BTreeMap<u32, &ParameterRecord>,
+    views_of: &Views<'_>,
+    pending: &mut Vec<PendingDrawing>,
+    losses: &mut Vec<LossNote>,
+) -> BTreeMap<u32, DrawingId> {
+    let mut views = BTreeMap::new();
+    for entry in directory
+        .iter()
+        .filter(|entry| entry.entity_type == 410 && views_of.decoded.contains(&entry.sequence))
+    {
+        let id = drawing_id(entry.sequence);
+        let mut state = |definition: DrawingDefinition, unstated: bool| {
+            let mut drawing = Drawing::new(id.clone(), definition);
+            drawing.native_ref = Some(super::entity_record(entry.sequence));
+            drawing.unstated = unstated.then_some(Unstated::Members);
+            pending.push(PendingDrawing {
+                drawing,
+                provenance: entry.loss_provenance(),
+            });
+            views.insert(entry.sequence, id.clone());
+        };
+        if entry.form != 0 {
+            super::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::DrawingRecordNotProjected,
+                format_args!(
+                    "the view is a native drawing record: the perspective view entity is \
+                     untested in IGES 5.3, so the decoder states no reading of it"
+                ),
+            );
+            state(
+                DrawingDefinition::Native {
+                    native_type: NonBlankString::new("Perspective View".to_owned()),
+                },
+                false,
+            );
+            continue;
+        }
+        let transform = views_of
+            .transforms
+            .get(&entry.sequence)
+            .copied()
+            .unwrap_or_else(Transform::identity);
+        let frame = match view_frame(transform) {
+            Ok(frame) => frame,
+            Err(reason) => {
+                super::push_attributed_loss(
+                    losses,
+                    entry,
+                    IgesLossCode::DrawingRecordNotProjected,
+                    format_args!("the view has no neutral view record: {reason}"),
+                );
+                continue;
+            }
+        };
+        let stored = records
+            .get(&entry.sequence)
+            .and_then(|record| record.number_or(2, 1.0))
+            .unwrap_or(1.0);
+        let scale = view_scale(entry, stored, views_of, losses);
+        let clipped = records
+            .get(&entry.sequence)
+            .is_some_and(|record| (3..=8).any(|index| record.integer_or(index, 0) != Some(0)));
+        if clipped {
+            super::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::ViewClippingNotProjected,
+                format_args!("the view's clipping planes are not stated"),
+            );
+        }
+        state(
+            DrawingDefinition::View(Box::new(View {
+                scale,
+                direction: Some(frame.direction),
+                x_direction: Some(frame.x_direction),
+                origin: Some(frame.origin),
+                ..View::default()
+            })),
+            clipped,
+        );
+    }
+    views
+}
+
+/// The scale of the view `entry`, whose stored scale is `stored` drawing
+/// units over model units, as sheet millimetres over view-frame millimetres.
+fn view_scale(
+    entry: &DirectoryEntry,
+    stored: f64,
+    views_of: &Views<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<PositiveReal> {
+    let unit = match views_of.units.get(&entry.sequence).copied() {
+        Some(ViewUnit::Placed(unit)) => unit,
+        Some(ViewUnit::Unplaced) | None => {
+            super::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::ViewScaleUnitAssumed,
+                format_args!(
+                    "no decoded drawing places the view, so its scale is read with the model \
+                     unit as its drawing unit"
+                ),
+            );
+            views_of.global.unit_mm()
+        }
+        Some(ViewUnit::Unresolved) => {
+            super::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::DrawingUnitsUnresolved,
+                format_args!(
+                    "the decoded drawings that place the view resolve no one drawing unit, so the \
+                     view states no scale"
+                ),
+            );
+            return None;
+        }
+    };
+    let value = stored * unit / views_of.global.length_factor_mm();
+    let scale = PositiveReal::new(value);
+    if scale.is_none() {
+        let reason = if value.is_finite() {
+            "is not positive"
+        } else {
+            "is not finite"
+        };
+        super::push_attributed_loss(
+            losses,
+            entry,
+            IgesLossCode::DrawingValueUnusable,
+            format_args!("the view scale {reason} in sheet millimetres"),
+        );
+    }
+    scale
+}
+
+/// What the drawing properties of one form that a drawing names state.
+enum PropertyRead<'r> {
+    Absent,
+    Value(DrawingPropertyValue<'r>),
+    Conflicting,
+    Unreadable,
+    PointersUnread,
+}
+
+/// What a Type 404 drawing reads besides its own record.
+struct Drawings<'a> {
+    records: &'a BTreeMap<u32, &'a ParameterRecord>,
+    entries: &'a BTreeMap<u32, &'a DirectoryEntry>,
+    trailing_pointer_analysis: &'a BTreeMap<u32, TrailingPointerAnalysis>,
+}
+
+impl Drawings<'_> {
+    /// The property sequences that `record` names, or `None` where its
+    /// property pointers do not read.
+    fn properties(&self, record: &ParameterRecord) -> Option<&[u32]> {
+        match self
+            .trailing_pointer_analysis
+            .get(&record.directory_sequence)
+        {
+            Some(TrailingPointerAnalysis::Unambiguous(groups)) => Some(groups.properties()),
+            None | Some(TrailingPointerAnalysis::Macro) => Some(&[]),
+            Some(TrailingPointerAnalysis::Ambiguous { candidates: 0, .. }) => {
+                let form = self
+                    .entries
+                    .get(&record.directory_sequence)
+                    .map_or(0, |entry| entry.form);
+                (record.tokens().len() <= crate::parameter::drawing_primary_end(record, form))
+                    .then_some(&[][..])
+            }
+            Some(_) => None,
+        }
+    }
+
+    /// What the drawing properties of form `form` that `record` names state.
+    /// A property that does not read is not a candidate, as in the native
+    /// drawing arena.
+    fn property<'r>(&'r self, record: &ParameterRecord, form: i64) -> PropertyRead<'r> {
+        let Some(properties) = self.properties(record) else {
+            return PropertyRead::PointersUnread;
+        };
+        let values = properties
+            .iter()
+            .filter(|sequence| {
+                self.entries
+                    .get(sequence)
+                    .is_some_and(|entry| entry.entity_type == 406 && entry.form == form)
+            })
+            .map(|sequence| {
+                self.records
+                    .get(sequence)
+                    .and_then(|record| drawing_property_value(form, record))
+            })
+            .collect::<Vec<_>>();
+        let mut valid = values.iter().flatten();
+        match (values.is_empty(), valid.next()) {
+            (true, _) => PropertyRead::Absent,
+            (false, None) => PropertyRead::Unreadable,
+            (false, Some(first)) => {
+                if valid.all(|value| value == first) {
+                    PropertyRead::Value(*first)
+                } else {
+                    PropertyRead::Conflicting
+                }
+            }
+        }
+    }
+
+    /// The millimetre length of the drawing-space unit of `record`: that of
+    /// its drawing-units property, or the model unit when it names none.
+    fn unit_mm(
+        &self,
+        entry: &DirectoryEntry,
+        record: &ParameterRecord,
+        global: &ProjectedGlobal,
+        losses: &mut Vec<LossNote>,
+    ) -> Option<f64> {
+        let reason = match self.property(record, 17) {
+            PropertyRead::Absent => return Some(global.unit_mm()),
+            PropertyRead::Value(DrawingPropertyValue::Units(flag, name)) => {
+                let factor = crate::global::drawing_unit_factor_mm(flag, name);
+                if factor.is_some() {
+                    return factor;
+                }
+                "the drawing-units property names no known unit; the view placements and the \
+                 size are not stated"
+            }
+            PropertyRead::Value(_) | PropertyRead::Unreadable => {
+                "the drawing names no drawing-units property that reads; the view placements \
+                 and the size are not stated"
+            }
+            PropertyRead::Conflicting => {
+                "the drawing names drawing-units properties that do not state one unit; the view \
+                 placements and the size are not stated"
+            }
+            PropertyRead::PointersUnread => {
+                "the property pointers of the drawing do not read; the view placements, the size, \
+                 and the name are not stated"
+            }
+        };
+        super::push_attributed_loss(
+            losses,
+            entry,
+            IgesLossCode::DrawingUnitsUnresolved,
+            format_args!("{reason}"),
+        );
+        None
+    }
+}
+
+/// Builds the sheet record of each decoded Type 404 drawing, whose drawing
+/// unit `units` gives, into `pending`.
+fn project_sheets(
+    directory: &[DirectoryEntry],
+    drawings: &Drawings<'_>,
+    decoded: &BTreeSet<u32>,
+    units: &BTreeMap<u32, Option<f64>>,
+    views: &BTreeMap<u32, DrawingId>,
+    pending: &mut Vec<PendingDrawing>,
+    losses: &mut Vec<LossNote>,
+) {
+    for entry in directory
+        .iter()
+        .filter(|entry| entry.entity_type == 404 && decoded.contains(&entry.sequence))
+    {
+        let Some(record) = drawings.records.get(&entry.sequence).copied() else {
+            continue;
+        };
+        let unit = units.get(&entry.sequence).copied().flatten();
+        let mut unstated = false;
+        let width = if entry.form == 0 { 3 } else { 4 };
+        let view_count = record.count(1).unwrap_or_default();
+        let mut items = Vec::with_capacity(view_count);
+        for index in 0..view_count {
+            let start = 2 + index * width;
+            let Some(sequence) = record
+                .integer(start)
+                .and_then(|value| u32::try_from(value).ok())
+            else {
+                continue;
+            };
+            let Some(view) = views.get(&sequence) else {
+                unstated = true;
+                super::push_attributed_loss(
+                    losses,
+                    entry,
+                    IgesLossCode::DrawingRecordNotProjected,
+                    format_args!(
+                        "the drawing places view D{sequence}, which has no neutral view record"
+                    ),
+                );
+                continue;
+            };
+            let position = unit
+                .zip(record.number(start + 1).zip(record.number(start + 2)))
+                .and_then(|(factor, (x, y))| {
+                    let position = FiniteVector::new([x * factor, y * factor]);
+                    if position.is_none() {
+                        super::push_attributed_loss(
+                            losses,
+                            entry,
+                            IgesLossCode::DrawingValueUnusable,
+                            format_args!(
+                                "the origin of view D{sequence} is not finite in sheet millimetres"
+                            ),
+                        );
+                    }
+                    position
+                });
+            let rotation = if entry.form == 1 {
+                record.number_or(start + 3, 0.0)
+            } else {
+                Some(0.0)
+            }
+            .and_then(Angle::new);
+            items.push(Placed {
+                drawing: view.clone(),
+                position,
+                rotation,
+            });
+        }
+        let annotation_count = record.count(2 + view_count * width).unwrap_or_default();
+        if annotation_count > 0 {
+            unstated = true;
+            super::push_attributed_loss(
+                losses,
+                entry,
+                IgesLossCode::DrawingAnnotationsNotProjected,
+                format_args!(
+                    "the {annotation_count} drawing-space annotation(s) of the drawing are not \
+                     stated"
+                ),
+            );
+        }
+        let size = match drawings.property(record, 16) {
+            PropertyRead::Value(DrawingPropertyValue::Size(size)) => unit.and_then(|factor| {
+                let [width, height] = size.get();
+                let (width, height) = (width * factor, height * factor);
+                let size = PositiveLength::new(width)
+                    .zip(PositiveLength::new(height))
+                    .map(|(width, height)| SheetSize { width, height });
+                if size.is_none() {
+                    let (code, reason) = if width.is_finite() && height.is_finite() {
+                        (IgesLossCode::DrawingSizeUnusable, "is not positive")
+                    } else {
+                        (
+                            IgesLossCode::DrawingValueUnusable,
+                            "is not finite in sheet millimetres",
+                        )
+                    };
+                    super::push_attributed_loss(
+                        losses,
+                        entry,
+                        code,
+                        format_args!("the drawing-size property {reason}"),
+                    );
+                }
+                size
+            }),
+            _ => None,
+        };
+        let mut drawing = Drawing::new(
+            drawing_id(entry.sequence),
+            DrawingDefinition::Sheet(Sheet {
+                size,
+                items,
+                ..Sheet::default()
+            }),
+        );
+        drawing.name = match drawings.property(record, 15) {
+            PropertyRead::Value(DrawingPropertyValue::Name(name)) => {
+                Some(String::from_utf8_lossy(name).into_owned())
+            }
+            _ => None,
+        };
+        drawing.native_ref = Some(super::entity_record(entry.sequence));
+        drawing.unstated = unstated.then_some(Unstated::Members);
+        pending.push(PendingDrawing {
+            drawing,
+            provenance: entry.loss_provenance(),
+        });
+    }
 }
 
 #[cfg(test)]

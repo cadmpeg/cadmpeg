@@ -644,6 +644,28 @@ pub(crate) fn is_body_stream(header: &StreamHeader) -> bool {
             .any(|part| part.eq_ignore_ascii_case(b"deltas"))
 }
 
+/// Test whether the description identifies a Parasolid `: MESH FILE` stream.
+pub(crate) fn is_mesh_file_stream(header: &StreamHeader) -> bool {
+    matches!(
+        cadmpeg_parasolid::xt::stream::description_kind(header.description.as_bytes()),
+        cadmpeg_parasolid::xt::stream::DescriptionKind::Mesh
+    )
+}
+
+/// Return the `: MESH FILE` stream payload immediately following the body stream
+/// at `offset` within `streams`, stopping before the next body stream.
+pub(crate) fn following_mesh_file(streams: &[ExtractedStream], offset: usize) -> Option<&[u8]> {
+    for stream in streams.iter().filter(|stream| stream.offset > offset) {
+        if is_mesh_file_stream(&stream.header) {
+            return Some(stream.payload.as_slice());
+        }
+        if is_body_stream(&stream.header) {
+            break;
+        }
+    }
+    None
+}
+
 pub(crate) mod control_vertices;
 
 #[cfg(test)]

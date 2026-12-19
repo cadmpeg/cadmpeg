@@ -5,10 +5,10 @@ use super::edge_operands::is_surface_untrim_face_group;
 use super::face_operand_frames::parse_face_operand;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{scan_unambiguous_design_primary_frames, DesignPrimaryFrame};
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::recipes::{ConstructionRecipe, ConstructionRecipeKind};
@@ -130,7 +130,12 @@ pub(crate) fn decode_face_operands(
     let mut split_face_frames = HashMap::new();
     let mut indexed_split_face_streams = HashSet::new();
     for scope in scopes.iter().filter(|scope| {
-        scope.kind() == crate::records::feature::scope::DesignFeatureKind::SplitFace
+        matches!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::SplitFace
+                | crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+        )
     }) {
         let Some(stream) = native_stream(&scope.id) else {
             continue;
@@ -157,6 +162,7 @@ pub(crate) fn decode_face_operands(
         }
     }
     let mut out = Vec::new();
+    let mut losses = Vec::new();
     let mut seen = HashSet::new();
     let grouped_members = groups
         .iter()
@@ -417,7 +423,27 @@ pub(crate) fn decode_face_operands(
                 },
                 recipes,
             ) {
-                let operand = operand?;
+                let Some(operand) = crate::design::decode::record::recover(
+                    operand,
+                    &mut losses,
+                    cadmpeg_ir::unknown::part::Cause::Unreadable,
+                    {
+                        let record = crate::design::decode::record::DesignRecord::entity(
+                            &entry.name,
+                            header.record_index,
+                        );
+                        usize::try_from(header.byte_offset)
+                            .ok()
+                            .map_or(record, |offset| record.at(offset))
+                    },
+                    format_args!(
+                        "Face operand record {} in {}",
+                        header.record_index, entry.name
+                    ),
+                )?
+                else {
+                    continue;
+                };
                 if (!is_pattern_face_seed
                     || operand.recipe_kind == ConstructionRecipeKind::BoundedFace)
                     && (!is_surface_trim_tool || operand.is_terminal_face_recipe())
@@ -449,6 +475,8 @@ pub(crate) fn decode_face_operands(
             scope.kind(),
             crate::records::feature::scope::DesignFeatureKind::SplitFace
                 | crate::records::feature::scope::DesignFeatureKind::Hole
+                | crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
         ) || is_legacy_as_built_421
     }) {
         let Some(stream) = native_stream(&scope.id) else {
@@ -475,6 +503,12 @@ pub(crate) fn decode_face_operands(
                 scope.paired_class_tag.as_str(),
             )
             .is_some();
+        let datum_types = matches!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+        )
+        .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
         for ordinal in (0..scope.reference_members().len())
             .filter(|ordinal| !legacy_as_built || matches!(*ordinal, 1 | 3))
         {
@@ -482,6 +516,17 @@ pub(crate) fn decode_face_operands(
             else {
                 continue;
             };
+            if datum_types.as_ref().is_some_and(|types| {
+                !types
+                    .get(&u64::from(record_index))
+                    .is_some_and(|(guid, _)| {
+                        guid.eq_ignore_ascii_case(
+                            crate::records::feature::path_features::pipe::RECIPE_GUID,
+                        )
+                    })
+            }) {
+                continue;
+            }
             if scope.kind() == crate::records::feature::scope::DesignFeatureKind::ReplaceFace
                 && groups.iter().any(|group| {
                     native_stream(&group.id) == Some(stream)
@@ -497,10 +542,14 @@ pub(crate) fn decode_face_operands(
             if !seen.insert((stream, scope.record_index, record_index)) {
                 continue;
             }
-            let registered_frame = (scope.kind()
-                == crate::records::feature::scope::DesignFeatureKind::SplitFace)
-                .then(|| split_face_frames.get(&(stream, record_index)))
-                .flatten();
+            let registered_frame = matches!(
+                scope.kind(),
+                crate::records::feature::scope::DesignFeatureKind::SplitFace
+                    | crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                    | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+            )
+            .then(|| split_face_frames.get(&(stream, record_index)))
+            .flatten();
             let header = registered_frame
                 .map(|frame| &frame.header)
                 .or_else(|| header_index.get(&(stream, record_index)).copied());
@@ -540,14 +589,32 @@ pub(crate) fn decode_face_operands(
                 },
                 recipes,
             ) {
-                out.push(operand?);
+                if let Some(operand) = crate::design::decode::record::recover(
+                    operand,
+                    &mut losses,
+                    cadmpeg_ir::unknown::part::Cause::Unreadable,
+                    {
+                        let record = crate::design::decode::record::DesignRecord::entity(
+                            &entry.name,
+                            header.record_index,
+                        );
+                        usize::try_from(header.byte_offset)
+                            .ok()
+                            .map_or(record, |offset| record.at(offset))
+                    },
+                    format_args!(
+                        "Face operand record {} in {}",
+                        header.record_index, entry.name
+                    ),
+                )? {
+                    out.push(operand);
+                }
             }
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
-    let losses = out
-        .iter()
-        .filter_map(|operand| {
+    losses.extend(
+        out.iter().filter_map(|operand| {
             let stream = native_stream(&operand.id)?;
             let scope = scope_index.get(&(stream, operand.scope_record_index))?;
             let record_index = operand.record_index();
@@ -559,7 +626,7 @@ pub(crate) fn decode_face_operands(
                     scope.id,
                 ))
             })
-        })
-        .collect();
+        }),
+    );
     Ok((out, losses))
 }

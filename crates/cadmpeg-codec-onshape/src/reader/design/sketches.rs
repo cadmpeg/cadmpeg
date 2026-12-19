@@ -85,6 +85,7 @@ fn sketch_records(
     support: Vec<cadmpeg_ir::design::construction::ConstructionInput>,
 ) -> Mapping<(Sketch, Vec<SketchEntity<Planar>>)> {
     let sketch = Sketch {
+        loops: Vec::new(),
         id: source.id.clone(),
         owner: owner.clone(),
         name: source.name.clone(),
@@ -96,6 +97,7 @@ fn sketch_records(
             mode: None,
             resolved_in: BTreeMap::new(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

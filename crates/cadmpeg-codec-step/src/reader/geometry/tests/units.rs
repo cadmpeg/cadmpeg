@@ -866,3 +866,76 @@ fn a_grad_unit_keeps_its_stated_factor() {
     assert_eq!(trim_end(&result), 90.0 * 0.0157);
     assert_eq!(corrections(&result), 0);
 }
+
+#[test]
+fn document_length_unit_resolution_distinguishes_declared_assumed_unresolved_and_conflicting() {
+    use crate::native::{StepLengthUnitDecl, StepLengthUnitStatus};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let resolve = |data_section: &str| {
+        let step = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('unit test'),'2;1');\n\
+             FILE_NAME('unit','2026-12-15T00:00:00',(''),(''),'','','');\n\
+             FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\n\
+             ENDSEC;\nDATA;\n{data_section}\nENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        let (exchange, _) =
+            crate::test_support::with_service_context(step.as_bytes(), crate::parse::parse_inner)
+                .expect("parse inline step");
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(b"", &arena, &DecodePolicy::default())
+            .expect("empty root fits policy");
+        super::super::units::resolve_document_length_unit(&exchange, &ctx)
+            .expect("resolve document length unit")
+    };
+
+    // Unspecified: no LENGTH_UNIT at all -> assumed millimeter default + warning loss.
+    let unspecified = resolve(
+        "#1=(NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.));\n\
+         #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
+    );
+    assert_eq!(unspecified.scale, PositiveReal::ONE);
+    assert_eq!(unspecified.record.status, StepLengthUnitStatus::Unspecified);
+    assert_eq!(
+        unspecified.record.assumed_default.as_deref(),
+        Some("millimeter")
+    );
+    assert_eq!(unspecified.record.factor_to_mm, 1.0);
+    assert!(unspecified.record.declared.is_none());
+    let loss = unspecified.loss.expect("warning loss when unit omitted");
+    assert_eq!(loss.code, StepLossCode::DocumentLengthUnitAssumed.kind());
+    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+
+    // Unsupported SI unit name (SECOND as LENGTH_UNIT) -> unresolved + detail.
+    let bad_si = resolve(
+        "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.SECOND.));\n\
+         #2=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1)) REPRESENTATION_CONTEXT('model','3D'));",
+    );
+    assert_eq!(bad_si.record.status, StepLengthUnitStatus::Unresolved);
+    assert_eq!(bad_si.record.assumed_default.as_deref(), Some("millimeter"));
+    assert_eq!(bad_si.record.factor_to_mm, 1.0);
+    assert!(bad_si.loss.as_ref().is_some_and(|l| {
+        l.code == StepLossCode::DocumentLengthUnitUnresolved.kind() && l.provenance.is_some()
+    }));
+    assert!(matches!(
+        bad_si.record.contexts[0].units[0],
+        StepLengthUnitDecl::Unresolved {
+            unit: Some(ref unit),
+            prefix: Some(ref prefix),
+            ..
+        } if unit == "SECOND" && prefix == "MILLI"
+    ));
+
+    // Cyclic conversion unit chain -> unresolved.
+    let cycle = resolve(
+        "#1=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(2.0),#2);\n\
+         #2=(CONVERSION_BASED_UNIT('self',#1) LENGTH_UNIT() NAMED_UNIT(*));\n\
+         #3=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#2)) REPRESENTATION_CONTEXT('model','3D'));",
+    );
+    assert_eq!(cycle.record.status, StepLengthUnitStatus::Unresolved);
+    assert!(cycle
+        .record
+        .reason
+        .as_deref()
+        .is_some_and(|reason| reason.contains("cyclic")));
+}

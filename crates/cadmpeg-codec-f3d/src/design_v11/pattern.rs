@@ -86,10 +86,12 @@ pub(crate) fn type_counts<'a>(
                             .is_some_and(|place| {
                                 place.list.0 == stream
                                     && place.list.1 == scope.record_index
-                                    && place.ordinal == ordinal
                                     && match record {
                                         Some(record) => place.owner_index == record,
-                                        None => has_role(parameter, "countU"),
+                                        None => {
+                                            place.ordinal == ordinal
+                                                && has_role(parameter, "countU")
+                                        }
                                     }
                             })
                 })
@@ -98,6 +100,36 @@ pub(crate) fn type_counts<'a>(
                 type_count(parameter, places);
             }
         }
+    }
+}
+
+/// Give the parameters that state an instance count of a sketch pattern an
+/// integer value.
+pub(crate) fn type_sketch_counts(
+    sketches: &crate::design::sketches::Sketches,
+    parameters: &mut [DesignParameter],
+    places: &HashMap<String, OwnerPlace>,
+) {
+    use crate::design::sketches::SketchConstraintDefinition as Kind;
+    let counts = sketches
+        .constraints
+        .iter()
+        .flat_map(|constraint| match &constraint.definition {
+            Kind::CircularPattern { pattern } => vec![pattern.count_parameter.as_ref()],
+            Kind::RectangularPattern { pattern } => pattern
+                .directions
+                .iter()
+                .map(|direction| direction.count_parameter.as_ref())
+                .collect(),
+            _ => Vec::new(),
+        })
+        .flatten()
+        .collect::<std::collections::HashSet<_>>();
+    for parameter in parameters
+        .iter_mut()
+        .filter(|parameter| counts.contains(&parameter.id))
+    {
+        type_count(parameter, places);
     }
 }
 
@@ -238,6 +270,7 @@ pub(super) fn rectangular(
     }
     let mut seeds = seeds(source);
     let mut instances = Vec::new();
+    let mut source_settings = NativeOptions::new();
     match stored.distribution() {
         Some(distribution) => {
             let kind = match &seeds {
@@ -262,6 +295,19 @@ pub(super) fn rectangular(
                 (PatternSeeds::Features { method, .. }, 2) => {
                     *method = Some(PatternMethod::Adjust { against: None });
                 }
+                (PatternSeeds::Features { method, .. }, 0) => {
+                    *method = Some(PatternMethod::Adjust { against: None });
+                    source.assume(
+                        F3dLossCode::FeaturePatternOptimizedComputeAssumed,
+                        "the stored Compute option is Optimized, and the pattern is read as the Adjust method",
+                    );
+                }
+                (PatternSeeds::Bodies { .. }, _) => {
+                    source_settings.insert(
+                        cadmpeg_ir::codec_name!("f3d:compute_option"),
+                        NativeOption::Integer(Dimension::Literal(i64::from(option))),
+                    );
+                }
                 _ => {
                     native_options.insert(
                         cadmpeg_ir::codec_name!("f3d:compute_option"),
@@ -281,7 +327,11 @@ pub(super) fn rectangular(
         }
         None => source.unstated("the sides of the runs"),
     }
-    Some(pattern(seeds, layout, instances, native_options))
+    let mut operation = pattern(seeds, layout, instances, native_options);
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        pattern.source_settings = source_settings;
+    }
+    Some(operation)
 }
 
 /// The instance that a stored key suppresses: an odd position of a symmetric

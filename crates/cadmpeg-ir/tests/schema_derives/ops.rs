@@ -341,6 +341,8 @@ mod sheet_metal {
         generates::<ConvertRip>(&mut generator);
         generates::<ConvertSide>(&mut generator);
         generates::<CornerBreak>(&mut generator);
+        generates::<CornerSeamForm>(&mut generator);
+        generates::<CornerRelief>(&mut generator);
         generates::<ConvertBend>(&mut generator);
         generates::<NormalSide>(&mut generator);
         generates::<VertexBend>(&mut generator);
@@ -363,6 +365,7 @@ mod sheet_metal {
         generates::<DoubleBend>(&mut generator);
         generates::<Hem>(&mut generator);
         generates::<HemSide>(&mut generator);
+        generates::<HemLengthBasis>(&mut generator);
         generates::<HemForm>(&mut generator);
     }
 }
@@ -376,7 +379,7 @@ mod sketch_datum {
         AngleOperands, AngleSector, BlockInstance, Contact, DefiningRole, Derivation,
         DerivationMode, DistanceAxis, EntityDefinition, EntityForm, EntityRole, InterpolatedSpline,
         Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
-        SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
+        SketchLoop, SketchOffset, SketchPattern, SketchPatternAxis, SketchPatternDirection,
         SketchPatternInstance, SketchPatternLayout, SketchPlane, SketchPolygon, SketchRelation,
         SketchSlot, SketchSolve, SketchSpace, SketchText, SlotKind, SolveState, Spatial,
         SpatialCurve, SpatialSketch, SplineHandle, TextAlign, TextContent, TextHorizontalBox,
@@ -427,6 +430,7 @@ mod sketch_datum {
         generates::<SketchPlane>(&mut generator);
         generates::<SpatialSketch>(&mut generator);
         generates::<SketchSolve>(&mut generator);
+        generates::<SketchLoop>(&mut generator);
         generates::<SolveState>(&mut generator);
         generates::<Planar>(&mut generator);
         generates::<Spatial>(&mut generator);

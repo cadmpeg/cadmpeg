@@ -881,6 +881,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "feature.datum-plane-unplaced",
+            "kind": "feature_history_retained",
+            "namespace": "creo"
+          }
+        },
+        "message": "1 datum plane feature(s) state no placed plane: no unique owned plane row, active datum outline, or complete local system fixes their origin and normal, so their parent references stay unread.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "feature.recognized-incomplete",
             "kind": "feature_history_retained",
             "namespace": "creo"

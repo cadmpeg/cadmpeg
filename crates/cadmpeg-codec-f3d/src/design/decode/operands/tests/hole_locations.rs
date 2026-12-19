@@ -124,8 +124,16 @@ fn bound_point_in(
         .map(|header| ((STREAM, header.record_index), header))
         .collect();
     let mut construction = construction();
-    bind_hole_construction_sketch_points(bytes, STREAM, &mut construction, &headers, sketch_points)
-        .unwrap();
+    bind_hole_construction_sketch_points(
+        bytes,
+        "Design/BulkStream.dat",
+        STREAM,
+        &mut construction,
+        &headers,
+        sketch_points,
+        &mut Vec::new(),
+    )
+    .unwrap();
     match construction.locations[0].vertex_input.as_ref()?.carrier()? {
         DesignWorkPointInputCarrier::SketchPoint { selection } => {
             assert_eq!(selection.sketch_record_index, SKETCH);

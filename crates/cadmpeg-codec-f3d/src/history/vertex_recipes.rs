@@ -3,12 +3,12 @@
 
 use super::body_closures::stable_ref;
 use super::face_operand_history::bind_historical_recipe_reference_candidates;
-use super::history_states::{
-    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state,
-};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
+use crate::history_records::states::{
+    bound_history_state_pair, effective_scope_previous_history_state_id, unique_history_state,
+};
 use crate::history_records::{AsmHistoricalTopology, AsmHistory};
 use std::collections::{HashMap, HashSet};
 
@@ -26,10 +26,7 @@ pub(crate) fn bind_vertex_recipe_history(
     let mut losses = Vec::new();
     let held = crate::history_records::HeldTopologies::new(histories);
     let mut topology_queries = TopologyQueryCache::default();
-    let source_ordinals =
-        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
-            scopes, timelines,
-        )?;
+    let source_ordinals = crate::design::features::ordinals(scopes, timelines).positions;
     let mut input_states = HashMap::new();
     for scope in scopes.iter().filter(|scope| {
         matches!(

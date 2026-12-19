@@ -284,6 +284,13 @@ pub enum RowPlacement {
         /// The occurrence ID.
         occurrence: String,
     },
+    /// One enumerated instance of the root assembly: each body placed by
+    /// its own transform, then by its occurrence chain from the root.
+    Instance {
+        /// The occurrence chain from the root to this instance, empty for
+        /// a root-owned or unlisted body.
+        chain: Vec<String>,
+    },
     /// The surface as stored: no face uses it, so no body places it.
     Stored {},
 }

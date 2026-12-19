@@ -62,7 +62,7 @@ sat = ["cadmpeg-registry/sat"]
 pvz = ["cadmpeg-registry/pvz"]
 edrawings = ["cadmpeg-registry/edrawings"]
 alibre = ["cadmpeg-registry/alibre"]
-onshape = ["cadmpeg-registry/onshape"]
+onshape = ["cadmpeg-registry/onshape", "step"]
 usd = ["cadmpeg-registry/usd"]
 solidcraft = ["cadmpeg-registry/solidcraft"]
 xt = ["cadmpeg-registry/xt"]
@@ -96,6 +96,9 @@ thiserror.workspace = true
 # Replaces glibc's allocator; see `ALLOCATOR` in `src/main.rs`.
 [target.'cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))'.dependencies]
 tikv-jemallocator.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+sigpipe.workspace = true
 
 [dev-dependencies]
 cadmpeg-codec-solidcraft.workspace = true

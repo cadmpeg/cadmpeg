@@ -91,6 +91,7 @@ fn fixture() -> (
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Default::default(),
         native_ref: None,
     };

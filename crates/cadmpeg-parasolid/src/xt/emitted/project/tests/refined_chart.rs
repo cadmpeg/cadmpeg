@@ -171,7 +171,7 @@ fn an_edge_on_a_refined_chart_states_the_refined_tolerance() {
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
 
     let stated = brep.procedural_curves[0]
         .cache_fit_tolerance()
@@ -206,7 +206,7 @@ fn an_edge_keeps_the_tolerance_its_record_states_above_the_refined_chart() {
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), record)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
 
     assert_eq!(brep.edges[0].tolerance, record);
 }
@@ -291,20 +291,137 @@ fn a_polyline_pcurve_on_a_refined_chart_is_refined_onto_it() {
     let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
         .into_iter()
         .collect();
-    restate_refined_chart_edges(&ctx, &mut brep, &refined, &chart_edges).unwrap();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
 
     let pcurve = &brep.pcurves[0];
     let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
         panic!("a B-spline pcurve");
     };
-    let poles = nurbs.knots().as_slice().len() - 2;
-    assert!(poles > 9, "{poles}");
+    let poles = nurbs.knots().as_slice().len() - usize::try_from(nurbs.degree()).unwrap() - 1;
+    assert!(
+        nurbs.degree() >= 3 || poles > 9,
+        "deg={} poles={poles}",
+        nurbs.degree()
+    );
     let stated = pcurve.metadata.fit_tolerance().unwrap().get();
     assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
     // The refined pcurve passes the circle within its stated tolerance.
     let [low, high] = [0.0, std::f64::consts::FRAC_PI_2 * RADIUS];
     for sample in 0..=100 {
         let t = low + (high - low) * f64::from(sample) / 100.0;
+        let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
+            .unwrap()
+            .unwrap()
+            .get();
+        let off = (uv.u.hypot(uv.v) - RADIUS).abs();
+        assert!(off <= stated, "{t}: {off}");
+    }
+}
+
+#[test]
+fn refinement_keeps_support_pcurves_within_their_endpoint_contract() {
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    for offset in [0.0, 0.1] {
+        let mut brep = floor_face_on_quarter_circle();
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let angles: Vec<_> = (0..=8)
+            .map(|index| quarter * f64::from(index) / 8.0)
+            .collect();
+        let mut knots = vec![0.0];
+        knots.extend(angles.iter().map(|angle| angle * RADIUS));
+        knots.push(quarter * RADIUS);
+        let pcurve = PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::new(
+                1,
+                knots,
+                PcurveNurbsPoles::Polynomial {
+                    points: angles
+                        .iter()
+                        .map(|angle| {
+                            Point2::new(RADIUS * angle.cos() + offset, RADIUS * angle.sin())
+                        })
+                        .collect(),
+                },
+                false,
+            )
+            .unwrap(),
+        };
+        brep.procedural_curves[0].edit_definition(|definition| {
+            let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
+                unreachable!();
+            };
+            context.set_unmapped_pcurve(0, Some(pcurve));
+        });
+        let stored = brep.curves[0].geometry.clone();
+        let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+        assert_eq!(refined.len(), usize::from(offset == 0.0));
+        if offset != 0.0 {
+            assert_eq!(brep.curves[0].geometry, stored);
+            assert_eq!(
+                brep.procedural_curves[0]
+                    .cache_fit_tolerance()
+                    .unwrap()
+                    .get(),
+                STATED_FIT_TOLERANCE,
+            );
+        }
+        let ProceduralCurveDefinition::Intersection { context, .. } =
+            brep.procedural_curves[0].definition()
+        else {
+            unreachable!();
+        };
+        assert!(context.sides()[0].pcurve.is_some());
+    }
+}
+
+#[test]
+fn a_line_pcurve_with_understated_tolerance_is_refined_onto_the_chart() {
+    use cadmpeg_ir::geometry::pcurve::LinePcurve;
+    use cadmpeg_ir::math::Point2;
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut brep = floor_face_on_quarter_circle();
+    let span = std::f64::consts::FRAC_PI_2 * RADIUS;
+    // Chord LinePcurve from (RADIUS, 0) to (0, RADIUS) over [0, FRAC_PI_2 * RADIUS],
+    // stating REFINED_CHORD_TOLERANCE_MM even though its midpoint chord sag exceeds 2 mm.
+    brep.pcurves[0].geometry = PcurveGeometry::Line(
+        LinePcurve::try_new(
+            Point2::new(RADIUS, 0.0),
+            Point2::new(-RADIUS / span, RADIUS / span),
+        )
+        .unwrap(),
+    );
+    brep.pcurves[0].metadata = PcurveMetadata::general(
+        None,
+        cadmpeg_ir::units::FiniteVector::new([0.0, span]),
+        Some(FitTolerance::try_new(REFINED_CHORD_TOLERANCE_MM).unwrap()),
+    );
+
+    let refined = refine_intersection_charts(&ctx, None, &mut brep).unwrap();
+    assert_eq!(refined.len(), 1);
+    let chart_edges = [(EdgeId::mint(key("edge")).unwrap(), None)]
+        .into_iter()
+        .collect();
+    restate_refined_chart_edges(&ctx, None, &mut brep, &refined, &chart_edges).unwrap();
+
+    let pcurve = &brep.pcurves[0];
+    let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
+        panic!("expected refined line pcurve to become a B-spline pcurve");
+    };
+    let poles = nurbs.knots().as_slice().len() - usize::try_from(nurbs.degree()).unwrap() - 1;
+    assert!(
+        nurbs.degree() >= 3 || poles > 9,
+        "deg={} poles={poles}",
+        nurbs.degree()
+    );
+    let stated = pcurve.metadata.fit_tolerance().unwrap().get();
+    assert!(stated <= REFINED_PCURVE_DEPARTURE, "{stated}");
+    for sample in 0..=100 {
+        let t = span * f64::from(sample) / 100.0;
         let uv = crate::xt::emitted::evaluate::pcurve_uv(&ctx, &pcurve.geometry, t)
             .unwrap()
             .unwrap()

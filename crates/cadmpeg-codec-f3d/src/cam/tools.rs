@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::records::ManufacturingParameter;
 use super::{owned, xml, Index, XmlNode};
+use crate::records::cam::ManufacturingParameter;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 

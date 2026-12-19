@@ -123,6 +123,23 @@ pub(crate) fn read(
         },
     )?;
     losses.extend(spatial.losses);
+    let mut assumed = BTreeMap::<&str, usize>::new();
+    for sketch in planar.iter().filter(|sketch| sketch.origin.is_none()) {
+        *assumed
+            .entry(
+                sketch
+                    .native_ref
+                    .as_deref()
+                    .and_then(native_stream)
+                    .unwrap_or(crate::ids::DEFAULT_STREAM),
+            )
+            .or_default() += 1;
+    }
+    for (stream, count) in assumed {
+        losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note(format!(
+            "{count} planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
+        )));
+    }
     let mut out = Sketches {
         planar,
         entities,
@@ -137,11 +154,20 @@ pub(crate) fn read(
         &mut out.planar,
         &mut out.spatial,
     ));
+    constraints(ctx, sources, &mut out)?;
+    let fixed = crate::design::constraints::spatial_fixed_point_constraints(
+        sources.points,
+        sources.relations,
+        &out.spatial_entities,
+        &out.spatial_constraints,
+    );
+    out.spatial_constraints.extend(fixed);
+    out.spatial_constraints.sort_by(|a, b| a.id.cmp(&b.id));
     losses.extend(crate::design::constraints::fixed_point_losses(
         sources.points,
         &out.entities,
+        &out.spatial_constraints,
     ));
-    constraints(ctx, sources, &mut out)?;
     let stated = out
         .constraints
         .iter()

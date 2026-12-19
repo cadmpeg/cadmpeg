@@ -1017,6 +1017,7 @@ fn semantic_writer_rewrites_feature_input_name_values() {
     let payload = crate::writer::resolved_feature_payload(
         lane,
         &native.feature_histories,
+        &[],
         std::slice::from_ref(&rename),
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -1048,6 +1049,7 @@ fn semantic_writer_refuses_a_feature_input_name_value_that_disagrees_with_its_pa
     let error = crate::writer::resolved_feature_payload(
         &lane,
         &native.feature_histories,
+        &[],
         &[],
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,

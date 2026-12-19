@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Parse and transfer independent shape properties in a bounded window.
+
+use cadmpeg_core::decode::{DecodeArena, DecodeContext};
+use cadmpeg_core::parallelism::{parallelism, stream, Window};
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::tessellation::Tessellation;
+
+use super::{
+    EntryRecord, PayloadJob, PayloadJobs, PropertyRecord, ShapePayloadMeta, ShapePayloadRecord,
+};
+use crate::topology_transfer::{self, TopologyOccurrence};
+
+/// A payload owns its carrier ids. Tables precede application geometry,
+/// which precedes the located geometry the topology adds.
+struct Transferred {
+    tables: Topology,
+    located: Topology,
+    tessellations: Vec<Tessellation>,
+    occurrences: Vec<TopologyOccurrence>,
+    losses: Vec<LossNote>,
+}
+
+fn transfer(
+    ctx: &DecodeContext<'_>,
+    payload: &ShapePayloadRecord,
+    owner: &str,
+) -> Result<Transferred, CodecError> {
+    let mut curves = super::transfer_text_curves(ctx, payload, owner)?;
+    let surfaces = super::transfer_text_surfaces(ctx, payload, owner, &mut curves)?;
+    let mut ir = CadIr::empty();
+    ir.geometry.curves = curves.curves;
+    ir.geometry
+        .add_procedural_curves(curves.procedural)?
+        .map_err(CodecError::malformed)?;
+    ir.geometry.surfaces = surfaces.surfaces;
+    ir.geometry
+        .add_procedural_surfaces(surfaces.procedural)?
+        .map_err(CodecError::malformed)?;
+    let lengths = (
+        ir.geometry.curves.len(),
+        ir.geometry.surfaces.len(),
+        ir.geometry.procedural_curves.len(),
+        ir.geometry.procedural_surfaces.len(),
+    );
+    let mut losses = Vec::new();
+    let occurrences = topology_transfer::transfer(ctx, &mut ir, payload, owner, &mut losses)?;
+    let mut tables = Topology::default();
+    let mut located = ir.geometry;
+    macro_rules! separate {
+        ($arena:ident, $len:expr) => {
+            tables.$arena = std::mem::take(&mut located.$arena);
+            located.$arena = tables.$arena.split_off($len);
+        };
+    }
+    separate!(curves, lengths.0);
+    separate!(surfaces, lengths.1);
+    separate!(procedural_curves, lengths.2);
+    separate!(procedural_surfaces, lengths.3);
+    Ok(Transferred {
+        tables,
+        located,
+        tessellations: ir.model.tessellations,
+        occurrences,
+        losses,
+    })
+}
+
+pub(crate) struct Read {
+    shapes: Vec<ShapePayloadMeta>,
+    occurrences: Vec<TopologyOccurrence>,
+    losses: Vec<LossNote>,
+    tables: Topology,
+    located: Topology,
+    tessellations: Vec<Tessellation>,
+    error: Option<CodecError>,
+}
+
+impl Read {
+    fn merge(&mut self, mut item: Transferred) {
+        macro_rules! append {
+            ($part:ident, $($arena:ident),*) => {$(
+                self.$part.$arena.append(&mut item.$part.$arena);
+            )*};
+        }
+        append!(
+            tables,
+            curves,
+            surfaces,
+            procedural_curves,
+            procedural_surfaces
+        );
+        append!(
+            located,
+            curves,
+            surfaces,
+            procedural_curves,
+            procedural_surfaces,
+            bodies,
+            regions,
+            shells,
+            faces,
+            loops,
+            coedges,
+            edges,
+            vertices,
+            points,
+            pcurves
+        );
+        self.tessellations.append(&mut item.tessellations);
+        self.occurrences.append(&mut item.occurrences);
+        self.losses.append(&mut item.losses);
+    }
+
+    pub(crate) fn install_tables(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+        if let Some(error) = self.error.take() {
+            return Err(error);
+        }
+        ir.geometry = std::mem::take(&mut self.tables);
+        Ok(())
+    }
+
+    pub(crate) fn install_topology(
+        mut self,
+        ir: &mut CadIr,
+        losses: &mut Vec<LossNote>,
+    ) -> (Vec<ShapePayloadMeta>, Vec<TopologyOccurrence>) {
+        let geometry = &mut ir.geometry;
+        macro_rules! append {
+            ($($arena:ident),*) => {$(
+                if geometry.$arena.is_empty() {
+                    geometry.$arena = self.located.$arena;
+                } else {
+                    geometry.$arena.append(&mut self.located.$arena);
+                }
+            )*};
+        }
+        append!(
+            curves,
+            surfaces,
+            procedural_curves,
+            procedural_surfaces,
+            bodies,
+            regions,
+            shells,
+            faces,
+            loops,
+            coedges,
+            edges,
+            vertices,
+            points,
+            pcurves
+        );
+        ir.model.tessellations.append(&mut self.tessellations);
+        losses.append(&mut self.losses);
+        (self.shapes, self.occurrences)
+    }
+}
+
+pub(crate) fn read<'p>(
+    ctx: &DecodeContext<'_>,
+    properties: &'p [PropertyRecord],
+    entries: &[EntryRecord],
+    select: impl Fn(&PropertyRecord) -> bool,
+) -> Result<(Read, Vec<&'p PropertyRecord>), CodecError> {
+    let jobs = PayloadJobs::of(ctx, properties, entries, select);
+    let mut output = Read {
+        shapes: Vec::with_capacity(jobs.jobs.len()),
+        occurrences: Vec::new(),
+        losses: Vec::new(),
+        tables: Topology::default(),
+        located: Topology::default(),
+        tessellations: Vec::new(),
+        error: None,
+    };
+    let workers = parallelism().min(jobs.jobs.len());
+    let checkpoint = ctx.checkpoint();
+    let run = |worker: &DecodeContext<'_>, job: &PayloadJob<'_, '_>| {
+        let payload = job.record(job.parse()?);
+        let result = transfer(worker, &payload, &job.property.owner);
+        Ok::<_, CodecError>((payload.into_meta(), result))
+    };
+    let mut refused = None;
+    stream(
+        jobs.jobs.len(),
+        workers,
+        Window {
+            items: workers * 2,
+            weight: usize::MAX,
+        },
+        |index| {
+            let arena = DecodeArena::new();
+            let worker = checkpoint.resume(&arena);
+            let result = run(&worker, &jobs.jobs[index]);
+            (result, worker.take_trace())
+        },
+        |_| 0,
+        |index, (result, trace)| {
+            let result = if ctx.accept_trace(&trace) {
+                result
+            } else {
+                drop(result);
+                run(ctx, &jobs.jobs[index])
+            };
+            match result {
+                Ok((meta, outcome)) => {
+                    output.shapes.push(meta);
+                    match outcome {
+                        Ok(item) if output.error.is_none() => output.merge(item),
+                        Ok(_) => {}
+                        Err(error) => {
+                            output.error.get_or_insert(error);
+                        }
+                    }
+                    true
+                }
+                Err(error) => {
+                    refused = Some(error);
+                    false
+                }
+            }
+        },
+    );
+    if let Some(error) = refused.or(jobs.stop) {
+        return Err(error);
+    }
+    Ok((output, jobs.passed))
+}

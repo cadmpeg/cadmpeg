@@ -40,7 +40,7 @@ fn source(consumer: &str, hidden: bool, flag: bool, first_run: bool) -> (Vec<u8>
         types: vec![
             design_type(SELECTION, Some(SELECTION_BASE), 1, "Fusion", vec![17]),
             design_type(
-                crate::design::presentation::BROWSER_NODE_TYPE_GUID,
+                crate::records::presentation::BROWSER_NODE_TYPE_GUID,
                 None,
                 2,
                 "Fusion",

@@ -72,11 +72,11 @@ fn arena_kind<T: ArenaRecord>(_: &[T]) -> EntityKind {
 }
 
 /// The records of one arena a write charges.
-struct Charge<'ir> {
+struct Charge {
     kind: EntityKind,
     label: &'static str,
-    /// The records the write omits.
-    omitted: Vec<&'ir str>,
+    /// The number of records the write omits.
+    count: usize,
 }
 
 /// A disposition field of [`ArenaDispositions`]: the arenas of the `design`
@@ -182,7 +182,7 @@ macro_rules! declare_arena_dispositions {
             fn omission_losses(&self, ir: &CadIr, format: &str) -> Vec<LossNote> {
                 self.charged_omissions(ir)
                     .into_iter()
-                    .map(|Charge { kind, label, omitted }| {
+                    .map(|Charge { kind, label, count }| {
                         // A write that omits the cages writes nothing of
                         // the bodies that hold only cages (§5.6).
                         let bodies = if kind == EntityKind::SubdSurface {
@@ -190,34 +190,31 @@ macro_rules! declare_arena_dispositions {
                         } else {
                             String::new()
                         };
-                        ExportLossCode::ArenaOmitted(kind).note(format!(
-                            "the {format} write does not represent model arena `{label}`: {} record(s) omitted: {}{bodies}",
-                            omitted.len(),
-                            omitted.join(", "),
-                        ))
+                        ExportLossCode::ArenaOmitted(kind)
+                            .note(format!(
+                                "the {format} write does not represent model arena `{label}`: {count} record(s) omitted{bodies}",
+                            ))
+                            .with_count(cadmpeg_core::decode::u64_from_index(count))
                     })
                     .collect()
             }
 
             /// Each arena of `ir` whose records the write omits and charges,
-            /// with the ids of the records it omits, sorted (§3.2).
-            fn charged_omissions<'ir>(&self, ir: &'ir CadIr) -> Vec<Charge<'ir>> {
+            /// with the number of records it omits (§3.2).
+            fn charged_omissions(&self, ir: &CadIr) -> Vec<Charge> {
                 let mut charged = Vec::new();
                 $(
                     let label = crate::document::arena_label!($field, $home);
                     let kind = arena_kind(&ir.$home.$field);
                     if disposition!(self, $field, $home) == ArenaDisposition::Omitted {
                         // The document root is the written document itself.
-                        let mut omitted: Vec<&str> = if kind == EntityKind::ProductDefinition {
-                            crate::products::stated_definitions(&ir.model.product_definitions)
-                                .map(ArenaRecord::record_identity)
-                                .collect()
+                        let count = if kind == EntityKind::ProductDefinition {
+                            crate::products::stated_definitions(&ir.model.product_definitions).count()
                         } else {
-                            ir.$home.$field.iter().map(|record| record.record_identity()).collect()
+                            ir.$home.$field.len()
                         };
-                        if !omitted.is_empty() {
-                            omitted.sort_unstable();
-                            charged.push(Charge { kind, label, omitted });
+                        if count > 0 {
+                            charged.push(Charge { kind, label, count });
                         }
                     }
                 )*
