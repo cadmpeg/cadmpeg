@@ -2912,8 +2912,8 @@ pub(crate) fn unitcomponent(r: &mut Reader<'_>) -> Res<V> {
         PART_ROOT => UNIT_COMPONENT_LEAD,
         // In an embedded part, the reference to that part's root object.
         word if root == Some(u32::from(word)) => UNIT_COMPONENT_LEAD,
-        // The longer form writes two more bytes before its `ff` run.
-        6 => UNIT_COMPONENT_LEAD + 2,
+        // The longer forms write two more bytes before their `ff` run.
+        4 | 6 => UNIT_COMPONENT_LEAD + 2,
         _ => return Err(bad("unit component u16 2")),
     };
     let flags = r.u16()?;
