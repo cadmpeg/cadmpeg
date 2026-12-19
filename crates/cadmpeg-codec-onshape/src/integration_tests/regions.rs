@@ -631,48 +631,73 @@ fn plain_picks_of_one_region_under_two_ids_refuse() {
     review::validate(result);
 }
 
-// A square plate with a round hole. The query lists one whole edge of the plate outline. The
-// face on the inner side of that edge is the plate with the hole; the outer side is no face.
+// A square plate with a round hole; gives the face query of the plate that lists the one edge
+// `listed` on `side`. The stored ids of the response query stay as they are.
+fn plate_face(response: &mut Value, listed: &Value, side: i64) -> Value {
+    let line = |name: &str, point: [f64; 2], direction: [f64; 2]| {
+        json!({"btType":"BTMSketchCurveSegment-155","entityId":name,"startParam":0.0,"endParam":0.01,
+        "geometry":{"btType":"BTCurveGeometryLine-117","pntX":point[0],"pntY":point[1],
+        "dirX":direction[0],"dirY":direction[1]}})
+    };
+    response["features"][0]["constraints"] = json!([]);
+    response["features"][0]["entities"] = json!([
+        line("bottom", [0.0, 0.0], [1.0, 0.0]),
+        line("right", [0.01, 0.0], [0.0, 1.0]),
+        line("top", [0.01, 0.01], [-1.0, 0.0]),
+        line("left", [0.0, 0.01], [0.0, -1.0]),
+        {"btType":"BTMSketchCurve-4","entityId":"hole","geometry":{
+            "btType":"BTCurveGeometryCircle-115","xCenter":0.005,"yCenter":0.005,
+            "radius":0.002,"xDir":1.0,"yDir":0.0}},
+    ]);
+    let mut face = query::resolved(selected(response)).unwrap();
+    let operation = face["operationId"][0]
+        .as_str()
+        .unwrap()
+        .strip_suffix(".imprint")
+        .unwrap()
+        .to_owned();
+    let mut edge = json!({"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
+        "operationId":[format!("{operation}.imprint")],
+        "derivedFrom":{"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
+        "operationId":[format!("{operation}.wireOp")],"sketchEntityId":"bottom"}});
+    if let Some(name) = listed.as_str() {
+        edge["derivedFrom"]["sketchEntityId"] = json!(name);
+    } else {
+        edge["derivedFrom"] = listed.clone();
+    }
+    face["disambiguationData"][0]["entities"] = json!([[edge, side]]);
+    face
+}
+
+fn region_refused(result: &DecodeResult, reason: &str) -> bool {
+    result.report().losses.iter().any(|l| {
+        l.code.to_string() == "onshape/history.not-supported" && l.message.contains(reason)
+    })
+}
+
+fn has_loss(result: &DecodeResult, code: OnshapeLossCode) -> bool {
+    result.report().losses.iter().any(|loss| code.matches(loss))
+}
+
+// The query lists one whole edge of the plate outline. The face on the inner side of that edge
+// is the plate with the hole; the outer side is no face.
 #[test]
 fn a_region_query_that_lists_one_whole_loop_edge_selects_the_face_inside_the_loop() {
     for side in [1_i64, -1] {
         let bytes = changed(|response| {
-            response["features"][0]["constraints"] = json!([]);
-            response["features"][0]["entities"] = json!([
-                {"btType":"BTMSketchCurveSegment-155","entityId":"bottom","startParam":0.0,"endParam":0.01,
-                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.0,"dirX":1.0,"dirY":0.0}},
-                {"btType":"BTMSketchCurveSegment-155","entityId":"right","startParam":0.0,"endParam":0.01,
-                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.0,"dirX":0.0,"dirY":1.0}},
-                {"btType":"BTMSketchCurveSegment-155","entityId":"top","startParam":0.0,"endParam":0.01,
-                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.01,"dirX":-1.0,"dirY":0.0}},
-                {"btType":"BTMSketchCurveSegment-155","entityId":"left","startParam":0.0,"endParam":0.01,
-                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.01,"dirX":0.0,"dirY":-1.0}},
-                {"btType":"BTMSketchCurve-4","entityId":"hole","geometry":{
-                    "btType":"BTCurveGeometryCircle-115","xCenter":0.005,"yCenter":0.005,
-                    "radius":0.002,"xDir":1.0,"yDir":0.0}},
-            ]);
-            let mut face = query::resolved(selected(response)).unwrap();
-            let operation = face["operationId"][0]
-                .as_str()
-                .unwrap()
-                .strip_suffix(".imprint")
-                .unwrap()
-                .to_owned();
-            face["disambiguationData"][0]["entities"] = json!([[
-                {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
-                "operationId":[format!("{operation}.imprint")],
-                "derivedFrom":{"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
-                "operationId":[format!("{operation}.wireOp")],"sketchEntityId":"bottom"}},side]]);
+            let face = plate_face(response, &json!("bottom"), side);
             replace_query(selected(response), &face);
         });
         let result = review::decode(&bytes);
-        let refused = result.report().losses.iter().any(|l| {
-            l.code.to_string() == "onshape/history.not-supported"
-                && l.message
-                    .contains("the directed sketch-region side lies outside its source loop")
-        });
         if side < 0 {
-            assert!(refused, "{:?}", result.report().losses);
+            assert!(
+                region_refused(
+                    &result,
+                    "the directed sketch-region side lies outside its source loop"
+                ),
+                "{:?}",
+                result.report().losses
+            );
             continue;
         }
         let pad = review::design_operation(result.ir(), "raised-plate");
@@ -680,14 +705,89 @@ fn a_region_query_that_lists_one_whole_loop_edge_selects_the_face_inside_the_loo
         let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
         assert_eq!(region["holes"].as_array().unwrap().len(), 1, "{pad}");
         assert!(
-            result
-                .report()
-                .losses
-                .iter()
-                .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
+            has_loss(&result, OnshapeLossCode::RegionBoundaryInferred),
             "{:?}",
             result.report().losses
         );
         review::validate(result);
+    }
+}
+
+// Two queries of one selection: the first names the plate face by its ids, the second stores no
+// id.
+#[test]
+fn a_region_query_without_deterministic_ids_selects_no_region() {
+    for named in [true, false] {
+        let bytes = changed(|response| {
+            let face = plate_face(response, &json!("bottom"), 1);
+            let first = selected(response);
+            replace_query(first, &face);
+            first["deterministicIds"] = json!(["plate"]);
+            let mut empty = first.clone();
+            empty["deterministicIds"] = json!([]);
+            let queries = response["features"][1]["parameters"][2]["queries"]
+                .as_array_mut()
+                .unwrap();
+            if named {
+                queries.push(empty);
+            } else {
+                queries[0] = empty;
+            }
+        });
+        let result = review::decode(&bytes);
+        if named {
+            assert_region_picks(&result, &[4]);
+            assert!(
+                has_loss(&result, OnshapeLossCode::RegionQueryEmpty),
+                "{:?}",
+                result.report().losses
+            );
+            review::validate(result);
+        } else {
+            assert!(
+                region_refused(&result, "the sketch-region selection is empty"),
+                "{:?}",
+                result.report().losses
+            );
+        }
+    }
+}
+
+// Two queries of one selection give the same id. The second is a script that this reader cannot
+// state.
+#[test]
+fn a_second_description_of_a_decoded_id_that_cannot_be_read_is_not_checked() {
+    for same_id in [true, false] {
+        let bytes = changed(|response| {
+            let face = plate_face(response, &json!("bottom"), 1);
+            let first = selected(response);
+            replace_query(first, &face);
+            first["deterministicIds"] = json!(["plate"]);
+            let mut second = first.clone();
+            second["queryString"] = json!(
+                "query=makeQuery(id+\"F_1.opExtrude\",\"CAP_FACE\",EntityType.FACE,{\"disambiguationData\":[originalSetDisambiguation([])]});"
+            );
+            second["deterministicIds"] = json!([if same_id { "plate" } else { "other" }]);
+            response["features"][1]["parameters"][2]["queries"]
+                .as_array_mut()
+                .unwrap()
+                .push(second);
+        });
+        let result = review::decode(&bytes);
+        if same_id {
+            assert_region_picks(&result, &[4]);
+            assert!(
+                has_loss(&result, OnshapeLossCode::RegionAlternateUnread),
+                "{:?}",
+                result.report().losses
+            );
+            review::validate(result);
+        } else {
+            assert!(
+                region_refused(&result, "the sketch-region query is a script outside"),
+                "{:?}",
+                result.report().losses
+            );
+        }
     }
 }
