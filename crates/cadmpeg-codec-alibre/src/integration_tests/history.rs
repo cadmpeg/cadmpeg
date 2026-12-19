@@ -979,7 +979,70 @@ mod synthetic {
             indexed: std::collections::BTreeMap::new(),
             first_unread: None,
             losses: Vec::new(),
+            ..History::default()
         }
+    }
+
+    #[test]
+    fn a_spatial_sweep_selects_lines_in_path_order() {
+        let mut history = history();
+        history.features.push(feature(
+            30,
+            "path",
+            Operation::SpatialSketch(Box::new(crate::history::SpatialSketch {
+                record: 31,
+                name: "path".to_owned(),
+                entities: vec![
+                    (
+                        32,
+                        crate::history::SpatialCurve::Line {
+                            start: [0.0, 0.0, 0.0],
+                            end: [0.0, 0.0, 10.0],
+                        },
+                    ),
+                    (34, crate::history::SpatialCurve::Point([0.0, 0.0, 10.0])),
+                    (
+                        33,
+                        crate::history::SpatialCurve::Line {
+                            start: [0.0, 0.0, 10.0],
+                            end: [10.0, 0.0, 10.0],
+                        },
+                    ),
+                ],
+            })),
+        ));
+        history.features.push(feature(
+            40,
+            "sweep",
+            Operation::Sweep {
+                profile: 1,
+                path: vec![4],
+            },
+        ));
+        let (ir, _) = project_of(&history);
+        let FeatureOperation::Sweep(sweep) = &ir.design.features[5].definition.operation else {
+            panic!("sweep");
+        };
+        let Picks::Named(members) = &sweep.path.picks else {
+            panic!("named path");
+        };
+        let ids = members
+            .as_slice()
+            .iter()
+            .map(|member| {
+                let PickTarget::SpatialSketchEntity(id) = &member.target else {
+                    panic!("spatial entity");
+                };
+                id.as_str()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ids,
+            [
+                "alibre:step:spatial-sketch-entity#32",
+                "alibre:step:spatial-sketch-entity#33"
+            ]
+        );
     }
 
     fn sheet_metal_history(thickness: f64) -> History {
@@ -1614,4 +1677,18 @@ fn variable_fillet_start_names_the_input_corner_on_the_sketch_plane_cap() {
             "{file}: no direction loss"
         );
     }
+}
+
+#[test]
+fn primary_length_unit_agrees_with_dimension_format() {
+    let result = decode(BOX);
+    let units = result
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find_map(|definition| definition.units.as_ref())
+        .unwrap();
+    assert_eq!(units.length, cadmpeg_ir::design::units::UnitSymbol::In);
+    assert!(units.angle.is_none());
 }

@@ -244,7 +244,7 @@ fn only_records_kept_without_decoding_carry_an_untyped_mark() {
         .filter(|(_, record)| !record.untyped().is_empty())
         .map(|(id, _)| id.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(untyped, ["step:data:application_protocol_definition#41"]);
+    assert!(untyped.is_empty());
 }
 
 #[test]
@@ -1264,4 +1264,81 @@ fn a_pinned_decode_admits_header_controls_that_escapes_encode() {
     assert!(!losses
         .iter()
         .any(|loss| loss.code == StepLossCode::HeaderMetadataNoncanonical.kind()));
+}
+
+#[test]
+fn protocol_declarations_preserve_each_field_and_context() {
+    let source = "ISO-10303-21;HEADER;FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));ENDSEC;DATA;\
+        #1=APPLICATION_CONTEXT('mechanical design');\
+        #2=APPLICATION_PROTOCOL_DEFINITION('international standard','config_control_design',1994,#1);\
+        #3=APPLICATION_PROTOCOL_DEFINITION('','automotive_design',2000,#1);\
+        ENDSEC;END-ISO-10303-21;";
+    let decoded = StepCodec::default()
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let attributes = &decoded.ir().source.as_ref().unwrap().attributes;
+    for (suffix, expected) in [
+        ("2.status", "international standard"),
+        (
+            "2.application_interpreted_model_schema_name",
+            "config_control_design",
+        ),
+        ("2.application_protocol_year", "1994"),
+        ("2.application", "#1"),
+        ("2.application_context.application", "mechanical design"),
+        ("3.status", ""),
+        (
+            "3.application_interpreted_model_schema_name",
+            "automotive_design",
+        ),
+        ("3.application_protocol_year", "2000"),
+    ] {
+        let key = cadmpeg_core::text::NonBlankString::new(format!(
+            "application_protocol_definition.{suffix}"
+        ))
+        .unwrap();
+        assert_eq!(attributes.get(&key).map(String::as_str), Some(expected));
+    }
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code == StepLossCode::OpaqueRecordPreserved.kind()
+            && loss.message.contains("APPLICATION_PROTOCOL_DEFINITION")
+    }));
+}
+
+#[test]
+fn unproven_protocol_declarations_remain_native_with_loss() {
+    for declaration in [
+        "'standard','schema','1994',#1",
+        "'standard','schema',1994,#3",
+        "'standard','schema',1994,#1,'extra'",
+        "'standard','schema',1994,$",
+    ] {
+        let source = format!(
+            "ISO-10303-21;HEADER;FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));ENDSEC;DATA;\
+             #1=APPLICATION_CONTEXT('mechanical design');#3=DIRECTION('',(1.,0.,0.));\
+             #2=APPLICATION_PROTOCOL_DEFINITION({declaration});ENDSEC;END-ISO-10303-21;"
+        );
+        let decoded = StepCodec::default()
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap();
+        assert!(decoded.report().losses.iter().any(|loss| {
+            loss.code == StepLossCode::OpaqueRecordPreserved.kind()
+                && loss.message.contains("APPLICATION_PROTOCOL_DEFINITION")
+        }));
+        let key = cadmpeg_core::text::NonBlankString::new(
+            "application_protocol_definition.2.status".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(
+            decoded
+                .ir()
+                .source
+                .as_ref()
+                .unwrap()
+                .attributes
+                .get(&key)
+                .map(String::as_str),
+            Some("standard")
+        );
+    }
 }
