@@ -144,33 +144,15 @@ pub(crate) struct RegistryJoin {
 pub(crate) enum DocumentKind {
     Part,
     Assembly,
-    Drawing,
-    Presentation,
     Mixed,
     Unknown,
 }
 
 impl DocumentKind {
-    pub(crate) fn parse_property(value: &str) -> Option<Self> {
-        if value.eq_ignore_ascii_case("part") {
-            Some(Self::Part)
-        } else if value.eq_ignore_ascii_case("assembly") {
-            Some(Self::Assembly)
-        } else if value.eq_ignore_ascii_case("drawing") {
-            Some(Self::Drawing)
-        } else if value.eq_ignore_ascii_case("presentation") {
-            Some(Self::Presentation)
-        } else {
-            None
-        }
-    }
-
     pub(crate) fn label(&self) -> &str {
         match self {
             Self::Part => "part",
             Self::Assembly => "assembly",
-            Self::Drawing => "drawing",
-            Self::Presentation => "presentation",
             Self::Mixed => "mixed_part_assembly",
             Self::Unknown => "unknown",
         }

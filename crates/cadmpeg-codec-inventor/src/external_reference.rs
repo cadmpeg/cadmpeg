@@ -339,10 +339,7 @@ fn parse_stream_grammar<'a>(
     if schema == 15 {
         match document_kind {
             DocumentKind::Assembly | DocumentKind::Part => {}
-            DocumentKind::Drawing
-            | DocumentKind::Presentation
-            | DocumentKind::Mixed
-            | DocumentKind::Unknown => {
+            DocumentKind::Mixed | DocumentKind::Unknown => {
                 return Err(CodecError::NotImplemented(format!(
                     "UFRxDoc schema 15 {} header is not implemented",
                     document_kind.label()

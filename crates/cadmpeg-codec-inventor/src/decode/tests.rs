@@ -46,23 +46,93 @@ fn built_in_properties_are_selected_by_embedded_set_identity() {
 }
 
 #[test]
-fn metadata_projection_maps_stable_fields_without_overwriting_conflicts() {
+fn metadata_projection_selects_summary_fields_by_fmtid_and_id() {
+    let summary = known_property_set_fmtid("Inventor Summary Information").expect("summary fmtid");
+    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");
+    let control = known_property_set_fmtid("Design Tracking Control").expect("control fmtid");
+    let custom =
+        known_property_set_fmtid("Inventor User Defined Properties").expect("custom fmtid");
     let mut projection = MetadataProjection::default();
-    projection.consider(&[0; 16], 5, Some("Part Number"), Some("P-1"), "first");
-    projection.consider(&[0; 16], 5, Some("Part Number"), Some("P-2"), "second");
-    projection.consider(&[0; 16], 29, Some("Description"), Some("Bracket"), "desc");
-    assert_eq!(projection.part_number.as_deref(), Some("P-1"));
-    assert_eq!(projection.description.as_deref(), Some("Bracket"));
-    assert_eq!(
-        projection.bom_properties.get("second").map(String::as_str),
-        Some("P-2")
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-1"));
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-1"));
+    projection.consider(&summary, 2, Some("Title"), Some("Bracket"));
+    projection.consider(&summary, 4, Some("Author"), Some("Ada"));
+    projection.consider(&tracking, 29, Some("Description"), Some("angle"));
+    projection.consider(&tracking, 41, Some("Designer"), Some("Grace"));
+    projection.consider(&summary, 6, Some("Comments"), Some("note"));
+    projection.consider(&tracking, 32, Some("Document Type"), Some("assembly"));
+    projection.consider(&custom, 2, Some("Part Number"), Some("CUSTOM"));
+    projection.consider(&custom, 3, Some("Title"), Some("Other"));
+    projection.consider(&summary, 1, Some("Code Page"), Some("1200"));
+    projection.consider(
+        &summary,
+        255,
+        Some("Property Set Name"),
+        Some("Inventor Summary Information"),
     );
+    projection.consider(&summary, 0x8000_0000, None, Some("1033"));
+    projection.consider(&control, 18, None, Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    projection.consider(&control, 21, None, Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"));
+    assert_eq!(projection.part_number.as_deref(), Some("P-1"));
+    assert_eq!(projection.title.as_deref(), Some("Bracket"));
+    assert_eq!(projection.author.as_deref(), Some("Ada"));
+    assert_eq!(projection.description.as_deref(), Some("angle"));
+    assert_eq!(projection.unmapped, 0);
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Designer")
+            .map(String::as_str),
+        Some("Grace")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Comments")
+            .map(String::as_str),
+        Some("note")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Document Type")
+            .map(String::as_str),
+        Some("assembly")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Part Number")
+            .map(String::as_str),
+        Some("CUSTOM")
+    );
+    assert_eq!(
+        projection.bom_properties.get("Title").map(String::as_str),
+        Some("Other")
+    );
+    assert!(!projection.bom_properties.contains_key("Code Page"));
+    assert!(!projection.bom_properties.contains_key("Property Set Name"));
+
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-2"));
+    projection.consider(&tracking, 5, Some("Part Number"), Some("P-3"));
+    assert_eq!(projection.part_number, None);
+    assert_eq!(projection.unmapped, 1);
+    assert_eq!(projection.title.as_deref(), Some("Bracket"));
+    projection.consider(&super::FMTID_SUMMARY_INFORMATION, 2, None, Some("Windows"));
+    assert_eq!(projection.title.as_deref(), Some("Bracket"));
+    assert_eq!(projection.unmapped, 2);
+    projection.consider(&tracking, 20, Some("Material"), Some("Steel"));
+    projection.consider(&tracking, 20, Some("Material"), Some("Aluminum"));
+    assert!(!projection.bom_properties.contains_key("Material"));
+    assert_eq!(projection.unmapped, 3);
+    projection.consider(&[0; 16], 70, None, Some("12 mm"));
+    assert_eq!(projection.unmapped, 4);
 }
 
 #[test]
 fn metadata_bom_property_keeps_an_unmapped_name() {
     let mut projection = MetadataProjection::default();
-    projection.consider(&[0; 16], 99, Some("Custom"), Some("value"), "custom");
+    projection.consider(&[0; 16], 99, Some("Custom"), Some("value"));
     assert_eq!(
         projection.bom_properties.get("Custom").map(String::as_str),
         Some("value")
@@ -73,11 +143,40 @@ fn metadata_bom_property_keeps_an_unmapped_name() {
 fn metadata_attribute_records_the_title() {
     let projection = MetadataProjection {
         title: Some("Drawing".into()),
+        author: Some("Ada".into()),
         ..MetadataProjection::default()
     };
     let mut attributes = std::collections::BTreeMap::new();
     projection.apply_attributes(&mut attributes);
     assert_eq!(attributes.get("title").map(String::as_str), Some("Drawing"));
+    assert_eq!(attributes.get("author").map(String::as_str), Some("Ada"));
+}
+
+#[test]
+fn root_product_puts_the_summary_title_on_the_title_field() {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).expect("context");
+    let projection = MetadataProjection {
+        title: Some("Bracket".into()),
+        description: Some("angle".into()),
+        part_number: Some("P-1".into()),
+        ..MetadataProjection::default()
+    };
+    let mut admitted = 0;
+    let product = super::project_root_product(
+        &ctx,
+        &crate::rse::DocumentKind::Part,
+        &projection,
+        0,
+        &mut admitted,
+    )
+    .expect("product");
+    assert_eq!(product.title.as_deref(), Some("Bracket"));
+    assert_eq!(product.description.as_deref(), Some("angle"));
+    assert_eq!(product.part_number.as_deref(), Some("P-1"));
+    assert!(product.source_name.is_none());
+    assert!(product.label.is_none());
 }
 
 #[test]
