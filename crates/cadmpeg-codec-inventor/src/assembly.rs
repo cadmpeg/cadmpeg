@@ -62,6 +62,10 @@ const COMPONENT_REFERENCE_TYPE: [u8; 16] = [
 /// component instance record.
 const COMPONENT_INSTANCE_STATE_LEN: usize = 101;
 const GROUNDED_FLAGS_BIT: u32 = 0x0200_0000;
+/// Occurrence identity that stores the `"DCx"` label and a trailer.
+const IDENTITY_MODE_LABEL: u16 = 0x0200;
+/// Occurrence identity that stores one record reference and then ends.
+const IDENTITY_MODE_REFERENCE: u16 = 0x0202;
 /// The last segment major version whose `AmRx` segment stores component
 /// instance records and whose placement records store no graphics label.
 const LAST_COMPONENT_INSTANCE_MAJOR: u8 = 10;
@@ -1044,24 +1048,34 @@ fn parse_occurrence<'a>(
         }
     }
     let child_reference = cursor.u32("occurrence child reference")?;
-    require(
-        u32::from(cursor.u16("occurrence identity mode")?),
-        0x0200,
-        "occurrence identity mode",
-    )?;
+    let identity_mode = cursor.u16("occurrence identity mode")?;
     let occurrence_id = cursor.u32("occurrence id")?;
-    let label = cursor.utf16(ctx, "occurrence record label", 256)?;
-    if label != "DCx" {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor occurrence record label is {label:?}, expected \"DCx\""
-        )));
+    if identity_mode == IDENTITY_MODE_REFERENCE {
+        let reference = cursor.u32("occurrence identity reference")?;
+        if reference & 0x8000_0000 == 0 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor occurrence identity reference is {reference:#010x}, expected a record reference"
+            )));
+        }
+    } else {
+        require(
+            u32::from(identity_mode),
+            u32::from(IDENTITY_MODE_LABEL),
+            "occurrence identity mode",
+        )?;
+        let label = cursor.utf16(ctx, "occurrence record label", 256)?;
+        if label != "DCx" {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor occurrence record label is {label:?}, expected \"DCx\""
+            )));
+        }
+        require(
+            u32::from(cursor.u16("occurrence trailer")?),
+            1,
+            "occurrence trailer",
+        )?;
+        cursor.version_word(words, "occurrence trailer version word")?;
     }
-    require(
-        u32::from(cursor.u16("occurrence trailer")?),
-        1,
-        "occurrence trailer",
-    )?;
-    cursor.version_word(words, "occurrence trailer version word")?;
     if !cursor.remaining("occurrence suffix")?.window().is_empty() {
         return Err(CodecError::Malformed(
             "Inventor occurrence record has trailing bytes".into(),
@@ -1126,25 +1140,33 @@ fn parse_placement<'a>(
     let branch = cursor.u8("placement branch")?;
     let graphics_state = cursor.u8("placement graphics state")?;
     let occurrence_id = cursor.u32("placement occurrence id")?;
-    let label = cursor.utf16(ctx, "placement record label", 256)?;
-    if label != "GRx" {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor placement record label is {label:?}, expected \"GRx\""
-        )));
-    }
-    require(
-        u32::from(cursor.u16("placement invariant")?),
-        1,
-        "placement invariant",
-    )?;
-    if words {
-        cursor.version_word(words, "placement graphics version word")?;
-        let offset = cursor.payload_offset("placement graphics offset")?;
+    let reference_form = {
+        let mut peek = cursor.source;
+        matches!(peek.u32_le(), Some(word) if word & 0x8000_0000 != 0)
+    };
+    if reference_form {
+        cursor.u32("placement identity reference")?;
+    } else {
+        let label = cursor.utf16(ctx, "placement record label", 256)?;
+        if label != "GRx" {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor placement record label is {label:?}, expected \"GRx\""
+            )));
+        }
         require(
-            cursor.u32("placement graphics offset")?,
-            offset,
-            "placement graphics offset",
+            u32::from(cursor.u16("placement invariant")?),
+            1,
+            "placement invariant",
         )?;
+        if words {
+            cursor.version_word(words, "placement graphics version word")?;
+            let offset = cursor.payload_offset("placement graphics offset")?;
+            require(
+                cursor.u32("placement graphics offset")?,
+                offset,
+                "placement graphics offset",
+            )?;
+        }
     }
     let graphics_index = cursor.u32("placement graphics index")?;
     let object_reference = cursor.u32("placement object reference")?;
@@ -1881,6 +1903,53 @@ mod tests {
     }
 
     #[test]
+    fn reference_form_occurrence_ends_after_its_record_reference() {
+        let bytes = reference_occurrence_fixture(38, 0x8000_00c9);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic occurrence fits policy");
+        let occurrence = parse_occurrence(&ctx, root, 15).expect("reference-form occurrence");
+        assert_eq!(occurrence.occurrence_id, 38);
+        assert_eq!(occurrence.child_reference, 0x8000_004c);
+        assert_eq!(occurrence.flags, 0x0200);
+
+        let low = reference_occurrence_fixture(38, 0x0000_00c9);
+        let (ctx, root) = DecodeContext::from_root_bytes(&low, &arena, &DecodePolicy::default())
+            .expect("synthetic occurrence fits policy");
+        assert!(parse_occurrence(&ctx, root, 15).is_err());
+
+        let mut trailed = reference_occurrence_fixture(38, 0x8000_00c9);
+        push_u32(&mut trailed, 18);
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&trailed, &arena, &DecodePolicy::default())
+                .expect("synthetic occurrence fits policy");
+        assert!(parse_occurrence(&ctx, root, 15).is_err());
+    }
+
+    #[test]
+    fn reference_form_placement_continues_at_the_graphics_index() {
+        let bytes = reference_placement_fixture(38, 0x8000_00c9);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic placement fits policy");
+        let placement = parse_placement(&ctx, root, 27).expect("reference-form placement");
+        assert_eq!(placement.occurrence_id, 38);
+        assert_eq!(placement.branch, 2);
+        assert_eq!(placement.graphics_state, 7);
+        assert_eq!(placement.graphics_index, 0x0a);
+        assert_eq!(placement.object_reference, 0x8000_000d);
+        assert_eq!(placement.suffix.window().len(), 4);
+
+        let mut repeated = bytes.clone();
+        let at = repeated.len() - 8;
+        repeated[at] ^= 1;
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&repeated, &arena, &DecodePolicy::default())
+                .expect("synthetic placement fits policy");
+        assert!(parse_placement(&ctx, root, 27).is_err());
+    }
+
+    #[test]
     fn a_segment_version_28_occurrence_stores_a_zero_after_its_flags() {
         let mut bytes = occurrence_fixture(42, &[]);
         bytes.splice(14..14, 0u32.to_le_bytes());
@@ -2391,6 +2460,48 @@ mod tests {
         push_u32(&mut bytes, 0x8000_000b);
         push_u32(&mut bytes, occurrence_id);
         bytes.extend_from_slice(&[0; 48]);
+        bytes
+    }
+
+    fn reference_occurrence_fixture(occurrence_id: u32, reference: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 6);
+        push_u16(&mut bytes, 31);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0x0200);
+        push_u32(&mut bytes, 0x8000_0003);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, u32::MAX);
+        push_u32(&mut bytes, u32::MAX);
+        push_u32(&mut bytes, 0x3000_0002);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 5);
+        push_u32(&mut bytes, 0x3000_0002);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0x8000_004c);
+        push_u16(&mut bytes, 0x0202);
+        push_u32(&mut bytes, occurrence_id);
+        push_u32(&mut bytes, reference);
+        bytes
+    }
+
+    fn reference_placement_fixture(occurrence_id: u32, reference: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 0);
+        push_u16(&mut bytes, 0xa2);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0);
+        bytes.push(1);
+        push_u16(&mut bytes, 0x8421);
+        push_u16(&mut bytes, 0x7bde);
+        bytes.push(2);
+        bytes.push(7);
+        push_u32(&mut bytes, occurrence_id);
+        push_u32(&mut bytes, reference);
+        push_u32(&mut bytes, 0x0a);
+        push_u32(&mut bytes, 0x8000_000d);
+        push_u32(&mut bytes, occurrence_id);
+        bytes.extend_from_slice(&[0xff; 4]);
         bytes
     }
 
