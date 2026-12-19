@@ -453,8 +453,6 @@ pub(crate) enum InventorLossCode {
     MaterialDistanceUnitUntyped,
     /// `PmGraphics` face appearance overrides did not resolve.
     AppearanceFaceOverrideUnresolved,
-    /// The second primary-color vector supplies the diffuse channel by assumption.
-    AppearanceDiffuseSlotAssumed,
     /// Additional collection members have no neutral presentation channel.
     AppearanceAdditionalStyleNative,
     /// The `UFRxDoc` external-reference table is malformed.
@@ -848,7 +846,6 @@ impl InventorLossCode {
             Self::ProteinGuidAmbiguous => "protein.guid-ambiguous",
             Self::MaterialDistanceUnitUntyped => "material.distance-unit-untyped",
             Self::AppearanceFaceOverrideUnresolved => "appearance.face-override-unresolved",
-            Self::AppearanceDiffuseSlotAssumed => "appearance.diffuse-slot-assumed",
             Self::AppearanceAdditionalStyleNative => "appearance.additional-style-native",
             Self::UfrxTableMalformed => "ufrx.table-malformed",
             Self::AssemblyComponentExternal => "assembly.component-external",
@@ -1144,7 +1141,6 @@ impl InventorLossCode {
             | Self::AppearanceDefaultUnresolved
             | Self::ProteinGuidAmbiguous
             | Self::MaterialDistanceUnitUntyped
-            | Self::AppearanceDiffuseSlotAssumed
             | Self::AppearanceAdditionalStyleNative
             | Self::AppearanceFaceOverrideUnresolved => LossTaxonomy::MaterialNotTransferred,
             Self::AssemblyComponentExternal
@@ -1408,7 +1404,6 @@ mod tests {
                 "protein.guid-ambiguous",
                 "material.distance-unit-untyped",
                 "appearance.face-override-unresolved",
-                "appearance.diffuse-slot-assumed",
                 "appearance.additional-style-native",
                 "ufrx.table-malformed",
                 "assembly.component-external",
