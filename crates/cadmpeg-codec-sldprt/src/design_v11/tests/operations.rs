@@ -1709,7 +1709,7 @@ fn a_helix_names_the_circle_of_its_input_sketch() {
                 .map(|pick| pick.target.clone())
                 .collect(),
             Picks::Unread => Vec::new(),
-            other => panic!("{other:?}"),
+            other @ Picks::Rule { .. } => panic!("{other:?}"),
         };
         assert!(unread(feature, &typed).contains("the frame of a helix"));
         targets
