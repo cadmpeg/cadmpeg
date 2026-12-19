@@ -507,6 +507,15 @@
                 "output": {
                   "body": {
                     "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "join"
+                    },
+                    "targets": {
+                      "kind": "all"
+                    }
                   }
                 },
                 "profile": {
@@ -574,6 +583,15 @@
                 "output": {
                   "body": {
                     "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "cut"
+                    },
+                    "targets": {
+                      "kind": "all"
+                    }
                   }
                 },
                 "profile": {
@@ -9614,7 +9632,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4114cc7fddbb63f15f5a3b4507364d7e33c1fbb23a51161b866c9623de877c07",
+    "content_digest": "5c0b6a7c136af3ef089e1cd9e9caf5ced290781fa96458462ed6e552287b9ea4",
     "decode_digest": "b598f9b6fc90607ca5d5fdb669b841371d72853d860a9d2edfefd26d4441eb68",
     "file_digests": {},
     "retained_records": {},
