@@ -369,17 +369,6 @@ fn project_history(
             )));
         }
         let operation = node_operation(node, reads.nodes, &ir.tolerances)?;
-        if let FeatureOperation::Datum(datum) = &operation {
-            if datum
-                .native_options
-                .contains_key(&cadmpeg_ir::codec_name!("inventor:work_item_shown"))
-            {
-                losses.push(InventorLossCode::FeatureWorkItemShownAssumed.note(format!(
-                    "Work item {} reads its shown state from content-header flag 0x4000; no stored state confirms the reading.",
-                    node.id
-                )));
-            }
-        }
         ir.design.features.push(Feature {
             unstated: None,
             id: node.id.clone(),

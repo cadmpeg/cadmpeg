@@ -322,9 +322,6 @@ pub(crate) enum InventorLossCode {
     /// A user coordinate system's stored axes are not a right-handed
     /// orthonormal frame.
     FeatureWorkFrameAxesNative,
-    /// A work item's shown state is read from content-header flag 0x4000;
-    /// no stored state confirms that the flag reads as shown.
-    FeatureWorkItemShownAssumed,
     /// Revolve extents retain unresolved angular termination operands.
     FeatureRevolveExtentNative,
     /// Fixed-angle revolutions retain an unresolved direction control.
@@ -778,7 +775,6 @@ impl InventorLossCode {
             Self::FeatureWorkAxisSpanNative => "feature.work-axis-span-native",
             Self::FeatureWorkPointOriginNative => "feature.work-point-origin-native",
             Self::FeatureWorkFrameAxesNative => "feature.work-frame-axes-native",
-            Self::FeatureWorkItemShownAssumed => "feature.work-item-shown-assumed",
             Self::FeatureFilletOperandsNative => "feature.fillet-operands-native",
             Self::FeatureChamferOperandsNative => "feature.chamfer-operands-native",
             Self::FeatureRevolveOperandsNative => "feature.revolve-operands-native",
@@ -1044,7 +1040,6 @@ impl InventorLossCode {
             | Self::FeatureWorkAxisSpanNative
             | Self::FeatureWorkPointOriginNative
             | Self::FeatureWorkFrameAxesNative
-            | Self::FeatureWorkItemShownAssumed
             | Self::FeatureFilletOperandsNative
             | Self::FeatureChamferOperandsNative
             | Self::FeatureRevolveOperandsNative
@@ -1346,7 +1341,6 @@ mod tests {
                 "feature.work-axis-span-native",
                 "feature.work-point-origin-native",
                 "feature.work-frame-axes-native",
-                "feature.work-item-shown-assumed",
                 "feature.revolve-extent-native",
                 "feature.revolve-direction-native",
                 "feature.revolve-direction-assumed",

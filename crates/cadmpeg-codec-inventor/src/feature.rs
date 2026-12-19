@@ -251,6 +251,27 @@ pub(crate) struct FeatureInventory {
     pub(crate) issues: Vec<RecordIssue>,
 }
 
+impl FeatureInventory {
+    /// The number of labels that store no display name outside the fixed
+    /// browser nodes, given by segment and record ordinal in `fixed_owners`.
+    /// The root label of a model root and the label of the end-of-features
+    /// record are empty by design and charge no loss.
+    pub(crate) fn unnamed_optional_label_count(
+        &self,
+        fixed_owners: &HashSet<(cadmpeg_ir::ids::IdentityKey, u32)>,
+    ) -> usize {
+        self.labels
+            .iter()
+            .filter(|label| {
+                label.name().is_none()
+                    && !label.header.owner.record_ordinal().is_some_and(|owner| {
+                        fixed_owners.contains(&(label.identity.segment_token.clone(), owner))
+                    })
+            })
+            .count()
+    }
+}
+
 pub(crate) struct FeatureProjection {
     /// Resolved source facts for their corresponding design feature.
     pub(crate) feature_options: BTreeMap<FeatureId, cadmpeg_ir::design::options::NativeOptions>,
@@ -5502,15 +5523,15 @@ pub(crate) mod tests {
         parse_entity_style_link, parse_feature, parse_fillet_edge_selection, parse_fillet_edge_set,
         parse_label, parse_part_operation, parse_pattern_feature, parse_placement,
         parse_profile_selection, parse_rdx_variable, parse_surface_body, parse_terminator, ClassId,
-        PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature, PmDcFeatureEnumFamily,
-        PmDcFeatureLabel, PmDcFeatureLabelPayload, PmDcFeatureLabelPayloadWire, PmDcFeaturePayload,
-        PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload,
-        PmDcFeatureReferenceFamily, PmDcLinkedHeader, PmDcPatternFamily, PmDcWorkPlane,
-        PmDcWorkPlanePayload, ProjectionIndex, BOOLEAN_TYPE, CHAMFER_CLASS_ID,
-        END_OF_FEATURES_TYPE, ENTITY_STYLE_LINK_TYPE, EXTRUSION_CLASS_ID, FEATURE_LABEL_TYPE,
-        FEATURE_TYPE, FILLET_CLASS_ID, FILLET_EDGE_SET_NO_CONTINUITY_MAJOR, MIRROR_FEATURE_TYPE,
-        PLANE_SURFACE_FORM, RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID,
-        WORK_PLANE_TYPE,
+        FeatureInventory, PmDcEntityStyleLink, PmDcEntityStyleLinkPayload, PmDcFeature,
+        PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureLabelPayload,
+        PmDcFeatureLabelPayloadWire, PmDcFeaturePayload, PmDcFeatureProperty,
+        PmDcFeaturePropertyKind, PmDcFeaturePropertyPayload, PmDcFeatureReferenceFamily,
+        PmDcLinkedHeader, PmDcPatternFamily, PmDcWorkPlane, PmDcWorkPlanePayload, ProjectionIndex,
+        BOOLEAN_TYPE, CHAMFER_CLASS_ID, END_OF_FEATURES_TYPE, ENTITY_STYLE_LINK_TYPE,
+        EXTRUSION_CLASS_ID, FEATURE_LABEL_TYPE, FEATURE_TYPE, FILLET_CLASS_ID,
+        FILLET_EDGE_SET_NO_CONTINUITY_MAJOR, MIRROR_FEATURE_TYPE, PLANE_SURFACE_FORM,
+        RECTANGULAR_PATTERN_FEATURE_TYPE, SURFACE_EXTRUSION_CLASS_ID, WORK_PLANE_TYPE,
     };
     fn read_fillet(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -6066,6 +6087,29 @@ pub(crate) mod tests {
         let mut wire = valid;
         wire["class_id"] = cadmpeg_core::json!("z".repeat(32));
         assert!(json_wire::from_value::<PmDcFeatureLabel>(wire).is_err());
+    }
+
+    #[test]
+    fn unnamed_optional_labels_skip_the_fixed_browser_nodes() {
+        let empty_label = |owner_ordinal: u32| {
+            let label = test_label(owner_ordinal, 2, EXTRUSION_CLASS_ID, &[]);
+            let mut wire = json_wire::to_value(&label).expect("label JSON");
+            wire["name"] = cadmpeg_core::json!("");
+            json_wire::from_value::<PmDcFeatureLabel>(wire).expect("empty label")
+        };
+        let inventory = FeatureInventory {
+            labels: vec![
+                empty_label(0),
+                empty_label(23),
+                empty_label(7),
+                test_label(9, 3, EXTRUSION_CLASS_ID, &[]),
+            ],
+            ..Default::default()
+        };
+        let fixed_owners = [(segment(), 0u32), (segment(), 23u32)]
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(inventory.unnamed_optional_label_count(&fixed_owners), 1);
     }
 
     pub(crate) fn test_label(

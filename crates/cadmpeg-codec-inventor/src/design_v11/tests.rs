@@ -577,8 +577,7 @@ fn the_face_draft_form_states_an_unresolved_draft_and_other_forms_stay_native() 
 }
 
 /// A user work item datum states the inputs its label lists and its shown
-/// state and charges the shown reading; a coordinate system frame states
-/// neither.
+/// state; a coordinate system frame states neither.
 #[test]
 fn a_work_item_datum_states_its_inputs_and_shown_state() {
     use cadmpeg_ir::design::construction::InputReference;
@@ -673,11 +672,5 @@ fn a_work_item_datum_states_its_inputs_and_shown_state() {
     assert!(frame_construction.inputs.is_empty());
     assert!(!frame_datum.native_options.contains_key(&shown_key));
 
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::InventorLossCode::FeatureWorkItemShownAssumed
-            .note("")
-            .code
-    );
+    assert!(losses.is_empty());
 }
