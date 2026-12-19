@@ -358,3 +358,41 @@ fn a_segment_major_12_model_root_stores_a_value_after_its_terminal_value() {
         assert!(parse_model_root(ctx, view, 12).is_err());
     });
 }
+
+#[test]
+fn assembly_table_nodes_name_the_browser_root_as_their_owner() {
+    use super::{resolve_assembly_scopes, ParameterScopes};
+    use crate::design::ASSEMBLY_ROOT_TYPE;
+    use crate::record_identity::RecordIdentity;
+
+    let root = |ordinal: u32| RecordIdentity {
+        segment_token: cadmpeg_ir::identity_key!("segment"),
+        record_ordinal: ordinal,
+        type_id: RecordTypeId::from_bytes(ASSEMBLY_ROOT_TYPE),
+    };
+    // The table at ordinal 5 whose context is the one-based reference 1, so
+    // the browser root at ordinal 0; its name map lists the parameter at
+    // ordinal 15 under the name "Thickness".
+    let tables = vec![table(5, 1)];
+    let context = PmDcReference::new(6, true).expect("table reference");
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[root(0)], &tables, &mut scopes);
+    assert_eq!(
+        scopes.of("segment", context, 15, "Thickness"),
+        Some(&ParameterScope::Document)
+    );
+    assert!(scopes.of("segment", context, 15, "Other").is_none());
+    assert!(scopes.of("segment", context, 16, "Thickness").is_none());
+    // No browser root: no table resolves.
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[], &tables, &mut scopes);
+    assert!(scopes.of("segment", context, 15, "Thickness").is_none());
+    // Two browser roots in one segment: no table resolves.
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[root(0), root(1)], &tables, &mut scopes);
+    assert!(scopes.of("segment", context, 15, "Thickness").is_none());
+    // A table whose context names no browser root resolves no owner.
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[root(0)], &[table(5, 2)], &mut scopes);
+    assert!(scopes.of("segment", context, 15, "Thickness").is_none());
+}

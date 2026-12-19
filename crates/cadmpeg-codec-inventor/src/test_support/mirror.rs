@@ -824,6 +824,7 @@ impl Fixture {
             }],
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
         };
         let sketch = crate::sketch::SketchInventory {
             projection_links: Vec::new(),

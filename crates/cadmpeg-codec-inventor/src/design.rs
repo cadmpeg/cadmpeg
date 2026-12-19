@@ -16,7 +16,7 @@ use crate::loss::InventorLossCode;
 use crate::pmdc::{
     content_header, inventor_id, Cursor, PmDcContentHeader, PmDcPairedReferenceList, PmDcReference,
 };
-use crate::record_identity::{push_record, Located, RecordPayload};
+use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind, SegmentMetaState};
 
@@ -53,6 +53,19 @@ const fn expression_id(time_low: u32) -> [u8; 16] {
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
 /// A parameter whose value is a text rather than a number.
 pub(crate) const TEXT_PARAMETER_TYPE: [u8; 16] = inventor_id(0x8367_b125);
+/// The browser root node of an assembly's `AmDc` segment. Its feature label
+/// lists the top level of the assembly's browser tree.
+pub(crate) const ASSEMBLY_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d46);
+/// The end marker of an assembly's browser tree. Participants of the root
+/// label after it are below the end marker.
+pub(crate) const ASSEMBLY_END_MARKER_TYPE: [u8; 16] = [
+    0xc9, 0x96, 0x1c, 0xae, 0x4a, 0x48, 0xb5, 0x66, 0x35, 0x12, 0x80, 0xae, 0xd1, 0x97, 0xa3, 0xd9,
+];
+/// A feature item of an assembly's browser tree. Its holder owns the feature
+/// nodes of the occurrences the feature changes.
+pub(crate) const ASSEMBLY_FEATURE_ITEM_TYPE: [u8; 16] = [
+    0xd9, 0xc0, 0x19, 0x6b, 0xd5, 0x11, 0x6a, 0xcd, 0x10, 0x00, 0x1d, 0x97, 0x99, 0x49, 0x09, 0xb5,
+];
 const MILLIMETRE_TYPE: [u8; 16] = [
     0xbc, 0x20, 0x41, 0x62, 0xd2, 0x11, 0x9b, 0x0b, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
@@ -95,6 +108,33 @@ pub(crate) struct DesignInventory {
     /// layout with magnitude 1 and factor 1, keyed by segment token and
     /// ordinal, with the record type.
     pub(crate) opaque_base_units: HashMap<(String, u32), [u8; 16]>,
+    /// The design records of an assembly's own `AmDc` segment.
+    pub(crate) assembly: AssemblyDesignRecords,
+}
+
+/// The design records of an assembly's own `AmDc` segment, read with the
+/// grammars of the part segment. The browser root node and the end marker are
+/// read as identities only; the feature items are counted, not parsed.
+#[derive(Debug, Default)]
+pub(crate) struct AssemblyDesignRecords {
+    /// The feature labels of the segment, among them the label of the browser
+    /// root node.
+    pub(crate) labels: Vec<crate::feature::PmDcFeatureLabel>,
+    /// The work-plane records of the segment.
+    pub(crate) work_planes: Vec<crate::feature::PmDcWorkPlane>,
+    /// The work-axis records of the segment, as feature properties.
+    pub(crate) work_axes: Vec<crate::feature::PmDcFeatureProperty>,
+    /// The work-point records of the segment, as feature properties.
+    pub(crate) work_points: Vec<crate::feature::PmDcFeatureProperty>,
+    /// The browser root nodes of the segment.
+    pub(crate) roots: Vec<crate::record_identity::RecordIdentity>,
+    /// The end markers of the segment.
+    pub(crate) end_markers: Vec<crate::record_identity::RecordIdentity>,
+    /// The parameter-table nodes of the segment. Their context names the
+    /// browser root node, not a model root.
+    pub(crate) tables: Vec<scope::PmDcParameterTable>,
+    /// The feature items of the browser tree, counted.
+    pub(crate) feature_items: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -369,6 +409,7 @@ pub(crate) fn inventory(
         brep_segments: Vec::new(),
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
+        assembly: AssemblyDesignRecords::default(),
     };
     for segment in &document.segments {
         let role = match segment.kind {
@@ -494,6 +535,102 @@ pub(crate) fn inventory(
                         segment.pair.token.key(),
                         record.ordinal,
                         "admit Inventor PmDc model root record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::FEATURE_LABEL_TYPE
+            {
+                crate::feature::parse_label(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.labels,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc feature label record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::WORK_PLANE_TYPE
+            {
+                crate::feature::parse_work_plane(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.work_planes,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc work plane record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::WORK_AXIS_TYPE
+            {
+                crate::feature::parse_work_axis(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.work_axes,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc work axis record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::WORK_POINT_TYPE
+            {
+                crate::feature::parse_work_point(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.work_points,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc work point record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc && record.type_id == ASSEMBLY_ROOT_TYPE {
+                push_identity(
+                    ctx,
+                    &mut inventory.assembly.roots,
+                    record.type_id,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor AmDc browser root record",
+                )
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == ASSEMBLY_END_MARKER_TYPE
+            {
+                push_identity(
+                    ctx,
+                    &mut inventory.assembly.end_markers,
+                    record.type_id,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor AmDc end marker record",
+                )
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE
+            {
+                ctx.charge_entities(1, "admit Inventor AmDc feature item record")?;
+                inventory.assembly.feature_items += 1;
+                Ok(())
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == scope::PARAMETER_TABLE_TYPE
+            {
+                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.tables,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc parameter table node record",
                     )
                 })
             } else if record.type_id == EXPRESSION_VALUE_TYPE {
@@ -748,11 +885,17 @@ pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
 
 /// Resolves the owner of every parameter table in the inventory.
 pub(crate) fn parameter_scopes(inventory: &DesignInventory) -> Result<ParameterScopes, CodecError> {
-    scope::resolve_scopes(
+    let mut scopes = scope::resolve_scopes(
         &inventory.model_roots,
         &inventory.parameter_tables,
         &inventory.brep_segments,
-    )
+    )?;
+    scope::resolve_assembly_scopes(
+        &inventory.assembly.roots,
+        &inventory.assembly.tables,
+        &mut scopes,
+    );
+    Ok(scopes)
 }
 
 pub(crate) fn project_parameters(
@@ -2237,35 +2380,48 @@ mod tests {
     }
 
     #[test]
-    fn amdc_segment_reads_no_parameter_table_or_model_root() {
+    fn amdc_segment_reads_its_table_nodes_and_no_model_root() {
         let records = ratio_parameter_records();
         let table = &records[5];
         assert_eq!(table.0, scope::PARAMETER_TABLE_TYPE);
         let root = &records[4];
         assert_eq!(root.0, scope::MODEL_ROOT_TYPE);
-        for (type_id, payload) in [table, root] {
-            let amdc = inventory_with_record_in_segment(
-                SegmentKind::AmDc,
-                *type_id,
-                payload,
-                DecodePolicy::service(),
-                EnvelopeDeclarations::default(),
-            )
-            .expect("assembly segment skips the record");
-            assert!(amdc.parameter_tables.is_empty());
-            assert!(amdc.model_roots.is_empty());
-            assert!(amdc.issues.is_empty());
-            let pmdc = inventory_with_record_in_segment(
-                SegmentKind::PmDc,
-                *type_id,
-                payload,
-                DecodePolicy::service(),
-                EnvelopeDeclarations::default(),
-            )
-            .expect("part segment reads the record");
-            assert!(!pmdc.parameter_tables.is_empty() || !pmdc.model_roots.is_empty());
-            assert!(pmdc.issues.is_empty());
-        }
+        let amdc = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            table.0,
+            &table.1,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly segment reads its table node");
+        assert_eq!(amdc.assembly.tables.len(), 1);
+        assert!(amdc.parameter_tables.is_empty());
+        assert!(amdc.model_roots.is_empty());
+        assert!(amdc.issues.is_empty());
+        let amdc = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            root.0,
+            &root.1,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly segment skips the model-root record");
+        assert!(amdc.assembly.tables.is_empty());
+        assert!(amdc.assembly.roots.is_empty());
+        assert!(amdc.parameter_tables.is_empty());
+        assert!(amdc.model_roots.is_empty());
+        assert!(amdc.issues.is_empty());
+        let pmdc = inventory_with_record_in_segment(
+            SegmentKind::PmDc,
+            table.0,
+            &table.1,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("part segment reads the record");
+        assert!(!pmdc.parameter_tables.is_empty());
+        assert!(pmdc.assembly.tables.is_empty());
+        assert!(pmdc.issues.is_empty());
     }
 
     #[test]
@@ -2806,6 +2962,7 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
         };
         let scopes = document_scopes(&[("width", 3), ("height", 5)]);
         let arena = DecodeArena::new();
@@ -2929,6 +3086,7 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
         }
     }
 
@@ -3707,6 +3865,7 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
         }
     }
 

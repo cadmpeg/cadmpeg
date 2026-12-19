@@ -18,7 +18,7 @@ use crate::feature::node::{Node, NodeKind};
 use crate::pmdc::{
     flags_extension, inventor_id, reference_list, Cursor, PmDcReference, PmDcReferenceList,
 };
-use crate::record_identity::{Located, RecordPayload};
+use crate::record_identity::{Located, RecordIdentity, RecordPayload};
 
 /// Type identifier of a `PmDc` model root.
 pub(crate) const MODEL_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d16);
@@ -422,6 +422,44 @@ pub(crate) fn resolve_scopes(
         scopes.insert(token, table.identity.record_ordinal, scope, &table.names);
     }
     Ok(scopes)
+}
+
+/// Resolve the parameter-table nodes of an assembly's `AmDc` segment. A table
+/// node whose context reference names the segment's single browser root node
+/// owns document parameters, the same rule as a part table whose context names
+/// the document model root. A segment with no browser root or with more than
+/// one resolves no table, and a table whose context names no browser root
+/// resolves no owner.
+pub(crate) fn resolve_assembly_scopes(
+    roots: &[RecordIdentity],
+    tables: &[PmDcParameterTable],
+    scopes: &mut ParameterScopes,
+) {
+    let mut root_ordinals: HashMap<&str, Vec<u32>> = HashMap::new();
+    for root in roots {
+        root_ordinals
+            .entry(root.segment_token.as_str())
+            .or_default()
+            .push(root.record_ordinal);
+    }
+    for table in tables {
+        let token = table.identity.segment_token.as_str();
+        let Some(ordinals) = root_ordinals.get(token) else {
+            continue;
+        };
+        if ordinals.len() != 1 {
+            continue;
+        }
+        if table.context.record_ordinal() != Some(ordinals[0]) {
+            continue;
+        }
+        scopes.insert(
+            token,
+            table.identity.record_ordinal,
+            ParameterScope::Document,
+            &table.names,
+        );
+    }
 }
 
 /// One flat-pattern node for each flat-pattern model root of a
