@@ -294,43 +294,41 @@ impl MergeSession<'_, '_> {
             },
             &mut pose_index,
         )?;
-        crate::xref_compose::operation_pose::project_in_members(
-            self.ctx,
+        let ctx = self.ctx;
+        let component_path_tables = &self.component_path_tables;
+        let instance_scopes = &*self.instance_scopes;
+        left_identity += project_operation_poses_around(
+            ctx,
             parent_ir,
             &self.operation_poses,
-            &self.operation_protected,
-            &mut parent_report.losses,
-            self.instance_scopes,
-        )?;
-        left_identity += place_member_boundary_poses_cached(
-            self.ctx,
-            parent_ir,
-            &self.component_path_tables,
-            &mut parent_report.losses,
             &mut self.operation_protected,
-            self.instance_scopes,
-            &mut pose_index,
-        )?;
-        left_identity += place_contained_poses_in_members_cached(
-            self.ctx,
-            parent_ir,
-            &qualified_table,
             &mut parent_report.losses,
-            &mut self.operation_protected,
-            PoseScope {
-                pass: ContainedPass::Ordered,
-                boundary: None,
-                instance_scopes: &*self.instance_scopes,
+            instance_scopes,
+            |parent_ir, protected, losses| {
+                let mut placed = place_member_boundary_poses_cached(
+                    ctx,
+                    parent_ir,
+                    component_path_tables,
+                    losses,
+                    protected,
+                    instance_scopes,
+                    &mut pose_index,
+                )?;
+                placed += place_contained_poses_in_members_cached(
+                    ctx,
+                    parent_ir,
+                    &qualified_table,
+                    losses,
+                    protected,
+                    PoseScope {
+                        pass: ContainedPass::Ordered,
+                        boundary: None,
+                        instance_scopes,
+                    },
+                    &mut pose_index,
+                )?;
+                Ok(placed)
             },
-            &mut pose_index,
-        )?;
-        crate::xref_compose::operation_pose::project_in_members(
-            self.ctx,
-            parent_ir,
-            &self.operation_poses,
-            &self.operation_protected,
-            &mut parent_report.losses,
-            self.instance_scopes,
         )?;
         left_identity += place_contained_poses_in_members_cached(
             self.ctx,
@@ -920,6 +918,45 @@ impl MergeSession<'_, '_> {
         self.members.insert(path.to_owned(), member.clone());
         Ok(Some(member))
     }
+}
+
+/// Projects the operation poses before and after `place_parents` places the
+/// boundary and contained parents. The occurrences that either projection
+/// places join `protected` only after the second projection, so that the
+/// second projection places them under their parents' final poses.
+fn project_operation_poses_around(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut cadmpeg_ir::CadIr,
+    poses: &std::collections::BTreeMap<String, crate::xref::operation_pose::OperationPose>,
+    protected: &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    instance_scopes: &InstanceScopes,
+    place_parents: impl FnOnce(
+        &mut cadmpeg_ir::CadIr,
+        &mut std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
+        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) -> Result<usize, CodecError>,
+) -> Result<usize, CodecError> {
+    let (_, first) = crate::xref_compose::operation_pose::project_in_members_protected(
+        ctx,
+        ir,
+        poses,
+        protected,
+        losses,
+        instance_scopes,
+    )?;
+    let placed = place_parents(ir, protected, losses)?;
+    let (_, second) = crate::xref_compose::operation_pose::project_in_members_protected(
+        ctx,
+        ir,
+        poses,
+        protected,
+        losses,
+        instance_scopes,
+    )?;
+    protected.extend(first);
+    protected.extend(second);
+    Ok(placed)
 }
 
 /// The external document definitions that an occurrence of `model` places.
@@ -3630,6 +3667,7 @@ mod tests {
     mod fidelity;
     mod linked_members;
     mod occurrence;
+    mod operation_poses;
     mod unplaced;
 
     use super::define_member;

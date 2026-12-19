@@ -292,6 +292,9 @@ pub(crate) enum F3dLossCode {
     /// Projected Design assembly joints assumed active because no suppression
     /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
+    /// Rigid-group members whose stored pose disagrees with the frame that the
+    /// other members share, placed in the shared frame.
+    AssemblyRigidGroupMajorityAssumed,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -1601,6 +1604,7 @@ impl F3dLossCode {
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
+            Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
@@ -2599,6 +2603,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -3626,6 +3631,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -3993,6 +3999,7 @@ mod tests {
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
+                "assembly.rigid-group-majority-assumed",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
