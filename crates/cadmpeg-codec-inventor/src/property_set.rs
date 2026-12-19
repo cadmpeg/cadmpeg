@@ -151,7 +151,7 @@ fn has_property_set_header(bytes: &[u8]) -> bool {
 
 /// Whether `path` names a root stream with the name of an OLE property-set
 /// stream, which starts with U+0005.
-fn is_property_set_name(path: &str) -> bool {
+pub(crate) fn is_property_set_name(path: &str) -> bool {
     path.starts_with('\u{5}') && !path.contains('/')
 }
 
