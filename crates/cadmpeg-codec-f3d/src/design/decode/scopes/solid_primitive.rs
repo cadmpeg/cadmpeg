@@ -16,13 +16,14 @@ use crate::layout::prefixed_marked_reference_box_prefix as prefixed_box;
 use crate::layout::shifted_cylinder_primitive_352_frame as shifted_cylinder_352;
 use crate::layout::shifted_cylinder_primitive_502_frame as shifted_cylinder_502;
 use crate::layout::typed_reference_box_primitive_1295_frame as typed_box;
+use crate::layout::widened_marked_reference_box_prefix as widened_box;
 use crate::metastream::IndexedRecordOffsets;
 use crate::records::{
     feature::{
         extrude::DesignExtrudeOperation, primitives::DesignSolidPrimitive,
         scope::DesignParameterScope,
     },
-    parameters::DesignParameterOwner,
+    parameters::{DesignParameter, DesignParameterOwner},
     sketch_placement::valid_sketch_transform,
 };
 use cadmpeg_core::decode::View;
@@ -49,6 +50,9 @@ const TYPED_BOX_TABLE_GUIDS: [&str; 8] = [
     TYPE_GUID_OWNER,
     TYPE_GUID_RESULT,
 ];
+/// The support selection, placement, five parameter owners and result of a
+/// marked-reference box.
+const BOX_MEMBERS: usize = 8;
 /// Ordered-reference index named by each of the seven prefix references.
 const TYPED_BOX_PREFIX_MEMBERS: [usize; 7] = [7, 2, 3, 4, 1, 5, 6];
 
@@ -57,6 +61,7 @@ pub(super) fn exact_solid_primitive(
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
+    parameters: &[DesignParameter],
 ) -> Option<DesignSolidPrimitive> {
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let cylinder_prologue = if scope.kind_name() == "CylinderPrimitive" {
@@ -64,6 +69,7 @@ pub(super) fn exact_solid_primitive(
     } else {
         None
     };
+    let mut box_members_end = None;
     let (operation, operation_offset, frame_transform) = match scope.kind_name() {
         "SpherePrimitive" | "TorusPrimitive" => {
             let operation_offset = start.checked_add(25)?;
@@ -83,6 +89,7 @@ pub(super) fn exact_solid_primitive(
             if [
                 marked_box::REFERENCE_COUNT,
                 prefixed_box::REFERENCE_COUNT,
+                widened_box::REFERENCE_COUNT,
                 extended_box::REFERENCE_COUNT,
                 typed_box::REFERENCE_COUNT,
             ]
@@ -90,6 +97,7 @@ pub(super) fn exact_solid_primitive(
             {
                 let prologue = exact_typed_reference_box_prologue(bytes, scope, start)
                     .or_else(|| exact_marked_reference_box_prologue(bytes, scope, start))?;
+                box_members_end = Some(prologue.members_end);
                 (
                     prologue.operation,
                     prologue.operation_offset,
@@ -208,28 +216,28 @@ pub(super) fn exact_solid_primitive(
             if scope.frame_length() < 78 || scope.reference_members().len() < 5 {
                 return None;
             }
-            let [Some(length), Some(width), Some(height), Some(offset_x), Some(offset_y)] =
-                exact_owned_primitive_parameters::<5>(scope, parameter_owners)?
-            else {
-                return None;
-            };
-            if frame_transform.is_some() {
+            let (owners, by_kind) = box_owners(scope, parameter_owners, parameters)?;
+            if let Some(end) = box_members_end {
                 let members: Vec<u32> = scope.reference_members().values().copied().collect();
-                let owners = [length, width, height, offset_x, offset_y];
-                if owners
-                    .iter()
-                    .zip(
-                        members
-                            .get(members.len().checked_sub(6)?..members.len().checked_sub(1)?)?,
-                    )
-                    .any(|(owner, member)| owner.record_index() != *member)
-                {
+                let held = members.get(end.checked_sub(6)?..end.checked_sub(1)?)?;
+                let placed = if by_kind {
+                    owners
+                        .iter()
+                        .all(|owner| held.contains(&owner.record_index()))
+                } else {
+                    owners
+                        .iter()
+                        .map(|owner| owner.record_index())
+                        .eq(held.iter().copied())
+                };
+                if !placed {
                     return None;
                 }
             }
-            let length_value = PositiveReal::new(length.evaluated_value().get())?;
-            let width_value = PositiveReal::new(width.evaluated_value().get())?;
-            let height_value = PositiveReal::new(height.evaluated_value().get())?;
+            let [length, width, height, offset_x, offset_y] = owners;
+            let length_value = NonZeroReal::new(length.evaluated_value().get())?;
+            let width_value = NonZeroReal::new(width.evaluated_value().get())?;
+            let height_value = NonZeroReal::new(height.evaluated_value().get())?;
             Some(DesignSolidPrimitive::Box(
                 crate::records::feature::primitives::DesignBoxPrimitive {
                     length: length_value,
@@ -312,6 +320,8 @@ struct ExactBoxPrologue {
     operation_offset: usize,
     transform:
         crate::records::identity::Located<crate::records::sketch_placement::SketchPlacementMatrix>,
+    /// The table position after the last of the eight box members.
+    members_end: usize,
 }
 
 fn exact_marked_reference_box_prologue(
@@ -326,32 +336,35 @@ fn exact_marked_reference_box_prologue(
             .checked_sub(scope.byte_offset())?,
     )
     .ok()?;
-    let (prefix_shift, guid, zeros) = match relative_count {
-        marked_box::REFERENCE_COUNT => {
+    let marked = bytes.get(at(marked_box::ZERO_RUN_10)?..at(marked_box::FORM_MARKER)?)? == [0; 10];
+    if !marked
+        && (bytes.get(at(prefixed_box::ZERO_RUN_9)?..at(prefixed_box::ONE_PREFIX)?)? != [0; 9]
+            || View::u32_le_at(bytes, at(prefixed_box::ONE_PREFIX)?)? != 1
+            || bytes.get(at(prefixed_box::ZERO_FLAG)?) != Some(&0))
+    {
+        return None;
+    }
+    let (prefix_shift, guid, zeros) = match (marked, relative_count) {
+        (true, marked_box::REFERENCE_COUNT) => {
             (0, marked_box::GUID_CODE_UNIT_COUNT, marked_box::ZERO_RUN_3)
         }
-        prefixed_box::REFERENCE_COUNT => (
+        (true, widened_box::REFERENCE_COUNT) => (
+            0,
+            widened_box::GUID_CODE_UNIT_COUNT,
+            widened_box::ZERO_RUN_3,
+        ),
+        (false, prefixed_box::REFERENCE_COUNT) => (
             prefixed_box::MATRIX - marked_box::MATRIX,
             prefixed_box::GUID_CODE_UNIT_COUNT,
             prefixed_box::ZERO_RUN_3,
         ),
-        extended_box::REFERENCE_COUNT => (
+        (false, extended_box::REFERENCE_COUNT) => (
             prefixed_box::MATRIX - marked_box::MATRIX,
             extended_box::GUID_CODE_UNIT_COUNT,
             extended_box::ZERO_RUN_3,
         ),
         _ => return None,
     };
-    if prefix_shift == 0 {
-        if bytes.get(at(marked_box::ZERO_RUN_10)?..at(marked_box::FORM_MARKER)?)? != [0; 10] {
-            return None;
-        }
-    } else if bytes.get(at(prefixed_box::ZERO_RUN_9)?..at(prefixed_box::ONE_PREFIX)?)? != [0; 9]
-        || View::u32_le_at(bytes, at(prefixed_box::ONE_PREFIX)?)? != 1
-        || bytes.get(at(prefixed_box::ZERO_FLAG)?) != Some(&0)
-    {
-        return None;
-    }
     let prefix_at = |offset: usize| at(offset)?.checked_add(prefix_shift);
     let members: Vec<u32> = scope.reference_members().values().copied().collect();
     let count = members.len();
@@ -378,14 +391,21 @@ fn exact_marked_reference_box_prologue(
             return None;
         }
     }
-    for (ordinal, distance) in [1, 6, 5, 4, 7, 3, 2].into_iter().enumerate() {
-        let offset = prefix_at(marked_box::REFERENCES)?.checked_add(ordinal.checked_mul(11)?)?;
-        if marked_record_reference(bytes, offset)
-            != members.get(count.checked_sub(distance)?).copied()
-        {
-            return None;
+    let names_box_members = |end: usize| -> Option<bool> {
+        for (ordinal, distance) in [1, 6, 5, 4, 7, 3, 2].into_iter().enumerate() {
+            let offset =
+                prefix_at(marked_box::REFERENCES)?.checked_add(ordinal.checked_mul(11)?)?;
+            if marked_record_reference(bytes, offset)
+                != members.get(end.checked_sub(distance)?).copied()
+            {
+                return Some(false);
+            }
         }
-    }
+        Some(true)
+    };
+    let members_end = [count, BOX_MEMBERS]
+        .into_iter()
+        .find(|end| names_box_members(*end) == Some(true))?;
     let values = f64s_at::<16>(bytes, prefix_at(marked_box::MATRIX)?)?;
     let mut transform = [[0.0; 4]; 4];
     for (ordinal, value) in values.into_iter().enumerate() {
@@ -398,6 +418,7 @@ fn exact_marked_reference_box_prologue(
     Some(ExactBoxPrologue {
         operation: extrude_operation_at(bytes, operation_offset)?,
         operation_offset,
+        members_end,
         transform: crate::records::identity::Located {
             value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
                 .ok()?,
@@ -478,6 +499,7 @@ fn exact_typed_reference_box_prologue(
     Some(ExactBoxPrologue {
         operation,
         operation_offset,
+        members_end: TABLE_LEN,
         transform: crate::records::identity::Located {
             value: crate::records::sketch_placement::SketchPlacementMatrix::try_from(transform)
                 .ok()?,
@@ -746,20 +768,83 @@ fn cylinder_transform_preserves_projected_geometry(transform: &[[f64; 4]; 4]) ->
         && (transform[2][2] - 1.0).abs() <= EPS_CYLINDER_FRAME
 }
 
+/// The source kinds of the five box parameters, in the order of the box fields.
+const BOX_PARAMETER_KINDS: [&str; 5] = [
+    "DistanceX",
+    "DistanceY",
+    "DistanceZ",
+    "OffsetDistanceX",
+    "OffsetDistanceY",
+];
+
+/// The five box owners in the order of the box fields: by the source kind of
+/// the parameter that each owner holds, else by local ordinal; and whether
+/// the source kinds place them.
+fn box_owners<'a>(
+    scope: &DesignParameterScope,
+    parameter_owners: &'a [DesignParameterOwner],
+    parameters: &[DesignParameter],
+) -> Option<([&'a DesignParameterOwner; 5], bool)> {
+    let stream = native_stream(&scope.id)?;
+    let mut by_kind = [None; 5];
+    for owner in scope_owners(scope, parameter_owners, stream) {
+        let mut held = parameters.iter().filter(|parameter| {
+            parameter.owner_record_index() == Some(owner.record_index())
+                && native_stream(&parameter.id) == Some(stream)
+        });
+        let kind = held
+            .next()
+            .filter(|_| held.next().is_none())
+            .and_then(|parameter| {
+                BOX_PARAMETER_KINDS
+                    .iter()
+                    .position(|kind| *kind == parameter.source_kind_str())
+            });
+        let Some(slot) = kind.and_then(|kind| by_kind.get_mut(kind)) else {
+            by_kind = [None; 5];
+            break;
+        };
+        if slot.replace(owner).is_some() {
+            return None;
+        }
+    }
+    if let [Some(length), Some(width), Some(height), Some(offset_x), Some(offset_y)] = by_kind {
+        return Some(([length, width, height, offset_x, offset_y], true));
+    }
+    let [Some(length), Some(width), Some(height), Some(offset_x), Some(offset_y)] =
+        exact_owned_primitive_parameters::<5>(scope, parameter_owners)?
+    else {
+        return None;
+    };
+    Some(([length, width, height, offset_x, offset_y], false))
+}
+
+/// The owners that `scope` lists and that name it as their scope.
+fn scope_owners<'a>(
+    scope: &DesignParameterScope,
+    parameter_owners: &'a [DesignParameterOwner],
+    stream: &str,
+) -> Vec<&'a DesignParameterOwner> {
+    parameter_owners
+        .iter()
+        .filter(|owner| {
+            owner.scope_record_index() == scope.record_index
+                && native_stream(owner.id()) == Some(stream)
+                && scope
+                    .reference_members()
+                    .values()
+                    .any(|value| value == &owner.record_index())
+        })
+        .collect()
+}
+
 fn exact_owned_primitive_parameters<'a, const N: usize>(
     scope: &DesignParameterScope,
     parameter_owners: &'a [DesignParameterOwner],
 ) -> Option<[Option<&'a DesignParameterOwner>; N]> {
     let stream = native_stream(&scope.id)?;
     let mut owners = [None; N];
-    for owner in parameter_owners.iter().filter(|owner| {
-        owner.scope_record_index() == scope.record_index
-            && native_stream(owner.id()) == Some(stream)
-            && scope
-                .reference_members()
-                .values()
-                .any(|value| value == &owner.record_index())
-    }) {
+    for owner in scope_owners(scope, parameter_owners, stream) {
         let ordinal = usize::try_from(owner.local_ordinal()).ok()?;
         let slot = owners.get_mut(ordinal)?;
         if slot.replace(owner).is_some() {

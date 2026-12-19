@@ -1075,7 +1075,8 @@ mod supplied_subtype_tests {
             Token::SubtypeClose,
         ]
         .into();
-        let table = crate::nurbs::toks::SubtypeTable::from_definitions(vec![(definition, 0)]);
+        let table =
+            crate::nurbs::toks::SubtypeTable::from_definitions(vec![(definition.into(), 0)]);
         let records = [Record {
             index: 1,
             name: "unused".into(),

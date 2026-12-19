@@ -246,7 +246,7 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
     );
     assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
 
-    // An older schema stores u64(1) in the field before the final token.
+    // The u16 at +30 is the suppression flag of the lane's configuration.
     lane.native_payload[trailer + 30] = 1;
     assert_eq!(
         feature_inline_operation_fields(&lane, &name),
@@ -274,31 +274,38 @@ fn inline_operation_binds_join_and_cut_to_their_family_words() {
 fn extrusion_form_codes_are_scoped_to_their_native_classes() {
     use cadmpeg_ir::design::options::BooleanOp as Stated;
 
-    assert_eq!(
-        extrusion_operation(Some("moExtrusion_c"), 82),
-        Some(Stated::Join)
-    );
-    assert_eq!(
-        extrusion_operation(Some("moExtrusion_c"), 4),
-        Some(Stated::Join)
-    );
+    for code in [1, 2, 4, 11, 82, u32::MAX] {
+        assert_eq!(
+            extrusion_operation(Some("moExtrusion_c"), code),
+            Some((Stated::Join, false))
+        );
+    }
     assert_eq!(extrusion_operation(Some("moICE_c"), 82), None);
-    for code in [6, 21, 0x3ee4_f8b5] {
+    for code in [3, 0x3ee4_f8b5] {
         assert_eq!(
             extrusion_operation(Some("moICE_c"), code),
-            Some(Stated::Join)
+            Some((Stated::Join, false))
         );
     }
-    for code in [0, 1, 2, 5, 7, 10, 14, 15, 22_993] {
+    for code in [0, 2, 5, 7, 10, 11, 14, 15, 22_993] {
         assert_eq!(
             extrusion_operation(Some("moICE_c"), code),
-            Some(Stated::Cut)
+            Some((Stated::Cut, false))
         );
     }
-    assert_eq!(extrusion_operation(Some("moICE_c"), 11), None);
-    assert_eq!(extrusion_operation(Some("moICE_c"), u32::MAX), None);
-    assert_eq!(extrusion_operation(Some("moExtrusion_c"), 11), None);
-    assert_eq!(extrusion_operation(Some("moExtrusion_c"), u32::MAX), None);
+    for class in [None, Some("moCut_c")] {
+        assert_eq!(extrusion_operation(class, 11), Some((Stated::Cut, false)));
+    }
+    for class in ["moCutThin_c", "moBossThin_c", "moExtruRefSurface_c"] {
+        assert_eq!(extrusion_operation(Some(class), 11), None);
+    }
+    assert_eq!(
+        extrusion_operation(Some("moICE_c"), 1),
+        Some((Stated::Cut, true))
+    );
+    for code in [6, 21, u32::MAX] {
+        assert_eq!(extrusion_operation(Some("moICE_c"), code), None);
+    }
 }
 
 #[test]
@@ -452,14 +459,16 @@ fn form_code_padding_follows_the_solidworks_schema_version() {
 }
 
 #[test]
-fn revolution_form_eight_joins_and_other_forms_leave_the_operation_unread() {
-    for code in [5, 6, 7, 11, 60, 20_322, 22_016] {
+fn revolution_forms_six_and_eight_join_and_other_forms_leave_the_operation_unread() {
+    for code in [5, 7, 11, 60, 20_322, 22_016] {
         assert_eq!(revolution_operation(Some("moRevolution_c"), code), None);
     }
-    assert_eq!(
-        revolution_operation(Some("moRevolution_c"), 8),
-        Some(Stated::Join)
-    );
+    for code in [6, 8] {
+        assert_eq!(
+            revolution_operation(Some("moRevolution_c"), code),
+            Some(Stated::Join)
+        );
+    }
 }
 
 #[test]
@@ -711,6 +720,53 @@ fn boundary_trailers_end_at_the_next_object() {
             assert_eq!(feature_inline_operation_fields(&lane, &name), None);
         }
     }
+}
+
+#[test]
+fn zero_continuation_compact_trailer_states_the_family_operation() {
+    let compact = |family: u16, operation: u8| {
+        let mut trailer = vec![0; 40];
+        trailer[4..6].copy_from_slice(&family.to_le_bytes());
+        trailer[6] = operation;
+        trailer[7] = 0xc0;
+        trailer[8..12].copy_from_slice(&7u32.to_le_bytes());
+        trailer[18] = 1;
+        trailer[20..22].copy_from_slice(&0x0274u16.to_le_bytes());
+        trailer[34..36].copy_from_slice(&0x00d2u16.to_le_bytes());
+        trailer
+    };
+    let (lane, name) = trailer_lane(7, &compact(0x0140, 0));
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Join));
+    let (lane, name) = trailer_lane(7, &compact(0x01ca, 0));
+    assert_eq!(
+        feature_inline_operation_fields(&lane, &name),
+        Some((0x01ca, 0))
+    );
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
+    let mut nonzero_continuation = compact(0x01ca, 2);
+    nonzero_continuation[16..18].copy_from_slice(&3u16.to_le_bytes());
+    let (lane, name) = trailer_lane(7, &nonzero_continuation);
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
+    let mut unbounded = compact(0x01ca, 0);
+    unbounded[20..22].copy_from_slice(&0x8000u16.to_le_bytes());
+    let (lane, name) = trailer_lane(7, &unbounded);
+    assert_eq!(feature_inline_operation(&lane, &name), Some(Stated::Cut));
+    for (index, value) in [(18, 2), (22, 1), (34, 0), (36, 1)] {
+        let mut broken = compact(0x01ca, 0);
+        broken[index] = value;
+        let (lane, name) = trailer_lane(7, &broken);
+        assert_eq!(
+            feature_inline_operation_fields(&lane, &name),
+            None,
+            "byte {index} of the compact form"
+        );
+    }
+    let mut no_reference = compact(0x01ca, 0);
+    no_reference[20..22].copy_from_slice(&0u16.to_le_bytes());
+    let (lane, name) = trailer_lane(7, &no_reference);
+    assert_eq!(feature_inline_operation_fields(&lane, &name), None);
+    let (lane, name) = trailer_lane(7, &compact(0x01ca, 0)[..39]);
+    assert_eq!(feature_inline_operation_fields(&lane, &name), None);
 }
 
 #[test]

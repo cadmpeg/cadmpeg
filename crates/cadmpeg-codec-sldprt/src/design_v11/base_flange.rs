@@ -13,10 +13,8 @@ use std::collections::HashMap;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::sheet_metal::{
-    NormalSide, SheetMetal, SheetMetalKind, SheetMetalRule,
-};
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::ops::sheet_metal::{NormalSide, SheetMetal, SheetMetalKind};
+
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -59,13 +57,23 @@ pub(super) fn project(
         ) {
             continue;
         }
-        match wall(features, at, context, flange, inputs.rules) {
+        match wall(features, at, context, flange, inputs) {
             Ok((kind, parameter)) => {
+                let FeatureOperation::Native {
+                    native_options,
+                    source_settings,
+                    ..
+                } = &mut features[at].definition.operation
+                else {
+                    continue;
+                };
+                let native_options = std::mem::take(native_options);
+                let source_settings = std::mem::take(source_settings);
                 features[at].definition.operation =
                     FeatureOperation::SheetMetal(Box::new(SheetMetal {
                         kind,
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
+                        native_options,
+                        source_settings,
                     }));
                 if let Some(parameter) = parameter {
                     out.bound.insert(parameter, Quantity::LENGTH);
@@ -87,12 +95,21 @@ fn wall(
     at: usize,
     context: &Context<'_>,
     flange: &BaseFlange,
-    rules: &[SheetMetalRule],
+    inputs: &Inputs<'_>,
 ) -> Result<(SheetMetalKind, Option<ParameterId>), &'static str> {
     let template = flange
         .template
         .as_deref()
         .ok_or("the flange follows no sheet-metal template, so it adds to an existing sheet")?;
+    if inputs
+        .overridden
+        .iter()
+        .any(|overridden| overridden == template)
+    {
+        return Err(
+            "a body's sheet-metal feature states a thickness other than the template's (DR-1261)",
+        );
+    }
     let side = match flange
         .side
         .ok_or("the flange's flag words state no side of its thickness")?
@@ -128,7 +145,8 @@ fn wall(
     if !matches!(&profile.differences, Ok(differences) if differences.is_empty()) {
         return Err("the flange's profile sketch does not close the stored profile loops");
     }
-    let rule = rules
+    let rule = inputs
+        .rules
         .iter()
         .find(|rule| {
             rule.native_ref

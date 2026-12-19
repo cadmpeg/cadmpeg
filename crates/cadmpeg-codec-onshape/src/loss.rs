@@ -23,9 +23,15 @@ pub(super) enum OnshapeLossCode {
     MirrorFormUnsupported,
     ThickenFormUnsupported,
     PlaneNotSupported,
+    PlaneAxisAssumed,
     SketchPlaneAssumed,
     SketchTextAssumed,
+    SketchTextBaselineUnlinked,
     RegionCrossingOrderAssumed,
+    RegionBoundaryInferred,
+    RegionTiedLoopsAssumed,
+    RegionAlternateUnread,
+    RegionQueryEmpty,
     VariableEvaluated,
     VariableAmbiguous,
     PartNotMatched,
@@ -43,6 +49,7 @@ pub(super) enum OnshapeLossCode {
     DesignOperationUnresolved,
     DesignParameterUnprojected,
     ChamferSideAssumed,
+    HoleDefaultAssumed,
     ProducerAssumed,
     FilletEndRadiusAssumed,
     SplitSideAssumed,
@@ -83,10 +90,16 @@ impl OnshapeLossCode {
             Self::TransformFormUnsupported => "transform.form-unsupported",
             Self::MirrorFormUnsupported => "mirror.form-unsupported",
             Self::ThickenFormUnsupported => "thicken.form-unsupported",
+            Self::SketchTextBaselineUnlinked => "sketch.text-baseline-unlinked",
             Self::SketchTextAssumed => "sketch.text-assumed",
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::RegionCrossingOrderAssumed => "sketch.region-crossing-order-assumed",
+            Self::RegionBoundaryInferred => "sketch.region-boundary-inferred",
+            Self::RegionTiedLoopsAssumed => "sketch.region-tied-loops-assumed",
+            Self::RegionAlternateUnread => "sketch.region-alternate-unread",
+            Self::RegionQueryEmpty => "sketch.region-query-empty",
             Self::PlaneNotSupported => "plane.not-supported",
+            Self::PlaneAxisAssumed => "plane.in-plane-axis-assumed",
             Self::MoveFaceNative => "move-face.native",
             Self::ModifyFilletNative => "modify-fillet.native",
             Self::PatternDefaultMissing => "pattern.default-missing",
@@ -113,6 +126,7 @@ impl OnshapeLossCode {
             Self::DesignOperationUnresolved => "history.design-operation-unresolved",
             Self::DesignParameterUnprojected => "history.parameter-not-projected",
             Self::ChamferSideAssumed => "history.chamfer-side-assumed",
+            Self::HoleDefaultAssumed => "history.hole-default-assumed",
             Self::ProducerAssumed => "history.producer-assumed",
             Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
             Self::SplitSideAssumed => "history.split-side-assumed",
@@ -184,6 +198,14 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::ExternalReferenceMismatch.code(),
             "external.reference-mismatch"
+        );
+        assert_eq!(
+            OnshapeLossCode::RegionAlternateUnread.code(),
+            "sketch.region-alternate-unread"
+        );
+        assert_eq!(
+            OnshapeLossCode::RegionQueryEmpty.code(),
+            "sketch.region-query-empty"
         );
     }
 }

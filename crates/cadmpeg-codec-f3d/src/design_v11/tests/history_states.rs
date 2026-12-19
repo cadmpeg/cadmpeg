@@ -311,6 +311,7 @@ fn an_archive_member_places_an_unlisted_sketch_after_its_stated_item() {
             name: None,
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
+            origin: None,
             profiles: Vec::new(),
             native_ref: Some(placement.id.clone()),
         }],

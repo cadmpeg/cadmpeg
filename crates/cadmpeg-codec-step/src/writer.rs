@@ -179,7 +179,54 @@ pub(crate) trait StepEmit {
     fn pcurve_context(&mut self) -> Ref;
 }
 
-type Line = Option<(Range<usize>, &'static str)>;
+#[derive(Clone, Copy)]
+pub(crate) enum ChunkPiece {
+    Lit(usize, usize),
+    LocalRef(usize),
+}
+
+pub(crate) struct DeferredChunk {
+    pub(crate) text: String,
+    pub(crate) pieces: Vec<ChunkPiece>,
+    pub(crate) local_to_global: Vec<Ref>,
+}
+
+enum LineEntry {
+    Inline {
+        range: Range<usize>,
+        tally: &'static str,
+    },
+    DeferredCoord {
+        id: u64,
+        chunk_idx: usize,
+        text_start: usize,
+        text_end: usize,
+        tally: &'static str,
+    },
+    DeferredEntity {
+        id: u64,
+        chunk_idx: usize,
+        piece_start: usize,
+        piece_end: usize,
+        tally: &'static str,
+    },
+}
+
+impl LineEntry {
+    fn tally(&self) -> &'static str {
+        match self {
+            Self::Inline { tally, .. }
+            | Self::DeferredCoord { tally, .. }
+            | Self::DeferredEntity { tally, .. } => tally,
+        }
+    }
+}
+
+type Line = Option<LineEntry>;
+
+const PARALLEL_FORMAT_MIN_LINES: usize = 4096;
+const FORMAT_CHUNK_MAX_LINES: usize = 16_384;
+const FORMAT_CHUNK_MIN_LINES: usize = 1024;
 
 /// Accumulates DATA instances in allocation order and counts their entity types.
 pub(crate) struct Emitter {
@@ -188,6 +235,7 @@ pub(crate) struct Emitter {
     /// `None`.
     lines: Vec<Line>,
     arena: String,
+    deferred_chunks: Vec<DeferredChunk>,
     coordinates: HashMap<CoordinateKey, Ref, FastBuildHasher>,
     last_coordinate: Option<(Ref, CoordinateKey)>,
     /// Run-length encoded document records for emitted instances.
@@ -230,6 +278,7 @@ impl Emitter {
             tallies: [0; N_TALLIES],
             overflow_counts: HashMap::default(),
             arena: String::new(),
+            deferred_chunks: Vec::new(),
             coordinates: HashMap::default(),
             last_coordinate: None,
             interned: HashTable::new(),
@@ -396,13 +445,83 @@ impl Emitter {
         self.emit_with_checked(tally, None, true, body)
     }
 
-    pub(crate) fn emit_with_from_chunk(
+    pub(crate) fn next_deferred_chunk_index(&self) -> usize {
+        self.deferred_chunks.len()
+    }
+
+    pub(crate) fn push_deferred_chunk(&mut self, chunk: DeferredChunk) {
+        self.deferred_chunks.push(chunk);
+    }
+
+    pub(crate) fn emit_coord_deferred(
+        &mut self,
+        key: CoordinateKey,
+        finite: bool,
+        chunk_idx: usize,
+        text_start: usize,
+        text_end: usize,
+    ) -> (Ref, Option<usize>) {
+        if finite {
+            if let Some(&reference) = self.coordinates.get(&key) {
+                return (reference, None);
+            }
+        }
+        let tally = if key.direction {
+            "DIRECTION"
+        } else {
+            "CARTESIAN_POINT"
+        };
+        let index = self.lines.len();
+        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
+        if !finite {
+            self.mark_non_finite();
+        }
+        self.lines.push(Some(LineEntry::DeferredCoord {
+            id,
+            chunk_idx,
+            text_start,
+            text_end,
+            tally,
+        }));
+        if self.record_dirty {
+            self.record_runs.push((index, self.record.clone()));
+            self.record_dirty = false;
+        }
+        self.increment_tally(tally);
+        let reference = Ref(id);
+        if finite {
+            self.coordinates.insert(key, reference);
+            self.last_coordinate = Some((reference, key));
+        }
+        (reference, Some(index))
+    }
+
+    pub(crate) fn emit_entity_deferred(
         &mut self,
         tally: &'static str,
         has_non_finite: bool,
-        body: impl FnOnce(&mut String),
+        chunk_idx: usize,
+        piece_start: usize,
+        piece_end: usize,
     ) -> Ref {
-        self.emit_with_checked(tally, Some(has_non_finite), false, body)
+        let index = self.lines.len();
+        let id = cadmpeg_core::decode::u64_from_index(index) + 1;
+        if has_non_finite {
+            self.mark_non_finite();
+        }
+        self.lines.push(Some(LineEntry::DeferredEntity {
+            id,
+            chunk_idx,
+            piece_start,
+            piece_end,
+            tally,
+        }));
+        if self.record_dirty {
+            self.record_runs.push((index, self.record.clone()));
+            self.record_dirty = false;
+        }
+        self.increment_tally(tally);
+        Ref(id)
     }
 
     fn emit_with_checked(
@@ -433,7 +552,10 @@ impl Emitter {
                 self.non_finite.push((index, false));
             }
         }
-        self.lines.push(Some((start..self.arena.len(), tally)));
+        self.lines.push(Some(LineEntry::Inline {
+            range: start..self.arena.len(),
+            tally,
+        }));
         self.arena.push('\n');
         if self.record_dirty {
             self.record_runs.push((index, self.record.clone()));
@@ -489,33 +611,6 @@ impl Emitter {
         reference
     }
 
-    pub(crate) fn emit_coord_from_chunk(
-        &mut self,
-        key: CoordinateKey,
-        finite: bool,
-        body: &str,
-    ) -> (Ref, Option<usize>) {
-        if finite {
-            if let Some(&reference) = self.coordinates.get(&key) {
-                return (reference, None);
-            }
-        }
-        let tally = if key.direction {
-            "DIRECTION"
-        } else {
-            "CARTESIAN_POINT"
-        };
-        let line_idx = self.lines.len();
-        let reference = self.emit_with_checked(tally, Some(!finite), false, |out| {
-            out.push_str(body);
-        });
-        if finite {
-            self.coordinates.insert(key, reference);
-            self.last_coordinate = Some((reference, key));
-        }
-        (reference, Some(line_idx))
-    }
-
     /// Emit a value-like leaf or reuse an identical encoded instance. A leaf
     /// that holds a non-finite number is emitted each time and never reused.
     pub(crate) fn emit_interned(&mut self, type_: &'static str, params: &str) -> Ref {
@@ -541,14 +636,17 @@ impl Emitter {
             self.lines
                 .get(index)
                 .and_then(Option::as_ref)
-                .is_some_and(|(line, tally)| {
-                    *tally == type_
-                        && self.arena[line.clone()]
-                            .split_once(" = ")
-                            .and_then(|(_, body)| body.strip_prefix(type_))
-                            .and_then(|body| body.strip_prefix('('))
-                            .and_then(|body| body.strip_suffix(");"))
-                            == Some(params)
+                .is_some_and(|entry| match entry {
+                    LineEntry::Inline { range: line, tally } => {
+                        *tally == type_
+                            && self.arena[line.clone()]
+                                .split_once(" = ")
+                                .and_then(|(_, body)| body.strip_prefix(type_))
+                                .and_then(|body| body.strip_prefix('('))
+                                .and_then(|body| body.strip_suffix(");"))
+                                == Some(params)
+                    }
+                    LineEntry::DeferredCoord { .. } | LineEntry::DeferredEntity { .. } => false,
                 })
         }) {
             Some(&(_, r)) => r,
@@ -609,11 +707,90 @@ impl Emitter {
     /// that an instance after it can use keeps its name and the named one is
     /// a copy; the last instance emitted is named in place and is no longer
     /// interned.
+    fn ensure_inline(&mut self, index: usize) -> Option<(Range<usize>, &'static str)> {
+        let entry = self.lines.get(index)?.as_ref()?;
+        match entry {
+            LineEntry::Inline { range, tally } => Some((range.clone(), *tally)),
+            LineEntry::DeferredCoord {
+                id,
+                chunk_idx,
+                text_start,
+                text_end,
+                tally,
+            } => {
+                let id = *id;
+                let chunk_idx = *chunk_idx;
+                let text_start = *text_start;
+                let text_end = *text_end;
+                let tally = *tally;
+                let start = self.arena.len();
+                self.arena.push('#');
+                self.arena.push_str(itoa::Buffer::new().format(id));
+                self.arena.push_str(" = ");
+                self.arena
+                    .push_str(&self.deferred_chunks[chunk_idx].text[text_start..text_end]);
+                self.arena.push(';');
+                let range = start..self.arena.len();
+                self.arena.push('\n');
+                self.lines[index] = Some(LineEntry::Inline {
+                    range: range.clone(),
+                    tally,
+                });
+                Some((range, tally))
+            }
+            LineEntry::DeferredEntity {
+                id,
+                chunk_idx,
+                piece_start,
+                piece_end,
+                tally,
+            } => {
+                let id = *id;
+                let chunk_idx = *chunk_idx;
+                let piece_start = *piece_start;
+                let piece_end = *piece_end;
+                let tally = *tally;
+                let start = self.arena.len();
+                self.arena.push('#');
+                self.arena.push_str(itoa::Buffer::new().format(id));
+                self.arena.push_str(" = ");
+                let chunk = &self.deferred_chunks[chunk_idx];
+                for piece in &chunk.pieces[piece_start..piece_end] {
+                    match *piece {
+                        ChunkPiece::Lit(s, e) => self.arena.push_str(&chunk.text[s..e]),
+                        ChunkPiece::LocalRef(idx) => {
+                            push_ref(&mut self.arena, chunk.local_to_global[idx]);
+                        }
+                    }
+                }
+                self.arena.push(';');
+                let range = start..self.arena.len();
+                self.arena.push('\n');
+                self.lines[index] = Some(LineEntry::Inline {
+                    range: range.clone(),
+                    tally,
+                });
+                Some((range, tally))
+            }
+        }
+    }
+
+    fn materialize_all_deferred(&mut self) {
+        if self.deferred_chunks.is_empty() {
+            return;
+        }
+        for index in 0..self.lines.len() {
+            if !matches!(self.lines[index], None | Some(LineEntry::Inline { .. })) {
+                self.ensure_inline(index);
+            }
+        }
+        self.deferred_chunks.clear();
+    }
+
     pub(crate) fn named(&mut self, reference: Ref, name: &str) -> Option<Ref> {
         let index = usize::try_from(reference.0).ok()?.checked_sub(1)?;
-        let (line, tally) = self.lines.get(index)?.as_ref()?;
-        let tally = *tally;
-        let (_, body) = self.arena[line.clone()].split_once(" = ")?;
+        let (line, tally) = self.ensure_inline(index)?;
+        let (_, body) = self.arena[line].split_once(" = ")?;
         let body = body.strip_suffix(';')?;
         let named = if body.starts_with('(') {
             let unset = "REPRESENTATION_ITEM('')";
@@ -663,7 +840,10 @@ impl Emitter {
         self.arena.push_str(" = ");
         self.arena.push_str(&named);
         self.arena.push(';');
-        self.lines[index] = Some((start..self.arena.len(), tally));
+        self.lines[index] = Some(LineEntry::Inline {
+            range: start..self.arena.len(),
+            tally,
+        });
         self.arena.push('\n');
         Some(reference)
     }
@@ -715,6 +895,7 @@ impl Emitter {
         if self.non_finite.is_empty() {
             return Vec::new();
         }
+        self.materialize_all_deferred();
         let all = self.non_finite.iter().map(|(index, _)| *index);
         let unanswered = self
             .non_finite
@@ -725,7 +906,9 @@ impl Emitter {
         let Cascade { dropped, kept } = cascade(&self.arena, &self.lines, all);
         self.non_finite.clear();
         for (index, line) in kept {
-            if let Some((held, _)) = self.lines.get_mut(index).and_then(Option::as_mut) {
+            if let Some(LineEntry::Inline { range: held, .. }) =
+                self.lines.get_mut(index).and_then(Option::as_mut)
+            {
                 let start = self.arena.len();
                 self.arena.push_str(&line);
                 *held = start..self.arena.len();
@@ -762,7 +945,7 @@ impl Emitter {
         }
         let mut referenced = std::collections::BTreeSet::new();
         for index in (0..self.lines.len()).rev() {
-            let Some((line, _)) = &self.lines[index] else {
+            let Some(LineEntry::Inline { range: line, .. }) = &self.lines[index] else {
                 continue;
             };
             if discarded[index] && !referenced.contains(&index) {
@@ -776,27 +959,104 @@ impl Emitter {
     /// Leaves the instance at `index` out of the section and its entity
     /// count, and returns its entity-count key.
     fn remove(&mut self, index: usize) -> Option<&'static str> {
-        let (_, tally) = self.lines.get_mut(index)?.take()?;
+        let entry = self.lines.get_mut(index)?.take()?;
+        let tally = entry.tally();
         self.decrement_tally(tally);
         Some(tally)
     }
 
     /// Write adjacent live lines in one call, preserving allocation order
     /// across omissions and replacements appended to the arena.
+    #[cfg(test)]
     pub(crate) fn write_data(
         self,
         out: &mut (impl std::io::Write + ?Sized),
     ) -> std::io::Result<()> {
-        let bytes = self.arena.as_bytes();
-        let mut run = 0..0;
-        for (range, _) in self.lines.into_iter().flatten() {
-            if range.start != run.end {
-                out.write_all(&bytes[run.clone()])?;
-                run.start = range.start;
+        self.write_data_with_workers(1, out)
+    }
+
+    /// Write all live DATA lines, formatting deferred entity chunks in
+    /// parallel across `workers` before streaming sequentially to `out`.
+    pub(crate) fn write_data_with_workers(
+        self,
+        workers: usize,
+        out: &mut (impl std::io::Write + ?Sized),
+    ) -> std::io::Result<()> {
+        if self.deferred_chunks.is_empty() {
+            let bytes = self.arena.as_bytes();
+            let mut run = 0..0;
+            for entry in self.lines.into_iter().flatten() {
+                if let LineEntry::Inline { range, .. } = entry {
+                    if range.start != run.end {
+                        out.write_all(&bytes[run.clone()])?;
+                        run.start = range.start;
+                    }
+                    run.end = range.end + 1;
+                }
             }
-            run.end = range.end + 1;
+            return out.write_all(&bytes[run]);
         }
-        out.write_all(&bytes[run])
+
+        let arena_bytes = self.arena.as_bytes();
+        let deferred = &self.deferred_chunks;
+
+        if workers < 2
+            || cfg!(target_arch = "wasm32")
+            || self.lines.len() < PARALLEL_FORMAT_MIN_LINES
+        {
+            let mut buf = Vec::with_capacity(64 * 1024);
+            format_line_slice(&self.lines, arena_bytes, deferred, &mut buf);
+            return out.write_all(&buf);
+        }
+
+        let target_chunks = workers.checked_mul(4).unwrap_or(workers).max(1);
+        let chunk_len = (self.lines.len() / target_chunks)
+            .clamp(FORMAT_CHUNK_MIN_LINES, FORMAT_CHUNK_MAX_LINES);
+        let chunks: Vec<&[Line]> = self.lines.chunks(chunk_len).collect();
+        let wave_size = target_chunks;
+
+        for wave in chunks.chunks(wave_size) {
+            let next_idx = std::sync::atomic::AtomicUsize::new(0);
+            let worker_count = workers.min(wave.len());
+            let mut ordered: Vec<Option<Vec<u8>>> = (0..wave.len()).map(|_| None).collect();
+            let collected = std::sync::Mutex::new(Vec::new());
+            let worker = || {
+                let mut local = Vec::new();
+                loop {
+                    let idx = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if idx >= wave.len() {
+                        break;
+                    }
+                    let mut buf = Vec::with_capacity(wave[idx].len() * 64);
+                    format_line_slice(wave[idx], arena_bytes, deferred, &mut buf);
+                    local.push((idx, buf));
+                }
+                collected
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(local);
+            };
+            let helper_count = worker_count.max(1) - 1;
+            cadmpeg_core::parallelism::join_pool(helper_count, &worker, worker);
+            let worker_outputs = collected
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for part in worker_outputs {
+                for (idx, buf) in part {
+                    ordered[idx] = Some(buf);
+                }
+            }
+            for (idx, slot) in ordered.into_iter().enumerate() {
+                if let Some(buf) = slot {
+                    out.write_all(&buf)?;
+                } else {
+                    let mut fallback = Vec::with_capacity(wave[idx].len() * 64);
+                    format_line_slice(wave[idx], arena_bytes, deferred, &mut fallback);
+                    out.write_all(&fallback)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     #[cfg(test)]
@@ -804,11 +1064,90 @@ impl Emitter {
     /// without the instances [`Self::drop_non_finite`] leaves out.
     pub(crate) fn into_lines(mut self) -> Vec<String> {
         self.drop_non_finite();
+        self.materialize_all_deferred();
         self.lines
             .into_iter()
             .flatten()
-            .map(|(line, _)| self.arena[line].to_owned())
+            .filter_map(|entry| match entry {
+                LineEntry::Inline { range, .. } => Some(self.arena[range].to_owned()),
+                LineEntry::DeferredCoord { .. } | LineEntry::DeferredEntity { .. } => None,
+            })
             .collect()
+    }
+}
+
+fn format_line_slice(
+    lines: &[Line],
+    arena_bytes: &[u8],
+    deferred_chunks: &[DeferredChunk],
+    out: &mut Vec<u8>,
+) {
+    let mut itoa_buf = itoa::Buffer::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(entry) = &lines[i] else {
+            i += 1;
+            continue;
+        };
+        match entry {
+            LineEntry::Inline { range, .. } => {
+                let run_start = range.start;
+                let mut run_end = range.end + 1;
+                i += 1;
+                while i < lines.len() {
+                    if let Some(LineEntry::Inline { range: next, .. }) = &lines[i] {
+                        if next.start == run_end {
+                            run_end = next.end + 1;
+                            i += 1;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                out.extend_from_slice(&arena_bytes[run_start..run_end]);
+            }
+            LineEntry::DeferredCoord {
+                id,
+                chunk_idx,
+                text_start,
+                text_end,
+                ..
+            } => {
+                out.push(b'#');
+                out.extend_from_slice(itoa_buf.format(*id).as_bytes());
+                out.extend_from_slice(b" = ");
+                let text = deferred_chunks[*chunk_idx].text.as_bytes();
+                out.extend_from_slice(&text[*text_start..*text_end]);
+                out.extend_from_slice(b";\n");
+                i += 1;
+            }
+            LineEntry::DeferredEntity {
+                id,
+                chunk_idx,
+                piece_start,
+                piece_end,
+                ..
+            } => {
+                out.push(b'#');
+                out.extend_from_slice(itoa_buf.format(*id).as_bytes());
+                out.extend_from_slice(b" = ");
+                let chunk = &deferred_chunks[*chunk_idx];
+                let text = chunk.text.as_bytes();
+                for piece in &chunk.pieces[*piece_start..*piece_end] {
+                    match *piece {
+                        ChunkPiece::Lit(s, e) => out.extend_from_slice(&text[s..e]),
+                        ChunkPiece::LocalRef(idx) => {
+                            out.push(b'#');
+                            out.extend_from_slice(
+                                itoa_buf.format(chunk.local_to_global[idx].0).as_bytes(),
+                            );
+                        }
+                    }
+                }
+                out.extend_from_slice(b";\n");
+                i += 1;
+            }
+        }
     }
 }
 
@@ -836,7 +1175,7 @@ fn cascade(arena: &str, lines: &[Line], seeds: impl Iterator<Item = usize>) -> C
         return Cascade { dropped, kept };
     };
     for (index, line) in lines.iter().enumerate().skip(first + 1) {
-        let Some((line, tally)) = line else {
+        let Some(LineEntry::Inline { range: line, tally }) = line else {
             continue;
         };
         let line = &arena[line.clone()];

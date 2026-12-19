@@ -446,6 +446,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moRefPointFtrFolder_c" => |r| feature::ftrfolder(r, "moFtrFolder_c"),
         "moRefPoint_c" => |r| feature::refpoint(r),
         "moRefPointData_c" => |r| feature::refpointdata(r),
+        "moOnePtRefPointData_c" => |r| feature::onepointref(r),
         "moAlongCurveRefPointData_c" => |r| feature::alongcurvepoint(r),
         "moCenterEdgeRefPointData_c" => |r| feature::edgecentrepoint(r),
         "moRefPlnData_c" => |r| feature::ref_plane::plndata(r),
@@ -667,7 +668,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
     let snapshot = r.snapshot();
     match first(r) {
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(snapshot);
             second(r)

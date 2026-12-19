@@ -97,6 +97,8 @@ pub(crate) enum InventorLossCode {
     SketchEllipseCurveNative,
     /// A midpoint relation retains unresolved curve locus semantics.
     SketchMidpointCurveNative,
+    /// The unqualified midpoint header parameter word 16 is read as naming no parameter.
+    SketchMidpointParameterAssumed,
     /// Profile-body records do not decode, so the profiles that select them
     /// stay native.
     FeatureProfileBodyUndecoded,
@@ -377,6 +379,8 @@ pub(crate) enum InventorLossCode {
     AssemblyOccurrenceNameBlockUnattributed,
     /// Extended level-of-detail table fields have no neutral interpretation.
     AssemblyLodTableUnattributed,
+    /// An external-reference record ends in a name and a u32 that have no neutral interpretation.
+    AssemblyReferenceTrailerUnattributed,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -492,6 +496,7 @@ impl InventorLossCode {
             Self::SketchSplineCurveNative => "sketch.spline-curve-native",
             Self::SketchEllipseCurveNative => "sketch.ellipse-curve-native",
             Self::SketchMidpointCurveNative => "sketch.midpoint-curve-native",
+            Self::SketchMidpointParameterAssumed => "sketch.midpoint-parameter-assumed",
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
@@ -675,6 +680,7 @@ impl InventorLossCode {
             Self::AssemblyPlacementNotTransferred => "assembly.placement-not-transferred",
             Self::AssemblyVisibilityNestedNative => "assembly.visibility-nested-native",
             Self::AssemblyLodTableUnattributed => "assembly.lod-table-unattributed",
+            Self::AssemblyReferenceTrailerUnattributed => "assembly.reference-trailer-unattributed",
             Self::AssemblyOccurrenceRecordUnread => "assembly.occurrence-record-unread",
             Self::AssemblyOccurrenceNameBlockUnattributed => {
                 "assembly.occurrence-name-block-unattributed"
@@ -740,6 +746,7 @@ impl InventorLossCode {
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
             | Self::AssemblyLodTableUnattributed
+            | Self::AssemblyReferenceTrailerUnattributed
             | Self::AssemblyOccurrenceNameBlockUnattributed
             | Self::RsePmDcRecordUnread
             | Self::RsePmDcVersionUnread => LossTaxonomy::RecordNotTyped,
@@ -879,6 +886,7 @@ impl InventorLossCode {
             | Self::SketchSplineCurveNative
             | Self::SketchEllipseCurveNative
             | Self::SketchMidpointCurveNative
+            | Self::SketchMidpointParameterAssumed
             | Self::FeatureStateUnresolved
             | Self::FeatureDerivedSourceNative
             | Self::FeatureDerivedResultNative
@@ -1006,6 +1014,7 @@ mod tests {
                 "sketch.spline-curve-native",
                 "sketch.ellipse-curve-native",
                 "sketch.midpoint-curve-native",
+                "sketch.midpoint-parameter-assumed",
                 "feature.profile-body-undecoded",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",
@@ -1145,6 +1154,7 @@ mod tests {
                 "assembly.occurrence-record-unread",
                 "assembly.occurrence-name-block-unattributed",
                 "assembly.lod-table-unattributed",
+                "assembly.reference-trailer-unattributed",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

@@ -4637,6 +4637,11 @@ precedes the selecting feature, whether or not the body holds the edge, and
 leaves each other member as a native pick of its identifier. A roster that has a
 repeated identifier, or no edge in the body, stays a native selection. A
 member with no topology row has no join to a model edge.
+A picked edge with a decoded carrier holds
+that carrier in `Picked.witness.curves`. A picked face of the transferred body
+holds its decoded carrier in `Picked.witness.surface`. Carrier geometry alone
+does not establish input-state trim limits, points, or endpoints.
+The roster lists affected edges and is not proven to contain the edge that a round or chamfer replaces (DE-53). The decoder reads the roster as the selection and does not replace it with an edge chosen by face adjacency.
 The bodies containing those selected edges are the feature's modified outputs.
 In the legacy ASCII feature graph, the unique Sld_Features root owns direct
 first_feat_ptr and next_feat_ptr feature nodes. A feature node has one scalar
@@ -5080,6 +5085,33 @@ non-surface entities; they do not create source section entity groups.
 When a feature owns multiple table-class-29 tables, exactly one table must have
 the simple-drilled recipe. Zero or multiple matching tables do not select it.
 
+A hole is read from its carriers when all of the following hold. The feature
+has the simple-drilled recipe and no complete dimension tuple. It has no
+compact or solved simple-hole geometry and is not a counterbore. Every surface
+in the recipe table has a solved cylinder or cone carrier. The feature owns
+exactly two cylinder rows and exactly two cone rows, each id appearing once.
+The two cylinders have equal radius and one axis line. The two cones have
+stored radius zero, ratio one, equal half angles strictly between zero and a
+right angle, axes parallel to the cylinder axis, and one shared apex that lies
+on the cylinder axis line.
+
+Each cylinder has type-0 circular boundaries on planes whose normal is the
+circle axis and which contain the circle center; each such circle has the
+cylinder radius to within `1e-9`. Both cylinders must give exactly one plane
+with the same plane row, the same center, and parallel axes. Several edges of
+one cylinder on one plane are accepted only when their circle centers are
+equal. The circle on that plane, whose center lies on the cylinder axis line
+and whose axis is parallel to it, gives the entry position and placement face.
+Each cylinder also has exactly one type-0 edge to a cone row, counted across
+both cones. The circle of that edge has the cylinder radius, and the circles
+of the two cylinders share one center on the cylinder axis; this circle shared
+with the cones gives the shoulder. The direction runs from the entry center to
+the shoulder center, and the distance between them is the depth to the
+shoulder. The apex lies beyond the shoulder center on that direction at
+`radius / tan(half_angle)`. The bore diameter is twice the cylinder radius and
+the included drill-point angle is twice the cone half angle. Any other
+combination supplies no hole.
+
 An instantiated class-911 positional definition inherits schema identifier
 `911` from its preceding `feat_defs_911` template. Its complete four-row
 dimension table assigns external ID `0` to the bore radius, ID `1` to the
@@ -5153,10 +5185,19 @@ reference direction with the dimension-assigned bore radius. When both patches
 of the counterbore cylinder have the same complete carrier, that carrier
 supplies the hole's unoriented axis placement. This carrier derivation does not
 assign an axial trim, entry position, or hole direction.
-When both patches of each cylinder pair have one type-0 circular
-boundary on the same axis-normal plane, the two equal counterbore-radius circles
-define the counterbore entry and the two equal bore-radius circles define the
-bore exit. The counterbore circle center is the entry position. The normalized
+When both patches of each cylinder pair have type-0 circular boundaries on
+axis-normal planes, a cylinder with one such circle gives that circle. A
+cylinder with two such circles meets the shoulder plane in one of them. Both
+cylinders have one circle each, or both have two; a mix supplies none. The
+shoulder plane is the one plane on which both cylinders have a circle. The
+shoulder circles of the two cylinders coincide, and the distance from the other
+counterbore circle to that center equals the dimension-assigned counterbore
+depth. Each of these two comparisons holds to within `1e-9` times the largest
+of one, the absolute coordinates involved, and the counterbore depth. The two
+equal counterbore-radius circles off the shoulder plane define the counterbore
+entry and the two equal bore-radius circles off the shoulder plane define the
+bore exit. A cylinder with another number of circles supplies no entry or exit.
+The counterbore circle center is the entry position. The normalized
 vector from the counterbore center to the bore center is the hole direction,
 and the center distance is the full blind span. The circles must have their
 dimension-assigned radii, their axes must be parallel to the span, and the
@@ -6091,6 +6132,14 @@ frame. A bounded positional definition beginning `e3 S2D<digits> 00` also admits
 this unique complete frame when the placement header is absent. The search
 then starts at the definition boundary. A labelled section-location frame
 supplies the section location in preference to the unlabelled form.
+
+A frame read from a definition that stores no `07 S2D<N> 00` or `07 NONAME 00`
+placement record states no sketch plane, plane flip or reference row. It is
+not a model-space section transform: the frame is not proven to lie in model
+coordinates (`DE-55`), and a positional definition with no owner feature
+supplies no owner transform. The decoder states no section transform for such a definition
+and does not take a plane from a neighbouring definition of the same class
+identifier, an `S2D` name or a definition order.
 
 A linear section frame is also complete when at least two distinct solved arc
 centers bind through same-feature class-200 entries to complete positional
@@ -7269,15 +7318,17 @@ field `e0 00 members\0`. The table places each component of the assembly. One
 
 ```text
 e0 00 members\0 f1 f8 <count> f7 <element> fb e3
-<row 1> f1 f7 <element> <terminator>
+<row 1> [f1 f7 <element>] <terminator>
 <row 2> <terminator>
 ...
 <row count> f4
 ```
 
 `count` and `element` are compact integers. `count` is the number of rows.
-The first row repeats `element` after its values. The terminator `e3` follows
-each row except the last. The terminator `f4` follows the last row.
+The first row may repeat `element` after its values; a following row may carry
+the same repeat. Saved assemblies often omit it. Where the repeat is present,
+it names `element`. The terminator `e3` follows each row except the last. The
+terminator `f4` follows the last row.
 
 The first row stores its fields as named records in this order:
 
@@ -7287,20 +7338,22 @@ The first row stores its fields as named records in this order:
 | `type`        | `e0 01 type\0`        | One byte. `01` is an assembly, `02` a part.   |
 | `name`        | `e0 0a name\0`        | NUL-terminated UTF-8 child model name.        |
 | `family_name` | `e0 0a family_name\0` | NUL-terminated UTF-8 family name.             |
-| `tha_ref`     | `e0 00 tha_ref\0`     | `e1`, the null value.                         |
+| `tha_ref`     | `e0 00 tha_ref\0`     | `e1`, the null value. Saved assemblies omit the field. |
 | `e1`          | `e0 02 e1\0`          | `f8 03`, then three frame slots.              |
 | `e2`          | `e0 02 e2\0`          | `f8 03`, then three frame slots.              |
 | `e3`          | `e0 02 e3\0`          | `f8 03`, then three frame slots.              |
 | `origin`      | `e0 02 origin\0`      | `f8 03`, then three frame slots.              |
 
-The decoder reads only the null `tha_ref` value.
+The decoder reads only the null `tha_ref` value, when the field is present.
 
 Each following row stores the same values in the same order without the
 named-record headers and without the `f8 03` array openers:
 
 ```text
-<id> <type> <name>\0 <family_name>\0 e1 <twelve frame slots>
+<id> <type> <name>\0 <family_name>\0 [e1] <twelve frame slots>
 ```
+
+The `e1` null reference may be omitted, as saved assemblies do.
 
 When `family_name` equals `name`, the row references the child model file
 `<name>.asm` for type `01` or `<name>.prt` for type `02`.

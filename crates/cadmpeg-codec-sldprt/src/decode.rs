@@ -222,14 +222,25 @@ fn decode_scanned(
     Ok((decoded, read))
 }
 
-/// Decode the part content of one scanned document. `placed_virtual` holds
-/// the site keys of the virtual component sections the assembly places;
-/// `part` states that the document is a part, whose design the decode states.
 fn decode_scan(
+    ctx: &DecodeContext<'_>,
+    scan: ScannedPart<'_, '_>,
+    placed_virtual: &BTreeSet<String>,
+    part: bool,
+) -> Result<(Decoded, DesignRead), CodecError> {
+    decode_scan_with_workers(ctx, scan, placed_virtual, part, cadmpeg_core::parallelism())
+}
+
+/// Decode the part content of one scanned document with at most `max_workers`
+/// threads. `placed_virtual` holds the site keys of the virtual component
+/// sections the assembly places; `part` states that the document is a part,
+/// whose design the decode states.
+fn decode_scan_with_workers(
     ctx: &DecodeContext<'_>,
     mut scan: ScannedPart<'_, '_>,
     placed_virtual: &BTreeSet<String>,
     part: bool,
+    max_workers: usize,
 ) -> Result<(Decoded, DesignRead), CodecError> {
     let decode_digest = Sha256Digest::digest(scan.source_image);
     let mut given_up = scan.given_up.clone();
@@ -278,19 +289,43 @@ fn decode_scan(
 
     let streams = active_body_streams(&scan);
     let mut fallback_losses = Vec::new();
-    let decoded = if streams.is_empty() && placed_virtual.is_empty() {
-        None
+    let (decoded, overlapped) = if streams.is_empty() && placed_virtual.is_empty() {
+        (None, None)
     } else {
         ctx.charge_entities(u64_from_index(streams.len()), "admit SLDPRT body streams")?;
-        try_decode_brep(
-            ctx,
-            &scan,
-            &streams,
-            placed_virtual,
-            &classification,
-            &mut fallback_losses,
-            &mut given_up,
-        )?
+        if max_workers > 1 && should_overlap_prefix(&scan) {
+            let checkpoint = ctx.checkpoint();
+            let container_scan: &ContainerScan<'_> = &scan;
+            let (decoded_res, overlapped) = std::thread::scope(|scope| {
+                let prefix_handle =
+                    scope.spawn(|| build_overlapped_prefix(&checkpoint, container_scan));
+                let decoded_res = try_decode_brep(
+                    ctx,
+                    &scan,
+                    &streams,
+                    placed_virtual,
+                    &classification,
+                    &mut fallback_losses,
+                    &mut given_up,
+                );
+                let overlapped = prefix_handle.join().ok();
+                (decoded_res, overlapped)
+            });
+            (decoded_res?, overlapped)
+        } else {
+            (
+                try_decode_brep(
+                    ctx,
+                    &scan,
+                    &streams,
+                    placed_virtual,
+                    &classification,
+                    &mut fallback_losses,
+                    &mut given_up,
+                )?,
+                None,
+            )
+        }
     };
     let skipped_deltas = part
         && ctx.depth() == DecodeDepth::Design
@@ -312,7 +347,7 @@ fn decode_scan(
         ctx,
         &mut scan,
         &classification,
-        decoded,
+        (decoded, overlapped),
         &given_up,
         &mut admitted_entities,
         part,
@@ -1138,7 +1173,7 @@ fn unprojected_sketch_relation_records(
             .iter()
             .map(|marker| (marker.id(), marker))
             .collect::<HashMap<_, _>>();
-        let curve_markers = crate::resolved_features::sketch_lists::curve_record_markers(lane);
+        let record_markers = crate::resolved_features::sketch_lists::record_markers(lane);
         let instances = lane
             .relation_instances
             .iter()
@@ -1168,7 +1203,7 @@ fn unprojected_sketch_relation_records(
                 .feature_ref
                 .as_deref()
                 .is_some_and(|feature_ref| sketch_feature_refs.contains(feature_ref))
-                && !curve_markers.contains(marker.id())
+                && !record_markers.contains(marker.id())
                 && crate::resolved_features::typed_relations::marker_owns_constraint(
                     marker,
                     &markers_by_id,
@@ -1207,9 +1242,9 @@ fn multiply_projected_sketch_relation_records(
         for relation in &lane.relation_instances {
             native_relation_ids.insert(relation.id.as_str());
         }
-        let curve_markers = crate::resolved_features::sketch_lists::curve_record_markers(lane);
+        let record_markers = crate::resolved_features::sketch_lists::record_markers(lane);
         for marker in &lane.sketch_entities {
-            if !curve_markers.contains(marker.id())
+            if !record_markers.contains(marker.id())
                 && crate::resolved_features::typed_relations::marker_owns_constraint(
                     marker,
                     &markers_by_id,
@@ -1294,6 +1329,15 @@ fn appearance_assignment_loss_message(
     Some(message)
 }
 
+/// The diagnostic of one face-scope appearance record whose target face stores
+/// no colour (`sldprt.md` §8).
+fn assumed_face_target_message(assumed: &crate::appearance::AssumedFaceTarget) -> String {
+    format!(
+        "assumed appearance target: owner_class={} identity={} reason=the face it names stores no colour source_offset={} packed_hex={}",
+        assumed.owner_class, assumed.identity, assumed.source_offset, assumed.packed_hex
+    )
+}
+
 /// Collect the available Parasolid body streams, excluding auxiliary sites.
 fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSite<'a>> {
     let mut streams = Vec::new();
@@ -1308,7 +1352,7 @@ fn active_body_streams<'a>(scan: &'a ContainerScan<'_>) -> Vec<ActiveParasolidSi
             continue;
         }
         for stream in section.ps_streams() {
-            if !crate::parasolid::is_body_stream(&stream.header) {
+            if !container::is_site_body_stream(scan, section, &stream.header) {
                 continue;
             }
             streams.push(ActiveParasolidSite {
@@ -1584,7 +1628,7 @@ fn try_decode_brep(
             }
         }
     }
-    let given_up_partitions = partitions_given_up(given_up);
+    let given_up_partitions = partitions_given_up(scan, given_up);
     if decoded_sites.is_empty() {
         let mut decoded = Brep::default();
         merge_virtual_component_bodies(ctx, scan, placed_virtual, &mut decoded, given_up)?;
@@ -1764,21 +1808,21 @@ fn try_decode_brep(
 const PARASOLID_SITE_PART: &str = "parasolid-site";
 
 /// The configuration index of `section` where it holds a configuration's
-/// Parasolid partition.
-fn partition_configuration(section: &str) -> Option<usize> {
-    container::is_partition_section(section)
+/// Parasolid partition or configuration body stream.
+fn partition_configuration(scan: &ContainerScan<'_>, section: &str) -> Option<usize> {
+    (container::is_partition_section(section) || scan.is_configuration_body(section))
         .then(|| container::configuration_index(section))
         .flatten()
 }
 
-/// The configurations whose partition section is a given-up part: a stream,
-/// a block, the Parasolid streams of an owner, or a Parasolid site.
 /// Whether `parts` gives up a Parasolid site.
 fn parasolid_site_given_up(parts: &[GivenUpPart]) -> bool {
     parts.iter().any(|part| part.kind() == PARASOLID_SITE_PART)
 }
 
-fn partitions_given_up(parts: &[GivenUpPart]) -> BTreeSet<usize> {
+/// The configurations whose partition section is a given-up part: a stream,
+/// a block, the Parasolid streams of an owner, or a Parasolid site.
+fn partitions_given_up(scan: &ContainerScan<'_>, parts: &[GivenUpPart]) -> BTreeSet<usize> {
     parts
         .iter()
         .filter_map(|part| match part.kind() {
@@ -1789,7 +1833,7 @@ fn partitions_given_up(parts: &[GivenUpPart]) -> BTreeSet<usize> {
             PARASOLID_SITE_PART => part.stream().map(cadmpeg_ir::StreamName::as_str),
             _ => None,
         })
-        .filter_map(partition_configuration)
+        .filter_map(|section| partition_configuration(scan, section))
         .collect()
 }
 
@@ -2735,6 +2779,148 @@ impl Topology {
     }
 }
 
+struct OverlappedPrefixStage1 {
+    display_faces: Vec<Vec<crate::tessellation::DisplayFace>>,
+    histories: Vec<crate::records::FeatureHistory>,
+    history_given_up: Vec<GivenUpPart>,
+    lanes: crate::resolved_features::assembly::AssembledLanes,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    annotations: Annotations,
+    trace: cadmpeg_core::decode::DecodeTrace,
+}
+
+struct OverlappedPrefixStage2 {
+    supplemental_config_lanes: Vec<crate::records::FeatureInputLane>,
+    annotations: Annotations,
+    trace: cadmpeg_core::decode::DecodeTrace,
+}
+
+struct OverlappedPrefixStage3 {
+    pmi_dimensions: Vec<crate::records::PmiDimension>,
+    losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    annotations: Annotations,
+    trace: cadmpeg_core::decode::DecodeTrace,
+}
+
+#[derive(Default)]
+struct OverlappedScanPrefix {
+    stage1: Option<OverlappedPrefixStage1>,
+    stage2: Option<OverlappedPrefixStage2>,
+    stage3: Option<OverlappedPrefixStage3>,
+}
+
+fn should_overlap_prefix(scan: &ContainerScan<'_>) -> bool {
+    let mut section_count = 0_usize;
+    for section in scan.sections() {
+        section_count += 1;
+        if section_count >= 4 {
+            return true;
+        }
+        if section.name().is_some_and(|name| {
+            name.eq_ignore_ascii_case("swXmlContents/KeyWords")
+                || contains_ascii_case_insensitive(name, "resolvedfeatures")
+                || name.eq_ignore_ascii_case("Contents/PMISemanticDataDB")
+        }) {
+            return true;
+        }
+    }
+    false
+}
+
+fn build_overlapped_prefix(
+    checkpoint: &cadmpeg_core::decode::DecodeCheckpoint,
+    scan: &ContainerScan<'_>,
+) -> OverlappedScanPrefix {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let ctx = checkpoint.resume(&arena);
+    let (stage1_res, trace1) = ctx.record_trace(|| {
+        let display_faces = collect_display_sections_with_workers(&ctx, scan, 1)?
+            .into_iter()
+            .map(|(_, faces)| faces)
+            .collect();
+        let mut annotations = Annotations::default();
+        let mut losses = Vec::new();
+        let mut history_given_up = Vec::new();
+        let mut histories = crate::history::histories(
+            &ctx,
+            scan,
+            &mut annotations,
+            &mut losses,
+            &mut history_given_up,
+        )?;
+        let lanes = crate::resolved_features::assembly::lanes(
+            &ctx,
+            scan,
+            &mut annotations,
+            &mut losses,
+            &mut histories,
+        )?;
+        Ok::<_, CodecError>((
+            display_faces,
+            histories,
+            history_given_up,
+            lanes,
+            losses,
+            annotations,
+        ))
+    });
+    let Ok((display_faces, histories, history_given_up, lanes, losses, annotations)) = stage1_res
+    else {
+        return OverlappedScanPrefix::default();
+    };
+    let stage1 = OverlappedPrefixStage1 {
+        display_faces,
+        histories,
+        history_given_up,
+        lanes,
+        losses,
+        annotations,
+        trace: trace1,
+    };
+    let (stage2_res, trace2) = ctx.record_trace(|| {
+        let mut annotations = Annotations::default();
+        let supplemental_config_lanes =
+            crate::resolved_features::assembly::supplemental_config_lanes(
+                &ctx,
+                scan,
+                &mut annotations,
+            )?;
+        Ok::<_, CodecError>((supplemental_config_lanes, annotations))
+    });
+    let Ok((supplemental_config_lanes, annotations)) = stage2_res else {
+        return OverlappedScanPrefix {
+            stage1: Some(stage1),
+            stage2: None,
+            stage3: None,
+        };
+    };
+    let stage2 = OverlappedPrefixStage2 {
+        supplemental_config_lanes,
+        annotations,
+        trace: trace2,
+    };
+    let (stage3_res, trace3) = ctx.record_trace(|| {
+        let mut annotations = Annotations::default();
+        let mut losses = Vec::new();
+        let pmi_dimensions = crate::pmi::dimensions(&ctx, scan, &mut annotations, &mut losses)?;
+        Ok::<_, CodecError>((pmi_dimensions, losses, annotations))
+    });
+    let stage3 =
+        stage3_res.ok().map(
+            |(pmi_dimensions, losses, annotations)| OverlappedPrefixStage3 {
+                pmi_dimensions,
+                losses,
+                annotations,
+                trace: trace3,
+            },
+        );
+    OverlappedScanPrefix {
+        stage1: Some(stage1),
+        stage2: Some(stage2),
+        stage3,
+    }
+}
+
 /// The document of a part or assembly decode. `decoded` is the decoded
 /// partitions, absent where the document holds no partition the decode
 /// builds: the build then states the metadata, the history, and the design
@@ -2743,7 +2929,7 @@ fn build_ir(
     ctx: &DecodeContext<'_>,
     scan: &mut ScannedPart<'_, '_>,
     classification: &crate::dialect::LayerClassification,
-    decoded: Option<DecodedBrep>,
+    (decoded, overlapped): (Option<DecodedBrep>, Option<OverlappedScanPrefix>),
     given_up: &[GivenUpPart],
     admitted_entities: &mut u64,
     part: bool,
@@ -2762,7 +2948,7 @@ fn build_ir(
         given_up_partitions,
         solves,
     } = decoded.unwrap_or_else(|| DecodedBrep {
-        given_up_partitions: partitions_given_up(given_up),
+        given_up_partitions: partitions_given_up(scan, given_up),
         ..DecodedBrep::default()
     });
     let mut retention = retention::Retention::default();
@@ -2792,7 +2978,61 @@ fn build_ir(
             retention.record(id.as_str(), cadmpeg_core::decode::ArenaClass::Model);
         }
     }
-    let display_sections = collect_display_sections(ctx, scan)?;
+    let mut overlapped = overlapped.unwrap_or_default();
+    let mut overlapped_active = true;
+    let mut pmi_losses = Vec::new();
+    // Only records named by the neutral model carry provenance into a
+    // decode that leaves the native namespace out.
+    let mut referenced_annotations = Annotations::default();
+    let native_annotations = if ctx.wants_native("sldprt") {
+        &mut annotations
+    } else {
+        &mut referenced_annotations
+    };
+    let (
+        display_sections,
+        mut histories,
+        (
+            mut lanes,
+            exact_profiles,
+            mark_owners,
+            mark_spans,
+            configuration_maps,
+            walked_patterns,
+            mut base_bodies,
+            sheet_allowances,
+        ),
+    ) = if let Some(stage1) = overlapped
+        .stage1
+        .take()
+        .filter(|stage1| ctx.accept_trace(&stage1.trace))
+    {
+        pmi_losses.extend(stage1.losses);
+        retention.give_up(stage1.history_given_up);
+        native_annotations.append(stage1.annotations)?;
+        let display_sections = scan.sections().zip(stage1.display_faces).collect();
+        (display_sections, stage1.histories, stage1.lanes)
+    } else {
+        overlapped_active = false;
+        let display_sections = collect_display_sections(ctx, scan)?;
+        let mut history_given_up = Vec::new();
+        let mut histories = crate::history::histories(
+            ctx,
+            scan,
+            native_annotations,
+            &mut pmi_losses,
+            &mut history_given_up,
+        )?;
+        retention.give_up(history_given_up);
+        let lanes = crate::resolved_features::assembly::lanes(
+            ctx,
+            scan,
+            native_annotations,
+            &mut pmi_losses,
+            &mut histories,
+        )?;
+        (display_sections, histories, lanes)
+    };
     let mut ir = CadIr::decoded(if solid {
         source_meta(scan, classification, metadata_header.as_ref())?
     } else {
@@ -2807,55 +3047,58 @@ fn build_ir(
     });
     ir.tolerances =
         cadmpeg_parasolid::precision::part_tolerances(brep.body_linear_precisions.iter().copied());
-    let mut pmi_losses = Vec::new();
-    let mut history_given_up = Vec::new();
-    // Only records named by the neutral model carry provenance into a
-    // decode that leaves the native namespace out.
-    let mut referenced_annotations = Annotations::default();
-    let native_annotations = if ctx.wants_native("sldprt") {
-        &mut annotations
-    } else {
-        &mut referenced_annotations
-    };
-    let mut histories = crate::history::histories(
-        ctx,
-        scan,
-        native_annotations,
-        &mut pmi_losses,
-        &mut history_given_up,
-    )?;
-    retention.give_up(history_given_up);
-    let (
-        mut lanes,
-        exact_profiles,
-        mark_owners,
-        mark_spans,
-        configuration_maps,
-        walked_patterns,
-        mut base_bodies,
-        sheet_allowances,
-    ) = crate::resolved_features::assembly::lanes(
-        ctx,
-        scan,
-        native_annotations,
-        &mut pmi_losses,
-        &mut histories,
-    )?;
     let stored_marks = if part && modeling {
-        crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
+        crate::rollback::stored_marks(ctx, scan, &lanes, &mark_owners, !solid)?
     } else {
         crate::rollback::StoredMarks::new()
     };
     let rollback = (part && modeling)
         .then(|| crate::rollback::read(scan, &mark_owners, &stored_marks, &mut pmi_losses));
-    let mut supplemental_config_lanes =
+    let mut supplemental_config_lanes = if overlapped_active {
+        if let Some(stage2) = overlapped
+            .stage2
+            .take()
+            .filter(|stage2| ctx.accept_trace(&stage2.trace))
+        {
+            let native_annotations = if ctx.wants_native("sldprt") {
+                &mut annotations
+            } else {
+                &mut referenced_annotations
+            };
+            native_annotations.append(stage2.annotations)?;
+            stage2.supplemental_config_lanes
+        } else {
+            overlapped_active = false;
+            let native_annotations = if ctx.wants_native("sldprt") {
+                &mut annotations
+            } else {
+                &mut referenced_annotations
+            };
+            crate::resolved_features::assembly::supplemental_config_lanes(
+                ctx,
+                scan,
+                native_annotations,
+            )?
+        }
+    } else {
+        let native_annotations = if ctx.wants_native("sldprt") {
+            &mut annotations
+        } else {
+            &mut referenced_annotations
+        };
         crate::resolved_features::assembly::supplemental_config_lanes(
             ctx,
             scan,
             native_annotations,
-        )?;
+        )?
+    };
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
     crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
+    let scene_feature_classes = if modeling || ctx.wants_native("sldprt") {
+        crate::tessellation::scene_feature_classes(scan)
+    } else {
+        HashMap::new()
+    };
     if modeling || ctx.wants_native("sldprt") {
         let active_history_configuration =
             container::active_configuration_index(scan).or_else(|| {
@@ -2874,6 +3117,7 @@ fn build_ir(
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
+            &scene_feature_classes,
             &mut pmi_losses,
             active_history_configuration,
         );
@@ -2897,6 +3141,7 @@ fn build_ir(
             &lanes,
             &mut base_bodies,
             crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+            &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
         crate::resolved_features::walked_profiles::bind(
@@ -2912,13 +3157,36 @@ fn build_ir(
     crate::resolved_features::assembly::tag_mark_references(&mut lanes, &mark_spans);
     // `bind_unresolved_detached_sketch_objects` binds these lanes again and
     // reports their loss notes.
-    crate::resolved_features::bindings::bind_scalar_operands(
+    crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         &histories,
         &mut supplemental_config_lanes,
+        &lanes,
         linear,
     )?;
-    let pmi_dimensions = crate::pmi::dimensions(ctx, scan, native_annotations, &mut pmi_losses)?;
+    let native_annotations = if ctx.wants_native("sldprt") {
+        &mut annotations
+    } else {
+        &mut referenced_annotations
+    };
+    let pmi_dimensions = if overlapped_active {
+        if let Some(stage3) = overlapped
+            .stage3
+            .take()
+            .filter(|stage3| ctx.accept_trace(&stage3.trace))
+        {
+            pmi_losses.extend(stage3.losses);
+            native_annotations.append(stage3.annotations)?;
+            stage3.pmi_dimensions
+        } else {
+            crate::pmi::dimensions(ctx, scan, native_annotations, &mut pmi_losses)?
+        }
+    } else {
+        crate::pmi::dimensions(ctx, scan, native_annotations, &mut pmi_losses)?
+    };
+    let walked_starts =
+        crate::resolved_features::extrusion_start::WalkedStartTags::of(&exact_profiles);
+
     let mut design_history = project_design_history(
         ctx,
         &mut ir,
@@ -2927,11 +3195,14 @@ fn build_ir(
             lanes: &lanes,
             supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
+            scene_feature_classes: &scene_feature_classes,
+            walked_starts: &walked_starts,
         },
         scan,
         &mut pmi_losses,
     )?;
     let mut read = std::mem::take(&mut design_history.read);
+    read.flag_fields.clone_from(&exact_profiles.flag_fields);
     let refined_lengths = crate::pmi::apply_to_parameters(
         &mut read.parameters,
         &read.nodes,
@@ -2965,6 +3236,7 @@ fn build_ir(
     }
     let mut plane_bindings =
         crate::resolved_features::compact_reference_planes::PlaneBindings::default();
+    let mut support_faces = Vec::new();
     if modeling {
         let mut sketch_streams_given_up = Vec::new();
         let projected = crate::resolved_features::sketch_projection::sketches(
@@ -2977,6 +3249,7 @@ fn build_ir(
         read.sketches = projected.sketches;
         read.sketch_entities = projected.entities;
         read.sketch_constraints = projected.constraints;
+        support_faces = projected.support_faces;
         retention.give_up(sketch_streams_given_up);
         crate::resolved_features::profiles::bind_sketch_profiles(
             &mut read.nodes,
@@ -2997,6 +3270,7 @@ fn build_ir(
                 &read.nodes,
                 &histories,
                 &mut supplemental_config_lanes,
+                &lanes,
                 linear,
             )?,
         );
@@ -3005,7 +3279,10 @@ fn build_ir(
                 ctx,
                 &mut read.nodes,
                 &mut read.sketches,
-                &mut read.sketch_entities,
+                crate::resolved_features::profiles::CompactSketchEntities {
+                    projected: &mut read.sketch_entities,
+                    texts: &mut read.sketch_texts,
+                },
                 &histories,
                 crate::resolved_features::lane_cache::CachedLanes {
                     lanes: &lanes,
@@ -3030,9 +3307,21 @@ fn build_ir(
     let (mut relation_points, unbound_readings, outside_profile) = if let Some(lane_cache) =
         &lane_cache
     {
-        crate::resolved_features::markers::report_listed_curve_relation_drops(
+        crate::resolved_features::sketch_lists::report_unread_splines(
             sketch_lanes,
-            &histories,
+            lane_cache,
+            &|lane| exact_profiles.known_tags(lane),
+            &mut pmi_losses,
+        );
+        crate::resolved_features::sketch_lists::report_assumed_spline_lists(
+            sketch_lanes,
+            lane_cache,
+            &|lane| exact_profiles.known_tags(lane),
+            &mut pmi_losses,
+        );
+        crate::resolved_features::sketch_lists::report_unread_record_heads(
+            sketch_lanes,
+            lane_cache,
             &mut pmi_losses,
         );
         (read.spatial_sketches, read.spatial_sketch_entities) =
@@ -3040,6 +3329,7 @@ fn build_ir(
                 &mut read.nodes,
                 &histories,
                 sketch_lanes,
+                Some(lane_cache),
             );
         let mut held_handles = crate::resolved_features::profiles::HeldMarkerGeometry::default();
         let solid_edges = crate::resolved_features::stream_readings::SolidEdges::new(
@@ -3061,6 +3351,7 @@ fn build_ir(
                 crate::resolved_features::profiles::MarkerSketchEntities {
                     projected: &mut read.sketch_entities,
                     held: &mut held_handles,
+                    texts: &mut read.sketch_texts,
                 },
                 crate::resolved_features::profiles::MarkerSources {
                     histories: &histories,
@@ -3082,6 +3373,10 @@ fn build_ir(
             &read.sketches,
             &histories,
         );
+        pmi_losses.extend(crate::history::bind::reused_contours_note(
+            &read.nodes,
+            &read.sketches,
+        ));
         crate::resolved_features::component_paths::project_dissected_sketches(
             &mut read.nodes,
             &histories,
@@ -3166,6 +3461,11 @@ fn build_ir(
     } else {
         Default::default()
     };
+    crate::resolved_features::sketch_projection::note_support_faces(
+        &support_faces,
+        &read.sketches,
+        &mut pmi_losses,
+    );
     let mut carriers_given_up = Vec::new();
     let mut attributes = crate::metadata::attributes(
         ctx,
@@ -3229,6 +3529,7 @@ fn build_ir(
                 spatial_entities: &mut read.spatial_sketch_entities,
             },
             &mut pmi_losses,
+            &|lane| exact_profiles.known_tags(lane),
         );
     }
     let given_up_configurations =
@@ -3517,6 +3818,11 @@ fn build_ir(
             &mut push.display_appearances,
         );
     }
+    for assumed in &native_appearance_plan.assumed {
+        pmi_losses.push(
+            SldprtLossCode::AppearanceFaceTargetAssumed.note(assumed_face_target_message(assumed)),
+        );
+    }
     if solid {
         if let Some(message) = appearance_assignment_loss_message(
             &feature_appearance_sources,
@@ -3577,13 +3883,6 @@ fn build_ir(
         };
         let face = &ir.geometry.faces[idx];
         if face.color.is_some() && choice.rank < 4 {
-            continue;
-        }
-        if face.color.is_some_and(|color| color != definition.color) && choice.rank == 4 {
-            pmi_losses.push(
-                SldprtLossCode::NativeAppearanceScopeUnresolved
-                    .note("Conflicting face appearances remain unresolved."),
-            );
             continue;
         }
         let appearance = ensure_display_appearance(
@@ -3651,10 +3950,13 @@ fn build_ir(
     }
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
         let mut tree_histories = native.feature_histories.clone();
-        crate::history::enrich_scene_classes(
-            &mut tree_histories,
-            &design_history.scene_feature_classes,
-        );
+        crate::history::enrich_scene_classes(&mut tree_histories, &scene_feature_classes);
+        let wrapped = {
+            let current = crate::design_v11::faces_of(&ir.geometry, &current_bodies)
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>();
+            crate::brep::attrib::wrapped_face_lists(&ir.model.attributes, &current)
+        };
         project_design(
             ctx,
             &mut ir,
@@ -3667,7 +3969,6 @@ fn build_ir(
                 form_padding,
                 witnessed: crate::design_v11::Witnessed {
                     patterns: &walked_patterns,
-                    planes: &plane_bindings,
                     exact_profiles: &exact_profiles,
                 },
                 datums: &design_history.datums,
@@ -3677,6 +3978,7 @@ fn build_ir(
                 bodies: current_bodies,
                 persistent: crate::design_v11::Persistent {
                     faces: &brep.native_face_identities,
+                    wrapped: &wrapped,
                     bodies: &brep.native_body_identities,
                 },
                 body_modifiers: topology
@@ -4739,13 +5041,14 @@ struct DesignHistoryInput<'a> {
     lanes: &'a [crate::records::FeatureInputLane],
     supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
+    scene_feature_classes: &'a HashMap<u32, String>,
+    walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
 }
 
 /// What the design reads of the history with the lanes.
 #[derive(Default)]
 struct DesignHistory {
     read: DesignRead,
-    scene_feature_classes: HashMap<u32, String>,
     parameter_histories: Vec<crate::records::FeatureHistory>,
     configuration_samples: crate::history::configuration::ConfigurationSamples,
     datums: crate::resolved_features::datums::Datums,
@@ -4767,6 +5070,8 @@ fn project_design_history(
         lanes,
         supplemental_lanes,
         pmi_dimensions,
+        scene_feature_classes,
+        walked_starts,
     } = input;
     if !ctx.wants(Product::ModelingHistory) {
         ir.model.pmi = crate::history::project::project_notes(histories)?;
@@ -4782,18 +5087,20 @@ fn project_design_history(
             ..DesignHistory::default()
         });
     }
-    let length_unit = crate::design_v11::length_unit(scan);
+    let part = crate::history::configuration::PartStatement {
+        length_unit: crate::design_v11::length_unit(scan),
+        version: crate::container::part_version(scan),
+    };
     let mut semantic_projection = histories.to_vec();
-    let scene_feature_classes = crate::tessellation::scene_feature_classes(scan);
-    crate::history::enrich_scene_classes(&mut semantic_projection, &scene_feature_classes);
+    crate::history::enrich_scene_classes(&mut semantic_projection, scene_feature_classes);
     let (datums, notes) = crate::history::configuration::enrich_history_semantic(
         ctx,
         &mut semantic_projection,
         lanes,
         supplemental_lanes,
         pmi_dimensions,
-        crate::history::configuration::HistoryEnrichment::Read,
-        length_unit,
+        crate::history::configuration::HistoryEnrichment::Read(walked_starts),
+        part,
     )?;
     losses.extend(notes);
     ir.model.pmi = crate::history::project::project_notes(histories)?;
@@ -4844,8 +5151,9 @@ fn project_design_history(
             histories,
             lanes,
             pmi_dimensions,
-            length_unit,
+            part,
             nodes: &nodes,
+            walked_starts,
         },
     )?;
     if projection.unprojected > 0 {
@@ -4877,7 +5185,6 @@ fn project_design_history(
             values: projection.values,
             ..DesignRead::default()
         },
-        scene_feature_classes,
         parameter_histories: parameter_projection,
         configuration_samples: projection.observed,
         datums,
@@ -5589,6 +5896,16 @@ fn append_parasolid_container_losses(
 ) {
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
+    }
+    for stream in &scan.compound_streams {
+        if let Some(count) = stream.count_mismatch {
+            losses.push(SldprtLossCode::ContainerBodyCountMismatch.note(format!(
+                "{}: the u32 count before the implode member is {count}; the member explodes \
+                 to {} bytes.",
+                stream.path.as_str(),
+                stream.decoded_payload.as_ref().map_or(0, Vec::len),
+            )));
+        }
     }
     losses.extend(active_partition_unread(scan, None));
     let mut capped = crate::loss::NamedCount::default();
