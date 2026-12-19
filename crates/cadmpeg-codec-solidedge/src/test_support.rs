@@ -1296,6 +1296,8 @@ use partitions::{integer, node, pointer, real};
 mod reference_planes;
 pub(crate) use reference_planes::reference_plane_document;
 
+pub(crate) mod scale;
+
 /// The name and links of an assembly copy definition (§9.16).
 pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {
     let units: Vec<_> = name.encode_utf16().collect();
