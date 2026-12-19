@@ -319,9 +319,8 @@ fn refused_spline_controls_emit_a_native_curve_loss() {
         losses[0].code.local_code(),
         crate::loss::InventorLossCode::SketchSplineCurveNative.code()
     );
-    assert!(losses[0]
-        .message
-        .contains("spline envelope or construction flags"));
+    assert!(losses[0].message.contains("spline endpoint references"));
 }
 
 mod open;
+mod stored;

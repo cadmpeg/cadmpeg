@@ -18,11 +18,17 @@ use crate::layout::{
 };
 use crate::pmdc::{
     content_header, reference_list_with_context, u32_list_with_context, Cursor, PmDcListMetadata,
-    PmDcReferenceList, PmDcU32List,
+    PmDcReference, PmDcReferenceList, PmDcU32List,
 };
 
 const OPEN_ARRAY_TOLERANCE: f64 = 1.0e-9;
 const OPEN_POLE_TOLERANCE: f64 = 1.0e-12;
+/// Largest per-axis difference, in internal centimetres, between a spline end
+/// pole and the point record the point-order list selects for that end. It
+/// equals the kernel linear tolerance.
+const EPS_SPLINE_END_ON_POLE_CM: f64 = 1.0e-6;
+/// The first word of a type-2 list, read as one little-endian u32.
+const LIST_MARKER_WORD: u32 = 0x3000_0002;
 
 pub(super) const TYPE: [u8; 16] = [
     0xd4, 0x2f, 0x37, 0xf9, 0xd1, 0x11, 0x15, 0xd3, 0x00, 0x08, 0x47, 0xb0, 0x05, 0x24, 0xdc, 0x09,
@@ -34,7 +40,8 @@ pub(super) const POINT_RELATION_TYPE: [u8; 16] = [
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SplineRecord {
     pub(crate) points: PmDcReferenceList,
-    values: [u32; 9],
+    tail: SplineTail,
+    handles: [u32; 7],
     point_values: PmDcU32List,
     state: u32,
     primary: SplineCurve,
@@ -46,6 +53,21 @@ pub(crate) struct SplineRecord {
     secondary_state: u8,
     secondary: SplineCurve,
     terminal_values: [u32; 9],
+}
+
+/// The curve tail between the point list and the point-order list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "form", rename_all = "snake_case")]
+pub(crate) enum SplineTail {
+    /// One reference list, empty in every record read.
+    List { list: PmDcReferenceList },
+    /// A gate pair; gate `1, 0` stores two reference lists, the first empty in
+    /// every record read.
+    Gate {
+        present: u32,
+        zero: u32,
+        lists: Vec<PmDcReferenceList>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -145,6 +167,47 @@ fn curve(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineCurve
     })
 }
 
+/// The curve tail: one reference list, or a gate pair whose gate `1, 0`
+/// stores two reference lists. The form is read from the bytes: a list starts
+/// with the type-2 marker word, a gate with its count word.
+fn spline_tail(ctx: &DecodeContext<'_>, cursor: &mut Cursor<'_>) -> Result<SplineTail, CodecError> {
+    if cursor.peek_u32("spline tail marker")? == LIST_MARKER_WORD {
+        return Ok(SplineTail::List {
+            list: reference_list_with_context(ctx, cursor, 2, "spline tail list")?,
+        });
+    }
+    let present = cursor.u32("spline tail gate")?;
+    let zero = cursor.u32("spline tail gate")?;
+    let mut lists = Vec::new();
+    match present {
+        0 => {}
+        1 => {
+            lists.push(reference_list_with_context(
+                ctx,
+                cursor,
+                2,
+                "spline tail list",
+            )?);
+            lists.push(reference_list_with_context(
+                ctx,
+                cursor,
+                2,
+                "spline tail list",
+            )?);
+        }
+        _ => {
+            return Err(CodecError::NotImplemented(
+                "Inventor spline tail gate is not 0 or 1".into(),
+            ))
+        }
+    }
+    Ok(SplineTail::Gate {
+        present,
+        zero,
+        lists,
+    })
+}
+
 pub(crate) fn parse(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
@@ -156,7 +219,8 @@ pub(crate) fn parse(
     let sketch = cursor.reference("spline sketch reference")?;
     let data = SplineRecord {
         points: reference_list_with_context(ctx, &mut cursor, 2, "spline point list")?,
-        values: cursor.u32_array("spline values")?,
+        tail: spline_tail(ctx, &mut cursor)?,
+        handles: cursor.u32_array("spline handle words")?,
         point_values: u32_list_with_context(ctx, &mut cursor, 2, "spline point value list")?,
         state: cursor.u32("spline state")?,
         primary: curve(ctx, &mut cursor)?,
@@ -188,7 +252,8 @@ impl SplineRecord {
     fn open_curve(&self) -> Option<PcurveNurbs> {
         let curve = &self.primary;
         if self.state != 0
-            || self.values != [0x3000_0002, 0, 0, 0, 0, 0, 0, 0, 0]
+            || !matches!(&self.tail, SplineTail::List { list } if list.references().is_empty())
+            || self.handles != [0; 7]
             || self.curve_state != 2
             || self.secondary_present != 1
             || self.secondary_prefix != 0
@@ -238,7 +303,15 @@ impl SplineRecord {
             || curve.values != [1, 1]
             || curve.poles.first()? != curve.poles.last()?
             || self.state != 0
-            || self.values != [0; 9]
+            || !matches!(
+                &self.tail,
+                SplineTail::Gate {
+                    present: 0,
+                    zero: 0,
+                    lists
+                } if lists.is_empty()
+            )
+            || self.handles != [0; 7]
             || self.auxiliary_values != [0; 3]
             || self.secondary_prefix != 0
             || self.secondary_state != 0
@@ -251,9 +324,138 @@ impl SplineRecord {
         }
         curve.clamped_curve(true)
     }
+
+    /// The end point references the point-order list selects, in curve order:
+    /// the reference at the first order entry, then the reference at the last.
+    pub(crate) fn ordered_end_references(&self) -> Vec<PmDcReference> {
+        let order = self.point_values.values();
+        let references = self.points.references();
+        let select = |index: &u32| {
+            usize::try_from(*index)
+                .ok()
+                .and_then(|i| references.get(i))
+                .copied()
+        };
+        match (
+            order.first().and_then(select),
+            order.last().and_then(select),
+        ) {
+            (Some(first), Some(last)) => vec![first, last],
+            _ => Vec::new(),
+        }
+    }
+
+    /// The stored curve of a record outside the two settled forms: the primary
+    /// block, which equals the secondary block, when it is a clamped polynomial
+    /// B-spline over its whole knot domain and the point-order list selects the
+    /// listed points that equal its end poles. The order list gives the order
+    /// of the listed points along the curve; its first and last entries select
+    /// the end points, which lie at the end poles within the kernel linear
+    /// tolerance. A record that lists several points selects two distinct end
+    /// points.
+    fn stored_curve(
+        &self,
+        entity: &PmDcSketchEntity,
+        entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    ) -> Result<PcurveNurbs, CurveRefusal> {
+        if self.primary != self.secondary {
+            return Err(CurveRefusal::UnequalArrays);
+        }
+        let curve = self.primary.domain_curve()?;
+        let order = self.point_values.values();
+        let references = self.points.references();
+        if order.len() < 2
+            || order
+                .iter()
+                .any(|&index| !matches!(usize::try_from(index), Ok(i) if i < references.len()))
+        {
+            return Err(CurveRefusal::EndpointJoin);
+        }
+        let first = usize::try_from(order[0]).map_err(|_| CurveRefusal::EndpointJoin)?;
+        let last =
+            usize::try_from(order[order.len() - 1]).map_err(|_| CurveRefusal::EndpointJoin)?;
+        if references.len() > 1 && first == last {
+            return Err(CurveRefusal::EndpointJoin);
+        }
+        let poles = [
+            *self.primary.poles.first().ok_or(CurveRefusal::Controls)?,
+            *self.primary.poles.last().ok_or(CurveRefusal::Controls)?,
+        ];
+        for (index, pole) in [(first, poles[0]), (last, poles[1])] {
+            let reference = &references[index];
+            let ordinal = reference
+                .record_ordinal()
+                .ok_or(CurveRefusal::EndpointJoin)?;
+            let endpoint = entities
+                .get(&(entity.identity.segment_token.as_str(), ordinal))
+                .and_then(Option::as_ref)
+                .ok_or(CurveRefusal::EndpointJoin)?;
+            if endpoint.identity.type_id
+                != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
+                || endpoint.sketch.index() != entity.sketch.index()
+                || endpoint.save_version_major != entity.save_version_major
+            {
+                return Err(CurveRefusal::EndpointJoin);
+            }
+            let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
+                return Err(CurveRefusal::EndpointJoin);
+            };
+            if !position
+                .iter()
+                .zip(pole.iter())
+                .all(|(a, b)| (a.get() - b.get()).abs() <= EPS_SPLINE_END_ON_POLE_CM)
+            {
+                return Err(CurveRefusal::EndpointPosition);
+            }
+        }
+        Ok(curve)
+    }
 }
 
 impl SplineCurve {
+    /// The stored curve over its whole knot domain: a clamped polynomial
+    /// B-spline whose knot vector is the full nondecreasing vector of
+    /// `pole_count + degree + 1` knots, whose end knots repeat `degree + 1`
+    /// times, and whose interval is that domain. The curve is periodic when
+    /// its first and last poles are equal.
+    fn domain_curve(&self) -> Result<PcurveNurbs, CurveRefusal> {
+        let curve = self;
+        let degree = usize::try_from(curve.degree).map_err(|_| CurveRefusal::Controls)?;
+        let poles = curve.poles.len();
+        if degree == 0 || poles == 0 || curve.knots.len() != poles + degree + 1 {
+            return Err(CurveRefusal::Controls);
+        }
+        if !curve.knots.windows(2).all(|pair| pair[0] <= pair[1]) {
+            return Err(CurveRefusal::Controls);
+        }
+        let first = curve.knots[degree];
+        let last = curve.knots[poles];
+        if first >= last {
+            return Err(CurveRefusal::Controls);
+        }
+        if !curve.knots[..=degree].iter().all(|knot| *knot == first)
+            || !curve.knots[poles..].iter().all(|knot| *knot == last)
+        {
+            return Err(CurveRefusal::Controls);
+        }
+        if curve.interval != [first, last] {
+            return Err(CurveRefusal::TrimmedInterval);
+        }
+        let periodic = curve.poles.first() == curve.poles.last();
+        PcurveNurbs::from_lanes(
+            curve.degree,
+            curve.knots.iter().map(|x| x.get()).collect::<Vec<_>>(),
+            curve
+                .poles
+                .iter()
+                .map(|p| Point2::new(p[0].get(), p[1].get()))
+                .collect(),
+            None,
+            periodic,
+        )
+        .map_err(|_| CurveRefusal::Controls)
+    }
+
     fn clamped_curve(&self, periodic: bool) -> Option<PcurveNurbs> {
         let curve = self;
         let degree = usize::try_from(curve.degree).ok()?;
@@ -299,9 +501,9 @@ impl SplineCurve {
 #[derive(Debug, Clone, Copy)]
 enum CurveRefusal {
     SourceType,
-    Envelope,
     UnequalArrays,
     Controls,
+    TrimmedInterval,
     EndpointJoin,
     EndpointPosition,
 }
@@ -310,9 +512,9 @@ impl CurveRefusal {
     fn message(self) -> &'static str {
         match self {
             Self::SourceType => "spline source type remains unresolved",
-            Self::Envelope => "spline envelope or construction flags require another curve form",
             Self::UnequalArrays => "spline primary and secondary arrays differ",
             Self::Controls => "spline control values or array structure require another curve form",
+            Self::TrimmedInterval => "spline parameter interval trims the stored curve",
             Self::EndpointJoin => {
                 "spline endpoint references require exact point records in the owning sketch"
             }
@@ -334,43 +536,43 @@ fn checked_curve(
     if let Some(curve) = data.closed_curve() {
         return Ok(curve);
     }
-    if entity.save_version_major != 23 || entity.entity_flags != 0x40 {
-        return Err(CurveRefusal::Envelope);
-    }
-    if entity.sketch.index() == 0 {
-        return Err(CurveRefusal::EndpointJoin);
-    }
-    if data.primary != data.secondary {
-        return Err(CurveRefusal::UnequalArrays);
-    }
-    let curve = data.open_curve().ok_or(CurveRefusal::Controls)?;
-    let poles = [
-        data.primary.poles.first().ok_or(CurveRefusal::Controls)?,
-        data.primary.poles.last().ok_or(CurveRefusal::Controls)?,
-    ];
-    for (reference, pole) in data.points.references().iter().zip(poles) {
-        let ordinal = reference
-            .record_ordinal()
-            .ok_or(CurveRefusal::EndpointJoin)?;
-        let endpoint = entities
-            .get(&(entity.identity.segment_token.as_str(), ordinal))
-            .and_then(Option::as_ref)
-            .ok_or(CurveRefusal::EndpointJoin)?;
-        if endpoint.identity.type_id
-            != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
-            || endpoint.sketch.index() != entity.sketch.index()
-            || endpoint.save_version_major != entity.save_version_major
-        {
+    if entity.save_version_major == 23 && entity.entity_flags == 0x40 {
+        if entity.sketch.index() == 0 {
             return Err(CurveRefusal::EndpointJoin);
         }
-        let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
-            return Err(CurveRefusal::EndpointJoin);
-        };
-        if position != pole {
-            return Err(CurveRefusal::EndpointPosition);
+        if data.primary != data.secondary {
+            return Err(CurveRefusal::UnequalArrays);
         }
+        let curve = data.open_curve().ok_or(CurveRefusal::Controls)?;
+        let poles = [
+            data.primary.poles.first().ok_or(CurveRefusal::Controls)?,
+            data.primary.poles.last().ok_or(CurveRefusal::Controls)?,
+        ];
+        for (reference, pole) in data.points.references().iter().zip(poles) {
+            let ordinal = reference
+                .record_ordinal()
+                .ok_or(CurveRefusal::EndpointJoin)?;
+            let endpoint = entities
+                .get(&(entity.identity.segment_token.as_str(), ordinal))
+                .and_then(Option::as_ref)
+                .ok_or(CurveRefusal::EndpointJoin)?;
+            if endpoint.identity.type_id
+                != crate::record_identity::RecordTypeId::from_bytes(super::POINT_TYPE)
+                || endpoint.sketch.index() != entity.sketch.index()
+                || endpoint.save_version_major != entity.save_version_major
+            {
+                return Err(CurveRefusal::EndpointJoin);
+            }
+            let PmDcSketchEntityKind::Point { position, .. } = &endpoint.kind else {
+                return Err(CurveRefusal::EndpointJoin);
+            };
+            if position != pole {
+                return Err(CurveRefusal::EndpointPosition);
+            }
+        }
+        return Ok(curve);
     }
-    Ok(curve)
+    data.stored_curve(entity, entities)
 }
 
 pub(crate) fn resolved_curve(
