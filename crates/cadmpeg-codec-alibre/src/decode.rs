@@ -131,7 +131,7 @@ pub(crate) fn decode_part<'a>(
         .stream(ctx, PARAMETER_STREAM)
         .ok()
         .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
-    if let Some(note) = container.undecoded_streams_loss(parameters_carried) {
+    if let Some(note) = container.undecoded_streams_loss(ctx, parameters_carried) {
         decoded.body.losses.insert(undecoded_at, note);
     }
     for part in withheld {
