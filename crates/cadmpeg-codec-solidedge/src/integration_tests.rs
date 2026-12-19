@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod part_copies;
 mod reference_planes;
+mod standalone_profiles;
 
 mod edges;
 

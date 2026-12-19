@@ -380,8 +380,12 @@ fn variable_size(
 }
 
 /// The frame of the sketch `owner` owns.
-fn frame_of(ir: &CadIr, owner: &FeatureId) -> Option<FrameValue> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
+/// The frame of the sketch that the hole's profile slot names, owned by the
+/// hole or standalone (§5).
+fn frame_of(ir: &CadIr, owner: &FeatureId, object: &Object<'_>, end: usize) -> Option<FrameValue> {
+    let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT).ok()?;
+    let id = crate::sketches::stated_sketch(ir, owner, profile, "hole").ok()?;
+    let sketch = ir.design.sketches.iter().find(|s| s.id == id)?;
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
     };
@@ -833,7 +837,7 @@ pub(crate) fn project(
         };
         let id = feature_id(entry.object);
         let read = match function.as_str() {
-            "JMHoleFunction" => frame_of(ir, &id)
+            "JMHoleFunction" => frame_of(ir, &id, &object, end)
                 .ok_or_else(|| "its profile is not a stated sketch".to_owned())
                 .and_then(|frame| hole(cluster, types, &object, end, &frame)),
             "JMRoundFunction" => round(cluster, types, &object, end),
