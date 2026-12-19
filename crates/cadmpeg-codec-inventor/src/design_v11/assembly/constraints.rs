@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The projection of the assembly constraint records into neutral joints.
 //!
-//! A constraint projects when its kind has a neutral joint mapping, its two
+//! A constraint projects when its kind has a neutral joint mapping, its
 //! sides name geometry the reader decodes, and the kind's rule holds on the
 //! sides placed in the assembly. A path of one step uses the occurrence
 //! transform. An empty path is the assembly's own geometry. A longer path
@@ -341,7 +341,10 @@ fn project_joint(
         )
         .into());
     }
-    if node.sides.len() != 2 || node.flags & EXPLICIT_REFERENCE_FLAG != 0 {
+    if node.flags & EXPLICIT_REFERENCE_FLAG != 0 {
+        return explicit_angle(occurrences, root, node);
+    }
+    if node.sides.len() != 2 {
         return Err(Rejection::new(
             InventorLossCode::AssemblyConstraintOperandsNative,
             format!("the constraint lists {} sides", node.sides.len()),
@@ -742,8 +745,10 @@ const ZERO_OFFSET_TOLERANCE: f64 = 1e-9;
 
 /// The kind, alignment, and whether the connectors are stored in reverse
 /// side order. A plane pair states a coincident joint with opposed planes.
-/// A line pair with a zero offset and no turned side states concentric
-/// axes. A line and a plane state a coincident joint with the plane first.
+/// A line pair with a zero offset states concentric axes. Only the side-1
+/// turn bit, or both turn bits, states opposed alignment when the status
+/// byte is zero and each path is one step. A line and a plane state a
+/// coincident joint with the plane first.
 fn mate_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -816,20 +821,17 @@ fn line_plane_pair(
     ))
 }
 
-/// The kind of a mate on two line sides: concentric axes. A turned side or a
-/// nonzero offset states a relation with no neutral mapping.
+/// The kind of a mate on two line sides: concentric axes.
+///
+/// Neither turn bit states no alignment. Only the side-1 turn bit, or both
+/// turn bits, states opposed alignment when the status byte is zero and each
+/// path is one step: the placed directions oppose. A nonzero offset, only
+/// the side-2 turn bit, a nonzero status, or another path stays native.
 fn line_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
     value: f64,
 ) -> Result<(JointKind, Option<Alignment>), Failure> {
-    if node.turned(0) || node.turned(1) {
-        return Err(Rejection::new(
-            InventorLossCode::AssemblyConstraintOperandsNative,
-            "a line mate turns a side",
-        )
-        .into());
-    }
     if value.abs() > ZERO_OFFSET_TOLERANCE {
         return Err(Rejection::new(
             InventorLossCode::AssemblyConstraintOperandsNative,
@@ -837,10 +839,140 @@ fn line_pair(
         )
         .into());
     }
+    if node.turned(1) && !node.turned(0) {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "a line mate turns only side 2",
+        )
+        .into());
+    }
+    let turned = node.turned(0);
+    if turned && node.status != 0 {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "a turned line mate has a nonzero status",
+        )
+        .into());
+    }
+    if turned && placed.iter().any(|(side, _, _)| side.path.len() != 1) {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "a turned line mate names a path other than one step",
+        )
+        .into());
+    }
     if !node.suppressed() {
         verify_lines(placed[0], placed[1])?;
+        if turned {
+            verify_opposed_lines(placed[0], placed[1])?;
+        }
     }
-    Ok((JointKind::Concentric, None))
+    Ok((JointKind::Concentric, turned.then_some(Alignment::Opposed)))
+}
+
+/// An angle with an explicit reference: three direction sides.
+///
+/// The stored value is the signed angle from the first direction to the
+/// second about the third. The joint states that absolute value on the first
+/// two directions. Each path is one step. A longer path stays native. An
+/// empty path, a turned side, or the opposed-or-undirected flag stays native.
+fn explicit_angle(
+    occurrences: &OccurrenceIndex,
+    root: &ProductDefinitionId,
+    node: &ConstraintNode<'_>,
+) -> Result<Feature, Failure> {
+    if node.kind != KIND_ANGLE || node.sides.len() != 3 {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            format!("an explicit reference lists {} sides", node.sides.len()),
+        )
+        .into());
+    }
+    let Some(parameter) = node.value(ROLE_ANGLE) else {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "the constraint stores no value parameter of its unit",
+        )
+        .into());
+    };
+    let value = parameter.value;
+    let mut connectors = Vec::with_capacity(2);
+    let mut placed = Vec::with_capacity(3);
+    for (position, side) in node.sides.iter().enumerate() {
+        let (context, transform) =
+            placed_side(occurrences, root, side, ProjectedKind::Angle).map_err(Failure::Reject)?;
+        if position < 2 {
+            let connector =
+                connector(side, &context, false, node.suppressed()).map_err(Failure::Reject)?;
+            connectors.push(connector);
+        }
+        placed.push((side, transform, false));
+    }
+    if node.sides.iter().any(|side| side.path.len() != 1) {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "an explicit angle names a path other than one step",
+        )
+        .into());
+    }
+    if node.turned(0) || node.turned(1) || node.flags & OPPOSED_OR_UNDIRECTED_FLAG != 0 {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "an explicit angle turns a side or states no sense",
+        )
+        .into());
+    }
+    if value.abs() > std::f64::consts::PI + ANGLE_TOLERANCE {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            format!("the angle {value} rad exceeds one half turn"),
+        )
+        .into());
+    }
+    let [first, second, third]: [SidePlacement<'_>; 3] = placed.try_into().map_err(|_| {
+        Failure::Reject(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "the constraint does not list three sides",
+        ))
+    })?;
+    for side in [&first, &second, &third] {
+        if !matches!(side.0.geometry, GeometryCopy::Direction { .. }) {
+            return Err(Rejection::new(
+                InventorLossCode::AssemblyConstraintOperandsNative,
+                format!(
+                    "an explicit angle lists a {} side",
+                    geometry_word(&side.0.geometry)
+                ),
+            )
+            .into());
+        }
+    }
+    if !node.suppressed() {
+        verify_explicit_angle(first, second, third, value)?;
+    }
+    let angle = Angle::new(value.abs()).ok_or_else(|| {
+        Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "the angle is not finite",
+        )
+    })?;
+    let [first, second]: [JointConnector; 2] = connectors.try_into().map_err(|_| {
+        Failure::Reject(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "the constraint does not list two connectors",
+        ))
+    })?;
+    feature(
+        node,
+        first,
+        second,
+        JointKind::Angle {
+            angle: Some(Dimension::Literal(angle)),
+            limits: None,
+        },
+        None,
+    )
+    .map_err(Failure::Error)
 }
 
 /// The kind and alignment of a mate or flush on two plane sides.
@@ -1241,6 +1373,28 @@ fn verify_lines(first: SidePlacement<'_>, second: SidePlacement<'_>) -> Result<(
     Ok(())
 }
 
+/// Checks that two placed line directions oppose. A turned line mate states
+/// this sense after the turn bits negate the stored directions.
+fn verify_opposed_lines(
+    first: SidePlacement<'_>,
+    second: SidePlacement<'_>,
+) -> Result<(), Failure> {
+    let (_, direction1) = placed_line(first)?;
+    let (_, direction2) = placed_line(second)?;
+    let (Some(norm1), Some(norm2)) = (placed_norm(direction1), placed_norm(direction2)) else {
+        return Err(not_satisfied(
+            "a placed line direction is zero or not finite".to_owned(),
+        ));
+    };
+    let sense = dot(direction1, direction2) / (norm1 * norm2);
+    if !sense.is_finite() || (sense + 1.0).abs() > SENSE_TOLERANCE {
+        return Err(not_satisfied(format!(
+            "the placed line directions have dot product {sense:.6}, the constraint states -1.0"
+        )));
+    }
+    Ok(())
+}
+
 /// Checks an insert on two placed circles.
 fn verify_circles(
     first: SidePlacement<'_>,
@@ -1318,6 +1472,55 @@ fn verify_directions(
         )));
     }
     Ok(())
+}
+
+/// Checks an explicit angle. The stored value is the signed angle from the
+/// first direction to the second about the third, with no turn applied.
+fn verify_explicit_angle(
+    from: SidePlacement<'_>,
+    to: SidePlacement<'_>,
+    about: SidePlacement<'_>,
+    value: f64,
+) -> Result<(), Failure> {
+    let from = placed_direction_of(from)?;
+    let to = placed_direction_of(to)?;
+    let about = placed_direction_of(about)?;
+    let Some(held) = signed_angle(from, to, about) else {
+        return Err(not_satisfied(
+            "a placed direction is zero or not finite".to_owned(),
+        ));
+    };
+    let gap = circular_gap(held, value);
+    if !gap.is_finite() || gap > SENSE_TOLERANCE {
+        return Err(not_satisfied(format!(
+            "the placed directions make {held:.6} rad about the reference, the constraint states {value:.6}"
+        )));
+    }
+    Ok(())
+}
+
+/// The signed angle from `from` to `to` about `about`, in radians.
+fn signed_angle(from: [f64; 3], to: [f64; 3], about: [f64; 3]) -> Option<f64> {
+    let (Some(from_norm), Some(to_norm), Some(about_norm)) =
+        (placed_norm(from), placed_norm(to), placed_norm(about))
+    else {
+        return None;
+    };
+    let from = scale(from, 1.0 / from_norm);
+    let to = scale(to, 1.0 / to_norm);
+    let about = scale(about, 1.0 / about_norm);
+    let angle = dot(cross(from, to), about).atan2(dot(from, to));
+    angle.is_finite().then_some(angle)
+}
+
+/// The shorter circular distance between two angles, in radians.
+fn circular_gap(held: f64, wanted: f64) -> f64 {
+    let turn = 2.0 * std::f64::consts::PI;
+    let mut gap = (held - wanted).rem_euclid(turn);
+    if gap > std::f64::consts::PI {
+        gap = turn - gap;
+    }
+    gap
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -1700,7 +1903,7 @@ fn placed_frame(side: (&ConstraintSide<'_>, Option<Transform>)) -> Result<Placed
 mod tests {
     use super::*;
     use crate::assembly::constraints::{
-        AssemblyParameter, ParameterHolder, SUPPRESSED_FLAG, TURNED_SECOND_FLAG,
+        AssemblyParameter, ParameterHolder, SUPPRESSED_FLAG, TURNED_FIRST_FLAG, TURNED_SECOND_FLAG,
     };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, View};
     use cadmpeg_ir::ids::ProductDefinitionId;
@@ -1990,13 +2193,100 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // A turned side is refused the same way.
+        // Only side 2 turned stays native.
         let mut ir = assembly_ir();
         let nodes = [line_node(KIND_MATE, TURNED_SECOND_FLAG, 0.0)];
         let mut losses = Vec::new();
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(ir.design.features.is_empty());
         assert_eq!(losses.len(), 1);
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-operands-native"));
+    }
+
+    #[test]
+    fn a_turned_line_mate_projects_opposed_concentric_axes() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        // Side 1 turned on two agreeing directions: the placed directions oppose.
+        let mut ir = assembly_ir();
+        let nodes = [line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0)];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        assert_eq!(joint.kind, JointKind::Concentric);
+        assert_eq!(joint.alignment, Some(Alignment::Opposed));
+        let JointConnector::Axis(first) = &joint.connectors[0] else {
+            panic!("axis connector expected")
+        };
+        assert_eq!(
+            first.resolved.as_ref().expect("resolved").direction,
+            UnitVector3::new(Vector3::new(0.0, 0.0, -1.0)).expect("unit")
+        );
+        let JointConnector::Axis(second) = &joint.connectors[1] else {
+            panic!("axis connector expected")
+        };
+        assert_eq!(
+            second.resolved.as_ref().expect("resolved").direction,
+            UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit")
+        );
+        assert!(design_errors(&ir).is_empty());
+        // Both turn bits on opposing raw directions also oppose once turned.
+        let mut ir = assembly_ir();
+        let mut opposed = line_node(KIND_MATE, TURNED_FIRST_FLAG | TURNED_SECOND_FLAG, 0.0);
+        opposed.sides[1].geometry = GeometryCopy::Line {
+            point: [0.0, 0.0, 1.0],
+            direction: [0.0, 0.0, -1.0],
+        };
+        let nodes = [opposed];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        assert_eq!(joint.alignment, Some(Alignment::Opposed));
+        // A nonzero status stays native even when the placed lines would hold.
+        let mut ir = assembly_ir();
+        let mut unsolved = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
+        unsolved.status = 3;
+        let nodes = [unsolved];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-operands-native"));
+        // A path of more than one step stays native.
+        let mut ir = assembly_ir();
+        let mut deep = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
+        deep.sides[1].path = vec![2, 9];
+        deep.sides[1].levels = Some(vec![CompactMatrix::try_from_rows(
+            0x8421,
+            0x7bde,
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        )
+        .expect("identity level")]);
+        let nodes = [deep];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-path-native"));
     }
 
     #[test]
@@ -2191,6 +2481,146 @@ mod tests {
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(losses.is_empty(), "{losses:?}");
         assert_eq!(ir.design.features.len(), 1);
+    }
+
+    /// Three direction sides. The stored value is the signed angle from the
+    /// first direction to the second about the third.
+    fn explicit_node(
+        value: f64,
+        from: [f64; 3],
+        to: [f64; 3],
+        about: [f64; 3],
+    ) -> ConstraintNode<'static> {
+        let mut node = angle_node(EXPLICIT_REFERENCE_FLAG, value, from, to);
+        node.sides.push(direction_side(1, about));
+        node
+    }
+
+    #[test]
+    fn an_explicit_angle_projects_the_unsigned_angle_about_the_third_side() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        // From +x to +y about +z is a positive quarter turn.
+        let mut ir = assembly_ir();
+        let nodes = [explicit_node(
+            std::f64::consts::FRAC_PI_2,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        )];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        let JointKind::Angle {
+            angle: Some(Dimension::Literal(angle)),
+            limits: None,
+        } = joint.kind
+        else {
+            panic!("angle joint expected")
+        };
+        assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        assert_eq!(joint.alignment, None);
+        let JointConnector::Direction(first) = &joint.connectors[0] else {
+            panic!("direction connector expected")
+        };
+        assert_eq!(
+            first.resolved,
+            Some(UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("unit"))
+        );
+        let JointConnector::Direction(second) = &joint.connectors[1] else {
+            panic!("direction connector expected")
+        };
+        assert_eq!(
+            second.resolved,
+            Some(UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("unit"))
+        );
+        assert!(design_errors(&ir).is_empty());
+        // The opposite sign does not hold on the same placement.
+        let mut ir = assembly_ir();
+        let nodes = [explicit_node(
+            -std::f64::consts::FRAC_PI_2,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        )];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-not-satisfied"));
+        // A negative stored angle projects as its absolute value when it holds.
+        let mut ir = assembly_ir();
+        let nodes = [explicit_node(
+            -std::f64::consts::FRAC_PI_2,
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        )];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        let JointKind::Angle {
+            angle: Some(Dimension::Literal(angle)),
+            limits: None,
+        } = joint.kind
+        else {
+            panic!("angle joint expected")
+        };
+        assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        // An empty path stays native and does not charge an unsatisfied rule.
+        let mut ir = assembly_ir();
+        let mut empty = explicit_node(
+            std::f64::consts::FRAC_PI_2,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        empty.sides[2].path.clear();
+        let nodes = [empty];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-operands-native"));
+        // A path longer than one step stays native.
+        let mut ir = assembly_ir();
+        let mut deep = explicit_node(
+            std::f64::consts::FRAC_PI_2,
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        );
+        deep.sides[2].path = vec![1, 9];
+        deep.sides[2].levels = Some(vec![CompactMatrix::try_from_rows(
+            0x8421,
+            0x7bde,
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        )
+        .expect("identity level")]);
+        let nodes = [deep];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-path-native"));
     }
 
     #[test]
