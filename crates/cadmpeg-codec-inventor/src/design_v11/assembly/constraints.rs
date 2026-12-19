@@ -44,8 +44,8 @@ use cadmpeg_ir::CadIr;
 
 use crate::assembly::constraints::{
     ConstraintNode, ConstraintSide, GeometryCopy, EXPLICIT_REFERENCE_FLAG, JOINT_OPPOSED_BIT,
-    KIND_ANGLE, KIND_CYLINDRICAL, KIND_FLUSH, KIND_INSERT, KIND_MATE, KIND_RIGID, KIND_ROTATIONAL,
-    MM_PER_CM, OPPOSED_OR_UNDIRECTED_FLAG, ROLE_ANGLE, ROLE_LENGTH,
+    KIND_ANGLE, KIND_CYLINDRICAL, KIND_FLUSH, KIND_INSERT, KIND_MATE, KIND_PROJECTED, KIND_RIGID,
+    KIND_ROTATIONAL, MM_PER_CM, OPPOSED_OR_UNDIRECTED_FLAG, ROLE_ANGLE, ROLE_LENGTH,
 };
 use crate::compact_matrix::CompactMatrix;
 use crate::loss::InventorLossCode;
@@ -310,6 +310,13 @@ fn project_joint(
     root: &ProductDefinitionId,
     node: &ConstraintNode<'_>,
 ) -> Result<Feature, Failure> {
+    if node.kind == KIND_PROJECTED {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintProjectionNative,
+            "kind 11 is a projected reference",
+        )
+        .into());
+    }
     let Some(kind) = ProjectedKind::of(node.kind) else {
         return Err(Rejection::new(
             InventorLossCode::AssemblyConstraintKindNative,
@@ -369,20 +376,34 @@ fn project_joint(
             "the constraint does not list two sides",
         ))
     })?;
-    let (joint_kind, alignment) = match kind {
-        ProjectedKind::Mate => mate_pair(node, &placed, value.value),
-        ProjectedKind::Flush => plane_pair(node, &placed, value.value, true),
-        ProjectedKind::Insert => insert_pair(node, &placed, value.value),
-        ProjectedKind::Angle => angle_pair(node, &placed, value.value),
+    let (joint_kind, alignment, swap) = match kind {
+        ProjectedKind::Mate => mate_pair(node, &placed, value.value)?,
+        ProjectedKind::Flush => {
+            let (joint_kind, alignment) = plane_pair(node, &placed, value.value, true)?;
+            (joint_kind, alignment, false)
+        }
+        ProjectedKind::Insert => {
+            let (joint_kind, alignment) = insert_pair(node, &placed, value.value)?;
+            (joint_kind, alignment, false)
+        }
+        ProjectedKind::Angle => {
+            let (joint_kind, alignment) = angle_pair(node, &placed, value.value)?;
+            (joint_kind, alignment, false)
+        }
         // Frame kinds return above, before the value-parameter gate.
         ProjectedKind::Rotational | ProjectedKind::Rigid | ProjectedKind::Cylindrical => {
-            Err(Rejection::new(
+            return Err(Rejection::new(
                 InventorLossCode::AssemblyConstraintKindNative,
                 "the kind is a frame joint",
             )
-            .into())
+            .into());
         }
-    }?;
+    };
+    let (first, second) = if swap {
+        (second, first)
+    } else {
+        (first, second)
+    };
     feature(node, first, second, joint_kind, alignment).map_err(Failure::Error)
 }
 
@@ -709,20 +730,29 @@ fn direction_value(direction: [f64; 3]) -> Result<UnitVector3, String> {
 /// The most a line mate's stored offset may differ from zero, in centimetres.
 const ZERO_OFFSET_TOLERANCE: f64 = 1e-9;
 
-/// The kind and alignment of a mate: a plane pair states a coincident joint
-/// with opposed planes, a line pair with a zero offset and no turned side
-/// states concentric axes.
+/// The kind, alignment, and whether the connectors are stored in reverse
+/// side order. A plane pair states a coincident joint with opposed planes.
+/// A line pair with a zero offset and no turned side states concentric
+/// axes. A line and a plane state a coincident joint with the plane first.
 fn mate_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
     value: f64,
-) -> Result<(JointKind, Option<Alignment>), Failure> {
+) -> Result<(JointKind, Option<Alignment>, bool), Failure> {
     let [first, second] = placed;
     match (&first.0.geometry, &second.0.geometry) {
         (GeometryCopy::Plane { .. }, GeometryCopy::Plane { .. }) => {
-            plane_pair(node, placed, value, false)
+            let (kind, alignment) = plane_pair(node, placed, value, false)?;
+            Ok((kind, alignment, false))
         }
-        (GeometryCopy::Line { .. }, GeometryCopy::Line { .. }) => line_pair(node, placed, value),
+        (GeometryCopy::Line { .. }, GeometryCopy::Line { .. }) => {
+            let (kind, alignment) = line_pair(node, placed, value)?;
+            Ok((kind, alignment, false))
+        }
+        (GeometryCopy::Line { .. }, GeometryCopy::Plane { .. })
+        | (GeometryCopy::Plane { .. }, GeometryCopy::Line { .. }) => {
+            line_plane_pair(node, placed, value)
+        }
         _ => Err(Rejection::new(
             InventorLossCode::AssemblyConstraintOperandsNative,
             format!(
@@ -733,6 +763,47 @@ fn mate_pair(
         )
         .into()),
     }
+}
+
+/// A mate on a line and a plane: coincident, with the plane connector first.
+/// The offset is the stored length along the plane normal. A path longer
+/// than one step stays native; only an empty path or a one-step path was
+/// checked against the placed geometry.
+fn line_plane_pair(
+    node: &ConstraintNode<'_>,
+    placed: &[SidePlacement<'_>; 2],
+    value: f64,
+) -> Result<(JointKind, Option<Alignment>, bool), Failure> {
+    let [first, second] = placed;
+    if first.0.path.len() > 1 || second.0.path.len() > 1 {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "a line and plane mate names a path longer than one step",
+        )
+        .into());
+    }
+    let plane_second = matches!(first.0.geometry, GeometryCopy::Line { .. });
+    if !node.suppressed() {
+        let (plane, line) = if plane_second {
+            (*second, *first)
+        } else {
+            (*first, *second)
+        };
+        verify_line_plane(plane, line, value)?;
+    }
+    let offset = Length::new(value * MM_PER_CM).ok_or_else(|| {
+        Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "the offset is not finite",
+        )
+    })?;
+    Ok((
+        JointKind::Coincident {
+            offset: Some(Dimension::Literal(offset)),
+        },
+        None,
+        plane_second,
+    ))
 }
 
 /// The kind of a mate on two line sides: concentric axes. A turned side or a
@@ -1096,6 +1167,38 @@ fn verify_planes(
     if !offset.is_finite() || (offset - value * MM_PER_CM).abs() > OFFSET_TOLERANCE {
         return Err(not_satisfied(format!(
             "the placed planes are {offset:.6} mm apart, the constraint states {}",
+            value * MM_PER_CM
+        )));
+    }
+    Ok(())
+}
+
+/// Checks a mate on a placed plane and a placed line. The line is parallel
+/// to the plane, and the signed distance of its point along the plane normal
+/// equals the stored length.
+fn verify_line_plane(
+    plane: SidePlacement<'_>,
+    line: SidePlacement<'_>,
+    value: f64,
+) -> Result<(), Failure> {
+    let (origin, normal) = placed_plane(plane)?;
+    let (point, direction) = placed_line(line)?;
+    let (Some(normal_norm), Some(direction_norm)) = (placed_norm(normal), placed_norm(direction))
+    else {
+        return Err(not_satisfied(
+            "a placed line or plane axis is zero or not finite".to_owned(),
+        ));
+    };
+    let parallel = dot(direction, normal).abs() / (normal_norm * direction_norm);
+    if !parallel.is_finite() || parallel > SENSE_TOLERANCE {
+        return Err(not_satisfied(
+            "the placed line is not parallel to the plane".to_owned(),
+        ));
+    }
+    let signed = dot(sub(point, origin), normal) / normal_norm;
+    if !signed.is_finite() || (signed - value * MM_PER_CM).abs() > OFFSET_TOLERANCE {
+        return Err(not_satisfied(format!(
+            "the placed line is {signed:.6} mm from the plane, the constraint states {}",
             value * MM_PER_CM
         )));
     }
@@ -1874,6 +1977,157 @@ mod tests {
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(ir.design.features.is_empty());
         assert_eq!(losses.len(), 1);
+    }
+
+    #[test]
+    fn a_line_and_plane_mate_projects_a_coincident_joint() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let line = ConstraintSide {
+            geometry: GeometryCopy::Line {
+                point: [0.0, 0.0, 0.2],
+                direction: [1.0, 0.0, 0.0],
+            },
+            ..line_side(2)
+        };
+        let mut ir = assembly_ir();
+        let mut node = line_node(KIND_MATE, 0, 0.2);
+        node.sides = vec![plane_side(1), line.clone()];
+        let nodes = [node];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        let JointKind::Coincident {
+            offset: Some(Dimension::Literal(length)),
+        } = joint.kind
+        else {
+            panic!("coincident joint expected")
+        };
+        assert!((length.get() - 2.0).abs() < 1e-6);
+        assert_eq!(joint.alignment, None);
+        assert!(matches!(joint.connectors[0], JointConnector::Plane(_)));
+        assert!(matches!(joint.connectors[1], JointConnector::Axis(_)));
+        assert!(design_errors(&ir).is_empty());
+        // The plane is the first connector when the line side is stored first.
+        let mut ir = assembly_ir();
+        let mut node = line_node(KIND_MATE, 0, 0.2);
+        node.sides = vec![line.clone(), plane_side(1)];
+        let nodes = [node];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        assert!(matches!(joint.connectors[0], JointConnector::Plane(_)));
+        assert!(matches!(joint.connectors[1], JointConnector::Axis(_)));
+        // An empty path is the assembly's own geometry and projects the same way.
+        let mut ir = assembly_ir();
+        let mut node = line_node(KIND_MATE, 0, 0.2);
+        let mut plane = plane_side(1);
+        plane.path.clear();
+        node.sides = vec![plane, line];
+        let nodes = [node];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        // A line normal to the plane holds no rule.
+        let mut ir = assembly_ir();
+        let mut node = line_node(KIND_MATE, 0, 0.0);
+        node.sides = vec![
+            plane_side(1),
+            ConstraintSide {
+                geometry: GeometryCopy::Line {
+                    point: [0.0, 0.0, 0.0],
+                    direction: [0.0, 0.0, 1.0],
+                },
+                ..line_side(2)
+            },
+        ];
+        let nodes = [node];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-not-satisfied"));
+        // A path longer than one step stays native even when the placed
+        // geometry would hold.
+        let mut ir = assembly_ir();
+        let mut node = line_node(KIND_MATE, 0, 0.0);
+        let mut deep = line_side(1);
+        deep.geometry = GeometryCopy::Line {
+            point: [0.0, 0.0, 0.0],
+            direction: [1.0, 0.0, 0.0],
+        };
+        deep.path = vec![1, 9];
+        deep.levels = Some(vec![CompactMatrix::try_from_rows(
+            0x8421,
+            0x7bde,
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        )
+        .expect("identity level")]);
+        node.sides = vec![plane_side(2), deep];
+        let nodes = [node];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-path-native"));
+        // A suppressed mate projects with no resolved values, and its rule
+        // need not hold.
+        let mut ir = assembly_ir();
+        let mut node = line_node(KIND_MATE, SUPPRESSED_FLAG, 0.0);
+        node.sides = vec![
+            plane_side(1),
+            ConstraintSide {
+                geometry: GeometryCopy::Line {
+                    point: [0.0, 0.0, 0.0],
+                    direction: [0.0, 0.0, 1.0],
+                },
+                ..line_side(2)
+            },
+        ];
+        let nodes = [node];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        let JointConnector::Plane(plane) = &joint.connectors[0] else {
+            panic!("plane connector expected")
+        };
+        assert!(plane.resolved.is_none());
+    }
+
+    #[test]
+    fn a_projected_reference_keeps_a_native_record() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut ir = assembly_ir();
+        let nodes = [node(11, 0, 0.0)];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-projection-native"));
     }
 
     #[test]
