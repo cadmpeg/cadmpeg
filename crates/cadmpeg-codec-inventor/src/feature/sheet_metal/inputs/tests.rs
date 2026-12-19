@@ -110,6 +110,9 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
             names: std::collections::HashMap::default(),
             historical: std::collections::HashMap::default(),
             historical_generators: std::collections::HashMap::default(),
+            input_state: std::cell::RefCell::default(),
+            selectors: Vec::new(),
+            state_join: None,
             unavailable: None,
             faces: std::collections::HashMap::default(),
             geometry: std::collections::HashMap::from([(

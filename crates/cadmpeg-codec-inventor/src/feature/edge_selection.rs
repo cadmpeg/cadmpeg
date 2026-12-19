@@ -32,11 +32,29 @@ pub(super) struct EdgeInventory {
     pub(super) generated_sources: Option<HashMap<u32, SourceNames>>,
     pub(super) generated_sources_complete: bool,
     pub(super) historical: HashMap<(String, u32), historical::SelectedEdge>,
+    /// The edges that the state before the feature holds for a selector, by
+    /// segment token and selector source index.
+    pub(super) input_state: std::cell::RefCell<HashMap<(String, u32), historical::SelectedEdge>>,
+    /// The direct edge selectors of the segment.
+    pub(super) selectors: Vec<historical::StoredSelector>,
+    /// The carrier whose construction history holds the state before the edge
+    /// treatments that select matched edges.
+    pub(super) state_join: Option<StateJoin>,
     /// The generator array of the selector of each historical edge.
     pub(super) historical_generators: HashMap<(String, u32), Vec<u32>>,
     /// Why the joins have no archive records, when they have none.
     pub(super) unavailable: Option<Unavailable>,
     pub(super) faces: HashMap<(String, u32), super::face_selection::SelectedFace>,
+}
+
+/// A carrier whose construction history holds the state before an edge
+/// treatment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct StateJoin {
+    /// Segment token of the `PmDc` features.
+    pub(super) token: String,
+    /// Schema of the carrier.
+    pub(super) schema: u32,
 }
 
 /// Why the edge-naming and stored-edge joins have no archive records.
@@ -683,6 +701,11 @@ pub(super) fn inventory(
             ..EdgeInventory::default()
         });
     };
+    let state_join = archive_complete.then(|| StateJoin {
+        token: token.clone(),
+        schema: carrier.schema,
+    });
+    let state_selectors = stored_selectors.clone();
     let historical: HashMap<_, _> = if archive_complete {
         historical::selected(ctx, &records, &stored_selectors, carrier.schema)?
             .into_iter()
@@ -717,6 +740,8 @@ pub(super) fn inventory(
             generated_sources_complete,
             historical,
             historical_generators,
+            selectors: state_selectors,
+            state_join,
             unavailable,
             faces,
             ..EdgeInventory::default()
@@ -737,10 +762,13 @@ pub(super) fn inventory(
             .map(|(source, name)| ((token.clone(), source), name))
             .collect(),
         geometry,
+        selectors: state_selectors,
+        state_join,
         generated_sources,
         generated_sources_complete,
         historical,
         historical_generators,
+        input_state: std::cell::RefCell::default(),
         unavailable,
         faces,
     })
@@ -1027,7 +1055,8 @@ pub(crate) fn native_losses(
     let mut losses = empty_item_losses(inventory, nodes);
     losses.extend(empty_set_losses(inventory, operations));
     losses.extend(historical::native_losses(operations));
-    losses.extend(historical::input_state_losses(operations));
+    losses.extend(historical::input_state_losses(inventory, operations));
+    losses.extend(historical::pieces_losses(inventory, operations));
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::generator_losses(inventory, operations));
     losses.extend(historical::secondary_losses(inventory, operations));
