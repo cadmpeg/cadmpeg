@@ -146,6 +146,10 @@ pub(crate) enum InventorLossCode {
     /// neutral name replaces.
     FeatureLabelNameReplaced,
     /// Typed feature records have an operation graph that is not closed.
+    /// A Tagging record that is the next feature after the segment's single
+    /// derived stored-body feature, whose only collection member is that
+    /// feature's slot-1 result wrapper, and whose history step is
+    /// `no-part-solid-touched`, is omitted from this count.
     FeatureOperationGraphOpen,
     /// An edge treatment retains an unresolved empty edge-item index list.
     FeatureEdgeSelectionEmptyItemsNative,
