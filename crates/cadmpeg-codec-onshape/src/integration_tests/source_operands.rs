@@ -546,6 +546,31 @@ fn a_boolean_with_a_feature_script_version_tag_still_decodes() {
 }
 
 #[test]
+fn a_two_direction_extrude_states_its_second_extent_without_the_legacy_loss() {
+    let bytes = part_studio("plate-fillet", |document| {
+        let extrude = &mut document["features"][1];
+        parameter(extrude, "endBound")["value"] = json!("THROUGH_ALL");
+        rows(extrude).extend([
+            json!({"parameterId":"hasSecondDirection","value":true}),
+            json!({"parameterId":"secondDirectionBound","value":"BLIND"}),
+            json!({"parameterId":"secondDirectionDepth","expression":"3 mm"}),
+        ]);
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Plate");
+    let span = &operation["value"]["span"];
+    assert_eq!(span["kind"], "between");
+    assert_eq!(span["start"]["kind"], "amount");
+    assert_eq!(span["end"]["kind"], "through_all");
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.starts_with("hasSecondDirection ")));
+    validate(result);
+}
+
+#[test]
 fn an_up_to_face_extrude_extends_and_translates_its_limit() {
     for flip in [false, true] {
         let bytes = part_studio("plate-fillet", |document| {
