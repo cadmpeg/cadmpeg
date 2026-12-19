@@ -3298,6 +3298,7 @@ pub(crate) fn project(
         inventory,
         |token, reference| resolve_property(token, reference.index(), &index),
         |source, slot| length_parameter(source, slot, &index),
+        |source, slot| angle_parameter(source, slot, &index),
     )?;
     // The orientation notes follow the final sizes, after the joins above.
     let read = node::Nodes {
