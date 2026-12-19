@@ -10,7 +10,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
-use cadmpeg_asm::brep::inspect_with_source_table;
+use cadmpeg_asm::brep::carriers::StreamCarriers;
+use cadmpeg_asm::brep::inspect_with_source_carriers;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
 use cadmpeg_asm::history::walk_entity_versions;
 use cadmpeg_asm::nurbs::toks::SubtypeTable;
@@ -30,13 +31,21 @@ use super::history_states::{
 use super::history_views::{with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
 
-/// Cap of history bodies per part. Each one materializes and decodes a whole
-/// history state.
+/// Cap of history bodies of one part. The states of one carrier stream share
+/// the carriers they decode. The cap bounds how many bodies the part keeps.
 // resource-cap: MAX_HISTORY_BODIES = 4
-pub(crate) const MAX_HISTORY_BODIES: usize = 64;
-/// Cap of records materialized for all history bodies of a part.
+pub(crate) const MAX_HISTORY_BODIES: usize = 256;
+/// Requests before this index charge [`MAX_HISTORY_BODY_WORK`]. A later
+/// request charges [`MAX_HISTORY_BODY_EXTRA`], so it cannot take the records
+/// of an earlier request.
+const HISTORY_BODY_PRIORITY: usize = 64;
+/// Cap of records materialized for the history bodies of one part that are
+/// within [`HISTORY_BODY_PRIORITY`].
 // resource-cap: MAX_HISTORY_BODY_WORK = 4
 pub(crate) const MAX_HISTORY_BODY_WORK: usize = 1 << 21;
+/// Cap of records materialized for history bodies past [`HISTORY_BODY_PRIORITY`].
+// resource-cap: MAX_HISTORY_BODY_EXTRA = 4
+const MAX_HISTORY_BODY_EXTRA: usize = 1 << 18;
 /// One body that a history state holds for a feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeldBody {
@@ -330,8 +339,10 @@ pub(crate) fn build(
         }
         return Ok(built);
     };
-    let work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
+    let head_work = WorkBudget::new(MAX_HISTORY_BODY_WORK);
+    let extra_work = WorkBudget::new(MAX_HISTORY_BODY_EXTRA);
     let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
+    let carriers = StreamCarriers::new(&subtypes);
     let mut by_ordinal = BTreeMap::<u32, Vec<usize>>::new();
     for (index, want) in wants.iter().enumerate() {
         by_ordinal.entry(want.ordinal).or_default().push(index);
@@ -365,35 +376,45 @@ pub(crate) fn build(
                 wants[index].state_id = views[slot].state_id;
             }
             let refused = |why| indices.iter().map(|_| Err(why)).collect::<Vec<_>>();
-            let (state, candidates) = if work.charge_by(work_units(versions.len())) {
+            let priority = indices
+                .iter()
+                .any(|&index| wants[index].index < HISTORY_BODY_PRIORITY);
+            let budget = if priority { &head_work } else { &extra_work };
+            let (state, candidates) = if budget.charge_by(work_units(versions.len())) {
                 match with_state_table(ctx, archive, versions, |state_ctx, table| {
-                    let mut brep = inspect_with_source_table(
+                    let decoded = inspect_with_source_carriers(
                         state_ctx,
                         table,
                         bytes,
-                        (Some(&header.metadata), &subtypes),
+                        Some(&header.metadata),
+                        &carriers,
                         &stream,
                         cadmpeg_asm::asm_format!("inventor"),
-                    )?;
+                    );
+                    carriers.end_table();
+                    let mut brep = decoded?;
                     let unknowns = std::mem::take(&mut brep.unknowns);
                     let provenance = std::mem::take(&mut brep.annotation_records);
                     let helix_axes_assumed = brep.stats.helix_axes_assumed;
                     let state = transfer_inspection(state_ctx, brep)?;
-                    let candidates = indices
-                        .iter()
-                        .map(|&index| {
-                            let want = &wants[index];
-                            let feature = features.get(records[want.record].feature.as_str());
-                            match state_ctx.scratch(bytes.len(), |scratch| {
-                                candidate(scratch, &state, want, feature.copied())
-                            }) {
-                                Ok(Ok(result)) => Ok(result),
-                                Ok(Err(limit)) => Ok(Err(Unbuilt::ResourceBounded(limit))),
-                                Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-                                Err(_) => Ok(Err(Unbuilt::Undecoded)),
-                            }
-                        })
-                        .collect::<Result<Vec<_>, CodecError>>()?;
+                    let candidates = {
+                        let bodies = BodyIndex::new(&state.geometry);
+                        indices
+                            .iter()
+                            .map(|&index| {
+                                let want = &wants[index];
+                                let feature = features.get(records[want.record].feature.as_str());
+                                match state_ctx.scratch(bytes.len(), |scratch| {
+                                    candidate(scratch, &state, &bodies, want, feature.copied())
+                                }) {
+                                    Ok(Ok(result)) => Ok(result),
+                                    Ok(Err(limit)) => Ok(Err(Unbuilt::ResourceBounded(limit))),
+                                    Err(error @ CodecError::ResourceLimit(_)) => Err(error),
+                                    Err(_) => Ok(Err(Unbuilt::Undecoded)),
+                                }
+                            })
+                            .collect::<Result<Vec<_>, CodecError>>()?
+                    };
                     let state = StateRecords {
                         geometry: state.geometry,
                         unknowns,
@@ -463,9 +484,10 @@ pub(crate) fn build(
 
 type Candidate = Result<Option<(HeldBody, Extent)>, Unbuilt>;
 
-fn candidate(
+fn candidate<'a>(
     ctx: &DecodeContext<'_>,
-    state: &InspectionGeometry,
+    state: &'a InspectionGeometry,
+    index: &BodyIndex<'a>,
     want: &Want,
     feature: Option<&FeatureId>,
 ) -> Result<Candidate, CodecError> {
@@ -482,25 +504,27 @@ fn candidate(
     if slots.next().is_some() {
         return Ok(Err(Unbuilt::Ambiguous));
     }
-    Ok(match measure(ctx, &state.geometry, body.body.as_str())? {
-        Ok(Some(extent)) => match feature {
-            Some(feature) => {
-                let held = HeldBody {
-                    id: history_body_id(want.index)?,
-                    feature: feature.clone(),
-                    role: want.role,
-                    slot: body.body.clone(),
-                    ordinal: want.ordinal,
-                    identifier: want.state_id,
-                    stated: want.stated,
-                };
-                Ok(Some((held, extent)))
-            }
-            None => Err(Unbuilt::Unlinked),
+    Ok(
+        match measure_indexed(ctx, &state.geometry, index, body.body.as_str())? {
+            Ok(Some(extent)) => match feature {
+                Some(feature) => {
+                    let held = HeldBody {
+                        id: history_body_id(want.index)?,
+                        feature: feature.clone(),
+                        role: want.role,
+                        slot: body.body.clone(),
+                        ordinal: want.ordinal,
+                        identifier: want.state_id,
+                        stated: want.stated,
+                    };
+                    Ok(Some((held, extent)))
+                }
+                None => Err(Unbuilt::Unlinked),
+            },
+            Ok(None) => Ok(None),
+            Err(why) => Err(why),
         },
-        Ok(None) => Ok(None),
-        Err(why) => Err(why),
-    })
+    )
 }
 
 fn admit(
@@ -563,69 +587,81 @@ impl Record<'_> {
     }
 }
 
+/// One index of a decoded state, shared by every body measured in that state.
+struct BodyIndex<'a> {
+    table: HashMap<&'a str, Record<'a>>,
+    children: HashMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> BodyIndex<'a> {
+    fn new(geometry: &'a Topology) -> Self {
+        let mut table = HashMap::<&str, Record<'_>>::new();
+        macro_rules! index {
+            ($arena:ident, $variant:ident) => {
+                for record in &geometry.$arena {
+                    table.insert(record.identity(), Record::$variant(record));
+                }
+            };
+        }
+        index!(bodies, Body);
+        index!(regions, Region);
+        index!(shells, Shell);
+        index!(faces, Face);
+        index!(loops, Loop);
+        index!(coedges, Coedge);
+        index!(edges, Edge);
+        index!(vertices, Vertex);
+        for record in &geometry.surfaces {
+            table.insert(record.identity(), Record::Surface);
+        }
+        for record in &geometry.curves {
+            table.insert(record.identity(), Record::Curve);
+        }
+        index!(pcurves, Pcurve);
+        index!(points, Point);
+        let mut children = HashMap::<&str, Vec<&str>>::new();
+        for region in &geometry.regions {
+            children
+                .entry(region.body.as_str())
+                .or_default()
+                .push(region.id.as_str());
+        }
+        for shell in &geometry.shells {
+            children
+                .entry(shell.region.as_str())
+                .or_default()
+                .push(shell.id.as_str());
+        }
+        for face in &geometry.faces {
+            children
+                .entry(face.shell.as_str())
+                .or_default()
+                .push(face.id.as_str());
+        }
+        Self { table, children }
+    }
+}
+
 /// The records reachable from `body`, with the count of references that name
 /// no record of the model.
 fn reach<'a>(
     ctx: &DecodeContext<'_>,
-    geometry: &'a Topology,
+    index: &BodyIndex<'a>,
     body: &str,
 ) -> Result<(HashSet<&'a str>, usize), CodecError> {
-    let mut table = HashMap::<&str, Record<'_>>::new();
-    macro_rules! index {
-        ($arena:ident, $variant:ident) => {
-            for record in &geometry.$arena {
-                table.insert(record.identity(), Record::$variant(record));
-            }
-        };
-    }
-    index!(bodies, Body);
-    index!(regions, Region);
-    index!(shells, Shell);
-    index!(faces, Face);
-    index!(loops, Loop);
-    index!(coedges, Coedge);
-    index!(edges, Edge);
-    index!(vertices, Vertex);
-    for record in &geometry.surfaces {
-        table.insert(record.identity(), Record::Surface);
-    }
-    for record in &geometry.curves {
-        table.insert(record.identity(), Record::Curve);
-    }
-    index!(pcurves, Pcurve);
-    index!(points, Point);
-    let Some((&start, _)) = table.get_key_value(body) else {
+    let Some((&start, _)) = index.table.get_key_value(body) else {
         return Ok((HashSet::new(), 0));
     };
-    let mut children = HashMap::<&str, Vec<&str>>::new();
-    for region in &geometry.regions {
-        children
-            .entry(region.body.as_str())
-            .or_default()
-            .push(region.id.as_str());
-    }
-    for shell in &geometry.shells {
-        children
-            .entry(shell.region.as_str())
-            .or_default()
-            .push(shell.id.as_str());
-    }
-    for face in &geometry.faces {
-        children
-            .entry(face.shell.as_str())
-            .or_default()
-            .push(face.id.as_str());
-    }
     let mut seen = HashSet::from([start]);
     let mut queue = VecDeque::from([start]);
     let mut missing = 0;
     while let Some(id) = queue.pop_front() {
-        for &child in children.get(id).into_iter().flatten() {
+        for &child in index.children.get(id).into_iter().flatten() {
             if seen.insert(child) {
                 queue.push_back(child);
             }
         }
-        let Some(record) = table.get(id).copied() else {
+        let Some(record) = index.table.get(id).copied() else {
             continue;
         };
         let mut targets = Vec::new();
@@ -634,7 +670,7 @@ fn reach<'a>(
             Ok(())
         })?;
         for target in targets {
-            match table.get_key_value(target.as_str()) {
+            match index.table.get_key_value(target.as_str()) {
                 Some((&key, _)) => {
                     if seen.insert(key) {
                         queue.push_back(key);
@@ -744,12 +780,23 @@ fn solved(geometry: &Topology, reached: &HashSet<&str>) -> bool {
 
 /// The extent of one body of a decoded state. `Ok(None)` where the state
 /// holds no such body.
+#[cfg(test)]
 fn measure(
     ctx: &DecodeContext<'_>,
     geometry: &Topology,
     body: &str,
 ) -> Result<Result<Option<Extent>, Unbuilt>, CodecError> {
-    let (reached, missing) = reach(ctx, geometry, body)?;
+    let index = BodyIndex::new(geometry);
+    measure_indexed(ctx, geometry, &index, body)
+}
+
+fn measure_indexed(
+    ctx: &DecodeContext<'_>,
+    geometry: &Topology,
+    index: &BodyIndex<'_>,
+    body: &str,
+) -> Result<Result<Option<Extent>, Unbuilt>, CodecError> {
+    let (reached, missing) = reach(ctx, index, body)?;
     let Some(root) = geometry
         .bodies
         .iter()
