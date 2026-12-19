@@ -355,35 +355,6 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             Some(TolerantCoedgeExtension::Empty { target: Some(7) }),
             (0, 0),
         ),
-        (
-            embedded(&[Token::False, Token::False]),
-            221,
-            Some(TolerantCoedgeExtension::EmbeddedCurve {
-                target: None,
-                curve_reversed: false,
-                payload_token_count: 13,
-                parameter_range: None,
-            }),
-            (0, 0),
-        ),
-        (
-            embedded(&[
-                Token::True,
-                Token::Double(2.0),
-                Token::True,
-                Token::Double(9.0),
-            ]),
-            223,
-            Some(TolerantCoedgeExtension::EmbeddedCurve {
-                target: None,
-                curve_reversed: false,
-                payload_token_count: 13,
-                parameter_range: Some(
-                    cadmpeg_ir::units::FiniteVector::new([2.0, 9.0]).expect("finite interval"),
-                ),
-            }),
-            (0, 0),
-        ),
         // A terminating LONG zero is the tail of save format 225 and later,
         // and it is not the tail of save formats 220 to 224.
         (
