@@ -762,14 +762,6 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Need.** A part with a Split that divides faces with a face collection, saved before and after the split. Compare the surface and curve records a part solid reaches before and after the step: a division keeps every surface and curve value and adds only face, loop, coedge, edge, vertex, and point records, so an outline test over those values separates it from a change of shape.
 
-### DE-59. Extrusion form without the repeated boundary patch
-
-**Question.** Which operand roles apply to an extrusion whose slot 23 is null instead of repeating the slot-1 boundary patch, and does the null slot change any operand role?
-
-**Known.** The form occurs with slot 23 null and the remaining slots in the extrusion roles of section 13: part operation, boundary patch, direction, reverse Boolean, length and taper parameters, extent, symmetric Boolean, and the slot-26 result object collection. The repeated patch duplicates the slot-1 record and states no operand of its own. The decoder admits only the repeated-patch form and retains this form with `feature.extrusion-operands-native`.
-
-**Need.** Stored states before and after such a feature from at least three distinct designs, with the profile, direction, extent, and result bodies verified against the stored result, before the form is admitted.
-
 ### DE-60. Entity order of a spatial point-on-curve relation
 
 **Question.** Which of the two entity references of a point-on-curve record (type `318953c5d611980b45442da800425453`) is the point and which is the curve, and does the order vary between records?

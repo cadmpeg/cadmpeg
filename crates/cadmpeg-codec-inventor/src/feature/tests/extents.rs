@@ -14,6 +14,9 @@ const UNREAD_SURFACE_FORM: u32 = 27;
 
 const EPS_SAME_COORDINATE: f64 = 1e-12;
 
+/// A caller slot `(23, NULL_REPEATED_PATCH)` leaves slot 23 null.
+const NULL_REPEATED_PATCH: u32 = u32::MAX;
+
 fn reals(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
     values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture value"))
 }
@@ -455,6 +458,9 @@ fn build_extent_extrusion(
             property.identity.type_id = crate::record_identity::RecordTypeId::from_bytes(type_id);
         }
     }
+    let null_repeat = slots
+        .iter()
+        .any(|(slot, ordinal)| *slot == 23 && *ordinal == NULL_REPEATED_PATCH);
     let mut all_slots = vec![
         (0, 1),
         (1, 2),
@@ -464,14 +470,21 @@ fn build_extent_extrusion(
         (5, 71),
         (6, 5),
         (7, 6),
-        (23, 2),
-        if output == Output::Surface {
-            (16, 8)
-        } else {
-            (26, 7)
-        },
     ];
-    all_slots.extend_from_slice(slots);
+    if !null_repeat {
+        all_slots.push((23, 2));
+    }
+    all_slots.push(if output == Output::Surface {
+        (16, 8)
+    } else {
+        (26, 7)
+    });
+    all_slots.extend(
+        slots
+            .iter()
+            .copied()
+            .filter(|(slot, ordinal)| !(*slot == 23 && *ordinal == NULL_REPEATED_PATCH)),
+    );
     let slot_count = slot_count.max(
         all_slots
             .iter()
@@ -1326,6 +1339,44 @@ fn native_profile_refuses_unequal_patch_references_and_zero_blind_length() {
         |_, _, _, feature| assert!(feature.is_none())
     )
     .is_none());
+}
+
+#[test]
+fn a_null_slot_23_names_the_single_boundary_patch() {
+    let projected = extent_extrusion(1, false, &[(23, NULL_REPEATED_PATCH)], Vec::new())
+        .expect("null slot 23 extrusion");
+    let Operation::Extrude {
+        op: BodyBoolean::Join,
+        extent,
+        ..
+    } = projected
+    else {
+        panic!("extrude");
+    };
+    let Extent::One(side) = *extent else {
+        panic!("one side");
+    };
+    assert!(matches!(side.termination, Termination::Blind(length) if length.get() == 12.0));
+}
+
+#[test]
+fn a_null_slot_23_keeps_the_native_profile_of_slot_1() {
+    let projected = configured_extent_extrusion(
+        1,
+        false,
+        &[(23, NULL_REPEATED_PATCH)],
+        Vec::new(),
+        |index| index.sketch_ids.clear(),
+        assert_native_profile,
+    )
+    .expect("native profile");
+    let Operation::Extrude { profile, .. } = projected else {
+        panic!("extrude");
+    };
+    assert_eq!(
+        profile,
+        ProfileRead::Native("inventor:pmdc:feature-property#generated-2".into())
+    );
 }
 
 #[test]
