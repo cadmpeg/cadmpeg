@@ -1023,6 +1023,7 @@ fn decode_container<'a>(
     }
     let mut stored_body_losses = Vec::new();
     let mut stored_options = BTreeMap::new();
+    let mut resolved_derived = 0;
     if delivered >= DecodeDepth::Design && (!body_keys.is_empty() || result_states.is_some()) {
         let projection = crate::feature::base::project(
             ctx,
@@ -1035,6 +1036,7 @@ fn decode_container<'a>(
                 bodies: &ir.geometry.bodies,
                 nodes,
                 states: result_states,
+                external_references,
             },
             &mut projected_operations,
         )?;
@@ -1047,6 +1049,7 @@ fn decode_container<'a>(
         stored_options.extend(projection.options);
         results.extend(projection.results);
         stored_body_losses = projection.losses;
+        resolved_derived = projection.resolved_derived;
     }
     let composite_links = if delivered >= DecodeDepth::Design {
         crate::feature::composite::links(
@@ -1569,7 +1572,8 @@ fn decode_container<'a>(
         losses.extend(stored_body_losses);
         losses.extend(crate::feature::derived::native_source_loss(
             &feature_inventory.labels,
-        ));
+            resolved_derived,
+        )?);
         losses.extend(crate::feature::tagging::native_losses(&feature_inventory));
         let read = Nodes {
             nodes,

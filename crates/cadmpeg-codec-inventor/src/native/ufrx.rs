@@ -746,6 +746,13 @@ impl ExternalReferenceRecord {
         &self.id
     }
 
+    pub(crate) fn path(&self) -> &str {
+        match &self.identity {
+            ExternalReferenceIdentity::Path { path, .. } => path.as_str(),
+            ExternalReferenceIdentity::DocumentId(_) => "",
+        }
+    }
+
     pub(crate) fn ordinal(&self) -> u32 {
         self.ordinal
     }

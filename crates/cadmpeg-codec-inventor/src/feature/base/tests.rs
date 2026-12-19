@@ -434,6 +434,7 @@ fn project_records_without_final_body(
             bodies: &ir.geometry.bodies,
             nodes: &nodes,
             states: Some(states),
+            external_references: &[],
         },
         &mut operations,
     )
