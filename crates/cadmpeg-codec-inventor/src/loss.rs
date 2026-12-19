@@ -457,7 +457,9 @@ pub(crate) enum InventorLossCode {
     /// record that states a different display unit. A literal whose unit
     /// record states a display unit uses that unit and is not counted here.
     ParameterDisplayUnitConflict,
-    /// Sketch, entity, or constraint records have a neutral graph that is not closed.
+    /// Sketch records that do not transfer. The count is those sketch records.
+    /// Entity and constraint records that stay native do not charge this loss
+    /// when every sketch record transferred.
     SketchGraphOpen,
     /// OLE property-set streams are malformed.
     PropertySetStreamMalformed,

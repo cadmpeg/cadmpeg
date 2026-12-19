@@ -78,7 +78,22 @@ fn native_reason(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
+    native_loss_notes(entities, &HashSet::new())
+}
+
+/// Curve losses for a sketch inventory. A polygon whose stored sides are one
+/// regular polygon is the lines of that polygon, so it is not a native curve.
+pub(crate) fn native_losses_of(inventory: &SketchInventory) -> Vec<LossNote> {
+    let established = super::polygon::classify(inventory);
+    native_loss_notes(&inventory.entities, &established.entities)
+}
+
+fn native_loss_notes(
+    entities: &[PmDcSketchEntity],
+    established_polygons: &HashSet<(&str, u32)>,
+) -> Vec<LossNote> {
     let sources = if entities
         .iter()
         .any(|entity| matches!(entity.kind, PmDcSketchEntityKind::Spline { .. }))
@@ -97,6 +112,12 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
     };
     let mut counts = BTreeMap::new();
     for entity in entities {
+        if established_polygons.contains(&(
+            entity.identity.segment_token.as_str(),
+            entity.identity.record_ordinal,
+        )) {
+            continue;
+        }
         if let Some(reason) = native_reason(entity, &sources) {
             let code = match entity.kind {
                 PmDcSketchEntityKind::Spline { .. } => InventorLossCode::SketchSplineCurveNative,

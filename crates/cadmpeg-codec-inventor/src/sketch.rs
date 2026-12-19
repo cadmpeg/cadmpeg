@@ -28,6 +28,7 @@ pub(crate) mod circle_parameter;
 pub(crate) mod curve;
 pub(crate) mod group_member;
 pub(crate) mod point_tail;
+pub(crate) mod polygon;
 pub(crate) mod projection;
 pub(crate) mod read;
 pub(crate) mod spatial;
@@ -1828,6 +1829,12 @@ fn count_removed(unresolved: usize, before: usize, after: usize) -> Result<usize
     Ok(unresolved + removed)
 }
 
+fn release_admitted(unresolved: usize, admitted: usize) -> Result<usize, CodecError> {
+    unresolved.checked_sub(admitted).ok_or_else(|| {
+        CodecError::malformed("Inventor admitted sketch records exceed the unresolved count")
+    })
+}
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     inventory: &SketchInventory,
@@ -1963,6 +1970,7 @@ pub(crate) fn project(
         .union(&degenerate_lines)
         .copied()
         .collect::<HashSet<_>>();
+    let polygons = polygon::classify(inventory);
     let native_constraint_keys = raw_constraints
         .iter()
         .filter_map(|(key, source)| {
@@ -1984,6 +1992,7 @@ pub(crate) fn project(
             })
             .then_some(*key)
         })
+        .filter(|key| !polygons.line_relations.contains(key))
         .collect::<HashSet<_>>();
     let circle_parameter_keys = circle_parameter::admitted_keys(inventory);
     let text_keys = inventory
@@ -2401,6 +2410,38 @@ pub(crate) fn project(
         previous_constraint_count,
         relations.len(),
     )?;
+    let closed_sketch_keys = read_sketches
+        .iter()
+        .filter_map(|sketch| {
+            let raw = raw_sketch_by_native.get(sketch.native_ref.as_deref()?)?;
+            Some((
+                raw.identity.segment_token.as_str(),
+                raw.identity.record_ordinal,
+            ))
+        })
+        .collect::<HashSet<_>>();
+    let admitted_entities = inventory
+        .entities
+        .iter()
+        .filter(|entity| {
+            let token = entity.identity.segment_token.as_str();
+            let ordinal = entity.identity.record_ordinal;
+            polygons.entities.contains(&(token, ordinal))
+                && polygon::listed_on_closed_sketch(inventory, &closed_sketch_keys, token, ordinal)
+        })
+        .count();
+    unresolved_entities = release_admitted(unresolved_entities, admitted_entities)?;
+    let admitted_point_relations = inventory
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            let token = constraint.identity.segment_token.as_str();
+            let ordinal = constraint.identity.record_ordinal;
+            polygons.point_relations.contains(&(token, ordinal))
+                && polygon::listed_on_closed_sketch(inventory, &closed_sketch_keys, token, ordinal)
+        })
+        .count();
+    unresolved_constraints = release_admitted(unresolved_constraints, admitted_point_relations)?;
     let native_spline_points =
         count_off_curve_spline_points(&relations, &raw_constraint_by_native, &read_entities)?;
     let (paired, unprojected_paired) =
@@ -2784,12 +2825,15 @@ pub(crate) fn rounded_line_loss(count: usize) -> Option<cadmpeg_ir::report::loss
     })
 }
 
+/// The loss for sketch records that do not transfer. The count is those
+/// sketch records. Entity and constraint records that stay native do not
+/// charge this loss when every sketch record transferred.
 pub(crate) fn graph_loss(
     sketches: usize,
     entities: usize,
     constraints: usize,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (sketches != 0 || entities != 0 || constraints != 0).then(|| {
+    (sketches != 0).then(|| {
         crate::loss::InventorLossCode::SketchGraphOpen.note(format!(
             "Retained {sketches} Inventor sketch record(s), {entities} sketch-entity record(s), and {constraints} sketch-constraint record(s) whose neutral graph is not closed."
         ))
@@ -3411,7 +3455,8 @@ fn project_constraint(
                 members,
             )
         }
-        PmDcSketchConstraintKind::EqualLength { first, second } => {
+        PmDcSketchConstraintKind::EqualLength { first, second }
+        | PmDcSketchConstraintKind::PolygonRelation { first, second, .. } => {
             let members = [resolve(first)?, resolve(second)?];
             if !members.iter().all(|member| {
                 matches!(
@@ -3576,8 +3621,7 @@ fn project_constraint(
         }
         PmDcSketchConstraintKind::BlockGroup { .. }
         | PmDcSketchConstraintKind::CircleParameter { .. }
-        | PmDcSketchConstraintKind::PolygonControl { .. }
-        | PmDcSketchConstraintKind::PolygonRelation { .. } => return None,
+        | PmDcSketchConstraintKind::PolygonControl { .. } => return None,
         PmDcSketchConstraintKind::Symmetric {
             first,
             second,

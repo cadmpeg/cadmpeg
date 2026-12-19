@@ -1787,9 +1787,7 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::point_tail::paired_association_loss(
             unresolved.paired_associations,
         ));
-        losses.extend(crate::sketch::curve::native_losses(
-            &sketch_inventory.entities,
-        ));
+        losses.extend(crate::sketch::curve::native_losses_of(&sketch_inventory));
         losses.extend(crate::sketch::curve::relation_losses(&sketch_inventory));
         losses.extend(crate::sketch::curve::member_losses(
             &sketch_inventory,
