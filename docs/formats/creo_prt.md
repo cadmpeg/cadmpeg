@@ -6097,6 +6097,14 @@ this unique complete frame when the placement header is absent. The search
 then starts at the definition boundary. A labelled section-location frame
 supplies the section location in preference to the unlabelled form.
 
+A frame read from a definition that stores no `07 S2D<N> 00` or `07 NONAME 00`
+placement record states no sketch plane, plane flip or reference row. It is
+not a model-space section transform: the frame is not proven to lie in model
+coordinates (`DE-55`), and a positional definition with no owner feature
+supplies no owner transform. The decoder states no section transform for such a definition
+and does not take a plane from a neighbouring definition of the same class
+identifier, an `S2D` name or a definition order.
+
 A linear section frame is also complete when at least two distinct solved arc
 centers bind through same-feature class-200 entries to complete positional
 cylinders. The cylinders have one directed axis, each cylinder origin is the
