@@ -11,7 +11,7 @@ use cadmpeg_ir::design::ops::dressup::{
 use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 
 use super::body::{Source, MM_PER_CM};
 use super::read::Read;
@@ -120,7 +120,9 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
     }
     hole.standard = None;
     hole.thread = Some(thread);
-    if stored.external() != Some(false) {
+    if stored.external() == Some(false) {
+        hole.native_options.extend(flank_angle(stored));
+    } else {
         hole.native_options.extend(options(stored));
     }
 }
@@ -138,21 +140,25 @@ fn detail(
     if starts_off {
         source.unstated("the start of the thread");
     }
-    let mut text = format!(
-        "its thread {} retains its flank angle of {} degrees in its native construction; its groove profile table is unresolved",
-        scope.id,
-        stored.angle.degrees(),
-    );
-    if stored.external().is_none() {
-        text.push_str("; its side is unread");
-    }
     let hand = stored
         .extended
         .as_ref()
         .and_then(|extended| extended.right_handed);
-    if hand.is_none() {
-        text.push_str("; its hand is unread");
+    let mut unread = Vec::new();
+    if stored.external().is_none() {
+        unread.push("its side");
     }
+    if hand.is_none() {
+        unread.push("its hand");
+    }
+    if unread.is_empty() {
+        return;
+    }
+    let text = format!(
+        "its thread {} does not state {}; the thread specification leaves it unread",
+        scope.id,
+        unread.join(" or "),
+    );
     source.assume(F3dLossCode::ThreadDetailNative, text);
 }
 
@@ -243,13 +249,24 @@ fn extent(
 }
 
 fn options(stored: &DesignThreadConstruction) -> NativeOptions {
-    stored
-        .external()
+    let mut options = flank_angle(stored);
+    options.extend(stored.external().into_iter().map(|external| {
+        (
+            cadmpeg_ir::codec_name!("f3d:external"),
+            NativeOption::Bool(Dimension::Literal(external)),
+        )
+    }));
+    options
+}
+
+/// The stored angle between the flanks, in radians.
+fn flank_angle(stored: &DesignThreadConstruction) -> NativeOptions {
+    Angle::new(stored.angle.degrees().to_radians())
         .into_iter()
-        .map(|external| {
+        .map(|angle| {
             (
-                cadmpeg_ir::codec_name!("f3d:external"),
-                NativeOption::Bool(Dimension::Literal(external)),
+                cadmpeg_ir::codec_name!("f3d:flank_angle"),
+                NativeOption::Angle(Dimension::Literal(angle)),
             )
         })
         .collect()

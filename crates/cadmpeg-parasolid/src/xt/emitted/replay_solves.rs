@@ -109,6 +109,7 @@ struct SharedSolves {
     surface_residuals: RwLock<Memo<Option<f64>, CompactInputKey>>,
     compact_edges: Budget,
     support_deviations: RwLock<CompactMemo<SupportDevKey, (u64, bool)>>,
+    side_departures: RwLock<CompactMemo<SideDepartureKey, (u64, bool)>>,
     support_endpoint_checks: RwLock<CompactMemo<SupportEndpointKey, u8>>,
     fin_endpoints: RwLock<Memo<Option<[Point3; 2]>, CompactInputKey>>,
     fin_budget: Budget,
@@ -150,6 +151,7 @@ impl Default for SharedSolves {
             surface_residuals: RwLock::default(),
             compact_edges: Budget::with_caps(COMPACT_EDGE_BYTES, COMPACT_EDGE_ENTRIES),
             support_deviations: RwLock::default(),
+            side_departures: RwLock::default(),
             support_endpoint_checks: RwLock::default(),
             fin_endpoints: RwLock::default(),
             fin_budget: Budget::with_caps(2 * 1024 * 1024, 4_096),
@@ -698,6 +700,15 @@ struct SupportDevKey {
     surface: SupportStamp,
 }
 
+/// A chart, one of its support surfaces, and one support pcurve of that
+/// surface.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SideDepartureKey {
+    chart: SupportStamp,
+    surface: SupportStamp,
+    pcurve: SupportStamp,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct SupportEndpointKey {
     curve: SupportStamp,
@@ -907,6 +918,69 @@ impl ReplaySolves {
         let (maximum, complete) = run()?;
         let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
         write_lock(&self.shared.support_deviations).insert(
+            key,
+            (maximum.to_bits(), complete),
+            state,
+            min_active,
+        );
+        Ok((maximum, complete))
+    }
+
+    /// Stamp a support pcurve over the construction interval `solved` and the
+    /// pcurve's own parameter range, for compact cross-state memos.
+    #[must_use]
+    pub fn support_pcurve_stamp(
+        &self,
+        pcurve: &PcurveGeometry,
+        solved: [f64; 2],
+        pcurve_range: Option<[f64; 2]>,
+    ) -> Option<SupportStamp> {
+        let mut mix = HashMix::new();
+        mix_pcurve(&mut mix, pcurve)?;
+        mix.write_f64(solved[0]);
+        mix.write_f64(solved[1]);
+        match pcurve_range {
+            Some([low, high]) => {
+                mix.write_u64(1);
+                mix.write_f64(low);
+                mix.write_f64(high);
+            }
+            None => mix.write_u64(0),
+        }
+        Some(SupportStamp {
+            hash: mix.finish_u64_pair(),
+        })
+    }
+
+    /// Memoize a pure side-pcurve departure measurement across unchanged
+    /// states; refusals and lanes without a stamp are never cached.
+    ///
+    /// # Errors
+    ///
+    /// Propagates any resource limit returned by `run`.
+    pub fn support_side_departure(
+        &self,
+        chart: Option<SupportStamp>,
+        surface: Option<SupportStamp>,
+        pcurve: Option<SupportStamp>,
+        run: impl FnOnce() -> Result<(f64, bool), ResourceLimit>,
+    ) -> Result<(f64, bool), ResourceLimit> {
+        let (Some(chart), Some(surface), Some(pcurve)) = (chart, surface, pcurve) else {
+            return run();
+        };
+        let key = SideDepartureKey {
+            chart,
+            surface,
+            pcurve,
+        };
+        let state = self.shared.compact_state.load(Ordering::Relaxed);
+        let hit = read_lock(&self.shared.side_departures).get(&key, state);
+        if let Some((bits, complete)) = hit {
+            return Ok((f64::from_bits(bits), complete));
+        }
+        let (maximum, complete) = run()?;
+        let min_active = self.shared.compact_min_active.load(Ordering::Relaxed);
+        write_lock(&self.shared.side_departures).insert(
             key,
             (maximum.to_bits(), complete),
             state,

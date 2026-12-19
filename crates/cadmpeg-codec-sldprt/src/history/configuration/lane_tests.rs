@@ -46,7 +46,6 @@ fn node(
         suppressed: false,
         native_ref: native.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     }
@@ -348,7 +347,6 @@ fn dissected_sketch_alias_inherits_an_omitted_class_without_solved_geometry() {
         suppressed: false,
         native_ref: native_ref.into(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -666,7 +664,6 @@ fn an_offset_plane_inherits_a_reference_through_other_offset_planes() {
         suppressed: false,
         native_ref: key.to_owned(),
         role: Role::Plane(plane),
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
