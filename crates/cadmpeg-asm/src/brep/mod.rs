@@ -782,6 +782,33 @@ pub fn inspect_with_source_table(
     )
 }
 
+/// [`inspect_with_source_table`] sharing the decoded carriers of one stream.
+///
+/// The history states of one carrier are record tables of that stream. A
+/// record that several tables hold decodes to the same carrier in each.
+/// `carriers` keeps each carrier the last table decoded or took, and the next
+/// table takes it where its context accepts that decode. The caller ends the
+/// table after the decode, including when the decode fails.
+pub fn inspect_with_source_carriers(
+    scratch: &ScratchContext<'_>,
+    records: &[impl AsRef<Record>],
+    bytes: &[u8],
+    header: Option<&crate::kernel_header::KernelHeader>,
+    carriers: &carriers::StreamCarriers<'_>,
+    stream: &str,
+    format: IdFormat,
+) -> Result<AsmBrep, cadmpeg_core::CodecError> {
+    decode_graph(
+        scratch,
+        records,
+        (header, carriers.table()),
+        stream,
+        format,
+        Purpose::Inspect(Some(bytes)),
+        Some(carriers),
+    )
+}
+
 fn decode_graph(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[impl AsRef<Record>],
