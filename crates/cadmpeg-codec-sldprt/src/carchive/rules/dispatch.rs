@@ -240,7 +240,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatSurfaceBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatureDimHandle_c" => |r| feature::dimension::featdimhandle(r),
         "moRefDimHandle_c" => |r| feature::dimension::refdimhandle(r),
-        "moRefDim2E_c" => |r| either(r, feature::dimension::refdim2e, refdim::refdim),
+        "moRefDim2E_c" | "moRefDim1E_c" => {
+            |r| either(r, feature::dimension::refdim2e, refdim::refdim)
+        }
         "moFilletSurfIdRep_c" => |r| idrep::rep(r),
         "moFixedRefPlnData_c" => |r| feature::ref_plane::refplndata(r),
         "moFlatPattern_c" => |r| sheetmetal::flatpattern(r),
