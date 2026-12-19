@@ -110,7 +110,9 @@ pub(crate) enum InventorLossCode {
     SketchPolygonControlVerticesDiffer,
     /// A circle parameter record binds a parameter to a circle with an unresolved role.
     SketchCircleParameterNative,
-    /// A spline-point relation retains unresolved locus and parameter roles.
+    /// A spline-point relation whose spline did not resolve to a polynomial
+    /// curve, or whose point does not lie on that curve, retains its locus
+    /// and its curve parameter.
     SketchSplinePointNative,
     /// A spline entity retains its source curve pending exact operands.
     SketchSplineCurveNative,
