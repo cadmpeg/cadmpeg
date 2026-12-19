@@ -901,6 +901,7 @@ fn a_binding_through_a_tag_of_another_schema_states_the_assumption() {
         unread: None,
         schema_assumed: 2,
         bodies: crate::feature::history_bodies::Built::default(),
+        step_effects: BTreeMap::new(),
     });
     assert_eq!(notes.len(), 1);
     assert_eq!(
@@ -923,6 +924,7 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
         unread: None,
         schema_assumed: 0,
         bodies: crate::feature::history_bodies::Built::default(),
+        step_effects: BTreeMap::new(),
     });
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].code.local_code(), "feature.history-state-unbound");
@@ -939,6 +941,7 @@ fn losses_count_unbound_split_and_base_features_and_unread_chains() {
         unread: None,
         schema_assumed: 0,
         bodies: crate::feature::history_bodies::Built::default(),
+        step_effects: BTreeMap::new(),
     })
     .is_empty());
 }

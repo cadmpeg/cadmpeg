@@ -544,6 +544,9 @@ pub(crate) enum InventorLossCode {
     /// The history state of a history body has no evaluation in the part's
     /// timeline.
     FeatureHistoryStateUnplaced,
+    /// The stored history does not classify the effect of a native feature's
+    /// step on the part solids (DE-58).
+    FeatureStepEffectUnclassified,
     /// The decode of the source carrier of a Base feature reached a resource
     /// limit, so the feature keeps its native form.
     FeatureBaseSourceBounded,
@@ -882,6 +885,7 @@ impl InventorLossCode {
             Self::FeatureResultBodyAssumed => "feature.result-body-assumed",
             Self::FeatureHistoryBodyUnnamed => "feature.history-body-unnamed",
             Self::FeatureHistoryStateUnplaced => "feature.history-state-unplaced",
+            Self::FeatureStepEffectUnclassified => "feature.step-effect-unclassified",
             Self::FeatureBaseSourceBounded => "feature.base-source-bounded",
             Self::DrawingNativeOnly => "drawing.native-only",
             Self::PmiTargetUnresolved => "pmi.target-unresolved",
@@ -1121,6 +1125,7 @@ impl InventorLossCode {
             | Self::FeatureResultBodyAssumed
             | Self::FeatureHistoryBodyUnnamed
             | Self::FeatureHistoryStateUnplaced
+            | Self::FeatureStepEffectUnclassified
             | Self::SketchGraphOpen => LossTaxonomy::FeatureHistoryRetained,
             Self::ParameterGraphOpen
             | Self::ParameterExpressionBounded
@@ -1438,6 +1443,7 @@ mod tests {
                 "feature.history-body-unnamed",
                 "feature.result-body-assumed",
                 "feature.history-state-unplaced",
+                "feature.step-effect-unclassified",
                 "feature.base-source-bounded",
                 "drawing.native-only",
                 "pmi.target-unresolved",

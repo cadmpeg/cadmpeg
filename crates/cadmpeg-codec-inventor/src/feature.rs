@@ -67,6 +67,7 @@ pub(crate) mod sheet_metal;
 pub(crate) mod shell;
 pub(crate) mod source_options;
 pub(crate) mod split;
+pub(crate) mod step_effects;
 pub(crate) mod stitch;
 pub(crate) mod tagging;
 pub(crate) mod thicken;

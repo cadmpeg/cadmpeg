@@ -769,3 +769,11 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** Every angle-dimension constraint use the decoder read names a parameter whose unit record already gives the angle dimension, and every distance, radius, and diameter constraint use names a parameter whose unit record gives the length dimension. No constraint use with a plain unit occurred. Feature property uses were not checked.
 
 **Need.** A part with a parameter whose unit record is plain that drives an angle dimension, an extrusion taper (property 5), or a revolve angle (property 4), to settle whether the kind comes from the use.
+
+### DE-58. A step that only divides faces
+
+**Question.** Does a step that changes the records of a part solid without removing a face or point record only divide faces, leaving every surface outline as it was, or does it change the shape?
+
+**Known.** Section 13.10 classifies the step of a joined feature from the records it touched and states the class on a feature that stays native as the option `inventor:step_effect`. A step that touched the records of a part solid without making or removing a part-solid body and without deleting a record of a part solid is stated `changes-solid`: the reader runs no outline test, so a step that only divides faces is not separated from a step that changes the shape. Every such step the decoder was checked against changed the face count, the bounding box, or the surface and curve values of a part solid.
+
+**Need.** A part with a Split that divides faces with a face collection, saved before and after the split. Compare the surface and curve records a part solid reaches before and after the step: a division keeps every surface and curve value and adds only face, loop, coedge, edge, vertex, and point records, so an outline test over those values separates it from a change of shape.

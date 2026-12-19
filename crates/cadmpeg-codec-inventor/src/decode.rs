@@ -798,6 +798,7 @@ fn decode_container<'a>(
     let mut decoded_states = std::collections::BTreeMap::new();
     let mut held_bodies = Vec::new();
     let mut feature_history_states = Vec::new();
+    let mut step_effects = std::collections::BTreeMap::new();
     let mut state_unknowns = Vec::new();
     let mut empty_kernel_stream = false;
     let mut kernel_withheld = Vec::new();
@@ -1194,6 +1195,7 @@ fn decode_container<'a>(
                     }
                 }
                 feature_history_states = history.records;
+                step_effects = history.step_effects;
                 held_bodies = history.bodies.held;
                 decoded_states = history.bodies.states;
                 crate::feature::body_selection::name_states(
@@ -2265,6 +2267,7 @@ fn decode_container<'a>(
                 )?;
             }
             crate::design_v11::feature_options::project(ctx, ir, &stored_options, losses)?;
+            crate::design_v11::step_effects::project(ctx, ir, &step_effects, losses)?;
             crate::design_v11::evaluations::project(
                 ctx,
                 ir,
