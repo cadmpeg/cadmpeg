@@ -6,7 +6,7 @@ mod rse_native_projection;
 
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::native::native_record_id;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
@@ -1480,11 +1480,23 @@ fn decode_container<'a>(
             ("sketch", ArenaClass::Design),
             (&mut issue_records, &mut given_up),
         )?;
-        let unnamed_labels = feature_inventory
-            .labels
+        let fixed_label_owners: HashSet<(cadmpeg_ir::ids::IdentityKey, u32)> = design_inventory
+            .model_roots
             .iter()
-            .filter(|label| label.name().is_none())
-            .count();
+            .map(|root| {
+                (
+                    root.identity.segment_token.clone(),
+                    root.identity.record_ordinal,
+                )
+            })
+            .chain(feature_inventory.terminators.iter().map(|record| {
+                (
+                    record.identity.segment_token.clone(),
+                    record.identity.record_ordinal,
+                )
+            }))
+            .collect();
+        let unnamed_labels = feature_inventory.unnamed_optional_label_count(&fixed_label_owners);
         if unnamed_labels != 0 {
             losses.push(InventorLossCode::FeatureLabelUnusable.note(format!(
                 "{unnamed_labels} optional feature label(s) have no display name; their exact native records are retained."
