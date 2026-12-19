@@ -1612,6 +1612,10 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
     let mut kids: Vec<Ptr> = Vec::new();
     let owner = block_owner(class);
     for cursor in 0..count {
+        if cursor != 0 && reader.p >= reader.len() {
+            // The children reach the stream's end.
+            break;
+        }
         if class == "moHem_c" && cursor != 0 {
             // The second child of a hem is the first of the hem's own fields, which `hem` frames.
             break;
@@ -7101,6 +7105,23 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
+/// How far a `moHoleWizardInfo_c`'s values can run before the next object.
+const HOLE_WIZARD_INFO_REACH: usize = 4096;
+
+/// `moHoleWizardInfo_c`: the hole's values (f64 values, its standard, type and size names), which
+/// hold no object, up to the next object.
+pub(crate) fn hole_wizard_info(r: &mut Reader<'_>) -> Res<V> {
+    let Some(end) = next_object_within(r, r.p, HOLE_WIZARD_INFO_REACH)? else {
+        return Err(bad(format!(
+            "hole wizard info: no next object after +{}",
+            r.p
+        )));
+    };
+    let values = r.slice(r.p, end - r.p).to_vec();
+    r.p = end;
+    Ok(V::Bytes(values))
+}
+
 /// `loopRadiusObject_c`, `featRadiusObject_c`: a fillet loop's or a whole feature's radius, its
 /// display dimension.
 pub(crate) fn loopradius(r: &mut Reader<'_>) -> Res<V> {
@@ -8766,8 +8787,19 @@ const MIRROR_STOCK_IDS: usize = 56;
 /// bytes, the transform (rotation, u32 `1`, an identifier, translation and
 /// scale), 56 bytes, counted identifier pairs, u32 `0` and the mirror plane;
 /// a block framed by the next named object follows.
+/// The zero bytes before a mirror stock's references to its source features.
+const MIRROR_STOCK_REFS_LEAD: usize = 6;
+/// The bytes after a mirror stock's flags, zero but for a byte at [`MIRROR_STOCK_LINK_AT`].
+const MIRROR_STOCK_ZEROS: usize = 36;
+/// Where the byte (`0` or `1`) in a mirror stock's 36 bytes stands.
+const MIRROR_STOCK_LINK_AT: usize = 26;
+
 pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     let mut n = feature(r, "moMirrorStock_c")?;
+    if r.p == r.len() {
+        // The feature's block reaches the stream's end: no head or fields follow.
+        return Ok(n);
+    }
     let hd = bodyhead(r, "moMirrorStock_c")?;
     if hd_x_is_1(&hd) {
         units(r)?;
@@ -8780,9 +8812,37 @@ pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     let source = r.ptr(Some(&["moExtObject_c"]))?;
     r.expect_zeros(4, "mirror stock u32 0")?;
     let config = r.cstring()?;
+    if r.zeros(r.p, MIRROR_STOCK_REFS_LEAD)
+        && isclass(r, r.p + MIRROR_STOCK_REFS_LEAD + 2, &["moDerivedFeatRef_w"])?
+    {
+        // Six zero bytes, a u16 count and that many references to the source part's
+        // features, then the block's values and objects up to the next named feature.
+        r.skip(MIRROR_STOCK_REFS_LEAD);
+        let count = r.u16()?;
+        let mut refs = Vec::new();
+        for _ in 0..count {
+            refs.push(V::from(r.ptr(Some(&["moDerivedFeatRef_w"]))?));
+        }
+        let mut parts = Vec::new();
+        framed_tail(r, &mut parts, "mirror stock: no next object")?;
+        n.set("body", V::from(body));
+        n.set("source", V::from(source));
+        n.set("config", V::from(config));
+        n.set("references", V::List(refs));
+        n.set("parts", V::from(parts));
+        return Ok(n);
+    }
     r.expect_zeros(8, "mirror stock 8 zero")?;
     let flags = r.u32()?;
-    r.expect_zeros(36, "mirror stock 36 zero")?;
+    r.expect_zeros(MIRROR_STOCK_LINK_AT, "mirror stock 36 zero")?;
+    let link = r.u8()?;
+    if link > 1 {
+        return Err(bad(format!("mirror stock link byte {link}")));
+    }
+    r.expect_zeros(
+        MIRROR_STOCK_ZEROS - MIRROR_STOCK_LINK_AT - 1,
+        "mirror stock 36 zero",
+    )?;
     let rotation = f64s(r, 9)?;
     r.expect_bytes(&[1, 0, 0, 0], "mirror stock u32 1")?;
     let id = r.u32()?;
@@ -8807,6 +8867,7 @@ pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     n.set("source", V::from(source));
     n.set("config", V::from(config));
     n.set("flags", V::from(flags));
+    n.set("link", V::from(link));
     n.set("rotation", list(rotation));
     n.set("id", V::from(id));
     n.set("translation", list(translation));
@@ -9141,6 +9202,23 @@ pub(crate) fn reflinedata(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([("ends", list(ends)), ("line", list(line))]))
 }
 
+/// The most points the tail of a derived part's `moRefAxisData_c` lists.
+const DERIVED_AXIS_POINTS: usize = 4;
+
+/// The end of a derived part's `moRefAxisData_c` tail at the reader's position: u32 `0`, a u32,
+/// i32 `-1`, a u32 count of at most [`DERIVED_AXIS_POINTS`] and that many points, before an
+/// object or a back-reference.
+fn derived_axis_tail_end(r: &Reader<'_>) -> Option<usize> {
+    if !r.zeros(r.p, 4) || !r.ffs(r.p + 8, 4) {
+        return None;
+    }
+    let count = usize::try_from(r.pu32(r.p + 12).ok()?)
+        .ok()
+        .filter(|&n| n <= DERIVED_AXIS_POINTS)?;
+    let end = r.p + 16 + 24 * count;
+    (objat(r, end) || r.pu16(end).is_ok_and(|w| w != 0 && w & 0x8000 == 0)).then_some(end)
+}
+
 /// The f64 values a `moRefAxisData_c` writes before its handle block.
 const REF_AXIS_DATA_VALUES: usize = 14;
 
@@ -9148,6 +9226,25 @@ const REF_AXIS_DATA_VALUES: usize = 14;
 /// before the handle block.
 pub(crate) fn refaxisdata(r: &mut Reader<'_>) -> Res<V> {
     let ends = f64s(r, REF_AXIS_DATA_VALUES)?;
+    if objat(r, r.p) {
+        // No handle block and no line: the next object follows the values.
+        return Ok(V::map([("ends", list(ends))]));
+    }
+    if let Some(end) = derived_axis_tail_end(r) {
+        // A derived part's axis: u32 `0`, a u32 kind, i32 `-1`, a u32 count and that many
+        // points (three f64).
+        r.skip(4);
+        let kind = r.u32()?;
+        r.skip(4);
+        let count = usize::try_from(r.u32()?).map_err(|_| bad("axis point count"))?;
+        let points = f64s(r, 3 * count)?;
+        debug_assert_eq!(r.p, end);
+        return Ok(V::map([
+            ("ends", list(ends)),
+            ("kind", V::from(kind)),
+            ("points", list(points)),
+        ]));
+    }
     refblock(r)?;
     r.expect_zeros(8, "reference axis zero bytes")?;
     let line = f64s(r, 7)?;
