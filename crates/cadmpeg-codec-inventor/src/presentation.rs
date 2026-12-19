@@ -716,11 +716,11 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
         "graphics-face legacy bounds padding",
     )?;
     let key = cursor.u32("graphics-face key")?;
-    // Segment major versions 10 and below store one trailing value; the
+    // Segment major versions 12 and below store one trailing value; the
     // second retained value is then zero.
     let values = [
         cursor.u32("graphics-face value 0")?,
-        if version <= COMPACT_FORM_MAX_MAJOR {
+        if version <= GRAPHICS_FACE_ONE_VALUE_MAX_MAJOR {
             0
         } else {
             cursor.u32("graphics-face value 1")?
@@ -780,9 +780,9 @@ fn parse_default_style(source: View<'_>, version: u8) -> Result<PmAppDefaultStyl
         *reference = cursor.reference(field)?;
     }
     let state = cursor.u8("default-style state")?;
-    // Segment major versions 11 through 14 store one more record reference
-    // after the state. Major versions 10 and below do not.
-    if version > COMPACT_FORM_MAX_MAJOR {
+    // Segment major versions 12 through 14 store one more record reference
+    // after the state. Major versions 11 and below do not.
+    if version >= DEFAULT_STYLE_STATE_REFERENCE_MIN_MAJOR {
         cursor.skip(
             legacy_block_len(version),
             "default-style legacy state reference",
@@ -894,10 +894,13 @@ fn parse_rendering_style<'a>(
     })
 }
 
-/// The highest segment major version of the compact presentation form: its
-/// graphics faces store one trailing value, and its default styles store no
-/// record reference after the state.
-const COMPACT_FORM_MAX_MAJOR: u8 = 10;
+/// The lowest segment major version whose default styles store a record
+/// reference after the state; earlier versions store none.
+const DEFAULT_STYLE_STATE_REFERENCE_MIN_MAJOR: u8 = 12;
+
+/// The highest segment major version whose graphics faces store one trailing
+/// value after the key; from the next version they store two.
+const GRAPHICS_FACE_ONE_VALUE_MAX_MAJOR: u8 = 12;
 
 const fn legacy_block_len(version: u8) -> usize {
     if version <= 14 {
@@ -1996,13 +1999,15 @@ mod tests {
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&compact, &arena, &DecodePolicy::default())
             .expect("synthetic graphics face fits policy");
-        let face = parse_graphics_face(root, 10).expect("compact graphics face parses");
-        assert_eq!(face.styles.index(), 3);
-        assert_eq!(face.surface.index(), 8);
-        assert_eq!(face.parent.index(), 9);
-        assert_eq!(face.edge_references.references().len(), 1);
-        assert_eq!(face.key, 15);
-        assert_eq!(face.values, [16, 0]);
+        for version in [10, 11, 12] {
+            let face = parse_graphics_face(root, version).expect("compact graphics face parses");
+            assert_eq!(face.styles.index(), 3);
+            assert_eq!(face.surface.index(), 8);
+            assert_eq!(face.parent.index(), 9);
+            assert_eq!(face.edge_references.references().len(), 1);
+            assert_eq!(face.key, 15);
+            assert_eq!(face.values, [16, 0]);
+        }
         assert!(parse_graphics_face(root, 13).is_err());
 
         let legacy = legacy_graphics_face_fixture(&[16, 17]);
@@ -2011,7 +2016,9 @@ mod tests {
         let face = parse_graphics_face(root, 13).expect("legacy graphics face parses");
         assert_eq!(face.key, 15);
         assert_eq!(face.values, [16, 17]);
-        assert!(parse_graphics_face(root, 10).is_err());
+        for version in [10, 11, 12] {
+            assert!(parse_graphics_face(root, version).is_err());
+        }
     }
 
     /// A default-style record of a segment major version at or below 14, with
@@ -2035,7 +2042,7 @@ mod tests {
     #[test]
     fn compact_default_style_stores_no_state_reference() {
         let arena = DecodeArena::new();
-        for (version, state_reference) in [(10, false), (13, true)] {
+        for (version, state_reference) in [(10, false), (11, false), (12, true), (13, true)] {
             let bytes = legacy_default_style_fixture(state_reference);
             let (_, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -2051,7 +2058,11 @@ mod tests {
         let bytes = legacy_default_style_fixture(false);
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic default style fits policy");
-        assert!(parse_default_style(root, 13).is_err());
+        assert!(parse_default_style(root, 12).is_err());
+        let bytes = legacy_default_style_fixture(true);
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic default style fits policy");
+        assert!(parse_default_style(root, 11).is_err());
     }
 
     #[test]

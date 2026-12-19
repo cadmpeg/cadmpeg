@@ -448,7 +448,7 @@ terminal_reference u32
 padding bytes[8] = 0
 ```
 
-Segment major version 10 and below use a 51-byte compact payload:
+Segment major versions 11 and below use a 51-byte compact payload:
 
 ```text
 header_value u32
@@ -461,7 +461,7 @@ state u8
 terminal_reference u32
 ```
 
-Segment major versions 11 through 14 store the compact fields and a u32 record reference `state_reference` between `state` and `terminal_reference`. The payload is then 55 bytes.
+Segment major versions 12 through 14 store the compact fields and a u32 record reference `state_reference` between `state` and `terminal_reference`. The payload is then 55 bytes.
 
 The `PmApp` record references are record references (section 4).
 
@@ -504,7 +504,7 @@ key u32
 values u32[2]
 ```
 
-Segment major versions 14 and below add 4-byte values to this payload: one u32 after `header_id`, one u32 after `state`, two u32 values after `visibility_state`, and one u32 after `bounds`. Segment major version 10 and below store one u32 value after `key` in place of `values`.
+Segment major versions 14 and below add 4-byte values to this payload: one u32 after `header_id`, one u32 after `state`, two u32 values after `visibility_state`, and one u32 after `bounds`. Segment major versions 12 and below store one u32 value after `key` in place of `values`; from segment major version 13 they store `values u32[2]`.
 
 The `key` is the graphics face's Design-join key. It joins the face to the unique transferred ASM face whose `face.chunk[1]` has the same nonnegative value. Graphics face records with keys absent from the transferred B-rep do not bind active topology.
 
