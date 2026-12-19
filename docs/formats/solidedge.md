@@ -411,6 +411,16 @@ name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
 profile. At most one feature names a profile.
 
+A protrusion or cutout stores a run of profile identifiers. The first is
+72 bytes after the end of its function name; each later identifier is 20
+bytes after the preceding identifier. The run ends at the first entry that
+does not name a `CLSID_JProfile` object. Each profile has its own frame and
+member list (§5.1). A repeated profile identifier is invalid. The decoder
+leaves out a profile that does not read and keeps the others with the extent
+offsets of the full run (§6). It marks the feature members unstated and charges
+`feature.extent-unread`. A run without a profile that reads leaves the feature
+unresolved.
+
 A feature with function `JMLoftedProtrusionFunction` stores the identifiers
 of its section profiles in loft order. The first is the `u32` 72 bytes after
 the end of its function name. Each later one is 20 bytes after the one
@@ -484,6 +494,9 @@ as `u32` object identifiers after the end of its function name (§4.2):
 | 184 | the depth of an extruded feature, or the axis of a revolved feature |
 | 212 | the sweep angle of a revolved feature |
 
+For a protrusion or cutout with `n` profiles (§5.3), add 20·(`n` − 1)
+to the extent-kind, side, profile-side and depth offsets in the table.
+
 An identifier `0` names no object. A `Double Value Object` stores its value
 as the `f64` at object offset 8. A `CLSID_JDim` stores its value as §7.1
 states. Lengths are metres and angles are radians.
@@ -496,9 +509,24 @@ function or pattern feature in the feature order (§4) creates the part body.
 
 The extent kind is a `Double Value Object`. Value `13` is a finite extent,
 value `14` ends at the next face, value `15` runs between two limiting
-planes, and value `16` is an extent through all material. A feature of kind
-`15` names no side and no depth object; the decoder does not read its
-limiting planes and charges `feature.extent-unread`.
+planes or a start plane and an end face, and value `16` is an extent through
+all material. For kind `15`, slot +268 names the start
+`ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names
+an end reference plane, which can be tilted to the profile plane. Otherwise,
++296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. Slot +128 holds
+side `1` or `2`. All these
+offsets count from the function-name end, before the multiple-profile shift.
+
+A missing slot, a zero start reference, a reference outside the cluster, or
+a limiting plane or end face of another class leaves the feature unresolved
+with `feature.extent-unread`. The decoder requires exactly one end operand. For two planes, it compares
+intersection heights along the profile normal over the sketch curves. A
+perpendicular plane, coincident limits, or an order change inside the profile
+leaves the feature unresolved with `feature.extent-unread`. Otherwise the
+lower plane starts the span. For an end face without a plane comparison,
+side `2` keeps the start plane first; side `1` reverses the limits. The face
+limit keeps a native pick with the proxy identifier. Both forms charge
+`feature.limit-planes-assumed` for the limit reading and native face pick.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -510,7 +538,37 @@ profile plane.
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
 names no object in the first feature of a document. The profile side does
-not change the extent, the side or the geometry of the feature.
+not change the extent, the side or the geometry of the feature. The decoder
+reads it only in a feature with more than one profile. If it does not read,
+the decoder keeps the profiles and extent, marks the feature members
+unstated and charges `feature.extent-unread`.
+
+Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
+`CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
+
+| Offset | Field |
+| ---: | --- |
+| 200 | `u32` identifier of the limiting `CLSID_JMTopologyProxy` |
+| 228 | `u32` identifier of a `ReferencePlaneObject` |
+| 280 | `f64` finite depth in metres |
+| 288 | three `f64` direction components |
+
+The topology proxy has the vertex geometry class of §7.6. Its geometry
+record stores the model point in metres. The key-point object does not
+store a second model point. The feature keeps its side value at name-end
++ 128. The decoder uses `Limit::ToPoint`, with the stored model position
+and a native vertex pick that names the proxy object. It charges
+`feature.key-point-pick-assumed` because the proxy identifier is used as
+the pick name and its portable persistent topology reference is unresolved.
+With side `3` the object names one point and the feature names no second
+limit. The decoder reads a symmetric extent whose limit is that point and
+charges `feature.key-point-sides-assumed`: side `3` extends every other
+extruded extent equally to both sides.
+A missing extent or vertex slot, a zero reference, or a reference outside
+the cluster leaves the feature unresolved with `feature.extent-unread`.
+The retained finite depth does not replace the point limit. A wrong extent
+or proxy class, a wrong geometry class, or a non-finite point leaves the
+feature unresolved with `feature.extent-unread`.
 
 ### 6.3 Depth
 
@@ -666,6 +724,15 @@ identifiers after the end of its function name:
 | 208 | the extent kind (§6.2) |
 | 236 | the side (§6.2) |
 | 264 | the depth of a finite hole, a `CLSID_JDim`, or `0` |
+
+The decoder reads hole extent kind `14` as `Limit::Next`, with
+`feature.hole-extent-assumed`. This reading applies the extent enumeration
+in §6.2 to the hole slot at name-end + 208. It does not use the retained
+finite depth as a limit. Other unlisted extent kinds stay unresolved.
+
+The decoder reads hole side `3` as drilling against the profile normal,
+with `feature.hole-side-assumed`. This assumption is specific to holes;
+side `3` retains its two-sided meaning for extruded features (§6.2).
 
 Each `CLSID_JHole2d` member of the profile is one hole position. Its `f64`
 values at object offsets 8 and 16 are the position x and y in the profile
@@ -894,6 +961,23 @@ and three `f64` at offset 37, the unit plane normal. The point is in metres.
 A pattern or mirror whose seed identifier does not name a readable feature that
 the navigator lists before the group stays unresolved and reports
 `feature.pattern-unread`.
+
+A reference plane stores a `Double Value Object` identifier at offset 438.
+The referenced scalar is the construction selector.
+Object identifiers at offsets 466, 494
+and 522 select construction parents. A parent can be a reference plane or
+a topology proxy.
+
+A navigator entry of this class reads as a CADIR v11 datum plane at the
+stored placement when the point is finite and the normal has unit length
+within `1e-6`. The construction selector and parent identifiers stay in native
+options. `feature.plane-construction-assumed` states that the plane does not
+follow its parents. A missing point or normal, a non-finite point, or a normal
+outside this tolerance leaves the entry native with `feature.plane-unread`;
+the diagnostic names the unread slot. A selector or parent slot that lies
+outside the object, or a selector object with no finite value, keeps the
+datum and adds `feature.plane-unread` that names each unread slot. Mirrors use
+the same placement reader.
 
 ## 9. Assembly occurrences
 
@@ -1512,6 +1596,80 @@ SP-curve does not sample to a model-space carrier, give up with
 terminator, a face or loop give-up whose defect is a reference to a node that
 does not resolve charges `record.undecoded`: the node can lie past the stop.
 
+A tolerant edge also samples its SP-curve through a decoded construction
+support: a sweep, a revolution, or an offset of one or of a solved surface. The shared Parasolid parameter
+map converts serialized parameters to model parameters before evaluation.
+Both polyline ends must reach the edge vertices, in either direction, within
+the edge or vertex tolerance, sampled fit tolerance, or document linear
+precision. An unknown support, a failed evaluation, or an endpoint mismatch
+keeps the existing unsampled-carrier loss.
+
+On a blend, the SP_CURVE states the spine parameter and the section
+parameter. Where the spine is a chart, the stored spine parameter departs from
+the chart parameter by up to 3 % of the parameter travelled from
+`base_parameter`, and no field states that departure
+([`parasolid-open-items.md`](parasolid-open-items.md), "Native parameter of an
+`xyz3` chart point"). The decoder gives each end of a non-rational SP_CURVE the
+spine parameter whose blend point is nearest to its edge vertex within that
+bound, lets the departure vary linearly between the ends, and charges
+`curve.blend-parameter-assumed`. Such a curve depends on the vertices, so each
+edge has its own, also when two edges name one SP_CURVE. The section parameter runs from the support
+that the spine direction selects; the decoder reads the direction that reaches
+the vertices. A blend with another spine keeps the unsampled-carrier loss. This path adds no coedge pcurve.
+
+The reader transfers analytic planes, cylinders, cones, spheres and tori,
+and B-surfaces through the shared Parasolid geometry reader. It also transfers
+constant-radius circular BLEND_SURF (56) and OFFSET_SURF (60) constructions
+when their dependencies resolve and their carriers evaluate. BLEND_BOUND (59)
+references resolve to the owning blend surface; they create no surface.
+An OFFSET_SURF distance follows the sense-oriented normal of its support. The
+B-surface carrier does not encode the B_SURFACE header sense, so where the
+offset chain ends at a B_SURFACE, a sense `-` reverses the distance.
+Support sides compose the signed range, thumb weight and support node sense.
+The construction lists its supports in rail order, so that its normal points
+away from the ball centre ([`parasolid.md`](parasolid.md) §6.5).
+A subtype R record whose two ranges are zero is the zero-radius canal of the
+edge between its supports; its spine is that edge. The canal has no surface
+points of its own, so the decoder admits it without the evaluation check that
+other constructions pass; a blend that rolls on it evaluates its contact on
+the edge. A record with one zero
+range, or a subtype E record with zero ranges, is refused.
+Subtype E uses the shared constant circular canal reading and charges
+`surface.blend-subtype-assumed`, as the shared Parasolid driver does
+([`parasolid.md`](parasolid.md) §6.5). Other blend subtypes and support pairs
+retain an unknown carrier and charge `surface.unsupported`. Failed
+construction attempts retain no new dependency records or assumption losses.
+Swept (67) and spun (68) supports resolve recursively before the dependent
+blend or offset, whatever their order in the stream; they follow the rules
+below.
+
+A spun surface (type 68) revolves its `profile` curve about the axis through
+`base`, under the shared Parasolid reading ([`parasolid.md`](parasolid.md)
+§6.1). The decoder emits an axis-revolution construction and adds the profile
+curve if no edge has added it. The profile parameter and the revolution angle
+are the construction parameters. Base coordinates convert from metres to
+millimetres. An unreadable profile or axis, or a construction that fails
+admission, keeps an unknown carrier with `surface.spun-unsupported`.
+The decoder assumes the profile curve parameter direction and positive
+right-hand rotation about the stated axis. The bytes do not settle those
+two parameter directions; this reading charges `surface.spun-direction-assumed`.
+A SPUN_SURF whose `start`, `end`, `start_param` or `end_param` limit is not
+null states a partial revolution. The decoder transfers it as the full
+revolution about its profile, as the shared reading does, and charges
+`surface.spun-limits-assumed`. The faces on the surface keep their own
+boundaries.
+The construction parameters transpose the serialized parameters, which
+reverses the model normal. The sense of a FACE on a spun surface, or on a
+chain of offsets over one, reverses once for it.
+Other surface node types retain an unknown carrier with `surface.unsupported`.
+Type 56 requires subtype `R` or `E`, finite equal nonzero radius magnitudes,
+readable thumb weights, readable supports and a readable spine. The carrier
+must evaluate at the middle stored point of its spine or at the middle of the
+spine domain. A spine stored as a coarse chart departs from the exact spine
+between its points.
+Type 59 is refused when its owning blend is refused. Type 60 is refused when
+its support or offset cannot be read or its construction cannot evaluate.
+
 A swept surface (type 67) is the linear extrusion of its `section` curve
 along its unit `sweep` direction. The surface does not store the extent along
 the sweep; the face loops bound it. A null `scale` makes the sweep parameter
@@ -1539,6 +1697,21 @@ by the polyline's departure. The chart may stop short of a vertex or run past
 it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
+
+A finite NURBS section of the supports is an edge carrier only if both
+edge vertices invert on it within the document, edge, or vertex tolerance.
+This test applies through a TRIMMED_CURVE chain. A section that fails this
+test does not prevent chart refinement and continuation; it stays the carrier
+only when no other reading gives one. The same holds for a support isoline
+that fails this test. A carrier kept this way charges the assumption losses of
+its reading. A clamped support boundary can lie in the section plane without
+containing the edge vertices.
+
+A support surface can be a surface that no face uses. The decoder states such a
+surface only where the stated curve keeps its intersection construction. Where
+the two supports solve to an analytic or NURBS curve, or the curve stays
+unknown, the surface is left out and adds
+`curve.intersection-support-dropped`.
 
 A support surface can be a surface that no face uses. The decoder states such
 an analytic or NURBS surface only where the stated curve keeps its
@@ -1803,6 +1976,43 @@ Model document text occurs in `CLSID_JModelOccurrence`. A text match does
 not establish a persistent view-to-model reference. The decoder keeps
 `drawing.view-model-unread` until the reference chain is established.
 
+The `JPrefPersist` property `JDV_ThirdAngleProjectionOnOff` stores the
+projection-angle preference. Its record starts with a `u32` name byte count,
+a UTF-16LE name and zero padding to that count. The name includes its
+terminator. The following value suffix has this layout:
+
+| Offset | Field |
+|---:|---|
+| 0 | `u32` property identifier |
+| 4 | `u32` property flag |
+| 8 | `u32` value type, `6` for the projection preference |
+| 12 | `u32` value, `0` for first angle and `1` for third angle |
+
+The decoder applies the document preference to working sheets and charges
+`drawing.view-projection-assumed`. A conflicting or invalid preference leaves
+the sheet projection unstated and charges `drawing.view-projection-unread`.
+
+A `CLSID_JDraftTypedRelation` connects a model occurrence to a view through
+class-qualified object references. Its body has this layout:
+
+| Offset | Field |
+|---:|---|
+| 0 | 16 unresolved bytes |
+| 16 | `u32` source object reference |
+| 20 | `u32` target object reference |
+| 24 | 4 unresolved bytes |
+
+A source of class `CLSID_JModelOccurrence` and a target of class
+`CLSID_JDrawingView3d` bind that view to the model occurrence. Repeated
+relations to the same occurrence name one model. Distinct model occurrences
+for one view leave its model binding unresolved.
+
+The `CLSID_JModelOccurrence` body starts with 16 bytes followed by a `u32`
+`JSite` reference at offset 16. The site stream `JSite<ID>/\x01Ole` stores
+the referenced document moniker with the grammar in §9.3. The drawing view
+shows the external product definition for this site. The decoder preserves
+a model binding whose moniker is unread and charges
+`drawing.view-model-unread` for the absent document path.
 ### 14.5 Drawing dimensions
 
 `CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
@@ -1812,6 +2022,18 @@ four-byte shorter prefix.
 
 The dimension numeric base is 156 plus 38 times the u32 reference count
 at body offset 136. Subtract four from both fixed offsets for radius.
+The shortened linear prefix stores the reference count at body offset 116,
+the member reference at 120, and the reference entries from 136. Each entry
+has the same 38-byte size. Its numeric base is 136 plus 38 times the count.
+The decoder selects this prefix when the current prefix count exceeds the
+remaining reference capacity and the shortened prefix has a nonzero bounded
+count and a positive finite measured value. This selection charges
+`drawing.dimension-assumed`. The shortened prefix text-offset locations
+remain unresolved. Its second definition point is an f64 pair at numeric
+base plus 101 and 109. The first definition point uses the anchor pair.
+The decoder retains the second point as native options
+`dimension-end-x` and `dimension-end-y`, in sheet metres.
+
 The measured f64 is at the numeric base. Lengths use metres; angles use
 radians. The secondary f64 is at base plus 89 for linear and angular
 records, and base plus 65 for radius and diameter records. Linear secondary
@@ -1903,9 +2125,9 @@ up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
 Each primary record ends with its u32 model identifier.
-A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
-scalar, length, one flag byte and a model identifier. Its end is start plus
-direction times length. The line has a fixed length. A secondary counted
+A line record has kind `0x67`, origin coordinates, unit direction, start and
+end parameters, one flag byte and a model identifier. Its endpoints are the
+origin plus the unit direction times each parameter. The unsegmented line record has a fixed length. A secondary counted
 sequence follows the primary sequence. Each secondary entry has a curve
 record and two selector bytes. These bytes can resemble extra line scalars
 when the count and entry boundaries are ignored. Secondary line flag 2
@@ -1913,12 +2135,13 @@ selects hidden geometry. The model identifier can name a face for a silhouette.
 
 Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
 radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
-selects a complete curve. Form 6 stores a segment count, one display byte per
-segment, the internal parameter boundaries, and a model identifier. Parameters
-start at zero and end at one turn. Display byte zero selects a drawn segment.
+selects a complete curve. Full conic parameters start at zero and end at one
+turn.
 Kind `0x74` stores the same conic fields, a flag, start and end parameters,
-a flag and a model identifier. Increasing parameters select counterclockwise
-travel. The intermediate parameter selects the circular arc sweep.
+a flag and a model identifier. The conic-header flag selects clockwise
+travel for zero and counterclockwise travel for one. An end parameter across
+the zero-angle boundary is unwrapped in that direction. The intermediate
+parameter selects the circular arc sweep.
 
 Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
 a knot count and expanded double knots. The tail stores an auxiliary double,
@@ -1939,6 +2162,27 @@ The decoder charges an ownership assumption for the direct route. An unknown
 kind ends the readable sequence because its record length is unresolved.
 The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.
+
+The final curve selector precedes the model identifier. Selector 6 replaces
+the identifier with a segment count, display bytes, internal parameter
+boundaries and the identifier. The count is at least two. Display byte zero
+selects a drawn interval. A line uses its
+stored start and end parameters. An arc uses its angular limits. A spline
+uses its active knot interval. Each interval retains its display state. For lines, arcs and splines,
+selector 4 retains the complete curve with an assumed undrawn state under
+`drawing.curve-assumed`.
+Spline intervals use knot insertion at both boundaries and retain their
+polynomial geometry.
+
+An extended prefix ends with a four-byte all-ones sentinel before the curve
+count. When the fixed count cannot fit the remaining bytes, the decoder uses
+the first following sentinel as the assumed count boundary and charges
+`drawing.curve-assumed`. The prefix contents remain unresolved.
+
+When display segments are unread and the base curve record is readable,
+the decoder retains that geometry and record boundary. This fallback charges
+`drawing.curve-segments-unread`.
+
 
 ## 15. Sheet metal
 
