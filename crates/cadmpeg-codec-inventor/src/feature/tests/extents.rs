@@ -665,18 +665,15 @@ fn build_extent_extrusion(
         // a to-plane extent whose terminating plane states its side takes the
         // travel from the plane.
         let plane_decides = !plane_side_assumed
-            && projected.as_ref().is_some_and(|operation| {
-                matches!(
-                    operation,
-                    Operation::Extrude { extent, .. }
-                        if matches!(
-                            extent.as_ref(),
-                            Extent::One(Side {
-                                termination: Termination::ToPlane(_),
-                                ..
-                            })
-                        )
-                )
+            && projected.as_ref().is_some_and(|op| match op {
+                Operation::Extrude { extent, .. } => matches!(
+                    extent.as_ref(),
+                    Extent::One(Side {
+                        termination: Termination::ToPlane(_),
+                        ..
+                    })
+                ),
+                _ => false,
             });
         assert_eq!(
             polarity_losses,
