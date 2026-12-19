@@ -19,6 +19,17 @@
 //! records under `assembly.changed-solid-native`, because the `AmBRep` stream
 //! holds all of them together and no rule separates the joined solids from
 //! the rest.
+//!
+//! A weldment assembly stores its weld beads as one body of the `AmBRep`
+//! stream. The weldment record of the `AmDc` segment names, among its record
+//! references, the body node of the weld beads (header index 1) and the body
+//! node of the cosmetic welds (header index 2). The body descriptor whose
+//! selection source is 1 states kind 0 and names the weld bead body, which
+//! lies in the coordinates of the weldment; the descriptor whose selection
+//! source is 2 states kind 4 and names no solid. The decoder transfers the
+//! weld bead body as a body of the root definition under the same gate as the
+//! changed solids, and keeps the cosmetic weld geometry in the native records
+//! under `assembly.cosmetic-weld-native`.
 
 use std::collections::{HashMap, HashSet};
 
@@ -47,6 +58,12 @@ pub(crate) const PARTICIPANT_BODY_TYPE: [u8; 16] = [
 pub(crate) const BODY_NODE_TYPE: [u8; 16] = [
     0x47, 0x4d, 0x87, 0x90, 0xd0, 0x11, 0xf8, 0xd1, 0x00, 0x08, 0xca, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
+/// The weldment record of a weldment assembly. Among its qualified record
+/// references it names the body node of the weld beads (header index 1) and
+/// the body node of the cosmetic welds (header index 2).
+pub(crate) const WELDMENT_RECORD_TYPE: [u8; 16] = [
+    0xd0, 0x05, 0xd7, 0x58, 0x5a, 0x45, 0x23, 0x44, 0xf4, 0x1f, 0x58, 0x85, 0x40, 0x4b, 0x6c, 0xe8,
+];
 
 /// One changed solid, joined to its occurrence path and its kernel entity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +80,12 @@ pub(crate) struct ChangedSolid {
 pub(crate) struct ChangedSolids {
     /// The joined changed solids, in record order.
     pub(crate) solids: Vec<ChangedSolid>,
+    /// The entity ids of the weld bead bodies the weldment records name, in
+    /// record order, without repeats.
+    pub(crate) beads: Vec<u32>,
+    /// Body descriptors at header index 2 that state kind 4 and name no
+    /// solid: the cosmetic welds, whose wire geometry stays native.
+    pub(crate) cosmetic: usize,
     /// The body descriptors of the `AmBRep` segment.
     pub(crate) descriptors: usize,
     /// Body descriptors that no joined solid names, or that two descriptors
@@ -109,7 +132,7 @@ impl<'a> SegmentRecords<'a> {
     }
 }
 
-/// Reads the changed-solid joins of an assembly document.
+/// Reads the changed-solid and weld-bead joins of an assembly document.
 ///
 /// A segment takes part when its registry version is one the record grammars
 /// cover and its records are framed; an `AmDc` segment of a class-offset
@@ -118,10 +141,13 @@ impl<'a> SegmentRecords<'a> {
 /// node reference selects no record, or whose body node index no descriptor
 /// names, counts in `unjoined_bodies` and joins nothing. A body list entry
 /// whose leading word is not the participant entry form counts in
-/// `unknown_entries` and joins nothing.
+/// `unknown_entries` and joins nothing. A weldment record joins the weld
+/// beads through the body node at header index 1 whose descriptor states kind
+/// 0, and the cosmetic welds through the body node at header index 2 whose
+/// descriptor states kind 4.
 pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> ChangedSolids {
     let mut result = ChangedSolids::default();
-    let mut descriptors: HashMap<u32, u32> = HashMap::new();
+    let mut descriptors: HashMap<u32, (u32, u8)> = HashMap::new();
     let mut ambiguous: HashSet<u32> = HashSet::new();
     for segment in &document.segments {
         if segment.kind != SegmentKind::AmBRep {
@@ -146,18 +172,19 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
             };
             let existing = descriptors.get(&link.selection_source).copied();
             match existing {
-                Some(entity_id) if entity_id != link.entity_id => {
+                Some((entity_id, _)) if entity_id != link.entity_id => {
                     descriptors.remove(&link.selection_source);
                     ambiguous.insert(link.selection_source);
                 }
                 Some(_) => {}
                 None => {
-                    descriptors.insert(link.selection_source, link.entity_id);
+                    descriptors.insert(link.selection_source, (link.entity_id, link.state));
                 }
             }
         }
     }
     let mut named: HashSet<u32> = HashSet::new();
+    let mut beads: HashSet<u32> = HashSet::new();
     for segment in &document.segments {
         if segment.kind != SegmentKind::AmDc {
             continue;
@@ -178,27 +205,45 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
         };
         let records = SegmentRecords::new(segment.pair.token.as_str(), version, table);
         for record in &table.records {
-            if record.type_id != PARTICIPANT_BODY_TYPE {
-                continue;
-            }
-            match participant_body(ctx, &records, record.payload, version) {
-                Ok(Some(join)) => {
-                    result.unknown_entries += join.unknown;
-                    for index in join.indices {
-                        match descriptors.get(&index) {
-                            Some(entity_id) => {
-                                named.insert(index);
-                                result.solids.push(ChangedSolid {
-                                    path: join.path.clone(),
-                                    entity_id: *entity_id,
-                                });
+            if record.type_id == PARTICIPANT_BODY_TYPE {
+                match participant_body(ctx, &records, record.payload, version) {
+                    Ok(Some(join)) => {
+                        result.unknown_entries += join.unknown;
+                        for index in join.indices {
+                            match descriptors.get(&index) {
+                                Some((entity_id, _)) => {
+                                    named.insert(index);
+                                    result.solids.push(ChangedSolid {
+                                        path: join.path.clone(),
+                                        entity_id: *entity_id,
+                                    });
+                                }
+                                None => result.unjoined_bodies += 1,
                             }
-                            None => result.unjoined_bodies += 1,
                         }
                     }
+                    Ok(None) => result.unjoined_bodies += 1,
+                    Err(_) => result.unjoined_bodies += 1,
                 }
-                Ok(None) => result.unjoined_bodies += 1,
-                Err(_) => result.unjoined_bodies += 1,
+            } else if record.type_id == WELDMENT_RECORD_TYPE {
+                for index in weldment_body_indices(&records, record.payload, version) {
+                    if named.contains(&index) {
+                        continue;
+                    }
+                    match (index, descriptors.get(&index)) {
+                        (1, Some((entity_id, 0))) => {
+                            named.insert(index);
+                            if beads.insert(*entity_id) {
+                                result.beads.push(*entity_id);
+                            }
+                        }
+                        (2, Some((_, 4))) => {
+                            named.insert(index);
+                            result.cosmetic += 1;
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
     }
@@ -208,6 +253,37 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
             .filter(|index| !named.contains(index))
             .count();
     result
+}
+
+/// The header indices of the body nodes a weldment record names among its
+/// qualified record references. A word that is no qualified reference, that
+/// selects no record, or that selects a record of another type joins nothing.
+fn weldment_body_indices(records: &SegmentRecords<'_>, payload: View<'_>, version: u8) -> Vec<u32> {
+    let mut cursor = Cursor::new(payload);
+    let mut indices = Vec::new();
+    while cursor.remaining() >= 4 {
+        let Ok(word) = cursor.u32("weldment record word") else {
+            break;
+        };
+        if word & 0x8000_0000 == 0 {
+            continue;
+        }
+        let Some(ordinal) = records.resolve(word) else {
+            continue;
+        };
+        let Some((node_payload, node_type)) = records.by_ordinal.get(&ordinal) else {
+            continue;
+        };
+        if *node_type != BODY_NODE_TYPE {
+            continue;
+        }
+        let mut node = Cursor::new(*node_payload);
+        let Ok(header) = crate::pmdc::state_content_header(&mut node, version) else {
+            continue;
+        };
+        indices.push(header.source_index);
+    }
+    indices
 }
 
 /// The join of one participant body record: the participant records its list
@@ -331,12 +407,13 @@ pub(crate) fn participant_body(
 ///
 /// The transfer moves the bodies only when every decoded body carries a
 /// nonnegative key, no two bodies share a key, and the set of keys equals the
-/// set of entity ids the joined solids name. A duplicate descriptor then
+/// set of entity ids the joined solids and weld beads name. A duplicate descriptor then
 /// transfers the one body it names; an extra body or a null key keeps the
 /// stream native.
 fn transferable_bodies(
     body_keys: &[(Option<u64>, BodyId)],
     solids: &[ChangedSolid],
+    beads: &[u32],
 ) -> Option<HashMap<u64, BodyId>> {
     let mut bodies: HashMap<u64, BodyId> = HashMap::new();
     for (key, body) in body_keys {
@@ -348,19 +425,26 @@ fn transferable_bodies(
     let named = solids
         .iter()
         .map(|solid| u64::from(solid.entity_id))
+        .chain(beads.iter().map(|entity| u64::from(*entity)))
         .collect::<HashSet<_>>();
     (bodies.keys().copied().collect::<HashSet<_>>() == named).then_some(bodies)
 }
 
-/// Transfers the changed solids of an assembly document as instance bodies.
+/// Transfers the changed solids of an assembly document as instance bodies,
+/// and the weld bead body of a weldment as a body of the root definition.
 ///
-/// The transfer runs only when every changed solid of the document joins: no
+/// The transfer runs only when every stored solid of the document joins: no
 /// participant body or body list entry is unjoined, no body descriptor is
-/// unnamed, and every path names one occurrence the decode transferred. The
-/// kernel carrier must decode without withheld records, and every decoded body
-/// must carry a nonnegative key, the set of which equals the set of entity ids
-/// the joined descriptors name. A document that fails any of these keeps its
-/// changed solids in the native records under `assembly.changed-solid-native`.
+/// unnamed, every path names one occurrence the decode transferred, and the
+/// weldment record names the bead body node whose descriptor states kind 0.
+/// The kernel carrier must decode without withheld records, every decoded
+/// body must carry a body descriptor with a nonnegative key, and the set of
+/// keys must equal the set of entity ids the joined descriptors and weld beads
+/// name. A document that fails any of these keeps its changed solids and weld
+/// bead bodies in the native records under `assembly.changed-solid-native`.
+/// The cosmetic weld descriptors that join state kind 4 and name no solid;
+/// their wire geometry stays in the native records under
+/// `assembly.cosmetic-weld-native`.
 ///
 /// Returns the transfer remainder of the kernel stream when the solids moved
 /// into the IR, so the caller folds its unknowns, annotations, and losses into
@@ -372,7 +456,8 @@ pub(crate) fn emit(
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<cadmpeg_asm::brep::transfer::AsmTransferRemainder>, CodecError> {
     let joined = joins(ctx, document);
-    if joined.solids.is_empty() && joined.descriptors == 0 {
+    let expected = joined.solids.len() + joined.beads.len();
+    if expected == 0 && joined.descriptors == 0 {
         return Ok(None);
     }
     let root_index = ir
@@ -409,20 +494,23 @@ pub(crate) fn emit(
         || joined.unknown_entries != 0
         || joined.unjoined_descriptors != 0
         || unplaced != 0
-        || joined.solids.is_empty()
+        || expected == 0
     {
         retained(
             losses,
             format!(
-                "Retained the changed solids of the assembly's features as native records: \
-                 {} participant bod(ies) or body list entries did not join, {} body list \
-                 entr(ies) take no participant entry form, {} body descriptor(s) no joined \
-                 solid names, and {} changed solid(s) name no occurrence this document \
-                 transfers.",
+                "Retained the changed solids of the assembly's features and the weld bead \
+                 bodies of a weldment as native records: {} participant bod(ies) or body list \
+                 entries did not join, {} body list entr(ies) take no participant entry form, \
+                 {} body descriptor(s) no joined solid names, {} changed solid(s) name no \
+                 occurrence this document transfers, {} weld bead bod(ies) joined, and {} \
+                 cosmetic weld descriptor(s) joined.",
                 joined.unjoined_bodies,
                 joined.unknown_entries,
                 joined.unjoined_descriptors,
                 unplaced,
+                joined.beads.len(),
+                joined.cosmetic,
             ),
         );
         return Ok(None);
@@ -433,9 +521,8 @@ pub(crate) fn emit(
             retained(
                 losses,
                 format!(
-                    "Retained the {} changed solid(s) of the assembly's features as native \
-                     records: {detail}.",
-                    joined.solids.len()
+                    "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
+                     assembly's own features as native records: {detail}.",
                 ),
             );
             return Ok(None);
@@ -444,9 +531,8 @@ pub(crate) fn emit(
             retained(
                 losses,
                 format!(
-                    "Retained the {} changed solid(s) of the assembly's features as native \
-                     records: {detail}.",
-                    joined.solids.len()
+                    "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
+                     assembly's own features as native records: {detail}.",
                 ),
             );
             return Ok(None);
@@ -459,9 +545,8 @@ pub(crate) fn emit(
             retained(
                 losses,
                 format!(
-                    "Retained the {} changed solid(s) of the assembly's features as native \
-                     records: {detail}.",
-                    joined.solids.len()
+                    "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
+                     assembly's own features as native records: {detail}.",
                 ),
             );
             return Ok(None);
@@ -475,9 +560,8 @@ pub(crate) fn emit(
             retained(
                 losses,
                 format!(
-                    "Retained the {} changed solid(s) of the assembly's features as native \
-                     records: {error}.",
-                    joined.solids.len()
+                    "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
+                     assembly's own features as native records: {error}.",
                 ),
             );
             return Ok(None);
@@ -491,9 +575,9 @@ pub(crate) fn emit(
         retained(
             losses,
             format!(
-                "Retained the {} changed solid(s) of the assembly's features as native \
-                 records: the kernel stream decode left {} record(s) without a disposition.",
-                joined.solids.len(),
+                "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
+                 assembly's own features as native records: the kernel stream decode left {} \
+                 record(s) without a disposition.",
                 decoded.withheld.len()
                     + decoded.brep.withheld.len()
                     + decoded.brep.undecoded_procedural_curve_edges.len()
@@ -508,14 +592,26 @@ pub(crate) fn emit(
         .iter()
         .map(|key| (key.asm_body_key, key.body.clone()))
         .collect::<Vec<_>>();
-    let Some(bodies) = transferable_bodies(&body_keys, &joined.solids) else {
+    let keyed: HashSet<&BodyId> = body_keys.iter().map(|(_, body)| body).collect();
+    let unkeyed = decoded
+        .brep
+        .bodies
+        .iter()
+        .filter(|body| !keyed.contains(&body.id))
+        .count();
+    let transferable = if unkeyed == 0 {
+        transferable_bodies(&body_keys, &joined.solids, &joined.beads)
+    } else {
+        None
+    };
+    let Some(bodies) = transferable else {
         retained(
             losses,
             format!(
-                "Retained the {} changed solid(s) of the assembly's features as native \
-                 records: the decoded bodies do not carry exactly the nonnegative keys the \
-                 joined descriptors name.",
-                joined.solids.len()
+                "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
+                 assembly's own features as native records: the decoded bodies do not carry \
+                 exactly the nonnegative keys the joined descriptors and weld beads name, or \
+                 {unkeyed} decoded bod(ies) carry no body descriptor."
             ),
         );
         return Ok(None);
@@ -563,6 +659,22 @@ pub(crate) fn emit(
             }]),
             bodies,
         });
+    }
+    // The weld bead body belongs to the assembly itself: no occurrence places
+    // it, and it lies in the coordinates of the root definition.
+    for entity in &joined.beads {
+        let Some(body) = bodies.get(&u64::from(*entity)) else {
+            continue;
+        };
+        ctx.charge_entities(1, "project Inventor weld bead body")?;
+        root.bodies.push(body.clone());
+    }
+    if joined.cosmetic != 0 {
+        losses.push(InventorLossCode::AssemblyCosmeticWeldNative.note(format!(
+            "Retained the cosmetic weld geometry of the weldment as native records: {} body \
+             descriptor(s) at header index 2 state kind 4 and name no solid.",
+            joined.cosmetic
+        )));
     }
     Ok(Some(remainder))
 }
@@ -786,15 +898,23 @@ mod tests {
     #[test]
     fn exactly_the_named_bodies_transfer() {
         let keys = [(Some(7), body("7"))];
-        let bodies = transferable_bodies(&keys, &[solid(7)]).expect("transfer");
+        let bodies = transferable_bodies(&keys, &[solid(7)], &[]).expect("transfer");
         assert_eq!(bodies.len(), 1);
         assert_eq!(bodies.get(&7u64), Some(&body("7")));
     }
 
     #[test]
+    fn a_weld_bead_key_counts_as_named() {
+        let keys = [(Some(7), body("7")), (Some(9), body("9"))];
+        let bodies = transferable_bodies(&keys, &[solid(7)], &[9]).expect("transfer");
+        assert_eq!(bodies.len(), 2);
+        assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
+    }
+
+    #[test]
     fn duplicate_descriptors_transfer_the_one_named_body() {
         let keys = [(Some(7), body("7"))];
-        let bodies = transferable_bodies(&keys, &[solid(7), solid(7)]).expect("transfer");
+        let bodies = transferable_bodies(&keys, &[solid(7), solid(7)], &[]).expect("transfer");
         assert_eq!(bodies.len(), 1);
         assert_eq!(bodies.get(&7u64), Some(&body("7")));
     }
@@ -802,19 +922,67 @@ mod tests {
     #[test]
     fn an_extra_body_keeps_the_stream_native() {
         let keys = [(Some(7), body("7")), (Some(9), body("9"))];
-        assert!(transferable_bodies(&keys, &[solid(7), solid(7)]).is_none());
-        assert!(transferable_bodies(&keys, &[solid(7)]).is_none());
+        assert!(transferable_bodies(&keys, &[solid(7), solid(7)], &[]).is_none());
+        assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
     }
 
     #[test]
     fn a_null_key_keeps_the_stream_native() {
         let keys = [(Some(7), body("7")), (None, body("null"))];
-        assert!(transferable_bodies(&keys, &[solid(7)]).is_none());
+        assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
     }
 
     #[test]
     fn two_bodies_sharing_one_key_keep_the_stream_native() {
         let keys = [(Some(7), body("7a")), (Some(7), body("7b"))];
-        assert!(transferable_bodies(&keys, &[solid(7)]).is_none());
+        assert!(transferable_bodies(&keys, &[solid(7)], &[]).is_none());
+    }
+
+    /// A weldment record payload of the given 4-byte words.
+    fn weldment_record(words: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for word in words {
+            push_u32(&mut bytes, *word);
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_weldment_record_names_the_bead_and_cosmetic_body_nodes() {
+        let records = vec![
+            (BODY_NODE_TYPE, content_at(1, 25, &[])),
+            (BODY_NODE_TYPE, content_at(2, 25, &[])),
+            (crate::assembly::features::HOLDER_NODE_TYPE, vec![0u8; 8]),
+            (
+                WELDMENT_RECORD_TYPE,
+                weldment_record(&[0, reference(0), 0x1234_5678, reference(2), reference(1)]),
+            ),
+        ];
+        let segment = segment(&records);
+        let payload = segment.by_ordinal[&3].0;
+        assert_eq!(weldment_body_indices(&segment, payload, 25), vec![1, 2]);
+    }
+
+    #[test]
+    fn a_weldment_record_word_that_selects_no_body_node_joins_nothing() {
+        let records = vec![
+            (BODY_NODE_TYPE, content_at(1, 25, &[])),
+            (
+                WELDMENT_RECORD_TYPE,
+                weldment_record(&[reference(9), u32::MAX, 0x8000_0000]),
+            ),
+        ];
+        let segment = segment(&records);
+        let payload = segment.by_ordinal[&1].0;
+        assert_eq!(
+            weldment_body_indices(&segment, payload, 25),
+            Vec::<u32>::new()
+        );
+    }
+
+    #[test]
+    fn the_cosmetic_weld_loss_names_the_retained_wire_geometry() {
+        let note = InventorLossCode::AssemblyCosmeticWeldNative.note("x");
+        assert_eq!(note.code.local_code(), "assembly.cosmetic-weld-native");
     }
 }
