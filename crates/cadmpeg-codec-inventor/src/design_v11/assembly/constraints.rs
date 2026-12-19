@@ -272,7 +272,8 @@ fn joint(occurrences: &OccurrenceIndex, node: &ConstraintNode<'_>) -> Result<Fea
         ))
     })?;
     let (joint_kind, alignment) = match kind {
-        KIND_MATE | KIND_FLUSH => plane_pair(node, &placed, value.value, kind == KIND_FLUSH),
+        KIND_MATE => mate_pair(node, &placed, value.value),
+        KIND_FLUSH => plane_pair(node, &placed, value.value, true),
         KIND_INSERT => insert_pair(node, &placed, value.value),
         KIND_ANGLE => angle_pair(node, &placed, value.value),
         _ => unreachable!("kind is gated above"),
@@ -471,6 +472,62 @@ fn axis_value(point: [f64; 3], direction: [f64; 3]) -> Result<AxisValue, String>
     let direction = UnitVector3::new(Vector3::new(direction[0], direction[1], direction[2]))
         .ok_or_else(|| "the axis direction is degenerate".to_owned())?;
     Ok(AxisValue { origin, direction })
+}
+
+/// The most a line mate's stored offset may differ from zero, in centimetres.
+const ZERO_OFFSET_TOLERANCE: f64 = 1e-9;
+
+/// The kind and alignment of a mate: a plane pair states a coincident joint
+/// with opposed planes, a line pair with a zero offset and no turned side
+/// states concentric axes.
+fn mate_pair(
+    node: &ConstraintNode<'_>,
+    placed: &[SidePlacement<'_>; 2],
+    value: f64,
+) -> Result<(JointKind, Option<Alignment>), Failure> {
+    let [first, second] = placed;
+    match (&first.0.geometry, &second.0.geometry) {
+        (GeometryCopy::Plane { .. }, GeometryCopy::Plane { .. }) => {
+            plane_pair(node, placed, value, false)
+        }
+        (GeometryCopy::Line { .. }, GeometryCopy::Line { .. }) => line_pair(node, placed, value),
+        _ => Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            format!(
+                "a mate lists {} and {} sides",
+                geometry_word(&first.0.geometry),
+                geometry_word(&second.0.geometry)
+            ),
+        )
+        .into()),
+    }
+}
+
+/// The kind of a mate on two line sides: concentric axes. A turned side or a
+/// nonzero offset states a relation with no neutral mapping.
+fn line_pair(
+    node: &ConstraintNode<'_>,
+    placed: &[SidePlacement<'_>; 2],
+    value: f64,
+) -> Result<(JointKind, Option<Alignment>), Failure> {
+    if node.turned(0) || node.turned(1) {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "a line mate turns a side",
+        )
+        .into());
+    }
+    if value.abs() > ZERO_OFFSET_TOLERANCE {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            format!("a line mate states the offset {value}"),
+        )
+        .into());
+    }
+    if !node.suppressed() {
+        verify_lines(placed[0], placed[1])?;
+    }
+    Ok((JointKind::Concentric, None))
 }
 
 /// The kind and alignment of a mate or flush on two plane sides.
@@ -715,6 +772,24 @@ fn placed_plane(side: SidePlacement<'_>) -> Result<([f64; 3], [f64; 3]), Failure
     Ok((placed_point(&transform, *origin), normal))
 }
 
+/// The placed line of a side: point and turned direction.
+fn placed_line(side: SidePlacement<'_>) -> Result<([f64; 3], [f64; 3]), Failure> {
+    let (side, transform, turned) = side;
+    let Some(transform) = transform else {
+        return Err(not_placed());
+    };
+    let GeometryCopy::Line { point, direction } = &side.geometry else {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintOperandsNative,
+            "the side is not a line",
+        )
+        .into());
+    };
+    let direction = placed_direction(&transform, *direction);
+    let direction = if turned { neg(direction) } else { direction };
+    Ok((placed_point(&transform, *point), direction))
+}
+
 /// The placed circle of a side: centre and turned normal.
 fn placed_circle(side: SidePlacement<'_>) -> Result<([f64; 3], [f64; 3]), Failure> {
     let (side, transform, turned) = side;
@@ -772,6 +847,27 @@ fn verify_planes(
         return Err(not_satisfied(format!(
             "the placed planes are {offset:.6} mm apart, the constraint states {}",
             value * MM_PER_CM
+        )));
+    }
+    Ok(())
+}
+
+/// Checks a mate on two placed lines: parallel directions and collinear axes.
+fn verify_lines(first: SidePlacement<'_>, second: SidePlacement<'_>) -> Result<(), Failure> {
+    let (point1, direction1) = placed_line(first)?;
+    let (point2, direction2) = placed_line(second)?;
+    let parallel = dot(direction1, direction2).abs() / (norm(direction1) * norm(direction2));
+    if (parallel - 1.0).abs() > SENSE_TOLERANCE {
+        return Err(not_satisfied(
+            "the placed line directions are not parallel".to_owned(),
+        ));
+    }
+    let apart = sub(point2, point1);
+    let along = dot(apart, direction1) / norm(direction1);
+    let across = norm(sub(apart, scale(direction1, along / norm(direction1))));
+    if across > OFFSET_TOLERANCE {
+        return Err(not_satisfied(format!(
+            "the placed line axes are {across:.6} mm apart"
         )));
     }
     Ok(())
@@ -960,6 +1056,35 @@ mod tests {
         }
     }
 
+    /// A side whose line copy lies on the z axis, on the occurrence `path`.
+    fn line_side(path: u32) -> ConstraintSide<'static> {
+        ConstraintSide {
+            segment_token: "t".to_owned(),
+            type_id: crate::assembly::constraints::CONSTRAINT_SIDE_TYPE,
+            header_value: 0,
+            header_id: 7,
+            occurrence_reference: 0,
+            occurrence_ordinal: None,
+            copy_reference: 0,
+            copy_ordinal: 5,
+            copy_type_id: crate::assembly::constraints::COPY_LINE_TYPE,
+            copy_payload: View::over_retained(&[]),
+            path: vec![path],
+            geometry: GeometryCopy::Line {
+                point: [0.0, 0.0, 0.0],
+                direction: [0.0, 0.0, 1.0],
+            },
+            suffix: View::over_retained(&[]),
+        }
+    }
+
+    /// A node of `kind` on two line sides with a value parameter of `value`.
+    fn line_node(kind: u8, flags: u32, value: f64) -> ConstraintNode<'static> {
+        let mut node = node(kind, flags, value);
+        node.sides = vec![line_side(1), line_side(2)];
+        node
+    }
+
     fn design_errors(ir: &CadIr) -> Vec<String> {
         cadmpeg_ir::validate::validate_neutral(ir)
             .expect("validation")
@@ -1038,6 +1163,49 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-not-satisfied"));
+    }
+
+    #[test]
+    fn a_line_mate_with_a_zero_offset_projects_concentric_axes() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut ir = assembly_ir();
+        let nodes = [line_node(KIND_MATE, 0, 0.0)];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(ir.design.features.len(), 1);
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        assert_eq!(joint.kind, JointKind::Concentric);
+        assert_eq!(joint.alignment, None);
+        for connector in &joint.connectors {
+            let JointConnector::Axis(construction) = connector else {
+                panic!("axis connector expected")
+            };
+            assert!(construction.resolved.is_some());
+        }
+        assert!(design_errors(&ir).is_empty());
+        // A nonzero offset states a relation with no neutral mapping.
+        let mut ir = assembly_ir();
+        let nodes = [line_node(KIND_MATE, 0, 0.5)];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-operands-native"));
+        // A turned side is refused the same way.
+        let mut ir = assembly_ir();
+        let nodes = [line_node(KIND_MATE, TURNED_SECOND_FLAG, 0.0)];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(ir.design.features.is_empty());
+        assert_eq!(losses.len(), 1);
     }
 
     #[test]
