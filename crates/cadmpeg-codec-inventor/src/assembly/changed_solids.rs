@@ -574,16 +574,22 @@ pub(crate) fn emit(
             .iter()
             .filter(|entity| !bodies.contains_key(&u64::from(**entity)))
             .count();
-    if unnamed != 0 || bodies.len() != expected || decoded.brep.bodies.len() != bodies.len() {
+    let keyed: HashSet<&BodyId> = bodies.values().collect();
+    let unkeyed = decoded
+        .brep
+        .bodies
+        .iter()
+        .filter(|body| !keyed.contains(&body.id))
+        .count();
+    if unnamed != 0 || bodies.len() != expected || unkeyed != 0 {
         retained(
             losses,
             format!(
                 "Retained the {expected} changed solid(s) and weld bead bod(ies) of the \
                  assembly's own features as native records: the kernel stream decode named {} \
-                 bod(ies), of which {unnamed} match no joined descriptor or weld bead, and {} \
-                 decoded bod(ies) carry no body descriptor.",
+                 bod(ies), of which {unnamed} match no joined descriptor or weld bead, and \
+                 {unkeyed} decoded bod(ies) carry no body descriptor.",
                 bodies.len(),
-                decoded.brep.bodies.len().saturating_sub(bodies.len()),
             ),
         );
         return Ok(None);
