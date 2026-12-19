@@ -1484,6 +1484,20 @@ fn decode_container<'a>(
         if let Some(loss) = crate::feature::thread::partial_loss(partial_threads) {
             losses.push(loss);
         }
+        let partial_hole_threads = projected_operations
+            .values()
+            .filter(|operation| {
+                matches!(operation, Operation::Hole(hole) if hole.thread.as_ref().is_some_and(crate::feature::thread::HoleThreadFields::is_partial))
+            })
+            .count();
+        if let Some(loss) = crate::feature::thread::hole_partial_loss(partial_hole_threads) {
+            losses.push(loss);
+        }
+        if let Some(loss) = crate::feature::thread::layout_native_loss(
+            feature_inventory.thread_definition_layout_native,
+        ) {
+            losses.push(loss);
+        }
         losses.extend(crate::feature::thicken_operand_losses(read));
         let partial_shells = projected_operations
             .values()

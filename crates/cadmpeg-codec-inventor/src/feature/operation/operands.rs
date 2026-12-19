@@ -9,6 +9,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
+use crate::feature::thread::HoleThreadFields;
 
 /// An edge that an earlier feature of the timeline generates.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,4 +192,6 @@ pub(crate) struct Hole {
     pub(crate) points: Vec<FinitePoint3>,
     pub(crate) direction: UnitVector3,
     pub(crate) end: HoleEnd,
+    /// The thread note the hole owns, when it carries one.
+    pub(crate) thread: Option<HoleThreadFields>,
 }

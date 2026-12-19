@@ -478,6 +478,7 @@ fn hole_record() -> operation::Operation {
         points: vec![point(1.0, 2.0, 3.0), point(4.0, 2.0, 3.0)],
         direction: unit(0.0, 0.0, -1.0),
         end: operands::HoleEnd::Blind(positive(8.0)),
+        thread: None,
     }))
 }
 
