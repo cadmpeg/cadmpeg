@@ -648,6 +648,41 @@ fn a_surface_array_frame_withholds_more_rows_than_the_slots_it_declares() {
 }
 
 #[test]
+fn overfull_frame_retires_a_row_like_header_inside_prototype_field_data() {
+    // A prototype pointer value ends at its compound close but the data before
+    // the next named prototype field still belongs to the prototype. A row
+    // header with a lone control-byte feat_id inside that data must not
+    // overfill the counted frame and discard its real row.
+    let payload = b"srf_array\0\xf8\x01srf_prim_ptr(plane)\0\xe3\
+        \xe0\x00next_cntr_ptr\0\xf1\xe3\x07\x22\xe1\x01\x06\x00\
+        \xe0\x01topol_ref_data\0\x00\
+        \x09\x22\x04\x01\x06\x00";
+    let decoded = rows(payload);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].id, 9);
+    assert_eq!(decoded[0].feature_id, 4);
+}
+
+#[test]
+fn prototype_close_gap_keeps_a_positional_row_before_the_next_named_header() {
+    let payload = b"srf_prim_ptr(torus)\0\xe0\x01radius2\0\x2e\x05\x33\xf1\xf7\x0e\xe3\
+        \x07\x26\x04\x01\0\0\xe0\x01geom_type\0\x22";
+    let decoded = rows(payload);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].id, 7);
+}
+
+#[test]
+fn lone_control_byte_feat_id_outside_a_prototype_still_decodes_a_row() {
+    let payload = b"srf_array\0\xf8\x01\x07\x22\xe1\x01\x06\x00";
+    let decoded = rows(payload);
+    assert_eq!(decoded.len(), 1);
+    assert_eq!(decoded[0].id, 7);
+    assert_eq!(decoded[0].feature_id, 0xe1);
+    assert_eq!(decoded[0].next_surface, 0);
+}
+
+#[test]
 fn named_prototype_parameter_body_cannot_start_a_surface_row() {
     let payload = b"srf_array\0\xf8\x01srf_prim_ptr(torus)\0\xe3\
         \xe0\x02radius1\0\x07\x26\x04\x01\x00\x00\
