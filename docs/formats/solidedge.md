@@ -538,10 +538,18 @@ profile plane.
 The profile side is a `Double Value Object` of an extruded feature. Value `1`
 is the left side of the profile and value `2` is the right side. The slot
 names no object in the first feature of a document. The profile side does
-not change the extent, the side or the geometry of the feature. The decoder
-reads it only in a feature with more than one profile. If it does not read,
+not change the extent, the side or the geometry of the feature.
+For a feature with several profiles, a null profile-side reference is read
+as no profile-side selection with `feature.profile-side-assumed`. A nonzero
+reference must name a readable `Double Value Object`. If it does not read,
 the decoder keeps the profiles and extent, marks the feature members
 unstated and charges `feature.extent-unread`.
+
+For an exact full turn, either rotation direction sweeps the same points.
+When a profile has points on both sides of the axis, the decoder assumes
+positive rotation for side `2` and negative rotation for side `1`, and charges
+`feature.revolve-sense-assumed`. A partial turn with such a profile stays
+unresolved. An edit from a full turn to a partial turn requires a side choice.
 
 Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
 `CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
@@ -954,6 +962,17 @@ stores:
 | 92 | `u32` seed count `c` |
 | 96 | `c` `u32` seed feature identifiers |
 | 325 + 4·`c` | `u32` identifier of the mirror plane |
+
+A fast-mirror group stores its `JMFastMirrorFunction` part identifier at
+object offset 106 and its seed feature identifier at offset 337. The part
+stores the `ReferencePlaneObject` identifier 68 bytes after the end of its
+function name, including its zero byte. The reader assumes these operands
+state one mirror of the seed and reports `feature.mirror-layout-assumed`.
+An unread seed or plane slot leaves the group unresolved.
+
+A seed must name a listed feature. A seed outside the feature list leaves
+the mirror unresolved, and the loss names the class of the seed. Links to several parts
+do not establish which part result the mirror uses.
 
 The mirror plane is a `ReferencePlaneObject`, the plane about which the seed
 is mirrored. Its object stores three `f64` at offset 13, a point on the plane,
@@ -1744,6 +1763,28 @@ The feature that creates a construction body is an object of class
 `CLSID_JMConstruction`. The object stays in the document when the body is
 converted to a design body, and a `JMBodyStateToggleAssocFunction` feature is
 added. The class of the object does not state the role of the body.
+
+A construction object with the counted ASCII function name
+`JMOffsetSurfaceAssocFunc` stores an offset surface. The count includes the
+terminal zero byte. After the name, these slots hold object identifiers:
+
+| Offset after name | Field |
+| ---: | --- |
+| 40 | source feature |
+| 68 | face topology proxy |
+| 124 | distance dimension |
+
+The source must have class `CLSID_JMPart` or `CLSID_JMConstruction`.
+The face reference must have class `CLSID_JMTopologyProxy`. The distance
+reference must resolve to a finite dimension or scalar through the measure
+reader. A missing or invalid operand leaves the operation unresolved and
+charges `feature.construction-offset-unread`. The feature has unstated
+members when an operand or face membership is unresolved. The
+reader retains the source and proxy as a native selection. It reads the
+dimension in metres as the offset distance along the surface normals and
+the operation as a copy offset. This reading charges
+`feature.construction-offset-assumed`: face membership, direction selection
+and output closure remain unresolved.
 
 ### 12.2 Body entries of PartsLiteData
 

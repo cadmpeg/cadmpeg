@@ -40,7 +40,7 @@
 
 **Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. Extruded and revolved features store their parameters in the slots of §6.1. Swept and lofted features store their first profile at the §5.3 position. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
-**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
+**Need.** Save a fast mirror with only the seed changed, then with only the plane changed. Compare group slots 106 and 337 and the function slot at name end + 68. Confirm that these operands state one mirror of the seed. Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
 A protrusion or cutout of extent kind `72` names a `CLSID_JMKeyPointExtent` object
 at name-end + 184. The object names a vertex topology proxy at offset 200
@@ -358,3 +358,35 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
 
 **Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+
+### DR-3808. Construction offset direction and face membership
+
+**Question.** Which fields select offset direction, face membership and output closure?
+
+**Known.** Section 12.1 states the counted offset function and its source, topology proxy and distance slots. The reader checks operand classes. It assumes a copy offset along surface normals and charges `feature.construction-offset-assumed`.
+
+**Need.** Save a base part with one construction offset and an unchanged second save. Save one variant per change: reverse direction, select a different face, change distance, enable closure, and use a construction surface as the source. Reopen and rebuild each variant. Compare the function slots and proxy payloads.
+
+### DR-3809. Revolve sense for a profile across the axis
+
+**Question.** Which operand selects rotation direction when the profile has points on both sides of the axis?
+
+**Known.** An exact full turn sweeps the same points in either direction. The decoder reads it with `feature.revolve-sense-assumed` (§6.2). A partial turn stays unresolved. Consecutive extrusion profiles shift the extent slots by 20 bytes per added profile (§6.1); the block displaced by 20 bytes is covered by that rule.
+
+**Need.** Save a base full-turn revolve with a profile across the axis. Save one copy with only its angle changed to a partial turn and another with only its side changed. Save STEP exports for each state. Compare the direction operand and swept points.
+
+### DR-3810. Mirror seed objects outside the feature list
+
+**Question.** Which relation identifies a listed feature or body for a mirror seed outside the feature list?
+
+**Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
+
+**Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to the body. Repeat with fast mirror. Compare the seed class, direct links and feature-list membership after each edit.
+
+### DR-3811. Empty profile-side selection with several profiles
+
+**Question.** Does a null profile-side slot always mean no profile-side selection?
+
+**Known.** The side and extent operands remain present when the profile-side slot is null. The profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+
+**Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.

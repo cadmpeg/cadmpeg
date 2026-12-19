@@ -1620,6 +1620,44 @@ Unstated regions:
 - `470..494` (24 B): Other construction fields.
 - `498..522` (24 B): Other construction fields.
 
+## `fast_mirror_slots`
+
+Spec §8.2 · layout: byte offsets · size: 72 B
+
+Offsets start after the function name, including its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `plane` | `u32` | little | spec | stores the `ReferencePlaneObject` identifier 68 bytes after the end of its |
+
+Unstated regions:
+
+- `0..68` (68 B): Other function slots are not read.
+
+## `construction_offset_slots`
+
+Spec §12.1 · layout: byte offsets · size: 128 B
+
+Offsets start after the function name, including its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/construction_features.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 40 | 4 | `source` | `u32` | little | spec | \| 40 \| source feature \| |
+| 68 | 4 | `faces` | `u32` | little | spec | \| 68 \| face topology proxy \| |
+| 124 | 4 | `distance` | `u32` | little | spec | \| 124 \| distance dimension \| |
+
+Unstated regions:
+
+- `0..40` (40 B): Fields before the source identifier.
+- `44..68` (24 B): Fields before the face proxy identifier.
+- `72..124` (52 B): Fields before the distance dimension identifier.
+
 ## `key_point_extent`
 
 Spec §6.2 · layout: byte offsets · size: 360 B
