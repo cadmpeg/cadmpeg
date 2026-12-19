@@ -42,7 +42,8 @@ pub(crate) fn created_body_after_modification() -> Vec<u8> {
     members(&bytes, |members| {
         let prefix = "partstudios/studio/bodydetails/";
         let mut after: Value =
-            serde_json::from_slice(&members[&format!("{prefix}2.json")]).unwrap();
+            cadmpeg_core::serde_erase::json::from_slice(&members[&format!("{prefix}2.json")])
+                .unwrap();
         after["bodies"][0]["id"] = Value::String("modified-body".into());
         members.insert(
             format!("{prefix}3.json"),
