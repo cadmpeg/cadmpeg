@@ -5085,6 +5085,33 @@ non-surface entities; they do not create source section entity groups.
 When a feature owns multiple table-class-29 tables, exactly one table must have
 the simple-drilled recipe. Zero or multiple matching tables do not select it.
 
+A hole is read from its carriers when all of the following hold. The feature
+has the simple-drilled recipe and no complete dimension tuple. It has no
+compact or solved simple-hole geometry and is not a counterbore. Every surface
+in the recipe table has a solved cylinder or cone carrier. The feature owns
+exactly two cylinder rows and exactly two cone rows, each id appearing once.
+The two cylinders have equal radius and one axis line. The two cones have
+stored radius zero, ratio one, equal half angles strictly between zero and a
+right angle, axes parallel to the cylinder axis, and one shared apex that lies
+on the cylinder axis line.
+
+Each cylinder has type-0 circular boundaries on planes whose normal is the
+circle axis and which contain the circle center; each such circle has the
+cylinder radius to within `1e-9`. Both cylinders must give exactly one plane
+with the same plane row, the same center, and parallel axes. Several edges of
+one cylinder on one plane are accepted only when their circle centers are
+equal. The circle on that plane, whose center lies on the cylinder axis line
+and whose axis is parallel to it, gives the entry position and placement face.
+Each cylinder also has exactly one type-0 edge to a cone row, counted across
+both cones. The circle of that edge has the cylinder radius, and the circles
+of the two cylinders share one center on the cylinder axis; this circle shared
+with the cones gives the shoulder. The direction runs from the entry center to
+the shoulder center, and the distance between them is the depth to the
+shoulder. The apex lies beyond the shoulder center on that direction at
+`radius / tan(half_angle)`. The bore diameter is twice the cylinder radius and
+the included drill-point angle is twice the cone half angle. Any other
+combination supplies no hole.
+
 An instantiated class-911 positional definition inherits schema identifier
 `911` from its preceding `feat_defs_911` template. Its complete four-row
 dimension table assigns external ID `0` to the bore radius, ID `1` to the
@@ -5158,10 +5185,19 @@ reference direction with the dimension-assigned bore radius. When both patches
 of the counterbore cylinder have the same complete carrier, that carrier
 supplies the hole's unoriented axis placement. This carrier derivation does not
 assign an axial trim, entry position, or hole direction.
-When both patches of each cylinder pair have one type-0 circular
-boundary on the same axis-normal plane, the two equal counterbore-radius circles
-define the counterbore entry and the two equal bore-radius circles define the
-bore exit. The counterbore circle center is the entry position. The normalized
+When both patches of each cylinder pair have type-0 circular boundaries on
+axis-normal planes, a cylinder with one such circle gives that circle. A
+cylinder with two such circles meets the shoulder plane in one of them. Both
+cylinders have one circle each, or both have two; a mix supplies none. The
+shoulder plane is the one plane on which both cylinders have a circle. The
+shoulder circles of the two cylinders coincide, and the distance from the other
+counterbore circle to that center equals the dimension-assigned counterbore
+depth. Each of these two comparisons holds to within `1e-9` times the largest
+of one, the absolute coordinates involved, and the counterbore depth. The two
+equal counterbore-radius circles off the shoulder plane define the counterbore
+entry and the two equal bore-radius circles off the shoulder plane define the
+bore exit. A cylinder with another number of circles supplies no entry or exit.
+The counterbore circle center is the entry position. The normalized
 vector from the counterbore center to the bore center is the hole direction,
 and the center distance is the full blind span. The circles must have their
 dimension-assigned radii, their axes must be parallel to the span, and the
