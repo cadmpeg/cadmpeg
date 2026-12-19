@@ -1086,7 +1086,10 @@ mod helix;
 pub(crate) use helix::{helix_document, HelixSpec};
 
 mod charts;
-pub(crate) use charts::{chart_partition, drawing_group, drawing_sheet, trimmed_chart_partition};
+pub(crate) use charts::{
+    chart_partition, drawing_group, drawing_sheet, nurbs_isoline_intersection_partition,
+    trimmed_chart_partition,
+};
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {
     let fat = 2 + 8 * streams.len();
@@ -1181,13 +1184,14 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 
 mod partitions;
 pub(crate) use partitions::{
-    body_entry, cube_partition, disc_partition, intersection_ring_partition,
-    intersection_swept_support_partition, role_partition, role_partition_with_identifier,
-    solid_regions_with_void_shell_partition, solid_with_cavity_partition, sphere_partition,
-    swept_ring_partition, two_solid_regions_partition, uncarried_ring_partition,
-    uncarried_swept_ring_partition, wire_members_partition,
+    body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
+    intersection_ring_partition, intersection_swept_support_partition, role_partition,
+    role_partition_with_identifier, solid_regions_with_void_shell_partition,
+    solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
+    two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
+    wire_members_partition,
 };
-use partitions::{integer, node, pointer, real};
+use partitions::{integer, node, pointer, pointers, real, vector};
 
 mod reference_planes;
 pub(crate) use reference_planes::reference_plane_document;
