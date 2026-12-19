@@ -103,22 +103,29 @@ pub(crate) fn charge(
             for body in &content.delta.records.bodies {
                 produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
             }
+        }
+    }
+    super::for_each_resolved_evaluation(
+        ir,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        |index, result| {
+            let Ok(state) = result else {
+                return;
+            };
+            let evaluation = &ir.design.evaluations[index];
+            let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+                return;
+            };
             if held_bodies
                 .iter()
                 .any(|body| body.role == Role::Result && &body.feature == feature)
             {
-                let Ok(state) = ir.resolved_evaluation_state(
-                    &evaluation.id,
-                    &cadmpeg_core::decode::ResourceLimits::default(),
-                ) else {
-                    continue;
-                };
                 for body in &state.records().bodies {
                     produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
                 }
             }
-        }
-    }
+        },
+    );
     for scope in &ir.design.scopes {
         for state in &scope.current {
             if let Position::After(Member::Feature(feature)) = &state.at {
