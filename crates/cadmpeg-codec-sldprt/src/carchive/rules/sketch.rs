@@ -7094,6 +7094,29 @@ const TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000: usize = 8;
 /// object, where no name follows the values.
 const TEMP_AXIS_UNNAMED_ZEROS: usize = 64;
 
+/// The bytes from an unnamed temporary axis's values to the next object, where two f64 `0.5`
+/// stand among zero bytes.
+const TEMP_AXIS_HALVES_BLOCK: usize = 93;
+/// The offsets from the end of the axis values at which the two f64 `0.5` can start.
+const TEMP_AXIS_HALVES_AT: [usize; 2] = [52, 53];
+
+/// Where the two f64 `0.5` of an unnamed temporary axis start, when the
+/// [`TEMP_AXIS_HALVES_BLOCK`] bytes from `values_end` are zero but for those values and the next
+/// object follows them.
+fn temp_axis_halves_at(r: &Reader<'_>, values_end: usize) -> Option<usize> {
+    let end = values_end + TEMP_AXIS_HALVES_BLOCK;
+    TEMP_AXIS_HALVES_AT
+        .into_iter()
+        .map(|lead| values_end + lead)
+        .find(|&at| {
+            r.zeros(values_end, at - values_end)
+                && r.pf64(at).is_ok_and(|v| v == 0.5)
+                && r.pf64(at + 8).is_ok_and(|v| v == 0.5)
+                && r.zeros(at + 16, end - at - 16)
+                && objat(r, end)
+        })
+}
+
 /// `moTempAxisRef_w` (`tempaxis`).
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
@@ -7186,6 +7209,14 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let z = if ver_or(r, 99999) < 15000 { 7 } else { 59 };
     let values_end = r.p + 8 * 7;
     if !r.eq(values_end + z, &FFFEFF) {
+        if let Some(at) = temp_axis_halves_at(r, values_end) {
+            // No name: zero bytes with two f64 `0.5` among them, then the next object.
+            let ax = f64s(r, 7)?;
+            r.p = at;
+            let halves = f64s(r, 2)?;
+            r.p = values_end + TEMP_AXIS_HALVES_BLOCK;
+            return Ok(V::List(vec![V::from(e), ax, halves]));
+        }
         if let Some(run) = (0..=TEMP_AXIS_UNNAMED_ZEROS)
             .find(|&run| r.zeros(values_end, run) && objat(r, values_end + run))
         {
