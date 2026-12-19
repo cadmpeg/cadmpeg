@@ -4075,6 +4075,11 @@ const EXTENT_THROUGH_ALL: u16 = 5;
 const EXTENT_FROM_TO: u16 = 6;
 const EXTENT_TO: u16 = 7;
 
+/// Extent value of a distance from a start plane: the side runs the slot-4
+/// length along the travel direction from the plane in slot 8 or the face in
+/// slot 17.
+const EXTENT_FROM_PLANE_DISTANCE: u16 = 12;
+
 /// Property slots of one extrusion side.
 #[derive(Clone, Copy)]
 struct ExtrusionSideSlots {
@@ -4159,7 +4164,7 @@ fn extrusion_side(
         cadmpeg_ir::scalar::SlopeAngle::try_from(angle_parameter(source, slots.taper, index)?)
             .ok()?;
     let termination = match extent {
-        EXTENT_DISTANCE | EXTENT_SYMMETRIC_DISTANCE => {
+        EXTENT_DISTANCE | EXTENT_SYMMETRIC_DISTANCE | EXTENT_FROM_PLANE_DISTANCE => {
             Termination::Blind(cadmpeg_ir::scalar::NonZeroLength::from(
                 cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(
                     source,
@@ -4178,9 +4183,14 @@ fn extrusion_side(
             if side_has_point(source, slots) {
                 return None;
             }
-            match extent_target_plane(source, index, 11, 13, 18) {
-                Some(target) => Termination::ToPlane(target),
-                None => extent_target_parametric_face(source, index, 11, 13, 18)?,
+            if let Some(target) = extent_target_plane(source, index, 11, 13, 18) {
+                Termination::ToPlane(target)
+            } else if let Some(target) = extent_target_parametric_face(source, index, 11, 13, 18) {
+                target
+            } else if extent == EXTENT_TO {
+                extent_target_face_item(source, index, 11, 12, 13, 18)?
+            } else {
+                return None;
             }
         }
         _ => return None,
@@ -4379,6 +4389,49 @@ fn extent_target_parametric_face(
     }
     Some(Termination::ToFace {
         native: surface.id(),
+        source: operation::FaceSelection::Surface,
+    })
+}
+
+/// The termination target that is a model face whose record names it by a face
+/// item: a value-0 termination flag at `flag_slot`, a face item at
+/// `item_slot`, and no surface. The face item stores one nonzero index value
+/// and no carrier, so the record states no face that the reader can place.
+fn extent_target_face_item(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+    plane_slot: usize,
+    item_slot: usize,
+    flag_slot: usize,
+    surface_slot: usize,
+) -> Option<Termination> {
+    let references = source.properties.references();
+    if references.get(plane_slot)?.index() != 0 || references.get(surface_slot)?.index() != 0 {
+        return None;
+    }
+    let token = source.identity.segment_token.as_str();
+    let flag = resolve_property(token, references.get(flag_slot)?.index(), index)?;
+    if flag.identity.type_id.as_str() != type_id_string(TERMINATION_FLAG_TYPE)
+        || !matches!(
+            flag.kind,
+            PmDcFeaturePropertyKind::TerminationFlag { value: 0 }
+        )
+    {
+        return None;
+    }
+    let item = resolve_property(token, references.get(item_slot)?.index(), index)?;
+    if item.identity.type_id.as_str() != type_id_string(FACE_ITEM_TYPE) {
+        return None;
+    }
+    let PmDcFeaturePropertyKind::FaceItem { index_references } = &item.kind else {
+        return None;
+    };
+    if !matches!(index_references.values(), [value] if *value != 0) {
+        return None;
+    }
+    Some(Termination::ToFace {
+        native: item.id(),
+        source: operation::FaceSelection::Item,
     })
 }
 
@@ -5607,6 +5660,9 @@ pub(crate) mod tests {
             }
             PmDcFeaturePropertyKind::TerminationFlag { .. } => {
                 crate::record_identity::RecordTypeId::from_bytes(super::TERMINATION_FLAG_TYPE)
+            }
+            PmDcFeaturePropertyKind::FaceItem { .. } => {
+                crate::record_identity::RecordTypeId::from_bytes(super::FACE_ITEM_TYPE)
             }
             _ => crate::record_identity::RecordTypeId::try_from(format!("{ordinal:032x}"))
                 .expect("test GUID"),

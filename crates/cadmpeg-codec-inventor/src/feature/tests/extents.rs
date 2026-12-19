@@ -555,10 +555,13 @@ fn build_extent_extrusion(
             .expect("operation")
             .clone()
     });
-    let face_targets = if projected.is_some() && matches!(extent, 6 | 7) {
+    let face_targets = if projected.is_some() && matches!(extent, 6 | 7 | 12) {
         let slots = feature.properties.references();
-        usize::from(slots[13].index() != 0 && slots[18].index() != 0)
-            + usize::from(extent == 6 && slots[10].index() != 0 && slots[17].index() != 0)
+        // A face target stores a surface or a face item beside its flag.
+        usize::from(slots[13].index() != 0 && (slots[18].index() != 0 || slots[12].index() != 0))
+            + usize::from(
+                matches!(extent, 6 | 12) && slots[10].index() != 0 && slots[17].index() != 0,
+            )
     } else {
         0
     };
@@ -573,6 +576,18 @@ fn build_extent_extrusion(
     losses.retain(|note| {
         note.code.local_code()
             != crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.code()
+    });
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|note| note.code.local_code()
+                == crate::loss::InventorLossCode::FeatureExtrusionStartControlUnread.code())
+            .count(),
+        usize::from(output == Output::Solid && extent == 12 && projected.is_some())
+    );
+    losses.retain(|note| {
+        note.code.local_code()
+            != crate::loss::InventorLossCode::FeatureExtrusionStartControlUnread.code()
     });
     if output == Output::Surface {
         let profile_losses = losses
@@ -1764,7 +1779,9 @@ fn parses_work_point_across_header_and_value_count_forms() {
     }
 }
 
+mod face_item;
 mod face_targets;
+mod from_plane_distance;
 mod parametric_face;
 mod plane_controls;
 mod surface;

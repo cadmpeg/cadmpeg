@@ -595,7 +595,7 @@ fn termination(end: &Termination) -> Projected<Limit<Length>> {
         Termination::ToFirst => Limit::Next,
         Termination::Unread => Limit::Unread,
         Termination::ToPlane(target) => Limit::ToPlane(plane_of(target)?),
-        Termination::ToFace { native } => Limit::ToGeometry {
+        Termination::ToFace { native, .. } => Limit::ToGeometry {
             target: selections::native(native)?,
             offset: None,
             extend: None,

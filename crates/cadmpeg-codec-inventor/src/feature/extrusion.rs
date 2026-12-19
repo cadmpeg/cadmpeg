@@ -6,13 +6,15 @@ use std::collections::HashSet;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::operation::{
-    BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, PlaneTarget, Side, Termination,
+    BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneSource, PlaneTarget, Side,
+    Termination,
 };
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
     resolve_direction, resolve_property, ExtrusionSideSlots, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
-    EXTENT_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO_NEXT,
+    EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE,
+    EXTENT_THROUGH_ALL, EXTENT_TO_NEXT,
 };
 use cadmpeg_ir::math::Vector3;
 
@@ -52,9 +54,21 @@ pub(super) fn project(
                 "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
             ));
         }
-        for _ in 0..selected_face_targets(operation) {
+        for _ in 0..selected_face_targets(operation, FaceSelection::Surface) {
             losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
                 "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face.",
+            ));
+        }
+        for _ in 0..selected_face_targets(operation, FaceSelection::Item) {
+            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
+                "Extrusion target retains its face item as a native face selection; the stored selector does not identify the body face.",
+            ));
+        }
+        if super::enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)
+            == Some(EXTENT_FROM_PLANE_DISTANCE)
+        {
+            losses.push(crate::loss::InventorLossCode::FeatureExtrusionStartControlUnread.note(
+                "The start-plane Boolean of the extent has no established construction meaning; the side reads its start plane and length without it.",
             ));
         }
     }
@@ -125,11 +139,20 @@ fn stored_face_targets(operation: &Operation) -> usize {
     start + ends.sum::<usize>()
 }
 
-/// The ends of the record that select a face by its parametric surface.
-fn selected_face_targets(operation: &Operation) -> usize {
+/// The ends of the record that select a face by a stored record without a
+/// carrier: the parametric surface form and the face-item form.
+fn selected_face_targets(operation: &Operation, source: FaceSelection) -> usize {
     terminations(operation)
         .into_iter()
-        .filter(|end| matches!(end, Termination::ToFace { .. }))
+        .filter(|end| {
+            matches!(
+                end,
+                Termination::ToFace {
+                    source: actual,
+                    ..
+                } if *actual == source
+            )
+        })
         .count()
 }
 
@@ -341,7 +364,7 @@ pub(super) fn indexed_operands(
         label,
         &direction,
     )?;
-    let origin = if extent_value == EXTENT_FROM_TO {
+    let origin = if matches!(extent_value, EXTENT_FROM_TO | EXTENT_FROM_PLANE_DISTANCE) {
         ExtrudeOrigin::Plane(extent_target_plane(source, index, 8, 10, 17)?)
     } else {
         ExtrudeOrigin::ProfilePlane

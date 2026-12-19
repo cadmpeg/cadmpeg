@@ -1827,6 +1827,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     **extent = operation::Extent::One(operation::Side {
         termination: operation::Termination::ToFace {
             native: SELECTION.to_owned(),
+            source: operation::FaceSelection::Surface,
         },
         draft: None,
     });
