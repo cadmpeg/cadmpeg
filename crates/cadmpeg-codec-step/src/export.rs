@@ -447,6 +447,11 @@ pub(crate) struct Builder<'a> {
     failed_helix_fits: BTreeMap<String, &'static str>,
     /// Pcurves omitted because their surface is a fitted helix surface.
     fitted_surface_pcurves: BTreeSet<String>,
+    /// Elliptical cone surfaces written as rational nets, whose u parameter
+    /// is not the stored section angle.
+    elliptical_cone_net_surfaces: BTreeSet<String>,
+    /// Pcurves omitted because their surface is an elliptical cone net.
+    elliptical_cone_net_pcurves: BTreeSet<String>,
     /// Procedural surface constructions written as sampled B-spline
     /// carriers.
     sampled_surfaces: BTreeSet<String>,
@@ -1134,6 +1139,8 @@ impl<'a> Builder<'a> {
             fitted_helix_surfaces: BTreeSet::new(),
             failed_helix_fits: BTreeMap::new(),
             fitted_surface_pcurves: BTreeSet::new(),
+            elliptical_cone_net_surfaces: BTreeSet::new(),
+            elliptical_cone_net_pcurves: BTreeSet::new(),
             sampled_surfaces: BTreeSet::new(),
             sampled_curves: BTreeSet::new(),
             written_analytic_surfaces: Vec::new(),
@@ -4502,6 +4509,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
             .is_some_and(|procedural| self.fitted_helix_surfaces.contains(procedural.id.as_str()))
     }
 
+    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
+        self.elliptical_cone_net_surfaces.contains(surface_id)
+    }
+
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
         self.curve_refs.get(id).copied()
     }
@@ -4706,6 +4717,14 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
 
     fn record_fitted_surface_pcurve(&mut self, id: &'a str) {
         self.fitted_surface_pcurves.insert(id.to_owned());
+    }
+
+    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
+        self.elliptical_cone_net_surfaces.insert(id.to_owned());
+    }
+
+    fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {
+        self.elliptical_cone_net_pcurves.insert(id.to_owned());
     }
 
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str) {
@@ -4966,7 +4985,8 @@ impl Builder<'_> {
             self.loss(
                 StepLossCode::EllipticalConeReduced,
                 format!(
-                    "{elliptical_cones} elliptical cone surface(s) were reduced to circular STEP CONICAL_SURFACE carriers"
+                    "{elliptical_cones} elliptical cone surface(s) state no writable exact net \
+                     and were reduced to circular STEP CONICAL_SURFACE carriers"
                 ),
             );
         }
@@ -5818,6 +5838,15 @@ impl Builder<'_> {
                 format!(
                     "{} pcurve(s) on fitted helix surfaces were not written; the fitted surface does not keep the native profile parameter",
                     self.fitted_surface_pcurves.len()
+                ),
+            );
+        }
+        if !self.elliptical_cone_net_pcurves.is_empty() {
+            self.loss(
+                StepLossCode::PcurveOnEllipticalConeNet,
+                format!(
+                    "{} pcurve(s) on elliptical cone surfaces written as rational nets were not written; the net parameter is not the stored section angle",
+                    self.elliptical_cone_net_pcurves.len()
                 ),
             );
         }

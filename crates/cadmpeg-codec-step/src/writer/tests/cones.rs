@@ -546,3 +546,85 @@ fn a_pcurve_on_a_cone_past_a_right_angle_is_written_in_the_reversed_chart() {
     );
     assert_eq!(decoded.geometry.faces.len(), ir.geometry.faces.len());
 }
+
+/// An unplaced elliptical cone over a writable band is written as its exact
+/// rational net, not reduced to a circular cone.
+#[test]
+fn an_unplaced_elliptical_cone_is_written_as_an_exact_net() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            0.4,
+            0.5,
+        )
+        .unwrap(),
+    ));
+
+    let mut buf = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut buf,
+        StepSchema::Ap214,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    let text = String::from_utf8(buf).expect("STEP text is UTF-8");
+    assert!(
+        text.contains("RATIONAL_B_SPLINE_SURFACE"),
+        "the exact net is written"
+    );
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
+                && loss.message.contains("elliptical cone surface(s)")
+        }),
+        "an unplaced cone with a writable band is not reduced"
+    );
+}
+
+/// A face that reaches the apex of an unplaced elliptical cone still writes
+/// the exact net, with its band end at the apex.
+#[test]
+fn an_elliptical_cone_face_that_reaches_the_apex_is_written_as_an_exact_net() {
+    use cadmpeg_ir::math::portable::Portable;
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    // The front face spans the heights 0 and 10 over the axis; the cone's
+    // apex sits at the height of its lower vertices.
+    let origin_height = 2.0 / 0.5_f64.portable_tan();
+    ir.geometry.surfaces[2].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+        ConeSurface::try_new(
+            Point3::new(0.0, 0.0, origin_height),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+            0.4,
+            0.5,
+        )
+        .unwrap(),
+    ));
+
+    let mut buf = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut buf,
+        StepSchema::Ap214,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    let text = String::from_utf8(buf).expect("STEP text is UTF-8");
+    assert!(
+        text.contains("RATIONAL_B_SPLINE_SURFACE"),
+        "the exact net is written"
+    );
+    assert!(
+        !report.losses.iter().any(|loss| {
+            loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
+                && loss.message.contains("elliptical cone surface(s)")
+        }),
+        "a face that reaches the apex is not reduced"
+    );
+}

@@ -235,6 +235,9 @@ pub(crate) enum StepLossCode {
     /// Pcurves on helix surfaces written as fitted B-spline surfaces, whose
     /// parameters differ from the native ones.
     PcurveOnFittedHelixSurface,
+    /// Pcurves on elliptical cone surfaces written as rational nets, whose
+    /// u parameter is not the stored section angle.
+    PcurveOnEllipticalConeNet,
     /// Assembly occurrences were omitted because the parent has no local product.
     AssemblyOccurrenceOmittedNoParentProduct,
     /// Regions have no shell list and were not written.
@@ -612,6 +615,7 @@ impl StepLossCode {
             }
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
+            Self::PcurveOnEllipticalConeNet => "pcurve.on-elliptical-cone-net",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
                 "assembly.occurrence-omitted-no-parent-product"
             }
@@ -930,6 +934,7 @@ impl StepLossCode {
             | Self::PcurveLocusDiscontinuous
             | Self::PcurveCarrierUnwritable
             | Self::PcurveOnFittedHelixSurface
+            | Self::PcurveOnEllipticalConeNet
             | Self::CoedgePcurveNoGeometry
             | Self::CoedgePcurveNativeMetadata
             | Self::PcurveUseNativeMetadata => LossTaxonomy::PcurveOmitted,
@@ -1163,6 +1168,7 @@ mod tests {
                 "geometry.construction-carrier-not-written",
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
+                "pcurve.on-elliptical-cone-net",
                 "assembly.occurrence-omitted-no-parent-product",
                 "topology.region-no-shell-list",
                 "topology.wire-region-no-connected-edge-set",
