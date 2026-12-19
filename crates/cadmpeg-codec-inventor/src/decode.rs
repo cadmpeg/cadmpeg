@@ -2323,6 +2323,10 @@ fn decode_container<'a>(
                 &results,
                 &joined,
                 &held_bodies,
+                crate::design_v11::omissions::ResultKeys {
+                    history: &feature_history_states,
+                    body_keys: &body_keys,
+                },
                 losses,
             );
             Ok(())
