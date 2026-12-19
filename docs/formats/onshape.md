@@ -206,9 +206,14 @@ A body-details rollback index that the decoder cannot read charges
 geometry. The decoder samples `LINE`, `CIRCLE` and `ELLIPSE` edges. A line takes its
 stored direction as the tangent. A circle takes the tangent from its axis and
 the edge midpoint. An ellipse needs `origin`, `normal`, `majorAxis`,
-`majorRadius` and `minorRadius`, with positive radii; the tangent at the
-midpoint is `-a·y/b` along the major axis plus `b·x/a` along `normal × majorAxis`,
-where `(x, y)` are the midpoint coordinates in that frame. An edge whose
+`majorRadius` and `minorRadius`, with positive radii. In the frame of
+`majorAxis` and `normal × majorAxis`, the tangent at the midpoint `(x, y)` is
+`-a·y/b` along the major axis plus `b·x/a` along the other axis, times the
+traversal sense. The sense is positive when, from the stored start point, the
+parameter angle reaches the midpoint before the end point, and negative
+otherwise. The tangent therefore follows the stored edge traversal for either
+sign of `normal`. A closed ellipse edge, whose start and end points coincide,
+states no traversal and stays unsampled. An edge whose
 geometry the decoder cannot sample charges `topology.edge-geometry-unsampled`,
 and the decoder omits that sample. The note names the missing field, or for a
 curve type without a tangent rule lists the stored curve fields. When a

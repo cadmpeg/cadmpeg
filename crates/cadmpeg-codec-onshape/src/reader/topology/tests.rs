@@ -146,3 +146,40 @@ fn unsupported_curve_types_name_the_stored_fields() {
     assert!(reason.starts_with("BSPLINE input edges have no tangent rule"));
     assert!(reason.contains("degree, type"));
 }
+
+fn ellipse_edge(normal: [f64; 3], from: f64, to: f64) -> Value {
+    let (a, b) = (0.02, 0.01);
+    let at = |angle: f64| [a * angle.cos(), b * angle.sin(), 0.0];
+    json!({
+        "id": "e",
+        "curve": {"type": "ELLIPSE", "origin": topology::point([0.0; 3]),
+            "normal": topology::point(normal), "majorAxis": topology::point([1.0, 0.0, 0.0]),
+            "majorRadius": a, "minorRadius": b},
+        "geometry": {"startPoint": topology::point(at(from)),
+            "endPoint": topology::point(at(to)),
+            "midPoint": topology::point(at(std::f64::consts::FRAC_PI_4))},
+    })
+}
+
+#[test]
+fn ellipse_tangent_follows_the_stored_traversal_for_either_normal_sign() {
+    let (a, b, t) = (0.02, 0.01, std::f64::consts::FRAC_PI_4);
+    let derivative = [-a * t.sin(), b * t.cos(), 0.0];
+    let length = derivative.iter().map(|v| v * v).sum::<f64>().sqrt();
+    let forward = derivative.map(|v| v / length);
+    for normal in [[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]] {
+        let ahead =
+            topology::sample(&ellipse_edge(normal, 0.0, std::f64::consts::FRAC_PI_2)).unwrap();
+        assert_close(ahead.tangent, forward);
+        let back =
+            topology::sample(&ellipse_edge(normal, std::f64::consts::FRAC_PI_2, 0.0)).unwrap();
+        assert_close(back.tangent, forward.map(|v| -v));
+    }
+}
+
+#[test]
+fn a_closed_ellipse_edge_stays_unsampled() {
+    let error =
+        topology::sample(&ellipse_edge([0.0, 0.0, 1.0], 0.0, std::f64::consts::TAU)).unwrap_err();
+    assert!(error.contains("traversal direction"), "{error}");
+}

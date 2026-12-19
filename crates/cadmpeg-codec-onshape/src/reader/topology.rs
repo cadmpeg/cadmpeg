@@ -1008,11 +1008,27 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
             };
             let (a, b) = (radius("majorRadius")?, radius("minorRadius")?);
             let minor = cross(normal, major);
-            let offset = sub(mid, center);
             let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-            let (x, y) = (dot(offset, major), dot(offset, minor));
-            // d/dt (a cos t, b sin t) with cos t = x / a and sin t = y / b.
-            let (along_major, along_minor) = (-a * y / b, b * x / a);
+            let local = |point: [f64; 3]| {
+                let offset = sub(point, center);
+                (dot(offset, major), dot(offset, minor))
+            };
+            let scale = [start, mid, end, center]
+                .iter()
+                .flatten()
+                .map(|n| n.abs())
+                .fold(1.0_f64, f64::max);
+            let gap = sub(end, start);
+            if dot(gap, gap).sqrt() <= 1e-9 * scale {
+                return Err("a closed ellipse edge does not state its traversal direction".into());
+            }
+            let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);
+            let turn = |from: f64, to: f64| (to - from).rem_euclid(std::f64::consts::TAU);
+            let (from, to) = (angle(local(start)), angle(local(end)));
+            let (x, y) = local(mid);
+            let forward = turn(from, angle((x, y))) < turn(from, to);
+            let sense = if forward { 1.0 } else { -1.0 };
+            let (along_major, along_minor) = (-sense * a * y / b, sense * b * x / a);
             unit([0, 1, 2].map(|i| along_major * major[i] + along_minor * minor[i]))?
         }
         other => {
