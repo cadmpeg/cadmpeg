@@ -6,13 +6,16 @@ use cadmpeg_core::{decode::DecodeContext, CodecError};
 
 use super::super::{
     body_result, feature_result, resolve_property, result::FeatureResult, FeatureFamily,
-    PmDcFeature, PmDcFeatureLabel, ProjectionIndex,
+    PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, ProjectionIndex,
 };
 use crate::sketch::read::ReadSketch;
-
-pub(super) mod evidence;
+use std::collections::BTreeMap;
 
 use super::controls::{self, NativeReason};
+use super::ResolvedSelection;
+
+pub(super) mod evidence;
 
 pub(in crate::feature) fn project<'a>(
     ctx: &DecodeContext<'_>,
@@ -29,6 +32,7 @@ pub(in crate::feature) fn project<'a>(
             Ok(law_loss) => pending_loss = law_loss,
             Err(reason) => {
                 losses.push(reason.note());
+                resolve_refused_selections(source, label, index, family);
                 return None;
             }
         },
@@ -40,6 +44,7 @@ pub(in crate::feature) fn project<'a>(
                     loss.message = format!("{} Feature {}.", loss.message, source.id());
                 }
                 losses.push(loss);
+                resolve_refused_selections(source, label, index, family);
                 return None;
             }
             Err(Refusal::Codec(error)) => return Some(Err(error)),
@@ -461,6 +466,177 @@ pub(super) fn zero_control(
 ) -> bool {
     property.identity.type_id.as_str() == crate::pmdc::type_id_string(type_id)
         && matches!(property.kind, crate::feature::PmDcFeaturePropertyKind::Enumeration { family: crate::feature::PmDcFeatureEnumFamily::Auxiliary, type_value, value: 0 } if type_value == expected_type)
+}
+
+/// Resolve the selections of a refused sweep or solid loft through the
+/// profile joins, and keep each resolved read by the id of the selection
+/// record that states it. The design projection emits a resolved read where
+/// the join holds and keeps the selection unread where it does not, so a
+/// read is kept only under the joins an admitted operand uses.
+fn resolve_refused_selections(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    index: &ProjectionIndex<'_>,
+    family: FeatureFamily,
+) {
+    let token = source.identity.segment_token.as_str();
+    let sketches = participant_sketches(source, label, index);
+    // The profile joins append the loops they discover to the sketch profile
+    // tables; restore them so a refused operand leaves no side effect on the
+    // selections of later features.
+    let added = index.profiles.added_loops();
+    let mut reads = index.selection_reads.borrow_mut();
+    match family {
+        FeatureFamily::Sweep => {
+            // The section is the first selection of the slot-0 boundary patch.
+            if let Some(record) =
+                crate::feature::slot_property(source, 0, index).and_then(|boundary| {
+                    let PmDcFeaturePropertyKind::References {
+                        family: PmDcFeatureReferenceFamily::BoundaryPatch,
+                        items,
+                    } = &boundary.kind
+                    else {
+                        return None;
+                    };
+                    items
+                        .references()
+                        .first()
+                        .and_then(|item| resolve_property(token, item.index(), index))
+                })
+            {
+                resolve_profile_selection(record, token, &sketches, index, &mut reads);
+            }
+            // The path, and the guide rail of slot 11.
+            for slot in [1, 11] {
+                if let Some(record) = crate::feature::slot_property(source, slot, index) {
+                    resolve_path_selection(record, token, &sketches, index, &mut reads, slot == 1);
+                }
+            }
+        }
+        FeatureFamily::Loft => {
+            // The sections of slot 0, and the guide rails or the centre line
+            // of slot 7.
+            for slot in [0, 7] {
+                let Some(list) = crate::feature::slot_property(source, slot, index) else {
+                    continue;
+                };
+                let PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::LoftSections,
+                    items,
+                } = &list.kind
+                else {
+                    continue;
+                };
+                for member in items.references() {
+                    let Some(record) = resolve_property(token, member.index(), index) else {
+                        continue;
+                    };
+                    if slot == 0 {
+                        resolve_profile_selection(record, token, &sketches, index, &mut reads);
+                    } else {
+                        resolve_path_selection(record, token, &sketches, index, &mut reads, false);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    index.profiles.restore_added_loops(added);
+}
+
+/// The kernel-entity link ordinal of a selection record that states a
+/// zero-value selection over a keyed wire.
+fn selection_link_ordinal(record: &PmDcFeatureProperty) -> Option<u32> {
+    let link = match record.kind {
+        PmDcFeaturePropertyKind::ProfileSelection {
+            entity_link,
+            value: 0,
+        } => entity_link,
+        PmDcFeaturePropertyKind::LoftSection {
+            entity_link,
+            value: 0,
+            map_value: 0,
+            ..
+        } => entity_link,
+        _ => return None,
+    };
+    if link.index() == 0 {
+        return None;
+    }
+    link.record_ordinal()
+}
+
+/// Whether a loft-section record states a sketch wire, so that its keyed wire
+/// can join to the curves of a consumed sketch. A face-loop section stores its
+/// own source index, and source index 1 cannot be told apart from a sketch
+/// wire, so both forms stay unresolved.
+fn states_sketch_wire(record: &PmDcFeatureProperty) -> bool {
+    let PmDcFeaturePropertyKind::LoftSection { source_value, .. } = record.kind else {
+        return true;
+    };
+    source_value == 1 && record.header.source_index != 1
+}
+
+/// Resolve a section selection to the sketch region its keyed wire bounds in
+/// one consumed planar sketch, under the boundary-patch join. A selection
+/// that no consumed sketch resolves, or that two resolve, stays unresolved.
+fn resolve_profile_selection(
+    record: &PmDcFeatureProperty,
+    token: &str,
+    sketches: &[(u32, &ReadSketch)],
+    index: &ProjectionIndex<'_>,
+    reads: &mut BTreeMap<String, ResolvedSelection>,
+) {
+    if !states_sketch_wire(record) {
+        return;
+    }
+    let Some(link) = selection_link_ordinal(record) else {
+        return;
+    };
+    let mut found = sketches
+        .iter()
+        .filter_map(|(ordinal, sketch)| index.profiles.regions(token, *ordinal, sketch, &[link]));
+    let Some(read) = found.next() else {
+        return;
+    };
+    if found.next().is_some() {
+        return;
+    }
+    reads.insert(record.id(), ResolvedSelection::Profile(read));
+}
+
+/// Resolve a path selection to the whole sketch curves its keyed wire runs
+/// along in one consumed sketch. A sweep path also keeps its stored straight
+/// wire edges when they join no sketch curve; a guide rail or centre line
+/// keeps only the sketch curve join. Any other wire stays unresolved.
+fn resolve_path_selection(
+    record: &PmDcFeatureProperty,
+    token: &str,
+    sketches: &[(u32, &ReadSketch)],
+    index: &ProjectionIndex<'_>,
+    reads: &mut BTreeMap<String, ResolvedSelection>,
+    allow_wire: bool,
+) {
+    if !states_sketch_wire(record) {
+        return;
+    }
+    let Some(link) = selection_link_ordinal(record) else {
+        return;
+    };
+    let Some(path) = index
+        .profiles
+        .selected_path(token, link, record.id(), sketches)
+    else {
+        return;
+    };
+    let keep = match &path.reference {
+        crate::feature::operation::PathRead::Curves { .. } => true,
+        crate::feature::operation::PathRead::Wire { .. } => allow_wire,
+        crate::feature::operation::PathRead::Native(_) => false,
+    };
+    if keep {
+        reads.insert(record.id(), ResolvedSelection::Path(path.reference));
+    }
 }
 
 #[cfg(test)]

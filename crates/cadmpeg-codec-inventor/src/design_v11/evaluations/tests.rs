@@ -234,6 +234,7 @@ fn project_with_evidence(
         &crate::feature::FeatureInventory::default(),
         super::super::ParameterRecords::default(),
         reads,
+        &std::collections::BTreeMap::new(),
         &mut losses,
     )
     .expect("projection");

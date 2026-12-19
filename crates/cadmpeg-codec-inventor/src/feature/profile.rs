@@ -643,6 +643,23 @@ impl<'a> ProfileIndex<'a> {
         }
     }
 
+    /// The loops that resolved selections appended to the sketch profile
+    /// tables, so a caller that resolves selections outside the admitted
+    /// operand flow can restore them and leave no side effect.
+    pub(in crate::feature) fn added_loops(
+        &self,
+    ) -> HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>> {
+        self.added.borrow().clone()
+    }
+
+    /// Restore the appended loops that `added_loops` returned.
+    pub(in crate::feature) fn restore_added_loops(
+        &self,
+        added: HashMap<String, Vec<Vec<crate::sketch::read::CurveUse>>>,
+    ) {
+        *self.added.borrow_mut() = added;
+    }
+
     fn remember_regions(
         sketch: &cadmpeg_ir::design::ids::SketchId,
         regions: &[LoopRegion],

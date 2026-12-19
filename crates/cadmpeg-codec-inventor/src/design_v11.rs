@@ -72,6 +72,10 @@ pub(crate) fn project(
     features: &crate::feature::FeatureInventory,
     records: ParameterRecords<'_>,
     reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<
+        String,
+        crate::feature::loft_sweep::ResolvedSelection,
+    >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     let parameters = records.parameters;
@@ -79,7 +83,15 @@ pub(crate) fn project(
     project_history(ctx, ir, reads, has_rules, losses)?;
     parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads)?);
-    finish(ctx, ir, features, parameters, reads, losses)
+    finish(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )
 }
 
 fn finish(
@@ -88,6 +100,10 @@ fn finish(
     features: &crate::feature::FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
     reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<
+        String,
+        crate::feature::loft_sweep::ResolvedSelection,
+    >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
@@ -103,8 +119,24 @@ fn finish(
         reads,
         losses,
     )?;
-    loft::project(ctx, ir, features, parameters, reads.parameters, losses)?;
-    sweep::project(ctx, ir, features, parameters, reads.parameters, losses)?;
+    loft::project(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )?;
+    sweep::project(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,

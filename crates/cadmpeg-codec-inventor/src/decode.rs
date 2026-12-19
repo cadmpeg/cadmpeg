@@ -898,6 +898,10 @@ fn decode_container<'a>(
         .as_mut()
         .map(|projected| std::mem::take(&mut projected.operations))
         .unwrap_or_default();
+    let projected_selection_reads = projected
+        .as_mut()
+        .map(|projected| std::mem::take(&mut projected.selection_reads))
+        .unwrap_or_default();
     let mut results = projected
         .as_mut()
         .map(|projected| std::mem::take(&mut projected.results))
@@ -2097,6 +2101,7 @@ fn decode_container<'a>(
                     tables: &design_inventory.parameter_tables,
                 },
                 reads,
+                &projected_selection_reads,
                 losses,
             )?;
             if let Some(projected) = &projected {
@@ -2296,6 +2301,7 @@ struct ProjectedDesign {
     parameters: Vec<crate::design::ReadParameter>,
     sketches: crate::sketch::SketchProjection,
     operations: crate::feature::operation::Operations,
+    selection_reads: BTreeMap<String, crate::feature::loft_sweep::ResolvedSelection>,
     nodes: Vec<crate::feature::node::Node>,
     results: Vec<crate::feature::result::FeatureResult>,
     feature_options:
@@ -2381,6 +2387,7 @@ fn project_design(
         parameters: parameters.reads,
         sketches,
         operations: features.operations,
+        selection_reads: features.selection_reads,
         nodes,
         results: features.results,
         feature_options: features.feature_options,

@@ -16,7 +16,7 @@ use crate::loss::InventorLossCode;
 
 mod body;
 mod recorded;
-mod selections;
+pub(super) mod selections;
 mod swept;
 
 pub(super) use selections::{edge_witness, projected_source};

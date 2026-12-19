@@ -58,6 +58,18 @@ pub(crate) fn retained_control_losses(
     losses
 }
 
+/// A selection of a refused loft or sweep that the profile joins resolved.
+/// The design projection keys these reads by the id of the selection record
+/// that states them, and emits a read where the join holds.
+#[derive(Clone)]
+pub(crate) enum ResolvedSelection {
+    /// The sketch profile that the selection's keyed wire bounds.
+    Profile(super::maps::ProfileRead),
+    /// The path that the selection's keyed wire runs along: whole sketch
+    /// curves, or the stored straight wire edges.
+    Path(super::operation::PathRead),
+}
+
 /// The losses for sweeps whose path joins no sketch curve: the selected wire
 /// needs a complete directed sketch curve or input body edge join. A wire of
 /// straight edges keeps its stored edges as witnessed picks; any other wire
