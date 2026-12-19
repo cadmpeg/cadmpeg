@@ -637,10 +637,12 @@ fn profile_corners(
 }
 
 /// The surface extrusion extents that the format model defines: one side from
-/// the profile plane, through all or to a plane face; or from a start face to
-/// an end face, where the travel direction crosses both planes and the travel
-/// line through every profile point meets the start plane before the end
-/// plane by more than [`EPS_FACE_GAP`]. The distance between the two meeting
+/// the profile plane, a fixed distance, through all, or to a plane face; or
+/// from a start face to an end face, where the travel direction crosses both
+/// planes and the travel line through every profile point meets the start
+/// plane before the end plane by more than [`EPS_FACE_GAP`]. A fixed distance
+/// runs the slot-4 length along the travel from the profile plane; a nonzero
+/// taper angle keeps the record native. The distance between the two meeting
 /// points is affine in the profile point, so the corners of the profile
 /// curve boxes bound it. Without profile corners, parallel planes are ordered
 /// at the start plane origin, where their point-independent gap is exact.
@@ -650,10 +652,14 @@ fn surface_extent(
     travel: &UnitVector3,
     profile_corners: impl FnOnce() -> Option<Vec<Vector3>>,
 ) -> bool {
-    let Extent::One(Side { termination, .. }) = extent else {
+    let Extent::One(Side {
+        termination, draft, ..
+    }) = extent
+    else {
         return false;
     };
     match (origin, termination) {
+        (ExtrudeOrigin::ProfilePlane, Termination::Blind(_)) if draft.is_none() => true,
         (
             ExtrudeOrigin::ProfilePlane,
             Termination::ThroughAll

@@ -149,6 +149,7 @@ fn placed_extent_extrusion(
             symmetric,
             solid_input: SolidInput::None,
             plane_side_assumed: false,
+            slot_count: 30,
         },
         slots,
         extra,
@@ -171,6 +172,9 @@ struct ExtentCase {
     /// The terminating plane states no side of the profile plane, so the
     /// stored reverse Boolean supplies the travel.
     plane_side_assumed: bool,
+    /// Property slots of the feature record, at least the highest slot in
+    /// use plus one and at least 30.
+    slot_count: usize,
 }
 
 /// Where the solid extrusion that stores the slot-14 wrapper stands in the
@@ -225,6 +229,7 @@ fn build_extent_extrusion(
         symmetric,
         solid_input,
         plane_side_assumed,
+        slot_count,
     } = case;
     let raw_parameters = vec![
         raw_parameter(70),
@@ -467,7 +472,14 @@ fn build_extent_extrusion(
         },
     ];
     all_slots.extend_from_slice(slots);
-    let feature = test_feature(100, 30, &all_slots);
+    let slot_count = slot_count.max(
+        all_slots
+            .iter()
+            .map(|(slot, _)| *slot + 1)
+            .max()
+            .unwrap_or(0),
+    );
+    let feature = test_feature(100, slot_count, &all_slots);
     let label = test_label(
         100,
         5,
@@ -1328,6 +1340,7 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
         symmetric: false,
         solid_input: SolidInput::None,
         plane_side_assumed: false,
+        slot_count: 30,
     };
     let reversed = || {
         vec![test_property(

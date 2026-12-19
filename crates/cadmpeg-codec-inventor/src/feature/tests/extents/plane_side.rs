@@ -49,6 +49,7 @@ fn extent_to_plane_without_a_side_keeps_the_reverse_boolean() {
         symmetric: false,
         solid_input: SolidInput::None,
         plane_side_assumed: true,
+        slot_count: 30,
     };
     let feature = build_extent_extrusion(
         case,
@@ -77,6 +78,7 @@ fn extent_to_plane_slanted_keeps_the_stored_direction_with_a_loss() {
         symmetric: false,
         solid_input: SolidInput::None,
         plane_side_assumed: true,
+        slot_count: 30,
     };
     let feature = build_extent_extrusion(
         case,
