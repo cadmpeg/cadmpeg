@@ -17,6 +17,7 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingSheetDimensionsUnread,
     DrawingContentUnread,
     DrawingCurveUnread,
+    DrawingCurveSegmentsUnread,
     DrawingCurveEdgeUnread,
     DrawingCurveAssumed,
     DrawingCurveOwnerUnread,
@@ -36,6 +37,7 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingViewXDirectionUnread,
     DrawingViewDerivationUnread,
     DrawingViewProjectionUnread,
+    DrawingViewProjectionAssumed,
     DrawingViewModelUnread,
     DrawingViewOwnerUnread,
     DrawingViewScaleUnread,
@@ -227,6 +229,10 @@ impl SolidEdgeLossCode {
                 "drawing.view-derivation-unread",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::DrawingViewProjectionAssumed => (
+                "drawing.view-projection-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::DrawingViewProjectionUnread => (
                 "drawing.view-projection-unread",
                 LossTaxonomy::DecodeDiagnostic,
@@ -245,6 +251,10 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::DrawingCurveUnread => ("drawing.curve-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveSegmentsUnread => (
+                "drawing.curve-segments-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::DrawingCurveEdgeUnread => {
                 ("drawing.curve-edge-unread", LossTaxonomy::DecodeDiagnostic)
             }

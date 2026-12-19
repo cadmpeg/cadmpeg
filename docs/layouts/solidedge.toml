@@ -3453,14 +3453,14 @@ source = "spec"
 anchor = "The view curve table"
 
 [[record.field]]
-name = "reserved"
+name = "parameter_start"
 offset = 33
 type = "f64"
 source = "spec"
 anchor = "The view curve table"
 
 [[record.field]]
-name = "length"
+name = "parameter_end"
 offset = 41
 type = "f64"
 source = "spec"
@@ -4068,6 +4068,145 @@ offset = 628
 type = "u32"
 source = "spec"
 anchor = "the end reference is at byte 628"
+
+[[record]]
+name = "drawing_preference_value"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+section = "14.4"
+anchor = "The following value suffix has this layout:"
+size = 16
+
+[[record.field]]
+name = "identifier"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "| 0 | `u32` property identifier |"
+
+[[record.field]]
+name = "flag"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "| 4 | `u32` property flag |"
+
+[[record.field]]
+name = "kind"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "| 8 | `u32` value type, `6` for the projection preference |"
+
+[[record.field]]
+name = "value"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "| 12 | `u32` value, `0` for first angle and `1` for third angle |"
+
+[[record]]
+name = "drawing_typed_relation"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+section = "14.4"
+anchor = "A `CLSID_JDraftTypedRelation` connects a model occurrence to a view through"
+size = 28
+
+[[record.field]]
+name = "source"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "| 16 | `u32` source object reference |"
+
+[[record.field]]
+name = "target"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "| 20 | `u32` target object reference |"
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "| 0 | 16 unresolved bytes |"
+
+[[record.gap]]
+offset = 24
+size = 4
+note = "| 24 | 4 unresolved bytes |"
+
+[[record]]
+name = "drawing_model_occurrence"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+section = "14.4"
+anchor = "The `CLSID_JModelOccurrence` body starts with 16 bytes followed by a `u32`"
+size = 20
+
+[[record.field]]
+name = "site"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "`JSite` reference at offset 16."
+
+[[record.gap]]
+offset = 0
+size = 16
+note = "The `CLSID_JModelOccurrence` body starts with 16 bytes followed by a `u32`"
+
+[[record]]
+name = "drawing_dimension_legacy_header"
+kind = "byte"
+size = 136
+section = "14.5"
+anchor = "The shortened linear prefix stores"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+[[record.gap]]
+offset = 0
+size = 116
+note = "Shortened prefix fields remain unresolved."
+[[record.field]]
+name = "count"
+offset = 116
+type = "u32"
+source = "spec"
+anchor = "The shortened linear prefix stores"
+[[record.field]]
+name = "member"
+offset = 120
+type = "u32"
+source = "spec"
+anchor = "the member reference at 120"
+[[record.gap]]
+offset = 124
+size = 12
+note = "Shortened prefix fields remain unresolved."
+[[record]]
+name = "drawing_dimension_legacy_end"
+kind = "byte"
+size = 117
+section = "14.5"
+anchor = "Its second definition point is an f64 pair"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+[[record.gap]]
+offset = 0
+size = 101
+note = "The numeric base precedes the second definition point."
+[[record.field]]
+name = "x"
+offset = 101
+type = "f64"
+source = "spec"
+anchor = "base plus 101 and 109"
+[[record.field]]
+name = "y"
+offset = 109
+type = "f64"
+source = "spec"
+anchor = "base plus 101 and 109"
 
 [[record]]
 name = "assembly_planar_short"

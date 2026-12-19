@@ -1468,8 +1468,8 @@ Parsed by:
 | 9 | 8 | `y` | `f64` | little | spec | The view curve table |
 | 17 | 8 | `dx` | `f64` | little | spec | The view curve table |
 | 25 | 8 | `dy` | `f64` | little | spec | The view curve table |
-| 33 | 8 | `reserved` | `f64` | little | spec | The view curve table |
-| 41 | 8 | `length` | `f64` | little | spec | The view curve table |
+| 33 | 8 | `parameter_start` | `f64` | little | spec | The view curve table |
+| 41 | 8 | `parameter_end` | `f64` | little | spec | The view curve table |
 | 49 | 1 | `flag` | `u8` | little | spec | The view curve table |
 | 50 | 4 | `edge` | `u32` | little | spec | Each primary record ends with its u32 model identifier |
 
@@ -1716,6 +1716,85 @@ Unstated regions:
 
 - `0..600` (600 B): Unstated fields after the section list.
 - `604..628` (24 B): Unstated fields between scale references.
+
+## `drawing_preference_value`
+
+Spec §14.4 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `identifier` | `u32` | little | spec | \| 0 \| `u32` property identifier \| |
+| 4 | 4 | `flag` | `u32` | little | spec | \| 4 \| `u32` property flag \| |
+| 8 | 4 | `kind` | `u32` | little | spec | \| 8 \| `u32` value type, `6` for the projection preference \| |
+| 12 | 4 | `value` | `u32` | little | spec | \| 12 \| `u32` value, `0` for first angle and `1` for third angle \| |
+
+## `drawing_typed_relation`
+
+Spec §14.4 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `source` | `u32` | little | spec | \| 16 \| `u32` source object reference \| |
+| 20 | 4 | `target` | `u32` | little | spec | \| 20 \| `u32` target object reference \| |
+
+Unstated regions:
+
+- `0..16` (16 B): | 0 | 16 unresolved bytes |
+- `24..28` (4 B): | 24 | 4 unresolved bytes |
+
+## `drawing_model_occurrence`
+
+Spec §14.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `site` | `u32` | little | spec | `JSite` reference at offset 16. |
+
+Unstated regions:
+
+- `0..16` (16 B): The `CLSID_JModelOccurrence` body starts with 16 bytes followed by a `u32`
+
+## `drawing_dimension_legacy_header`
+
+Spec §14.5 · layout: byte offsets · size: 136 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 116 | 4 | `count` | `u32` | little | spec | The shortened linear prefix stores |
+| 120 | 4 | `member` | `u32` | little | spec | the member reference at 120 |
+
+Unstated regions:
+
+- `0..116` (116 B): Shortened prefix fields remain unresolved.
+- `124..136` (12 B): Shortened prefix fields remain unresolved.
+
+## `drawing_dimension_legacy_end`
+
+Spec §14.5 · layout: byte offsets · size: 117 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 101 | 8 | `x` | `f64` | little | spec | base plus 101 and 109 |
+| 109 | 8 | `y` | `f64` | little | spec | base plus 101 and 109 |
+
+Unstated regions:
+
+- `0..101` (101 B): The numeric base precedes the second definition point.
 
 ## `assembly_planar_short`
 

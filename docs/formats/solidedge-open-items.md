@@ -256,46 +256,82 @@ the opaque prefix and name-extension fields.
 ### DR-1260. Drawing view frame and document reference
 
 **Question.** Which fields store the rotation angle, principal-view code,
-projection angle and model reference?
+view-specific projection controls and model occurrence placement?
 
 **Known.** The view table prefix stores the model-axis direction and X
 direction. The X vector specifies rotation in the view plane.
 The drawing view prefix stores two byte-counted UTF-16LE strings, sheet
 position and scale. Kind pairs 5/7 and 4/6 select detail and section
 derivations. Parent references, detail circles and section planes remain
-unresolved. Companion relation records do not establish a unique
-view-to-model relation.
+unresolved. The document preference names first or third angle. A typed
+relation binds a model occurrence to a view through class-qualified
+references at body offsets 16 and 20. The occurrence names its document
+site at body offset 16. View-specific projection overrides and the model
+occurrence placement remain unresolved.
 
 **Need.** Save views with separate changes to rotation angle, principal
-view, projection angle and model reference. Compare the drawing view,
-view table and relation fields to identify each selector.
+view, projection angle and model occurrence placement. Compare the drawing
+view, document preference, view table and relation fields to identify each
+selector and the scope of the projection preference.
 
 ### DR-1254. Dimension display and attachment
 
-**Question.** Which fields select the angular display sector, aligned direction, display override, absolute text position and graphic members other than edges?
+**Question.** Which fields select the angular display sector, aligned direction, display override, the text anchor in sheet coordinates and graphic members other than edges?
 
-**Known.** `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. The measured angle can differ from the displayed supplementary angle. Radius and diameter anchors store the centre; angular anchors store one line endpoint. The diameter definition points, the remaining angular line endpoints and the radius circumference point have no settled field mapping. Absolute text centres remain unresolved for all three kinds. An edge broker identifier selects a primary decoded curve when it has one match in the owning view's directly referenced curve table. Repeated identifiers and segmented conics keep a native identifier target. Aligned display text can round the measured distance. The owning view, the attached model edges, the text offset and the sheet frame of key points are settled in section 14.5. The text offset is an f32 pair at body offset 63 and 67. A translation along x changes offset 63 and sets bit 3 of body byte 5. No translation along y was compared. The radius prefix is four bytes shorter; the shift position is between offset 31 and offset 132, so the radius text offset position is unresolved. No f32 or f64 in the body equals the text centre or the dimension-line position. Every member association in the compared records targets a `CLSID_EdgeBroker` with one model identifier. A diameter and a radius record on the same circle name the same member association.
+**Known.** The shortened linear prefix has a nonzero reference count at body offset 116, a member reference at 120 and 38-byte entries from 136. The numeric base follows the entries. Its measured value and first definition point use numeric offsets 0 and 16/24; the second definition point uses 101/109. Its text-offset fields and the omitted prefix region remain unresolved. `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. The measured angle can differ from the displayed supplementary angle. Radius and diameter anchors store the centre; angular anchors store one line endpoint. The diameter definition points, the remaining angular line endpoints and the radius circumference point have no settled field mapping. Absolute text centres remain unresolved for all three kinds. An edge broker identifier selects a primary decoded curve when it has one match in the owning view's directly referenced curve table. Repeated identifiers and segmented conics keep a native identifier target. Aligned display text can round the measured distance. The owning view, the attached model edges, the text offset and the sheet frame of key points are settled in section 14.5. The text offset is an f32 pair at body offset 63 and 67. A translation along x changes offset 63 and sets bit 3 of body byte 5. No translation along y was compared. The radius prefix is four bytes shorter; the shift position is between offset 31 and offset 132, so the radius text offset position is unresolved. No f32 or f64 in the body equals the text centre or the dimension-line position. Every member association in the compared records targets a `CLSID_EdgeBroker` with one model identifier. A diameter and a radius record on the same circle name the same member association.
 
-**Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. Move only the text along the sheet y axis by a known distance and compare offsets 63 and 67. Repeat the x and y moves on a radius dimension and read each f32 in the prefix. Attach dimensions to a view vertex, a silhouette line and a sketch line drawn on the sheet. Read the member association target class and, for an edge broker, the identifier count and identifiers. Compare a repeated primary edge identifier with its picked segment to select one decoded curve.
+**Need.** Keep the definition points fixed and move only the text in separate sheet x and y translations. Compare the dimension body, referenced coordinate systems and text-style records. Test a text anchor derived from the definition points, dimension-line distance, text offset and style metrics against the exported text midpoint. Save linear dimensions with separate nonzero x and y text offsets in both prefix forms. Compare the shortened prefix and the current prefix to locate the omitted region and each text-offset field. Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. Move only the text along the sheet y axis by a known distance and compare offsets 63 and 67. Repeat the x and y moves on a radius dimension and read each f32 in the prefix. Attach dimensions to a view vertex, a silhouette line and a sketch line drawn on the sheet. Read the member association target class and, for an edge broker, the identifier count and identifiers. Compare a repeated primary edge identifier with its picked segment to select one decoded curve.
 
 **Note.** In the compared radius and diameter records on one circle, radius bytes 31 to 131 and diameter bytes 31 to 135 are zero, so every shift position in that range aligns the two prefixes. For the radius shift, give both records nonzero text offsets, compare the 152-byte radius prefix with the 156-byte diameter prefix byte by byte, and report the first offset after which the radius bytes equal the diameter bytes four positions later.
 
 ### DR-1255. Drawing curve selectors and table ownership
 
 **Question.** Which selectors store weights, closed spline forms, secondary
-curve styles and indirect view ownership?
+curve styles, whole-curve display state and indirect view ownership?
 
 **Known.** Primary tables store lines, full and segmented conics, circular arcs
 and polynomial splines. A secondary counted list stores silhouette curves,
 model face identifiers and trailing selectors. Hidden secondary lines have
 a distinct flag. Direct class-qualified view references select candidate owners.
-Auxiliary words, secondary selectors and indirect ownership remain unresolved.
+Auxiliary words, secondary selectors and indirect ownership remain unresolved. Selector 6 stores display bytes and interval limits; further clipping within a displayed line interval remains unresolved.
+The final selector is the whole-curve display candidate: `drawing_curve_line.flag`,
+`drawing_arc.flag`, `drawing_curve_circle.flag2` and
+`drawing_spline_tail.flag3` in the layout table. The candidate comparison has
+258 matched curves and 21 unmatched curves:
 
-**Need.** Keep geometry fixed and change hidden-edge display, line style and
-width separately. Read the complete primary and secondary sequences, their
+| Final selector | Matched | Unmatched |
+|---|---:|---:|
+| 1 | 223 | 0 |
+| 2 | 23 | 0 |
+| 3 | 5 | 0 |
+| 4 | 0 | 20 |
+| 6 | 7 | 1 |
+
+The 16 curves under investigation comprise 12 lines and four splines with
+selector 4. The other four selector-4 curves are lines. The unmatched
+selector-6 curve is a displayed line interval. For the spline candidates,
+`drawing_spline_tail.flag` is 0, `polynomial` is 1, `flag2` is 1 and
+`closed` is 0 in all four unmatched and all 20 matched splines. These fields
+do not separate the two groups. Selector 4 separates the unmatched whole
+curves, but the hidden-edge and suppressed-display meanings remain unresolved.
+The decoder retains its assumed undrawn state until a controlled display
+change establishes the selector meaning.
+
+**Need.** Keep geometry fixed and change hidden-edge display, whole-curve
+suppression, line style and width separately. Compare the final selector
+with the display controls independently of the curve geometry. Add an occluder across the middle of a line and compare
+the interval limits, display bytes and later visibility records. Read the complete primary and secondary sequences, their
 selector bytes, and the referenced style objects across all clusters. Change
 only spline closure, then rational weights, and compare pole, knot and tail
 fields. Use separate views with repeated geometry to compare ownership routes.
+
+### DR-1272. View-table prefix boundaries
+
+**Question.** Which prefix fields select the start of the counted curve sequence?
+
+**Known.** The view-table layout has an unresolved region after the two orientation vectors and before the curve count. An extended prefix ends with an all-ones sentinel. The decoder uses this sentinel as an assumed boundary when the fixed count cannot fit the remaining bytes. The curve grammar includes lines, conics, arcs and polynomial splines. The secondary sequence adds two selector bytes to each curve record.
+
+**Need.** Keep the model and view orientation fixed. Change the view display mode and model reference separately. Compare the prefix fields and the boundaries of both curve sequences.
 
 ### DR-1283. Extrusion profile combination rule
 
