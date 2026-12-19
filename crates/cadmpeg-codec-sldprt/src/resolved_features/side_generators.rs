@@ -1000,6 +1000,24 @@ impl SideGenerators {
             .collect()
     }
 
+    /// Each generator that `to` maps to another entity, as that entity; a
+    /// face whose generators become one entity keeps it once.
+    pub(crate) fn redirect(
+        mut self,
+        to: impl Fn(&SketchEntityId) -> Option<SketchEntityId>,
+    ) -> Self {
+        for entities in self.by_face.values_mut() {
+            for entity in entities.iter_mut() {
+                if let Some(kept) = to(entity) {
+                    *entity = kept;
+                }
+            }
+            let mut seen = HashSet::new();
+            entities.retain(|entity| seen.insert(entity.clone()));
+        }
+        self
+    }
+
     pub(crate) fn retain_stated(mut self, stated: impl Fn(&SketchEntityId) -> bool) -> Self {
         self.by_face
             .retain(|_, entities| matches!(entities.as_slice(), [one] if stated(one)));

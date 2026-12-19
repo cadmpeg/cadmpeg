@@ -412,15 +412,6 @@
                 "output": {
                   "body": {
                     "kind": "solid"
-                  },
-                  "boolean": {
-                    "kind": "apply",
-                    "op": {
-                      "kind": "join"
-                    },
-                    "targets": {
-                      "kind": "all"
-                    }
                   }
                 },
                 "profile": {
@@ -488,15 +479,6 @@
                 "output": {
                   "body": {
                     "kind": "solid"
-                  },
-                  "boolean": {
-                    "kind": "apply",
-                    "op": {
-                      "kind": "join"
-                    },
-                    "targets": {
-                      "kind": "all"
-                    }
                   }
                 },
                 "profile": {
@@ -8198,6 +8180,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -8903,7 +8888,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -10575,7 +10560,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "1f99c6f6844e3e6ace944812f7706b6fcf55d71e130dc1308d950c7815598b8f",
+    "content_digest": "8047564d39eec528695ccaae5bdc72af72ce45f2691d3b049f961b6df624dfe2",
     "decode_digest": "f2a240e49d2467188b681cb52c508b397d517528884522c4c3824456ff66054a",
     "file_digests": {},
     "retained_records": {},
