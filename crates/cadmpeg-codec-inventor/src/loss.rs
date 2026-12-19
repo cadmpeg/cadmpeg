@@ -501,6 +501,11 @@ pub(crate) enum InventorLossCode {
     /// records: the join that states the occurrence the feature changes and
     /// the coordinates of its changed solid is not established.
     AssemblyFeatureNative,
+    /// An assembly sketch that a face-placement record names stays in the
+    /// native records with its entities and constraints: the sketch sits on a
+    /// face of a body, and the join from that face to a transferred occurrence
+    /// is not established (AS-05).
+    AssemblySketchFaceNative,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -861,6 +866,7 @@ impl InventorLossCode {
             Self::AssemblyConstraintLimitsNative => "assembly.constraint-limits-native",
             Self::AssemblyConstraintNotSatisfied => "assembly.constraint-not-satisfied",
             Self::AssemblyFeatureNative => "assembly.feature-native",
+            Self::AssemblySketchFaceNative => "assembly.sketch-face-native",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -1144,7 +1150,8 @@ impl InventorLossCode {
             Self::AssemblyConstraintKindNative
             | Self::AssemblyConstraintOperandsNative
             | Self::AssemblyConstraintLimitsNative
-            | Self::AssemblyFeatureNative => LossTaxonomy::FeatureHistoryRetained,
+            | Self::AssemblyFeatureNative
+            | Self::AssemblySketchFaceNative => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblySuppressionAssumed => LossTaxonomy::DecodeDiagnostic,
@@ -1415,6 +1422,7 @@ mod tests {
                 "assembly.constraint-limits-native",
                 "assembly.constraint-not-satisfied",
                 "assembly.feature-native",
+                "assembly.sketch-face-native",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

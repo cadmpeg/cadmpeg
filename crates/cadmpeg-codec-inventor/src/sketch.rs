@@ -237,6 +237,9 @@ pub(crate) mod spline;
 
 pub(crate) const SKETCH_TYPE: [u8; 16] = inventor_id(0x9087_4d11);
 pub(crate) const TRANSFORM_TYPE: [u8; 16] = inventor_id(0x9087_4d18);
+/// A face placement: its presence names the transform of a sketch placed on a
+/// face of a body.
+pub(crate) const FACE_PLACEMENT_TYPE: [u8; 16] = inventor_id(0x9087_4d23);
 const POINT_TYPE: [u8; 16] = sketch_entity_id(0xce52_df35);
 const LINE_TYPE: [u8; 16] = sketch_entity_id(0xce52_df3a);
 const CIRCLE_TYPE: [u8; 16] = sketch_entity_id(0xce52_df3b);
@@ -528,6 +531,11 @@ pub(crate) struct SketchProjection {
     pub(crate) native_degenerate_lines: usize,
     /// Those lines whose endpoints coincide only up to rounding.
     pub(crate) native_rounded_lines: usize,
+    /// Assembly sketches a face-placement record names, with their entities
+    /// and constraints: they sit on a face of an occurrence and stay native.
+    pub(crate) assembly_face_sketches: usize,
+    pub(crate) assembly_face_entities: usize,
+    pub(crate) assembly_face_constraints: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -848,13 +856,21 @@ pub(crate) fn inventory(
         issues: Vec::new(),
     };
     for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
+        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
             continue;
         }
         let Some(version) = segment.registry.map(|join| join.version_major) else {
             continue;
         };
         if !crate::pmdc::record_version_supported(version) {
+            continue;
+        }
+        // The class-offset words of segment major versions 10 through 13 are
+        // removed from `PmDc` records only; an `AmDc` segment of those
+        // versions keeps its stored bytes and is not read.
+        if segment.kind == SegmentKind::AmDc
+            && crate::pmdc::class_offsets::stores_class_offsets(version)
+        {
             continue;
         }
         let SegmentBulkState::Framed(bulk) = &segment.bulk else {
@@ -1084,6 +1100,30 @@ pub(crate) fn parse_sketch(source: View<'_>, version: u8) -> Result<PmDcSketchPa
         direction,
         values,
         auxiliary,
+    })
+}
+
+/// The read of a face-placement record: the content header and the reference
+/// to the transform record of the sketch the record places on a face. The
+/// fields after that reference stay native.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FacePlacementPayload {
+    pub(crate) save_version_major: u8,
+    pub(crate) header: PmDcContentHeader,
+    pub(crate) transform: PmDcReference,
+}
+
+pub(crate) fn parse_face_placement(
+    source: View<'_>,
+    version: u8,
+) -> Result<FacePlacementPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let transform = cursor.reference("face placement transform reference")?;
+    Ok(FacePlacementPayload {
+        save_version_major: version,
+        header,
+        transform,
     })
 }
 
@@ -2393,7 +2433,126 @@ pub(crate) fn project(
         native_carrier_conflicts,
         native_degenerate_lines,
         native_rounded_lines,
+        assembly_face_sketches: 0,
+        assembly_face_entities: 0,
+        assembly_face_constraints: 0,
     })
+}
+
+/// Excludes the assembly sketches that a face-placement record names from the
+/// projection, with their entities and constraints, and counts them. A sketch
+/// on a face of an occurrence needs the join from the face to a transferred
+/// occurrence, which is not established, so the sketch stays native.
+pub(crate) fn exclude_face_placed(
+    projection: &mut SketchProjection,
+    inventory: &SketchInventory,
+    face_placements: &[FacePlacement],
+) -> Result<(), CodecError> {
+    let mut face_transforms: HashSet<(&str, u32)> = HashSet::new();
+    for placement in face_placements {
+        let Some(ordinal) = placement.transform.index().checked_sub(1) else {
+            continue;
+        };
+        face_transforms.insert((placement.identity.segment_token.as_str(), ordinal));
+    }
+    if face_transforms.is_empty() {
+        return Ok(());
+    }
+    let mut face_records: HashSet<String> = HashSet::new();
+    for sketch in &inventory.sketches {
+        let token = sketch.identity.segment_token.as_str();
+        let Some(transform) = sketch.transform.index().checked_sub(1) else {
+            continue;
+        };
+        if face_transforms.contains(&(token, transform)) {
+            face_records.insert(sketch.id());
+        }
+    }
+    if face_records.is_empty() {
+        return Ok(());
+    }
+    let reads = &mut projection.reads;
+    let face_ids: HashSet<SketchId> = reads
+        .sketches
+        .iter()
+        .chain(&reads.partial_sketches)
+        .filter(|sketch| {
+            sketch
+                .native_ref
+                .as_deref()
+                .is_some_and(|native| face_records.contains(native))
+        })
+        .map(|sketch| sketch.id.clone())
+        .collect();
+    if face_ids.is_empty() {
+        return Ok(());
+    }
+    let sketches_before = reads.sketches.len() + reads.partial_sketches.len();
+    reads
+        .sketches
+        .retain(|sketch| !face_ids.contains(&sketch.id));
+    reads
+        .partial_sketches
+        .retain(|sketch| !face_ids.contains(&sketch.id));
+    let face_sketches = sketches_before - reads.sketches.len() - reads.partial_sketches.len();
+    let removed_entities: HashSet<String> = reads
+        .entities
+        .iter()
+        .filter(|entity| face_ids.contains(&entity.sketch))
+        .filter_map(|entity| entity.native_ref.clone())
+        .collect();
+    // A projection link of an excluded curve names a source edge that does
+    // not resolve; the curve stays native with its sketch instead of
+    // projecting as free geometry, so the generic count gives the curve back.
+    let resolved: HashSet<&str> = reads
+        .projected_edges
+        .iter()
+        .map(|(native, _)| native.as_str())
+        .collect();
+    let linked: HashSet<(&str, u32)> = inventory
+        .projection_links
+        .iter()
+        .filter_map(|link| {
+            Some((
+                link.identity.segment_token.as_str(),
+                link.curve.index().checked_sub(1)?,
+            ))
+        })
+        .collect();
+    let give_back = inventory
+        .entities
+        .iter()
+        .filter(|entity| {
+            let native = entity.id();
+            removed_entities.contains(&native)
+                && !resolved.contains(native.as_str())
+                && linked.contains(&(
+                    entity.identity.segment_token.as_str(),
+                    entity.identity.record_ordinal,
+                ))
+        })
+        .count();
+    let entities_before = reads.entities.len();
+    reads
+        .entities
+        .retain(|entity| !face_ids.contains(&entity.sketch));
+    let face_entities = entities_before - reads.entities.len();
+    let constraints_before = reads.constraints.len();
+    reads
+        .constraints
+        .retain(|constraint| !face_ids.contains(&constraint.design.sketch));
+    let face_constraints = constraints_before - reads.constraints.len();
+    reads
+        .projected_edges
+        .retain(|(native, _)| !removed_entities.contains(native));
+    projection.unresolved_projection_sources = projection
+        .unresolved_projection_sources
+        .checked_sub(give_back)
+        .ok_or_else(|| CodecError::malformed("Inventor excluded count exceeds prior count"))?;
+    projection.assembly_face_sketches += face_sketches;
+    projection.assembly_face_entities += face_entities;
+    projection.assembly_face_constraints += face_constraints;
+    Ok(())
 }
 
 /// The loss for construction lines whose stored carrier and endpoints
@@ -3903,6 +4062,12 @@ pub(crate) type PmDcSketch = Located<PmDcSketchPayload>;
 
 impl RecordPayload for PmDcSketchPayload {
     const KIND: &'static str = "sketch";
+}
+
+pub(crate) type FacePlacement = Located<FacePlacementPayload>;
+
+impl RecordPayload for FacePlacementPayload {
+    const KIND: &'static str = "face-placement";
 }
 
 pub(crate) type PmDcSketchEntity = Located<PmDcSketchEntityPayload>;
@@ -5930,6 +6095,7 @@ pub(crate) mod tests {
         ));
     }
 
+    mod amdc;
     mod axis_distance;
     mod box_member;
     mod carrier_conflict;
