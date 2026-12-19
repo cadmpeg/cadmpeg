@@ -70,6 +70,13 @@ const CURVE_CONSTRUCTION_FLAG: u32 = 0x8_0000;
 /// Entity-flag bits that mark a line as construction geometry. No line with
 /// one of these bits bounds a profile loop.
 const LINE_CONSTRUCTION_FLAGS: u32 = CURVE_CONSTRUCTION_FLAG | 0x20_0000;
+/// Entity-flag bit that marks construction geometry on a line or circle. No
+/// curve with this bit bounds a profile region that a feature used, and no
+/// relation references the curve.
+const LINE_CIRCLE_CONSTRUCTION_FLAG: u32 = 0x800;
+/// Entity-flag bit that does not mark construction geometry on a line or
+/// circle: curves with it bound profile regions that features used.
+const USED_REGION_FLAG: u32 = 0x800_0000;
 
 /// Entity-flag bits whose meaning is resolved for the curve form of `entity`:
 /// the bits that profile wire bodies carry and the construction bits.
@@ -81,12 +88,16 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
                 | LINE_CIRCLE_PROFILE_FLAG
                 | AXIS_LINE_FLAG
                 | LINE_CONSTRUCTION_FLAGS
+                | LINE_CIRCLE_CONSTRUCTION_FLAG
+                | USED_REGION_FLAG
         }
         PmDcSketchEntityKind::Circle { .. } => {
             PROFILE_CURVE_FLAGS
                 | REGION_CURVE_FLAG
                 | CURVE_CONSTRUCTION_FLAG
                 | LINE_CIRCLE_PROFILE_FLAG
+                | LINE_CIRCLE_CONSTRUCTION_FLAG
+                | USED_REGION_FLAG
         }
         PmDcSketchEntityKind::Spline { .. } => {
             PROFILE_CURVE_FLAGS | CURVE_CONSTRUCTION_FLAG | SPLINE_PROFILE_FLAG
@@ -98,9 +109,13 @@ fn resolved_curve_flags(entity: &PmDcSketchEntity) -> u32 {
 /// Whether the record is a curve whose entity flags carry a construction bit.
 pub(crate) fn marks_construction(entity: &PmDcSketchEntity) -> bool {
     let flags = match entity.kind {
-        PmDcSketchEntityKind::Line { .. } => LINE_CONSTRUCTION_FLAGS,
-        PmDcSketchEntityKind::Circle { .. }
-        | PmDcSketchEntityKind::Ellipse { .. }
+        PmDcSketchEntityKind::Line { .. } => {
+            LINE_CONSTRUCTION_FLAGS | LINE_CIRCLE_CONSTRUCTION_FLAG
+        }
+        PmDcSketchEntityKind::Circle { .. } => {
+            CURVE_CONSTRUCTION_FLAG | LINE_CIRCLE_CONSTRUCTION_FLAG
+        }
+        PmDcSketchEntityKind::Ellipse { .. }
         | PmDcSketchEntityKind::Spline { .. }
         | PmDcSketchEntityKind::MemberCurve { .. } => CURVE_CONSTRUCTION_FLAG,
         _ => 0,
@@ -199,10 +214,11 @@ fn line_endpoints(
 }
 
 /// Whether the record is a full circle that carries the construction bit and
-/// the profile-wire bit `0x40` together. The bits contradict: the construction
-/// bit bounds no profile loop, and one such circle bounds a profile region
-/// that a feature used, so the rule that separates it from construction curves
-/// is unresolved (DE-03).
+/// the profile-wire bit `0x40` together without the line-circle construction
+/// bit `0x800`. The bits contradict: the construction bit bounds no profile
+/// loop, and one such circle bounds a profile region that a feature used, so
+/// the rule that separates it from construction curves is unresolved (DE-03).
+/// A full circle that also carries `0x800` is construction geometry.
 fn contradicts_construction_flags(entity: &PmDcSketchEntity) -> bool {
     let PmDcSketchEntityKind::Circle { state, .. } = entity.kind else {
         return false;
@@ -210,6 +226,7 @@ fn contradicts_construction_flags(entity: &PmDcSketchEntity) -> bool {
     state == CIRCLE_STATE_FULL
         && entity.entity_flags & CURVE_CONSTRUCTION_FLAG != 0
         && entity.entity_flags & PROFILE_WIRE_FLAG != 0
+        && entity.entity_flags & LINE_CIRCLE_CONSTRUCTION_FLAG == 0
 }
 
 /// Whether the record is a curve whose entity flags carry a bit with an
