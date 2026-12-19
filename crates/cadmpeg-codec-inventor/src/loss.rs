@@ -125,6 +125,10 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeSelectorSecondaryAssumed,
     /// An input edge witness samples the fitted spline approximation of a procedural carrier.
     FeatureEdgeSampleFitted,
+    /// An input edge join reads a matching attribute whose qualifier is not zero.
+    FeatureEdgeMatchQualifierAssumed,
+    /// A generated edge name rests on a sweep tail outside the verified form.
+    FeatureEdgeSweepTailAssumed,
     /// A Move Face feature retains a face operand that does not join exactly one stored face revision.
     FeatureMoveFaceSelectionNative,
     /// A Thread face stores a cone axis ratio that is not a finite number.
@@ -139,6 +143,8 @@ pub(crate) enum InventorLossCode {
     FeatureFaceJoinUnsharedFamily,
     /// A selected face has several matched owners of identical surface geometry.
     FeatureFaceJoinIdenticalOwners,
+    /// A selected face join reads a matching attribute whose qualifier is not one.
+    FeatureFaceMatchQualifierAssumed,
     /// Extrusion construction operands remain native.
     FeatureExtrusionOperandsNative,
     /// An extrusion retains its exact profile selection without a neutral sketch graph.
@@ -552,6 +558,8 @@ impl InventorLossCode {
             }
             Self::FeatureEdgeSelectorSecondaryAssumed => "feature.edge-selector-secondary-assumed",
             Self::FeatureEdgeSampleFitted => "feature.edge-sample-fitted",
+            Self::FeatureEdgeMatchQualifierAssumed => "feature.edge-match-qualifier-assumed",
+            Self::FeatureEdgeSweepTailAssumed => "feature.edge-sweep-tail-assumed",
             Self::FeatureMoveFaceSelectionNative => "feature.move-face-selection-native",
             Self::FeatureFaceJoinThreadRatioNonfinite => "feature.face-join-thread-ratio-nonfinite",
             Self::FeatureFaceJoinThreadToleranceAssumed => {
@@ -561,6 +569,7 @@ impl InventorLossCode {
             Self::FeatureFaceJoinRepeatedAttribute => "feature.face-join-repeated-attribute",
             Self::FeatureFaceJoinUnsharedFamily => "feature.face-join-unshared-family",
             Self::FeatureFaceJoinIdenticalOwners => "feature.face-join-identical-owners",
+            Self::FeatureFaceMatchQualifierAssumed => "feature.face-match-qualifier-assumed",
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
             Self::FeatureThickenOperandsNative => "feature.thicken-operands-native",
             Self::FeatureThickenAutomaticBlendingNative => {
@@ -793,6 +802,8 @@ impl InventorLossCode {
             | Self::FeatureEdgeOwnerIdenticalGeometry
             | Self::FeatureEdgeSelectorSecondaryAssumed
             | Self::FeatureEdgeSampleFitted
+            | Self::FeatureEdgeMatchQualifierAssumed
+            | Self::FeatureEdgeSweepTailAssumed
             | Self::FeatureEdgeSelectorGeneratorsAssumed
             | Self::FeatureMoveFaceSelectionNative
             | Self::FeatureFaceJoinThreadRatioNonfinite
@@ -801,6 +812,7 @@ impl InventorLossCode {
             | Self::FeatureFaceJoinRepeatedAttribute
             | Self::FeatureFaceJoinUnsharedFamily
             | Self::FeatureFaceJoinIdenticalOwners
+            | Self::FeatureFaceMatchQualifierAssumed
             | Self::FeatureExtrusionOperandsNative
             | Self::FeatureExtrusionProfileNative
             | Self::FeatureSheetMetalCutLayoutAssumed
@@ -1054,6 +1066,8 @@ mod tests {
                 "feature.edge-selector-generators-assumed",
                 "feature.edge-selector-secondary-assumed",
                 "feature.edge-sample-fitted",
+                "feature.edge-match-qualifier-assumed",
+                "feature.edge-sweep-tail-assumed",
                 "feature.move-face-selection-native",
                 "feature.face-join-thread-ratio-nonfinite",
                 "feature.face-join-thread-tolerance-assumed",
@@ -1061,6 +1075,7 @@ mod tests {
                 "feature.face-join-repeated-attribute",
                 "feature.face-join-unshared-family",
                 "feature.face-join-identical-owners",
+                "feature.face-match-qualifier-assumed",
                 "feature.extrusion-operands-native",
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",

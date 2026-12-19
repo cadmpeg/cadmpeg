@@ -125,6 +125,7 @@ fn fixture() -> (FeatureInventory, TestFeature) {
                 tangent: UnitVector3::X_AXIS,
             },
             faces: Some(EDGE_FACES),
+            qualifier_assumed: false,
             fitted: false,
         },
     );
@@ -136,6 +137,7 @@ fn fixture() -> (FeatureInventory, TestFeature) {
             owners: vec![5, EDGE_FACES[0]],
             generators: 1,
             repeated_attribute: false,
+            qualifier_assumed: false,
             unshared_family: false,
             identical_owners: false,
             form: face_selection::SelectorForm::Direct,

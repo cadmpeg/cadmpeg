@@ -260,6 +260,7 @@ mod tests {
                 tangent: UnitVector3::X_AXIS,
             },
             faces: None,
+            qualifier_assumed: false,
             fitted: false,
         }
     }
