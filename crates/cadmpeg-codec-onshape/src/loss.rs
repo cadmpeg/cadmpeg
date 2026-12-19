@@ -53,6 +53,7 @@ pub(super) enum OnshapeLossCode {
     ProducerAssumed,
     FilletEndRadiusAssumed,
     SplitSideAssumed,
+    HelixFaceFrameAssumed,
     ParameterExpressionText,
     EmptyMember,
     SketchGeometryNotSupported,
@@ -130,6 +131,7 @@ impl OnshapeLossCode {
             Self::ProducerAssumed => "history.producer-assumed",
             Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
             Self::SplitSideAssumed => "history.split-side-assumed",
+            Self::HelixFaceFrameAssumed => "history.helix-face-frame-assumed",
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
             Self::SketchGeometryNotSupported => "sketch.geometry-not-supported",
@@ -206,6 +208,10 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::RegionQueryEmpty.code(),
             "sketch.region-query-empty"
+        );
+        assert_eq!(
+            OnshapeLossCode::HelixFaceFrameAssumed.code(),
+            "history.helix-face-frame-assumed"
         );
     }
 }

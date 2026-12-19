@@ -375,8 +375,13 @@ fn read<'a>(
                     })
                     .map_err(|refusal| unresolved(source, refusal));
             }
-            Some("helix") => Some(helix::standalone(source, context)),
-            Some("sweep") => Some(sweep(source, context)),
+            Some("helix") => {
+                return helix::standalone(source, context)
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
+            Some("sweep") => {
+                return sweep(source, context).map_err(|refusal| unresolved(source, refusal));
+            }
             Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("offsetSurface") => Some(surface::offset(source, context)),
@@ -1149,7 +1154,10 @@ fn offset_plane(
     })
 }
 
-fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+fn sweep(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, Option<Assumption>)> {
     crate::reader::sweep::validate_record(source.record)?;
     if source.tag("bodyType") != Some("SOLID") {
         return Err("bodyType is outside the solid sweep form".into());
@@ -1166,7 +1174,9 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         "thickness2",
         "flipWall",
     ]);
-    source.usage.ignore_false(&["extendToFullPath", "trimEnds"]);
+    source
+        .usage
+        .ignore_false(&["extendToFullPath", "trimEnds", "keepProfileOrientation"]);
     if let Some(operation) = helix::sweep(source, context)? {
         return Ok(operation);
     }
@@ -1254,26 +1264,29 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
             .usage
             .account(&["hasTwist", "twistType", "angle", "turns", "pitch", "ccw"]);
     }
-    Ok(FeatureOperation::Sweep(Box::new(Sweep {
-        section,
-        path,
-        controls: SweepControls {
-            orientation,
-            twist: None,
-            scaling,
-        },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    Ok((
+        FeatureOperation::Sweep(Box::new(Sweep {
+            section,
+            path,
+            controls: SweepControls {
+                orientation,
+                twist: None,
+                scaling,
+            },
+            guides: Vec::new(),
+            extent: None,
+            placement: None,
+            limits: SpineLimits {
+                start: None,
+                end: None,
+            },
+            transition: None,
+            output,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })),
+        None,
+    ))
 }
 
 fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {

@@ -346,6 +346,7 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("revolutions", "Turns", Count),
             ("helicalPitch", "Pitch", Length),
             ("height", "Height", Length),
+            ("startAngle", "StartAngle", Angle),
         ],
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
