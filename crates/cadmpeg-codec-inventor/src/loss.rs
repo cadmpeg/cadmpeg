@@ -41,6 +41,9 @@ pub(crate) enum InventorLossCode {
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
+    /// A stored body states that it is not part of the part's final solid,
+    /// and the neutral geometry holds it as a body of the model.
+    TopologyBodyOutsideFinalSolid,
     /// Structurally paired `RSe` segments have no record semantics.
     RseSegmentPairUntyped,
     /// Metadata auxiliary payloads retain unresolved item semantics.
@@ -494,6 +497,7 @@ impl InventorLossCode {
             }
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
+            Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::RseAuxiliarySectionUntyped => "rse.auxiliary-section-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
@@ -783,7 +787,9 @@ impl InventorLossCode {
             }
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred => LossTaxonomy::GeometryNotTransferred,
-            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
+            Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
+                LossTaxonomy::TopologyNotTransferred
+            }
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
             | Self::RseAuxiliarySectionUntyped
@@ -1039,6 +1045,7 @@ mod tests {
                 "geometry.procedural-surface-not-transferred",
                 "geometry.helix-axis-assumed",
                 "topology.face-boundary-unstated",
+                "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
                 "rse.auxiliary-section-untyped",
                 "feature.record-malformed",

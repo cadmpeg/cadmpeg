@@ -10,13 +10,15 @@ use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::{
     analytic::ConeSurface,
-    nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface},
+    nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3},
     pcurve::PcurveGeometry,
     placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::{DirectionAboveEpsilon, UnitVector3};
+use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, UnitVector3};
 
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
@@ -93,6 +95,130 @@ fn valid_nurbs_surface(n: &NurbsSurface) -> bool {
             rows.iter().flatten().all(|pole| pole.weight.get() > 0.0)
         }
     }
+}
+
+/// Whether `cone` is an elliptical cone: a section with two different radii
+/// that widens or narrows along its axis.
+pub(crate) fn is_elliptical_cone(cone: &ConeSurface) -> bool {
+    cone.ratio().get() != 1.0 && written_half_angle(cone) != 0.0
+}
+
+/// `surface` itself when it is an elliptical cone under no placement.
+///
+/// A placed cone states its heights in the outer frame, which the written
+/// basis does not hold, so a placed chain keeps the circular reduction.
+pub(crate) fn unplaced_elliptical_cone(surface: &SolvedSurfaceGeometry) -> Option<&ConeSurface> {
+    match surface {
+        SolvedSurfaceGeometry::Cone(cone) if is_elliptical_cone(cone) => Some(cone),
+        _ => None,
+    }
+}
+
+/// The stretch of an elliptical cone that a net writes: its two heights over
+/// the axis and the section angle its closed direction starts at.
+pub(crate) struct ConeNetExtent {
+    /// The lowest and highest height over the axis, in the cone's own frame.
+    pub(crate) heights: [f64; 2],
+    /// The section angle of the net's first pole, in radians.
+    pub(crate) start: f64,
+}
+
+/// The rational B-spline surface that is exactly `cone` over `extent` as a
+/// point set. Its `v` parameter is the height over the axis, as the cone's
+/// chart states, but its `u` parameter runs over four quarter arcs and is
+/// not the section angle, so the pcurves a face stores in the cone's chart
+/// are not written for it.
+///
+/// The cross-section at a height is the section ellipse scaled about the axis
+/// by `(radius + v tan(angle)) / radius`, which is affine in `v`, so the
+/// homogeneous poles of a degree-1 net in `v` are exact. The closed `u`
+/// direction is four quarter arcs of that ellipse with the weights of a
+/// conic: 1 at the arc ends and `1/sqrt(2)` at the corner poles between them.
+///
+/// The net exists only where the section radius keeps one sign: a face that
+/// reaches the apex is a band end there, and a band that crosses the apex has
+/// no normal of one sense.
+pub(crate) fn elliptical_cone_net(
+    cone: &ConeSurface,
+    extent: &ConeNetExtent,
+) -> Option<NurbsSurface> {
+    const QUARTERS: u32 = 4;
+    const CORNER: f64 = std::f64::consts::SQRT_2;
+    const CORNER_WEIGHT: f64 = std::f64::consts::FRAC_1_SQRT_2;
+    /// A section radius within rounding of zero states the apex, not a side.
+    const APEX_RADIUS_ROUNDING: f64 = 1.0e-9;
+    let [low, high] = extent.heights;
+    if !low.is_finite() || !high.is_finite() || low >= high || !extent.start.is_finite() {
+        return None;
+    }
+    let origin = cone.origin().get();
+    let radius = cone.radius().get();
+    let ratio = cone.ratio().get();
+    // The stored half-angle is an angle; a section radius grows by its
+    // tangent with the height.
+    let slope = cone.half_angle().get().portable_tan();
+    if !slope.is_finite() {
+        return None;
+    }
+    let axis = *cone.frame().axis().as_raw();
+    let reference = *cone.frame().reference().as_raw();
+    let transverse = axis.cross(reference);
+    let section_radius = |height: f64| slope.mul_add(height, radius);
+    let low_radius = section_radius(low);
+    let high_radius = section_radius(high);
+    // A section radius within rounding of zero states the apex and keeps no
+    // side; only two ends of strictly opposite signs cross it.
+    let side = |radius: f64| {
+        i32::from(radius > APEX_RADIUS_ROUNDING) - i32::from(radius < -APEX_RADIUS_ROUNDING)
+    };
+    let low_side = side(low_radius);
+    let high_side = side(high_radius);
+    if low_side * high_side < 0 {
+        return None;
+    }
+    let corner_weight = NonZeroReal::new(CORNER_WEIGHT)?;
+    let unit_weight = NonZeroReal::new(1.0)?;
+    let mut rows = Vec::new();
+    for index in 0..=(2 * QUARTERS) {
+        let angle = f64::from(index).mul_add(PI / 4.0, extent.start);
+        let (sin, cos) = angle.portable_sin_cos();
+        let (reach, weight) = if index % 2 == 1 {
+            (CORNER, corner_weight)
+        } else {
+            (1.0, unit_weight)
+        };
+        let direction = Vector3::new(
+            reference.x.mul_add(cos, transverse.x * ratio * sin),
+            reference.y.mul_add(cos, transverse.y * ratio * sin),
+            reference.z.mul_add(cos, transverse.z * ratio * sin),
+        );
+        let mut row = Vec::with_capacity(2);
+        for height in extent.heights {
+            let point = origin
+                .translated(axis, height)
+                .translated(direction, reach * section_radius(height));
+            row.push(WeightedPole3 {
+                point: FinitePoint3::new(point)?,
+                weight,
+            });
+        }
+        rows.push(row);
+    }
+    let mut knots = Vec::new();
+    for (quarter, multiplicity) in (0_u32..).zip([3_u32, 2, 2, 2, 3]) {
+        for _ in 0..multiplicity {
+            knots.push(f64::from(quarter).mul_add(PI / 2.0, extent.start));
+        }
+    }
+    NurbsSurface::new(
+        NurbsSurfaceAxis::new(2, knots, true),
+        // One degree-1 span needs both end knots twice.
+        NurbsSurfaceAxis::new(1, vec![low, low, high, high], false),
+        NurbsPoleGrid::Rational { rows },
+        // The band lies on the negative side when either end states it.
+        low_side + high_side < 0,
+    )
+    .ok()
 }
 
 pub(crate) fn curve_is_supported(curve: &CurveGeometry) -> bool {
@@ -1019,7 +1145,7 @@ fn nurbs_curve(e: &mut impl StepEmit, n: &NurbsCurve) -> Ref {
     })
 }
 
-fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<Ref> {
+pub(crate) fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<Ref> {
     if !valid_nurbs_surface(n) {
         return None;
     }
@@ -1092,6 +1218,8 @@ fn nurbs_surface(e: &mut impl StepEmit, n: &NurbsSurface) -> Option<Ref> {
 }
 
 mod curve_knots;
+#[cfg(test)]
+mod elliptical_cone_tests;
 #[cfg(test)]
 mod replica_tests;
 #[cfg(test)]

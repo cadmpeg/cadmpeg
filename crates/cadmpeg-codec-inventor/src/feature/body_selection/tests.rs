@@ -1498,3 +1498,104 @@ fn native_base_result_current_body_join_wins_for_split() {
 fn native_base_source_wrapper_keeps_split_target_native() {
     check_native_base_split(1, Some(false), false, true);
 }
+
+/// The stored bodies of a carrier and the kinds their descriptors state.
+fn stored_bodies() -> (Topology, Vec<BodyNativeKey>) {
+    use cadmpeg_ir::topology::BodyKind;
+    let mut geometry = Topology::default();
+    for (name, kind) in [
+        ("body:part", BodyKind::Solid),
+        ("body:mould", BodyKind::Solid),
+        ("body:sheet", BodyKind::Sheet),
+    ] {
+        geometry.bodies.push(cadmpeg_ir::topology::Body {
+            id: body(name),
+            kind,
+            transform: None,
+            name: None,
+            color: None,
+            visible: None,
+            unstated: None,
+        });
+    }
+    let keys = [("body:part", 7_u64), ("body:mould", 8), ("body:sheet", 9)]
+        .into_iter()
+        .map(|(name, asm_body_key)| BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_asm::asm_format!("inventor"),
+            ),
+            record_index: 1,
+            body: body(name),
+            body_ordinal: 0,
+            source_brep: Some("Bseg:record:0".into()),
+            asm_body_key: Some(asm_body_key),
+        })
+        .collect();
+    (geometry, keys)
+}
+
+fn stored_body_link(entity_id: u32, state: u8) -> PmDcKernelEntityLink {
+    use crate::feature::{PmDcKernelEntityLinkPayload, KERNEL_ENTITY_LINK_TYPE};
+    use crate::record_identity::{Located, RecordTypeId};
+    Located::new(
+        PmDcKernelEntityLinkPayload {
+            save_version_major: 19,
+            header_value: 0,
+            header_id: 200 + u16::try_from(entity_id).expect("small body key"),
+            selection_source: 0,
+            state,
+            body: crate::pmdc::PmDcReference::from_packed(0x8000_0001),
+            entity_id,
+            entity_type: 44,
+        },
+        RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
+        cadmpeg_ir::identity_key!("seg"),
+        1,
+    )
+}
+
+#[test]
+fn a_body_outside_the_final_solid_is_charged_only_where_geometry_states_a_solid() {
+    use crate::loss::InventorLossCode;
+    let (geometry, keys) = stored_bodies();
+    let charge = |links: &[PmDcKernelEntityLink], geometry: &Topology| {
+        bodies_outside_final_solid(geometry, links, &keys, &carrier())
+    };
+    assert!(charge(&[stored_body_link(7, 0)], &geometry).is_none());
+    assert!(
+        charge(&[stored_body_link(7, 0), stored_body_link(9, 3)], &geometry).is_none(),
+        "a body whose faces state it as open needs no note"
+    );
+    let note = charge(&[stored_body_link(7, 0), stored_body_link(8, 3)], &geometry)
+        .expect("a closed stored body outside the final solid is charged");
+    assert_eq!(
+        note.code,
+        InventorLossCode::TopologyBodyOutsideFinalSolid.kind()
+    );
+    assert_eq!(
+        note.message,
+        "1 stored body(ies) state that they are not part of the part's final solid, \
+         and the neutral model keeps them as solid bodies of the model."
+    );
+}
+
+#[test]
+fn an_unstated_kind_or_a_body_of_another_carrier_is_not_charged() {
+    let (geometry, keys) = stored_bodies();
+    let charge = |links: &[PmDcKernelEntityLink], geometry: &Topology| {
+        bodies_outside_final_solid(geometry, links, &keys, &carrier())
+    };
+    assert!(charge(&[stored_body_link(8, 2)], &geometry).is_none());
+    assert!(charge(&[stored_body_link(8, 4)], &geometry).is_none());
+    let mut other_carrier = stored_body_link(8, 3);
+    other_carrier.edit(|payload| {
+        payload.body = crate::pmdc::PmDcReference::from_packed(0x8000_0002);
+    });
+    assert!(charge(&[other_carrier], &geometry).is_none());
+    let mut other_segment = stored_body_link(8, 3);
+    other_segment.identity.segment_token = cadmpeg_ir::identity_key!("other");
+    assert!(charge(&[other_segment], &geometry).is_none());
+    let mut other_key = stored_body_link(8, 3);
+    other_key.edit(|payload| payload.entity_id = 10);
+    assert!(charge(&[other_key], &geometry).is_none());
+}

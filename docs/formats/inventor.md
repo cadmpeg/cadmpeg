@@ -123,6 +123,21 @@ The reader gives up a carrier that it cannot read. When the record envelope does
 
 In PmDc segment major versions 10 and 13, a profile kernel carrier has a 22-byte class-offset header. Its fields are `header_state:u32`, `header_kind:u16`, `first_class_offset:u32`, `header_value:u32`, `second_class_offset:u32`, and `schema:u32`, in that order. Each class-offset word equals its own payload offset. The kernel bytes follow this header. The 16-byte footer has the schema-29 footer grammar of section 5, including the kernel-end offset measured in the stored payload. The carrier schema is 17 in segment major version 10 and 30 in segment major version 13. Profile kernel carriers keep their class-offset words.
 
+### 5.1 Which stored bodies are the part
+
+The `PmBRep` segment of the active carrier holds one kernel-entity link record (section 13) for each stored body that has a descriptor. The link's `body_reference` selects the carrier record, its `entity_id` is the ASM body key of the body (§13.4, "A body key is scoped to its carrier"), and its `state` byte is the body's kind:
+
+| Kind | Meaning |
+| --- | --- |
+| 0 | A body of the part's final solid |
+| 3 | A stored body that is not part of the final solid: a surface body, a closed mould or construction body, or a source body of a stored-body composite (section 13.9) |
+
+The solid bodies of the part are the kind-0 bodies. A body with a stated kind 0 is closed. A kind-3 body is open, or closed: the geometry states no role that separates a closed kind-3 body from the solid bodies of the part. A body whose record states another kind, a body whose ASM body record states no key, and a body that no such record names have no stated kind.
+
+The neutral model states no role for a body, so the reader keeps every stored body as a body of the model. A kind-3 body that the geometry states as a closed solid charges `topology.body-outside-final-solid`, because no neutral field separates it from the solid bodies of the part.
+
+The reader reads the kind for segment major versions 15 through 23 and 25 through 31. Segment major version 24 stores no read record grammar (DE-07 of the open items), and segment major versions 10 and 13 store the 27-byte descriptor of KE-06, which the reader does not read, so the parts of those versions state no kind.
+
 ## 6. OLE properties and preview
 
 Root streams that contain an OLE Property Set self-identify through their byte-order marker, section directory, and FMTID. The name of an OLE property-set stream starts with U+0005. Section offsets bound each property. Code-page properties select LPSTR decoding. LPWSTR values contain UTF-16LE code units. Scalar, vector, FILETIME, BLOB, and clipboard values retain their type code. A clipboard preview is emitted only when its payload has a recognized image signature.
@@ -888,7 +903,7 @@ entity_id u32
 entity_type u32
 ```
 
-The body reference selects a kernel-body record in the link's segment, of type `5c5945f6d5113313100060a6bba647b5`. The entity identifier selects one entity of that body. In the state-0 scalar-selection form, `selection_source` equals the content-header source index of the selection record that references the link. A PmBRep kernel-entity link uses the same payload grammar. Its body reference selects the active part kernel carrier. Its entity identifier is the nonnegative ASM body key of the selected body when a surface-body wrapper references the link. The kernel entity type is retained; its numeric value does not select the body.
+The body reference selects a kernel-body record in the link's segment, of type `5c5945f6d5113313100060a6bba647b5`. The entity identifier selects one entity of that body. In the state-0 scalar-selection form, `selection_source` equals the content-header source index of the selection record that references the link. A PmBRep kernel-entity link uses the same payload grammar. Its body reference selects the active part kernel carrier. Its entity identifier is the nonnegative ASM body key of the stored body the link describes, and its state byte is the kind of that stored body (section 5.1). The kernel entity type is retained; its numeric value does not select the body.
 
 A PmDc kernel-body record uses the record envelope and footer of the active part kernel carrier (§5). Its footer selected key is the record's own qualified reference. Its kernel bytes hold ASM profile bodies. A profile body contains wires or planar faces. The kernel-entity link of a profile selection selects the body whose ASM body key equals the link's entity identifier. Each closed wire or face boundary loop of that body is a profile boundary ring. An open wire is an edge chain with two distinct boundary vertices. Face loops store their edges through the ordered coedge references. Model-space lengths in these bodies use internal centimetres.
 

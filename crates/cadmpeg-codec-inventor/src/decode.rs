@@ -1009,6 +1009,14 @@ fn decode_container<'a>(
                 .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
                 .set_arena(ctx, "body_wrapper_links", &links)?;
         }
+        if let Some(outside) = crate::feature::body_selection::bodies_outside_final_solid(
+            &ir.geometry,
+            &feature_inventory.kernel_entity_links,
+            &body_keys,
+            &active_carrier,
+        ) {
+            losses.push(outside);
+        }
         if delivered >= DecodeDepth::Design {
             if let ActiveCarrierState::Selected(carrier) = &container.rse.active_carrier {
                 let history = crate::feature::history_states::project(
