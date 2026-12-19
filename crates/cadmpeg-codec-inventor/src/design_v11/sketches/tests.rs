@@ -233,6 +233,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
         },
         &[],
         &BTreeMap::new(),
+        &BTreeMap::new(),
     );
     let constraint_id = constraint.design.id.clone();
     project_reads(&mut ir, vec![constraint], |_| {});
@@ -847,6 +848,7 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
                 native_ref: format!("inventor:pmdc:constraint#{name}"),
             },
             &entities,
+            &BTreeMap::new(),
             &BTreeMap::new(),
         )
     };

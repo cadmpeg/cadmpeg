@@ -270,6 +270,7 @@ fn spline_point_relation_retains_ordered_native_operands() {
             &projected.relation,
             &[spline_read.clone(), point_read.clone()],
             &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
         );
         let SketchRelation::Native { kind, operands, .. } = &read.design.relation else {
             panic!("native relation")

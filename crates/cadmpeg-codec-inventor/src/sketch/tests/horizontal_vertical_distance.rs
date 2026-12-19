@@ -62,8 +62,12 @@ fn definition(
     let id = parameters.values().next().unwrap().clone();
     let kinds =
         std::collections::BTreeMap::from([(id, cadmpeg_ir::design::units::Quantity::LENGTH)]);
-    let relation =
-        crate::sketch::read::design_constraint(&projected.relation, &[seventh, third], &kinds);
+    let relation = crate::sketch::read::design_constraint(
+        &projected.relation,
+        &[seventh, third],
+        &kinds,
+        &std::collections::BTreeMap::new(),
+    );
     (
         json::to_value(relation.design.relation).expect("definition wire"),
         ids,
