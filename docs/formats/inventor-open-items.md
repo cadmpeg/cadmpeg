@@ -190,6 +190,14 @@ Records of type `553a6b21d31123656000f587346bfbb0` in the `DesignViewSegment` se
 
 **Need.** Save a schema-26 assembly with two named design views. Hide a different component instance in each view. Save after each hide and after each active-view change. Compare the visibility trailer bytes and the document and component-segment headers. Repeat with a second assembly.
 
+### AS-13. Constraint kinds, joint frames, and nested paths
+
+**Question.** What grammars do the constraint nodes of the tangent, transitional, motion, projected-reference, add-in, symmetry, and joint kinds store, what do the frame copies of the joint kinds contain, how does a constraint path through a sub-assembly join the occurrences of the referenced document, and what do the limit parameters of a constrained constraint drive?
+
+**Known.** Section 9 of [inventor.md](inventor.md) states the node, side, copy, context, holder, and parameter records of the assembly constraints and the save-major offsets of their fields. The decoder reads these records for save major versions 15 through 31 and projects the mate, flush, angle, and insert kinds whose sides name decoded copies on one-step paths. The kind byte values 4, 6, 7, 9, 11, 12, 14 through 19, and 20 have no neutral joint mapping yet; their nodes keep their native records and charge `inventor/assembly.constraint-kind-native`. A side whose copy context stores a path of more than one occurrence identifier stays native with `inventor/assembly.constraint-path-native`, because the occurrences inside a referenced assembly are not inserted into the current document. A node that stores limit parameters stays native with `inventor/assembly.constraint-limits-native`. Copy types other than plane, line, direction, point, circle, and cylinder, among them the frame copies that the joint kinds select, stay unread. The field offsets are keyed on the save major version of the document; a keying on the segment major version of the `AmDc` segment is not proven. The suffix of a node record, the extra words of the tangent and iMate side forms, the label record that a node references, and the formula reference of a parameter are retained but not decoded.
+
+**Need.** For each remaining kind, save assemblies that differ only in that kind and compare the node, side, copy, and holder records. Establish the frame copy grammar of the joint kinds, the join of a nested path to the occurrences of the referenced document, and the role of the limit parameters before their transfer.
+
 ## 4. Properties, materials, and design intent
 
 ### PR-01. OLE property variants and code pages

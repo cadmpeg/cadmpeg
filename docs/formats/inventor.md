@@ -361,6 +361,70 @@ A `UFRxDoc` occurrence joins the `AmDc` and `AmGraphics` records through `occurr
 
 Inventor placement translations use centimetres. Neutral occurrence translations use millimetres, so the first three elements in matrix column 3 are multiplied by 10. The remaining matrix coefficients are unchanged. Occurrence state record flag bit `0x00000100` marks the occurrence as suppressed. The reader selects the state records of an occurrence through the record references that its occurrence identity record stores, and it states suppression separately from visibility. No stored state of the document confirms the flag against a shape, so the reader charges the loss `assembly.suppression-assumed` for the occurrences it reads as suppressed. A suppressed occurrence without a graphics placement has no neutral transform. An occurrence that the active design-view representation hides has `visible = false`. A grounded occurrence states `grounded = true` in its design record, whether or not it has a placement. An active occurrence without a finite affine graphics placement is not transferred and produces an assembly-placement loss. The reader gives up each occurrence that it does not transfer once, by its occurrence id. An occurrence id that another `UFRxDoc` occurrence transfers is not given up. A later occurrence that repeats the id of an earlier one is counted in the loss `assembly.placement-not-transferred`, because the earlier occurrence transfers that id. An occurrence whose graphics placement records are all given up is dropped with the first of them.
 
+### Assembly constraints and joints
+
+An `AmDc` record of type `47f0864ed111c36c00085cbb0feddc09`, `4bf0864ed111c36c00085cbb0feddc09`, or `0f29d4b2d311a51260001a9bf1bc87b0` stores one assembly constraint or joint node. Its payload contains:
+
+```text
+header_value u32
+header_id u16
+label_reference u32
+flags u32
+header_extension u32  when the kind byte offset is 34
+owner_reference u32   selects a record of type 634d8790d011f8d10008cabc0663dc09
+index u32
+invariant u32
+group_reference u32   selects a record of type 7cbc2d57d111be6c00085cbb0feddc09
+kind u8
+sides list
+holders list
+status u8
+number u32
+bits u32
+suffix retained
+```
+
+A list is `list_marker u16 = 2`, `list_signature u16 = 0x3000`, `count u32`, `metadata u32[2]` when the count is nonzero, and `references u32[count]`. The references are record references (section 4) of the same segment. The kind byte states the constraint kind: 1 mate, 2 flush, 3 angle, 4 tangent, 5 insert, 6 and 7 motion, 9 transitional, 11 projected reference, 12 add-in association, 14 through 19 the joints rotational, slider, rigid, ball, cylindrical, and planar, 20 symmetry. Flag bit `0x00000100` marks the node suppressed, `0x00400000` turns side 1, `0x00800000` turns side 2, `0x01000000` states an opposed insert or an undirected angle, and `0x02000000` states an angle with an explicit reference side. A turned side uses the negated normal or direction of its copy.
+
+The field offsets of the node header, of a geometry copy, and of a parameter record depend on the major version of the save that wrote the document, the `saved_by` major of its database record (section 2):
+
+| save major | copy context offset | node kind offset | parameter name offset | copy trailing words |
+| --- | --- | --- | --- | --- |
+| 15 to 22 | 26 | 30 | 22 | 1 through 21, 2 from 22 |
+| 23 to 24 | 30 | 30 | 26 | 2 |
+| 25 to 27 | 34 | 30 | 30 | 2 |
+| 28 to 31 | 38 | 34 | 34 | 2 |
+
+A document whose save major version is outside 15 through 31 keeps its constraint records unread. The copy data offset is the copy context offset plus 4 plus 4 times the copy trailing words.
+
+A side record has type `52ce1fb9514f5091de31edb420f04d7f` (18 bytes), `b861c7f2fd4979186a13dc91f4bc3124` (22 bytes, the sides of tangent and transitional constraints), or `09fcae1ce64010d04d85b8aefb05d6f1` (34 bytes, the sides of constraints made from iMates). Its payload contains:
+
+```text
+header_value u32
+header_id u16
+occurrence_reference u32
+copy_reference u32
+state_word u32
+suffix retained
+```
+
+`occurrence_reference` selects an occurrence state record of type `614d8790d011f8d10008cabc0663dc09`; zero states that the side names no occurrence. `copy_reference` selects the geometry copy record of the side.
+
+A geometry copy stores its geometry in the coordinates of the document that owns the copy, in centimetres. The u32 at the copy context offset selects a context record of type `e5ae5e37d111e6f46000e5b1f1bc87b0`; zero states the assembly's own geometry. A context record stores a counted UTF-16LE label `"DCx"` and the counted UTF-16LE path text that follows it. The path text joins the occurrence identifiers of the path with `:`. The copy types and their geometry, all little-endian f64 values, are:
+
+- Plane, type `42df52ced011d0d20008ccbc0663dc09`: the last 72 bytes are the origin, the u axis, and the v axis. The normal is the cross product of u and v.
+- Line, type `896cf08ed1113c0460007cb801f31bb0`: at the copy data offset, one list, then the point and the direction, then one trailer byte. The record ends after the trailer byte.
+- Direction, type `40df52ced011d0d20008ccbc0663dc09`: the last 24 bytes are the direction.
+- Point, type `3edf52ced011d0d20008ccbc0663dc09`: at the copy data offset, the point, then two lists. The record ends after the second list.
+- Circle, type `6a71439ed211a50f600084b7b035c3b0`: the last 100 bytes are the centre, the normal, the major direction, and the radius.
+- Cylinder, type `9eda1641d11197bf6000b2b801f31bb0`: the last 128 bytes start with the radius, a point on the axis, and the axis.
+
+A copy of any other type stays unread.
+
+A parameter holder record has type `e1c68e253d4f5330cc0627af509ee444` and 16 bytes: `header_value u32`, `header_id u16`, `role u16`, `parameter_reference u32`, `state_word u32`. The role high byte states the value (0), the lower limit (1), or the upper limit (2). The role low byte states the unit: 3 length, 4 angle, 5 ratio. `parameter_reference` selects a parameter record of type `264d8790d011f8d10008cabc0663dc09`. At the parameter name offset, a parameter record stores a counted UTF-16LE name, then `value u32 = 0`, `unit_reference u32`, which selects a record of type `fd79a7f8d2118f09c0005a9a2378d04f`, `formula_reference u32`, `nominal f64`, and `value f64`. A length value is in centimetres and an angle value in radians.
+
+The decoder projects a constraint into a neutral joint when its kind is mate, flush, angle, or insert, its two sides name decoded copies on one-step occurrence paths that name placed occurrences, it stores no limit parameters, and the rule of its kind holds on the sides placed by those occurrences: a mate plane pair has opposed normals, a flush plane pair aligned normals, an insert circle pair collinear axes with the sense of its opposed flag, an angle direction pair the stored angle up to one half turn, each within the stated value. A mate line pair with a zero offset and no turned side projects as concentric. A projected mate or flush states a coincident joint with the stored offset and the opposed or aligned sense; a projected insert states an insert joint; a projected angle states an angle joint with the unsigned stored angle. A suppressed constraint projects with its picks and no resolved values, because its rule need not hold on the current placement. A constraint that fails a gate keeps its native record in the `am_dc_constraints` arena and charges `assembly.constraint-kind-native`, `assembly.constraint-operands-native`, `assembly.constraint-path-native`, `assembly.constraint-geometry-native`, `assembly.constraint-limits-native`, or `assembly.constraint-not-satisfied`. The remaining kinds, the joint frames, paths through sub-assemblies, and limit parameters stay native (AS-13).
+
 ## 10. Part appearance assignments
 
 A `PmApp` record with type identifier `cdecfb11d1116b250008ebbb21eddc09` stores the document-default style references. For segment major versions above 19, its 55-byte payload contains:

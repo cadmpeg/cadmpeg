@@ -419,6 +419,26 @@ pub(crate) enum InventorLossCode {
     /// An occurrence identity record names no `UFRxDoc` occurrence: its count,
     /// placement, and hidden state stay in the native records.
     AssemblyOccurrenceWithoutBlock,
+    /// An assembly constraint node stores a kind that has no neutral joint
+    /// mapping; the constraint stays in the native records (AS-13).
+    AssemblyConstraintKindNative,
+    /// An assembly constraint's two sides are a pair its kind's neutral joint
+    /// mapping does not take; the constraint stays in the native records.
+    AssemblyConstraintOperandsNative,
+    /// An assembly constraint side names a path through a sub-assembly, the
+    /// assembly's own geometry, or an occurrence the decode did not place;
+    /// the constraint stays in the native records.
+    AssemblyConstraintPathNative,
+    /// An assembly constraint side's geometry copy is a type the reader does
+    /// not decode; the constraint stays in the native records.
+    AssemblyConstraintGeometryNative,
+    /// An assembly constraint stores limit parameters beside its value; the
+    /// joint states the value and the limits stay in the native records.
+    AssemblyConstraintLimitsNative,
+    /// An assembly constraint's kind rule does not hold on its sides placed
+    /// by the occurrences the decode transferred; the constraint stays in
+    /// the native records.
+    AssemblyConstraintNotSatisfied,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -747,6 +767,12 @@ impl InventorLossCode {
             }
             Self::AssemblySuppressionAssumed => "assembly.suppression-assumed",
             Self::AssemblyOccurrenceWithoutBlock => "assembly.occurrence-without-block",
+            Self::AssemblyConstraintKindNative => "assembly.constraint-kind-native",
+            Self::AssemblyConstraintOperandsNative => "assembly.constraint-operands-native",
+            Self::AssemblyConstraintPathNative => "assembly.constraint-path-native",
+            Self::AssemblyConstraintGeometryNative => "assembly.constraint-geometry-native",
+            Self::AssemblyConstraintLimitsNative => "assembly.constraint-limits-native",
+            Self::AssemblyConstraintNotSatisfied => "assembly.constraint-not-satisfied",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -1007,6 +1033,12 @@ impl InventorLossCode {
             Self::AssemblyComponentExternal
             | Self::AssemblyVisibilityNestedNative
             | Self::AssemblyOccurrenceWithoutBlock => LossTaxonomy::AssemblyComponentsExternal,
+            Self::AssemblyConstraintPathNative => LossTaxonomy::AssemblyComponentsExternal,
+            Self::AssemblyConstraintKindNative
+            | Self::AssemblyConstraintOperandsNative
+            | Self::AssemblyConstraintLimitsNative => LossTaxonomy::FeatureHistoryRetained,
+            Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
+            Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblySuppressionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::AssemblyPlacementNotTransferred => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::SourceDialectUnverified | Self::KernelDialectUnverified => {
@@ -1249,6 +1281,12 @@ mod tests {
                 "assembly.lod-table-unattributed",
                 "assembly.suppression-assumed",
                 "assembly.occurrence-without-block",
+                "assembly.constraint-kind-native",
+                "assembly.constraint-operands-native",
+                "assembly.constraint-path-native",
+                "assembly.constraint-geometry-native",
+                "assembly.constraint-limits-native",
+                "assembly.constraint-not-satisfied",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",

@@ -44,12 +44,13 @@ use crate::native::ufrx::{
     UfrxRecord, UfrxRepresentationRecord, UfrxRepresentationRecordWire,
 };
 use crate::native::{
-    ActiveCarrierRecord, AssemblyGroundingRecord, AssemblyOccurrenceRecord,
-    AssemblyPlacementRecord, AssemblyPlacementRecordWire, ComponentInstanceRecord,
-    DatabaseIssueRecord, DatabaseRecord, DatabaseReferenceRecord, DesignViewRepresentationRecord,
-    DesignViewVisibilityOffRecord, PropertyRecord, PropertySectionRecord, PropertySetIssueRecord,
-    PropertySetRecord, PropertyValueKind, RevisionPayloadForm, RevisionRecord,
-    SegmentRegistryRecord, StorageBandRecord, StructuralIssueRecord, VersionTupleRecord,
+    ActiveCarrierRecord, AssemblyConstraintRecord, AssemblyGroundingRecord,
+    AssemblyOccurrenceRecord, AssemblyPlacementRecord, AssemblyPlacementRecordWire,
+    ComponentInstanceRecord, DatabaseIssueRecord, DatabaseRecord, DatabaseReferenceRecord,
+    DesignViewRepresentationRecord, DesignViewVisibilityOffRecord, PropertyRecord,
+    PropertySectionRecord, PropertySetIssueRecord, PropertySetRecord, PropertyValueKind,
+    RevisionPayloadForm, RevisionRecord, SegmentRegistryRecord, StorageBandRecord,
+    StructuralIssueRecord, VersionTupleRecord,
 };
 use crate::property_set::{PropertySection, PropertySetState, PropertyValue};
 use crate::protein::ProteinState;
@@ -72,6 +73,15 @@ fn decode_container<'a>(
     let matched = recovery.classify();
     let dialects = crate::dialect::layers(&matched, &container.rse.active_carrier)?;
     let mut assembly_inventory = crate::assembly::inventory(ctx, &container.rse)?;
+    let crate::assembly::constraints::ConstraintInventory {
+        constraints: constraint_nodes,
+        issues: constraint_issues,
+    } = crate::assembly::constraints::inventory(
+        ctx,
+        &container.rse,
+        crate::assembly::constraints::save_major(&container.rse),
+    )?;
+    assembly_inventory.issues.extend(constraint_issues);
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
     let mut design_inventory = crate::design::inventory(ctx, &container.rse)?;
     let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
@@ -572,6 +582,13 @@ fn decode_container<'a>(
     }
     if !component_instances.is_empty() {
         namespace.set_arena(ctx, "component_instances", &component_instances)?;
+    }
+    if !constraint_nodes.is_empty() {
+        let records = constraint_nodes
+            .iter()
+            .map(|node| AssemblyConstraintRecord::from_node(ctx, node))
+            .collect::<Result<Vec<_>, CodecError>>()?;
+        namespace.set_arena(ctx, "am_dc_constraints", &records)?;
     }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
     namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
@@ -2175,6 +2192,16 @@ fn decode_container<'a>(
                     Ok(())
                 })?;
             }
+            project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
+                crate::design_v11::assembly::constraints::project(
+                    ctx,
+                    ir,
+                    &constraint_nodes,
+                    losses,
+                )
+            })?;
+        } else if !constraint_nodes.is_empty() {
+            body.source_holds(ArenaClass::Design);
         }
     }
     if document_kind != DocumentKind::Part && ctx.depth() >= DecodeDepth::Design {
