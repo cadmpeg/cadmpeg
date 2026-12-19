@@ -237,11 +237,21 @@ the opaque prefix and name-extension fields.
 
 ### DR-1034. Flange constants and options
 
-**Question.** Which options set the flange object slots that hold the same value in every stored flange, and which values can the offset kind, the dimension side and the corner relief take?
+**Question.** Which controls set the remaining flange constants, the zero dimension and the edge-proxy header extension?
 
-**Known.** The `Double Value Object` slots at offsets 268, 352 and 460 of §15.3, the constants that follow the relief type, and the zero-valued `CLSID_JDim` that follows them hold the same value in every stored flange. The field that selects the 8-byte header extension of a 563-byte edge proxy (§7.6) is not established.
+**Known.** For a full-edge flange, the `Double Value Object` at offset 352 after the function name holds `57`. The objects at offsets 552, 580, 608, 636, 664 and 720 hold `175`, `0.00254`, `0`, `0.001`, `44` and `44`. The dimension side, relief-extension kind, corner-relief kind and option mask are defined in §15.3. The zero-valued `CLSID_JDim` after the relief fields and the selector for the 8-byte header extension of a 563-byte edge proxy remain unresolved.
 
-**Need.** A flange with each offset type, the dimension side, the corner relief option, and a flange of each kind created by the Flange command.
+**Need.** A flange with an active offset and a changed offset value; a flange of each alternate Flange-command kind; and an edge selection with a changed proxy header extension. Compare the remaining constants and zero dimension against equal-construction controls.
+
+**Note.** The automation interface requires additional selections for alternate flange kinds. The attempted legacy creation route fails before saving.
+
+### DR-1056. Base contour flange corner relief
+
+**Question.** Which slot of §15.5 states the corner relief of a base contour flange?
+
+**Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
+
+**Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
 
 ### DR-1102. Member record fields and activation in larger families
 
