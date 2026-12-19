@@ -957,7 +957,11 @@ two-sided mode or the references of a reference mode?
 `dim_type` `21` model dimension. A `FROM_NONE | TO_ANGLE` mode with one
 360-degree angular dimension is a full turn. `eb 20 04 00 00` selects a
 symmetric angle mode. A recipe, repeated mode, or matching full-turn carrier
-geometry does not supply the trim magnitude.
+geometry does not supply the trim magnitude. The choice-vector bytes before
+the angle dimension are the same for a full turn and for a partial angle; the
+angle value differs only in the `dim_type` `21` dimension. A partial angle also
+leaves the internal-centerline axis path unresolved when the section holds no
+unique `u=0` line, and the full-turn carrier axis rule does not apply to it.
 
 **Need.** Identify the direction state and the side-value and reference
 owners before constructing a partial angular interval. Missing values do not
@@ -1126,6 +1130,16 @@ body, feature-row attributes, placement instructions, dimension row, and
 linked source/result surfaces. Repeat with a curved wall to bind the control
 independently of planar offset reconstruction and to establish which source
 face sense belongs to the state before the shell.
+
+**Known (removed faces).** A class-928 row whose bytes carry no
+`geoms_affected` roster states no removed surface identifier. The shell then
+keeps its removed-face selection unread, although the open face of the result
+body is visible in the transferred geometry. Choosing the removed face from the
+result body is a selection by geometry and is not made.
+
+**Need (removed faces).** Save one shell of the same body with the removed face
+changed between saves, in a version whose row stores no `geoms_affected`
+roster. The changed bytes show which field holds the removed-face identifier.
 
 ### DE-46. Material side of a flat sheet wall
 
@@ -1883,3 +1897,12 @@ part.
 **Known.** `creo_prt.md` §6 places a class-923 datum from an owned plane row, a complete definition `local_sys`, or the prototype `local_sys` of its `NovisGeom` plane row. A later `NovisGeom` plane row of a datum feature can hold two scalar slots and no prototype. Some datum features own no plane row at all. These datums state no plane, and their parent references stay unread.
 
 **Need.** A model with one such datum, saved with its parent plane offset by a known distance and then by a second distance, so that the changed bytes show which field holds the offset and which row holds the placed plane.
+
+### DE-53. Edges that a round or chamfer replaces
+
+**Question.** Which stored field names the edges that a class-913 round or a class-914 chamfer replaces, given that the `edgs_affected` roster can omit them?
+
+**Known.** `creo_prt.md` §6 reads an agreed `edgs_affected` roster as the edge selection of the feature. The roster lists edges of the faces named in `geoms_affected`. The generated blend face and its `crv_array` rows state the faces that the blend meets. The edge that joins two of those faces in the feature's input body is the edge that the blend replaces, and a feature-local topology row can state that edge although the roster does not list its identifier. A round blend's tangent edges can carry type byte `8`; a chamfer face has no such marker. The decoder keeps the roster as the selection and does not choose an edge by face adjacency or by order.
+
+**Need.** Save a box with one edge rounded, then with a different single edge rounded, then with two edges, and again for a chamfer of one edge. Compare the stored arrays of each save. The save in which the roster changes with the edge, or a second array that changes with it, names the selection field. A roster that is the same for different edges states that the field is elsewhere.
+
