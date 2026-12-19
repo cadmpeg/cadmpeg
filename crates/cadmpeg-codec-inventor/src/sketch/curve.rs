@@ -199,6 +199,7 @@ pub(super) fn member_loss_counts<'a>(
 ) -> Vec<LossNote> {
     let mut counts = BTreeMap::new();
     let mut box_members = 0usize;
+    let mut group_members = 0usize;
     let mut seen = HashSet::new();
     for (token, ordinal, record_type) in records {
         if unresolved.contains(&(token, ordinal)) {
@@ -207,6 +208,10 @@ pub(super) fn member_loss_counts<'a>(
                 && admitted.contains(&(token, ordinal))
             {
                 box_members += 1;
+            } else if super::group_member::is_group_member_type(record_type)
+                && admitted.contains(&(token, ordinal))
+            {
+                group_members += 1;
             } else {
                 *counts.entry(record_type).or_insert(0usize) += 1;
             }
@@ -215,6 +220,9 @@ pub(super) fn member_loss_counts<'a>(
     let mut losses = Vec::new();
     if box_members != 0 {
         losses.push(super::box_member::member_loss(box_members));
+    }
+    if group_members != 0 {
+        losses.push(super::group_member::member_loss(group_members));
     }
     losses.extend(counts.into_iter().map(|(record_type, count)| {
         if super::text::is_text_member_type(record_type) {

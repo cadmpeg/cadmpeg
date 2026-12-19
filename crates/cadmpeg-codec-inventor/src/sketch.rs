@@ -26,6 +26,7 @@ use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
 pub(crate) mod box_member;
 pub(crate) mod circle_parameter;
 pub(crate) mod curve;
+pub(crate) mod group_member;
 pub(crate) mod point_tail;
 pub(crate) mod projection;
 pub(crate) mod read;
@@ -905,6 +906,22 @@ pub(crate) fn inventory(
                             segment_token: segment.pair.token.key().clone(),
                             record_ordinal: record.ordinal,
                             box_member: Some(member),
+                            role_failures: Vec::new(),
+                        });
+                    }
+                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(_) => {}
+                }
+                continue;
+            }
+            if group_member::is_group_member_type(record.type_id) {
+                match group_member::admit(record.type_id, record.payload, version) {
+                    Ok(()) => {
+                        ctx.charge_entities(1, "admit Inventor PmDc sketch group member")?;
+                        inventory.text_members.push(text::TextMember {
+                            segment_token: segment.pair.token.key().clone(),
+                            record_ordinal: record.ordinal,
+                            box_member: None,
                             role_failures: Vec::new(),
                         });
                     }
@@ -6366,6 +6383,7 @@ pub(crate) mod tests {
     mod circle_parameter;
     mod construction_flags;
     mod degenerate_line;
+    mod group_member;
     mod horizontal_vertical_distance;
     mod member_curve;
     mod native_fallback;

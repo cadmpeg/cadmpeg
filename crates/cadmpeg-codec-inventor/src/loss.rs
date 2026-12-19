@@ -92,6 +92,8 @@ pub(crate) enum InventorLossCode {
     SketchTextMemberNative,
     /// A sketch box frame or box group record stores no curve; it stays native.
     SketchBoxMemberNative,
+    /// A sketch member group stores no curve; it stays native.
+    SketchGroupMemberNative,
     /// A sketch box member record names entities that do not fill the roles
     /// that its layout assigns; the record stays native.
     SketchBoxRoleMismatch,
@@ -655,6 +657,7 @@ impl InventorLossCode {
             Self::SketchMemberNative => "sketch.member-native",
             Self::SketchTextMemberNative => "sketch.text-member-native",
             Self::SketchBoxMemberNative => "sketch.box-member-native",
+            Self::SketchGroupMemberNative => "sketch.group-member-native",
             Self::SketchBoxRoleMismatch => "sketch.box-role-mismatch",
             Self::SketchMemberCurveNative => "sketch.member-curve-native",
             Self::SketchMemberCurveWeightsNative => "sketch.member-curve-weights-native",
@@ -1129,6 +1132,7 @@ impl InventorLossCode {
             | Self::SketchMemberNative
             | Self::SketchTextMemberNative
             | Self::SketchBoxMemberNative
+            | Self::SketchGroupMemberNative
             | Self::SketchBoxRoleMismatch
             | Self::SketchMemberCurveWeightsNative
             | Self::SketchMemberCurveNative
@@ -1289,6 +1293,7 @@ mod tests {
                 "sketch.member-native",
                 "sketch.text-member-native",
                 "sketch.box-member-native",
+                "sketch.group-member-native",
                 "sketch.box-role-mismatch",
                 "sketch.member-curve-native",
                 "sketch.member-curve-weights-native",
