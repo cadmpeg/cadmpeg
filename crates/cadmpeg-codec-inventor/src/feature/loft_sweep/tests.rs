@@ -26,6 +26,8 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
                     below_end: false,
                     flat_pattern: false,
                     holder: crate::feature::history::WorkGeometryHolder::User,
+                    inputs: Vec::new(),
+                    shown: None,
                     kind: NodeKind::Feature((*kind).to_owned()),
                 })
                 .collect(),

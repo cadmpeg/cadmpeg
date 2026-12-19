@@ -223,6 +223,8 @@ pub(crate) fn nodes(
                 below_end: item.below_end(),
                 flat_pattern: false,
                 holder,
+                inputs: Vec::new(),
+                shown: None,
                 kind,
             });
         }

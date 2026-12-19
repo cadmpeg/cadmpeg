@@ -952,6 +952,8 @@ fn decode_container<'a>(
                 below_end: false,
                 flat_pattern: false,
                 holder: crate::feature::history::WorkGeometryHolder::User,
+                inputs: Vec::new(),
+                shown: None,
                 kind: crate::feature::node::NodeKind::Sketch,
             });
         }
@@ -973,6 +975,8 @@ fn decode_container<'a>(
                 below_end: false,
                 flat_pattern: false,
                 holder: crate::feature::history::WorkGeometryHolder::User,
+                inputs: Vec::new(),
+                shown: None,
                 kind: crate::feature::node::NodeKind::Sketch,
             });
         }

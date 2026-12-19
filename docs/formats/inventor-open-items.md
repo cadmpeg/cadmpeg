@@ -748,9 +748,9 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** How was a browser work plane, work axis, or work point defined (offset from a plane, angle about an axis, through an edge, on a vertex), and which records state the definition?
 
-**Known.** Section 13.1 defines the history position of a work item and its stored value. The label of a work item lists the work geometry it is built from, up to three deep. The definition itself, the offset value, angle, edge, or vertex that the item follows, is not read: no record that states it is identified. The decoder states the stored value of the item as a fixed datum value with no construction inputs.
+**Known.** Section 13.1 defines the history position of a work item, its stored value, and the construction inputs its label lists. A work-item record holds only its resolved value: after the content header it stores entity flags, zero u32 values, an optional `0x203` word, and the geometry, and its reference lists are empty. The upper half of the entity flags marks an origin-folder item and no other work item (section 13). Content-header flag bit `0x4000` is read as the shown state of the item and charged `feature.work-item-shown-assumed`. The definition itself, the offset value, angle, edge, or vertex that the item follows, is not read: no record that states it is identified, and a work item whose label lists no work geometry states no input at all.
 
-**Need.** Save one part with a work plane offset from a plane by a parameter, a work axis through a circular edge, and a work point on a vertex, each defined twice with different inputs. Compare the records of the two saves to identify the definition records and their grammars. Then state each item as a construction on its inputs instead of a fixed value.
+**Need.** Save one part with a work plane offset from a plane by a parameter, a work axis through a circular edge, and a work point on a vertex, each defined twice with different inputs. Compare the records of the two saves to identify any record that states the definition and its grammar; the work-item records themselves hold only the resolved value. Then state each item as a construction on its inputs instead of a fixed value.
 
 ## 10. Parameter records
 

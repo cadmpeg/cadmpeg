@@ -51,6 +51,24 @@ pub(super) fn picked(target: PickTarget) -> Picked {
     }
 }
 
+/// The input of a datum construction that picks another datum feature, with
+/// no determined role.
+pub(in crate::design_v11) fn datum_feature(
+    id: &cadmpeg_ir::design::ids::FeatureId,
+) -> Projected<cadmpeg_ir::design::construction::ConstructionInput> {
+    Ok(cadmpeg_ir::design::construction::ConstructionInput {
+        role: None,
+        reference: Some(cadmpeg_ir::design::construction::InputReference::Picks(
+            selection(vec![picked(PickTarget::Datum {
+                feature: id.clone(),
+                part: None,
+            })])?,
+        )),
+        value: None,
+        reversed: None,
+    })
+}
+
 pub(super) fn named(text: &str, within: Option<NativeOwner>) -> Projected<Picked> {
     let mut pick = picked(PickTarget::Native { within });
     pick.native = Some(NativeName {

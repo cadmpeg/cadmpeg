@@ -30,6 +30,8 @@ fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNo
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature(kind.to_owned()),
     });
     let reads = Reads {

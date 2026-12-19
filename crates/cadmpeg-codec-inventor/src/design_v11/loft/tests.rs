@@ -21,6 +21,8 @@ fn partial_projection_keeps_options_and_other_native_families() {
             below_end: false,
             flat_pattern: false,
             holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Feature("Loft".to_owned()),
         };
         let mut other = node.clone();
@@ -554,6 +556,8 @@ fn partial_projection_emits_guides_spine_and_retained_control_losses() {
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("Loft".to_owned()),
     };
     let nodes = [node.clone()];
@@ -660,6 +664,8 @@ fn resolved_sections_rails_and_centre_line_emit_sketch_picks() {
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("Loft".to_owned()),
     };
     let nodes = [node.clone()];

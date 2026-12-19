@@ -3224,7 +3224,43 @@ pub(crate) fn project(
     }
     let mut operations = index.operations.take();
     let selection_reads = index.selection_reads.take();
-    apply_history(&mut projected, &history)?;
+    // The datum feature of each placed work-geometry record of the history
+    // segment, by record ordinal.
+    let mut work_ids = HashMap::new();
+    for record in &inventory.work_planes {
+        if Some(record.identity.segment_token.as_str()) != token {
+            continue;
+        }
+        if matches!(
+            history.placement(record.identity.record_ordinal),
+            Some(placement) if placement.kind == history::HistoryNodeKind::WorkPlane
+        ) {
+            work_ids.insert(
+                record.identity.record_ordinal,
+                history_feature_id(&record.identity)?,
+            );
+        }
+    }
+    for record in &inventory.properties {
+        if Some(record.identity.segment_token.as_str()) != token {
+            continue;
+        }
+        let kind = match &record.kind {
+            PmDcFeaturePropertyKind::WorkAxis { .. } => history::HistoryNodeKind::WorkAxis,
+            PmDcFeaturePropertyKind::WorkPoint { .. } => history::HistoryNodeKind::WorkPoint,
+            _ => continue,
+        };
+        if matches!(
+            history.placement(record.identity.record_ordinal),
+            Some(placement) if placement.kind == kind
+        ) {
+            work_ids.insert(
+                record.identity.record_ordinal,
+                history_feature_id(&record.identity)?,
+            );
+        }
+    }
+    apply_history(&mut projected, &history, &work_ids)?;
     let mut unresolved_states = projected
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
@@ -3437,6 +3473,7 @@ fn charge_history_feature(ctx: &DecodeContext<'_>) -> Result<(), CodecError> {
 fn apply_history(
     projected: &mut [HistoryItem<'_>],
     history: &history::History,
+    work_ids: &HashMap<u32, FeatureId>,
 ) -> Result<(), CodecError> {
     if history.placements.is_empty() {
         return Ok(());
@@ -3466,8 +3503,43 @@ fn apply_history(
         item.node.flat_pattern = !placement.model_history;
         item.node.placed = true;
         item.node.holder = placement.holder;
+        if item.node.holder == history::WorkGeometryHolder::User
+            && matches!(
+                &item.node.kind,
+                node::NodeKind::WorkPlane(_)
+                    | node::NodeKind::WorkAxis(_)
+                    | node::NodeKind::WorkPoint(_)
+            )
+        {
+            item.node.inputs = work_item_inputs(item, work_ids);
+        }
     }
     Ok(())
+}
+
+/// The datum features a user work item's label lists as the work geometry it
+/// is built from, in label order, without repeats and without the item itself.
+fn work_item_inputs(item: &HistoryItem<'_>, work_ids: &HashMap<u32, FeatureId>) -> Vec<FeatureId> {
+    let mut inputs = Vec::new();
+    for reference in item
+        .label
+        .into_iter()
+        .flat_map(|label| label.participants.references())
+    {
+        let Some(ordinal) = reference.record_ordinal() else {
+            continue;
+        };
+        if ordinal == item.record {
+            continue;
+        }
+        let Some(id) = work_ids.get(&ordinal) else {
+            continue;
+        };
+        if !inputs.contains(id) {
+            inputs.push(id.clone());
+        }
+    }
+    inputs
 }
 
 pub(crate) fn history_feature_id(
@@ -7112,4 +7184,45 @@ pub(crate) mod tests {
     mod revolve;
     mod shell;
     mod thread;
+
+    /// The inputs of a work item are the work-geometry records its label
+    /// lists, in label order, without repeats, without the item itself, and
+    /// without records that are no history node.
+    #[test]
+    fn work_item_inputs_take_the_label_work_geometry_in_order() {
+        let id = |ordinal: u32| {
+            cadmpeg_ir::design::ids::FeatureId::mint(format!(
+                "inventor:design:feature#work-{ordinal}"
+            ))
+            .expect("id")
+        };
+        let label = test_label(
+            5,
+            7,
+            ClassId::try_from("0".repeat(32)).expect("class id"),
+            &[2, 3, 3, 6, 9],
+        );
+        let node = super::node::Node::new(
+            &test_feature(5, 0, &[]).identity,
+            "inventor:pmdc:feature#generated-5".to_owned(),
+            0,
+            Some(&label),
+            super::node::NodeKind::WorkPlane(None),
+        )
+        .expect("node");
+        let item = super::HistoryItem {
+            record: 5,
+            node,
+            label: Some(&label),
+            result: None,
+            neutral: false,
+        };
+        let work_ids = std::collections::HashMap::from([(1, id(1)), (2, id(2))]);
+        // Participants one-based 2, 3, 3, 6, 9 name ordinals 1, 2, 2, 5, 8:
+        // ordinal 5 is the item itself, ordinal 8 is no history node.
+        assert_eq!(
+            super::work_item_inputs(&item, &work_ids),
+            vec![id(1), id(2)]
+        );
+    }
 }

@@ -19,7 +19,7 @@ mod recorded;
 pub(super) mod selections;
 mod swept;
 
-pub(super) use selections::{edge_witness, projected_source};
+pub(super) use selections::{datum_feature, edge_witness, projected_source};
 
 /// The feature records that operations project from.
 #[derive(Clone, Copy)]

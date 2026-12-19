@@ -242,6 +242,8 @@ fn partial_projection_emits_unread_selections_and_losses() {
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("Sweep".to_owned()),
     };
     let mut other = node.clone();
@@ -338,6 +340,8 @@ fn resolved_selections_emit_sketch_picks_and_the_open_rail_effect() {
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("Sweep".to_owned()),
     };
     let nodes = [node.clone()];

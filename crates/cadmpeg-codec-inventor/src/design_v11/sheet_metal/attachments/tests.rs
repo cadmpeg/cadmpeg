@@ -209,6 +209,8 @@ fn attached_plate(parent: Flange) -> CadIr {
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: crate::feature::node::NodeKind::Feature("contour".to_owned()),
     }];
     let operations = Operations::from([(source.id(), operation)]);
