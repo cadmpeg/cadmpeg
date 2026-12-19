@@ -2323,22 +2323,40 @@ fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
     sktail(reader)
 }
 
-/// The zero bytes after the marker of a sketch that a relation's dimension holds.
-const RELATION_SKETCH_END: usize = 8;
+/// How far the three i32 `-12345` of a relation dimension's handle can stand after the end of
+/// the sketch it holds.
+const RELATION_WORDS_REACH: usize = 160;
+/// The most nonzero bytes in the dimension's words before that run.
+const RELATION_WORD_BYTES: usize = 8;
 
-/// Whether the sketch at the reader's position, after its tail marker, is one that a relation's
-/// dimension (`moRelDimension_c`) holds and that ends with [`RELATION_SKETCH_END`] zero bytes, where
-/// a compressed body would write its two lengths.
-fn relation_sketch_ends(reader: &Reader<'_>) -> bool {
-    reader.zeros(reader.p, RELATION_SKETCH_END)
-        && reader
-            .open
-            .iter()
-            .any(|(class, _)| &**class == "moRelDimension_c")
+/// The end of a sketch that a relation's dimension (`moRelDimension_c`) holds: after its regions,
+/// zero bytes and the dimension's words (a nonzero u32, eight zero bytes and four u32, which a
+/// region's two u32 can take in part) stand before the three i32 `-12345` of the dimension's
+/// handle, with no tail marker, compressed body or object. The sketch ends at the reader's
+/// position.
+fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
+    if !reader
+        .open
+        .iter()
+        .any(|(class, _)| &**class == "moRelDimension_c")
+    {
+        return None;
+    }
+    let run = reader.find(&M12345, reader.p, reader.p + RELATION_WORDS_REACH)?;
+    let words = reader.slice(reader.p, run - reader.p);
+    let set = words.iter().filter(|&&byte| byte != 0).count();
+    (set <= RELATION_WORD_BYTES
+        && !words.contains(&0xff)
+        && !(reader.p..run).any(|at| objat(reader, at)))
+    .then_some(reader.p)
 }
 
 /// `sktail`: the end of a sketch, to its plane.
 pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
+    if let Some(end) = relation_sketch_end(reader) {
+        reader.p = end;
+        return Ok(V::map([("plane", V::None)]));
+    }
     let entries_end = tail_entries_end(reader);
     if let Some(end) = entries_end {
         reader.p = end;
@@ -2435,12 +2453,6 @@ pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
         reader.expect_zeros(4, "sketch tail u32 0 c")?;
     } else {
         let mk = reader.u32()?;
-        if relation_sketch_ends(reader) {
-            // A sketch that a relation's dimension holds: eight zero bytes and no body, then the
-            // dimension's own fields.
-            reader.skip(RELATION_SKETCH_END);
-            return Ok(V::map([("plane", V::None)]));
-        }
         if reader.byte(reader.p)? == 0 {
             let (stream, _) = located_blob(reader)?;
             reader.note_profile_body(stream);
