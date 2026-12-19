@@ -1137,6 +1137,7 @@ impl WireWalk for Sketch {
             solve: _,
             loops: _,
             plane,
+            origin: _,
             owner: _,
             native_ref: _,
             native_options,

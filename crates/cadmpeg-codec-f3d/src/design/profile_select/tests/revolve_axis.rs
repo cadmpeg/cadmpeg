@@ -28,6 +28,7 @@ fn revolve_axis_reference_selects_the_named_sketch_line() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];

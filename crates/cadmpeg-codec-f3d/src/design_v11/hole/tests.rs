@@ -1319,6 +1319,51 @@ fn a_start_face_that_the_placement_selects_is_noted() {
     assert!(!unplaced.noted(F3dLossCode::HoleStartFaceAssumed));
 }
 
+/// The document of [`selecting_document`] with a planar Sketch whose entity
+/// identity is the primary identity of the face selection.
+fn sketch_selecting_document(identity: u64) -> Document {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+    };
+    let mut document = selecting_document(Some(3));
+    document
+        .records
+        .design_sketch_placements
+        .push(DesignSketchPlacement {
+            frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+            id: format!("{STREAM}:placement#42"),
+            scope_record_index: None,
+            entity_id: format!("0_{identity}").try_into().unwrap(),
+            visibility: None,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            record_index: 42,
+            paired_class_tag: "257".to_owned().try_into().unwrap(),
+            display_name: None,
+        });
+    crate::design_v11::extrude::tests::add_sketch(&mut document);
+    document
+}
+
+#[test]
+fn a_face_selection_that_names_a_sketch_starts_the_hole_on_the_plane_of_the_sketch() {
+    let placed = sketch_selecting_document(18044).stated();
+    let start = hole(&placed).start.as_ref().unwrap();
+    let picks = format!("{:?}", start.picks);
+    assert!(picks.contains("SketchFrame"), "{picks}");
+    assert!(picks.contains("XyPlane"), "{picks}");
+    assert_eq!(names(start), [100]);
+    assert!(!placed.noted(F3dLossCode::HoleStartFaceAssumed));
+    assert!(!placed.lost("the start face"));
+}
+
+#[test]
+fn a_face_selection_that_names_no_sketch_keeps_the_placement_face() {
+    let other = sketch_selecting_document(18045).stated();
+    assert!(other.noted(F3dLossCode::HoleStartFaceAssumed));
+    let picks = format!("{:?}", hole(&other).start.as_ref().unwrap().picks);
+    assert!(!picks.contains("SketchFrame"), "{picks}");
+}
+
 #[test]
 fn a_saved_depth_control_one_hole_keeps_its_end_face() {
     use crate::records::recipes::ConstructionRecipeKind::Face;

@@ -54,40 +54,51 @@ pub(crate) fn unique_placement<'a>(
 /// plane instead of from the plane entity's origin.
 const FOOT_ORIGIN_REF_TYPE: u32 = 5;
 
-/// The ids of the sketch placements whose matrix equals the matrix of a
-/// `WorkPlane` placement of their document of the foot-origin `refType`: their coordinates are
-/// measured from the foot of the perpendicular from the design origin to the
-/// plane.
+/// The ids of the sketch placements whose coordinates are measured from the
+/// foot of the perpendicular from the design origin to the sketch plane: a
+/// placement whose matrix equals the matrix of a `WorkPlane` placement of its
+/// document of the foot-origin `refType`, and a 329-byte explicit scope
+/// placement whose origin is the origin of a `WorkPlane` placement of its
+/// document with a parallel normal.
 pub(crate) fn foot_origin_placements(
     sketches: &[crate::records::sketch_placement::DesignSketchPlacement],
     scopes: &[DesignParameterScope],
     placements: &[DesignPlacementConstruction],
 ) -> std::collections::BTreeSet<String> {
+    use crate::records::sketch_placement::DesignSketchFrameForm;
     /// Largest coefficient difference at which two placement matrices are equal.
     const EPS_FRAME_MATCH: f64 = 1.0e-9;
-    let frames: Vec<(&str, [[f64; 4]; 4])> = scopes
+    let frames: Vec<(&str, u32, [[f64; 4]; 4])> = scopes
         .iter()
         .filter_map(|scope| {
-            let placement = unique_placement(scope, placements)
-                .filter(|placement| placement.fields.ref_type.value == FOOT_ORIGIN_REF_TYPE)?;
+            let placement = unique_placement(scope, placements)?;
             Some((
                 document_prefix(native_stream(&scope.id)?),
+                placement.fields.ref_type.value,
                 super::checked_solved_frame(placement)?.value.rows(),
             ))
         })
         .collect();
+    let close = |a: f64, b: f64| (a - b).abs() <= EPS_FRAME_MATCH;
     sketches
         .iter()
         .filter(|sketch| {
             let matrix = sketch.transform();
             let document = native_stream(&sketch.id).map(document_prefix);
-            frames.iter().any(|(prefix, frame)| {
+            let scope_explicit =
+                matches!(sketch.frame.form(), DesignSketchFrameForm::ScopeExplicit(_));
+            frames.iter().any(|(prefix, ref_type, frame)| {
+                let equal = frame
+                    .iter()
+                    .flatten()
+                    .zip(matrix.iter().flatten())
+                    .all(|(a, b)| close(*a, *b));
+                let anchored = (0..3).all(|row| close(frame[row][3], matrix[row][3]))
+                    && ((0..3).all(|row| close(frame[row][2], matrix[row][2]))
+                        || (0..3).all(|row| close(frame[row][2], -matrix[row][2])));
                 document == Some(*prefix)
-                    && frame
-                        .iter()
-                        .flatten()
-                        .zip(matrix.iter().flatten())
-                        .all(|(a, b)| (a - b).abs() <= EPS_FRAME_MATCH)
+                    && ((*ref_type == FOOT_ORIGIN_REF_TYPE && equal)
+                        || (scope_explicit && anchored))
             })
         })
         .map(|sketch| sketch.id.clone())
