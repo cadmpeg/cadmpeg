@@ -115,6 +115,15 @@ fn a_cone_apex_off_the_cylinder_axis_is_refused() {
 }
 
 #[test]
+fn cone_apexes_shifted_along_the_axis_from_each_other_are_refused() {
+    let first = cylinder([1.0, 2.0, 3.0], RADIUS);
+    let second = cylinder([1.0, 2.0, 5.0], RADIUS);
+    let near = cone(apex(), 0.0, HALF_ANGLE);
+    let shifted = cone([1.0, 2.0, -tip_height() - 1.0], 0.0, HALF_ANGLE);
+    assert!(read([&first, &second], [&near, &shifted], entry(), junction()).is_none());
+}
+
+#[test]
 fn boundary_circles_off_the_axis_or_without_depth_are_refused() {
     let first = cylinder([1.0, 2.0, 3.0], RADIUS);
     let second = cylinder([1.0, 2.0, 5.0], RADIUS);
@@ -362,5 +371,75 @@ mod boundaries {
         )
         .expect("scan reads")
         .is_none());
+    }
+
+    fn read_hole(
+        scan: &crate::container::ContainerScan,
+        ir: &CadIr,
+        table: &crate::feature::entity::FeatureEntityTable,
+    ) -> Option<super::super::BoundaryDrilledHole> {
+        super::super::drilled_hole_from_boundaries(
+            scan,
+            ir,
+            &SourceUnitCarriers::default(),
+            FEATURE,
+            table,
+        )
+        .expect("scan reads")
+    }
+
+    #[test]
+    fn a_table_listing_one_cylinder_and_one_cone_twice_gives_no_hole() {
+        let (scan, ir) = scene([0.0, 0.0]);
+        let repeated = table().with_surface_ids([11, 11, 13, 13]);
+        assert!(read_hole(&scan, &ir, &repeated).is_none());
+    }
+
+    #[test]
+    fn a_cylinder_with_a_second_plane_circle_gives_no_hole() {
+        let (mut scan, mut ir) = scene([0.0, 0.0]);
+        scan.surfaces.rows.push(row(2, SurfaceKind::Plane, 0));
+        scan.curves.topology_rows.push(edge(25, [13, 2]));
+        scan.planes
+            .positional_frames
+            .push(crate::surface::OutlinePlane {
+                surface_id: 2,
+                origin: [0.0, 0.0, 5.0],
+                normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+                u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+                offset: 2,
+            });
+        ir.geometry.curves.push(circle(25, 5.0));
+        assert!(read_hole(&scan, &ir, &table()).is_none());
+    }
+
+    #[test]
+    fn two_cone_edges_on_one_cylinder_give_no_hole() {
+        let (mut scan, mut ir) = scene([0.0, 0.0]);
+        scan.curves.topology_rows.push(edge(25, [13, 12]));
+        ir.geometry.curves.push(circle(25, 0.0));
+        assert!(read_hole(&scan, &ir, &table()).is_none());
+    }
+
+    #[test]
+    fn entry_circles_that_differ_between_the_patches_give_no_hole() {
+        let (scan, mut ir) = scene([0.0, 0.0]);
+        for curve in &mut ir.geometry.curves {
+            if curve.id.as_str() == "creo:visibgeom:curve#22" {
+                *curve = circle(22, 10.0);
+                let CurveGeometry::Solved(SolvedCurveGeometry::Circle(moved)) = &mut curve.geometry
+                else {
+                    unreachable!("fixture circle");
+                };
+                *moved = CircleCurve::try_new(
+                    Point3::new(1.5, 2.0, 10.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    super::RADIUS,
+                )
+                .expect("valid CircleCurve fixture");
+            }
+        }
+        assert!(read_hole(&scan, &ir, &table()).is_none());
     }
 }

@@ -715,3 +715,295 @@ fn end_circles_refuse_other_circle_counts() {
     assert!(super::counterbore_end_circles(&three, &[circle(2, 1.0)], 1.0).is_none());
     assert!(super::counterbore_end_circles(&[], &[], 1.0).is_none());
 }
+
+fn circle_curve(id: u32, center: [f64; 3], radius: f64) -> cadmpeg_ir::geometry::Curve {
+    let mut curve = boundary_circle();
+    curve.id = CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar");
+    curve.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+            Point3::new(center[0], center[1], center[2]),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            radius,
+        )
+        .expect("valid CircleCurve fixture"),
+    ));
+    curve
+}
+
+fn plane_row(id: u32) -> crate::surface::SurfaceRow {
+    crate::surface::SurfaceRow {
+        id,
+        kind: crate::surface::SurfaceKind::Plane,
+        feature_id: 0,
+        reversed: false,
+        boundary_type: crate::surface::BoundaryType::Code00,
+        next_surface: 0,
+        offset: id as usize,
+    }
+}
+
+fn cylinder_row(id: u32) -> crate::surface::SurfaceRow {
+    let mut row = plane_row(id);
+    row.kind = crate::surface::SurfaceKind::Cylinder;
+    row.feature_id = 42;
+    row
+}
+
+fn plane_frame(id: u32, height: f64) -> crate::surface::OutlinePlane {
+    crate::surface::OutlinePlane {
+        surface_id: id,
+        origin: [0.0, 0.0, height],
+        normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+        offset: id as usize,
+    }
+}
+
+fn edge_row(id: u32, cylinder: u32, plane: u32) -> crate::curve::CurveTopologyRow {
+    crate::curve::CurveTopologyRow {
+        id,
+        type_byte: 0,
+        feature_id: 42,
+        directions: [1, 1],
+        faces: [
+            std::num::NonZeroU32::new(cylinder),
+            std::num::NonZeroU32::new(plane),
+        ],
+        next_edges: [id, id],
+        offset: id as usize,
+    }
+}
+
+fn circles_of(
+    scan: &crate::container::ContainerScan,
+    ir: &cadmpeg_ir::document::CadIr,
+    cylinders: &[u32],
+    radius: f64,
+) -> Option<Vec<(u32, Point3, [f64; 3])>> {
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    super::cylinder_plane_boundary_circles(scan, ir, &carriers, 42, cylinders, radius)
+        .expect("boundary circles read")
+}
+
+#[test]
+fn two_edges_on_one_plane_with_different_centers_give_no_circles() {
+    let mut scan = boundary_scan();
+    scan.curves.topology_rows.push(edge_row(13, 2, 1));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry
+        .curves
+        .extend([boundary_circle(), circle_curve(13, [0.5, 0.0, 0.0], 1.0)]);
+    assert_eq!(circles_of(&scan, &ir, &[2], 1.0), None);
+}
+
+#[test]
+fn two_edges_on_one_plane_with_one_center_give_one_circle() {
+    let mut scan = boundary_scan();
+    scan.curves.topology_rows.push(edge_row(13, 2, 1));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry
+        .curves
+        .extend([boundary_circle(), circle_curve(13, [0.0, 0.0, 0.0], 1.0)]);
+    assert_eq!(
+        circles_of(&scan, &ir, &[2], 1.0),
+        Some(vec![(1, Point3::new(0.0, 0.0, 0.0), [0.0, 0.0, 1.0])])
+    );
+}
+
+fn two_patch_scan(
+    second_patch_planes: &[u32],
+) -> (
+    crate::container::ContainerScan<'static>,
+    cadmpeg_ir::document::CadIr,
+) {
+    let mut scan = second_boundary_scan();
+    scan.surfaces.rows.extend([cylinder_row(4), plane_row(5)]);
+    scan.planes.positional_frames.push(plane_frame(5, 4.0));
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    ir.geometry
+        .curves
+        .extend([boundary_circle(), second_boundary_circle()]);
+    for (index, plane) in second_patch_planes.iter().enumerate() {
+        let id = 14 + index as u32;
+        let height = match plane {
+            1 => 0.0,
+            3 => 2.0,
+            _ => 4.0,
+        };
+        scan.curves.topology_rows.push(edge_row(id, 4, *plane));
+        ir.geometry
+            .curves
+            .push(circle_curve(id, [0.0, 0.0, height], 1.0));
+    }
+    (scan, ir)
+}
+
+#[test]
+fn patches_that_meet_the_same_planes_give_their_circles() {
+    let (scan, ir) = two_patch_scan(&[1, 3]);
+    assert_eq!(
+        circles_of(&scan, &ir, &[2, 4], 1.0).map(|c| c.len()),
+        Some(2)
+    );
+}
+
+#[test]
+fn patches_with_different_circle_counts_give_no_circles() {
+    let (scan, ir) = two_patch_scan(&[1]);
+    assert_eq!(circles_of(&scan, &ir, &[2, 4], 1.0), None);
+}
+
+#[test]
+fn patches_meeting_different_planes_give_no_circles() {
+    let (scan, ir) = two_patch_scan(&[1, 5]);
+    assert_eq!(circles_of(&scan, &ir, &[2, 4], 1.0), None);
+}
+
+/// A counterbore whose cylinders each meet the shoulder plane and one end
+/// plane. The entry plane is at height 10, the shoulder at 7, the exit at 0.
+fn two_circle_counterbore() -> (
+    crate::container::ContainerScan<'static>,
+    cadmpeg_ir::document::CadIr,
+) {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.surfaces.rows.extend([
+        plane_row(1),
+        plane_row(3),
+        plane_row(5),
+        cylinder_row(2),
+        cylinder_row(4),
+        cylinder_row(6),
+        cylinder_row(8),
+    ]);
+    scan.planes.positional_frames.extend([
+        plane_frame(1, 10.0),
+        plane_frame(3, 7.0),
+        plane_frame(5, 0.0),
+    ]);
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut edge = 20;
+    for (cylinder, end, radius, end_height) in [
+        (2, 1, 2.0, 10.0),
+        (4, 1, 2.0, 10.0),
+        (6, 5, 1.0, 0.0),
+        (8, 5, 1.0, 0.0),
+    ] {
+        for (plane, height) in [(3, 7.0), (end, end_height)] {
+            scan.curves
+                .topology_rows
+                .push(edge_row(edge, cylinder, plane));
+            ir.geometry
+                .curves
+                .push(circle_curve(edge, [0.0, 0.0, height], radius));
+            edge += 1;
+        }
+    }
+    for (id, radius) in [(2, 2.0), (4, 2.0), (6, 1.0), (8, 1.0)] {
+        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    radius,
+                )
+                .expect("valid CylinderSurface fixture"),
+            )),
+            source_object: None,
+        });
+    }
+    let entries = [(2, 100), (4, 100), (6, 101), (8, 101)]
+        .into_iter()
+        .map(
+            |(entity_id, source)| crate::feature::entity::FeatureEntityTableEntry {
+                payload: crate::feature::entity::entry_payload(200, Some(source), None, None),
+                entity_id,
+                prefixed: false,
+                offset: 0,
+                end_offset: 0,
+            },
+        )
+        .collect();
+    scan.features.entity_tables.push(
+        crate::feature::entity::FeatureEntityTable::new(
+            42,
+            29,
+            entries,
+            &std::collections::BTreeSet::new(),
+            0,
+        )
+        .with_surface_ids([2, 4, 6, 8]),
+    );
+    let dimensions = crate::feature::definitions::FeatureDimensionTable {
+        declared_count: 4,
+        entity_ref: None,
+        rows: [(2, 1.0, 0), (2, 5.0, 1), (1, 3.0, 2), (2, 2.0, 3)]
+            .into_iter()
+            .map(|(dimension_type, value, external_id)| {
+                crate::feature::definitions::FeatureDimension {
+                    dimension_type,
+                    value: crate::feature::definitions::DimensionValue::Resolved(value),
+                    value_body: Vec::new(),
+                    direction_byte: 0,
+                    auxiliary_value: None,
+                    auxiliary_body: Vec::new(),
+                    external_id,
+                    references: None,
+                    offset: 0,
+                }
+            })
+            .collect(),
+        offset: 0,
+    };
+    scan.features
+        .definitions
+        .push(crate::feature::definitions::FeatureDefinition {
+            identity: crate::feature::definitions::DefinitionIdentity::Parsed {
+                schema_id: std::num::NonZeroU32::new(911),
+                owner_feature_id: None,
+            },
+            body: Vec::new(),
+            parameter_frames: Vec::new(),
+            outlines: Vec::new(),
+            variables: None,
+            segments: None,
+            trim_entities: None,
+            trim_vertices: None,
+            order_table: None,
+            section_3d: None,
+            dimensions: Some(dimensions),
+            relations: None,
+            saved_section: None,
+            offset: 0,
+        });
+    (scan, ir)
+}
+
+#[test]
+fn a_counterbore_with_two_circles_per_cylinder_gets_its_entry_direction_and_span() {
+    let (scan, ir) = two_circle_counterbore();
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let placement = super::counterbore_directed_placement(&scan, &ir, &carriers, 42)
+        .expect("placement reads")
+        .expect("placement found");
+    assert_eq!(placement.face, Some(1));
+    assert_eq!(placement.position, Point3::new(0.0, 0.0, 10.0));
+    assert!((placement.direction.z + 1.0).abs() < 1e-12);
+    assert!((placement.extent.get() - 10.0).abs() < 1e-12);
+}
+
+#[test]
+fn a_counterbore_with_a_patch_missing_its_shoulder_circle_gets_no_placement() {
+    let (scan, mut ir) = two_circle_counterbore();
+    ir.geometry
+        .curves
+        .retain(|curve| curve.id.as_str() != "creo:visibgeom:curve#26");
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert!(
+        super::counterbore_directed_placement(&scan, &ir, &carriers, 42)
+            .expect("placement reads")
+            .is_none()
+    );
+}

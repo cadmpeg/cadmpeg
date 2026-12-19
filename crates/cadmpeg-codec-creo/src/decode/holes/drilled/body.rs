@@ -106,14 +106,17 @@ pub(in crate::decode) fn drilled_hole_from_parts(
     if half_angle <= 0.0
         || half_angle >= std::f64::consts::FRAC_PI_2
         || !close(half_angle, far.half_angle().get())
-        || near.radius().get() != 0.0
-        || far.radius().get() != 0.0
+        || !close(near.radius().get(), 0.0)
+        || !close(far.radius().get(), 0.0)
         || !close(near.ratio().get(), 1.0)
         || !close(far.ratio().get(), 1.0)
         || !parallel(axis, axis_of(near.frame().axis().as_raw()))
         || !parallel(axis, axis_of(far.frame().axis().as_raw()))
         || !on_axis(apex, origin, axis)
-        || !on_axis(raw(far.origin().get()), apex, axis)
+        || raw(far.origin().get())
+            .into_iter()
+            .zip(apex)
+            .any(|(far, near)| !close(far, near))
     {
         return None;
     }

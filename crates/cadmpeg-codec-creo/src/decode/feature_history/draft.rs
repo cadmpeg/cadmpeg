@@ -448,7 +448,11 @@ pub(in super::super) fn schema_operation(
             solved = compact_simple_hole_geometry(scan, feature_id);
         }
         let simple_form = solved.is_some() || compact_cylinder_id.is_some();
-        let boundary_drilled = if drilled_dimensions.is_none() && !simple_form && !counterbore {
+        let boundary_drilled = if drilled_dimensions.is_none()
+            && drilled_placement.is_none()
+            && !simple_form
+            && !counterbore
+        {
             placed_drilled_recipe
                 .map(|recipe| {
                     drilled_hole_from_boundaries(
