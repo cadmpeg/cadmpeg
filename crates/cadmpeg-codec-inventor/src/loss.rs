@@ -167,6 +167,12 @@ pub(crate) enum InventorLossCode {
     FeatureCircularPatternOmissionsAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,
+    /// A tapped hole's thread note transfers its standard, designation, and class, but a
+    /// minor-diameter or pitch reading that fails its check remains native.
+    FeatureHoleThreadPartial,
+    /// A thread-definition record's payload does not consume exactly under the stated
+    /// grammar; the record stays native.
+    FeatureThreadDefinitionLayoutNative,
     /// Thicken selections, construction controls, or thickness side remain native.
     FeatureThickenOperandsNative,
     /// Thicken retains a construction form with unresolved operands.
@@ -556,6 +562,8 @@ impl InventorLossCode {
             Self::FeatureFaceJoinUnsharedFamily => "feature.face-join-unshared-family",
             Self::FeatureFaceJoinIdenticalOwners => "feature.face-join-identical-owners",
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
+            Self::FeatureHoleThreadPartial => "feature.hole-thread-partial",
+            Self::FeatureThreadDefinitionLayoutNative => "feature.thread-definition-layout-native",
             Self::FeatureThickenOperandsNative => "feature.thicken-operands-native",
             Self::FeatureThickenAutomaticBlendingNative => {
                 "feature.thicken-automatic-blending-native"
@@ -807,6 +815,8 @@ impl InventorLossCode {
             | Self::FeatureCircularPatternModeUnread
             | Self::FeatureCircularPatternOmissionsAssumed
             | Self::FeatureThreadDefinitionPartial
+            | Self::FeatureHoleThreadPartial
+            | Self::FeatureThreadDefinitionLayoutNative
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenAutomaticBlendingNative
             | Self::FeatureThickenSurfaceOutputNative
@@ -1066,6 +1076,8 @@ mod tests {
                 "feature.circular-pattern-mode-unread",
                 "feature.circular-pattern-omissions-assumed",
                 "feature.thread-definition-partial",
+                "feature.hole-thread-partial",
+                "feature.thread-definition-layout-native",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",
                 "feature.thicken-controls-native",

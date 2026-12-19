@@ -1976,14 +1976,14 @@ Parsed by:
 
 Spec §13 · layout: byte offsets · size: 30 B
 
-Segment major versions 19 and 21. The linked-element header precedes the first counted UTF-16LE string.
+Segment major versions 15 through 27. The linked-element header precedes the first counted UTF-16LE string; from segment major version 28 the header occupies 30 bytes and the first string starts at byte 30.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/thread.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 26 | `linked_header` | `bytes[26]` | little | spec | Its linked-element header occupies 26 bytes. |
+| 0 | 26 | `linked_header` | `bytes[26]` | little | spec | Its linked-element header occupies 26 bytes |
 | 26 | 4 | `nominal_size_code_units` | `u32` | little | spec | its u32 code-unit count at byte 26 |
 
 ## `pm_dc_thread_definition_body`

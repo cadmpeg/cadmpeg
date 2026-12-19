@@ -227,6 +227,9 @@ pub(crate) struct FeatureInventory {
     pub(crate) dimensions: Vec<revolve::Dimension>,
     pub(crate) labels: Vec<PmDcFeatureLabel>,
     pub(crate) thread_definitions: Vec<thread::Definition>,
+    /// Thread-definition records whose payload does not consume exactly under
+    /// the stated grammar; they stay native.
+    pub(crate) thread_definition_layout_native: usize,
     pub(crate) entity_style_links: Vec<PmDcEntityStyleLink>,
     pub(crate) kernel_entity_links: Vec<PmDcKernelEntityLink>,
     pub(crate) work_planes: Vec<PmDcWorkPlane>,
@@ -873,8 +876,8 @@ pub(crate) fn inventory(
                     })
                 }
                 thread::TYPE if thread::definition_version_supported(version) => {
-                    thread::parse(ctx, record.payload, version).and_then(|definition| {
-                        push_record(
+                    match thread::parse(ctx, record.payload, version) {
+                        Ok(definition) => push_record(
                             ctx,
                             &mut inventory.thread_definitions,
                             definition,
@@ -882,8 +885,17 @@ pub(crate) fn inventory(
                             segment.pair.token.key(),
                             record.ordinal,
                             "admit Inventor thread definition",
-                        )
-                    })
+                        ),
+                        Err(error) if matches!(error, CodecError::ResourceLimit(_)) => Err(error),
+                        Err(_) => {
+                            // A payload that does not consume exactly is a
+                            // layout the grammar does not state, not a
+                            // malformed record; it stays native.
+                            ctx.charge_entities(1, "admit Inventor thread definition")?;
+                            inventory.thread_definition_layout_native += 1;
+                            Ok(())
+                        }
+                    }
                 }
                 FEATURE_LABEL_TYPE => parse_label(ctx, record.payload, version).and_then(|label| {
                     push_record(
@@ -1994,7 +2006,7 @@ const CHAMFER_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 pub(crate) const CORNER_CHAMFER_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x85, 0x98, 0xcc, 0x98, 0xd3, 0x11, 0xeb, 0xa8, 0x60, 0x00, 0xf4, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
 ]));
-const HOLE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
+pub(crate) const HOLE_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x1a, 0x7d, 0x75, 0x1f, 0xd2, 0x11, 0x9c, 0x54, 0xa0, 0x00, 0x20, 0x80, 0x36, 0x03, 0xc8, 0xc9,
 ]));
 pub(crate) const THREAD_CLASS_ID: ClassId = ClassId(NativeBytes::new([
@@ -4647,12 +4659,15 @@ fn project_hole(
         direction_record.direction[2].get(),
     ))?;
     let direction = if reversed { normal } else { normal.reversed() };
+    let bore = cadmpeg_ir::scalar::PositiveLength::try_from(diameter).ok()?;
+    let thread = thread::hole_fields(source, label, index.thread_definitions, bore);
     let operation = Operation::Hole(Box::new(Hole {
         head,
-        diameter: cadmpeg_ir::scalar::PositiveLength::try_from(diameter).ok()?,
+        diameter: bore,
         points: hole::centers(source, label, index, transform)?,
         direction,
         end,
+        thread,
     }));
     let result = match versioned_result(ctx, source, ResultSlots::HOLE, index)? {
         Ok(value) => value,

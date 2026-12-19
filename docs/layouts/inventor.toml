@@ -5764,14 +5764,14 @@ section = "13"
 anchor = "is a thread definition"
 size = 30
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/thread.rs"
-note = "Segment major versions 19 and 21. The linked-element header precedes the first counted UTF-16LE string."
+note = "Segment major versions 15 through 27. The linked-element header precedes the first counted UTF-16LE string; from segment major version 28 the header occupies 30 bytes and the first string starts at byte 30."
 
 [[record.field]]
 name = "linked_header"
 offset = 0
 type = "bytes[26]"
 source = "spec"
-anchor = "Its linked-element header occupies 26 bytes."
+anchor = "Its linked-element header occupies 26 bytes"
 
 [[record.field]]
 name = "nominal_size_code_units"
