@@ -6,14 +6,18 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 
 pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidence, CodecError> {
-    if !root.window().starts_with(b"PK\x03\x04") {
-        return Ok(Confidence::No);
-    }
+    // The directory image of a source longer than the prefix has no local frame.
+    let framed = root.window().starts_with(b"PK\x03\x04");
+    let unproven = if framed {
+        Confidence::Low
+    } else {
+        Confidence::No
+    };
     if !ArchiveSnapshot::has_footer(root.window()) {
-        return Ok(Confidence::Low);
+        return Ok(unproven);
     }
-    if crate::archive::directory(root).is_none() {
-        return Ok(Confidence::Low);
+    if framed && crate::archive::directory(root).is_none() {
+        return Ok(unproven);
     }
     let mut manifest = false;
     let mut features = false;
@@ -27,7 +31,7 @@ pub(super) fn prefix(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confiden
     match named {
         Ok(true) => Ok(Confidence::Medium),
         Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Ok(false) | Err(_) => Ok(Confidence::Low),
+        Ok(false) | Err(_) => Ok(unproven),
     }
 }
 
