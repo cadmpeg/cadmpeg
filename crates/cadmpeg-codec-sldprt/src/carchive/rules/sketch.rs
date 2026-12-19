@@ -2351,6 +2351,9 @@ fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
     .then_some(reader.p)
 }
 
+/// The most zero bytes between a point handle's point and the end of its stream.
+const POINT_STREAM_END_ZEROS: usize = 8;
+
 /// `sktail`: the end of a sketch, to its plane.
 pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
     if let Some(end) = relation_sketch_end(reader) {
@@ -5202,11 +5205,14 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
             Some(4)
         } else {
-            None
+            r.len()
+                .checked_sub(point_end)
+                .filter(|&rest| rest <= POINT_STREAM_END_ZEROS && r.zeros(point_end, rest))
         };
         if let Some(tail) = point_tail {
             // A point handle: the point after the i32 `-1`, then u16 `1` and a
-            // byte, f64 `1` and u32 `0`, u32 `0`, or nothing before the next object.
+            // byte, f64 `1` and u32 `0`, u32 `0`, or nothing before the next object; or zero
+            // bytes up to the stream's end.
             r.p = q + 16;
             let point = f64s(r, 3)?;
             r.skip(tail);
