@@ -1054,6 +1054,9 @@ feature. `fullFeaturePattern: false` selects only its new geometry; the reader
 decodes whole-feature copies and charges `history.parameter-not-projected` for
 the parameter. Feature seeds select results of preceding timeline features.
 
+An unresolved linear pattern seed names its feature id. An unresolved linear
+pattern direction names its parameter.
+
 A linear pattern stores `directionOne`, `distance`, and `instanceCount`.
 Older stored features use `direction` for the first direction.
 When both parameters are present, `directionOne` selects the first direction.
