@@ -757,6 +757,86 @@ fn detached_runs_after_the_first_dimension_handle_pair_where_only_with_them_the_
 }
 
 #[test]
+fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs() {
+    let history = |alias: &str| {
+        sketch_history(vec![
+            user_sketch("drawn", 3, 0, "Sketch1"),
+            user_sketch("alias", 5, 1, alias),
+        ])
+    };
+    let lane = || {
+        feature_input_lane(
+            CONFIG_LANE,
+            12_000,
+            vec![FeatureInputClass {
+                id: "handle".into(),
+                parent: CONFIG_LANE.into(),
+                ordinal: 0,
+                offset: 50,
+                name: "moFeatureDimHandle_c".into(),
+            }],
+            Vec::new(),
+            vec![
+                detached_point(CONFIG_LANE, "a", 100),
+                detached_point(CONFIG_LANE, "b", 200),
+            ],
+        )
+    };
+    let owners = |history: &FeatureHistory, bases: Vec<NativeFeature>| {
+        let mut history = history.clone();
+        let represented = bases
+            .iter()
+            .map(|base| base.id.clone())
+            .collect::<HashSet<_>>();
+        history.features.extend(bases);
+        let mut lane = lane();
+        bind_detached_legacy_sketch_objects(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            std::slice::from_ref(&history),
+            &represented,
+            &mut lane,
+        )
+        .unwrap();
+        lane.sketch_entities
+            .iter()
+            .map(|entity| entity.feature_ref.clone())
+            .collect::<Vec<_>>()
+    };
+    let base = |id: &str, source: u32| user_sketch(id, source, 2, "Sketch3");
+    let drawn = Some("drawn".to_owned());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![base("base", 4)]),
+        [drawn.clone(), drawn]
+    );
+    // A `<n>` name whose base is no sketch of the history is an owner.
+    assert_eq!(owners(&history("Sketch3<5>"), Vec::new()), [None, None]);
+    // A `<n>` name whose record differs from its base's is an owner.
+    let mut differing = base("base", 4);
+    differing.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("D1").unwrap(),
+        "0.01".into(),
+    );
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![differing]),
+        [None, None]
+    );
+    let mut reclassed = base("base", 4);
+    reclassed.input_class = Some("moSketch_c".into());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![reclassed]),
+        [None, None]
+    );
+    // A `<n>` name with more than one matching base is an owner.
+    assert_eq!(
+        owners(
+            &history("Sketch3<5>"),
+            vec![base("base", 4), base("second-base", 6)]
+        ),
+        [None, None]
+    );
+}
+
+#[test]
 fn a_sketch_that_a_main_lane_represents_owns_no_detached_run() {
     const MAIN_LANE: &str = "sldprt:feature-input:resolved-features#1";
     let history = sketch_history(vec![

@@ -178,3 +178,63 @@ fn a_truncated_reference_dimension_frame_stops() {
     let (result, _) = read_object(&bytes[..80], Some(19000), refdim2e);
     assert!(matches!(result, Err(Stop::End(_))));
 }
+
+#[test]
+fn a_reference_dimension_handle_can_open_a_one_entity_dimension() {
+    let mut bytes = handle_prefix(None);
+    bytes.extend(declaration("moRefDim1E_c"));
+    bytes.extend(dimension_body(0x1167, 0x2cd, 41));
+    let (result, end) = read_object(&bytes, Some(16000), refdimhandle);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(end, bytes.len());
+}
+
+/// A reference dimension body read by the general rule: u32 `2`, two words, seventeen zero
+/// bytes, frame flag `1`, twelve f64, scale `1`, bytes `0`, `1`, a direction, then `tail`.
+fn general_body(tail: &[u8]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for word in [2_u32, 0x1d5, 0x90] {
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0; 17]);
+    bytes.push(1);
+    for value in [
+        1.0_f64, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0,
+    ] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0, 1]);
+    for value in [0.0_f64, 1.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend_from_slice(tail);
+    bytes
+}
+
+#[test]
+fn a_reference_dimension_can_write_a_second_direction() {
+    let mut tail = vec![1];
+    for value in [0.0_f64, 0.0, -1.0] {
+        tail.extend(value.to_le_bytes());
+    }
+    tail.push(1);
+    tail.extend([0; 9]);
+    let mut bytes = general_body(&tail);
+    let end = bytes.len();
+    bytes.extend(declaration("moCompFace_c"));
+    let (result, at) = read_object(&bytes, Some(18000), crate::carchive::rules::refdim::refdim);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(at, end);
+}
+
+#[test]
+fn a_reference_dimension_without_a_second_direction_keeps_its_eleven_bytes() {
+    let mut tail = vec![0, 1];
+    tail.extend([0; 9]);
+    let mut bytes = general_body(&tail);
+    let end = bytes.len();
+    bytes.extend(declaration("moCompFace_c"));
+    let (result, at) = read_object(&bytes, Some(18000), crate::carchive::rules::refdim::refdim);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(at, end);
+}

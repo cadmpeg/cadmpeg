@@ -1,7 +1,7 @@
 //! The vertex position of an up-to-vertex end spec, and its agreement across
 //! lanes.
 
-use super::super::stored_vertex_point;
+use super::super::{point_reference_vertex, stored_vertex_point};
 
 #[test]
 fn a_vertex_position_follows_the_first_run_of_two_or_three_sentinel_words() {
@@ -77,6 +77,25 @@ fn the_vertex_block_gives_the_position_after_a_three_word_handle_run() {
     payload.extend(vertex_block_bytes([0.01, 0.01, 0.022]));
     assert_eq!(
         stored_vertex_point(&payload, 0, payload.len()),
+        Some([0.01, 0.01, 0.022])
+    );
+}
+
+#[test]
+fn the_handle_run_of_a_point_reference_gives_no_position() {
+    let payload = point_handle_bytes([0.0, 0.0, 0.285]);
+    assert_eq!(stored_vertex_point(&payload, 0, payload.len()), None);
+    // The vertex that the point reference holds then names the position.
+    let held = Some([0.0, 0.0, 0.285]);
+    assert_eq!(
+        point_reference_vertex(&payload, 0, payload.len(), held),
+        held
+    );
+    let mut both = payload.clone();
+    both.extend_from_slice(&[0x2b, 0x80, 0, 0, 0]);
+    both.extend(vertex_block_bytes([0.01, 0.01, 0.022]));
+    assert_eq!(
+        point_reference_vertex(&both, 0, both.len(), held),
         Some([0.01, 0.01, 0.022])
     );
 }

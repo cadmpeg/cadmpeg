@@ -149,7 +149,8 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
         shell_op["value"]["removed"]["picks"]["value"],
         json!([{
             "target": {"kind": "native", "value": {"within": {"kind": "feature", "value": id("feature", "Plate")}}},
-            "native": {"codec": "onshape", "value": {"kind": "text", "value": "top_opening"}}
+            "native": {"codec": "onshape", "value": {"kind": "text", "value": "top_opening"}},
+            "witness": {"curves": [], "point": {"x":0.0,"y":0.0,"z":2.0}, "direction": {"x":0.0,"y":0.0,"z":1.0}}
         }])
     );
     review::validate(result);

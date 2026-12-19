@@ -1235,6 +1235,25 @@ fn a_temporary_axis_with_no_name_ends_at_the_next_object() {
 }
 
 #[test]
+fn a_line_axis_whose_temporary_axis_holds_the_axis_ends_at_the_next_object() {
+    let mut bytes = Vec::new();
+    put_f64s(&mut bytes, &[0.0; 14]);
+    bytes.extend(inline_declaration("moTempAxisRef_w"));
+    let mut axis = temp_axis(&handle_pair_block(0x1130, 16), 0);
+    axis.truncate(axis.len() - cstring("n").len());
+    bytes.extend(axis);
+    bytes.resize(bytes.len() + 52, 0);
+    let next = bytes.len();
+    bytes.extend(inline_declaration("moDisplayDim_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(20000));
+    crate::carchive::rules::feature::lineaxis(&mut reader).expect("the line axis reads");
+    assert_eq!(reader.p, next);
+}
+
+#[test]
 fn a_temporary_axis_with_three_handle_words_still_reads() {
     let bytes = temp_axis(&handle_triple_block(), 7);
     assert_eq!(read_temp_axis(&bytes, 9000), Ok(bytes.len()));
@@ -1311,6 +1330,87 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
     after.extend_from_slice(&[0x11; 4]);
     let bytes = chooser_trailer(&after);
     assert!(matches!(read_plane_trailer(&bytes).0, Err(Stop::Bad(_))));
+}
+
+/// A point handle's tail can end, after the point, with u32 `0` before the next object.
+#[test]
+fn a_point_handle_tail_can_end_with_a_zero_word() {
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[1, 0]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&M12345);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&18000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0xff; 4]);
+    put_f64s(&mut bytes, &[0.015, 0.015, -0.022]);
+    bytes.extend_from_slice(&[0; 4]);
+    let end = bytes.len();
+    bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
+    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
+    let V::List(items) = tail else {
+        panic!("a list");
+    };
+    assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
+    assert_eq!(reader.p, end);
+}
+
+/// Reads the end of a dimension tail at the start of `bytes` under the class map `known`.
+fn tail_handle_end_of(bytes: &[u8], known: &[(u32, &str)]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = known
+        .iter()
+        .map(|&(index, name)| (index, Arc::<str>::from(name)))
+        .collect();
+    let reader = Reader::new(&ctx, bytes, 0, known, 8, Some(18000));
+    super::tail_handle_end(&reader).expect("the tail reads")
+}
+
+/// A dimension tail's three u16 and u16 `0`, then `handle`, the handle's ten bytes and `zeros`
+/// zero bytes.
+fn tail_with_handle(handle: &[u8], zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![1, 0, 1, 0, 1, 0, 0, 0];
+    bytes.extend_from_slice(handle);
+    bytes.extend_from_slice(&[0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    bytes.extend(vec![0; zeros]);
+    bytes
+}
+
+#[test]
+fn a_dimension_tail_can_end_with_a_declared_plane_handle_and_zero_bytes() {
+    let mut bytes = tail_with_handle(
+        &crate::test_support::carchive::declaration("sg3DPlaneHandle"),
+        26,
+    );
+    let end = bytes.len();
+    bytes.extend(crate::test_support::carchive::declaration(
+        "sgPntPntVertDist",
+    ));
+    assert_eq!(tail_handle_end_of(&bytes, &[]), Some(end));
+}
+
+#[test]
+fn a_dimension_tail_can_end_with_a_tagged_plane_handle_and_zero_bytes() {
+    let mut bytes = tail_with_handle(&0x8003_u16.to_le_bytes(), 24);
+    let end = bytes.len();
+    bytes.extend(0x8005_u16.to_le_bytes());
+    let known = [(3, "sg3DPlaneHandle"), (5, "sgPntPntDist")];
+    assert_eq!(tail_handle_end_of(&bytes, &known), Some(end));
+}
+
+#[test]
+fn a_dimension_tail_with_another_object_after_its_words_has_no_handle_end() {
+    let mut bytes = tail_with_handle(&0x8003_u16.to_le_bytes(), 24);
+    bytes.extend(0x8005_u16.to_le_bytes());
+    let known = [(3, "moCompFace_c"), (5, "sgPntPntDist")];
+    assert_eq!(tail_handle_end_of(&bytes, &known), None);
 }
 
 mod reference_curve;

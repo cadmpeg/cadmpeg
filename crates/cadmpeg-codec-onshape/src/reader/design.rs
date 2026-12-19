@@ -223,10 +223,14 @@ impl<'a> Source<'a> {
                 .draft
                 .as_ref()
                 .is_some_and(|draft| draft.end.is_some()),
-            (
-                Control::SecondDirection | Control::SecondDirectionDraft,
-                FeatureOperation::Extrude(_),
-            ) => self.symmetric_extrude() == Ok(true),
+            (Control::SecondDirection, FeatureOperation::Extrude(extrude)) => {
+                self.symmetric_extrude() == Ok(true)
+                    || matches!(extrude.span.as_ref(), Some(Span::Between { start, .. })
+                        if !matches!(start.as_ref(), Limit::AtOrigin))
+            }
+            (Control::SecondDirectionDraft, FeatureOperation::Extrude(_)) => {
+                self.symmetric_extrude() == Ok(true)
+            }
             (Control::SweepProfile, FeatureOperation::Sweep(sweep)) => {
                 sweep.controls.orientation.is_some()
             }
@@ -346,6 +350,7 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("revolutions", "Turns", Count),
             ("helicalPitch", "Pitch", Length),
             ("height", "Height", Length),
+            ("startAngle", "StartAngle", Angle),
         ],
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),

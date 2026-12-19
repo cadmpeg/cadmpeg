@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
@@ -105,6 +106,14 @@ impl Out {
             .chain(self.revolves.profiles.picked.iter())
             .cloned()
             .collect()
+    }
+
+    /// The extrudes whose `Sketch` pick's closed regions differ from the
+    /// stored profile loops, with their name and how they differ.
+    pub(super) fn extrude_profiles_differ(
+        &self,
+    ) -> Vec<(FeatureId, Option<String>, Vec<Difference>)> {
+        self.extrudes.profiles.differs.clone()
     }
 
     pub(super) fn notes(&self) -> Vec<LossNote> {

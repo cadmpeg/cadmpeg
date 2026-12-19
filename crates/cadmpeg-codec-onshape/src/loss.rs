@@ -30,6 +30,8 @@ pub(super) enum OnshapeLossCode {
     RegionCrossingOrderAssumed,
     RegionBoundaryInferred,
     RegionTiedLoopsAssumed,
+    RegionAlternateUnread,
+    RegionQueryEmpty,
     VariableEvaluated,
     VariableAmbiguous,
     PartNotMatched,
@@ -50,15 +52,20 @@ pub(super) enum OnshapeLossCode {
     HoleDefaultAssumed,
     ProducerAssumed,
     FilletEndRadiusAssumed,
+    FilletCrossSectionAssumed,
     SplitSideAssumed,
+    HelixFaceFrameAssumed,
     ParameterExpressionText,
     EmptyMember,
     SketchGeometryNotSupported,
     SnapshotUnreadable,
     SnapshotInputStateAssumed,
+    ScopeMalformed,
     RecordMalformed,
     MemberUnreadable,
     EdgeGeometryUnsampled,
+    CylinderAxisMissing,
+    CylinderAxisAssumed,
     StepUnreadable,
     StepTextUnavailable,
     RollbackUnread,
@@ -94,6 +101,8 @@ impl OnshapeLossCode {
             Self::RegionCrossingOrderAssumed => "sketch.region-crossing-order-assumed",
             Self::RegionBoundaryInferred => "sketch.region-boundary-inferred",
             Self::RegionTiedLoopsAssumed => "sketch.region-tied-loops-assumed",
+            Self::RegionAlternateUnread => "sketch.region-alternate-unread",
+            Self::RegionQueryEmpty => "sketch.region-query-empty",
             Self::PlaneNotSupported => "plane.not-supported",
             Self::PlaneAxisAssumed => "plane.in-plane-axis-assumed",
             Self::MoveFaceNative => "move-face.native",
@@ -125,14 +134,19 @@ impl OnshapeLossCode {
             Self::HoleDefaultAssumed => "history.hole-default-assumed",
             Self::ProducerAssumed => "history.producer-assumed",
             Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
+            Self::FilletCrossSectionAssumed => "history.fillet-cross-section-assumed",
             Self::SplitSideAssumed => "history.split-side-assumed",
+            Self::HelixFaceFrameAssumed => "history.helix-face-frame-assumed",
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
             Self::SketchGeometryNotSupported => "sketch.geometry-not-supported",
             Self::SnapshotUnreadable => "snapshot.unreadable",
             Self::SnapshotInputStateAssumed => "snapshot.input-state-assumed",
+            Self::ScopeMalformed => "history.scope-malformed",
             Self::RecordMalformed => "record.malformed",
             Self::MemberUnreadable => "member.unreadable",
+            Self::CylinderAxisAssumed => "topology.cylinder-axis-assumed",
+            Self::CylinderAxisMissing => "topology.cylinder-axis-missing",
             Self::EdgeGeometryUnsampled => "topology.edge-geometry-unsampled",
             Self::StepUnreadable => "step.unreadable",
             Self::StepTextUnavailable => "step.source-text-unavailable",
@@ -194,6 +208,18 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::ExternalReferenceMismatch.code(),
             "external.reference-mismatch"
+        );
+        assert_eq!(
+            OnshapeLossCode::RegionAlternateUnread.code(),
+            "sketch.region-alternate-unread"
+        );
+        assert_eq!(
+            OnshapeLossCode::RegionQueryEmpty.code(),
+            "sketch.region-query-empty"
+        );
+        assert_eq!(
+            OnshapeLossCode::HelixFaceFrameAssumed.code(),
+            "history.helix-face-frame-assumed"
         );
     }
 }

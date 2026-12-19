@@ -580,9 +580,9 @@ fn pattern_fields(
         while z < PATTERN_END_GAP && reader.zeros(reader.p + z, 1) {
             z += 1;
         }
-        if z < PATTERN_END_GAP && objat(reader, reader.p + z) {
-            // The pattern ends with its axis. A temporary axis holds the
-            // axis values itself.
+        let held_axis = z < PATTERN_END_GAP && objat(reader, reader.p + z);
+        if held_axis {
+            // A temporary axis holds the axis values itself.
             if let Some(V::List(read)) = ax.value() {
                 if let [_, values @ V::List(_)] = read.as_slice() {
                     reader.note_pattern_axis(values, 0, false);
@@ -592,10 +592,19 @@ fn pattern_fields(
                 reader.note_pattern_axis_reference(axis_at);
             }
             reader.skip(z);
-            return Ok(count);
+            if !isclass(reader, reader.p, DISPLAY)? {
+                // The pattern ends with its axis.
+                return Ok(count);
+            }
+            // The pattern's display objects and its end block follow the axis.
+            display_objects(reader)?;
+            while reader.byte(reader.p)? <= 1 && isclass(reader, reader.p + 1, DISPLAY)? {
+                reader.skip(1);
+                display_objects(reader)?;
+            }
         }
         // The axis reference can end with its values, the end block following it at once.
-        if !cirpattern_end_at(reader, reader.p)? {
+        if !held_axis && !cirpattern_end_at(reader, reader.p)? {
             let tail = axistail(reader)?;
             let flag = reader.u8()?;
             if flag > 1 {

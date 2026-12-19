@@ -2323,6 +2323,20 @@ fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
     sktail(reader)
 }
 
+/// The zero bytes after the marker of a sketch that a relation's dimension holds.
+const RELATION_SKETCH_END: usize = 8;
+
+/// Whether the sketch at the reader's position, after its tail marker, is one that a relation's
+/// dimension (`moRelDimension_c`) holds and that ends with [`RELATION_SKETCH_END`] zero bytes, where
+/// a compressed body would write its two lengths.
+fn relation_sketch_ends(reader: &Reader<'_>) -> bool {
+    reader.zeros(reader.p, RELATION_SKETCH_END)
+        && reader
+            .open
+            .iter()
+            .any(|(class, _)| &**class == "moRelDimension_c")
+}
+
 /// `sktail`: the end of a sketch, to its plane.
 pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
     let entries_end = tail_entries_end(reader);
@@ -2421,6 +2435,12 @@ pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
         reader.expect_zeros(4, "sketch tail u32 0 c")?;
     } else {
         let mk = reader.u32()?;
+        if relation_sketch_ends(reader) {
+            // A sketch that a relation's dimension holds: eight zero bytes and no body, then the
+            // dimension's own fields.
+            reader.skip(RELATION_SKETCH_END);
+            return Ok(V::map([("plane", V::None)]));
+        }
         if reader.byte(reader.p)? == 0 {
             let (stream, _) = located_blob(reader)?;
             reader.note_profile_body(stream);
@@ -5167,12 +5187,14 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             && objat(r, point_end + 12)
         {
             Some(12)
+        } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
+            Some(4)
         } else {
             None
         };
         if let Some(tail) = point_tail {
             // A point handle: the point after the i32 `-1`, then u16 `1` and a
-            // byte, f64 `1` and u32 `0`, or nothing before the next object.
+            // byte, f64 `1` and u32 `0`, u32 `0`, or nothing before the next object.
             r.p = q + 16;
             let point = f64s(r, 3)?;
             r.skip(tail);
@@ -5872,6 +5894,14 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
         skip_tail_handle(r, count_at.unwrap_or(l2))?;
         return Ok(V::from(p));
     }
+    if let Some(end) = tail_handle_end(r)? {
+        // Three u16 and u16 `0`, a third handle (a 3D plane's) and zero bytes up to the next
+        // dimension.
+        r.skip(DIM_TAIL_WORDS);
+        r.ptr(None)?;
+        r.p = end;
+        return Ok(V::from(p));
+    }
     for l2 in [32_usize, 34, 36] {
         let w = r.pu16(r.p + l2)?;
         if known_tag(r, w) || (w == 0xffff && r.eq(r.p + l2 + 2, &[1, 0])) {
@@ -5881,6 +5911,40 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(l);
     Ok(V::from(p))
+}
+
+/// The bytes of a dimension tail's three u16 and u16 `0` before its third handle.
+const DIM_TAIL_WORDS: usize = 8;
+/// The most zero bytes between a dimension tail's third handle and the next dimension.
+const DIM_TAIL_HANDLE_ZEROS: usize = 64;
+
+/// The end of a dimension tail whose three u16 and u16 `0` are followed by a third handle
+/// object (declared or tagged) and zero bytes up to the next dimension.
+fn tail_handle_end(r: &Reader<'_>) -> Res<Option<usize>> {
+    let at = r.p + DIM_TAIL_WORDS;
+    if !r.zeros(at - 2, 2) || !objat(r, at) {
+        return Ok(None);
+    }
+    let body_end = if r.pu16(at)? == 0xffff {
+        let len = usize::from(r.pu16(at + 4)?);
+        if !r.slice(at + 6, len).ends_with(b"Handle") {
+            return Ok(None);
+        }
+        at + 6 + len + HANDLE_BODY
+    } else if r.tagged_class_at(at).is_some_and(|c| c.ends_with("Handle")) {
+        at + 2 + HANDLE_BODY
+    } else {
+        return Ok(None);
+    };
+    for z in 0..=DIM_TAIL_HANDLE_ZEROS {
+        if !r.zeros(body_end, z) {
+            break;
+        }
+        if isdim(r, body_end + z)? {
+            return Ok(Some(body_end + z));
+        }
+    }
+    Ok(None)
 }
 
 /// Moves past a dimension's `len`-byte tail; a handle object at its start (an arc length
@@ -6078,17 +6142,8 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
     {
         // A from-end target's plane: i32 `-1` after the twelve zero bytes.
         Some(PLANE_BOX_THREE_LEAD + 4)
-    } else if r.eq(r.p, &[0, 0, 1, 0]) {
-        // An in-context plane: fields up to a handle block with three values,
-        // u32 0, the version and twelve zero bytes, then the box.
-        (r.p..r.p + PLANE_CONTEXT_REACH)
-            .find(|&q| {
-                r.zeros(q + 12, 4)
-                    && isver(r, q + 16)
-                    && r.zeros(q + 20, 12)
-                    && box_plane_at(r, q + 32).unwrap_or(false)
-            })
-            .map(|q| q + 32 - r.p)
+    } else if r.eq(r.p, &[0, 0, 1, 0]) || (r.zeros(r.p, 4) && r.eq(r.p + 4, &[0, 0, 1, 0])) {
+        context_plane_box_lead(r)
     } else {
         None
     };
@@ -6404,6 +6459,24 @@ const PLANE_BOX_LIMIT: f64 = 1.0e6;
 /// Whether a box-form plane frame starts at `at`: four non-zero box values,
 /// its flag byte after the box, point and normal, and f64 `1` after the
 /// flag's f64 values.
+/// The bytes from the reader's position to the box of an in-context plane: fields up to a
+/// handle block with three values, u32 `0`, the version and twelve zero bytes, then the box, or
+/// i32 `-1` and the box in a derived part.
+pub(crate) fn context_plane_box_lead(r: &Reader<'_>) -> Option<usize> {
+    (r.p..r.p + PLANE_CONTEXT_REACH).find_map(|q| {
+        if !(r.zeros(q + 12, 4) && isver(r, q + 16) && r.zeros(q + 20, 12)) {
+            return None;
+        }
+        if box_plane_at(r, q + 32).unwrap_or(false) {
+            Some(q + 32 - r.p)
+        } else if r.ffs(q + 32, 4) && box_plane_at(r, q + 36).unwrap_or(false) {
+            Some(q + 36 - r.p)
+        } else {
+            None
+        }
+    })
+}
+
 pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     let flag = at + PLANE_BOX_FRAME;
     if flag >= r.len() || r.byte(flag)? > 1 {

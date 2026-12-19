@@ -159,7 +159,11 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
                 .ignore_value(&["defaultScope"], &super::Value::Bool(true));
             super::patterns::feature_seeds(source, context)?
         }
-        Some("FACE") => PatternSeeds::Faces(picks::selected(source, "faces")?),
+        Some("FACE") => PatternSeeds::Faces(picks::selected_in(
+            source,
+            "faces",
+            context.state(source).as_deref(),
+        )?),
         _ => {
             return Err(Refusal::form(
                 "patternType is outside part, face, and feature mirror",
@@ -172,9 +176,10 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(picks::selected(
+            reference: Some(InputReference::Picks(picks::selected_in(
                 source,
                 "mirrorPlane",
+                context.state(source).as_deref(),
             )?)),
             value: None,
             reversed: None,
@@ -236,7 +241,7 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         required_flag(source, "defaultScope")?;
     }
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
-        faces: picks::selected(source, "entities")?,
+        faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
         thickness: Some(thickness),
         boolean: Some(boolean(source)?),
         native_options: NativeOptions::new(),

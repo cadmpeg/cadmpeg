@@ -2921,9 +2921,15 @@ fn constraint_reference_plane_frame(
             .get(body..body + matrix_plane::LEN)
             .and_then(matrix_reference_plane_frame)
             .or_else(|| fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?)),
-        "moConstraintCoincLineParallelPlaneRefplaneData_c"
-        | "moConstraintPerpPlnTanOneCylinderRefplaneData_c"
-        | "moFixedRefPlnData_c" => {
+        "moConstraintCoincLineParallelPlaneRefplaneData_c" => payload
+            .get(body..body + fixed_plane::LEN)
+            .and_then(fixed_reference_plane_frame)
+            .or_else(|| {
+                minimal_reference_plane_frame(
+                    payload.get(body..body + MINIMAL_REFERENCE_PLANE_FRAME_LEN)?,
+                )
+            }),
+        "moConstraintPerpPlnTanOneCylinderRefplaneData_c" | "moFixedRefPlnData_c" => {
             let frame = payload.get(body..body + fixed_plane::LEN)?;
             if class_name == "moFixedRefPlnData_c" {
                 fixed_reference_plane_frame(frame)

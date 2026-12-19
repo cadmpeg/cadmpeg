@@ -672,7 +672,7 @@ fn end_specs(
                             if has_depth {
                                 return Ok(None);
                             }
-                            if let Some((reference, kind, _point_m)) =
+                            if let Some((reference, kind, point_m)) =
                                 compact_extrusion_to_vertex_at(
                                     ctx,
                                     &lane.native_payload,
@@ -683,10 +683,11 @@ fn end_specs(
                                 let (prefix, point) = match kind {
                                     CompactPointReferenceKind::Point => (
                                         "point-ref",
-                                        stored_vertex_point(
+                                        point_reference_vertex(
                                             &lane.native_payload,
                                             offset + 30,
                                             end_spec_end,
+                                            point_m,
                                         ),
                                     ),
                                     CompactPointReferenceKind::EdgeEndpoint { .. } => {
@@ -2045,7 +2046,8 @@ pub(super) fn compact_extrusion_to_vertex_at(
         let end = super::DeclaredEnd::of(end, payload.len())?.get();
         let payload = payload.get(..end)?;
         if !compact_extrusion_end_spec_header(payload, offset, 3)
-            || payload.get(offset + 22..offset + 30) != Some(&[0, 0, 0, 0, 0, 0, 0, 0])
+            || compact_extrusion_second_direction_code(payload, offset).is_none()
+            || payload.get(offset + 26..offset + 30) != Some(&[0, 0, 0, 0])
         {
             return None;
         }
@@ -2167,12 +2169,30 @@ fn stored_vertex(payload: &[u8], start: usize, end: usize) -> Option<[f64; 3]> {
     Some(point)
 }
 
+/// The model position, in metres, of the vertex that an up-to-vertex end
+/// spec's point reference from `child` to `end` names: the position that
+/// `stored_vertex_point` reads, else `held`, the vertex that the point
+/// reference stores after its handle block.
+fn point_reference_vertex(
+    payload: &[u8],
+    child: usize,
+    end: usize,
+    held: Option<[f64; 3]>,
+) -> Option<[f64; 3]> {
+    stored_vertex_point(payload, child, end).or(held)
+}
+
+/// The i32 `-1` after the zero words of a point reference's handle run.
+const POINT_HANDLE_SENTINEL: [u8; 4] = [0xff; 4];
+
 /// The model position, in metres, that the point reference of an up-to-vertex
 /// end spec stores between its start at `child` and `end`. The vertex block of
 /// the extrusion, followed by its 74-byte block and an object, gives it.
 /// Otherwise the first run of two or three i32 `-12345` words at any offset
 /// after `child` whose tail is a zero u32, a nonzero schema version, as many
-/// zero u32 words as the run holds and three finite f64 gives it.
+/// zero u32 words as the run holds and three finite f64 gives it. A run whose
+/// zero words are followed by i32 `-1` is the handle run of the point
+/// reference and gives no position.
 fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64; 3]> {
     use super::extrusion_start::{
         handle_run_len, handle_run_point, object_pointer_at, vertex_block,
@@ -2198,6 +2218,8 @@ fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64;
             let words = handle_run_len(bounded, run);
             View::u32_le_at(bounded, run + 4 * words + tail::VERSION)
                 .is_some_and(|version| version != 0)
+                && bounded.get(run + 8 * words + tail::LEN..run + 8 * words + tail::LEN + 4)
+                    != Some(&POINT_HANDLE_SENTINEL)
         })
         .find_map(|run| handle_run_point(bounded, run).map(|(point, _)| point))
 }
