@@ -199,6 +199,35 @@ fn pattern_refusal_controls() {
 }
 
 #[test]
+fn a_circular_part_add_pattern_with_an_empty_merge_scope_keeps_its_instances_separate() {
+    for (default_scope, scope, expected) in [
+        (false, json!([]), "pattern"),
+        (true, json!([]), "unresolved"),
+        (
+            false,
+            json!([{"deterministicIds":["opening"]}]),
+            "unresolved",
+        ),
+    ] {
+        let mut parameters = pattern();
+        set(&mut parameters, "operationType", &json!("ADD"));
+        set(&mut parameters, "defaultScope", &json!(default_scope));
+        parameters
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"parameterId":"booleanScope","queries":scope}));
+        let result = review::decode(&bundle("circularPattern", &parameters));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], expected);
+        if expected == "pattern" {
+            assert_eq!(operation["value"]["seeds"]["kind"], "bodies");
+            assert_eq!(operation["value"]["seeds"]["join"], false);
+            review::validate(result);
+        }
+    }
+}
+
+#[test]
 fn pattern_requires_stored_defaults() {
     for key in ["patternType", "operationType", "equalSpace"] {
         let mut parameters = pattern();
