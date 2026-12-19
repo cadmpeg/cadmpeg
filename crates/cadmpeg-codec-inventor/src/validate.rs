@@ -125,6 +125,8 @@ const OPTIONAL_ARENAS: &[&str] = &[
     "component_instances",
     "database_references",
     "pm_dc_spatial_sketches",
+    "pm_dc_spatial_sketch_arcs",
+    "pm_dc_spatial_sketch_constraints",
     "pm_dc_thread_definitions",
     "body_wrapper_links",
     "composite_member_links",
@@ -539,8 +541,14 @@ fn validate_sketches_with_raw(
                     .map(|reference| reference.index()),
             )
             .collect::<Vec<_>>();
-        if record.save_version_major != 31
-            || record.header.flags_extension != Some(0)
+        // The flags extension word exists from segment major version 28.
+        let extension_ok = if record.save_version_major >= 28 {
+            record.header.flags_extension == Some(0)
+        } else {
+            record.header.flags_extension.is_none()
+        };
+        if !matches!(record.save_version_major, 15..=31)
+            || !extension_ok
             || record.entities.marker() != 8
             || !record.header.stamps.is_empty()
             || record.identity.type_id.as_str()
@@ -555,6 +563,104 @@ fn validate_sketches_with_raw(
             findings.push(finding(
                 Check::NativeLinks,
                 "Inventor PmDc spatial-sketch record or reference does not resolve".into(),
+                Some(record.id()),
+            ));
+        }
+    }
+    let spatial_type = crate::pmdc::type_id_string(crate::sketch::spatial::TYPE);
+    let names_spatial_sketch = |token: &str, packed: u32| {
+        packed != 0
+            && raw.get(&(token, (packed & 0x7FFF_FFFF) - 1)).copied() == Some(spatial_type.as_str())
+    };
+    unique(
+        findings,
+        data.pm_dc_spatial_sketch_arcs.iter().map(|record| {
+            (
+                record.identity.segment_token.as_str(),
+                record.identity.record_ordinal,
+            )
+        }),
+        "Inventor PmDc spatial sketch arc",
+    );
+    for record in &data.pm_dc_spatial_sketch_arcs {
+        let token = record.identity.segment_token.as_str();
+        let references = std::iter::once(record.header.next.index())
+            .chain(std::iter::once(record.header.context.index()))
+            .chain(
+                record
+                    .points
+                    .references()
+                    .iter()
+                    .map(|reference| reference.index()),
+            )
+            .chain(std::iter::once(record.center_point.index()))
+            .collect::<Vec<_>>();
+        if !matches!(record.save_version_major, 15..=31)
+            || record.points.marker() != 2
+            || !names_spatial_sketch(
+                token,
+                record.values.get(1).copied().unwrap_or(0) & 0x7FFF_FFFF,
+            )
+            || !record_is_exact(
+                token,
+                record.identity.record_ordinal,
+                record.identity.type_id.as_str(),
+            )
+            || !references_resolve(token, &references)
+        {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor PmDc spatial-sketch arc record or reference does not resolve".into(),
+                Some(record.id()),
+            ));
+        }
+    }
+    unique(
+        findings,
+        data.pm_dc_spatial_sketch_constraints.iter().map(|record| {
+            (
+                record.identity.segment_token.as_str(),
+                record.identity.record_ordinal,
+            )
+        }),
+        "Inventor PmDc spatial sketch constraint",
+    );
+    for record in &data.pm_dc_spatial_sketch_constraints {
+        let token = record.identity.segment_token.as_str();
+        let references = std::iter::once(record.header.next.index())
+            .chain(std::iter::once(record.header.context.index()))
+            .chain(std::iter::once(record.middle.index()))
+            .chain(
+                record
+                    .entities
+                    .references()
+                    .iter()
+                    .map(|reference| reference.index()),
+            )
+            .chain(std::iter::once(record.sketch.index()))
+            .chain(
+                record
+                    .lists
+                    .iter()
+                    .flat_map(|list| list.references().iter().map(|reference| reference.index())),
+            )
+            .collect::<Vec<_>>();
+        if !matches!(record.save_version_major, 15..=31)
+            || record.state != -1
+            || record.entities.marker() != 2
+            || record.lists.iter().any(|list| list.marker() != 6)
+            || !names_spatial_sketch(token, record.sketch.index())
+            || !record_is_exact(
+                token,
+                record.identity.record_ordinal,
+                record.identity.type_id.as_str(),
+            )
+            || !references_resolve(token, &references)
+        {
+            findings.push(finding(
+                Check::NativeLinks,
+                "Inventor PmDc spatial-sketch constraint record or reference does not resolve"
+                    .into(),
                 Some(record.id()),
             ));
         }
@@ -1809,6 +1915,8 @@ struct NativeData {
     design_record_issues: Vec<RecordIssue>,
     pm_dc_sketches: Vec<PmDcSketch>,
     pm_dc_spatial_sketches: Vec<crate::sketch::spatial::Record>,
+    pm_dc_spatial_sketch_arcs: Vec<crate::sketch::spatial::LocatedArc>,
+    pm_dc_spatial_sketch_constraints: Vec<crate::sketch::spatial::LocatedConstraint>,
     pm_dc_sketch_entities: Vec<PmDcSketchEntity>,
     pm_dc_sketch_constraints: Vec<PmDcSketchConstraint>,
     pm_dc_transforms: Vec<PmDcTransform>,
@@ -1902,6 +2010,10 @@ impl NativeData {
             design_record_issues: namespace.arena_as_for_decode(ctx, "design_record_issues")?,
             pm_dc_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_sketches")?,
             pm_dc_spatial_sketches: namespace.arena_as_for_decode(ctx, "pm_dc_spatial_sketches")?,
+            pm_dc_spatial_sketch_arcs: namespace
+                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_arcs")?,
+            pm_dc_spatial_sketch_constraints: namespace
+                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_constraints")?,
             pm_dc_sketch_entities: namespace.arena_as_for_decode(ctx, "pm_dc_sketch_entities")?,
             pm_dc_sketch_constraints: namespace
                 .arena_as_for_decode(ctx, "pm_dc_sketch_constraints")?,
@@ -2902,6 +3014,8 @@ impl NativeData {
             property_sets: Vec::new(),
             property_sections: Vec::new(),
             pm_dc_spatial_sketches: Vec::new(),
+            pm_dc_spatial_sketch_arcs: Vec::new(),
+            pm_dc_spatial_sketch_constraints: Vec::new(),
             properties: Vec::new(),
             property_issues: Vec::new(),
             protein: ProteinRecord::Absent { id: String::new() },

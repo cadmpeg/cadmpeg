@@ -107,6 +107,7 @@ pub(super) fn build(
     inventory: &FeatureInventory,
     design: &DesignInventory,
     sketches: &[crate::sketch::PmDcSketch],
+    spatial_sketches: &[crate::sketch::spatial::Record],
 ) -> Result<History, CodecError> {
     build_records(
         ctx,
@@ -117,6 +118,7 @@ pub(super) fn build(
             labels: &inventory.labels,
             terminators: &inventory.terminators,
             sketches,
+            spatial_sketches,
             work_planes: &inventory.work_planes,
             properties: &inventory.properties,
             origin_folders: &inventory.origin_folders,
@@ -133,6 +135,7 @@ pub(crate) struct HistoryRecords<'a> {
     pub(crate) labels: &'a [PmDcFeatureLabel],
     pub(crate) terminators: &'a [PmDcFeatureTerminator],
     pub(crate) sketches: &'a [crate::sketch::PmDcSketch],
+    pub(crate) spatial_sketches: &'a [crate::sketch::spatial::Record],
     pub(crate) work_planes: &'a [PmDcWorkPlane],
     /// The feature properties, among them the work axis and work point records.
     pub(crate) properties: &'a [PmDcFeatureProperty],
@@ -212,6 +215,16 @@ pub(crate) fn build_records(
     }
     for record in records
         .sketches
+        .iter()
+        .filter(|record| record.identity.segment_token.as_str() == token)
+    {
+        add_kind(
+            record.identity.record_ordinal,
+            Kind::Node(HistoryNodeKind::Sketch),
+        );
+    }
+    for record in records
+        .spatial_sketches
         .iter()
         .filter(|record| record.identity.segment_token.as_str() == token)
     {

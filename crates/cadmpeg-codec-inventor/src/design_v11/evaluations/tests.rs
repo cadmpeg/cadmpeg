@@ -232,6 +232,7 @@ fn project_with_evidence(
         &ctx,
         &mut ir.ir,
         &crate::feature::FeatureInventory::default(),
+        &crate::sketch::spatial::Inventory::default(),
         super::super::ParameterRecords::default(),
         reads,
         &mut losses,

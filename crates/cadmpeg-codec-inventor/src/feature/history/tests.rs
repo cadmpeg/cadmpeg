@@ -217,7 +217,7 @@ fn history_follows_browser_order_and_end_of_part() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order, vec![7, 2, 10, 11, 4, 6, 21]);
     let placement = |ordinal| history.placement(ordinal).expect("placed record");
     assert_eq!(placement(7).kind, HistoryNodeKind::Sketch);
@@ -250,7 +250,7 @@ fn history_visits_a_repeated_member_once() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order, vec![7, 2, 11, 21]);
 }
 
@@ -264,7 +264,7 @@ fn history_keeps_distinct_flat_pattern_model_roots() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design, &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design, &sketches, &[]).expect("history");
     let first = history.placement(21).expect("first flat-pattern feature");
     let second = history.placement(31).expect("second flat-pattern feature");
     assert!(!first.model_history);
@@ -297,6 +297,7 @@ fn projection_orders_history_and_marks_suppression() {
         &inventory,
         &design,
         &sketch_inventory,
+        &crate::sketch::spatial::Inventory::default(),
         &[],
         &crate::feature::ProjectedSketches {
             sketches: &[],
@@ -370,7 +371,7 @@ fn history_places_browser_work_planes() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order, vec![42, 40, 44, 7, 2, 10, 11, 4, 6, 21]);
     for ordinal in [40, 42, 44] {
         assert_eq!(
@@ -405,6 +406,7 @@ fn project_work_planes(
         inventory,
         &design(),
         &sketch_inventory,
+        &crate::sketch::spatial::Inventory::default(),
         &[],
         &crate::feature::ProjectedSketches {
             sketches: &[],
@@ -457,6 +459,7 @@ fn projection_writes_browser_work_planes_in_history_order() {
         &inventory,
         &design,
         &sketch_inventory,
+        &crate::sketch::spatial::Inventory::default(),
         &[],
         &crate::feature::ProjectedSketches {
             sketches: &[],
@@ -521,7 +524,7 @@ fn a_work_plane_built_from_a_nested_work_plane_follows_it() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order[..4], [45, 40, 42, 44]);
     assert_eq!(
         history.placement(45).expect("nested work plane").kind,
@@ -688,7 +691,7 @@ fn history_places_work_axes_points_and_coordinate_systems_with_their_holders() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(
         history.order,
         vec![50, 51, 40, 52, 53, 61, 62, 63, 64, 65, 66, 67, 60, 7, 2, 10, 11, 4, 6, 21]
@@ -734,7 +737,7 @@ fn a_work_axis_listed_in_a_work_plane_label_precedes_the_plane() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order[..2], [71, 70]);
     assert_eq!(
         history.placement(71).expect("placed axis").kind,
@@ -766,7 +769,7 @@ fn origin_membership_wins_wherever_else_a_label_lists_the_item() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order[..3], [40, 72, 52]);
     let placed = history.placement(40).expect("placed origin plane");
     assert_eq!(placed.holder, WorkGeometryHolder::OriginFolder);

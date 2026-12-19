@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Planar sketch statements from the curves and relations read with the sketch.
 
+pub(super) mod spatial;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};

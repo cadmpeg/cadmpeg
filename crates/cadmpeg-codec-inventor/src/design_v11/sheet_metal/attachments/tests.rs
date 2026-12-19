@@ -230,6 +230,7 @@ fn attached_plate(parent: Flange) -> CadIr {
         &ctx,
         &mut ir,
         &inventory,
+        &crate::sketch::spatial::Inventory::default(),
         crate::design_v11::ParameterRecords::default(),
         reads,
         &mut Vec::new(),

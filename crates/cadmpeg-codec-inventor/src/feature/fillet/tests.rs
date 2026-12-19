@@ -561,6 +561,7 @@ pub(crate) fn project_inventory_fixture(
         &inventory,
         &design,
         &sketch,
+        &crate::sketch::spatial::Inventory::default(),
         parameters,
         &crate::feature::ProjectedSketches {
             sketches: &[],

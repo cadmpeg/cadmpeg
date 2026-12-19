@@ -116,6 +116,7 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
             &inventory,
             &design,
             &sketch,
+            &crate::sketch::spatial::Inventory::default(),
             &[],
             &crate::feature::ProjectedSketches {
                 sketches: &[],

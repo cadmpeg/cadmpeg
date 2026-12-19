@@ -73,6 +73,7 @@ pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     features: &crate::feature::FeatureInventory,
+    spatial: &crate::sketch::spatial::Inventory,
     records: ParameterRecords<'_>,
     reads: Reads<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -82,6 +83,7 @@ pub(crate) fn project(
     project_history(ctx, ir, reads, has_rules, losses)?;
     parameters::project(ctx, ir, reads.parameters, reads.text_parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads)?);
+    sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
     finish(ctx, ir, features, parameters, reads, losses)
 }
 

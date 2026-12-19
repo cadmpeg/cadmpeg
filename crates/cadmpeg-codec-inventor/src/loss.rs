@@ -105,6 +105,13 @@ pub(crate) enum InventorLossCode {
     SketchMidpointCurveNative,
     /// The unqualified midpoint header parameter word 16 is read as naming no parameter.
     SketchMidpointParameterAssumed,
+    /// A spatial sketch member record has a kind that is not read, did not
+    /// parse exactly, resolves to no transferable curve, or carries a role
+    /// whose point position disagrees with its curve; it stays native.
+    SketchSpatialMemberNative,
+    /// A spatial sketch relation resolved to no transferred operand, or its
+    /// stored geometry disagrees with the transferred curves; it stays native.
+    SketchSpatialConstraintNative,
     /// Profile-body records do not decode, so the profiles that select them
     /// stay native.
     FeatureProfileBodyUndecoded,
@@ -590,6 +597,8 @@ impl InventorLossCode {
             Self::SketchEllipseCurveNative => "sketch.ellipse-curve-native",
             Self::SketchMidpointCurveNative => "sketch.midpoint-curve-native",
             Self::SketchMidpointParameterAssumed => "sketch.midpoint-parameter-assumed",
+            Self::SketchSpatialMemberNative => "sketch.spatial-member-native",
+            Self::SketchSpatialConstraintNative => "sketch.spatial-constraint-native",
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
@@ -1038,6 +1047,8 @@ impl InventorLossCode {
             | Self::SketchEllipseCurveNative
             | Self::SketchMidpointCurveNative
             | Self::SketchMidpointParameterAssumed
+            | Self::SketchSpatialMemberNative
+            | Self::SketchSpatialConstraintNative
             | Self::FeatureStateUnresolved
             | Self::FeatureDerivedSourceNative
             | Self::FeatureDerivedResultNative
@@ -1184,6 +1195,8 @@ mod tests {
                 "sketch.ellipse-curve-native",
                 "sketch.midpoint-curve-native",
                 "sketch.midpoint-parameter-assumed",
+                "sketch.spatial-member-native",
+                "sketch.spatial-constraint-native",
                 "feature.profile-body-undecoded",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",

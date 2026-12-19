@@ -1,0 +1,766 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Spatial sketch statements from the members read with the sketch.
+
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{SpatialSketchConstraintId, SpatialSketchEntityId, SpatialSketchId};
+use cadmpeg_ir::design::ops::sketch::{
+    BoundedCurve, DefiningRole, EntityDefinition, EntityRole, Operand, SketchConstraint,
+    SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
+};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::CadIr;
+
+use crate::feature::node::Nodes;
+use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind};
+use crate::loss::InventorLossCode;
+use crate::sketch::spatial::{ConstraintKind, Inventory, LocatedArc, LocatedConstraint, Record};
+
+/// Internal centimetres to neutral millimetres.
+const CM_TO_MM: f64 = 10.0;
+
+/// The solved shape of a transferred curve, for the constraint check.
+enum CurveShape {
+    Point(Point3),
+    Line {
+        origin: Point3,
+        direction: Vector3,
+        length: f64,
+    },
+    Arc {
+        center: Point3,
+        normal: Vector3,
+        radius: f64,
+        start_point: Point3,
+        end_point: Point3,
+    },
+}
+
+fn displacement(a: Point3, b: Point3) -> Vector3 {
+    Vector3::new(a.x - b.x, a.y - b.y, a.z - b.z)
+}
+
+/// A member reference that takes a role in a curve, resolved once every
+/// entity of the sketch has an id.
+struct PendingRole {
+    point: (String, u32),
+    of: SpatialSketchEntityId,
+    role: DefiningRole,
+}
+
+/// The member records of the spatial sketches, indexed by segment token and
+/// record ordinal for the projection.
+struct MemberIndex<'m> {
+    properties: HashMap<(String, u32), &'m PmDcFeatureProperty>,
+    arcs: HashMap<(String, u32), &'m LocatedArc>,
+    constraints: HashMap<(String, u32), &'m LocatedConstraint>,
+}
+
+impl<'m> MemberIndex<'m> {
+    fn new(spatial: &'m Inventory, features: &'m crate::feature::FeatureInventory) -> Self {
+        let properties = features
+            .properties
+            .iter()
+            .map(|property| {
+                (
+                    (
+                        property.identity.segment_token.as_str().to_owned(),
+                        property.identity.record_ordinal,
+                    ),
+                    property,
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let arcs = spatial
+            .arcs
+            .iter()
+            .map(|arc| {
+                (
+                    (
+                        arc.identity.segment_token.as_str().to_owned(),
+                        arc.identity.record_ordinal,
+                    ),
+                    arc,
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let constraints = spatial
+            .constraints
+            .iter()
+            .map(|constraint| {
+                (
+                    (
+                        constraint.identity.segment_token.as_str().to_owned(),
+                        constraint.identity.record_ordinal,
+                    ),
+                    constraint,
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        Self {
+            properties,
+            arcs,
+            constraints,
+        }
+    }
+}
+
+/// The entities one spatial sketch transferred, with the roles and relations
+/// still to resolve against them.
+struct TransferredSketch<'r, 'm> {
+    token: &'r str,
+    sketch: SpatialSketchId,
+    entities: Vec<SketchEntity<Spatial>>,
+    entity_ids: HashMap<(String, u32), SpatialSketchEntityId>,
+    curves: HashMap<(String, u32), CurveShape>,
+    pending_roles: Vec<PendingRole>,
+    pending_constraints: Vec<&'m LocatedConstraint>,
+}
+
+/// Counts of the members and relations that stayed native, for the loss notes.
+#[derive(Default)]
+struct NativeCounts {
+    unemitted: usize,
+    disagreeing_roles: usize,
+    relations: usize,
+}
+
+/// The entity id of a member record of the sketch with the given token.
+fn mint_entity_id(token: &str, ordinal: u32) -> Option<SpatialSketchEntityId> {
+    SpatialSketchEntityId::mint(format!(
+        "inventor:design:spatial-sketch-entity#{token}-{ordinal}"
+    ))
+    .ok()
+}
+
+/// The constraint id of a relation record of the sketch with the given token.
+fn mint_constraint_id(token: &str, ordinal: u32) -> Option<SpatialSketchConstraintId> {
+    SpatialSketchConstraintId::mint(format!(
+        "inventor:design:spatial-sketch-constraint#{token}-{ordinal}"
+    ))
+    .ok()
+}
+
+/// The point of a circle carrier at the angle `t`: the center plus the radius
+/// times (cos `t` along the reference direction plus sin `t` along the side).
+fn point_at(carrier: &CircleCurve, t: f64) -> Point3 {
+    let frame = carrier.frame();
+    let axis = Vector3::from(*frame.axis());
+    let reference = Vector3::from(*frame.reference());
+    let side = axis.cross(reference);
+    let center = carrier.center().get();
+    let radius = carrier.radius().get();
+    let (cos, sin) = (t.cos(), t.sin());
+    Point3::new(
+        center.x + radius * (cos * reference.x + sin * side.x),
+        center.y + radius * (cos * reference.y + sin * side.y),
+        center.z + radius * (cos * reference.z + sin * side.z),
+    )
+}
+
+/// Whether a transferred point lies on a transferred curve within the linear
+/// tolerance.
+fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64) -> bool {
+    match (point, curve) {
+        (
+            CurveShape::Point(point),
+            CurveShape::Line {
+                origin,
+                direction,
+                length,
+            },
+        ) => {
+            let rel = displacement(*point, *origin);
+            let along = rel.dot(*direction);
+            rel.cross(*direction).norm() <= tolerance
+                && along >= -tolerance
+                && along <= length + tolerance
+        }
+        (
+            CurveShape::Point(point),
+            CurveShape::Arc {
+                center,
+                normal,
+                radius,
+                ..
+            },
+        ) => {
+            let rel = displacement(*point, *center);
+            let norm = normal.norm();
+            norm > 0.0
+                && (rel.norm() - radius).abs() <= tolerance
+                && (rel.dot(*normal) / norm).abs() <= tolerance
+        }
+        _ => false,
+    }
+}
+
+/// Project every spatial sketch into the neutral design.
+pub(in crate::design_v11) fn project(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    spatial: &Inventory,
+    features: &crate::feature::FeatureInventory,
+    nodes: Nodes<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
+    if spatial.records.is_empty() {
+        return Ok(());
+    }
+    let members = MemberIndex::new(spatial, features);
+    let tolerance = ir.tolerances.linear.get();
+    let mut counts = NativeCounts::default();
+    for record in &spatial.records {
+        project_record(ctx, ir, record, &members, nodes, tolerance, &mut counts)?;
+    }
+    if !spatial.unread_members.is_empty() || counts.unemitted != 0 || counts.disagreeing_roles != 0
+    {
+        let kinds = spatial
+            .unread_members
+            .iter()
+            .map(|(kind, count)| format!("{kind}: {count}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        losses.push(InventorLossCode::SketchSpatialMemberNative.note(format!(
+            "Retained spatial sketch members natively: records whose kind is not read or did not parse exactly ({kinds}); {} point, line, or arc member(s) resolved to no transferable curve; {} role(s) not transferred, their point resolving to no transferred entity or disagreeing with its curve.",
+            counts.unemitted, counts.disagreeing_roles
+        )));
+    }
+    if counts.relations != 0 {
+        losses.push(InventorLossCode::SketchSpatialConstraintNative.note(format!(
+            "Retained {} spatial sketch constraint(s) natively: their operands resolved to no transferred entity, or their stored geometry disagrees with the transferred curves.",
+            counts.relations
+        )));
+    }
+    ir.design.spatial_sketches.sort_by(|a, b| a.id.cmp(&b.id));
+    ir.design
+        .spatial_sketch_entities
+        .sort_by(|a, b| a.id.cmp(&b.id));
+    ir.design
+        .spatial_sketch_constraints
+        .sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(())
+}
+
+/// Project one spatial sketch record with its members, roles, and relations.
+fn project_record(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    record: &Record,
+    members: &MemberIndex<'_>,
+    nodes: Nodes<'_>,
+    tolerance: f64,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    let token = record.identity.segment_token.as_str();
+    let ordinal = record.identity.record_ordinal;
+    let Ok(owner) = crate::feature::history_feature_id(&record.identity) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let Some(node) = nodes.nodes.iter().find(|node| node.id == owner) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let Some(id) =
+        SpatialSketchId::mint(format!("inventor:design:spatial-sketch#{token}-{ordinal}")).ok()
+    else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    if !ir.design.features.iter().any(|feature| feature.id == owner) {
+        counts.unemitted += 1;
+        return Ok(());
+    }
+    ctx.charge_entities(1, "project Inventor v11 spatial sketch")?;
+    let mut transferred = transfer_members(ctx, record, members, &id, counts)?;
+    resolve_roles(&mut transferred, tolerance, counts);
+    emit_relations(
+        ctx,
+        &mut ir.design.spatial_sketch_constraints,
+        &transferred,
+        tolerance,
+        counts,
+    )?;
+    ir.design.spatial_sketches.push(SpatialSketch {
+        id: id.clone(),
+        owner: owner.clone(),
+        name: node.name.clone(),
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: native_record_id(record.id()),
+    });
+    if let Some(target) = ir
+        .design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == owner)
+    {
+        target.definition.operation = FeatureOperation::SpatialSketch(id);
+    }
+    ir.design
+        .spatial_sketch_entities
+        .extend(transferred.entities);
+    Ok(())
+}
+
+/// Transfer the members a spatial sketch lists into entities, collecting the
+/// roles and relations still to resolve.
+fn transfer_members<'r, 'm>(
+    ctx: &DecodeContext<'_>,
+    record: &'r Record,
+    members: &'m MemberIndex<'m>,
+    sketch: &SpatialSketchId,
+    counts: &mut NativeCounts,
+) -> Result<TransferredSketch<'r, 'm>, CodecError> {
+    let token = record.identity.segment_token.as_str();
+    let mut transferred = TransferredSketch {
+        token,
+        sketch: sketch.clone(),
+        entities: Vec::new(),
+        entity_ids: HashMap::new(),
+        curves: HashMap::new(),
+        pending_roles: Vec::new(),
+        pending_constraints: Vec::new(),
+    };
+    for reference in record.entities.references() {
+        let Some(member_ordinal) = reference.record_ordinal() else {
+            continue;
+        };
+        let key = (token.to_owned(), member_ordinal);
+        if let Some(property) = members.properties.get(&key) {
+            match &property.kind {
+                PmDcFeaturePropertyKind::WorkPoint { .. } => {
+                    emit_point(ctx, property, &key, &mut transferred, counts)?;
+                }
+                PmDcFeaturePropertyKind::WorkAxis { .. } => {
+                    emit_line(ctx, property, &key, &mut transferred, counts)?;
+                }
+                _ => counts.unemitted += 1,
+            }
+            continue;
+        }
+        if let Some(arc) = members.arcs.get(&key) {
+            emit_arc(ctx, arc, &key, &mut transferred, counts)?;
+            continue;
+        }
+        if let Some(constraint) = members.constraints.get(&key) {
+            transferred.pending_constraints.push(constraint);
+        }
+    }
+    Ok(transferred)
+}
+
+/// Transfer a work-point member as a free point entity.
+fn emit_point(
+    ctx: &DecodeContext<'_>,
+    property: &PmDcFeatureProperty,
+    key: &(String, u32),
+    transferred: &mut TransferredSketch<'_, '_>,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    let PmDcFeaturePropertyKind::WorkPoint { origin, .. } = &property.kind else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let point = Point3::new(
+        origin[0].get() * CM_TO_MM,
+        origin[1].get() * CM_TO_MM,
+        origin[2].get() * CM_TO_MM,
+    );
+    let (Some(point), Some(entity_id)) = (
+        FinitePoint3::new(point),
+        mint_entity_id(transferred.token, key.1),
+    ) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
+    transferred
+        .entity_ids
+        .insert(key.clone(), entity_id.clone());
+    transferred
+        .curves
+        .insert(key.clone(), CurveShape::Point(point.get()));
+    transferred.entities.push(SketchEntity {
+        id: entity_id,
+        sketch: transferred.sketch.clone(),
+        definition: EntityDefinition::Free(SpatialCurve::Point(point)),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: native_record_id(property.id()),
+    });
+    Ok(())
+}
+
+/// Transfer a work-axis member as a bounded line entity, collecting the roles
+/// of its two point references.
+fn emit_line(
+    ctx: &DecodeContext<'_>,
+    property: &PmDcFeatureProperty,
+    key: &(String, u32),
+    transferred: &mut TransferredSketch<'_, '_>,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    let PmDcFeaturePropertyKind::WorkAxis {
+        origin,
+        span,
+        references,
+        ..
+    } = &property.kind
+    else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let origin = Point3::new(
+        origin[0].get() * CM_TO_MM,
+        origin[1].get() * CM_TO_MM,
+        origin[2].get() * CM_TO_MM,
+    );
+    let span = Vector3::new(span[0].get(), span[1].get(), span[2].get());
+    let length = span.norm() * CM_TO_MM;
+    let direction = FiniteVector3::new(span).and_then(UnitVector3::normalized_nonzero);
+    let (Some(origin), Some(direction), Some(range), Some(entity_id)) = (
+        FinitePoint3::new(origin),
+        direction,
+        IncreasingParameterInterval::new([0.0, length]),
+        mint_entity_id(transferred.token, key.1),
+    ) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
+    for (index, role) in [DefiningRole::Start, DefiningRole::End]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(point) = references
+            .references()
+            .get(index)
+            .and_then(|reference| reference.record_ordinal())
+        {
+            transferred.pending_roles.push(PendingRole {
+                point: (transferred.token.to_owned(), point),
+                of: entity_id.clone(),
+                role,
+            });
+        }
+    }
+    transferred
+        .entity_ids
+        .insert(key.clone(), entity_id.clone());
+    transferred.curves.insert(
+        key.clone(),
+        CurveShape::Line {
+            origin: origin.get(),
+            direction: Vector3::from(direction),
+            length,
+        },
+    );
+    transferred.entities.push(SketchEntity {
+        id: entity_id,
+        sketch: transferred.sketch.clone(),
+        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Line(LineCurve::new(origin, direction)),
+            range: Some(range),
+        })),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: native_record_id(property.id()),
+    });
+    Ok(())
+}
+
+/// Transfer an arc member as a bounded circle entity, collecting the roles of
+/// its end points and center point.
+fn emit_arc(
+    ctx: &DecodeContext<'_>,
+    arc: &LocatedArc,
+    key: &(String, u32),
+    transferred: &mut TransferredSketch<'_, '_>,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    let center = Point3::new(
+        arc.center[0].get() * CM_TO_MM,
+        arc.center[1].get() * CM_TO_MM,
+        arc.center[2].get() * CM_TO_MM,
+    );
+    let normal = Vector3::new(
+        arc.normal[0].get(),
+        arc.normal[1].get(),
+        arc.normal[2].get(),
+    );
+    let direction = Vector3::new(
+        arc.direction[0].get(),
+        arc.direction[1].get(),
+        arc.direction[2].get(),
+    );
+    let radius = arc.radius.get() * CM_TO_MM;
+    let carrier = CircleCurve::try_new(center, normal, direction, radius);
+    let range = IncreasingParameterInterval::new([arc.start.get(), arc.end.get()]);
+    let (Ok(carrier), Some(range), Some(entity_id)) =
+        (carrier, range, mint_entity_id(transferred.token, key.1))
+    else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let start_point = point_at(&carrier, arc.start.get());
+    let end_point = point_at(&carrier, arc.end.get());
+    ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
+    for (index, role) in [DefiningRole::Start, DefiningRole::End]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(point) = arc
+            .points
+            .references()
+            .get(index)
+            .and_then(|reference| reference.record_ordinal())
+        {
+            transferred.pending_roles.push(PendingRole {
+                point: (transferred.token.to_owned(), point),
+                of: entity_id.clone(),
+                role,
+            });
+        }
+    }
+    if let Some(center_ordinal) = arc.center_point.record_ordinal() {
+        transferred.pending_roles.push(PendingRole {
+            point: (transferred.token.to_owned(), center_ordinal),
+            of: entity_id.clone(),
+            role: DefiningRole::Center,
+        });
+    }
+    transferred
+        .entity_ids
+        .insert(key.clone(), entity_id.clone());
+    transferred.curves.insert(
+        key.clone(),
+        CurveShape::Arc {
+            center,
+            normal,
+            radius,
+            start_point,
+            end_point,
+        },
+    );
+    transferred.entities.push(SketchEntity {
+        id: entity_id,
+        sketch: transferred.sketch.clone(),
+        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Circle(carrier),
+            range: Some(range),
+        })),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: native_record_id(arc.id()),
+    });
+    Ok(())
+}
+
+/// Land the collected roles on the point entities, only where the point is a
+/// transferred entity of the sketch and its position agrees with the curve.
+fn resolve_roles(
+    transferred: &mut TransferredSketch<'_, '_>,
+    tolerance: f64,
+    counts: &mut NativeCounts,
+) {
+    let keys_by_id = transferred
+        .entity_ids
+        .iter()
+        .map(|(key, id)| (id.clone(), key.clone()))
+        .collect::<HashMap<_, _>>();
+    for pending in std::mem::take(&mut transferred.pending_roles) {
+        let Some(point_id) = transferred.entity_ids.get(&pending.point) else {
+            counts.disagreeing_roles += 1;
+            continue;
+        };
+        let agrees = match (
+            keys_by_id
+                .get(&pending.of)
+                .and_then(|key| transferred.curves.get(key)),
+            transferred.curves.get(&pending.point),
+            &pending.role,
+        ) {
+            (
+                Some(CurveShape::Line { origin, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::Start,
+            ) => displacement(*point, *origin).norm() <= tolerance,
+            (
+                Some(CurveShape::Line {
+                    origin,
+                    direction,
+                    length,
+                }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::End,
+            ) => {
+                let end = Point3::new(
+                    origin.x + direction.x * length,
+                    origin.y + direction.y * length,
+                    origin.z + direction.z * length,
+                );
+                displacement(*point, end).norm() <= tolerance
+            }
+            (
+                Some(CurveShape::Arc { start_point, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::Start,
+            ) => displacement(*point, *start_point).norm() <= tolerance,
+            (
+                Some(CurveShape::Arc { end_point, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::End,
+            ) => displacement(*point, *end_point).norm() <= tolerance,
+            (
+                Some(CurveShape::Arc { center, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::Center,
+            ) => displacement(*point, *center).norm() <= tolerance,
+            _ => false,
+        };
+        if !agrees {
+            counts.disagreeing_roles += 1;
+            continue;
+        }
+        let Some(entity) = transferred
+            .entities
+            .iter_mut()
+            .find(|entity| entity.id == *point_id)
+        else {
+            continue;
+        };
+        let role = EntityRole {
+            of: pending.of,
+            role: pending.role,
+        };
+        if !entity.roles.contains(&role) {
+            entity.roles.push(role);
+        }
+    }
+}
+
+/// Emit the collected plain relations into the constraint arena, each only
+/// where its operands resolve to transferred entities and, for a point on a
+/// curve, the transferred geometry agrees within the linear tolerance.
+fn emit_relations(
+    ctx: &DecodeContext<'_>,
+    arena: &mut Vec<SketchConstraint<Spatial>>,
+    transferred: &TransferredSketch<'_, '_>,
+    tolerance: f64,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    for constraint in &transferred.pending_constraints {
+        let member_ordinal = constraint.identity.record_ordinal;
+        let Some(constraint_id) = mint_constraint_id(transferred.token, member_ordinal) else {
+            counts.relations += 1;
+            continue;
+        };
+        let operands = constraint
+            .entities
+            .references()
+            .iter()
+            .map(|reference| reference.record_ordinal())
+            .collect::<Vec<_>>();
+        let operand = |index: usize| {
+            operands
+                .get(index)
+                .copied()
+                .flatten()
+                .and_then(|ordinal| {
+                    transferred
+                        .entity_ids
+                        .get(&(transferred.token.to_owned(), ordinal))
+                })
+                .map(|id| Operand::<Spatial>::Entity(id.clone()))
+        };
+        let relation = match constraint.kind {
+            ConstraintKind::PointOnCurve => {
+                let (Some(Operand::Entity(point)), Some(Operand::Entity(curve))) =
+                    (operand(0), operand(1))
+                else {
+                    counts.relations += 1;
+                    continue;
+                };
+                let point_key = operands
+                    .first()
+                    .copied()
+                    .flatten()
+                    .map(|ordinal| (transferred.token.to_owned(), ordinal));
+                let curve_key = operands
+                    .get(1)
+                    .copied()
+                    .flatten()
+                    .map(|ordinal| (transferred.token.to_owned(), ordinal));
+                let agrees = match (
+                    point_key.and_then(|key| transferred.curves.get(&key)),
+                    curve_key.and_then(|key| transferred.curves.get(&key)),
+                ) {
+                    (Some(point), Some(curve)) => point_on_curve_agrees(point, curve, tolerance),
+                    _ => false,
+                };
+                if !agrees {
+                    counts.relations += 1;
+                    continue;
+                }
+                SketchRelation::Coincident {
+                    a: Operand::Entity(point),
+                    b: Operand::Entity(curve),
+                }
+            }
+            ConstraintKind::Fixed => {
+                let Some(Operand::Entity(entity)) = operand(0) else {
+                    counts.relations += 1;
+                    continue;
+                };
+                if operands.len() != 1 {
+                    counts.relations += 1;
+                    continue;
+                }
+                SketchRelation::Fixed {
+                    of: Operand::Entity(entity),
+                }
+            }
+        };
+        ctx.charge_entities(1, "project Inventor v11 spatial sketch constraint")?;
+        arena.push(SketchConstraint {
+            id: constraint_id,
+            sketch: transferred.sketch.clone(),
+            relation,
+            name: None,
+            active: None,
+            native_options: BTreeMap::default(),
+            source_settings: BTreeMap::default(),
+            native_ref: native_record_id(constraint.id()),
+        });
+    }
+    Ok(())
+}
