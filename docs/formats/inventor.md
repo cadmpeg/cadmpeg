@@ -494,9 +494,9 @@ value u32
 name_reference u32
 ```
 
-The prefix is followed by a u32-counted UTF-16LE name and a u32-counted UTF-16LE long name. Segment major versions above 16 then store a u16 style state, four u32-counted UTF-16LE strings, two u16 style values, and a 16-byte mixed-endian GUID. The four strings are the style label, Protein asset GUID, Protein material identifier, and Protein asset-library identifier. The remaining rendering fields are a retained suffix.
+The prefix is followed by a u32-counted UTF-16LE name and a u32-counted UTF-16LE long name. Segment major versions above 16 then store a u16 style state, four u32-counted UTF-16LE strings, two u16 style values, and a 16-byte mixed-endian GUID. The four strings are the style label, Protein asset GUID, Protein material identifier, and Protein asset-library identifier. The remaining rendering fields are a retained suffix. For segment major versions above 16, the suffix opens with four RGBA binary32 vectors — the ambient, diffuse, specular, and emissive channels, in that order — followed by a binary32 shininess value; the diffuse vector's alpha is the opacity. A suffix too short to hold the four vectors, or holding a non-finite component, states no readable colors.
 
-The document-default rendering style is the rendering-style record selected by the default-style record's one-based reference in the same `PmApp` segment. Its Protein asset GUID and asset-library identifier resolve one unique appearance catalog entry. That appearance is the document default for every transferred part body. A missing, null, cross-carrier, or ambiguous reference does not produce an appearance binding.
+The document-default rendering style is the rendering-style record selected by the default-style record's one-based reference in the same `PmApp` segment. Its Protein asset GUID and asset-library identifier resolve one unique appearance catalog entry, and that appearance is the document default for every transferred part body. When the join finds no entry — the style states no asset GUID, or its GUID is absent from the catalog — the style's own readable diffuse vector supplies the default appearance instead. An ambiguous join, a missing, null, or cross-carrier reference, or a style without readable colors does not produce an appearance binding.
 
 A `PmGraphics` record reference is a record reference (section 4). Bit 31 is retained as the reference qualifier. Every non-null reference resolves within the same `PmGraphics` segment.
 
@@ -538,7 +538,7 @@ values u16[2]
 terminal_state u8
 ```
 
-The four colors are ordered RGBA vectors. A style collection can contain a primary-color reference and references to other style families. Each member uses the same segment-local reference arithmetic. A face binding has precedence over the document-default body binding for that face.
+The four colors are the ambient, diffuse, specular, and emissive RGBA vectors, in that order; the diffuse vector's alpha is the opacity. A style collection can contain a primary-color reference and references to other style families. Each member uses the same segment-local reference arithmetic. A face binding has precedence over the document-default body binding for that face.
 
 ## 11. Part parameters
 

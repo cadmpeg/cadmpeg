@@ -1246,7 +1246,7 @@ fn decode_container<'a>(
         &body_ids,
         &face_keys,
     )?;
-    let face_color_appearance_count = presentation_projection.appearances.len();
+    let face_color_appearance_count = presentation_projection.face_color_appearances;
     let projected_colors = presentation_projection
         .appearances
         .iter()
@@ -1848,12 +1848,6 @@ fn decode_container<'a>(
                 }
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
-        }
-        if presentation_projection.assumed_diffuse_bindings != 0 {
-            losses.push(InventorLossCode::AppearanceDiffuseSlotAssumed.note(format!(
-                "{} PmGraphics face binding(s) use the second primary-color RGBA vector as diffuse color by assumption.",
-                presentation_projection.assumed_diffuse_bindings
-            )));
         }
         if presentation_projection.additional_style_bindings != 0 {
             losses.push(InventorLossCode::AppearanceAdditionalStyleNative.note(format!(
