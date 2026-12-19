@@ -814,6 +814,9 @@ pub(super) fn validate_dependencies(
                 }
             } else {
                 producers = explicit;
+                if producers.is_empty() && !leaf_ids.is_empty() {
+                    producers = same_id_producers(parameter, &leaf_ids)?;
+                }
                 for producer in &producers {
                     dependencies
                         .entry(key.to_owned())
@@ -852,6 +855,36 @@ pub(super) fn validate_dependencies(
         producers: dependencies,
         identities,
     })
+}
+
+/// The producers that the other queries of `parameter` name for the same deterministic ids. An id
+/// names one entity, so a query that this reader cannot state shares the producer of a stated
+/// query with the same ids.
+fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
+    let mut producers = Vec::new();
+    for source in rows(parameter, "queries")? {
+        let Ok(stored) = rows(source, "deterministicIds") else {
+            continue;
+        };
+        let stored: Vec<_> = stored.iter().filter_map(Value::as_str).collect();
+        if stored != ids {
+            continue;
+        }
+        let Ok(leaves) = super::query::resolved_leaves(&region_query(source)) else {
+            continue;
+        };
+        for leaf in &leaves {
+            let Ok(operations) = rows(leaf, "operationId") else {
+                continue;
+            };
+            for full in operations.iter().filter_map(Value::as_str) {
+                if let Some((native, _)) = full.rsplit_once('.') {
+                    push_unique(&mut producers, native);
+                }
+            }
+        }
+    }
+    Ok(producers)
 }
 
 /// Refuse a negative revolve angle.

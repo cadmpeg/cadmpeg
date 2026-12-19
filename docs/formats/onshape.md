@@ -1308,8 +1308,31 @@ stay unsupported.
 A region query can list one whole, untrimmed edge of a closed source loop. When
 the directed side of the edge lies inside the loop, the region is that loop
 with the loops directly inside it as holes, and the reader records
-`sketch.region-boundary-inferred`. A directed side outside the loop, loops
-nested more than one level, and an open divider that is not isolated refuse.
+`sketch.region-boundary-inferred`. An open curve that touches no other sketch
+curve does not partition the face. A directed side outside the loop, loops
+nested more than one level, and an open curve that touches another curve
+refuse, except as the conic rule below states.
+
+A region query that stores no deterministic id, and resolves to one face
+description, selected no face when the bundle was captured. It adds no region,
+and the reader records `sketch.region-query-empty`. When several queries store
+the same id, the id names one face. A description that the reader cannot state
+does not refuse the selection when another description of the same id decodes;
+the reader records `sketch.region-alternate-unread` and does not check the
+undecoded description against the decoded region. The feature dependency of
+such a description is the producer that the decoded description of the same
+ids names. A description of an id that no description decodes refuses.
+
+A conic boundary edge that lists one `INTERSECT` vertex without order data
+names one arc of a conic that other curves meet. The reader reads the face on
+the stated side of the whole source loop of that conic, by the rule above. An
+open curve that touches no other sketch curve is clear. An open line that does
+not enter that face is clear: it meets the loop only at its own ends and lies
+outside it, or it lies inside a hole. Any other open curve refuses. A vertex that stores order data keeps the trimming
+refusal.
+
+A query string that is a script outside the stated query forms, such as a
+face of an earlier body, refuses with its own reason.
 
 Source loops can tie: more than two non-construction curves end at one
 vertex, as where rectangles share a corner and overlap along a line. The
