@@ -180,7 +180,7 @@ pub(crate) enum InventorLossCode {
     FeatureSurfaceExtrusionPolarityAssumed,
     /// A through-all surface extrusion reads its neutral extent as bounded by the selected solid body.
     FeatureSurfaceExtrusionSolidBoundAssumed,
-    /// An extrusion target face retains its stored surface record without a resolved body-face identity.
+    /// A parametric surface or a face item terminates an extrusion without a resolved body-face identity. A form-25 plane is the stated extent (DE-12).
     FeatureExtrusionTargetFaceNative,
     /// The start-plane Boolean of a length-from-a-start-plane extent has no established construction meaning.
     FeatureExtrusionStartControlUnread,

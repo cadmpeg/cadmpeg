@@ -595,16 +595,38 @@ fn build_extent_extrusion(
             .expect("operation")
             .clone()
     });
-    let face_targets = if projected.is_some() && matches!(extent, 6 | 7 | 12) {
+    let unresolved_face = |flag: usize, surface: usize, item: Option<usize>| -> bool {
         let slots = feature.properties.references();
-        // A face target stores a surface or a face item beside its flag.
-        usize::from(slots[13].index() != 0 && (slots[18].index() != 0 || slots[12].index() != 0))
-            + usize::from(
-                matches!(extent, 6 | 12) && slots[10].index() != 0 && slots[17].index() != 0,
-            )
-    } else {
-        0
+        if slots.get(flag).is_none_or(|slot| slot.index() == 0) {
+            return false;
+        }
+        let kind = |slot: usize| -> Option<&PmDcFeaturePropertyKind> {
+            let ordinal = slots.get(slot)?.index();
+            if ordinal == 0 {
+                return None;
+            }
+            // The feature fixture stores a slot as the property ordinal plus one.
+            properties
+                .iter()
+                .find(|property| property.identity.record_ordinal.saturating_add(1) == ordinal)
+                .map(|property| &property.kind)
+        };
+        matches!(
+            kind(surface),
+            Some(PmDcFeaturePropertyKind::ParametricSurface { .. })
+        ) || item.is_some_and(|item| {
+            matches!(kind(item), Some(PmDcFeaturePropertyKind::FaceItem { .. }))
+        })
     };
+    // A form-25 plane is the stated extent. A parametric surface or a face
+    // item still has no body-face identity.
+    let face_targets =
+        if output == Output::Solid && projected.is_some() && matches!(extent, 6 | 7 | 12) {
+            usize::from(unresolved_face(13, 18, Some(12)))
+                + usize::from(matches!(extent, 6 | 12) && unresolved_face(10, 17, None))
+        } else {
+            0
+        };
     assert_eq!(
         losses
             .iter()
