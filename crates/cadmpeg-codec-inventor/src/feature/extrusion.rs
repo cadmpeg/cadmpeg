@@ -85,9 +85,9 @@ pub(super) fn project_surface(
     let projected = super::project_surface_extrusion(ctx, source, label, index, losses);
     let operations = index.operations.borrow();
     if let (Some(Ok(_)), Some(operation)) = (&projected, operations.get(&source.id())) {
-        losses.push(crate::loss::InventorLossCode::FeatureExtrusionProfileNative.note(
-            "Surface extrusion retains its boundary-patch profile selection; the selected curves have no resolved neutral profile.",
-        ));
+        if operation.has_native_section() {
+            losses.push(profile_loss());
+        }
         for _ in 0..stored_face_targets(operation) {
             losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
                 "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",

@@ -672,7 +672,10 @@ fn build_extent_extrusion(
             bound_losses,
             usize::from(projected.is_some() && solid_input != SolidInput::None)
         );
-        assert_eq!(profile_losses, usize::from(projected.is_some()));
+        assert_eq!(
+            profile_losses,
+            usize::from(projected.as_ref().is_some_and(has_native_profile))
+        );
         // The slot-3 polarity loss is charged only where slot 3 is the travel:
         // a to-plane extent whose terminating plane states its side takes the
         // travel from the plane.
