@@ -265,6 +265,25 @@ fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
     });
 }
 
+/// Put a solved carrier on the first edge.
+fn carrier_on_first_edge(
+    geometry: &mut cadmpeg_ir::document::Topology,
+    name: &str,
+    solved: cadmpeg_ir::geometry::SolvedCurveGeometry,
+    range: Option<[f64; 2]>,
+) {
+    let owned = format!("inventor:brep:entity#{name}");
+    let id = owned.as_str().try_into().expect("curve id");
+    geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        id,
+        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(solved),
+        parameter_range: None,
+        source_object: None,
+    });
+    let curve = geometry.curves.last().expect("curve").id.clone();
+    geometry.edges[0].carrier = EdgeCarrier::new(Some(curve), range).expect("carrier");
+}
+
 #[test]
 fn a_point_loop_on_an_edge_collapsed_to_a_point_is_closed() {
     let mut geometry = cube();
@@ -272,7 +291,52 @@ fn a_point_loop_on_an_edge_collapsed_to_a_point_is_closed() {
     let id = geometry.coedges[first].id.clone();
     geometry.coedges[first].radial_next = id;
     collapse_first_edge(&mut geometry);
+    carrier_on_first_edge(
+        &mut geometry,
+        "point",
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Degenerate(
+            cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            )
+            .expect("point"),
+        ),
+        None,
+    );
     assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
+}
+
+#[test]
+fn a_self_partnered_coedge_on_a_full_circle_edge_is_not_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    collapse_first_edge(&mut geometry);
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("circle");
+    carrier_on_first_edge(
+        &mut geometry,
+        "circle",
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle),
+        Some([-std::f64::consts::PI, std::f64::consts::PI]),
+    );
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_self_partnered_coedge_on_a_same_vertex_line_is_not_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    collapse_first_edge(&mut geometry);
+    assert!(geometry.edges[0].curve().is_some());
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
 #[test]
