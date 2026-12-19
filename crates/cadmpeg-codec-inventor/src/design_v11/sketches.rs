@@ -111,6 +111,7 @@ pub(super) fn project(
                 resolved: frame,
                 resolved_in: BTreeMap::default(),
             })),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,

@@ -82,6 +82,7 @@ fn typed_profile_regions_preserve_holes_and_refuse_ambiguous_loops() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: entities
             .iter()
             .map(|entity| {
@@ -178,6 +179,7 @@ fn typed_profile_without_a_scope_placement_joins_the_container_its_scope_record_
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: entities
             .iter()
             .map(|entity| {
@@ -255,6 +257,7 @@ fn compact_profile_loops_select_exact_subsets_and_the_full_profile_table() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: entities
             .iter()
             .map(|entity| {
@@ -410,6 +413,7 @@ fn two_circle_profile_fixture() -> (
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: entities
             .iter()
             .map(|entity| {

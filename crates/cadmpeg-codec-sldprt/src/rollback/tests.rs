@@ -7,8 +7,8 @@ use cadmpeg_parasolid::records::DeltasRecords;
 use cadmpeg_parasolid::test_support::test_pmarks;
 
 use super::{
-    join, mark_chain, mark_class_index, mark_records, token_naming_marks, MarkChain, MarkClass,
-    MarkRecord, Reading, Unread,
+    join, mark_chain, mark_class_index, mark_records, token_naming_marks, walked_marks, MarkChain,
+    MarkClass, MarkRecord, Reading, Unread,
 };
 use crate::carchive::reader::MarkOwner;
 use crate::layout::pmark_record_head as head;
@@ -157,6 +157,7 @@ fn owners(names: &[Option<&str>]) -> Vec<MarkOwner> {
             at: 100 * (index + 1),
             end: 100 * (index + 1) + 50,
             owner: name.map(str::to_owned),
+            holder: None,
         })
         .collect()
 }
@@ -288,16 +289,16 @@ fn a_reconciled_map_without_the_mark_class_bounds_the_token_scan_by_its_count() 
     let stream = resolved(&[tagged(0x2b, 5), tagged(0x2b, 8), tagged(0x2b, 11)]);
     let map = std::collections::BTreeMap::from([(0x10, "moOtherRecord_c".to_owned())]);
     assert_eq!(
-        mark_class_index(Some(&map), Some(0x2b), &stream, &marks),
+        mark_class_index(Some(&map), None, Some(0x2b), &stream, &marks),
         Err(Unread::NoMarkClass),
         "a token at or past the map count names no class of the configuration"
     );
     assert_eq!(
-        mark_class_index(Some(&map), Some(0x40), &stream, &marks),
+        mark_class_index(Some(&map), None, Some(0x40), &stream, &marks),
         Ok(MarkClass::Scanned(0x2b))
     );
     assert_eq!(
-        mark_class_index(None, Some(0x40), &stream, &marks),
+        mark_class_index(None, None, Some(0x40), &stream, &marks),
         Ok(MarkClass::Scanned(0x2b))
     );
 }
@@ -308,8 +309,67 @@ fn a_map_that_names_the_mark_class_gives_its_index() {
     let stream = resolved(&[tagged(0x2b, 5), tagged(0x2b, 8), tagged(0x2b, 11)]);
     let map = std::collections::BTreeMap::from([(0x30, "moPMarkRecord_c".to_owned())]);
     assert_eq!(
-        mark_class_index(Some(&map), Some(0x40), &stream, &marks),
+        mark_class_index(Some(&map), None, Some(0x40), &stream, &marks),
         Ok(MarkClass::Mapped(0x30)),
         "the map's index stands over the token the scan would take"
+    );
+}
+
+#[test]
+fn a_class_map_a_scan_ended_early_declared_gives_the_token_scans_index() {
+    let marks = chain(&[11, 8, 5, 1]);
+    let stream = resolved(&[tagged(0x2b, 5), tagged(0x2b, 8), tagged(0x2b, 11)]);
+    let early = std::collections::BTreeMap::from([(0x2b, "moPMarkRecord_c".to_owned())]);
+    assert_eq!(
+        mark_class_index(None, Some(&early), Some(0x40), &stream, &marks),
+        Ok(MarkClass::Confirmed(0x2b)),
+        "a class declared before the stop of the scan keeps the index the scan gave it"
+    );
+    let elsewhere = std::collections::BTreeMap::from([(0x30, "moPMarkRecord_c".to_owned())]);
+    assert_eq!(
+        mark_class_index(None, Some(&elsewhere), Some(0x40), &stream, &marks),
+        Ok(MarkClass::Scanned(0x2b)),
+        "a map that names the class at another index leaves the token scan's index inferred"
+    );
+    assert_eq!(
+        mark_class_index(None, None, Some(0x40), &stream, &marks),
+        Ok(MarkClass::Scanned(0x2b))
+    );
+}
+
+#[test]
+fn a_walked_record_gives_the_mark_at_the_start_of_its_body() {
+    let bodies = [record_head(21, 0, 0), record_head(24, 1, 0), vec![0x11; 12]];
+    let mut stream = vec![0x11; 9];
+    let mut at = Vec::new();
+    for body in &bodies {
+        at.push(stream.len());
+        stream.extend_from_slice(body);
+    }
+    let held = at
+        .iter()
+        .enumerate()
+        .map(|(index, &body)| MarkOwner {
+            at: body,
+            end: body + head::LEN,
+            owner: Some(format!("Feature{}", index + 1)),
+            holder: None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        walked_marks(&stream, &held),
+        [
+            MarkRecord {
+                at: held[0].at,
+                mark: 21,
+                valid: true
+            },
+            MarkRecord {
+                at: held[1].at,
+                mark: 24,
+                valid: true
+            },
+        ],
+        "the walk's positions give the records; a body without the record form gives none"
     );
 }

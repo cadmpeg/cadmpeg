@@ -38,6 +38,7 @@ fn sketch(loops: usize) -> Sketch {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: profiles.collect::<Vec<_>>(),
         native_ref: None,
     }

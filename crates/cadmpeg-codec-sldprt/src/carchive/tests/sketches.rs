@@ -1,7 +1,7 @@
 //! Sketch records: plane-backed curves, dimension handles, texts, sketch
 //! tails, profile bodies and spline words.
 
-use super::super::reader::Reader;
+use super::super::reader::{Reader, TextSize, WalkedCharFormat, WalkedText};
 use super::put_cstring;
 use crate::test_support::carchive::{
     inline_declaration, put_empty_cstring, put_f64s, put_u32, reader_over,
@@ -221,20 +221,17 @@ fn a_sketch_tail_after_a_block_list_starts_with_its_references() {
 }
 
 #[test]
-fn a_text_writes_a_normal_and_a_font_identifier_per_character() {
+fn a_text_writes_a_baseline_normal_per_character() {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    // Two characters: three f64 and a u32 each, then a normal and a font
-    // identifier each, then the flags and u32 0.
+    // Two characters: three f64 and a u32 each, then a unit vector at right
+    // angles to each baseline (three f64), then the flags and u32 0.
     let mut bytes = text_head_of(&TEXT_AB, 2);
     put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     put_u32(&mut bytes, 1);
     put_u32(&mut bytes, 2);
-    put_f64s(&mut bytes, &[-1.0, 0.0]);
-    bytes.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
-    put_f64s(&mut bytes, &[0.0, -1.0]);
-    bytes.extend_from_slice(&[9, 10, 11, 12, 13, 14, 15, 16]);
+    put_f64s(&mut bytes, &[-1.0, 0.0, 0.0, 0.0, -1.0, 0.0]);
     put_u32(&mut bytes, 1);
     put_u32(&mut bytes, 0);
     bytes.extend(text_after_characters());
@@ -243,13 +240,150 @@ fn a_text_writes_a_normal_and_a_font_identifier_per_character() {
     let mut reader = reader_over(&ctx, &bytes);
     super::super::rules::sketch::dimtext(&mut reader).expect("text with a vertical normal");
     assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.texts,
+        [WalkedText {
+            at: 0,
+            content: "AB".to_owned(),
+            position: [1.0, 2.0, 0.0],
+            format: None,
+            on_path: false,
+        }]
+    );
 }
 
 #[test]
-fn a_text_on_a_path_finds_its_frame_after_a_line_reference_gap() {
+fn a_text_off_the_sketch_plane_keeps_its_third_coordinate() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = text_head_of(&TEXT_AB, 0);
+    let z = TEXT_AB.len() + 16;
+    bytes[z..z + 8].copy_from_slice(&3.0_f64.to_le_bytes());
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&TEXT_AB);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("text off the plane");
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(reader.texts.len(), 1);
+    assert_eq!(reader.texts[0].position, [1.0, 2.0, 3.0]);
+}
+
+/// A text with its own character format: the font, the size slots, four
+/// further slots and empty outlines, then no characters.
+fn formatted_text(slots: &[u8; 16]) -> Vec<u8> {
+    let mut bytes = TEXT_AB.to_vec();
+    put_f64s(&mut bytes, &[0.01, -0.02, 0.0]);
+    put_u32(&mut bytes, 1);
+    bytes.extend(inline_declaration("utCharFormat_c"));
+    put_cstring(&mut bytes, "Font A");
+    bytes.extend_from_slice(slots);
+    put_f64s(&mut bytes, &[0.0, 0.001, 1.0, 0.0, 0.0, 1.0]);
+    put_u32(&mut bytes, 0);
+    put_f64s(&mut bytes, &[0.02, 0.005, 0.0, 1.0]);
+    put_u32(&mut bytes, 0);
+    for _ in 0..3 {
+        put_u32(&mut bytes, 0);
+    }
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&TEXT_AB);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    bytes
+}
+
+#[test]
+fn a_text_records_its_font_cap_height_and_position() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut slots = [0; 16];
+    slots[..8].copy_from_slice(&0.004_f64.to_le_bytes());
+    let bytes = formatted_text(&slots);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("formatted text");
+    assert_eq!(reader.p, bytes.len());
+    assert_eq!(
+        reader.texts,
+        [WalkedText {
+            at: 0,
+            content: "AB".to_owned(),
+            position: [0.01, -0.02, 0.0],
+            format: Some(WalkedCharFormat {
+                at: 36,
+                font: "Font A".to_owned(),
+                size: TextSize::CapHeight(0.004),
+            }),
+            on_path: false,
+        }]
+    );
+}
+
+#[test]
+fn a_text_sized_in_points_records_its_point_size() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut slots = [0; 16];
+    slots[..8].copy_from_slice(&(-1.0_f64).to_le_bytes());
+    slots[8..12].copy_from_slice(&12_u32.to_le_bytes());
+    let bytes = formatted_text(&slots);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("text sized in points");
+    assert_eq!(reader.p, bytes.len());
+    let [text] = reader.texts.as_slice() else {
+        panic!("one text")
+    };
+    assert_eq!(
+        text.format.as_ref().map(|format| format.size),
+        Some(TextSize::Points(12))
+    );
+}
+
+#[test]
+fn a_text_that_refers_back_to_a_format_records_that_format() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut slots = [0; 16];
+    slots[..8].copy_from_slice(&0.004_f64.to_le_bytes());
+    let mut bytes = formatted_text(&slots);
+    let second = bytes.len();
+    bytes.extend_from_slice(&TEXT);
+    put_f64s(&mut bytes, &[0.03, 0.04, 0.0]);
+    put_u32(&mut bytes, 1);
+    // A back-reference to the first text's format, map index 1.
+    bytes.extend_from_slice(&[1, 0]);
+    for _ in 0..3 {
+        put_u32(&mut bytes, 0);
+    }
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect("formatted text");
+    assert_eq!(reader.p, second);
+    assert_eq!(reader.positions.get(&1), Some(&36));
+    super::super::rules::sketch::dimtext(&mut reader).expect("text referring back");
+    assert_eq!(reader.p, bytes.len());
+    let [first, referring] = reader.texts.as_slice() else {
+        panic!("two texts")
+    };
+    assert_eq!(referring.content, "A");
+    assert!(referring.format.is_some());
+    assert_eq!(referring.format, first.format);
+}
+
+/// A compressed body (spec §2.3) of the payload `x`.
+fn path_body() -> Vec<u8> {
+    path_body_of(b"x", flate2::Compression::default())
+}
+
+/// A compressed body (spec §2.3) of `payload`, packed at `level`.
+fn path_body_of(payload: &[u8], level: flate2::Compression) -> Vec<u8> {
     use std::io::Write;
-    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(b"x").expect("encode");
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), level);
+    encoder.write_all(payload).expect("encode");
     let compressed = encoder.finish().expect("finish");
     let b = 24_usize.checked_add(compressed.len()).expect("length");
     let mut body = vec![0];
@@ -257,29 +391,130 @@ fn a_text_on_a_path_finds_its_frame_after_a_line_reference_gap() {
     body.push(0);
     body.extend_from_slice(&u32::try_from(b).expect("b fits u32").to_le_bytes());
     body.extend_from_slice(&[0; 16]);
-    put_u32(&mut body, 1);
+    put_u32(
+        &mut body,
+        u32::try_from(payload.len()).expect("payload fits u32"),
+    );
     put_u32(
         &mut body,
         u32::try_from(compressed.len()).expect("cl fits u32"),
     );
     body.extend_from_slice(&compressed);
-    for gap in [0, 4] {
-        let arena = DecodeArena::new();
-        let (ctx, _root) =
-            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-        let mut bytes = text_head(0);
-        bytes.extend(text_after_characters());
-        bytes.extend_from_slice(&[5, 0]);
-        bytes.extend(std::iter::repeat_n(0, gap));
+    body
+}
+
+/// A text on a path up to its path's geometry block: the text head, a
+/// back-reference to the path, then `gap`.
+fn path_text_head(gap: &[u8]) -> Vec<u8> {
+    let mut bytes = text_head(0);
+    bytes.extend(text_after_characters());
+    bytes.extend_from_slice(&[5, 0]);
+    bytes.extend_from_slice(gap);
+    bytes
+}
+
+/// Reads `bytes` as one `moDimText_c` and asserts that it ends on a path at
+/// the end of `bytes`.
+fn assert_path_text(bytes: &[u8], case: &str) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, bytes);
+    super::super::rules::sketch::dimtext(&mut reader).expect(case);
+    assert_eq!(reader.p, bytes.len(), "{case}");
+    assert!(
+        matches!(reader.texts.as_slice(), [text] if text.on_path),
+        "{case}"
+    );
+}
+
+#[test]
+fn a_text_on_a_path_finds_its_body_after_the_path_geometry() {
+    // A line reference's u32 0, and bytes the path's references hold past
+    // what their reader reads.
+    for gap in [0, 4, 300] {
+        let fill = if gap > 4 { 7 } else { 0 };
+        let mut bytes = path_text_head(&vec![fill; gap]);
         put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         bytes.extend_from_slice(&[0; 9]);
-        bytes.extend_from_slice(&body);
+        bytes.extend(path_body());
         bytes.extend_from_slice(&TEXT);
         bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
-        let mut reader = reader_over(&ctx, &bytes);
-        super::super::rules::sketch::dimtext(&mut reader).expect("text on a path");
-        assert_eq!(reader.p, bytes.len(), "gap {gap}");
+        assert_path_text(&bytes, &format!("gap {gap}"));
     }
+}
+
+#[test]
+fn a_line_reference_frame_is_read_before_a_body_header_inside_it() {
+    // The six f64 open with bytes that read as a body header; the line form
+    // places the body after them.
+    let mut frame = vec![0, 20, 0, 0, 0, 0, 15, 0, 0, 0];
+    frame.resize(6 * 8, 0x3f);
+    let mut bytes = path_text_head(&frame);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend(path_body());
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    assert_path_text(&bytes, "a header inside the frame");
+}
+
+#[test]
+fn a_searched_path_body_header_is_not_read_as_a_class_tag() {
+    // A body whose size has a low byte of `0x81`: the header's first two
+    // bytes read as a tag of class index 256.
+    let body = (1..400)
+        .map(|len| path_body_of(&vec![b'x'; len], flate2::Compression::none()))
+        .find(|body| body[1] == 0x81)
+        .expect("a payload length gives a size low byte of 0x81");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = path_text_head(&[0xee; 300]);
+    put_f64s(&mut bytes, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend(body);
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    reader
+        .known
+        .insert(256, std::sync::Arc::from("utCharFormat_c"));
+    super::super::rules::sketch::dimtext(&mut reader).expect("text on an arc-like path");
+    assert_eq!(reader.p, bytes.len());
+    assert!(matches!(reader.texts.as_slice(), [text] if text.on_path));
+    let [assumption] = reader.layout_assumptions.as_slice() else {
+        panic!("one layout assumption: {:?}", reader.layout_assumptions)
+    };
+    assert!(assumption.starts_with("text path:"), "{assumption}");
+}
+
+#[test]
+fn a_path_body_search_stops_at_the_next_class_tag() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    // No body before the next object's declaration; a later object's body
+    // after it is not the path's.
+    let mut bytes = path_text_head(&[0xee; 100]);
+    bytes.extend_from_slice(&[0xff, 0xff, 1, 0]);
+    bytes.extend_from_slice(
+        &u16::try_from("moDimText_c".len())
+            .expect("fits")
+            .to_le_bytes(),
+    );
+    bytes.extend_from_slice(b"moDimText_c");
+    bytes.extend_from_slice(&[0xee; 20]);
+    bytes.extend(path_body());
+    bytes.extend_from_slice(&TEXT);
+    bytes.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    let mut reader = reader_over(&ctx, &bytes);
+    let stop = super::super::rules::sketch::dimtext(&mut reader)
+        .expect_err("no body before the next class tag");
+    assert!(
+        format!("{stop:?}").contains("text path: no body"),
+        "{stop:?}"
+    );
+    assert!(reader.texts.is_empty());
 }
 
 /// The text `A` as a Unicode `CString`.
@@ -297,7 +532,7 @@ fn text_head(characters: u32) -> Vec<u8> {
 /// [`text_head`] for the text `text`.
 fn text_head_of(text: &[u8], characters: u32) -> Vec<u8> {
     let mut bytes = text.to_vec();
-    put_f64s(&mut bytes, &[1.0, 2.0, 3.0]);
+    put_f64s(&mut bytes, &[1.0, 2.0, 0.0]);
     put_u32(&mut bytes, 3);
     bytes.extend_from_slice(&[0, 0]);
     put_u32(&mut bytes, 0);
@@ -587,4 +822,137 @@ fn a_reference_dimension_body_follows_its_frame_and_direction_flags() {
             assert_eq!(r.p, 12 + len);
         });
     }
+}
+
+/// The zero bytes of a slot's 72-byte record block and its six null handles.
+const SLOT_OBJECT_BODY: usize = 72 + 12;
+
+/// An inline `sgSlot_c` object with a zero record block and six null handles.
+fn slot_object() -> Vec<u8> {
+    let mut bytes = inline_declaration("sgSlot_c");
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 2);
+    bytes.extend_from_slice(&[0; SLOT_OBJECT_BODY]);
+    bytes
+}
+
+#[test]
+fn a_sketch_tail_reads_a_slot_map_with_no_zero_bytes_before_it() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    bytes.extend(slot_object());
+    bytes.extend(marked_sketch_tail());
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::sktail(&mut reader).expect("sketch tail at its slot map");
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_sketch_tail_refuses_a_slot_map_whose_count_exceeds_its_key() {
+    for (key, count) in [(1_u32, 2_u32), (4096, 1), (0, 1)] {
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+        let mut bytes = Vec::new();
+        put_u32(&mut bytes, key);
+        put_u32(&mut bytes, count);
+        put_u32(&mut bytes, 0);
+        bytes.extend(slot_object());
+        bytes.extend(marked_sketch_tail());
+        let mut reader = reader_over(&ctx, &bytes);
+        super::super::rules::sketch::sktail(&mut reader).expect_err("no slot map at the reader");
+    }
+}
+
+#[test]
+fn a_sketch_tail_refuses_a_slot_map_that_names_no_slot_object() {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 1);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend(marked_sketch_tail());
+    let mut reader = reader_over(&ctx, &bytes);
+    super::super::rules::sketch::sktail(&mut reader).expect_err("no slot object");
+}
+
+/// An inline `sgPointHandle` object with the placeholder slot `0x777f` and entry index `-2`.
+fn placeholder_handle() -> Vec<u8> {
+    let mut bytes = inline_declaration("sgPointHandle");
+    bytes.extend_from_slice(&0x777f_u16.to_le_bytes());
+    bytes.extend_from_slice(&(-2_i32).to_le_bytes());
+    bytes
+}
+
+/// A polygon entry whose four handles are placeholders. `word` is the u32 that follows each
+/// handle's i32 in a file below `swVersion` 7000; `from_7000` writes a handle's ten bytes and the
+/// u32 `0` that follows a placeholder in that form.
+fn polygon_entry(word: u32, from_7000: bool) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    put_u32(&mut bytes, 3);
+    put_u32(&mut bytes, 4);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    bytes.extend_from_slice(&4_u16.to_le_bytes());
+    put_f64s(&mut bytes, &[0.0; 3]);
+    for index in 0..4 {
+        bytes.extend(placeholder_handle());
+        if from_7000 {
+            put_u32(&mut bytes, u32::MAX);
+            bytes.extend_from_slice(&[0; 4]);
+        } else {
+            put_u32(&mut bytes, word);
+        }
+        if index == 1 {
+            bytes.extend_from_slice(&0_u16.to_le_bytes());
+        }
+        if index == 2 {
+            put_u32(&mut bytes, 0);
+        }
+    }
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn a_polygon_reads_a_placeholder_handle_below_7000_without_zero_bytes() {
+    let bytes = polygon_entry(u32::MAX, false);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(5000));
+    super::super::rules::sketch::polygon(&mut reader, 7).expect("polygon entry");
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_polygon_refuses_a_placeholder_handle_below_7000_with_another_word() {
+    let bytes = polygon_entry(1, false);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(5000));
+    super::super::rules::sketch::polygon(&mut reader, 7)
+        .expect_err("no zero bytes after the handle");
+}
+
+#[test]
+fn a_polygon_reads_a_placeholder_handle_from_7000_with_its_zero_bytes() {
+    let bytes = polygon_entry(u32::MAX, true);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(7000));
+    super::super::rules::sketch::polygon(&mut reader, 7).expect("polygon entry");
+    assert_eq!(reader.p, bytes.len());
 }

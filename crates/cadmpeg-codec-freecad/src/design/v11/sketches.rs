@@ -564,6 +564,7 @@ fn sketch(
         owner: feature.id.clone(),
         name: None,
         plane: SketchPlane::Placed(Box::new(placed)),
+        origin: None,
         solve: SketchSolve {
             state: object
                 .and_then(|object| scope.source.property(object, "FullyConstrained"))

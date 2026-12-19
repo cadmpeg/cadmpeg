@@ -1,7 +1,8 @@
-use super::{feature_bytes, read_object};
+use super::feature_bytes;
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::profile;
 use crate::carchive::rules::rule;
+use crate::test_support::carchive::read_object;
 
 /// The bytes of a profile feature after its feature block: ten zero bytes and a null sketch pointer.
 fn profile_bytes(version: u32) -> Vec<u8> {

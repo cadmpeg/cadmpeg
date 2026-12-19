@@ -216,6 +216,7 @@ fn definition(loops: Vec<SketchLoop>) -> Sketch {
         owner: FeatureId::mint("inventor:design:feature#synthetic").unwrap(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
