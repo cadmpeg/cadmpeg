@@ -93,9 +93,6 @@ pub(super) fn project_surface(
                 "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
             ));
         }
-        losses.push(crate::loss::InventorLossCode::FeatureSurfaceExtrusionPolarityAssumed.note(
-            "Surface extrusion direction assumes the Boolean slot 3 polarity of the solid extrusion form: true reverses the stored direction, and false keeps it.",
-        ));
         if source
             .properties
             .references()

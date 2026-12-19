@@ -382,6 +382,9 @@ impl<'a> Builder<'a> {
         if let Some(error) = chunk.edge_split_error {
             self.edge_split_error.get_or_insert(error);
         }
+        if let Some(error) = chunk.surface_error {
+            self.surface_error.get_or_insert(error);
+        }
 
         self.written_analytic_surfaces
             .extend(chunk.written_analytic_surfaces);
@@ -1303,6 +1306,7 @@ struct RegionChunk<'a> {
     unwritten_pcurve_carriers: BTreeSet<&'a str>,
     losses: Vec<ChunkLoss>,
     edge_split_error: Option<CodecError>,
+    surface_error: Option<CodecError>,
     consumed_approximations: Vec<(AheadKind, &'a str)>,
     outer: Option<(Ref, bool)>,
     voids: Vec<Option<(Ref, bool)>>,
@@ -1370,6 +1374,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 unwritten_pcurve_carriers: BTreeSet::new(),
                 losses: Vec::new(),
                 edge_split_error: None,
+                surface_error: None,
                 consumed_approximations: Vec::new(),
                 outer: None,
                 voids: Vec::new(),
@@ -1777,6 +1782,10 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         self.chunk.edge_split_error.get_or_insert(error);
     }
 
+    fn record_surface_error(&mut self, error: CodecError) {
+        self.chunk.surface_error.get_or_insert(error);
+    }
+
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
         if self.local_topology_relation_losses.insert(identity.clone()) {
             self.chunk.losses.push(ChunkLoss::TopologyRelation {
@@ -1845,7 +1854,10 @@ fn emit_brep_region_chunk<'a>(
         }
         runner.chunk.voids.push(void);
     }
-    if runner.chunk.edge_split_error.is_some() || context.resource_refusal().is_some() {
+    if runner.chunk.edge_split_error.is_some()
+        || runner.chunk.surface_error.is_some()
+        || context.resource_refusal().is_some()
+    {
         return ChunkOutcome::NeedsSerial;
     }
     ChunkOutcome::Ready(Box::new(runner.chunk))

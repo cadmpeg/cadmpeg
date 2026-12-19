@@ -147,6 +147,31 @@ fn to_face_surface_extrusion_ends_at_the_stored_face_plane() {
     );
 }
 
+#[test]
+fn to_plane_surface_extrusion_takes_its_travel_from_the_plane() {
+    // The terminating plane lies behind the profile plane, so the travel runs
+    // towards it whatever the slot-3 Boolean states. The shared extent
+    // assertion pins that this case charges no slot-3 polarity loss, against
+    // the through-all case above, which charges it.
+    let feature = surface_extrusion(
+        5,
+        7,
+        &[(13, 20), (18, 21)],
+        vec![
+            test_property(20, PmDcFeaturePropertyKind::TerminationFlag { value: 1 }),
+            plane_face_at(21, -4.0),
+        ],
+    )
+    .expect("to-plane surface behind the profile plane");
+    let Operation::Extrude { direction, .. } = &feature else {
+        panic!("extrusion")
+    };
+    assert_eq!(
+        *direction.as_raw(),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)
+    );
+}
+
 /// A plane face perpendicular to the +z travel direction at `z` centimetres.
 fn plane_face_at(ordinal: u32, z: f64) -> PmDcFeatureProperty {
     let mut surface = test_property(

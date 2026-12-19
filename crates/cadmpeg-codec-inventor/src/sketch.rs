@@ -40,15 +40,19 @@ const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = 1.0e-10;
 /// stored circle. It equals the kernel linear tolerance, so the projected arc
 /// ends meet their point records within the document tolerance.
 const EPS_SKETCH_ARC_END_ON_CIRCLE_CM: f64 = 1.0e-6;
-/// Largest relative departure of an ellipse piece end point from the stored
-/// ellipse, in units of the ellipse size. It equals the kernel linear
-/// tolerance over the curve size.
+/// Largest departure of an ellipse piece end point from the stored ellipse,
+/// in units of the ellipse size: the radius-normalized distance of the end
+/// point from the center may depart from one by at most this much, so the
+/// distance in centimetres that the departure allows scales with the size.
 const EPS_SKETCH_ELLIPSE_END_ON_CURVE: f64 = 1.0e-6;
 /// First save version whose midpoint relation ends with a u32 value.
 const MIDPOINT_VALUE_VERSION: u8 = 20;
+/// Profile-wire flag bit `0x40` that the unresolved full circle carries
+/// together with the construction bit.
+const PROFILE_WIRE_FLAG: u32 = 0x40;
 /// Entity-flag bits that every planar curve form carries on curves of profile
 /// wire bodies.
-const PROFILE_CURVE_FLAGS: u32 = 0x40 | 0x1000 | 0x4_0000;
+const PROFILE_CURVE_FLAGS: u32 = PROFILE_WIRE_FLAG | 0x1000 | 0x4_0000;
 /// Additional profile-wire flag bit of lines and circles.
 const LINE_CIRCLE_PROFILE_FLAG: u32 = 0x200;
 /// Entity-flag bit of a line or circle that profile regions bound; it does
@@ -194,9 +198,26 @@ fn line_endpoints(
     Some((start.map(FiniteReal::get), end.map(FiniteReal::get)))
 }
 
+/// Whether the record is a full circle that carries the construction bit and
+/// the profile-wire bit `0x40` together. The bits contradict: the construction
+/// bit bounds no profile loop, and one such circle bounds a profile region
+/// that a feature used, so the rule that separates it from construction curves
+/// is unresolved (DE-03).
+fn contradicts_construction_flags(entity: &PmDcSketchEntity) -> bool {
+    let PmDcSketchEntityKind::Circle { state, .. } = entity.kind else {
+        return false;
+    };
+    state == CIRCLE_STATE_FULL
+        && entity.entity_flags & CURVE_CONSTRUCTION_FLAG != 0
+        && entity.entity_flags & PROFILE_WIRE_FLAG != 0
+}
+
 /// Whether the record is a curve whose entity flags carry a bit with an
 /// unresolved construction meaning.
 fn has_unresolved_flags(entity: &PmDcSketchEntity) -> bool {
+    if contradicts_construction_flags(entity) {
+        return true;
+    }
     matches!(
         entity.kind,
         PmDcSketchEntityKind::Line { .. }

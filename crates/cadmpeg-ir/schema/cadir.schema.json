@@ -25928,6 +25928,61 @@
           ]
         },
         {
+          "description": "A direction.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "direction"
+            },
+            "inputs": {
+              "description": "The constraints the source stores, in the source's priority order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ConstructionInput"
+              }
+            },
+            "after": {
+              "description": "The source's own steps on the result after the inputs, in the\nsource's order.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PostStep"
+              }
+            },
+            "solution": {
+              "description": "The selector the source stores for its choice among the solutions\nthat the inputs admit.",
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "mode": {
+              "description": "The source's name for its construction method, with the method\noptions the source stores beside it.",
+              "$ref": "#/$defs/SourceMode"
+            },
+            "resolved": {
+              "description": "The construction's value in its anchored state, for the active\nconfiguration, after the steps of `after`.",
+              "$ref": "#/$defs/UnitVector3"
+            },
+            "resolved_in": {
+              "description": "The construction's value in each other configuration for which the\nsource stores one.",
+              "type": "object",
+              "additionalProperties": false,
+              "patternProperties": {
+                "^[a-z0-9]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+:[^:#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+#[^#\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])": {
+                  "$ref": "#/$defs/UnitVector3"
+                }
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "inputs",
+            "after",
+            "resolved_in"
+          ]
+        },
+        {
           "description": "A point.",
           "type": "object",
           "properties": {

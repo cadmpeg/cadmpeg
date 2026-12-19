@@ -29,7 +29,7 @@ use crate::{
     sketch::SketchInventory,
 };
 use operation::operands::{ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleHead, PlateSide};
-use operation::{Operation, PlaneSource, PlaneTarget, Termination};
+use operation::{Extent, Operation, PlaneSource, PlaneTarget, Side, Termination};
 use result::FeatureResult;
 use sheet_metal::refusal::PlateError;
 
@@ -3883,6 +3883,17 @@ fn project_surface_extrusion(
     if plane_side_assumed {
         losses.push(plane_side_loss());
     }
+    // The travel of a to-plane extent whose terminating plane states its side
+    // comes from the plane, not from the slot-3 Boolean, so the slot-3
+    // polarity assumption is charged only where slot 3 is the travel.
+    let slot3_travel = plane_side_assumed
+        || !matches!(
+            &extent,
+            Extent::One(Side {
+                termination: Termination::ToPlane(_),
+                ..
+            })
+        );
     let operation = Operation::Extrude {
         profile_normal,
         profile,
@@ -3900,6 +3911,11 @@ fn project_surface_extrusion(
     };
     if let Err(error) = ctx.charge_entities(1, "project Inventor feature") {
         return Some(Err(error));
+    }
+    if slot3_travel {
+        losses.push(crate::loss::InventorLossCode::FeatureSurfaceExtrusionPolarityAssumed.note(
+            "Surface extrusion direction assumes the Boolean slot 3 polarity of the solid extrusion form: true reverses the stored direction, and false keeps it.",
+        ));
     }
     Some(Ok(result))
 }

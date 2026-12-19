@@ -42,6 +42,8 @@ struct Attribute {
     pair: (u32, u32),
     /// Entity slot of the edge record that the attribute names.
     owner: i64,
+    /// The stored qualifier of the attribute.
+    qualifier: i64,
 }
 
 /// Whether a record of `kind` belongs to the window of an input edge.
@@ -61,7 +63,10 @@ fn windowed(kind: &str) -> bool {
     )
 }
 
-/// The matching attributes of qualifier 0 in every revision of `archive`.
+/// The matching attributes of every revision of `archive`, with their
+/// qualifiers. The join reads the attributes whose owner is an edge record
+/// whatever the qualifier; the owner check happens where a state selects the
+/// owner's live record.
 fn attributes(archive: &HashMap<i64, Record>, schema: u32) -> Vec<Attribute> {
     let mut attributes = Vec::new();
     for (&revision, record) in archive {
@@ -69,9 +74,6 @@ fn attributes(archive: &HashMap<i64, Record>, schema: u32) -> Vec<Attribute> {
         else {
             continue;
         };
-        if qualifier != 0 {
-            continue;
-        }
         let Ok(slot) = i64::try_from(record.index) else {
             continue;
         };
@@ -80,6 +82,7 @@ fn attributes(archive: &HashMap<i64, Record>, schema: u32) -> Vec<Attribute> {
             revision,
             pair: (source, key),
             owner,
+            qualifier,
         });
     }
     attributes.sort_unstable_by_key(|attribute| (attribute.pair, attribute.owner, attribute.slot));
@@ -97,15 +100,19 @@ fn named_slots(attributes: &[Attribute]) -> Vec<i64> {
 }
 
 /// The edge slots that `pair` names in the state whose live revisions are
-/// `before`, that the state after it no longer holds at that revision. `after`
-/// holds the revision of each named slot in the later state.
+/// `before`, that the state after it no longer holds at that revision, each
+/// with whether one of its kept attributes carries a qualifier other than
+/// zero. `after` holds the revision of each named slot in the later state. An
+/// attribute whose owner is not an edge record in the before state names no
+/// piece.
 fn pieces(
     attributes: &[Attribute],
     pair: (u32, u32),
+    archive: &HashMap<i64, Record>,
     before: &BTreeMap<i64, i64>,
     after: &BTreeMap<i64, Option<i64>>,
-) -> Vec<i64> {
-    let mut pieces = Vec::new();
+) -> Vec<(i64, bool)> {
+    let mut pieces: Vec<(i64, bool)> = Vec::new();
     for attribute in attributes {
         if attribute.pair != pair || before.get(&attribute.slot) != Some(&attribute.revision) {
             continue;
@@ -113,14 +120,21 @@ fn pieces(
         let Some(live) = before.get(&attribute.owner).copied() else {
             continue;
         };
+        let Some(owner) = archive.get(&live) else {
+            continue;
+        };
+        if !super::super::is_edge(owner) {
+            continue;
+        }
         if after.get(&attribute.owner).copied().flatten() == Some(live) {
             continue;
         }
-        if !pieces.contains(&attribute.owner) {
-            pieces.push(attribute.owner);
+        match pieces.iter_mut().find(|(slot, _)| *slot == attribute.owner) {
+            Some((_, assumed)) => *assumed |= attribute.qualifier != 0,
+            None => pieces.push((attribute.owner, attribute.qualifier != 0)),
         }
     }
-    pieces.sort_unstable();
+    pieces.sort_unstable_by_key(|(slot, _)| *slot);
     pieces
 }
 
@@ -193,11 +207,21 @@ fn resolve(
         let Some(selector) = selectors.get(&source) else {
             continue;
         };
-        let pieces = pieces(attributes, (selector.source, selector.key), before, after);
+        let pieces = pieces(
+            attributes,
+            (selector.source, selector.key),
+            archive,
+            before,
+            after,
+        );
         if pieces.is_empty() {
             continue;
         }
-        let records = window(archive, before, &pieces);
+        let records = window(
+            archive,
+            before,
+            &pieces.iter().map(|(slot, _)| *slot).collect::<Vec<_>>(),
+        );
         windows.push((source, pieces, records));
     }
     if windows.is_empty() {
@@ -213,7 +237,10 @@ fn resolve(
     let subtypes = SubtypeTable::from_record_refs(&live);
     let mut edges = HashMap::new();
     for (source, pieces, records) in windows {
-        let Some(edge) = records.get(&pieces[0]).copied() else {
+        let Some((owner, _)) = pieces.first().copied() else {
+            continue;
+        };
+        let Some(edge) = records.get(&owner).copied() else {
             continue;
         };
         let Some((geometry, fitted)) =
@@ -230,19 +257,19 @@ fn resolve(
         edges.insert(
             source,
             SelectedEdge {
-                owner: pieces[0],
+                owner,
                 owners: pieces.len(),
                 generators: selector.generators.len(),
                 secondary: selector.secondary.len(),
                 item,
                 faces: if pieces.len() == 1 {
-                    super::super::adjacency::faces(pieces[0], &records)
+                    super::super::adjacency::faces(owner, &records)
                 } else {
                     None
                 },
                 geometry,
                 fitted,
-                qualifier_assumed: false,
+                qualifier_assumed: pieces.iter().any(|(_, assumed)| *assumed),
             },
         );
     }
