@@ -317,11 +317,22 @@ enum SourceBody {
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
-fn source_body(
+/// Body keys from one inspection of a kernel carrier.
+enum CarrierBodies {
+    /// `asm_body_key` of every body the inspection emitted, including repeats.
+    Keys(Vec<u64>),
+    /// The carrier has no header, or the inspection does not decode.
+    Absent,
+    /// The inspection reached a resource limit.
+    Bounded(cadmpeg_core::decode::ResourceLimit),
+}
+
+fn source_body<'doc>(
     ctx: &DecodeContext<'_>,
-    document: &RseInventory<'_>,
+    document: &'doc RseInventory<'_>,
     inventory: &FeatureInventory,
     wrapper: &PmDcFeatureProperty,
+    carriers: &mut std::collections::HashMap<(&'doc str, u32), CarrierBodies>,
 ) -> Result<SourceBody, CodecError> {
     let Some(reference) = surface_reference(wrapper) else {
         return Ok(SourceBody::Absent);
@@ -378,36 +389,77 @@ fn source_body(
     if PmDcReference::from_packed(carrier.selected_key) != link.body {
         return Ok(SourceBody::Absent);
     }
-    inspect_source_body(ctx, &carrier, link.entity_id)
+    cached_carrier_entity(
+        ctx,
+        &carrier,
+        segment.pair.token.key().as_str(),
+        record.ordinal,
+        link.entity_id,
+        carriers,
+    )
 }
 
-fn inspect_source_body(
+/// Whether `entity_id` is the only body key of `bodies`.
+fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
+    match bodies {
+        CarrierBodies::Keys(keys) => {
+            let entity = u64::from(entity_id);
+            if one(keys.iter().copied().filter(|key| *key == entity)).is_some() {
+                SourceBody::Present
+            } else {
+                SourceBody::Absent
+            }
+        }
+        CarrierBodies::Absent => SourceBody::Absent,
+        CarrierBodies::Bounded(limit) => SourceBody::Bounded(*limit),
+    }
+}
+
+/// The body keys of `carrier`, inspected once for this segment record.
+///
+/// A source check names one entity. The inspection reads the whole carrier,
+/// so later entities of the same record reuse it.
+fn cached_carrier_entity<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
+    token: &'a str,
+    ordinal: u32,
     entity_id: u32,
+    carriers: &mut std::collections::HashMap<(&'a str, u32), CarrierBodies>,
 ) -> Result<SourceBody, CodecError> {
+    Ok(match carriers.entry((token, ordinal)) {
+        std::collections::hash_map::Entry::Occupied(entry) => {
+            entity_from_bodies(entry.get(), entity_id)
+        }
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let inspected = inspect_carrier_bodies(ctx, carrier)?;
+            let answer = entity_from_bodies(&inspected, entity_id);
+            entry.insert(inspected);
+            answer
+        }
+    })
+}
+
+fn inspect_carrier_bodies(
+    ctx: &DecodeContext<'_>,
+    carrier: &ActiveCarrier<'_>,
+) -> Result<CarrierBodies, CodecError> {
     let Ok(header) = carrier.header.as_ref() else {
-        return Ok(SourceBody::Absent);
+        return Ok(CarrierBodies::Absent);
     };
     let result = ctx.scratch(carrier.bytes.window().len(), |scratch| {
         match crate::kernel::inspect_kernel_carrier(scratch, carrier, header) {
-            Ok(brep) => Ok(
-                if one(brep
-                    .body_native_keys
+            Ok(brep) => Ok(CarrierBodies::Keys(
+                brep.body_native_keys
                     .iter()
-                    .filter(|key| key.asm_body_key == Some(u64::from(entity_id))))
-                .is_some()
-                {
-                    SourceBody::Present
-                } else {
-                    SourceBody::Absent
-                },
-            ),
+                    .filter_map(|key| key.asm_body_key)
+                    .collect(),
+            )),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(SourceBody::Absent),
+            Err(_) => Ok(CarrierBodies::Absent),
         }
     })?;
-    Ok(result.unwrap_or_else(SourceBody::Bounded))
+    Ok(result.unwrap_or_else(CarrierBodies::Bounded))
 }
 
 #[derive(Default)]
@@ -519,6 +571,7 @@ pub(crate) fn project(
     }));
     let mut projection = Projection::default();
     let mut sources = std::collections::HashMap::new();
+    let mut carriers = std::collections::HashMap::new();
     let mut external_counts = std::collections::HashMap::new();
     for node in nodes {
         if node.native(operations).is_none() {
@@ -597,7 +650,7 @@ pub(crate) fn project(
         let source_valid = match sources.get(&source_key) {
             Some(&valid) => valid,
             None => {
-                let valid = source_body(ctx, document, inventory, input)?;
+                let valid = source_body(ctx, document, inventory, input, &mut carriers)?;
                 sources.insert(source_key, valid);
                 valid
             }
