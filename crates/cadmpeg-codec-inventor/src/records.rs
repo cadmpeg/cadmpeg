@@ -686,6 +686,59 @@ fn counted_section<'a>(
     Ok((count, payload, footer))
 }
 
+/// Section 5 indexes into `type_count` when the payload is that sequence.
+///
+/// Each item is a little-endian u16 strictly less than `type_count`. The
+/// items exhaust the payload, and every index from 0 through `type_count - 1`
+/// occurs at least once. Any other payload stays untyped.
+pub(crate) fn section_five_type_indexes(
+    section: &MetaSection<'_>,
+    type_count: usize,
+) -> Option<Vec<u32>> {
+    if section.number != MetaSectionNumber::Five || type_count == 0 {
+        return None;
+    }
+    let bytes = section.payload.window();
+    if bytes.len() < 2 || bytes.len() % 2 != 0 || bytes.len() / 2 < type_count {
+        return None;
+    }
+    let mut seen = vec![false; type_count];
+    let mut indexes = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let stored = u16::from_le_bytes([pair[0], pair[1]]);
+        let index = usize::from(stored);
+        if index >= type_count {
+            return None;
+        }
+        seen[index] = true;
+        indexes.push(u32::from(stored));
+    }
+    if seen.contains(&false) {
+        return None;
+    }
+    Some(indexes)
+}
+
+/// Loss note for metadata sections whose payloads stay exact bytes.
+pub(crate) fn untyped_auxiliary_note(numbers: &[MetaSectionNumber]) -> String {
+    let labels: Vec<String> = numbers.iter().map(ToString::to_string).collect();
+    let list = match labels.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first, second] => format!("{first} and {second}"),
+        labels => {
+            let head = labels[..labels.len() - 1].join(", ");
+            format!("{head}, and {}", labels[labels.len() - 1])
+        }
+    };
+    let noun = if numbers.len() == 1 {
+        "section"
+    } else {
+        "sections"
+    };
+    format!("Retained metadata {noun} {list} as exact bytes with unresolved item semantics.")
+}
+
 /// Content checks for bounded reverse sections whose facts the `RSe` inventory
 /// retains in its native section directory.
 pub(crate) fn validate_auxiliary_section(section: &MetaSection<'_>) -> Result<(), CodecError> {
@@ -1191,7 +1244,58 @@ mod tests {
             };
             assert!(super::validate_auxiliary_section(&section).is_ok());
             assert_eq!(section.payload.window(), &bytes);
+            assert!(super::section_five_type_indexes(&section, 1).is_none());
         }
+    }
+
+    #[test]
+    fn section_five_type_indexes_name_every_type_and_exhaust_the_payload() {
+        let bytes = [0_u8, 0, 1, 0, 0, 0];
+        let section = super::MetaSection {
+            number: super::MetaSectionNumber::Five,
+            discriminator: 1,
+            payload: View::over_retained(&bytes),
+        };
+        assert_eq!(
+            super::section_five_type_indexes(&section, 2),
+            Some(vec![0, 1, 0])
+        );
+        let missing = [0_u8, 0, 0, 0];
+        let incomplete = super::MetaSection {
+            number: super::MetaSectionNumber::Five,
+            discriminator: 0,
+            payload: View::over_retained(&missing),
+        };
+        assert!(super::section_five_type_indexes(&incomplete, 2).is_none());
+        let out_of_range = [0_u8, 0, 2, 0];
+        let foreign = super::MetaSection {
+            number: super::MetaSectionNumber::Five,
+            discriminator: 0,
+            payload: View::over_retained(&out_of_range),
+        };
+        assert!(super::section_five_type_indexes(&foreign, 2).is_none());
+        let odd = [0_u8, 0, 1];
+        let odd_section = super::MetaSection {
+            number: super::MetaSectionNumber::Five,
+            discriminator: 0,
+            payload: View::over_retained(&odd),
+        };
+        assert!(super::section_five_type_indexes(&odd_section, 2).is_none());
+    }
+
+    #[test]
+    fn untyped_auxiliary_note_names_the_sections_that_stay_bytes() {
+        assert_eq!(
+            super::untyped_auxiliary_note(&[
+                super::MetaSectionNumber::Five,
+                super::MetaSectionNumber::Six,
+            ]),
+            "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics."
+        );
+        assert_eq!(
+            super::untyped_auxiliary_note(&[super::MetaSectionNumber::Six]),
+            "Retained metadata section 6 as exact bytes with unresolved item semantics."
+        );
     }
 
     #[test]

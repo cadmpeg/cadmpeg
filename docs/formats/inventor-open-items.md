@@ -28,13 +28,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Note.** The name `coherent_schema` resolves to nothing in the crate. `RseInventory::build` parses every V-band `RSeDb` with the schema-31 grammar, leaving each parsed, unframed, or unreadable, and `DialectRecovery::classify` admits the document only when every declared schema is 31 and every body framed. Which parsed database supplies identity and save state when several differ remains unselected.
 
-### RS-02. Metadata sections 5 and 6
+### RS-02. Section 5 discriminator role and section 6 items
 
-**Question.** What item grammar and discriminator semantics apply to metadata sections 5 and 6?
+**Question.** Which two type-table indexes does the section 5 discriminator store, what does a repeated section 5 index represent, and what item grammar applies to section 6?
 
-**Known.** Each section has a backward-span header, an opaque discriminator, and a bounded payload. The chain joins the section 4 footer. The discriminator has no established count semantics. Exact payload bytes remain available in the native section record.
+**Known.** Each section has a backward-span header. The chain joins the section 4 footer. A section 5 payload is a sequence of little-endian u16 indexes into the section 4 type table of the same segment when every index is less than the type count, the sequence exhausts the payload, and every index from 0 through the type count minus one occurs at least once. The section 5 discriminator is a little-endian u32. Its low 16 bits and its high 16 bits are type-table indexes. It is not an item count. A section 5 payload that is not this sequence keeps its exact bytes. Section 6 stores discriminator 1 and keeps its exact payload bytes. Section 6 has no settled item boundary.
 
-**Need.** Save a document before and after one metadata reference changes. Compare the section discriminators and payloads with the section 4 type table and the block table. Establish item boundaries and reference domains for each section.
+**Need.** Name the two section 5 discriminator indexes from the index sequence, and state what a repeated index represents. Establish section 6 item boundaries such that every index or identifier in an item resolves into the section 4 type table, the block table, or the segment list of the same database.
 
 ### RS-03. Section 7 long item form
 
