@@ -1596,6 +1596,80 @@ SP-curve does not sample to a model-space carrier, give up with
 terminator, a face or loop give-up whose defect is a reference to a node that
 does not resolve charges `record.undecoded`: the node can lie past the stop.
 
+A tolerant edge also samples its SP-curve through a decoded construction
+support: a sweep, a revolution, or an offset of one or of a solved surface. The shared Parasolid parameter
+map converts serialized parameters to model parameters before evaluation.
+Both polyline ends must reach the edge vertices, in either direction, within
+the edge or vertex tolerance, sampled fit tolerance, or document linear
+precision. An unknown support, a failed evaluation, or an endpoint mismatch
+keeps the existing unsampled-carrier loss.
+
+On a blend, the SP_CURVE states the spine parameter and the section
+parameter. Where the spine is a chart, the stored spine parameter departs from
+the chart parameter by up to 3 % of the parameter travelled from
+`base_parameter`, and no field states that departure
+([`parasolid-open-items.md`](parasolid-open-items.md), "Native parameter of an
+`xyz3` chart point"). The decoder gives each end of a non-rational SP_CURVE the
+spine parameter whose blend point is nearest to its edge vertex within that
+bound, lets the departure vary linearly between the ends, and charges
+`curve.blend-parameter-assumed`. Such a curve depends on the vertices, so each
+edge has its own, also when two edges name one SP_CURVE. The section parameter runs from the support
+that the spine direction selects; the decoder reads the direction that reaches
+the vertices. A blend with another spine keeps the unsampled-carrier loss. This path adds no coedge pcurve.
+
+The reader transfers analytic planes, cylinders, cones, spheres and tori,
+and B-surfaces through the shared Parasolid geometry reader. It also transfers
+constant-radius circular BLEND_SURF (56) and OFFSET_SURF (60) constructions
+when their dependencies resolve and their carriers evaluate. BLEND_BOUND (59)
+references resolve to the owning blend surface; they create no surface.
+An OFFSET_SURF distance follows the sense-oriented normal of its support. The
+B-surface carrier does not encode the B_SURFACE header sense, so where the
+offset chain ends at a B_SURFACE, a sense `-` reverses the distance.
+Support sides compose the signed range, thumb weight and support node sense.
+The construction lists its supports in rail order, so that its normal points
+away from the ball centre ([`parasolid.md`](parasolid.md) §6.5).
+A subtype R record whose two ranges are zero is the zero-radius canal of the
+edge between its supports; its spine is that edge. The canal has no surface
+points of its own, so the decoder admits it without the evaluation check that
+other constructions pass; a blend that rolls on it evaluates its contact on
+the edge. A record with one zero
+range, or a subtype E record with zero ranges, is refused.
+Subtype E uses the shared constant circular canal reading and charges
+`surface.blend-subtype-assumed`, as the shared Parasolid driver does
+([`parasolid.md`](parasolid.md) §6.5). Other blend subtypes and support pairs
+retain an unknown carrier and charge `surface.unsupported`. Failed
+construction attempts retain no new dependency records or assumption losses.
+Swept (67) and spun (68) supports resolve recursively before the dependent
+blend or offset, whatever their order in the stream; they follow the rules
+below.
+
+A spun surface (type 68) revolves its `profile` curve about the axis through
+`base`, under the shared Parasolid reading ([`parasolid.md`](parasolid.md)
+§6.1). The decoder emits an axis-revolution construction and adds the profile
+curve if no edge has added it. The profile parameter and the revolution angle
+are the construction parameters. Base coordinates convert from metres to
+millimetres. An unreadable profile or axis, or a construction that fails
+admission, keeps an unknown carrier with `surface.spun-unsupported`.
+The decoder assumes the profile curve parameter direction and positive
+right-hand rotation about the stated axis. The bytes do not settle those
+two parameter directions; this reading charges `surface.spun-direction-assumed`.
+A SPUN_SURF whose `start`, `end`, `start_param` or `end_param` limit is not
+null states a partial revolution. The decoder transfers it as the full
+revolution about its profile, as the shared reading does, and charges
+`surface.spun-limits-assumed`. The faces on the surface keep their own
+boundaries.
+The construction parameters transpose the serialized parameters, which
+reverses the model normal. The sense of a FACE on a spun surface, or on a
+chain of offsets over one, reverses once for it.
+Other surface node types retain an unknown carrier with `surface.unsupported`.
+Type 56 requires subtype `R` or `E`, finite equal nonzero radius magnitudes,
+readable thumb weights, readable supports and a readable spine. The carrier
+must evaluate at the middle stored point of its spine or at the middle of the
+spine domain. A spine stored as a coarse chart departs from the exact spine
+between its points.
+Type 59 is refused when its owning blend is refused. Type 60 is refused when
+its support or offset cannot be read or its construction cannot evaluate.
+
 A swept surface (type 67) is the linear extrusion of its `section` curve
 along its unit `sweep` direction. The surface does not store the extent along
 the sweep; the face loops bound it. A null `scale` makes the sweep parameter
@@ -1623,6 +1697,21 @@ by the polyline's departure. The chart may stop short of a vertex or run past
 it. Limit records carry a type character and a counted
 point array. Types `L`, `H`, `T`, and `B` place their terminal point first in
 that array.
+
+A finite NURBS section of the supports is an edge carrier only if both
+edge vertices invert on it within the document, edge, or vertex tolerance.
+This test applies through a TRIMMED_CURVE chain. A section that fails this
+test does not prevent chart refinement and continuation; it stays the carrier
+only when no other reading gives one. The same holds for a support isoline
+that fails this test. A carrier kept this way charges the assumption losses of
+its reading. A clamped support boundary can lie in the section plane without
+containing the edge vertices.
+
+A support surface can be a surface that no face uses. The decoder states such a
+surface only where the stated curve keeps its intersection construction. Where
+the two supports solve to an analytic or NURBS curve, or the curve stays
+unknown, the surface is left out and adds
+`curve.intersection-support-dropped`.
 
 A support surface can be a surface that no face uses. The decoder states such
 an analytic or NURBS surface only where the stated curve keeps its
