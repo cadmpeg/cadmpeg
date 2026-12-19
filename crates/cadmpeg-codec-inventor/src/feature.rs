@@ -3986,7 +3986,9 @@ fn surface_extrusion_profile(
 ) -> Option<maps::ProfileRead> {
     let slots = source.properties.references();
     let from_to = enum16(source, 6, PmDcFeatureEnumFamily::Extent, index) == Some(EXTENT_FROM_TO);
-    if slots.len() != 30
+    // The form stores 30 slots, or 31 whose last slot is null.
+    let slot_count = slots.len() == 30 || (slots.len() == 31 && slots[30].index() == 0);
+    if !slot_count
         || slots.get(23)? != slots.get(1)?
         || SURFACE_EXTRUSION_NULL_SLOTS
             .iter()
