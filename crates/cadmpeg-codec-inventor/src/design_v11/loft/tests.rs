@@ -540,6 +540,8 @@ fn loft_point_map_members_decode_and_project_as_retained_options() {
         below_end: false,
         flat_pattern: false,
         holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("Loft".to_owned()),
     };
     let nodes = [node.clone()];
