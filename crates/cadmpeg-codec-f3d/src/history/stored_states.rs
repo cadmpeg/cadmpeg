@@ -1966,6 +1966,103 @@ pub(crate) fn state_ids(blob: &Blob<'_>) -> Option<BTreeMap<i64, String>> {
     )
 }
 
+/// The record name of a body.
+const BODY_RECORD: &str = "body";
+/// The record name of a custom attribute.
+const CUSTOM_ATTRIBUTE_RECORD: &str = "ATTRIB_CUSTOM-attrib";
+
+/// Whether `tail`, the head state of the history of `blob`, is the
+/// attribute state of the item whose state is `state`: the bulletin boards
+/// of `tail` change attributes of bodies only, by [`attribute_changes`],
+/// and no body record that they update is one that the boards of `state`
+/// insert. The inner error says why the history or a state does not read.
+pub(crate) fn attribute_state(
+    ctx: &DecodeContext<'_>,
+    blob: &Blob<'_>,
+    state: i64,
+    tail: i64,
+) -> Result<Result<bool, String>, CodecError> {
+    let unbound = task(ctx, "the history and its record archive", |ctx| {
+        Ok(
+            super::decode_unbound(ctx, blob.bytes, blob.stream, blob.width)?
+                .ok_or_else(|| "the history or its record archive does not decode".to_owned()),
+        )
+    })?;
+    let (states, archive) = match unbound {
+        Ok(unbound) => unbound,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    if states.iter().map(|found| found.state_id).max() != Some(tail) {
+        return Ok(Err(format!("state {tail} is not the head of the history")));
+    }
+    let stored = |id: i64| states.iter().find(|found| found.state_id == id);
+    let (Some(item), Some(found)) = (stored(state), stored(tail)) else {
+        return Ok(Err(format!(
+            "the history stores no state {state} or no state {tail}"
+        )));
+    };
+    let name = |revision| {
+        archive
+            .archive
+            .get(revision)
+            .map(|record| record.name.as_str())
+    };
+    Ok(Ok(kept_bodies_attribute(
+        &item.changes,
+        &found.changes,
+        name,
+    )))
+}
+
+/// Whether the boards `tail` change attributes of bodies only, by
+/// [`attribute_changes`], and update no record that the boards `item`
+/// insert, by either revision of the update. `name` names records by
+/// revision.
+fn kept_bodies_attribute<'c, 'n>(
+    item: impl IntoIterator<Item = &'c EntityChange>,
+    tail: impl IntoIterator<Item = &'c EntityChange>,
+    name: impl Fn(i64) -> Option<&'n str>,
+) -> bool {
+    let inserted: BTreeSet<i64> = item
+        .into_iter()
+        .filter_map(|change| match *change {
+            EntityChange::Insert { new } => Some(new),
+            _ => None,
+        })
+        .collect();
+    attribute_changes(tail, &name).is_some_and(|bodies| {
+        bodies
+            .iter()
+            .all(|(old, new)| !inserted.contains(old) && !inserted.contains(new))
+    })
+}
+
+/// The old and new revisions of the body records that `changes`, whose
+/// records `name` names by revision, update, where `changes` change
+/// attributes of bodies only: they update at least one body record, and
+/// each other change updates, deletes or inserts a custom attribute record.
+/// `None` where a change touches another record or turns a record into
+/// another kind.
+fn attribute_changes<'c, 'n>(
+    changes: impl IntoIterator<Item = &'c EntityChange>,
+    name: impl Fn(i64) -> Option<&'n str>,
+) -> Option<Vec<(i64, i64)>> {
+    let mut bodies = Vec::new();
+    for change in changes {
+        match *change {
+            EntityChange::Update { old, new } => match (name(old), name(new)) {
+                (Some(BODY_RECORD), Some(BODY_RECORD)) => bodies.push((old, new)),
+                (Some(CUSTOM_ATTRIBUTE_RECORD), Some(CUSTOM_ATTRIBUTE_RECORD)) => {}
+                _ => return None,
+            },
+            EntityChange::Delete { old } if name(old) == Some(CUSTOM_ATTRIBUTE_RECORD) => {}
+            EntityChange::Insert { new } if name(new) == Some(CUSTOM_ATTRIBUTE_RECORD) => {}
+            EntityChange::Delete { .. } | EntityChange::Insert { .. } => return None,
+        }
+    }
+    (!bodies.is_empty()).then_some(bodies)
+}
+
 /// The slots whose revision a state of a walk does not fix: each slot that
 /// the board of a later state updates twice, and that no board between them
 /// changes, with the id of that later state.

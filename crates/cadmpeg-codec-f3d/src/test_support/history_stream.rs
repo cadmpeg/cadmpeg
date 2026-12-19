@@ -218,6 +218,37 @@ impl DesignScale {
         smbh
     }
 
+    /// The active model followed by its construction history and one more
+    /// head state, whose board updates the body record of `body`.
+    pub(crate) fn body_update_history_smbh(self, body: usize) -> Vec<u8> {
+        let mut partition = self.history();
+        let first_revision = i64::try_from(self.active_records()).unwrap();
+        let old = first_revision + i64::try_from(partition.snapshot.len()).unwrap();
+        let base = self.body_base(body);
+        let mut archived =
+            sheet_body_records(base, i64::try_from(body).unwrap(), self.faces()).swap_remove(0);
+        archived.pop();
+        partition.snapshot.push(archived);
+        partition.states.insert(
+            0,
+            vec![BulletinBoard {
+                number: 2,
+                changes: vec![EntityChange::Update { old, new: base }],
+            }],
+        );
+        let mut smbh = self.active_smbh();
+        partition.append_to(&mut smbh);
+        smbh
+    }
+
+    /// The body that the last state of the construction inserts.
+    pub(crate) fn last_inserted_body(self) -> usize {
+        (0..self.bodies)
+            .rev()
+            .find(|&body| self.insertion_state(body) == self.states - 1)
+            .expect("the last state inserts a body")
+    }
+
     fn active_smbh(self) -> Vec<u8> {
         let mut smbh = smbh_header_prefix();
         t_ident(&mut smbh, "asmheader");

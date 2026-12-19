@@ -72,6 +72,8 @@ use cadmpeg_ir::design::evaluation::{
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ops::body::PatternSeeds;
+use cadmpeg_ir::design::ops::shared::PatternLayout;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -417,6 +419,16 @@ pub(super) fn eligibility(
     feature: &FeatureId,
     configuration: Option<&ConfigurationId>,
 ) -> Result<(bool, Role), CodecError> {
+    let (stateless, role, _) = reading(ir, feature, configuration)?;
+    Ok((stateless, role))
+}
+
+/// The [`eligibility`] of `feature`, and its operation.
+fn reading<'i>(
+    ir: &'i CadIr,
+    feature: &FeatureId,
+    configuration: Option<&ConfigurationId>,
+) -> Result<(bool, Role, &'i FeatureOperation), CodecError> {
     let reading = |error| {
         CodecError::malformed(format_args!(
             "F3D feature {feature} has no stateless reading: {error}"
@@ -427,7 +439,11 @@ pub(super) fn eligibility(
         .feature_definition_in(feature, configuration)
         .map_err(reading)?;
     let role = role(&definition.operation);
-    Ok((stateless || role == Role::Inert, role))
+    Ok((
+        stateless || role == Role::Inert,
+        role,
+        &definition.operation,
+    ))
 }
 
 /// A built timeline item of a feature of the root document.
@@ -447,6 +463,8 @@ struct Entry<'a> {
     /// The state after the item is the current state: it is at or after the
     /// current position.
     current: bool,
+    /// The operation of its feature in the configuration of the walk.
+    operation: &'a FeatureOperation,
     kind: Kind,
 }
 
@@ -492,10 +510,22 @@ fn last_items<'e, H>(
     entries: &'e [Entry<'e>],
     histories: &[H],
 ) -> Vec<Option<(i64, &'e FeatureId)>> {
+    last_entries(entries, histories)
+        .into_iter()
+        .map(|last| last.map(|(state, entry)| (state, entry.feature)))
+        .collect()
+}
+
+/// The state after the last item of each of `histories` that
+/// `entries` bind, by index, with the entry of that item.
+fn last_entries<'e, H>(
+    entries: &'e [Entry<'e>],
+    histories: &[H],
+) -> Vec<Option<(i64, &'e Entry<'e>)>> {
     let mut last = vec![None; histories.len()];
     for entry in entries {
         if let Kind::Bound { history, state, .. } = entry.kind {
-            last[history] = Some((state, entry.feature));
+            last[history] = Some((state, entry));
         }
     }
     last
@@ -1161,16 +1191,23 @@ fn poses_assumed(
 
 /// The loss of the states that each of `histories` stores after the state
 /// of its last item in `entries`, which the walk takes the current state to
-/// hold.
+/// hold. A history whose flag in `attribute_tails` is set stores one such
+/// state, the attribute state of the seed bodies of that item, and has no
+/// loss.
 fn tails_assumed(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
     histories: &[History<'_>],
+    attribute_tails: &[bool],
 ) -> Vec<LossNote> {
     histories
         .iter()
         .zip(last_items(entries, histories))
-        .filter_map(|(history, last)| {
+        .zip(attribute_tails)
+        .filter_map(|((history, last), attribute_tail)| {
+            if *attribute_tail {
+                return None;
+            }
             let (state, feature) = last?;
             let later = history
                 .states
@@ -1186,6 +1223,78 @@ fn tails_assumed(
             })
         })
         .collect()
+}
+
+/// The one state of `states` after the state `state`, where there is
+/// exactly one.
+fn one_later(states: &BTreeMap<i64, String>, state: i64) -> Option<i64> {
+    let mut later = states
+        .range((std::ops::Bound::Excluded(state), std::ops::Bound::Unbounded))
+        .map(|(later, _)| *later);
+    match (later.next(), later.next()) {
+        (Some(tail), None) => Some(tail),
+        _ => None,
+    }
+}
+
+/// Whether the one state of `states` after `state`, the state of the last
+/// item of a history, is the attribute state of that item (§3.1, "A mirror
+/// of bodies, or a linear or circular pattern of bodies"; DR-1071): the
+/// item is a pattern by
+/// [`body_pattern`], as `pattern` says,
+/// `states` holds exactly one state after `state`, and `attribute` says, for
+/// `state` and that later state, whether the boards of the later state
+/// change attributes of bodies only, each a body that the boards of `state`
+/// do not insert.
+fn attribute_tail(
+    pattern: bool,
+    states: &BTreeMap<i64, String>,
+    state: i64,
+    attribute: impl FnOnce(i64, i64) -> Result<bool, CodecError>,
+) -> Result<bool, CodecError> {
+    if !pattern {
+        return Ok(false);
+    }
+    let Some(tail) = one_later(states, state) else {
+        return Ok(false);
+    };
+    attribute(state, tail)
+}
+
+/// For each of `histories`, whether its one state after the state of its
+/// last item in `entries` is the attribute state of that item, by
+/// [`attribute_tail`], where `attribute` reads the stored states of a
+/// history.
+fn pattern_tails(
+    entries: &[Entry<'_>],
+    histories: &[History<'_>],
+    mut attribute: impl FnMut(&History<'_>, i64, i64) -> Result<bool, CodecError>,
+) -> Result<Vec<bool>, CodecError> {
+    histories
+        .iter()
+        .zip(last_entries(entries, histories))
+        .map(|(history, last)| match last {
+            Some((state, entry)) => attribute_tail(
+                body_pattern(entry.operation),
+                &history.states,
+                state,
+                |state, tail| attribute(history, state, tail),
+            ),
+            None => Ok(false),
+        })
+        .collect()
+}
+
+/// Whether `operation` is a linear, circular or mirror pattern of bodies.
+fn body_pattern(operation: &FeatureOperation) -> bool {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return false;
+    };
+    matches!(pattern.seeds, PatternSeeds::Bodies { .. })
+        && matches!(
+            pattern.layout,
+            PatternLayout::Linear(_) | PatternLayout::Circular(_) | PatternLayout::Mirror(_)
+        )
 }
 
 /// The loss of the state before the first item of `entries` that each of
@@ -1584,14 +1693,18 @@ impl<'r> Reader<'r, '_> {
         }
         self.losses
             .extend(placed(&scope.definition, &entries, &histories, &inferred));
-        self.losses
-            .extend(tails_assumed(&scope.definition, &entries, &histories));
+        let tails_at = self.losses.len();
         self.losses
             .extend(inherited_bodies(&scope.definition, &inherited));
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
+        let attribute_tails = self.attribute_tails(&entries, &histories)?;
+        self.losses.splice(
+            tails_at..tails_at,
+            tails_assumed(&scope.definition, &entries, &histories, &attribute_tails),
+        );
         for (((history, consumed), read), owner) in
             histories.iter().zip(&consumed).zip(&reads).zip(&owners)
         {
@@ -1645,6 +1758,22 @@ impl<'r> Reader<'r, '_> {
         Ok(Ok(()))
     }
 
+    /// For each of `histories`, whether its one state after the state of its
+    /// last item in `entries` is the attribute state of that item, by
+    /// [`attribute_tail`].
+    fn attribute_tails(
+        &self,
+        entries: &[Entry<'_>],
+        histories: &[History<'_>],
+    ) -> Result<Vec<bool>, CodecError> {
+        pattern_tails(entries, histories, |history, state, tail| {
+            Ok(
+                stored_states::attribute_state(self.ctx, &history.blob, state, tail)?
+                    .unwrap_or(false),
+            )
+        })
+    }
+
     /// Whether `member`, which has no entry, changes no state: a feature
     /// that is stateless in `configuration`. A container, or a feature with
     /// no stateless reading, is taken to change one.
@@ -1672,7 +1801,7 @@ impl<'r> Reader<'r, '_> {
         let Some((stream, record)) = self.scope.items.get(feature) else {
             return Ok(None);
         };
-        let (stateless, role) = eligibility(self.ir, feature, configuration)?;
+        let (stateless, role, operation) = reading(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let kind = match tail.map(|tail| (tail, tail.state)) {
             _ if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) => {
@@ -1696,6 +1825,7 @@ impl<'r> Reader<'r, '_> {
             stateless,
             moves: role.moves(&kind),
             current: false,
+            operation,
             kind,
         }))
     }

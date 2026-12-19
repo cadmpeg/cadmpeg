@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The slots whose revision the walk of a history does not fix, and the
-//! budget of the stored states of one decode.
+//! The slots whose revision the walk of a history does not fix, the budget
+//! of the stored states of one decode, and the boards that change
+//! attributes of bodies only.
 
 use std::collections::BTreeSet;
 
@@ -11,7 +12,10 @@ use cadmpeg_ir::units::Tolerances;
 
 use cadmpeg_asm::history::{DeltaStateView, EntityChange};
 
-use super::{Ambiguous, Blob, HeadBodies, Read, StateReader, StateRecords, Want, MAX_STATE_WORK};
+use super::{
+    attribute_changes, kept_bodies_attribute, Ambiguous, Blob, HeadBodies, Read, StateReader,
+    StateRecords, Want, MAX_STATE_WORK,
+};
 
 fn state(state_id: i64, changes: Vec<EntityChange>) -> DeltaStateView<'static> {
     DeltaStateView {
@@ -1392,6 +1396,188 @@ fn patch_incremental_admits_and_unique_match_full_on_procedural_churn() {
             .expect("unique restored for incremental build");
         super::patch::verify(dirty5, &before4, &r5.records);
     });
+}
+
+/// The record names of the revisions of the boards below: two bodies, two
+/// custom attributes, and a face.
+fn named(revision: i64) -> Option<&'static str> {
+    match revision {
+        1 | 5 | 11 | 15 => Some("body"),
+        2 | 3 | 12 => Some("ATTRIB_CUSTOM-attrib"),
+        4 | 14 => Some("face"),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_board_that_updates_a_body_and_rewrites_its_custom_attributes_changes_attributes_only() {
+    let changes = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Update { old: 12, new: 2 },
+        EntityChange::Delete { old: 12 },
+        EntityChange::Insert { new: 3 },
+    ];
+    assert_eq!(attribute_changes(&changes, named), Some(vec![(11, 1)]));
+}
+
+#[test]
+fn a_board_that_touches_a_face_changes_more_than_attributes() {
+    let changes = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Update { old: 14, new: 4 },
+    ];
+    assert_eq!(attribute_changes(&changes, named), None);
+    let inserted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Insert { new: 4 },
+    ];
+    assert_eq!(attribute_changes(&inserted, named), None);
+    let deleted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Delete { old: 14 },
+    ];
+    assert_eq!(attribute_changes(&deleted, named), None);
+}
+
+#[test]
+fn a_board_that_inserts_or_deletes_a_body_changes_more_than_attributes() {
+    let inserted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Insert { new: 1 },
+    ];
+    assert_eq!(attribute_changes(&inserted, named), None);
+    let deleted = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Delete { old: 11 },
+    ];
+    assert_eq!(attribute_changes(&deleted, named), None);
+}
+
+#[test]
+fn a_board_whose_record_turns_into_another_kind_changes_more_than_attributes() {
+    assert_eq!(
+        attribute_changes(&[EntityChange::Update { old: 11, new: 2 }], named),
+        None
+    );
+}
+
+#[test]
+fn a_board_that_updates_no_body_changes_no_body_attribute() {
+    let changes = [
+        EntityChange::Update { old: 12, new: 2 },
+        EntityChange::Insert { new: 3 },
+    ];
+    assert_eq!(attribute_changes(&changes, named), None);
+    assert_eq!(attribute_changes(&[], named), None);
+}
+
+#[test]
+fn a_board_with_an_unnamed_revision_changes_no_body_attribute() {
+    assert_eq!(
+        attribute_changes(&[EntityChange::Update { old: 11, new: 9 }], named),
+        None
+    );
+}
+
+/// The boards of an attribute state that updates the body of slot 1 and
+/// rewrites one of its custom attributes.
+const SEED_ATTRIBUTES: [EntityChange; 2] = [
+    EntityChange::Update { old: 11, new: 1 },
+    EntityChange::Update { old: 12, new: 2 },
+];
+
+#[test]
+fn an_attribute_state_of_a_body_that_the_item_does_not_insert_keeps_its_bodies() {
+    let item = [
+        EntityChange::Insert { new: 5 },
+        EntityChange::Insert { new: 3 },
+    ];
+    assert!(kept_bodies_attribute(&item, &SEED_ATTRIBUTES, named));
+    assert!(kept_bodies_attribute(&[], &SEED_ATTRIBUTES, named));
+}
+
+#[test]
+fn an_attribute_state_of_a_body_that_the_item_inserts_is_no_attribute_state_of_the_item() {
+    let by_slot = [EntityChange::Insert { new: 1 }];
+    assert!(!kept_bodies_attribute(&by_slot, &SEED_ATTRIBUTES, named));
+    let by_revision = [EntityChange::Insert { new: 11 }];
+    assert!(!kept_bodies_attribute(
+        &by_revision,
+        &SEED_ATTRIBUTES,
+        named
+    ));
+}
+
+#[test]
+fn a_tail_that_changes_more_than_attributes_is_no_attribute_state_of_the_item() {
+    let item = [EntityChange::Insert { new: 5 }];
+    let face = [
+        EntityChange::Update { old: 11, new: 1 },
+        EntityChange::Update { old: 14, new: 4 },
+    ];
+    assert!(!kept_bodies_attribute(&item, &face, named));
+}
+
+/// The answer of [`super::attribute_state`] for `state` and `tail` of the
+/// history `bytes`.
+fn attribute_state_of(bytes: &[u8], state: i64, tail: i64) -> Result<bool, String> {
+    crate::test_support::with_decode_context(|ctx| {
+        super::attribute_state(ctx, &blob(bytes), state, tail).expect("no ceiling")
+    })
+}
+
+#[test]
+fn a_head_that_changes_edges_is_no_attribute_state() {
+    let bytes = CHANGES.history_smbh();
+    let (head, before) = head_and_before(&bytes);
+    assert_eq!(attribute_state_of(&bytes, before, head), Ok(false));
+}
+
+#[test]
+fn a_tail_that_is_not_the_head_does_not_read() {
+    let bytes = CHANGES.history_smbh();
+    let states = super::state_ids(&blob(&bytes)).expect("state headers");
+    let mut ids = states.keys().rev();
+    let (_, tail, before) = (
+        *ids.next().unwrap(),
+        *ids.next().unwrap(),
+        *ids.next().unwrap(),
+    );
+    assert!(attribute_state_of(&bytes, before, tail).is_err());
+}
+
+#[test]
+fn an_item_state_that_the_history_does_not_store_does_not_read() {
+    let bytes = CHANGES.history_smbh();
+    let states = super::state_ids(&blob(&bytes)).expect("state headers");
+    let head = *states.keys().next_back().unwrap();
+    assert!(attribute_state_of(&bytes, head + 100, head).is_err());
+}
+
+#[test]
+fn a_history_that_does_not_decode_does_not_read() {
+    assert!(attribute_state_of(b"no history", 4, 5).is_err());
+}
+
+/// The head of `bytes` and the state before it.
+fn head_and_before(bytes: &[u8]) -> (i64, i64) {
+    let states = super::state_ids(&blob(bytes)).expect("state headers");
+    let mut ids = states.keys().rev();
+    (*ids.next().unwrap(), *ids.next().unwrap())
+}
+
+#[test]
+fn a_head_that_updates_a_body_the_item_does_not_insert_is_its_attribute_state() {
+    let bytes = CHANGES.body_update_history_smbh(0);
+    let (head, before) = head_and_before(&bytes);
+    assert_eq!(attribute_state_of(&bytes, before, head), Ok(true));
+}
+
+#[test]
+fn a_head_that_updates_a_body_the_item_inserts_is_no_attribute_state() {
+    let bytes = CHANGES.body_update_history_smbh(CHANGES.last_inserted_body());
+    let (head, before) = head_and_before(&bytes);
+    assert_eq!(attribute_state_of(&bytes, before, head), Ok(false));
 }
 
 #[test]
