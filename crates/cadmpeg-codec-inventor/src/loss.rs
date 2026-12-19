@@ -476,6 +476,8 @@ pub(crate) enum InventorLossCode {
     /// A Protein texture states a distance with no length conversion.
     MaterialDistanceUnitUntyped,
     /// `PmGraphics` face appearance overrides did not resolve.
+    /// An empty style-collection member list is the document default and is
+    /// outside this count.
     AppearanceFaceOverrideUnresolved,
     /// Additional collection members have no neutral presentation channel.
     AppearanceAdditionalStyleNative,
