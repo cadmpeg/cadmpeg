@@ -217,7 +217,8 @@ pub(crate) fn parameters(
 /// The design scope of the root assembly definition whose occurrences `grounded`
 /// names: those occurrences with their grounding, and as unproduced bodies the
 /// bodies of the definitions the scope spans (§5.1), which no member produces
-/// (§6.7). No grounded occurrence: no scope.
+/// (§6.7), and the instance bodies those definitions state (§5.5). No grounded
+/// occurrence: no scope.
 pub(crate) fn scope(
     ir: &CadIr,
     grounded: &BTreeSet<OccurrenceId>,
@@ -266,7 +267,15 @@ fn scope_for(
         .product_definitions
         .iter()
         .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| definition.bodies.iter().cloned())
+        .flat_map(|definition| {
+            definition.bodies.iter().chain(
+                definition
+                    .instance_bodies
+                    .iter()
+                    .flat_map(|entry| entry.bodies.iter()),
+            )
+        })
+        .cloned()
         .collect::<BTreeSet<BodyId>>();
     Ok(Some(DesignScope {
         definition: root.id.clone(),
@@ -831,6 +840,38 @@ mod tests {
             BTreeSet::from([body("embedded"), body("root")])
         );
     }
+
+    #[test]
+    fn instance_bodies_of_the_root_definition_are_unproduced() {
+        use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+        use cadmpeg_ir::products::InstanceBodies;
+        let (mut ir, id) = document();
+        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        ir.model.product_definitions[0]
+            .instance_bodies
+            .push(InstanceBodies {
+                occurrence: OccurrencePath(vec![PathStep {
+                    occurrence: StepRef::Occurrence(id.clone()),
+                    configuration: None,
+                }]),
+                bodies: vec![body("changed")],
+            });
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        project(
+            &ctx,
+            &mut ir,
+            &mut decode_body(DecodeDepth::Design),
+            &grounded(&id),
+        )
+        .expect("projection");
+        assert_eq!(
+            ir.design.scopes[0].unproduced,
+            BTreeSet::from([body("changed")])
+        );
+    }
+
     #[test]
     fn a_spanned_body_dropped_from_unproduced_fails_native_validation() {
         let (mut ir, id) = document();

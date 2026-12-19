@@ -977,7 +977,10 @@ fn parse_side<'a>(
 /// Reads the occurrence path text of a context record: the counted UTF-16LE
 /// label `DCx` and the counted UTF-16LE path that follows it, whose
 /// occurrence ids are joined by `:`.
-fn read_context_path(ctx: &DecodeContext<'_>, payload: View<'_>) -> Result<Vec<u32>, CodecError> {
+pub(crate) fn read_context_path(
+    ctx: &DecodeContext<'_>,
+    payload: View<'_>,
+) -> Result<Vec<u32>, CodecError> {
     let bytes = payload.window();
     let needle = b"D\x00C\x00x\x00";
     let end = bytes

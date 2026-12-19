@@ -83,6 +83,7 @@ const fn stores_component_instances(version: u8) -> bool {
     version != 0 && version <= LAST_COMPONENT_INSTANCE_MAJOR
 }
 
+pub(crate) mod changed_solids;
 pub(crate) mod constraints;
 pub(crate) mod work_geometry;
 

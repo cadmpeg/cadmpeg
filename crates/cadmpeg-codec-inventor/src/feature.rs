@@ -169,7 +169,7 @@ pub(crate) const PROFILE_SELECTION_TYPE: [u8; 16] = [
 const PLATE_PROFILE_SELECTION_TYPE: [u8; 16] = [
     0x47, 0x3f, 0x20, 0xfc, 0xd1, 0x11, 0x01, 0xcf, 0x00, 0x08, 0x35, 0xbd, 0x06, 0x63, 0xdc, 0x09,
 ];
-const KERNEL_ENTITY_LINK_TYPE: [u8; 16] = [
+pub(crate) const KERNEL_ENTITY_LINK_TYPE: [u8; 16] = [
     0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59, 0x01, 0x7a,
 ];
 pub(crate) const WORK_PLANE_TYPE: [u8; 16] = [
@@ -730,7 +730,7 @@ pub(crate) struct PmDcKernelEntityLinkPayload {
     pub(crate) selection_source: u32,
     pub(crate) state: u8,
     pub(crate) body: crate::pmdc::PmDcReference,
-    entity_id: u32,
+    pub(crate) entity_id: u32,
     entity_type: u32,
 }
 
@@ -1658,7 +1658,7 @@ fn parse_profile_selection(
     ))
 }
 
-fn parse_kernel_entity_link(
+pub(crate) fn parse_kernel_entity_link(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcKernelEntityLinkPayload, CodecError> {

@@ -500,14 +500,17 @@ pub(crate) enum InventorLossCode {
     /// the native records.
     AssemblyConstraintNotSatisfied,
     /// An assembly feature item of the browser tree stays in the native
-    /// records: the join that states the occurrence the feature changes and
-    /// the coordinates of its changed solid is not established.
+    /// records: the feature's construction inputs are not read.
     AssemblyFeatureNative,
     /// An assembly sketch that a face-placement record names stays in the
     /// native records with its entities and constraints: the sketch sits on a
     /// face of a body, and the join from that face to a transferred occurrence
     /// is not established (AS-05).
     AssemblySketchFaceNative,
+    /// The changed solids of an assembly's own features stay in the native
+    /// records: the occurrence path, the body descriptor join, or the kernel
+    /// stream decode did not close, so no changed solid is transferred.
+    AssemblyChangedSolidNative,
     /// The document was read with a grammar its own declarations do not select.
     SourceDialectUnverified,
     /// The active kernel carrier used an unverified Spatial ACIS grammar band.
@@ -874,6 +877,7 @@ impl InventorLossCode {
             Self::AssemblyConstraintNotSatisfied => "assembly.constraint-not-satisfied",
             Self::AssemblyFeatureNative => "assembly.feature-native",
             Self::AssemblySketchFaceNative => "assembly.sketch-face-native",
+            Self::AssemblyChangedSolidNative => "assembly.changed-solid-native",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
             Self::KernelCarrierUnparseable => "source.kernel-carrier-unparseable",
@@ -930,7 +934,8 @@ impl InventorLossCode {
                 LossTaxonomy::DecodeDiagnostic
             }
             Self::GeometryKernelCarrierNotTransferred
-            | Self::GeometryProceduralSurfaceNotTransferred => LossTaxonomy::GeometryNotTransferred,
+            | Self::GeometryProceduralSurfaceNotTransferred
+            | Self::AssemblyChangedSolidNative => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated | Self::TopologyBodyOutsideFinalSolid => {
                 LossTaxonomy::TopologyNotTransferred
             }
@@ -1432,6 +1437,7 @@ mod tests {
                 "assembly.constraint-not-satisfied",
                 "assembly.feature-native",
                 "assembly.sketch-face-native",
+                "assembly.changed-solid-native",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
                 "source.kernel-carrier-unparseable",
