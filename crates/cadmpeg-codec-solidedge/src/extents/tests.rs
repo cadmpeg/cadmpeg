@@ -11,8 +11,9 @@ use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, Revolve};
 use cadmpeg_ir::design::options::{Boolean, BooleanOp, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::Picks;
+use cadmpeg_ir::math::Vector3;
 
-use crate::test_support::{extent_document, Member2d, ProfileFrame, Slot, Slots};
+use crate::test_support::{extent_document, EndLimits, Member2d, ProfileFrame, Slot, Slots};
 use crate::SolidEdgeCodec;
 
 /// Agreement of a computed millimetre or radian value with the hand-computed
@@ -244,6 +245,54 @@ fn from_to_extent_stays_unresolved_with_its_kind() {
     assert!(notes[0].message.contains("kind 15"), "{}", notes[0].message);
 }
 
+fn between(planes: [([f64; 3], [f64; 3]); 2]) -> DecodeResult {
+    decode(crate::test_support::limit_plane_document(
+        CUTOUT,
+        &XY,
+        &square(),
+        planes,
+    ))
+}
+
+#[test]
+fn an_extent_between_two_planes_starts_at_the_lower_one_in_either_order() {
+    let planes = [
+        ([0.0, 0.0, 0.004], [0.0, 0.0, 1.0]),
+        ([0.5, 0.0, -0.003], [0.0, 0.0, -1.0]),
+    ];
+    for planes in [planes, [planes[1], planes[0]]] {
+        let result = between(planes);
+        let extrude = extrude_of(&result);
+        assert!(!reversed(extrude));
+        assert!(is_cut(extrude));
+        let Some(Span::Between { start, end }) = &extrude.span else {
+            panic!("expected a span between two limits")
+        };
+        for (limit, height) in [(start, -3.0), (end, 4.0)] {
+            let Limit::ToPlane(plane) = limit.as_ref() else {
+                panic!("expected a plane limit")
+            };
+            let origin = plane.resolved.as_ref().unwrap().origin.get();
+            assert!((origin.z - height).abs() < EPS_VALUE);
+        }
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+        assert!(codes(&result).contains(&"feature.limit-planes-assumed".to_owned()));
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
+fn perpendicular_or_coincident_limiting_planes_leave_the_extent_unread() {
+    for second in [
+        ([0.0, 0.0, 0.004], [0.0, 1.0, 0.0]),
+        ([0.2, 0.1, 0.004], [0.0, 0.0, 1.0]),
+    ] {
+        let result = between([([0.0, 0.0, 0.004], [0.0, 0.0, 1.0]), second]);
+        assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+        assert!(!codes(&result).contains(&"feature.limit-planes-assumed".to_owned()));
+    }
+}
+
 #[test]
 fn finite_cutout_against_the_normal() {
     let result = extrusion(CUTOUT, 13.0, 1.0, Slot::Dim(0.004));
@@ -452,4 +501,340 @@ fn only_the_first_listed_feature_creates_a_body() {
 fn a_first_cutout_keeps_its_cut() {
     let result = extrusion(CUTOUT, 13.0, 2.0, Slot::Dim(0.01));
     assert!(is_cut(extrude_of(&result)));
+}
+
+#[test]
+fn consecutive_profiles_share_the_shifted_extent() {
+    for function in [EXTRUDE, CUTOUT] {
+        for (count, profile_side) in [
+            (1, Slot::Double(1.0)),
+            (2, Slot::Double(2.0)),
+            (2, Slot::Empty),
+            (4, Slot::Empty),
+        ] {
+            let result = decode(crate::test_support::multi_profile_extent_document(
+                function,
+                count,
+                false,
+                None,
+                profile_side,
+                Slot::Dim(0.007),
+            ));
+            assert!(
+                design_errors(&result).is_empty(),
+                "{:?}",
+                design_errors(&result)
+            );
+            let extrude = extrude_of(&result);
+            let Picks::Named(profiles) = &extrude.profile.picks else {
+                panic!("expected profiles");
+            };
+            assert_eq!(profiles.as_slice().len(), count);
+            assert_eq!(result.ir().design.sketches.len(), count);
+            let Some(Span::Between { end, .. }) = &extrude.span else {
+                panic!("expected finite span");
+            };
+            assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+            assert_eq!(
+                codes(&result)
+                    .iter()
+                    .filter(|code| code.as_str() == "feature.profile-combination-assumed")
+                    .count(),
+                usize::from(count > 1)
+            );
+            assert!(!codes(&result)
+                .iter()
+                .any(|code| code == "feature.extent-unread"));
+        }
+    }
+}
+
+#[test]
+fn an_unread_profile_keeps_the_others_and_the_extent() {
+    for broken in [0, 1] {
+        let result = decode(crate::test_support::multi_profile_extent_document(
+            EXTRUDE,
+            2,
+            false,
+            Some(broken),
+            Slot::Empty,
+            Slot::Dim(0.007),
+        ));
+        let extrude = extrude_of(&result);
+        let Picks::Named(profiles) = &extrude.profile.picks else {
+            panic!("expected profiles");
+        };
+        assert_eq!(profiles.as_slice().len(), 1);
+        let Some(Span::Between { end, .. }) = &extrude.span else {
+            panic!("expected finite span");
+        };
+        assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+        assert_eq!(
+            result.ir().design.features[0].unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
+        assert!(codes(&result)
+            .iter()
+            .any(|code| code == "feature.extent-unread"));
+    }
+}
+
+#[test]
+fn duplicate_profile_or_missing_shifted_depth_stays_unresolved() {
+    for function in [EXTRUDE, CUTOUT] {
+        for (duplicate, depth) in [(true, Slot::Dim(0.007)), (false, Slot::Empty)] {
+            let result = decode(crate::test_support::multi_profile_extent_document(
+                function,
+                2,
+                duplicate,
+                None,
+                Slot::Empty,
+                depth,
+            ));
+            assert!(matches!(
+                result.ir().design.features[0].definition.operation,
+                FeatureOperation::Unresolved { .. }
+            ));
+            assert!(codes(&result)
+                .iter()
+                .any(|code| code == "feature.extent-unread"));
+            assert!(!codes(&result)
+                .iter()
+                .any(|code| code == "feature.profile-combination-assumed"));
+        }
+    }
+}
+
+#[test]
+fn key_point_protrusion_and_cutout_keep_the_vertex_pick() {
+    for function in [EXTRUDE, CUTOUT] {
+        let result = extrusion(function, 72.0, 2.0, Slot::KeyPoint([0.003, 0.004, 0.02]));
+        let Limit::ToPoint(point) = one_sided(extrude_of(&result)) else {
+            panic!("expected point limit")
+        };
+        let p = point.resolved.as_ref().unwrap().get();
+        assert!((p.x - 3.0).abs() < EPS_VALUE);
+        assert!((p.y - 4.0).abs() < EPS_VALUE);
+        assert!((p.z - 20.0).abs() < EPS_VALUE);
+        let reference = point.inputs[0].reference.as_ref().unwrap();
+        let cadmpeg_ir::design::construction::InputReference::Picks(selection) = reference else {
+            panic!("expected vertex pick")
+        };
+        let Picks::Named(picks) = &selection.picks else {
+            panic!("expected named vertex")
+        };
+        assert_eq!(picks.as_slice().len(), 1);
+        let pick = &picks.as_slice()[0];
+        assert!(pick.native.is_some());
+        assert_eq!(pick.witness.as_ref().unwrap().point, point.resolved);
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+        assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+        assert!(codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+    }
+}
+
+#[test]
+fn a_key_point_extent_to_both_sides_is_symmetric_about_the_profile() {
+    for function in [EXTRUDE, CUTOUT] {
+        let result = extrusion(function, 72.0, 3.0, Slot::KeyPoint([0.003, 0.004, 0.02]));
+        let Some(Span::Symmetric {
+            amount: None,
+            measure: None,
+            limit: Some(limit),
+        }) = &extrude_of(&result).span
+        else {
+            panic!("expected a symmetric span with a limit")
+        };
+        let Limit::ToPoint(point) = limit.as_ref() else {
+            panic!("expected point limit")
+        };
+        assert!((point.resolved.as_ref().unwrap().get().z - 20.0).abs() < EPS_VALUE);
+        assert_eq!(design_errors(&result), Vec::<String>::new());
+        let codes = codes(&result);
+        assert!(codes.contains(&"feature.key-point-sides-assumed".to_owned()));
+        assert!(codes.contains(&"feature.key-point-pick-assumed".to_owned()));
+        assert!(!codes.contains(&"feature.extent-unread".to_owned()));
+    }
+}
+
+#[test]
+fn key_point_wrong_extent_class_stays_unresolved() {
+    let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::Double(0.02));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+}
+
+#[test]
+fn key_point_nonfinite_vertex_stays_unresolved() {
+    let result = extrusion(CUTOUT, 72.0, 2.0, Slot::KeyPoint([0.0, f64::NAN, 0.02]));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn tilted_limits_faces_and_shifted_profiles() {
+    let root = ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let tilted = ([0.0, 0.0, 0.02], [0.6, 0.0, 0.8]);
+    for count in [1, 2] {
+        for planes in [[root, tilted], [tilted, root]] {
+            let result = decode(crate::test_support::limit_extent_document(
+                CUTOUT,
+                &XY,
+                &square(),
+                planes,
+                EndLimits::PLANE,
+                count,
+            ));
+            let Some(Span::Between { start, end }) = &extrude_of(&result).span else {
+                panic!("expected limits")
+            };
+            let normal_x = |limit: &Limit<_>| {
+                let Limit::ToPlane(plane) = limit else {
+                    panic!("expected a plane")
+                };
+                Vector3::from(plane.resolved.as_ref().unwrap().normal).x
+            };
+            assert_eq!([normal_x(start), normal_x(end)], [0.0, 0.6]);
+        }
+        for side in [1.0, 2.0] {
+            let result = decode(crate::test_support::limit_extent_document(
+                CUTOUT,
+                &XY,
+                &square(),
+                [root, tilted],
+                EndLimits {
+                    side,
+                    plane: false,
+                    face: true,
+                },
+                count,
+            ));
+            let Some(Span::Between { start, end }) = &extrude_of(&result).span else {
+                panic!("expected limits")
+            };
+            let (plane, face) = if side == 2.0 {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            assert!(matches!(plane.as_ref(), Limit::ToPlane(_)));
+            let Limit::ToGeometry { target, .. } = face.as_ref() else {
+                panic!("expected face limit")
+            };
+            let Picks::Named(picks) = &target.picks else {
+                panic!("expected native face pick")
+            };
+            assert!(picks.as_slice().iter().all(|pick| pick.native.is_some()));
+            assert!(codes(&result).contains(&"feature.limit-planes-assumed".to_owned()));
+        }
+        for (plane, face) in [(true, true), (false, false)] {
+            let result = decode(crate::test_support::limit_extent_document(
+                CUTOUT,
+                &XY,
+                &square(),
+                [root, tilted],
+                EndLimits {
+                    side: 2.0,
+                    plane,
+                    face,
+                },
+                count,
+            ));
+            assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+        }
+    }
+    let crossing = ([0.0, 0.0, 0.004], [0.6, 0.0, 0.8]);
+    assert!(codes(&between([root, crossing])).contains(&"feature.extent-unread".to_owned()));
+}
+
+#[test]
+fn missing_end_limits_leave_the_plane_extent_unresolved() {
+    let result = decode(crate::test_support::limit_extent_document(
+        CUTOUT,
+        &XY,
+        &square(),
+        [([0.0; 3], [0.0, 0.0, 1.0]); 2],
+        EndLimits {
+            side: 2.0,
+            plane: false,
+            face: false,
+        },
+        1,
+    ));
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn a_missing_key_point_extent_stays_unresolved() {
+    let result = extrusion(EXTRUDE, 72.0, 2.0, Slot::Empty);
+    assert!(matches!(
+        result.ir().design.features[0].definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert!(!codes(&result).contains(&"feature.key-point-pick-assumed".to_owned()));
+    assert_eq!(design_errors(&result), Vec::<String>::new());
+}
+
+#[test]
+fn an_unread_profile_side_keeps_profiles_and_depth() {
+    for function in [EXTRUDE, CUTOUT] {
+        for count in [2, 4] {
+            let result = decode(crate::test_support::multi_profile_extent_document(
+                function,
+                count,
+                false,
+                None,
+                Slot::Dim(0.002),
+                Slot::Dim(0.007),
+            ));
+            assert!(design_errors(&result).is_empty());
+            let extrude = extrude_of(&result);
+            let Picks::Named(profiles) = &extrude.profile.picks else {
+                panic!("expected profiles");
+            };
+            assert_eq!(profiles.as_slice().len(), count);
+            let Some(Span::Between { end, .. }) = &extrude.span else {
+                panic!("expected finite span");
+            };
+            assert!((mm(end) - 7.0).abs() < EPS_VALUE);
+            assert_eq!(
+                result.ir().design.features[0].unstated,
+                Some(cadmpeg_ir::topology::Unstated::Members)
+            );
+            assert!(codes(&result)
+                .iter()
+                .any(|code| code == "feature.extent-unread"));
+        }
+    }
+}
+
+#[test]
+fn an_extrusion_without_a_readable_profile_marks_members() {
+    let result = decode(crate::test_support::multi_profile_extent_document(
+        EXTRUDE,
+        1,
+        false,
+        Some(0),
+        Slot::Empty,
+        Slot::Dim(0.007),
+    ));
+    assert!(design_errors(&result).is_empty());
+    let feature = &result.ir().design.features[0];
+    assert!(matches!(
+        feature.definition.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert_eq!(
+        feature.unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert!(codes(&result)
+        .iter()
+        .any(|code| code == "feature.extent-unread"));
 }

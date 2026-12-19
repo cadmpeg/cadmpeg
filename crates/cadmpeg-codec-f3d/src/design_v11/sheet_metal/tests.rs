@@ -1304,6 +1304,7 @@ fn with_sketch_and_curves(
         owner: document.id(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

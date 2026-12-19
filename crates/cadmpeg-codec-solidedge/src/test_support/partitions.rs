@@ -537,12 +537,12 @@ fn ring_face_partition(swept: Option<f64>) -> Vec<u8> {
 fn wire_id(base: u16, index: usize) -> u16 {
     base + u16::try_from(index).unwrap()
 }
-fn pointers(bytes: &mut Vec<u8>, values: &[u16]) {
+pub(super) fn pointers(bytes: &mut Vec<u8>, values: &[u16]) {
     for value in values {
         pointer(bytes, *value);
     }
 }
-fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
+pub(super) fn vector(bytes: &mut Vec<u8>, values: [f64; 3]) {
     for value in values {
         real(bytes, value);
     }
@@ -660,5 +660,154 @@ pub(crate) fn wire_members_partition(broken_chain: bool) -> Vec<u8> {
         vector(&mut bytes, position);
     }
     bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
+pub(crate) fn edge_sp_partition(cylinder: bool, trimmed: bool) -> Vec<u8> {
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut nodes = XtNodes::default();
+    if cylinder {
+        nodes.cylinder(10, [0.0; 3], [0.0, 0.0, 1.0], 0.01, [1.0, 0.0, 0.0]);
+    } else {
+        nodes.plane(10, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    }
+    let end = if cylinder {
+        std::f64::consts::FRAC_PI_2
+    } else {
+        0.001
+    };
+    nodes
+        .planar_nurbs_curve(
+            20,
+            21,
+            1,
+            &[[0.0, 0.002], [end, 0.002]],
+            &[0.0, 1.0],
+            &[2, 2],
+        )
+        .sp_curve(30, 10, 20);
+    if trimmed {
+        nodes.trimmed_curve(31, 30, [[0.0; 3]; 2], [0.75, 0.25]);
+    }
+    nodes.edge(40, 1, if trimmed { 31 } else { 30 });
+    let description = b": TRANSMIT FILE (partition)";
+    let schema = b"SCH_999_999_13006";
+    let mut bytes = b"PS".to_vec();
+    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(description);
+    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(schema);
+    bytes.extend(nodes.stream_body());
+    bytes
+}
+
+pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {
+    let sphere = sphere_partition();
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(&sphere)
+        .unwrap()
+        .unwrap();
+    let mut bytes = sphere[..records.nodes().next().unwrap().range().start].to_vec();
+    node(&mut bytes, 68, 5);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
+    bytes.push(b'+');
+    pointer(&mut bytes, profile);
+    vector(&mut bytes, [0.001, 0.002, 0.003]);
+    vector(&mut bytes, [0.0, 0.0, 1.0]);
+    vector(&mut bytes, [-3.14158e13; 3]);
+    vector(&mut bytes, [-3.14158e13; 3]);
+    real(&mut bytes, -3.14158e13);
+    real(&mut bytes, -3.14158e13);
+    vector(&mut bytes, [1.0, 0.0, 0.0]);
+    real(&mut bytes, -3.14158e13);
+    node(&mut bytes, if arc { 31 } else { 30 }, 9);
+    integer(&mut bytes, 0);
+    pointers(&mut bytes, &[1, 2, 1, 1, 1]);
+    bytes.push(b'+');
+    vector(&mut bytes, [0.005, 0.002, 0.003]);
+    vector(
+        &mut bytes,
+        if arc {
+            [0.0, -1.0, 0.0]
+        } else {
+            [0.0, 0.0, 1.0]
+        },
+    );
+    if arc {
+        vector(&mut bytes, [1.0, 0.0, 0.0]);
+        real(&mut bytes, 0.002);
+    }
+    bytes
+}
+
+pub(crate) fn construction_tolerant_partition(support: u8, misses: bool) -> Vec<u8> {
+    use cadmpeg_parasolid::records::PrimaryRecords;
+    use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
+    let mut bytes = cube_partition();
+    let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+    let fin = records.nodes().find(|node| node.index() == 62).unwrap();
+    let edge = records
+        .nodes()
+        .find(|node| Some(node.index()) == fin.pointer("edge"))
+        .unwrap();
+    let face = records
+        .nodes()
+        .find(|node| node.pointer("surface") == Some(10))
+        .unwrap();
+    let patches = [
+        (fin.field_range("curve").unwrap(), 100u16),
+        (edge.field_range("curve").unwrap(), 1u16),
+        (face.field_range("surface").unwrap(), 110u16),
+    ];
+    let tolerance = edge.field_range("tolerance").unwrap();
+    for (range, value) in patches {
+        bytes[range].copy_from_slice(&value.to_be_bytes());
+    }
+    bytes[tolerance].copy_from_slice(&1e-6_f64.to_be_bytes());
+    let shift = if misses { 0.001 } else { 0.0 };
+    let mut nodes = XtNodes::default();
+    let points = match support {
+        0 => {
+            nodes
+                .line(111, [shift, 0.0, 0.0], [0.0, 1.0, 0.0])
+                .swept_surface(110, 111, [1.0, 0.0, 0.0]);
+            [[0.0, 0.0], [0.002, 0.0]]
+        }
+        1 => {
+            nodes
+                .line(111, [shift, 0.0, 0.0], [0.0, 1.0, 0.0])
+                .spun_surface(110, 111, [0.0; 3], [0.0, 0.0, 1.0]);
+            [[0.0, 0.0], [0.002, 0.0]]
+        }
+        2 => {
+            nodes.offset_surface(110, 10, 0.0);
+            [[shift, 0.0], [shift, -0.002]]
+        }
+        _ => {
+            let supports = if support == 3 { [120, 121] } else { [121, 120] };
+            nodes
+                .plane(120, [0.0; 3], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0])
+                .plane(121, [-0.001, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
+                .offset_surface(122, 120, 0.001)
+                .offset_surface(123, 121, 0.001)
+                .chart(
+                    125,
+                    (0.0, 1.0),
+                    1e-9,
+                    &[[0.0, -0.01, 0.001], [0.0, 0.01, 0.001]],
+                )
+                .intersection(124, [122, 123], 125, (1, 1))
+                .blend_surface(110, supports, 124, 0.001);
+            let section = if support == 3 { 0.0 } else { 1.0 };
+            let factor = if misses { 1.2 } else { 1.01 };
+            [[0.01 * factor, section], [0.012 * factor, section]]
+        }
+    };
+    nodes
+        .planar_nurbs_curve(101, 102, 1, &points, &[0.0, 1.0], &[2, 2])
+        .sp_curve(100, 110, 101);
+    let terminator = 4;
+    bytes.truncate(bytes.len() - terminator);
+    bytes.extend(nodes.plain_nodes());
     bytes
 }

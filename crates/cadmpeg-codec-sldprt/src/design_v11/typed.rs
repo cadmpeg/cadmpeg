@@ -931,6 +931,7 @@ mod tests {
             owner: json::from_value(cadmpeg_core::json!("sldprt:model:feature#test:1")).unwrap(),
             name: None,
             plane: SketchPlane::Block,
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,
