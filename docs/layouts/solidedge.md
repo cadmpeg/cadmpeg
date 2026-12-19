@@ -511,7 +511,7 @@ Unstated regions:
 Spec §8.2 · layout: byte offsets · size: 61 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/patterns.rs`
+- `crates/cadmpeg-codec-solidedge/src/reference_planes.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1468,8 +1468,8 @@ Parsed by:
 | 9 | 8 | `y` | `f64` | little | spec | The view curve table |
 | 17 | 8 | `dx` | `f64` | little | spec | The view curve table |
 | 25 | 8 | `dy` | `f64` | little | spec | The view curve table |
-| 33 | 8 | `reserved` | `f64` | little | spec | The view curve table |
-| 41 | 8 | `length` | `f64` | little | spec | The view curve table |
+| 33 | 8 | `parameter_start` | `f64` | little | spec | The view curve table |
+| 41 | 8 | `parameter_end` | `f64` | little | spec | The view curve table |
 | 49 | 1 | `flag` | `u8` | little | spec | The view curve table |
 | 50 | 4 | `edge` | `u32` | little | spec | Each primary record ends with its u32 model identifier |
 
@@ -1582,6 +1582,84 @@ Parsed by:
 | 13 | 1 | `flag3` | `u8` | little | spec | The view curve table |
 | 14 | 4 | `edge` | `u32` | little | spec | The view curve table |
 
+## `multi_profile_slots`
+
+Spec §6.1 · layout: byte offsets · size: 160 B
+
+Offsets are relative to the end of the function name.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 156 | 4 | `profile_side` | `u32` | little | spec | \| 156 \| the profile side \| |
+
+Unstated regions:
+
+- `0..156` (156 B): Other feature fields.
+
+## `reference_plane_construction`
+
+Spec §8.2 · layout: byte offsets · size: 526 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/reference_planes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 438 | 4 | `kind` | `u32` | little | spec | The referenced scalar is the construction selector. |
+| 466 | 4 | `first_parent` | `u32` | little | spec | Object identifiers at offsets 466, 494 |
+| 494 | 4 | `second_parent` | `u32` | little | spec | Object identifiers at offsets 466, 494 |
+| 522 | 4 | `third_parent` | `u32` | little | spec | and 522 select construction parents. |
+
+Unstated regions:
+
+- `0..438` (438 B): Resolved plane and other object data.
+- `442..466` (24 B): Other construction fields.
+- `470..494` (24 B): Other construction fields.
+- `498..522` (24 B): Other construction fields.
+
+## `key_point_extent`
+
+Spec §6.2 · layout: byte offsets · size: 360 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 200 | 4 | `vertex` | `u32` | little | spec | \| 200 \| `u32` identifier of the limiting `CLSID_JMTopologyProxy` \| |
+| 228 | 4 | `plane` | `u32` | little | spec | \| 228 \| `u32` identifier of a `ReferencePlaneObject` \| |
+| 280 | 8 | `depth` | `f64` | little | spec | \| 280 \| `f64` finite depth in metres \| |
+| 288 | 24 | `direction` | `f64[3]` | little | spec | \| 288 \| three `f64` direction components \| |
+
+Unstated regions:
+
+- `0..200` (200 B): Function parameters before the limiting vertex.
+- `204..228` (24 B): Parameter slot framing.
+- `232..280` (48 B): Parameter slots between the plane and the depth.
+- `312..360` (48 B): Trailing parameter slots.
+
+## `between_planes_slots`
+
+Spec §6.2 · layout: byte offsets · size: 300 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/extents.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 240 | 4 | `end_face` | `u32` | little | spec | +296 is zero and +240 names an end-face `CLSID_JMTopologyProxy`. |
+| 268 | 4 | `start_plane` | `u32` | little | spec | all material. For kind `15`, slot +268 names the start |
+| 296 | 4 | `end_plane` | `u32` | little | spec | `ReferencePlaneObject` (§8.2); this can be the profile plane. Slot +296 names |
+
+Unstated regions:
+
+- `0..240` (240 B): Function parameters before the limiting operands.
+- `244..268` (24 B): Parameter slot framing.
+- `272..296` (24 B): Parameter slot framing.
+
 ## `sweep_profile_lists`
 
 Spec §5.3 · layout: byte offsets · size: 64 B
@@ -1638,6 +1716,85 @@ Unstated regions:
 
 - `0..600` (600 B): Unstated fields after the section list.
 - `604..628` (24 B): Unstated fields between scale references.
+
+## `drawing_preference_value`
+
+Spec §14.4 · layout: byte offsets · size: 16 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `identifier` | `u32` | little | spec | \| 0 \| `u32` property identifier \| |
+| 4 | 4 | `flag` | `u32` | little | spec | \| 4 \| `u32` property flag \| |
+| 8 | 4 | `kind` | `u32` | little | spec | \| 8 \| `u32` value type, `6` for the projection preference \| |
+| 12 | 4 | `value` | `u32` | little | spec | \| 12 \| `u32` value, `0` for first angle and `1` for third angle \| |
+
+## `drawing_typed_relation`
+
+Spec §14.4 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `source` | `u32` | little | spec | \| 16 \| `u32` source object reference \| |
+| 20 | 4 | `target` | `u32` | little | spec | \| 20 \| `u32` target object reference \| |
+
+Unstated regions:
+
+- `0..16` (16 B): | 0 | 16 unresolved bytes |
+- `24..28` (4 B): | 24 | 4 unresolved bytes |
+
+## `drawing_model_occurrence`
+
+Spec §14.4 · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 16 | 4 | `site` | `u32` | little | spec | `JSite` reference at offset 16. |
+
+Unstated regions:
+
+- `0..16` (16 B): The `CLSID_JModelOccurrence` body starts with 16 bytes followed by a `u32`
+
+## `drawing_dimension_legacy_header`
+
+Spec §14.5 · layout: byte offsets · size: 136 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 116 | 4 | `count` | `u32` | little | spec | The shortened linear prefix stores |
+| 120 | 4 | `member` | `u32` | little | spec | the member reference at 120 |
+
+Unstated regions:
+
+- `0..116` (116 B): Shortened prefix fields remain unresolved.
+- `124..136` (12 B): Shortened prefix fields remain unresolved.
+
+## `drawing_dimension_legacy_end`
+
+Spec §14.5 · layout: byte offsets · size: 117 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 101 | 8 | `x` | `f64` | little | spec | base plus 101 and 109 |
+| 109 | 8 | `y` | `f64` | little | spec | base plus 101 and 109 |
+
+Unstated regions:
+
+- `0..101` (101 B): The numeric base precedes the second definition point.
 
 ## `assembly_planar_short`
 

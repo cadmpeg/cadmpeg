@@ -86,3 +86,16 @@ fn a_type_5_leader_without_dimension_targets_stays_unresolved() {
         crate::loss::CreoLossCode::PmiDatumTargetUnresolved.kind()
     );
 }
+
+#[test]
+fn a_surface_leader_charges_its_inferred_target() {
+    let mut counts = TargetCounts::default();
+    counts.record(&DatumTarget::Surface(face("506")));
+    let notes = counts.notes();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0].code,
+        crate::loss::CreoLossCode::PmiDatumTargetInferred.kind()
+    );
+    assert!(notes[0].message.contains("uniquely bounded surfaces"));
+}

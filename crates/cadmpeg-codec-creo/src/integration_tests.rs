@@ -631,6 +631,8 @@ mod assembly;
 
 mod carrier_rejection;
 
+mod loss_codes;
+
 mod recovery;
 
 mod principal_units;
