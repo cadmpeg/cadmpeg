@@ -501,9 +501,11 @@ pub(crate) enum InventorLossCode {
     /// placement, and hidden state stay in the native records.
     AssemblyOccurrenceWithoutBlock,
     /// An assembly constraint node stores a kind that has no neutral joint
-    /// mapping, or a rotational, rigid, or cylindrical joint that stores no
-    /// length value or whose copy is not a unit right-handed frame. A
-    /// projected reference charges its own loss. The constraint stays in the
+    /// mapping, a rotational or rigid joint that stores no length value, or a
+    /// rotational, rigid, or cylindrical joint whose copy is not a unit
+    /// right-handed frame. A cylindrical joint states no separation, and a
+    /// length value on its node stays unread. A projected reference charges
+    /// its own loss. The constraint stays in the
     /// native records (AS-13).
     AssemblyConstraintKindNative,
     /// Kind 11 is a projected reference: two sides and no parameter, and its

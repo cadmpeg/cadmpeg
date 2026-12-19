@@ -291,15 +291,25 @@ fn retain_prior(node: &ConstraintNode<'_>, rejection: Rejection) -> Rejection {
 }
 
 /// The loss a frame joint or a non-depth-1 path charged before this projection.
+///
+/// A side count other than two, and an explicit reference, keep the operands
+/// or geometry loss this projection charged. Kind-native is only a missing
+/// length on a rotational or rigid joint, or a copy that is not a unit
+/// right-handed frame.
 fn prior_gate(node: &ConstraintNode<'_>) -> Option<InventorLossCode> {
-    if matches!(node.kind, KIND_ROTATIONAL | KIND_RIGID | KIND_CYLINDRICAL) {
-        return Some(InventorLossCode::AssemblyConstraintKindNative);
-    }
     if node.sides.len() != 2 || node.flags & EXPLICIT_REFERENCE_FLAG != 0 {
         return None;
     }
     if node.sides.iter().any(|side| side.path.len() != 1) {
         return Some(InventorLossCode::AssemblyConstraintPathNative);
+    }
+    if !matches!(node.kind, KIND_ROTATIONAL | KIND_RIGID | KIND_CYLINDRICAL) {
+        return None;
+    }
+    let missing_length =
+        matches!(node.kind, KIND_ROTATIONAL | KIND_RIGID) && node.value(ROLE_LENGTH).is_none();
+    if missing_length || node.sides.iter().any(|side| !unit_frame(&side.geometry)) {
+        return Some(InventorLossCode::AssemblyConstraintKindNative);
     }
     None
 }
@@ -1395,8 +1405,9 @@ fn two_sides<'a, 'b>(
 }
 
 /// The frame connector of a side. A copy that is not a frame, and a frame
-/// whose axes are not unit and right-handed, stays native. A suppressed
-/// constraint states no resolved frame.
+/// whose axes are not unit and right-handed, stays native, including when
+/// the constraint is suppressed. A suppressed constraint states no resolved
+/// frame; its placement rule is the only check that need not hold.
 fn frame_connector(
     side: &ConstraintSide<'_>,
     context: &PickContext,
@@ -1417,15 +1428,10 @@ fn frame_connector(
             ),
         ));
     };
-    let resolved = if suppressed {
-        None
-    } else {
-        Some(
-            frame_value(*origin, *x_axis, *y_axis, *z_axis).map_err(|reason| {
-                Rejection::new(InventorLossCode::AssemblyConstraintGeometryNative, reason)
-            })?,
-        )
-    };
+    let frame = frame_value(*origin, *x_axis, *y_axis, *z_axis).map_err(|reason| {
+        Rejection::new(InventorLossCode::AssemblyConstraintGeometryNative, reason)
+    })?;
+    let resolved = if suppressed { None } else { Some(frame) };
     Ok(JointConnector::Frame(Construction {
         inputs: inputs(pick_selection(side, context)),
         after: Vec::new(),
@@ -1434,6 +1440,20 @@ fn frame_connector(
         resolved,
         resolved_in: BTreeMap::new(),
     }))
+}
+
+/// Whether a copy is a frame whose axes are unit and right-handed.
+fn unit_frame(geometry: &GeometryCopy) -> bool {
+    let GeometryCopy::Frame {
+        origin,
+        x_axis,
+        y_axis,
+        z_axis,
+    } = geometry
+    else {
+        return false;
+    };
+    frame_value(*origin, *x_axis, *y_axis, *z_axis).is_ok()
 }
 
 /// The resolved frame of a copy, in the owner's coordinates, in millimetres.
@@ -2785,5 +2805,95 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-kind-native"));
+    }
+
+    #[test]
+    fn a_frame_joint_with_one_side_or_an_explicit_reference_stays_operands_native() {
+        let one = frame_node(
+            KIND_ROTATIONAL,
+            1.0,
+            vec![frame_side(vec![1], [0.0, 0.0, 0.0])],
+        );
+        let (ir, losses) = project_nodes(&[one]);
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-operands-native"));
+        let mut flagged = frame_node(
+            KIND_ROTATIONAL,
+            1.0,
+            vec![
+                frame_side(vec![1], [0.0, 0.0, 0.0]),
+                frame_side(vec![2], [0.0, 0.0, 0.0]),
+            ],
+        );
+        flagged.flags |= EXPLICIT_REFERENCE_FLAG;
+        let (ir, losses) = project_nodes(&[flagged]);
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-operands-native"));
+        // An empty path charged path-native before the copy check.
+        let mut rooted = frame_node(
+            KIND_RIGID,
+            0.0,
+            vec![plane_side(1), frame_side(vec![2], [0.0, 0.0, 0.0])],
+        );
+        rooted.sides[0].path.clear();
+        let (ir, losses) = project_nodes(&[rooted]);
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-path-native"));
+    }
+
+    #[test]
+    fn a_suppressed_frame_joint_rejects_a_frame_that_is_not_unit() {
+        let mut skewed = frame_node(
+            KIND_ROTATIONAL,
+            1.0,
+            vec![
+                frame_side(vec![1], [0.0, 0.0, 0.0]),
+                frame_side(vec![2], [0.0, 0.0, 0.0]),
+            ],
+        );
+        skewed.flags |= SUPPRESSED_FLAG;
+        let GeometryCopy::Frame { x_axis, .. } = &mut skewed.sides[0].geometry else {
+            panic!("frame copy expected");
+        };
+        *x_axis = [2.0, 0.0, 0.0];
+        let (ir, losses) = project_nodes(&[skewed]);
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-kind-native"));
+        // The origins disagree with the stored length. Suppression skips that
+        // placement check and still states no resolved frame.
+        let mut held = frame_node(
+            KIND_ROTATIONAL,
+            0.0,
+            vec![
+                frame_side(vec![1], [1.0, 0.0, 0.0]),
+                frame_side(vec![2], [0.0, 0.0, 0.0]),
+            ],
+        );
+        held.flags |= SUPPRESSED_FLAG;
+        let (ir, losses) = project_nodes(&[held]);
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected");
+        };
+        for connector in &joint.connectors {
+            let JointConnector::Frame(frame) = connector else {
+                panic!("frame connector expected");
+            };
+            assert!(frame.resolved.is_none());
+            assert_eq!(frame.inputs.len(), 1);
+        }
+        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
     }
 }

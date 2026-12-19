@@ -13,7 +13,6 @@ use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::inspect_with_source_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
 use cadmpeg_asm::history::walk_entity_versions;
-use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
@@ -27,7 +26,7 @@ use cadmpeg_ir::UnknownRecord;
 use super::history_states::{
     Binding, Closed, FeatureHistoryState, BASE_TAG, NATIVE_BASE_KIND, SPLIT_TAG,
 };
-use super::history_views::{with_state_table, Decoded};
+use super::history_views::{stream_subtype_table, with_state_table, Decoded};
 use crate::kernel::ActiveCarrier;
 
 /// Cap of history bodies per part. Each one materializes and decodes a whole
@@ -279,18 +278,6 @@ fn bound(
         built.give_up(&want, Unbuilt::Bounded, records)?;
     }
     Ok(wants)
-}
-
-/// Subtype definitions of the carrier, in byte order: the active records,
-/// then the archived revisions. A `{ref N}` in a history state names
-/// definition `N` of this table.
-fn stream_subtype_table(
-    archive: &HashMap<i64, cadmpeg_asm::sab::Record>,
-    save_format_version: Option<u32>,
-) -> SubtypeTable {
-    let mut records: Vec<&cadmpeg_asm::sab::Record> = archive.values().collect();
-    records.sort_by_key(|record| (record.offset, record.index));
-    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 /// Materialize the states of the bound Base and Split features of `records`
