@@ -1043,9 +1043,12 @@ endpoint. With `equalSpace` false, `angle` is the increment between instances.
 `oppositeDirection` reverses the angular sense.
 A pattern or revolve `axis` query that selects one cylindrical face takes the
 axis of that face's cylinder: the stored surface `origin` and `axis` in the
-rollback state before the feature. A circular `PART` pattern with
-`operationType` `ADD`, `defaultScope` false and an empty `booleanScope` merges
-into no body, so its instances stay new bodies, as with `NEW`.
+rollback state before the feature. A revolve that takes its axis from a face
+depends on the rollback producer of that face. A circular `PART` pattern with
+`operationType` `ADD`, a stored `defaultScope` row with the value false and an
+empty `booleanScope` merges into no body, so its instances stay new bodies, as
+with `NEW`. Without a stored `defaultScope` row, the default scope applies and
+the pattern stays unresolved.
 
 Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 `INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.

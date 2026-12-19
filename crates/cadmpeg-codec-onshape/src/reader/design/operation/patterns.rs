@@ -127,7 +127,8 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
 /// Whether the feature states that no body is in its merge scope, so that an
 /// ADD merges nothing and the instances stay separate bodies.
 fn empty_merge_scope(source: &Source<'_>) -> bool {
-    source.peek_flag("defaultScope") == Ok(false)
+    features::parameter(source.record, "defaultScope")
+        .is_ok_and(|row| row.get("value").and_then(Value::as_bool) == Some(false))
         && features::parameter(source.record, "booleanScope").is_ok_and(|row| {
             row.get("queries")
                 .and_then(Value::as_array)

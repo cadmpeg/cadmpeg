@@ -201,24 +201,31 @@ fn pattern_refusal_controls() {
 #[test]
 fn a_circular_part_add_pattern_with_an_empty_merge_scope_keeps_its_instances_separate() {
     for (default_scope, scope, expected) in [
-        (false, json!([]), "pattern"),
-        (true, json!([]), "unresolved"),
+        (Some(false), json!([]), "pattern"),
+        (Some(true), json!([]), "unresolved"),
+        (None, json!([]), "unresolved"),
         (
-            false,
+            Some(false),
             json!([{"deterministicIds":["opening"]}]),
             "unresolved",
         ),
     ] {
         let mut parameters = pattern();
         set(&mut parameters, "operationType", &json!("ADD"));
-        set(&mut parameters, "defaultScope", &json!(default_scope));
+        match default_scope {
+            Some(stored) => set(&mut parameters, "defaultScope", &json!(stored)),
+            None => parameters
+                .as_array_mut()
+                .unwrap()
+                .retain(|row| row["parameterId"] != "defaultScope"),
+        }
         parameters
             .as_array_mut()
             .unwrap()
             .push(json!({"parameterId":"booleanScope","queries":scope}));
         let result = review::decode(&bundle("circularPattern", &parameters));
         let operation = review::design_operation(result.ir(), "Corner round");
-        assert_eq!(operation["kind"], expected);
+        assert_eq!(operation["kind"], expected, "{default_scope:?}");
         if expected == "pattern" {
             assert_eq!(operation["value"]["seeds"]["kind"], "bodies");
             assert_eq!(operation["value"]["seeds"]["join"], false);
@@ -815,4 +822,44 @@ fn circular_feature_pattern_refusals_preserve_native_parameters() {
         }
         review::validate(result);
     }
+}
+
+#[test]
+fn a_revolve_axis_on_a_cylindrical_face_keeps_its_dependency_and_no_fallback_loss() {
+    let bytes = review::edit(
+        &crate::test_support::fixture("plate-fillet"),
+        |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"][2]["featureType"] = json!("revolve");
+                value["features"][2]["parameters"] = json!([
+                    {"parameterId":"bodyType","value":"SOLID"},
+                    {"parameterId":"operationType","value":"NEW"},
+                    {"parameterId":"entities","queries":[
+                        {"btType":"BTMIndividualSketchRegionQuery-140","featureId":"Base sketch"}]},
+                    {"parameterId":"axis","queries":[{"deterministicIds":["barrel"]}]},
+                    {"parameterId":"revolveType","value":"FULL"}
+                ]);
+            }
+            if path.ends_with("/bodydetails/2.json") {
+                value["bodies"][0]["faces"] = json!([{
+                    "id":"barrel", "loops":[],
+                    "surface":{"type":"CYLINDER","radius":0.004,
+                        "origin":{"x":0.0,"y":-1.0,"z":0.0},
+                        "axis":{"x":1.0,"y":0.0,"z":0.0}}
+                }]);
+            }
+        },
+    );
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "revolve", "{:?}", result.report().losses);
+    assert!(
+        !result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "onshape/history.not-supported"
+                && loss.message.ends_with("subject: Corner round")
+        }),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
 }

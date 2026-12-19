@@ -780,8 +780,14 @@ pub(super) fn validate_dependencies(
                 if leaf_ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
                 }
+                let face_axis = matches!((operation, key), (Operation::Revolve, "axis"));
                 for selected in leaf_ids {
-                    let producer = inputs.producer(ordinal, selected, kind)?;
+                    let producer = match inputs.producer(ordinal, selected, kind) {
+                        Err(reason) if face_axis => inputs
+                            .producer(ordinal, selected, topology::OperandKind::Face)
+                            .map_err(|_| reason)?,
+                        found => found?,
+                    };
                     superseded += explicit
                         .iter()
                         .filter(|named| {
