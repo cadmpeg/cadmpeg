@@ -1360,6 +1360,32 @@ fn a_point_handle_tail_can_end_with_a_zero_word() {
     assert_eq!(reader.p, end);
 }
 
+/// A point handle's tail can end, after the point, with zero bytes up to the stream's end.
+#[test]
+fn a_point_handle_tail_can_end_with_zero_bytes_at_the_stream_end() {
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[1, 0]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&M12345);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&18000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0xff; 4]);
+    put_f64s(&mut bytes, &[0.015, 0.015, -0.022]);
+    bytes.extend_from_slice(&[0; 6]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
+    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
+    let V::List(items) = tail else {
+        panic!("a list");
+    };
+    assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
+    assert_eq!(reader.p, bytes.len());
+}
+
 mod reference_curve;
 
 mod spatial_sketch;
