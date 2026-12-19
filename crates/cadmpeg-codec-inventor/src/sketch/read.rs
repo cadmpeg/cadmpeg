@@ -191,6 +191,9 @@ pub(crate) struct SketchReads {
     pub(crate) sketches: Vec<ReadSketch>,
     pub(crate) partial_sketches: Vec<ReadSketch>,
     pub(crate) entities: Vec<ReadEntity>,
+    /// Curves that projected on a sketch whose other members did not. They
+    /// stay out of `entities`, which is the closed-sketch list.
+    pub(crate) open_entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
     /// The source index of the edge naming selector that names the model edge
     /// each projected curve follows, by the curve's native record id.
@@ -202,9 +205,27 @@ impl SketchReads {
         sketches: Vec::new(),
         partial_sketches: Vec::new(),
         entities: Vec::new(),
+        open_entities: Vec::new(),
         constraints: Vec::new(),
         projected_edges: Vec::new(),
     };
+}
+
+impl SketchReads {
+    /// Closed-sketch curves, plus the curves that projected on an open sketch.
+    pub(crate) fn curve_entities(&self) -> std::borrow::Cow<'_, [ReadEntity]> {
+        if self.open_entities.is_empty() {
+            std::borrow::Cow::Borrowed(&self.entities)
+        } else {
+            std::borrow::Cow::Owned(
+                self.entities
+                    .iter()
+                    .chain(self.open_entities.iter())
+                    .cloned()
+                    .collect(),
+            )
+        }
+    }
 }
 
 /// What one line record is. A degenerate line wins over a carrier conflict.

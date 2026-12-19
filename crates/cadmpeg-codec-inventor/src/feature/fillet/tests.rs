@@ -567,6 +567,8 @@ pub(crate) fn project_inventory_fixture(
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,

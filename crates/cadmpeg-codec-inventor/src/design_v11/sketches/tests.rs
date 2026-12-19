@@ -143,6 +143,7 @@ fn project_reads(
         sketches: vec![ir.sketch.clone()],
         partial_sketches: Vec::new(),
         entities: ir.entities.clone(),
+        open_entities: Vec::new(),
         constraints,
         projected_edges: Vec::new(),
     };

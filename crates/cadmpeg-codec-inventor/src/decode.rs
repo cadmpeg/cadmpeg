@@ -2608,6 +2608,8 @@ fn project_design(
         &crate::feature::ProjectedSketches {
             sketches: &sketches.reads.sketches,
             entities: &sketches.reads.entities,
+            open_sketches: &sketches.reads.partial_sketches,
+            open_entities: &sketches.reads.open_entities,
             profile_bodies: &profile_bodies.bodies,
             result_model: Some(ir),
             result_states,

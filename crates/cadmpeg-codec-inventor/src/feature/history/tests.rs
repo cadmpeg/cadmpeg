@@ -303,6 +303,8 @@ fn projection_orders_history_and_marks_suppression() {
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,
@@ -412,6 +414,8 @@ fn project_work_planes(
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,
@@ -465,6 +469,8 @@ fn projection_writes_browser_work_planes_in_history_order() {
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,

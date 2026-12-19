@@ -194,6 +194,7 @@ fn project_sketched(
         sketches,
         partial_sketches: Vec::new(),
         entities: Vec::new(),
+        open_entities: Vec::new(),
         constraints: Vec::new(),
         projected_edges: Vec::new(),
     };

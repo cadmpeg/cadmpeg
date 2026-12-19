@@ -387,6 +387,7 @@ mod tests {
             }],
             partial_sketches: Vec::new(),
             entities: vec![curve],
+            open_entities: Vec::new(),
             constraints: vec![constraint],
             projected_edges: Vec::new(),
         };
