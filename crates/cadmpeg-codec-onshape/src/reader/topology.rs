@@ -965,7 +965,48 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
             )?;
             unit(cross(axis, sub(mid, center)))?
         }
-        other => return Err(format!("{other} input edges are not supported yet")),
+        "ELLIPSE" => {
+            let center = vector(
+                curve.get("origin").ok_or("ellipse center is missing")?,
+                1000.0,
+            )?;
+            let normal = unit(vector(
+                curve.get("normal").ok_or("ellipse normal is missing")?,
+                1.0,
+            )?)?;
+            let major = unit(vector(
+                curve
+                    .get("majorAxis")
+                    .ok_or("ellipse major axis is missing")?,
+                1.0,
+            )?)?;
+            let radius = |key: &str| {
+                super::number(curve, key)
+                    .ok()
+                    .filter(|r| *r > 0.0)
+                    .map(|r| r * 1000.0)
+                    .ok_or_else(|| format!("ellipse {key} is missing or not positive"))
+            };
+            let (a, b) = (radius("majorRadius")?, radius("minorRadius")?);
+            let minor = cross(normal, major);
+            let offset = sub(mid, center);
+            let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+            let (x, y) = (dot(offset, major), dot(offset, minor));
+            // d/dt (a cos t, b sin t) with cos t = x / a and sin t = y / b.
+            let (along_major, along_minor) = (-a * y / b, b * x / a);
+            unit([0, 1, 2].map(|i| along_major * major[i] + along_minor * minor[i]))?
+        }
+        other => {
+            let mut stored: Vec<&str> = curve
+                .as_object()
+                .map(|fields| fields.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            stored.sort_unstable();
+            return Err(format!(
+                "{other} input edges have no tangent rule; the stored curve fields are [{}]",
+                stored.join(", ")
+            ));
+        }
     };
     Ok(EdgeSample {
         edge: text(edge, "id")?.to_owned(),

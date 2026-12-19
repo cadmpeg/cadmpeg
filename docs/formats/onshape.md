@@ -203,8 +203,15 @@ claim supplies the fallback when the final rollback has no matching ID.
 
 A body-details rollback index that the decoder cannot read charges
 `record.malformed`; features that need rollback topology keep the final STEP
-geometry. An edge whose geometry the decoder cannot sample charges
-`topology.edge-geometry-unsampled`, and the decoder omits that sample. When a
+geometry. The decoder samples `LINE`, `CIRCLE` and `ELLIPSE` edges. A line takes its
+stored direction as the tangent. A circle takes the tangent from its axis and
+the edge midpoint. An ellipse needs `origin`, `normal`, `majorAxis`,
+`majorRadius` and `minorRadius`, with positive radii; the tangent at the
+midpoint is `-a·y/b` along the major axis plus `b·x/a` along `normal × majorAxis`,
+where `(x, y)` are the midpoint coordinates in that frame. An edge whose
+geometry the decoder cannot sample charges `topology.edge-geometry-unsampled`,
+and the decoder omits that sample. The note names the missing field, or for a
+curve type without a tangent rule lists the stored curve fields. When a
 Part Studio has more than one final body and at least one active `NEW` creator
 of type `extrude`, `revolve` or `sweep`, incomplete body bindings charge
 `history.part-not-matched`. The unbound parts keep no part identity or colour.
