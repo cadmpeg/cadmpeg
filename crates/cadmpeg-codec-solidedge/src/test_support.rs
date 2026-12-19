@@ -1141,6 +1141,8 @@ pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
     }
 }
 
+pub(crate) mod scale;
+
 /// The name and links of an assembly copy definition (§9.16).
 pub(crate) fn assembly_copy_body(name: &str, reference: u32, plane: u32) -> Vec<u8> {
     let units: Vec<_> = name.encode_utf16().collect();

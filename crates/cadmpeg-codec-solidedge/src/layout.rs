@@ -1341,6 +1341,41 @@ pub(crate) mod drawing_background_wrapper {
     pub(crate) const SHEET: usize = 8;
 }
 
+/// Byte offsets for the `scale_body` record.
+///
+/// Spec §7.7. Record length 260 B.
+pub(crate) mod scale_body {
+    /// Record length in bytes. Spec §7.7.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 260;
+    /// Offset of `body` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const BODY: usize = 72;
+    /// Offset of `origin` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const ORIGIN: usize = 100;
+    /// Offset of `sx` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const SX: usize = 160;
+    /// Offset of `sy` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const SY: usize = 180;
+    /// Offset of `sz` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const SZ: usize = 200;
+}
+
+/// Byte offsets for the `scale_body_proxy` record.
+///
+/// Spec §7.7. Record length 25 B.
+pub(crate) mod scale_body_proxy {
+    /// Offset of `key` (`u32`, little-endian). Spec §7.7.
+    pub(crate) const KEY: usize = 21;
+}
+
+/// Byte offsets for the `scale_vertex_proxy` record.
+///
+/// Spec §7.7. Record length 160 B.
+pub(crate) mod scale_vertex_proxy {
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §7.7.
+    pub(crate) const POINT: usize = 136;
+}
+
 /// Byte offsets for the `variable_table_header` record.
 ///
 /// Spec §15.1. Record length 8 B.
