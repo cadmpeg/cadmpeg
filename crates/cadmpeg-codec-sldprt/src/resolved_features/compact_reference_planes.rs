@@ -651,6 +651,10 @@ fn trailer_reads(
 /// marker is absent or the second frame does not read. The mark is whether
 /// the rotation is a half turn about the u-axis or the v-axis: one that
 /// negates the normal.
+/// The largest offset, in metres, along the normal that the translation of a
+/// rotated second frame can store.
+const SECOND_TRANSLATION_NORMAL_EPS_M: f64 = 1e-9;
+
 fn second_frame(
     bytes: &[u8],
     layout: &SecondFrameLayout,
@@ -674,7 +678,14 @@ fn second_frame(
         _ => return None,
     };
     let bytes = bytes.get(..form.len)?;
-    (read_vector(bytes, form.translation)? == [0.0; 3]
+    let translation = read_vector(bytes, form.translation)?;
+    // A rotated second frame can move the origin within the sketch plane.
+    let translation_reads = if bytes.get(layout.flag) == Some(&1) {
+        translation[2].abs() <= SECOND_TRANSLATION_NORMAL_EPS_M
+    } else {
+        translation == [0.0; 3]
+    };
+    (translation_reads
         && View::f64_le_at(bytes, form.scale) == Some(1.0)
         && trailer_reads(
             bytes,

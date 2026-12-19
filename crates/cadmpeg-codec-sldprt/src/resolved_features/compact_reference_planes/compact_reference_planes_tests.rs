@@ -359,6 +359,53 @@ fn compact_component_second_frame_keeps_the_first_frame() {
     }
 }
 
+/// A rotated second frame can move the origin within the sketch plane: the
+/// record keeps the first frame as the sketch frame and its inward mark. A
+/// translation off the sketch plane reads no record, and a second frame
+/// without a rotation stores a zero translation.
+#[test]
+fn a_rotated_second_frame_can_translate_within_the_sketch_plane() {
+    let first = component_record([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, -0.005,
+    ]);
+    let expected = (
+        Point3::new(0.0, 5.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    );
+    let record = |second: &[f64]| {
+        let mut payload = first[..119].to_vec();
+        payload.extend([0, 1, 0, u8::from(second.len() == 12)]);
+        for value in second.iter().copied().chain([1.0]) {
+            payload.extend(f64::to_le_bytes(value));
+        }
+        payload.push(0);
+        payload.extend(4u32.to_le_bytes());
+        payload.extend([0xff; 4]);
+        payload.extend([0; 8]);
+        payload
+    };
+    let half_turn = |translation: [f64; 3]| {
+        let mut second = vec![-1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, -1.0];
+        second.extend(translation);
+        second
+    };
+    let placed = |payload: &[u8]| {
+        let index = CompactReferencePlaneIndex::new(payload);
+        let frame = index.profile_component_frame(0, 0, payload.len());
+        (frame, index.inward_normal([0, 0, payload.len()], expected))
+    };
+    assert_eq!(
+        placed(&record(&half_turn([-0.11, 0.0, 0.0]))),
+        (Some(expected), true)
+    );
+    assert_eq!(
+        placed(&record(&half_turn([0.0, 0.0, 0.002]))),
+        (None, false)
+    );
+    assert_eq!(placed(&record(&[-0.11, 0.0, 0.0])), (None, false));
+}
+
 /// Two profiles on the same frame, one whose record turns it by a half turn
 /// and one whose record does not, each read the mark of their own record.
 #[test]
