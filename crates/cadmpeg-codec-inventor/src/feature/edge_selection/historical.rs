@@ -19,9 +19,9 @@ use crate::pmdc::{state_content_header, u32_list_with_context, Cursor, PmDcRefer
 
 mod state;
 
-/// The largest generator array that a direct edge selector stores.
+/// The largest generator array that the reader admits in a direct edge selector.
 // resource-cap: MAX_SELECTOR_GENERATORS = 1
-const MAX_SELECTOR_GENERATORS: usize = 4;
+const MAX_SELECTOR_GENERATORS: usize = 5;
 
 #[derive(Clone, Debug)]
 pub(in crate::feature) struct StoredSelector {
@@ -137,9 +137,6 @@ pub(in crate::feature) struct SelectedEdge {
     pub(in crate::feature) owner: i64,
     /// Number of matched owners, all with the same geometry.
     pub(in crate::feature) owners: usize,
-    /// Length of the generator array of the selector.
-    pub(in crate::feature) generators: usize,
-    pub(in crate::feature) secondary: usize,
     pub(in crate::feature) item: u32,
     pub(in crate::feature) geometry: EdgeGeometry,
     /// Entity indexes of the two faces that use the owner, when the edge has
@@ -243,8 +240,6 @@ pub(in crate::feature) fn selected(
             SelectedEdge {
                 owner,
                 owners: owners.len(),
-                generators: selector.generators.len(),
-                secondary: selector.secondary.len(),
                 item,
                 geometry,
                 faces: if owners.len() == 1 {
@@ -656,33 +651,6 @@ fn features_selecting(operations: &Operations, ids: &HashSet<HistoricalEdgeId>) 
         .count()
 }
 
-pub(super) fn input_state_losses(
-    inventory: &crate::feature::FeatureInventory,
-    operations: &Operations,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let ids = Joins::of(inventory).ids(Some(false), |_| true);
-    let count = operations
-        .values()
-        .filter(|operation| {
-            matches!(
-                operation,
-                Operation::Fillet { .. } | Operation::Chamfer { .. }
-            ) && operation
-                .edges()
-                .into_iter()
-                .flat_map(EdgeRead::input_edges)
-                .any(|edge| ids.contains(&edge.id))
-        })
-        .count();
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeInputStateAssumed.note(format!(
-            "{count} feature(s) use matched edge revisions that no history state confirms as input edges; the selection assumes that each revision belongs to the body before the selecting feature."
-        ))]
-    }
-}
-
 /// One note counting the features that select a named edge that the state
 /// before the feature holds in several pieces.
 pub(super) fn pieces_losses(
@@ -719,27 +687,6 @@ pub(super) fn ambiguous_owner_losses(
     }
 }
 
-/// Longest generator array whose selector has no assumption about the extra
-/// generators.
-const PLAIN_SELECTOR_GENERATORS: usize = 2;
-
-/// One note counting the features that select an edge through a
-/// selector with more than two generators.
-pub(super) fn generator_losses(
-    inventory: &crate::feature::FeatureInventory,
-    operations: &Operations,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features_selecting(
-        operations,
-        &Joins::of(inventory).ids(None, |edge| edge.generators > PLAIN_SELECTOR_GENERATORS),
-    );
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeSelectorGeneratorsAssumed.note(format!("{count} feature(s) select an input edge through a selector with three or four generators; the selection assumes that the extra generators do not change the matched edge."))]
-    }
-}
-
 /// One note counting the features that select an input edge whose geometry
 /// samples the fitted spline approximation of a procedural carrier.
 pub(super) fn fitted_losses(
@@ -754,21 +701,6 @@ pub(super) fn fitted_losses(
         Vec::new()
     } else {
         vec![crate::loss::InventorLossCode::FeatureEdgeSampleFitted.note(format!("{count} feature(s) select an input edge on a procedural carrier; the interior point and tangent of its witness come from the stored spline approximation, which is within the stored fit tolerance of the carrier."))]
-    }
-}
-
-pub(super) fn secondary_losses(
-    inventory: &crate::feature::FeatureInventory,
-    operations: &Operations,
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let count = features_selecting(
-        operations,
-        &Joins::of(inventory).ids(None, |edge| edge.secondary > 0),
-    );
-    if count == 0 {
-        Vec::new()
-    } else {
-        vec![crate::loss::InventorLossCode::FeatureEdgeSelectorSecondaryAssumed.note(format!("{count} feature(s) select an input edge through a selector with secondary names; the selection assumes that these names do not change the source-index and key join to the matched edge."))]
     }
 }
 

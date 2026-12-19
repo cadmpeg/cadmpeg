@@ -128,16 +128,10 @@ pub(crate) enum InventorLossCode {
     FeatureFilletEmptyEdgeSetsOmitted,
     /// A fillet omits edge items with empty index-reference lists beside listed items of an edge set.
     FeatureFilletEmptyEdgeItemsOmitted,
-    /// An edge-treatment input edge assumes that its matched revision belongs to the body before the selecting feature.
-    FeatureEdgeInputStateAssumed,
     /// An edge treatment selects a named edge that the body before the feature holds in several pieces.
     FeatureEdgeInputStatePieces,
     /// An edge-treatment input edge has several matched owners of identical geometry.
     FeatureEdgeOwnerIdenticalGeometry,
-    /// An input edge rests on the assumption that extra selector generators do not change it.
-    FeatureEdgeSelectorGeneratorsAssumed,
-    /// An input edge assumes that secondary names preserve the matching pair join.
-    FeatureEdgeSelectorSecondaryAssumed,
     /// An input edge witness samples the fitted spline approximation of a procedural carrier.
     FeatureEdgeSampleFitted,
     /// An input edge join reads a matching attribute whose qualifier is not zero.
@@ -677,13 +671,8 @@ impl InventorLossCode {
             Self::FeatureEdgeSelectionNative => "feature.edge-selection-native",
             Self::FeatureFilletEmptyEdgeSetsOmitted => "feature.fillet-empty-edge-sets-omitted",
             Self::FeatureFilletEmptyEdgeItemsOmitted => "feature.fillet-empty-edge-items-omitted",
-            Self::FeatureEdgeInputStateAssumed => "feature.edge-input-state-assumed",
             Self::FeatureEdgeInputStatePieces => "feature.edge-input-state-pieces",
             Self::FeatureEdgeOwnerIdenticalGeometry => "feature.edge-owner-identical-geometry",
-            Self::FeatureEdgeSelectorGeneratorsAssumed => {
-                "feature.edge-selector-generators-assumed"
-            }
-            Self::FeatureEdgeSelectorSecondaryAssumed => "feature.edge-selector-secondary-assumed",
             Self::FeatureEdgeSampleFitted => "feature.edge-sample-fitted",
             Self::FeatureEdgeMatchQualifierAssumed => "feature.edge-match-qualifier-assumed",
             Self::FeatureEdgeSweepTailAssumed => "feature.edge-sweep-tail-assumed",
@@ -965,14 +954,11 @@ impl InventorLossCode {
             | Self::FeatureEdgeSelectionNative
             | Self::FeatureFilletEmptyEdgeSetsOmitted
             | Self::FeatureFilletEmptyEdgeItemsOmitted
-            | Self::FeatureEdgeInputStateAssumed
             | Self::FeatureEdgeInputStatePieces
             | Self::FeatureEdgeOwnerIdenticalGeometry
-            | Self::FeatureEdgeSelectorSecondaryAssumed
             | Self::FeatureEdgeSampleFitted
             | Self::FeatureEdgeMatchQualifierAssumed
             | Self::FeatureEdgeSweepTailAssumed
-            | Self::FeatureEdgeSelectorGeneratorsAssumed
             | Self::FeatureMoveFaceSelectionNative
             | Self::FeatureFaceJoinThreadRatioNonfinite
             | Self::FeatureFaceJoinThreadToleranceAssumed
@@ -1269,11 +1255,8 @@ mod tests {
                 "feature.edge-selection-native",
                 "feature.fillet-empty-edge-sets-omitted",
                 "feature.fillet-empty-edge-items-omitted",
-                "feature.edge-input-state-assumed",
                 "feature.edge-input-state-pieces",
                 "feature.edge-owner-identical-geometry",
-                "feature.edge-selector-generators-assumed",
-                "feature.edge-selector-secondary-assumed",
                 "feature.edge-sample-fitted",
                 "feature.edge-match-qualifier-assumed",
                 "feature.edge-sweep-tail-assumed",
