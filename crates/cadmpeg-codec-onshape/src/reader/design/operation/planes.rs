@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::selection::NativeOwner;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use serde_json::Value;
+
 use super::{
     picks, BTreeMap, Construction, ConstructionInput, Context, Datum, DatumElement,
-    FeatureOperation, InputReference, InputRole, NativeOptions, Reading, Refusal, Relation, Source,
-    Subject,
+    FeatureOperation, InputReference, InputRole, NativeOptions, PlaneValue, Read, Reading, Refusal,
+    Relation, Source, Subject,
 };
 
 /// The `cPlane` parameters that size the display of the plane.
@@ -25,8 +30,134 @@ pub(super) fn display_settings(source: &Source<'_>) -> NativeOptions {
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     super::distinct_parameters(source.record)?;
     let kind = source.tag("cplaneType").unwrap_or("<missing>");
-    let result = construction(source, context, kind);
+    let result = match helix_point(source, context) {
+        Ok(Some(operation)) => Ok(operation),
+        Ok(None) => construction(source, context, kind),
+        Err(refusal) => Err(refusal),
+    };
     result.map_err(|reason| Refusal::form(format!("cplaneType {kind}: {reason}")))
+}
+
+/// A plane perpendicular to the curve of an earlier helix at its end vertex, which the
+/// helix operation names (`CURVE_POINT`). The plane value is the frame that a sketch on the
+/// plane stores, when the history proves it against the helix end point and tangent.
+fn helix_point(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<Option<FeatureOperation>> {
+    if source.tag("cplaneType") != Some("CURVE_POINT") {
+        return Ok(None);
+    }
+    let mut helix_native: Option<String> = None;
+    let (mut vertex, mut edge): (Option<String>, Option<String>) = (None, None);
+    for query in crate::reader::features::queries(source.record, "entities")? {
+        let leaves = crate::reader::query::resolved_leaves(query)?;
+        let [leaf] = leaves.as_slice() else {
+            return Ok(None);
+        };
+        let Some([operation]) = leaf
+            .get("operationId")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        else {
+            return Ok(None);
+        };
+        let Some(native) = operation
+            .as_str()
+            .and_then(|id| id.strip_suffix(".opHelix"))
+        else {
+            return Ok(None);
+        };
+        if helix_native.get_or_insert_with(|| native.to_owned()) != native {
+            return Ok(None);
+        }
+        let ids = crate::reader::rows(query, "deterministicIds")?;
+        let [id] = ids else {
+            return Err("a helix selection needs one deterministic id".into());
+        };
+        let id = id.as_str().ok_or("a helix selection id is not a string")?;
+        let slot = match leaf.get("entityType").and_then(Value::as_str) {
+            Some("VERTEX") if leaf.get("dummyParameter").and_then(Value::as_f64) == Some(1.0) => {
+                &mut vertex
+            }
+            Some("EDGE") => &mut edge,
+            _ => return Ok(None),
+        };
+        if slot.replace(id.to_owned()).is_some() {
+            return Ok(None);
+        }
+    }
+    let (Some(native), Some(vertex), Some(edge)) = (helix_native, vertex, edge) else {
+        return Ok(None);
+    };
+    for flag in ["flipNormal", "flipAlignment"] {
+        if source.flag(flag)? {
+            return Err(format!("{flag} needs an oriented construction frame").into());
+        }
+    }
+    let feature = crate::reader::id("feature", &native);
+    let helix = context
+        .sources
+        .features
+        .iter()
+        .find(|s| {
+            s.id == feature
+                && s.kind() == Some("helix")
+                && s.ordinal < source.ordinal
+                && s.suppressed != Some(true)
+        })
+        .ok_or("the selected helix is not an earlier active feature")?;
+    super::helix::decode(helix, context)
+        .map_err(|refusal| Refusal::form(format!("the selected helix is unresolved: {refusal}")))?;
+    let owner =
+        NativeOwner::Feature(FeatureId::mint(feature).map_err(|_| "invalid helix feature")?);
+    let input = |id: &str, relation| -> Reading<ConstructionInput> {
+        Ok(ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation,
+            }),
+            reference: Some(InputReference::Picks(picks::selection(vec![
+                picks::native(id, Some(owner.clone()))?,
+            ])?)),
+            value: None,
+            reversed: None,
+        })
+    };
+    let inputs = vec![
+        input(&edge, Relation::Perpendicular)?,
+        input(&vertex, Relation::Coincident)?,
+    ];
+    let axis = |axis: [f64; 3]| {
+        FiniteVector3::new(axis.into())
+            .and_then(UnitVector3::normalized_nonzero)
+            .ok_or("the plane frame is degenerate")
+    };
+    let resolved = match &source.read {
+        Read::Plane(plane) => Some(PlaneValue {
+            origin: FinitePoint3::new(plane.support.origin.into())
+                .ok_or("the plane frame is degenerate")?,
+            normal: axis(plane.support.normal)?,
+            x_axis: axis(plane.support.u_axis)?,
+        }),
+        _ => None,
+    };
+    source
+        .usage
+        .account(&["cplaneType", "entities", "flipNormal", "flipAlignment"]);
+    Ok(Some(FeatureOperation::Datum(Box::new(Datum {
+        element: DatumElement::Plane(Construction {
+            inputs,
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved,
+            resolved_in: BTreeMap::new(),
+        }),
+        link: None,
+        native_options: NativeOptions::new(),
+        source_settings: display_settings(source),
+    }))))
 }
 
 fn construction(

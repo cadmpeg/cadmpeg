@@ -651,6 +651,7 @@ pub(super) fn validate_dependencies(
             Operation::Hole => key == "scope" || key == hole_profile,
             Operation::StoredGeometry
             | Operation::Variable
+            | Operation::Helix
             | Operation::Cut
             | Operation::Native => false,
         };
@@ -670,6 +671,7 @@ pub(super) fn validate_dependencies(
                         push_unique(&mut identities.operation_ids, full);
                         let native = full
                             .strip_suffix(".wireOp")
+                            .or_else(|| full.strip_suffix(".opHelix"))
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
@@ -1175,6 +1177,7 @@ pub(super) fn map(
             Ok(Operation::Extrude { end })
         }
         "sweep" => super::sweep::map(feature, inputs),
+        "helix" => Ok(Operation::Helix),
         "revolve" => {
             if value(feature, "bodyType") != Some("SOLID") {
                 return Err("non-solid revolves are not supported yet".into());

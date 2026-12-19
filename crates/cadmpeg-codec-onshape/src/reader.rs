@@ -9,6 +9,7 @@ mod design;
 pub(super) mod expression;
 pub(super) mod external;
 mod features;
+mod helix;
 mod history;
 mod intersection;
 mod operation;
