@@ -5874,6 +5874,14 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
         skip_tail_handle(r, count_at.unwrap_or(l2))?;
         return Ok(V::from(p));
     }
+    if let Some(end) = tail_handle_end(r)? {
+        // Three u16 and u16 `0`, a third handle (a 3D plane's) and zero bytes up to the next
+        // dimension.
+        r.skip(DIM_TAIL_WORDS);
+        r.ptr(None)?;
+        r.p = end;
+        return Ok(V::from(p));
+    }
     for l2 in [32_usize, 34, 36] {
         let w = r.pu16(r.p + l2)?;
         if known_tag(r, w) || (w == 0xffff && r.eq(r.p + l2 + 2, &[1, 0])) {
@@ -5883,6 +5891,40 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(l);
     Ok(V::from(p))
+}
+
+/// The bytes of a dimension tail's three u16 and u16 `0` before its third handle.
+const DIM_TAIL_WORDS: usize = 8;
+/// The most zero bytes between a dimension tail's third handle and the next dimension.
+const DIM_TAIL_HANDLE_ZEROS: usize = 64;
+
+/// The end of a dimension tail whose three u16 and u16 `0` are followed by a third handle
+/// object (declared or tagged) and zero bytes up to the next dimension.
+fn tail_handle_end(r: &Reader<'_>) -> Res<Option<usize>> {
+    let at = r.p + DIM_TAIL_WORDS;
+    if !r.zeros(at - 2, 2) || !objat(r, at) {
+        return Ok(None);
+    }
+    let body_end = if r.pu16(at)? == 0xffff {
+        let len = usize::from(r.pu16(at + 4)?);
+        if !r.slice(at + 6, len).ends_with(b"Handle") {
+            return Ok(None);
+        }
+        at + 6 + len + HANDLE_BODY
+    } else if r.tagged_class_at(at).is_some_and(|c| c.ends_with("Handle")) {
+        at + 2 + HANDLE_BODY
+    } else {
+        return Ok(None);
+    };
+    for z in 0..=DIM_TAIL_HANDLE_ZEROS {
+        if !r.zeros(body_end, z) {
+            break;
+        }
+        if isdim(r, body_end + z)? {
+            return Ok(Some(body_end + z));
+        }
+    }
+    Ok(None)
 }
 
 /// Moves past a dimension's `len`-byte tail; a handle object at its start (an arc length
