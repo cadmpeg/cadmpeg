@@ -36,6 +36,9 @@ pub(crate) mod text;
 use point_tail::PointPairedAssociation;
 
 const EPS_SKETCH_LINE_CARRIER_MATCHES_E10: f64 = 1.0e-10;
+/// Largest perpendicular distance, in internal centimetres, at which an
+/// endpoint lies on a line carrier. It equals the kernel linear tolerance.
+const EPS_SKETCH_LINE_ON_CARRIER_CM: f64 = 1.0e-6;
 const EPS_SKETCH_PROJECT_PLACEMENT_E10: f64 = 1.0e-10;
 /// Largest distance, in internal centimetres, between an arc end point and the
 /// stored circle. It equals the kernel linear tolerance, so the projected arc
@@ -3856,6 +3859,46 @@ fn read_placed_geometry(
     }
 }
 
+/// Whether both endpoints are within the kernel linear tolerance of the
+/// infinite carrier. A non-finite or overflowing distance does not agree;
+/// the scale-free test remains the check at those magnitudes.
+fn endpoints_lie_on_carrier(
+    origin: [f64; 2],
+    direction: [f64; 2],
+    start: [f64; 2],
+    end: [f64; 2],
+) -> bool {
+    let scale = direction[0].abs().max(direction[1].abs());
+    if !scale.is_finite() || scale == 0.0 {
+        return false;
+    }
+    let dx = direction[0] / scale;
+    let dy = direction[1] / scale;
+    let length = dx.hypot(dy);
+    if !length.is_finite() || length == 0.0 {
+        return false;
+    }
+    let distance = |point: [f64; 2]| -> Option<f64> {
+        let ox = point[0] - origin[0];
+        let oy = point[1] - origin[1];
+        if !ox.is_finite() || !oy.is_finite() {
+            return None;
+        }
+        let cross = dx.mul_add(oy, -(dy * ox));
+        if !cross.is_finite() {
+            return None;
+        }
+        let distance = cross.abs() / length;
+        distance.is_finite().then_some(distance)
+    };
+    match (distance(start), distance(end)) {
+        (Some(start), Some(end)) => {
+            start <= EPS_SKETCH_LINE_ON_CARRIER_CM && end <= EPS_SKETCH_LINE_ON_CARRIER_CM
+        }
+        _ => false,
+    }
+}
+
 fn line_carrier_matches(
     origin: [f64; 2],
     direction: [f64; 2],
@@ -3878,6 +3921,12 @@ fn line_carrier_matches(
     let parallel_error = (unit.x * span.y - unit.y * span.x).abs();
     if parallel_error > EPS_SKETCH_LINE_CARRIER_MATCHES_E10 {
         return false;
+    }
+    // A parallel span whose endpoints lie inside the kernel linear tolerance
+    // is the same segment as the carrier. The scale-free ratio below rejects
+    // that segment when the span is short relative to a still-tiny offset.
+    if endpoints_lie_on_carrier(origin, direction, start, end) {
+        return true;
     }
     let from_origin = Vector3::new(start[0] - origin[0], start[1] - origin[1], 0.0);
     if !from_origin.x.is_finite() || !from_origin.y.is_finite() {
@@ -6480,6 +6529,31 @@ pub(crate) mod tests {
                 .prefix_present
         );
     }
+    #[test]
+    fn a_parallel_endpoint_inside_kernel_tolerance_lies_on_the_carrier() {
+        // Span 2 cm, offset 1e-8 cm. The scale-free ratio is 5e-9.
+        assert!(super::line_carrier_matches(
+            [0.0, 1.0e-8],
+            [1.0, 0.0],
+            [0.0, 0.0],
+            [2.0, 0.0],
+        ));
+        assert!(!super::line_carrier_matches(
+            [0.0, 1.0e-4],
+            [1.0, 0.0],
+            [0.0, 0.0],
+            [2.0, 0.0],
+        ));
+        // A right angle stays a disagreement when the segment is shorter than
+        // the kernel tolerance.
+        assert!(!super::line_carrier_matches(
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 0.0],
+            [0.0, 1.0e-8],
+        ));
+    }
+
     #[test]
     fn large_collinear_sketch_carrier_matches() {
         assert!(super::line_carrier_matches(
