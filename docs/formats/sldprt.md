@@ -4759,15 +4759,15 @@ names; treat them as sensitive.
 This inventory describes the carriers documented in this specification. It is
 not a claim that all carriers occur in each committed corpus file.
 
-| Carrier | Fields and identifying content | Planned handling |
+| Carrier | Fields and identifying content | Handling |
 | --- | --- | --- |
 | `SummaryInformation`, with optional `\005` prefix | title, subject, author, keywords, comments, template, last author, revision, timestamps, thumbnail | neutral typed values; remove thumbnail |
 | `DocumentSummaryInformation`, with optional `\005` prefix | category, manager, company, document parts, custom property dictionary and values | neutral typed values and names |
-| `ISolidWorksInformation`, `docProps/ISolidWorksInformation.xml` | default names, expressions, saved values | inspect dependencies before replacement |
-| `docProps/custom.xml`, `Config-N-Properties`, `docProps/Config-N-Properties.xml`, `Contents/CusProps` | document and configuration names, custom values, formula companions | preserve namespace and types; report formulas that cannot be replaced safely |
-| ResolvedFeatures, assembly component records, `moExtObject_c` / `moCStringHandle_c` | component and derived-part paths, user directory names | relative reference names with collision checks |
+| `ISolidWorksInformation`, `docProps/ISolidWorksInformation.xml` | default names, expressions, saved values | blank supported compound XML strings; names and dependencies remain unchecked (§9.3) |
+| `docProps/custom.xml`, `Config-N-Properties`, `docProps/Config-N-Properties.xml`, `Contents/CusProps` | document and configuration names, custom values, formula companions | blank supported compound XML strings; formulas and other content remain unchecked (§9.3) |
+| ResolvedFeatures, assembly component records, `moExtObject_c` / `moCStringHandle_c` | component and derived-part paths, user directory names | retain and report unchecked until dependency safety is established |
 | linked design tables and OLE items | workbook paths and embedded workbook content | inspect links and embedded content separately |
-| preview, display and thumbnail carriers | rendered labels and visible personal data | remove preview data |
+| preview, display and thumbnail carriers | rendered labels and visible personal data | retain and report unchecked until format and allocation safety is established |
 | history, journal and feature text | feature names, comments, equations and annotations | report each unchecked record; preserve feature behavior |
 | container directory and record headers | storage names, system identifier, CLSID, timestamps; possible user or machine text in opaque records | neutral documented metadata only; report opaque records |
 | free sectors, stream slack and unused directory entries | stale content | rebuild allocation before a clean verdict |
@@ -4790,3 +4790,24 @@ and after rewriting with cadmpeg. Property values are excluded from that
 comparison. A failed decode or a changed construction program refuses the copy.
 Byte preservation of model streams is a separate check, not a substitute for
 that decode comparison. The first slice has no clean verdict.
+
+### 9.3 XML carrier slice
+
+For compound containers, we blank UTF-8 XML string text in the named property
+streams from §9.1. We retain stream byte lengths, XML element types, attributes,
+property names and all bytes outside the selected text ranges. We accept the
+`Properties` and `ConfigProperties` roots and the `docPropsVTypes` string types
+`lpstr`, `lpwstr` and `bstr`. We retain formulas, other value types, CDATA,
+unsupported encodings and malformed XML and report them as unchecked. XML
+names, dependencies, comments and other content remain unchecked. Block-envelope
+XML is not patched by this slice.
+
+We retain PID 0 dictionaries because the scrubber cannot prove that opaque
+design records do not read a property by name. We retain reference paths:
+changing a path can sever a construction dependency. We retain preview carriers
+because their format and independent allocation are not established here.
+These carriers remain unchecked; this slice does not certify them as safe.
+No model stream is changed. The decoded geometry and design comparison remains
+mandatory before the CLI writes a copy. We set `clean` from an empty `unchecked`
+list. Container headers, slack and free sectors still prevent a clean verdict
+for the supported compound input path.

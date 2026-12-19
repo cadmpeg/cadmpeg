@@ -15,7 +15,7 @@ use crate::layout::{
 /// An audit that deliberately excludes source values.
 #[derive(Debug, Serialize)]
 pub struct ScrubReport {
-    /// This slice cannot certify a file clean.
+    /// True only when no unchecked content remains.
     pub clean: bool,
     /// Changed field addresses.
     pub changed: Vec<String>,
@@ -41,11 +41,25 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
             continue;
         };
         let name = stream.path();
+        if xml_carrier(name) {
+            let original = snapshot.open(&ctx, stream)?;
+            let mut patched = original.window().to_vec();
+            xml_properties(&ctx, &mut patched, name, &mut report);
+            let mut offset = 0;
+            for chunk in snapshot.stream_chunks(stream)? {
+                let end = offset + chunk.window().len();
+                output[chunk.start()..chunk.end()].copy_from_slice(&patched[offset..end]);
+                offset = end;
+            }
+            continue;
+        }
         if !matches!(
             name.trim_start_matches('\u{5}'),
             "SummaryInformation" | "DocumentSummaryInformation"
         ) {
-            report.unchecked.push(name.into());
+            report.unchecked.push(format!(
+                "{name}: opaque carrier; reference paths and preview format not proven safe"
+            ));
             continue;
         }
         let original = snapshot.open(&ctx, stream)?;
@@ -68,6 +82,7 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
             .unchecked
             .push(format!("{name}: header and unused bytes"));
     }
+    report.clean = report.unchecked.is_empty();
     Ok((output, report))
 }
 
@@ -177,7 +192,9 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
             let value = set.get_mut(offset..next)?;
             let field = format!("{name}: section {section}: PID {pid}");
             if pid == 0 {
-                report.unchecked.push(format!("{field}: dictionary"));
+                report.unchecked.push(format!(
+                    "{field}: dictionary; design name dependencies not proven absent"
+                ));
                 continue;
             }
             if pid == 1 {
@@ -229,3 +246,93 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
     }
     Some(())
 }
+
+fn xml_carrier(name: &str) -> bool {
+    matches!(
+        name,
+        "ISolidWorksInformation"
+            | "docProps/ISolidWorksInformation.xml"
+            | "docProps/custom.xml"
+            | "Contents/CusProps"
+    ) || name
+        .strip_prefix("docProps/")
+        .unwrap_or(name)
+        .strip_prefix("Config-")
+        .and_then(|name| {
+            name.strip_suffix("-Properties.xml")
+                .or_else(|| name.strip_suffix("-Properties"))
+        })
+        .is_some_and(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report: &mut ScrubReport) {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        report
+            .unchecked
+            .push(format!("{name}: unsupported XML encoding"));
+        return;
+    };
+    let Ok(document) = ctx.parse_xml(text, "scrub property XML") else {
+        report.unchecked.push(format!("{name}: malformed XML"));
+        return;
+    };
+    let root = document.root_element();
+    if !matches!(root.tag_name().name(), "Properties" | "ConfigProperties") {
+        report
+            .unchecked
+            .push(format!("{name}: unsupported XML root"));
+        return;
+    }
+    let mut ranges = Vec::new();
+    for property in document
+        .descendants()
+        .filter(|node| node.is_element() && node.tag_name().name() == "property")
+    {
+        let mut values = property.children().filter(roxmltree::Node::is_element);
+        let value = values.next();
+        let equation = property.attributes().any(|attribute| {
+            !matches!(attribute.name(), "name" | "pid" | "fmtid" | "IsEquation")
+                || (attribute.name() == "IsEquation" && attribute.value() != "False")
+        });
+        let Some(value) = value.filter(|_| !equation && values.next().is_none()) else {
+            report
+                .unchecked
+                .push(format!("{name}: XML formula or unsupported property"));
+            continue;
+        };
+        if value.tag_name().namespace()
+            != Some("http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes")
+            || !matches!(value.tag_name().name(), "lpstr" | "lpwstr" | "bstr")
+            || value.attributes().len() != 0
+            || value.children().any(|node| !node.is_text())
+        {
+            report
+                .unchecked
+                .push(format!("{name}: unsupported XML value"));
+            continue;
+        }
+        for node in value.children() {
+            let range = node.range();
+            if text[range.clone()].contains(['<', '>']) {
+                report.unchecked.push(format!("{name}: XML CDATA retained"));
+            } else {
+                ranges.push(range);
+            }
+        }
+    }
+    drop(document);
+    for range in ranges {
+        if bytes[range.clone()].iter().any(|byte| *byte != b' ') {
+            bytes[range].fill(b' ');
+            report.changed.push(format!("{name}: XML string value"));
+        }
+    }
+    report
+        .unchecked
+        .push(format!("{name}: XML names, dependencies and other content"));
+}
+
+#[cfg(test)]
+mod tests;
