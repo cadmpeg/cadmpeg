@@ -222,9 +222,9 @@ label counted UTF-16LE = "DCx"
 trailer u16 = 1
 ```
 
-The record ends after the trailer. From segment major version 16 to segment major version 27 the fields from header_value through related_count occupy 50 bytes. From segment major version 28 the flags_extension field makes them occupy 54 bytes. Occurrence identifiers are document-local values and are not required to be dense.
+The record ends after the trailer. From segment major version 15 to segment major version 27 the fields from header_value through related_count occupy 50 bytes. From segment major version 28 the flags_extension field makes them occupy 54 bytes. Occurrence identifiers are document-local values and are not required to be dense.
 
-Before segment major version 16, assembly records contain u32 version words between their field groups. The version words have fixed values. An occurrence record of these versions contains:
+Before segment major version 15, assembly records contain u32 version words between their field groups. The version words have fixed values. An occurrence record of these versions contains:
 
 ```text
 header_value u32
@@ -261,7 +261,7 @@ An `AmGraphics` record with type identifier `a26371cad011b2d30008bfbb21eddc09` o
 
 The active placement branch continues with u8 branch, u8 graphics state, u32 occurrence identifier, counted UTF-16LE label `"GRx"`, u16 invariant 1, u32 graphics index, u32 object reference, and the occurrence identifier again. Both occurrence-identifier fields are equal. The remaining branch-specific suffix is retained. A placement joins an occurrence through the exact occurrence identifier.
 
-Before segment major version 16, a placement record adds three version words and a graphics offset. The u32 version word 6 follows the header identifier. The u32 version word 19 follows the u8 state and precedes the transform. After the u16 invariant 1, the active branch stores the u32 version word 18 and a u32 graphics offset before the graphics index. The graphics offset equals the payload offset of the graphics offset field.
+Before segment major version 15, a placement record adds three version words and a graphics offset. The u32 version word 6 follows the header identifier. The u32 version word 19 follows the u8 state and precedes the transform. After the u16 invariant 1, the active branch stores the u32 version word 18 and a u32 graphics offset before the graphics index. The graphics offset equals the payload offset of the graphics offset field.
 
 The related references of an `AmDc` occurrence are record references (section 4). They select occurrence state records of type `614d8790d011f8d10008cabc0663dc09` in the same segment. A state record starts with:
 
@@ -272,7 +272,7 @@ next_reference u32
 flags u32
 ```
 
-Before segment major version 16, the u32 version word 6 follows `header_id`, and the u32 version word 18 follows `flags`. The remaining bytes of a state record are retained. Flag bit `0x02000000` marks the occurrence as grounded. An occurrence is grounded when a state record that its related references select has this bit set.
+Before segment major version 15, the u32 version word 6 follows `header_id`, and the u32 version word 18 follows `flags`. The remaining bytes of a state record are retained. Flag bit `0x02000000` marks the occurrence as grounded. An occurrence is grounded when a state record that its related references select has this bit set.
 
 The `DesignViewSegment` stores one representation record of type `41a2c29dd211cc99a0002aa976d456c9` for each design-view representation. Its payload starts with:
 
@@ -287,14 +287,14 @@ member_metadata u32[2] when member_count is nonzero
 member_references u32[member_count]
 ```
 
-Before segment major version 16, the u32 version word 6 follows `kind`. The remaining bytes of a representation record are retained. The member references are record references (section 4) to records of the same segment. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
+Before segment major version 15, the u32 version word 6 follows `kind`. The remaining bytes of a representation record are retained. The member references are record references (section 4) to records of the same segment. The active representation of an assembly is the one representation record whose name equals the active design-view name of the `UFRxDoc` header. When no representation record or more than one representation record has that name, no representation is active and no occurrence is hidden. Each representation lists its own members, so a visibility-off record that the user makes in one representation is a member of that representation only.
 
 A visibility-off record has type `2123c271d21187a9a0002ea976d456c9`. Its payload starts with:
 
 ```text
 header_value u32
 kind u16
-version_word u32 = 6  before segment major version 16
+version_word u32 = 6  before segment major version 15
 ```
 
 A segment that stores the key list inline continues with:
@@ -450,7 +450,7 @@ terminal_reference u32
 padding bytes[8] = 0
 ```
 
-Segment major version 10 and below use a 51-byte compact payload:
+Segment major versions 11 and below use a 51-byte compact payload:
 
 ```text
 header_value u32
@@ -463,7 +463,20 @@ state u8
 terminal_reference u32
 ```
 
-Segment major versions 11 through 14 store the compact fields and a u32 record reference `state_reference` between `state` and `terminal_reference`. The payload is then 55 bytes.
+Segment major versions 12 through 14 store the compact fields and a u32 record reference `state_reference` between `state` and `terminal_reference`. The payload is then 55 bytes.
+
+Segment major version 15 stores no `legacy_value` word and stores the `state_reference` between `state` and `terminal_reference`. Its 51-byte payload contains:
+
+```text
+header_value u32
+header_id u16
+material_reference u32
+rendering_style_reference u32
+related_references u32[7]
+state u8
+state_reference u32
+terminal_reference u32
+```
 
 The `PmApp` record references are record references (section 4).
 
@@ -506,7 +519,7 @@ key u32
 values u32[2]
 ```
 
-Segment major versions 14 and below add 4-byte values to this payload: one u32 after `header_id`, one u32 after `state`, two u32 values after `visibility_state`, and one u32 after `bounds`. Segment major version 10 and below store one u32 value after `key` in place of `values`.
+Segment major versions 13 and 14 add 4-byte values to this payload: one u32 after `header_id`, one u32 after `state`, two u32 values after `visibility_state`, and one u32 after `bounds`. Segment major versions 12 and below add the same 4-byte values and store one u32 value after `key` in place of `values`.
 
 The `key` is the graphics face's Design-join key. It joins the face to the unique transferred ASM face whose `face.chunk[1]` has the same nonnegative value. Graphics face records with keys absent from the transferred B-rep do not bind active topology.
 

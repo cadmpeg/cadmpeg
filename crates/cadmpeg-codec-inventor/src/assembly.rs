@@ -66,7 +66,7 @@ const GROUNDED_FLAGS_BIT: u32 = 0x0200_0000;
 /// instance records and whose placement records store no graphics label.
 const LAST_COMPONENT_INSTANCE_MAJOR: u8 = 10;
 /// The first segment major version whose assembly records store no version words.
-const FIRST_MAJOR_WITHOUT_VERSION_WORDS: u8 = 16;
+const FIRST_MAJOR_WITHOUT_VERSION_WORDS: u8 = 15;
 
 /// Whether assembly records of a segment major version store u32 version words.
 ///
@@ -1525,6 +1525,7 @@ mod tests {
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
 
+    mod segment_versions;
     mod visibility;
 
     #[test]
@@ -2996,7 +2997,7 @@ mod tests {
     }
 
     /// An occurrence record with the version words of segment major versions
-    /// before 16.
+    /// before 15.
     fn version_word_occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 6);
@@ -3038,7 +3039,7 @@ mod tests {
     }
 
     /// A placement record with the version words and the graphics offset of
-    /// segment major versions before 16.
+    /// segment major versions before 15.
     fn version_word_placement_fixture(occurrence_id: u32, translation: [f64; 3]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 0);
@@ -3089,6 +3090,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic occurrence fits policy");
+            assert!(parse_occurrence(&ctx, root, 15).is_err());
             assert!(parse_occurrence(&ctx, root, 16).is_err());
         }
         let current = occurrence_fixture(42, &[]);
@@ -3096,6 +3098,11 @@ mod tests {
             DecodeContext::from_root_bytes(&current, &arena, &DecodePolicy::default())
                 .expect("synthetic occurrence fits policy");
         assert!(parse_occurrence(&ctx, root, 13).is_err());
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&current, &arena, &DecodePolicy::default())
+                .expect("synthetic occurrence fits policy");
+        let occurrence = parse_occurrence(&ctx, root, 15).expect("version 15 occurrence");
+        assert_eq!(occurrence.occurrence_id, 42);
     }
 
     #[test]
@@ -3123,6 +3130,7 @@ mod tests {
         assert!(parse_placement(&ctx, root, 13).is_err());
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic placement fits policy");
+        assert!(parse_placement(&ctx, root, 15).is_err());
         assert!(parse_placement(&ctx, root, 16).is_err());
     }
 
@@ -3156,6 +3164,9 @@ mod tests {
             parse_design_view_representation(&ctx, root, 13).expect("version 13 representation");
         assert_eq!(representation.name, "Default");
         assert_eq!(representation.member_references, vec![0x8000_0002]);
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic representation fits policy");
+        assert!(parse_design_view_representation(&ctx, root, 15).is_err());
     }
 
     #[test]
