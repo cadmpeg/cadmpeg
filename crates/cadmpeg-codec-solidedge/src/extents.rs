@@ -35,7 +35,8 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
-    between_planes_slots, double_value, key_point_extent, multi_profile_slots, ref_axis,
+    between_planes_slots, double_value, extent_slots, hole_slots, key_point_extent,
+    multi_profile_slots, ref_axis, revolve_slots,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -50,14 +51,14 @@ pub(crate) const DIMENSION_CLASS: &str = "CLSID_JDim";
 const AXIS_CLASS: &str = "CLSID_JMRefAxis";
 
 /// Bytes from the end of a function name to each parameter slot (§6.1).
-pub(crate) const KIND_AFTER_NAME: usize = 100;
-pub(crate) const SIDE_AFTER_NAME: usize = 128;
+pub(crate) const KIND_AFTER_NAME: usize = extent_slots::KIND;
+pub(crate) const SIDE_AFTER_NAME: usize = extent_slots::SIDE;
 /// The extent kind and side of a hole (§7.2).
-pub(crate) const KIND_AFTER_NAME_HOLE: usize = 208;
-pub(crate) const SIDE_AFTER_NAME_HOLE: usize = 236;
-const DEPTH_AFTER_NAME: usize = 184;
-const AXIS_AFTER_NAME: usize = 184;
-const ANGLE_AFTER_NAME: usize = 212;
+pub(crate) const KIND_AFTER_NAME_HOLE: usize = hole_slots::KIND;
+pub(crate) const SIDE_AFTER_NAME_HOLE: usize = hole_slots::SIDE;
+const DEPTH_AFTER_NAME: usize = extent_slots::DEPTH;
+const AXIS_AFTER_NAME: usize = revolve_slots::AXIS;
+const ANGLE_AFTER_NAME: usize = revolve_slots::ANGLE;
 
 /// The extent-kind values (§6.2).
 pub(crate) const KIND_FINITE: f64 = 13.0;
@@ -115,6 +116,33 @@ pub(crate) struct Profile {
     frame: FrameValue,
     points: Vec<Vector3>,
     arcs: Vec<ModelArc>,
+}
+
+impl Profile {
+    /// Sample points of the profile curves: the line ends, the arc ends and
+    /// the four quadrant points of each circle.
+    pub(crate) fn samples(&self) -> Vec<Vector3> {
+        let mut samples = self.points.clone();
+        for arc in &self.arcs {
+            let at = |t: f64| {
+                let (cos, sin) = (t.cos(), t.sin());
+                Vector3::new(
+                    arc.centre.x + arc.u.x * cos + arc.v.x * sin,
+                    arc.centre.y + arc.u.y * cos + arc.v.y * sin,
+                    arc.centre.z + arc.u.z * cos + arc.v.z * sin,
+                )
+            };
+            if arc.sweep >= std::f64::consts::TAU {
+                for quarter in 0..4 {
+                    samples.push(at(f64::from(quarter) * std::f64::consts::FRAC_PI_2));
+                }
+            } else {
+                samples.push(at(arc.start));
+                samples.push(at(arc.start + arc.sweep));
+            }
+        }
+        samples
+    }
 }
 
 /// A circle or arc in model space: the points `centre + u cos t + v sin t`
@@ -185,6 +213,23 @@ pub(crate) fn double_slot(
         return Err(format!("the {what} object is of class {class}"));
     }
     real_at(&found, double_value::VALUE, what)
+}
+
+/// The value of a `Double Value Object` slot that may be empty. `None` where the
+/// slot names no object; `Err` where it names an object that does not read.
+pub(crate) fn optional_double_slot(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+    what: &str,
+) -> Result<Option<f64>, String> {
+    if slot(object, end, after).is_ok_and(|id| id != 0) {
+        double_slot(cluster, types, object, end, after, what).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// The value of a `CLSID_JDim` or a `Double Value Object`.
@@ -632,7 +677,19 @@ fn axis(
     object: &Object<'_>,
     end: usize,
 ) -> Result<AxisValue, String> {
-    let id = slot(object, end, AXIS_AFTER_NAME)?;
+    axis_at(cluster, types, object, end, AXIS_AFTER_NAME)
+}
+
+/// The axis of the `CLSID_JMRefAxis` object stored `after` bytes past the
+/// function name ending at `end` (§6.4), in millimetres.
+pub(crate) fn axis_at(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+) -> Result<AxisValue, String> {
+    let id = slot(object, end, after)?;
     let (found, class) = named(cluster, types, id, "axis")?;
     if class != AXIS_CLASS {
         return Err(format!("the axis object is of class {class}"));
@@ -856,6 +913,7 @@ fn create_body(operation: &mut FeatureOperation) {
         FeatureOperation::Extrude(extrude) => &mut extrude.output,
         FeatureOperation::Revolve(revolve) => &mut revolve.output,
         FeatureOperation::Sweep(sweep) => &mut sweep.output,
+        FeatureOperation::HelicalSweep(sweep) => &mut sweep.output,
         FeatureOperation::Loft(loft) => &mut loft.output,
         _ => return,
     };
