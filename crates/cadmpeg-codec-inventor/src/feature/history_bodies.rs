@@ -176,7 +176,9 @@ pub(crate) enum Open {
     /// The body is not a solid body with faces.
     Kind,
     /// An edge with a carrier joins other than two coedges or one
-    /// self-partnered coedge on an edge collapsed to a point.
+    /// self-partnered coedge on an edge collapsed to a point. An edge
+    /// collapses to a point when its vertices are the same and its curve is
+    /// null or degenerate.
     Edge,
 }
 
@@ -645,9 +647,13 @@ fn reach<'a>(
     Ok((seen, missing))
 }
 
-/// Whether the body is a solid body with faces whose every edge joins exactly
-/// two coedges, or one coedge that is its own radial partner on an edge
-/// collapsed to a point, apart from edges that have no carrier.
+/// Whether the body is a solid body with faces whose every carried edge joins
+/// exactly two coedges, or one coedge that is its own radial partner on an
+/// edge collapsed to a point, apart from edges that have no carrier.
+///
+/// An edge collapses to a point when its start and end vertices are the same
+/// and its curve is null or degenerate. A full-circle edge has a circle or
+/// ellipse carrier, so one self-linked coedge on it does not close the body.
 fn closed(
     body: &cadmpeg_ir::topology::Body,
     geometry: &Topology,
@@ -657,6 +663,7 @@ fn closed(
     if body.kind != BodyKind::Solid || faces().next().is_none() {
         return Err(Open::Kind);
     }
+    let degenerate = degenerate_curves(geometry);
     let mut uses = HashMap::<&str, usize>::new();
     let mut self_partnered = HashSet::<&str>::new();
     for coedge in in_body(&geometry.coedges, reached) {
@@ -671,15 +678,41 @@ fn closed(
             || (count < 2 && matches!(edge.carrier, EdgeCarrier::Free))
             || (count == 1
                 && self_partnered.contains(edge.id.as_str())
-                && edge
-                    .ends
-                    .as_ref()
-                    .is_some_and(|ends| ends.start == ends.end))
+                && collapsed_to_a_point(edge, &degenerate))
     });
     if sound {
         Ok(())
     } else {
         Err(Open::Edge)
+    }
+}
+
+/// Curve identities whose solved geometry is a single point.
+fn degenerate_curves(geometry: &Topology) -> HashSet<&str> {
+    geometry
+        .curves
+        .iter()
+        .filter(|curve| {
+            matches!(
+                curve.geometry.solved(),
+                Some(SolvedCurveGeometry::Degenerate(_))
+            )
+        })
+        .map(|curve| curve.id.as_str())
+        .collect()
+}
+
+/// A same-vertex edge whose carrier is absent or degenerate.
+fn collapsed_to_a_point(edge: &cadmpeg_ir::topology::Edge, degenerate: &HashSet<&str>) -> bool {
+    let Some(ends) = edge.ends.as_ref() else {
+        return false;
+    };
+    if ends.start != ends.end {
+        return false;
+    }
+    match edge.carrier.curve() {
+        None => true,
+        Some(curve) => degenerate.contains(curve.as_str()),
     }
 }
 
