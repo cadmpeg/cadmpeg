@@ -278,6 +278,89 @@ fn design_records_project_from_design_depth() {
 }
 
 #[test]
+fn metre_parameters_take_the_unit_their_magnitude_states() {
+    let source = primary_envelope_fixture_with_design(
+        &acis_sphere_kernel_stream(21_800),
+        &crate::design::metre_parameter_records(0.001, 0.5),
+    );
+    let result = InventorCodec
+        .decode(
+            &mut std::io::Cursor::new(&source),
+            &DecodeOptions {
+                demand: DecodeDepth::Design.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("synthetic metre parameter decodes");
+    let [parameter] = result.ir().design.parameters.as_slice() else {
+        panic!(
+            "one projected parameter: {:#?}",
+            result.ir().design.parameters
+        );
+    };
+    assert_eq!(
+        parameter.unit,
+        Some(cadmpeg_ir::design::units::Unit(vec![
+            cadmpeg_ir::design::units::UnitFactor {
+                symbol: cadmpeg_ir::design::units::UnitSymbol::Mm,
+                power: std::num::NonZeroI8::new(1).expect("power one"),
+            },
+        ])),
+        "0.001 metres is the millimetre"
+    );
+    assert_eq!(
+        parameter.value,
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(5.0).expect("five millimetres")
+        ))
+    );
+}
+
+#[test]
+fn parameter_literals_state_the_value_of_their_unit_record() {
+    for (records, expected) in [
+        (
+            crate::design::millimetre_parameter_records(0.15875),
+            "1.5875[mm]",
+        ),
+        (
+            crate::design::degree_parameter_records(std::f64::consts::FRAC_PI_2),
+            "90[deg]",
+        ),
+    ] {
+        let source =
+            primary_envelope_fixture_with_design(&acis_sphere_kernel_stream(21_800), &records);
+        let result = InventorCodec
+            .decode(
+                &mut std::io::Cursor::new(&source),
+                &DecodeOptions {
+                    demand: DecodeDepth::Design.into(),
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect("synthetic unit parameter decodes");
+        let [parameter] = result.ir().design.parameters.as_slice() else {
+            panic!(
+                "one projected parameter: {:#?}",
+                result.ir().design.parameters
+            );
+        };
+        assert_eq!(parameter_expression_text(parameter), expected);
+    }
+}
+
+/// The canonical text of a projected parameter's neutral expression.
+fn parameter_expression_text(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> String {
+    use cadmpeg_ir::design::expr::{print, Expression, Neutral};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
+    let ParameterDefinition::Expression(Expression::Neutral(Neutral(tree))) = &parameter.definition
+    else {
+        panic!("neutral expression: {:#?}", parameter.definition);
+    };
+    print(tree).expect("canonical expression").text
+}
+
+#[test]
 fn drawing_records_are_delivered_at_geometry_depth() {
     let source = primary_envelope_fixture_with_drawing(
         &acis_sphere_kernel_stream(21_800),
