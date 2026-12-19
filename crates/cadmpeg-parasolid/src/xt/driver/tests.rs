@@ -711,7 +711,7 @@ fn blend_boundary_decode(
             stream: 0,
             surface: Some(surface),
             curve: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
-            boundary,
+            boundary: Some(boundary),
             source: cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!(
                 "test:boundary"
             )),

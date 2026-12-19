@@ -1226,7 +1226,7 @@ struct PendingBlendBoundary {
     stream: usize,
     surface: Option<SurfaceId>,
     curve: CurveId,
-    boundary: u16,
+    boundary: Option<u16>,
     source: StreamHandle,
     offset: usize,
     retained_stream: UnknownId,
@@ -1272,7 +1272,7 @@ fn collect_blend_boundaries(
             stream: pass.si,
             surface,
             curve,
-            boundary: bound.short("boundary").unwrap_or(u16::MAX),
+            boundary: bound.short("boundary"),
             source: pass.source_stream.clone(),
             offset: bound.range().start,
             retained_stream,
@@ -1354,7 +1354,8 @@ pub fn complete_blend_boundaries(
             .surface
             .as_ref()
             .and_then(|id| surfaces.get(id))
-            .and_then(|geometry| blend_boundary_curve(geometry, bound.boundary));
+            .zip(bound.boundary)
+            .and_then(|(geometry, boundary)| blend_boundary_curve(geometry, boundary));
         let Some(geometry) = geometry else {
             continue;
         };
