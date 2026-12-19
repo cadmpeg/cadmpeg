@@ -281,6 +281,17 @@ fn read<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
 ) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
+    if let Ok(scope) = features::parameter(source.record, "booleanScope") {
+        if crate::reader::rows(scope, "queries").is_err() {
+            return Err(Fallback {
+                operation: native(source, source.stored()),
+                refusal: Some(Box::new((
+                    Refusal::form("booleanScope queries is malformed"),
+                    OnshapeLossCode::ScopeMalformed,
+                ))),
+            });
+        }
+    }
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)
@@ -330,21 +341,42 @@ fn read<'a>(
                 });
             }
             Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
-                Some(planes::project(source, context))
+                let assumed = matches!(&source.read, Read::Plane(plane) if plane.axis_assumed);
+                return planes::project(source, context)
+                    .map(|operation| {
+                        let framed = matches!(
+                            &operation,
+                            FeatureOperation::Datum(datum) if matches!(
+                                &datum.element,
+                                DatumElement::Plane(plane) if plane.resolved.is_some()
+                            )
+                        );
+                        let loss = (assumed && framed).then_some((
+                            OnshapeLossCode::PlaneAxisAssumed,
+                            crate::reader::planes::HELIX_END_AXIS_ASSUMED,
+                        ));
+                        (operation, loss)
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
             }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
             Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
+                let default_section = source.peek_tag("crossSection").is_none();
                 return dressup::fillet(source, context)
                     .map(|(operation, filled)| {
                         (
                             operation,
-                            filled.then_some((
-                                OnshapeLossCode::FilletEndRadiusAssumed,
-                                dressup::FILLET_END,
-                            )),
+                            if filled {
+                                Some((OnshapeLossCode::FilletEndRadiusAssumed, dressup::FILLET_END))
+                            } else {
+                                default_section.then_some((
+                                    OnshapeLossCode::FilletCrossSectionAssumed,
+                                    dressup::FILLET_SECTION,
+                                ))
+                            },
                         )
                     })
                     .map_err(|refusal| unresolved(source, refusal));
@@ -362,9 +394,26 @@ fn read<'a>(
                     })
                     .map_err(|refusal| unresolved(source, refusal));
             }
-            Some("hole") => Some(dressup::hole(source, context)),
-            Some("helix") => Some(helix::standalone(source, context)),
-            Some("sweep") => Some(sweep(source, context)),
+            Some("hole") => {
+                return dressup::hole(source, context)
+                    .map(|(operation, defaulted)| {
+                        (
+                            operation,
+                            defaulted.then_some((
+                                OnshapeLossCode::HoleDefaultAssumed,
+                                dressup::HOLE_DEFAULTS,
+                            )),
+                        )
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
+            Some("helix") => {
+                return helix::standalone(source, context)
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
+            Some("sweep") => {
+                return sweep(source, context).map_err(|refusal| unresolved(source, refusal));
+            }
             Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("offsetSurface") => Some(surface::offset(source, context)),
@@ -394,7 +443,15 @@ fn read<'a>(
     }
     match &source.read {
         Read::Plane(plane) => offset_plane(*plane, source)
-            .map(|datum| (FeatureOperation::Datum(Box::new(datum)), None))
+            .map(|datum| {
+                (
+                    FeatureOperation::Datum(Box::new(datum)),
+                    plane.axis_assumed.then_some((
+                        OnshapeLossCode::PlaneAxisAssumed,
+                        crate::reader::planes::FACE_AXIS_ASSUMED,
+                    )),
+                )
+            })
             .map_err(|refusal| unresolved(source, refusal)),
         Read::Variable => Err(Fallback {
             operation: native(source, source.unread()),
@@ -657,13 +714,14 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         Some("THROUGH_ALL") => Limit::ThroughAll,
         Some("UP_TO_NEXT") => Limit::Next,
         Some(bound @ ("UP_TO_SURFACE" | "UP_TO_BODY")) => Limit::ToGeometry {
-            target: picks::selected(
+            target: picks::selected_in(
                 source,
                 if bound == "UP_TO_SURFACE" {
                     "endBoundEntityFace"
                 } else {
                     "endBoundEntityBody"
                 },
+                context.state(source).as_deref(),
             )?,
             offset: source
                 .flag("hasOffset")?
@@ -771,7 +829,11 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
                 source.usage.account(&["startOffsetDistance"]);
                 source.usage.account(&["startOffsetOppositeDirection"]);
                 ExtrudeOrigin::Faces {
-                    faces: picks::selected(source, "startOffsetEntity")?,
+                    faces: picks::selected_in(
+                        source,
+                        "startOffsetEntity",
+                        context.state(source).as_deref(),
+                    )?,
                     offset: None,
                 }
             }
@@ -1068,7 +1130,9 @@ fn axis_construction(axis: &Axis) -> Reading<Construction<kinds::Axis>> {
 
 /// An offset input on the resolved support plane (§6.2).
 fn offset_plane(
-    OffsetPlane { support, distance }: OffsetPlane,
+    OffsetPlane {
+        support, distance, ..
+    }: OffsetPlane,
     source: &Source<'_>,
 ) -> Reading<Datum> {
     let axis = |axis: [f64; 3]| {
@@ -1127,7 +1191,10 @@ fn offset_plane(
     })
 }
 
-fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+fn sweep(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, Option<Assumption>)> {
     crate::reader::sweep::validate_record(source.record)?;
     if source.tag("bodyType") != Some("SOLID") {
         return Err("bodyType is outside the solid sweep form".into());
@@ -1144,7 +1211,9 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         "thickness2",
         "flipWall",
     ]);
-    source.usage.ignore_false(&["extendToFullPath", "trimEnds"]);
+    source
+        .usage
+        .ignore_false(&["extendToFullPath", "trimEnds", "keepProfileOrientation"]);
     if let Some(operation) = helix::sweep(source, context)? {
         return Ok(operation);
     }
@@ -1166,9 +1235,10 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         None => None,
         Some("NONE") => Some(SweepOrientation::FollowPath),
         Some("KEEP_ORIENTATION") => Some(SweepOrientation::Fixed),
-        Some("LOCK_FACES") => Some(SweepOrientation::Surface(picks::selected(
+        Some("LOCK_FACES") => Some(SweepOrientation::Surface(picks::selected_in(
             source,
             "lockFaces",
+            context.state(source).as_deref(),
         )?)),
         Some("LOCK_DIRECTION") => {
             let axis = features::load(context.topology, source.ordinal, source.record)?
@@ -1232,26 +1302,29 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
             .usage
             .account(&["hasTwist", "twistType", "angle", "turns", "pitch", "ccw"]);
     }
-    Ok(FeatureOperation::Sweep(Box::new(Sweep {
-        section,
-        path,
-        controls: SweepControls {
-            orientation,
-            twist: None,
-            scaling,
-        },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    Ok((
+        FeatureOperation::Sweep(Box::new(Sweep {
+            section,
+            path,
+            controls: SweepControls {
+                orientation,
+                twist: None,
+                scaling,
+            },
+            guides: Vec::new(),
+            extent: None,
+            placement: None,
+            limits: SpineLimits {
+                start: None,
+                end: None,
+            },
+            transition: None,
+            output,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })),
+        None,
+    ))
 }
 
 fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {

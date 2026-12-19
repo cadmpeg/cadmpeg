@@ -42,7 +42,6 @@ fn sketch_node(
         suppressed: false,
         native_ref: native.into(),
         role: crate::design_read::nodes::Role::Sketch(sketch),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }

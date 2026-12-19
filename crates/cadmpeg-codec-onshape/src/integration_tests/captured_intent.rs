@@ -149,7 +149,8 @@ fn nested_union_retains_dependencies_and_earlier_face_pick_survives_later_topolo
         shell_op["value"]["removed"]["picks"]["value"],
         json!([{
             "target": {"kind": "native", "value": {"within": {"kind": "feature", "value": id("feature", "Plate")}}},
-            "native": {"codec": "onshape", "value": {"kind": "text", "value": "top_opening"}}
+            "native": {"codec": "onshape", "value": {"kind": "text", "value": "top_opening"}},
+            "witness": {"curves": [], "point": {"x":0.0,"y":0.0,"z":2.0}, "direction": {"x":0.0,"y":0.0,"z":1.0}}
         }])
     );
     review::validate(result);
@@ -689,6 +690,135 @@ fn local_variable_tables_and_studio_references_and_timeline_barriers() {
         "{:?}",
         err.report().losses
     );
+}
+
+#[test]
+fn assigned_variables_take_their_row_of_the_captured_variable_table() {
+    // The assignment is the fourth feature, so its feature order equals the row of `d`.
+    let decode = |rows: &[&str]| {
+        let bytes = edit_members(&fixture("plate-fillet"), |members| {
+            let mut features: Value =
+                json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+            features["features"].as_array_mut().unwrap().push(json!({
+                "featureId": "assign-width", "featureType": "assignVariable", "name": "Width",
+                "parameters": [
+                    {"parameterId": "mode", "value": "ASSIGNED"},
+                    {"parameterId": "variableType", "value": "LENGTH"},
+                    {"parameterId": "name", "value": "width"},
+                    {"parameterId": "lengthValue", "expression": "9 mm"}
+                ]
+            }));
+            members.insert(
+                "partstudios/studio/features.json".into(),
+                json::to_vec(&features).unwrap(),
+            );
+            if !rows.is_empty() {
+                let rows: Vec<Value> = rows
+                    .iter()
+                    .map(|name| json!({"name": name, "type": "LENGTH", "value": 0.009, "expression": "9 mm"}))
+                    .collect();
+                members.insert(
+                    "partstudios/studio/variables.json".into(),
+                    json::to_vec(&json!({"variables": rows})).unwrap(),
+                );
+            }
+        });
+        let result = review::decode(&bytes);
+        let mut positions: Vec<_> = result
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .filter(|parameter| parameter.owner.is_none())
+            .map(|parameter| {
+                (
+                    parameter.name.as_ref().unwrap().as_str().to_owned(),
+                    parameter.position,
+                )
+            })
+            .collect();
+        positions.sort();
+        review::validate(result);
+        positions
+    };
+    let own = |name: &str, position| (name.to_owned(), position);
+    assert_eq!(
+        decode(&["a", "b", "c", "d", "width"]),
+        [
+            own("a", Some(0)),
+            own("b", Some(1)),
+            own("c", Some(2)),
+            own("d", Some(3)),
+            own("width", Some(4)),
+        ]
+    );
+    // A table that does not list the variable gives it no place.
+    assert_eq!(
+        decode(&["a", "b", "c", "d"]),
+        [
+            own("a", Some(0)),
+            own("b", Some(1)),
+            own("c", Some(2)),
+            own("d", Some(3)),
+            own("width", None),
+        ]
+    );
+    // Without a table the assignments keep their feature order.
+    assert!(matches!(decode(&[]).as_slice(), [(name, Some(_))] if name == "width"));
+}
+
+#[test]
+fn repeated_assignments_have_no_captured_variable_table_position() {
+    let bytes = edit_members(&fixture("plate-fillet"), |members| {
+        let mut features: Value =
+            json::from_slice(members.get("partstudios/studio/features.json").unwrap()).unwrap();
+        let assignment = |id: &str| {
+            json!({
+                "featureId": id, "featureType": "assignVariable", "suppressed": false,
+                "parameters": [
+                    {"parameterId": "mode", "value": "ASSIGNED"},
+                    {"parameterId": "variableType", "value": "LENGTH"},
+                    {"parameterId": "name", "value": "x"},
+                    {"parameterId": "lengthValue", "expression": "9 mm"}
+                ]
+            })
+        };
+        features["features"] = json!([
+            {"featureId": "extrude1", "featureType": "extrude", "parameters": []},
+            {"featureId": "extrude2", "featureType": "extrude", "parameters": []},
+            assignment("id1"),
+            assignment("id2")
+        ]);
+        members.insert(
+            "partstudios/studio/features.json".into(),
+            json::to_vec(&features).unwrap(),
+        );
+        members.insert(
+            "partstudios/studio/variables.json".into(),
+            json::to_vec(&json!({"variables": [
+                {"name": "a", "type": "LENGTH", "value": 0.009, "expression": "9 mm"},
+                {"name": "x", "type": "LENGTH", "value": 0.009, "expression": "9 mm"}
+            ]}))
+            .unwrap(),
+        );
+    });
+    let result = review::decode(&bytes);
+    let mut variables: Vec<_> = result
+        .ir()
+        .design
+        .parameters
+        .iter()
+        .filter(|parameter| parameter.owner.is_none())
+        .map(|parameter| {
+            (
+                parameter.name.as_ref().unwrap().as_str(),
+                parameter.position,
+            )
+        })
+        .collect();
+    variables.sort();
+    assert_eq!(variables, [("a", Some(0)), ("x", None)]);
+    review::validate(result);
 }
 
 #[test]

@@ -834,6 +834,10 @@ impl XtHostHooks for SldprtXtHost {
         true
     }
 
+    fn keeps_loops_before_chain_cut(&self) -> bool {
+        true
+    }
+
     fn body_hierarchy_derived(&mut self, source: cadmpeg_parasolid::xt::project::DerivedBodyKind) {
         use cadmpeg_parasolid::xt::project::DerivedBodyKind;
         let stats = &mut self.extras.stats;
@@ -1117,20 +1121,12 @@ fn derive_boundaries(
         &mut Admission(ctx),
     )?;
     let cadmpeg_parasolid::xt::emitted::project::site::BoundaryCompletion {
-        refined,
         blends,
-        fitted,
         derived,
         approximations,
+        ..
     } = completion;
     let model = &decode.ir.geometry;
-    if refined > 0 {
-        extras
-            .losses
-            .push(crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{refined} surface-intersection chart(s) carry a cubic cache refined onto the intersection of their supports."
-            )));
-    }
     extras
         .losses
         .extend(blends.issues.iter().map(blend_cache_loss));
@@ -1146,14 +1142,6 @@ fn derive_boundaries(
             blends.dropped.coedges
         )));
     }
-    if fitted > 0 {
-        extras.losses.push(
-            crate::loss::SldprtLossCode::GeometryCarrierApproximated.note(format!(
-                "{fitted} surface-parameter curve(s) carry a fitted cubic cache within {} mm.",
-                cadmpeg_parasolid::xt::emitted::fit::FIT_TOLERANCE_MM
-            )),
-        );
-    }
     extras.stats.ambiguous_pcurve_parameters += derived.ambiguous_pcurve_parameters;
     extras.stats.off_surface_nurbs_pcurves += derived.off_surface_nurbs_pcurves;
     for record in derived.refusals {
@@ -1165,6 +1153,9 @@ fn derive_boundaries(
         .filter(|edge| edge.tolerance.is_some() && edge.curve().is_none())
         .count();
     extras.approximations.intersection_supports(model, solves)?;
+    extras
+        .approximations
+        .intersection_side_pcurves(model, solves)?;
     extras.approximations.boundary_pcurves(model);
     for event in chart_approximations(&model.curves, &model.procedural_curves) {
         extras.approximations.record(event);

@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import importlib.util
 from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+import gc
+import multiprocessing
 import os
 import re
 import stat
@@ -157,6 +160,8 @@ def unraw(source):
 
     A keyword keeps its prefix, since bare it would be the keyword.
     """
+    if "r#" not in source:
+        return source
     return RAW_IDENTIFIER.sub(
         lambda raw: raw.group() if raw.group(1) in RUST_KEYWORDS else raw.group(1),
         source,
@@ -189,7 +194,11 @@ def lexical_scopes(code):
 @SOURCE_POLICY.cached_analysis
 def collect_items(path):
     source = read_source(path)
+    if "struct" not in source and "enum" not in source and "type" not in source:
+        return []
     code, _ = SOURCE_POLICY.production_source(source)
+    if "struct" not in code and "enum" not in code and "type" not in code:
+        return []
     offsets, scopes = lexical_scopes(code)
     items = []
     cursor = 0
@@ -666,32 +675,97 @@ def root_shadowing(crate, root, absolute=False):
     .. as`` rebinds, so for it the census reads the ``as`` and every macro
     token tree that could spell one.
     """
-    named = re.compile(rf"(?<![\w$]){re.escape(root)}(?![\w$])")
+    escaped = re.escape(root)
+    named = re.compile(rf"(?<![\w$]){escaped}(?![\w$])")
+    raw_shadow_hint = (
+        re.compile(rf"(?<![\w$])as\s+{escaped}\b|(?<![\w$]){escaped}\b(?!\s*(?:::|as\b))")
+        if absolute
+        else re.compile(rf"::\s*{escaped}\b|(?<![\w$]){escaped}\b(?!\s*(?:::|as\b))")
+    )
+    wildcard_hint = re.compile(r"\buse\b[^;]*\*")
+    mod_decl_hint = re.compile(r"(?<![\w$])mod\s+[A-Za-z_]")
     files = crate_source_files(crate)
+    files_set = set(files)
     modules = set()
-    for path in files:
-        code, _ = SOURCE_POLICY.production_source(read_source(path))
-        modules.update(re.findall(r"(?<![\w$])mod\s+([A-Za-z_]\w*)", code))
-    for path in files:
+    if not absolute:
+        mod_matches = (
+            SOURCE_POLICY._rg_matching_lines(Path(crate) / "src", r"\bmod\s+[A-Za-z_]\w*")
+            if len(files) >= 64 else None
+        )
+        if mod_matches is not None:
+            mod_files = sorted({mpath for mpath, _, _ in mod_matches if mpath in files_set})
+        else:
+            mod_files = [
+                path for path in files
+                if "mod" in (s := read_source(path)) and mod_decl_hint.search(s) is not None
+            ]
+        for path in mod_files:
+            code, _ = SOURCE_POLICY.production_source(read_source(path))
+            if "mod" in code:
+                modules.update(re.findall(r"(?<![\w$])mod\s+([A-Za-z_]\w*)", code))
+    # When ripgrep is available, find candidate files/lines in C speed before masking.
+    rg_root_files = None
+    if len(files) >= 64:
+        matches = SOURCE_POLICY._rg_matching_lines(Path(crate) / "src", root, fixed=True)
+        if matches is not None:
+            rg_root_files = set()
+            for mpath, _, mline in matches:
+                if mpath not in files_set:
+                    continue
+                if "/*" in mline or raw_shadow_hint.search(mline) is not None:
+                    rg_root_files.add(mpath)
+                elif mline.rstrip().endswith(root) or mline.rstrip().endswith("as"):
+                    # Multi-line `as\n<root>` or `<root>\n::` boundary case.
+                    rg_root_files.add(mpath)
+    if absolute and rg_root_files is not None:
+        scan_files = sorted(rg_root_files)
+    elif rg_root_files is not None:
+        wild_files = SOURCE_POLICY._rg_matching_files(
+            (str(Path(crate) / "src"),), r"\buse\b[^;]*\*", multiline=True
+        )
+        if wild_files is not None:
+            scan_files = sorted(rg_root_files | (wild_files & files_set))
+        else:
+            scan_files = files
+    else:
+        scan_files = files
+    for path in scan_files:
         source = read_source(path)
+        check_root = (
+            path in rg_root_files
+            if rg_root_files is not None
+            else (root in source and ("/*" in source or raw_shadow_hint.search(source) is not None))
+        )
+        check_wildcards = not absolute and "use" in source and "*" in source and wildcard_hint.search(source) is not None
+        if not check_root and not check_wildcards:
+            continue
         code, _ = SOURCE_POLICY.production_source(source)
-        trees = [(tree.start, tree.end) for tree in macro_token_trees(path)] if absolute else []
-        for mention in named.finditer(code):
-            before = code[max(0, mention.start() - 64):mention.start()].rstrip()
-            after = code[mention.end():mention.end() + 64]
-            head = re.match(r"\s*(?:::|as\b)", after) is not None
-            if absolute:
-                binds = re.search(r"(?<![\w$])as\Z", before) is not None or (
-                    not head and any(start < mention.start() < end for start, end in trees)
-                )
-            else:
-                binds = not head or (
-                    before.endswith("::") and re.search(r"[\w$>]\Z", before[:-2].rstrip())
-                )
-            if binds:
-                line = source.count("\n", 0, mention.start()) + 1
-                return f"{path.as_posix()}:{line} spells {root} where it can bind another item"
-        if absolute:
+        if check_root and root in code:
+            mentions = list(named.finditer(code))
+            if mentions:
+                # Only compute macro_token_trees lazily if a non-head mention needs it.
+                trees = None
+                for mention in mentions:
+                    before = code[max(0, mention.start() - 64):mention.start()].rstrip()
+                    after = code[mention.end():mention.end() + 64]
+                    head = re.match(r"\s*(?:::|as\b)", after) is not None
+                    if absolute:
+                        if re.search(r"(?<![\w$])as\Z", before) is not None:
+                            binds = True
+                        elif not head:
+                            if trees is None:
+                                trees = [(tree.start, tree.end) for tree in macro_token_trees(path)]
+                            binds = any(start < mention.start() < end for start, end in trees)
+                        else:
+                            binds = False
+                    else:
+                        binds = not head or (
+                            before.endswith("::") and re.search(r"[\w$>]\Z", before[:-2].rstrip())
+                        )
+                    if binds:
+                        line = source.count("\n", 0, mention.start()) + 1
+                        return f"{path.as_posix()}:{line} spells {root} where it can bind another item"
+        if not check_wildcards:
             continue
         for binding in collect_imports(path):
             if binding.alias != "*":
@@ -1008,6 +1082,8 @@ def present_forwarders(files=None):
     macro_crates = set()
     for path in absent_key_source_files() if files is None else files:
         raw = read_source(path)
+        if "named_optional_field" not in raw:
+            continue
         source, _ = SOURCE_POLICY.production_source(raw)
         sources[path] = (raw, source)
         definition = PRESENT_FORWARDER_DEFINITION.search(source)
@@ -1024,6 +1100,8 @@ def present_forwarders(files=None):
                 "cadmpeg_core::named_optional_field!",
             ))
     for path, (raw, source) in sources.items():
+        if PRESENT_FORWARDER_MACRO.search(source) is None:
+            continue
         crate = Path(*path.parts[:path.parts.index("src")])
         offsets, scopes = lexical_scopes(source)
         declarations = forwarders.setdefault(crate, {})
@@ -1260,6 +1338,9 @@ def reader_functions(last, crate_paths, crate_items, owner, field):
     """
     functions = []
     for path in crate_paths:
+        raw = read_source(path)
+        if last not in raw or "fn" not in raw:
+            continue
         for opening, end, declared, parameters in reader_function_index(path).get(last, ()):
             read = set(declared)
             if read & parameters:
@@ -1403,16 +1484,22 @@ def reader_option_failures(path, item, owner, field, reader, declarations):
     return found
 
 
-@SOURCE_POLICY.analysis_session
-def absent_key_failures():
-    """Optional keys whose writer omits them but whose reader admits ``null``."""
+_DENY_TASK_STATE: dict[str, object] = {}
+
+
+def _run_deny_crate_task(args: tuple[Path, tuple[Path, ...]]):
+    crate, crate_paths = args
+    declarations = _DENY_TASK_STATE["declarations"]
+    flatten_rg = _DENY_TASK_STATE["flatten_rg"]
+    deser_rg = _DENY_TASK_STATE["deser_rg"]
     found = []
-    declarations, found_macro = present_forwarders()
-    found.extend(found_macro)
-    crates = crate_sources()
     crate_items = {}
     unreadable = set()
-    for crate, crate_paths in crates.items():
+    has_flattened = (
+        any(path.resolve() in flatten_rg for path in crate_paths)
+        if flatten_rg is not None else True
+    )
+    if has_flattened:
         for path in crate_paths:
             try:
                 crate_items[path] = collect_items(path)
@@ -1420,18 +1507,24 @@ def absent_key_failures():
                 crate_items[path] = []
                 unreadable.add(path)
                 found.append((path, 1, str(error)))
-    for crate, crate_paths in crates.items():
         found.extend(
             flattened_reader_failures(crate, crate_paths, crate_items, declarations)
         )
-    for path in absent_key_source_files():
-        crate = Path(*path.parts[:path.parts.index("src")])
-        try:
-            items = collect_items(path)
-        except ValueError as error:
-            if path not in unreadable:
-                found.append((path, 1, str(error)))
+    for path in crate_paths:
+        if deser_rg is not None and path.resolve() not in deser_rg:
             continue
+        if path in crate_items:
+            items = crate_items[path]
+        else:
+            raw = read_source(path)
+            if "Deserialize" not in raw:
+                continue
+            try:
+                items = collect_items(path)
+            except ValueError as error:
+                if path not in unreadable:
+                    found.append((path, 1, str(error)))
+                continue
         for item in items:
             if item.kind != "struct" or not derives_deserialize(item.attrs):
                 continue
@@ -1440,9 +1533,6 @@ def absent_key_failures():
                 for key, _, _ in serde_options(item.attrs)
             ):
                 continue
-            # The body is read as written: a serde attribute is metadata, and
-            # the lexer that masks string literals would erase the very
-            # spellings this rule reads.
             if f"{path.as_posix()}:{item.name}" in ABSENT_KEY_PROJECTIONS:
                 if derives_serialize(item.attrs):
                     found.append((
@@ -1454,9 +1544,6 @@ def absent_key_failures():
                 continue
             for offset, text, name, is_option in field_attribute_runs(item.body):
                 omitted = OMITTED_OPTIONAL_KEY.search(text) is not None
-                # The rule reads the declared type, so a hand-written
-                # serializer that omits keys without stating
-                # ``skip_serializing_if`` cannot hide an optional key.
                 if not (is_option or omitted):
                     continue
                 if SERDE_FLATTEN.search(text):
@@ -1464,9 +1551,6 @@ def absent_key_failures():
                 if f"{path.as_posix()}:{name}" in ABSENT_KEY_EXCEPTIONS:
                     continue
                 if not SERDE_DEFAULT.search(text):
-                    # Without ``serde(default)`` serde names an absent key, so
-                    # the writer states the key for every value and ``null`` is
-                    # its own spelling. Only a stated omission is a defect.
                     if omitted:
                         found.append((
                             path,
@@ -1489,6 +1573,88 @@ def absent_key_failures():
                         "beside serde(default)"
                     )),
                 ))
+    return found
+
+
+def _run_deny_fwd_crate_task(args: tuple[Path, tuple[Path, ...]]):
+    crate, files = args
+    return present_forwarders(list(files))
+
+
+@SOURCE_POLICY.analysis_session
+def absent_key_failures():
+    """Optional keys whose writer omits them but whose reader admits ``null``."""
+    found = []
+    source_files = list(absent_key_source_files())
+    use_rg = len(source_files) >= 128
+    workers = min(SOURCE_POLICY.worker_count(), 8)
+    use_pool = use_rg and workers > 1 and "fork" in multiprocessing.get_all_start_methods()
+
+    if use_rg:
+        with ThreadPoolExecutor(max_workers=4) as tpool:
+            f_fwd = tpool.submit(SOURCE_POLICY._rg_matching_files, ("crates",), "named_optional_field", fixed=True)
+            f_flat = tpool.submit(SOURCE_POLICY._rg_matching_files, ("crates",), "flatten", fixed=True)
+            f_with = tpool.submit(SOURCE_POLICY._rg_matching_files, ("crates",), r'deserialize_with|\bwith\s*=\s*"', multiline=True)
+            f_deser = tpool.submit(SOURCE_POLICY._rg_matching_files, ("crates",), "Deserialize", fixed=True)
+            fwd_hits = f_fwd.result()
+            flat_hits = f_flat.result()
+            with_hits = f_with.result()
+            deser_rg = f_deser.result()
+        fwd_files = [path for path in source_files if path.resolve() in fwd_hits] if fwd_hits is not None else None
+        flatten_rg = (flat_hits & with_hits) if (flat_hits is not None and with_hits is not None) else None
+    else:
+        fwd_files = None
+        flatten_rg = None
+        deser_rg = None
+
+    crates = crate_sources()
+    if use_pool and fwd_files:
+        fwd_by_crate: dict[Path, list[Path]] = {}
+        for path in fwd_files:
+            crate = Path(*path.parts[:path.parts.index("src")])
+            fwd_by_crate.setdefault(crate, []).append(path)
+        fwd_tasks = [(crate, tuple(paths)) for crate, paths in sorted(fwd_by_crate.items(), key=lambda kv: -len(kv[1]))]
+        declarations: dict[Path, dict] = {}
+        found_macro = []
+        gc.freeze()
+        try:
+            with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                for crate_decls, crate_fail in pool.map(_run_deny_fwd_crate_task, fwd_tasks):
+                    for c, table in crate_decls.items():
+                        target = declarations.setdefault(c, {})
+                        for name, entries in table.items():
+                            target.setdefault(name, []).extend(entries)
+                    found_macro.extend(crate_fail)
+        finally:
+            gc.unfreeze()
+    else:
+        declarations, found_macro = present_forwarders(fwd_files)
+    found.extend(found_macro)
+
+    global _DENY_TASK_STATE
+    _DENY_TASK_STATE = {
+        "declarations": declarations,
+        "flatten_rg": flatten_rg,
+        "deser_rg": deser_rg,
+    }
+    tasks = [
+        (crate, tuple(crate_paths))
+        for crate, crate_paths in sorted(crates.items(), key=lambda kv: -len(kv[1]))
+    ]
+    try:
+        if use_pool and len(tasks) > 1:
+            gc.freeze()
+            try:
+                with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("fork")) as pool:
+                    results = list(pool.map(_run_deny_crate_task, tasks))
+            finally:
+                gc.unfreeze()
+        else:
+            results = [_run_deny_crate_task(task) for task in tasks]
+    finally:
+        _DENY_TASK_STATE = {}
+    for result in results:
+        found.extend(result)
     return found
 
 

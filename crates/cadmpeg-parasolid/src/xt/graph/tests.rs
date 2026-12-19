@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::test_support::sequence::F;
 use crate::test_support::test_pmarks;
 use crate::xt::graph::{pair_stream_indices, prepare_topology_streams, ParsedStreams};
 use crate::xt::issue::XtLoss;
@@ -357,4 +358,98 @@ fn a_fixed_scan_stream_reports_no_unread_family() {
     let parsed = ParsedStreams::parse(&streams, &FixtureLayout)
         .expect("the unestablished base parses by fixed scan");
     assert!(family_facts(&parsed).is_empty());
+}
+
+/// The base-schema fields of one LIST node.
+fn list_fields() -> Vec<F> {
+    use F::{I, L, P};
+    vec![
+        I(20),
+        P(2),
+        P(1),
+        P(1),
+        I(3),
+        I(3),
+        I(1),
+        I(2),
+        P(21),
+        P(21),
+        I(0),
+        L(false),
+    ]
+}
+
+/// The base-schema fields of one `POINTER_LIS_BLOCK` node.
+fn pointer_list_block_fields() -> Vec<F> {
+    use F::{Pointers, I, P};
+    vec![I(20), P(1), Pointers(vec![2, 3])]
+}
+
+/// The base-schema fields of one WORLD node.
+fn world_fields() -> Vec<F> {
+    use F::{I, L, P};
+    vec![
+        P(1),
+        P(1),
+        P(2),
+        P(1),
+        P(1),
+        P(1),
+        P(1),
+        L(true),
+        P(1),
+        I(20),
+        I(20),
+    ]
+}
+
+/// The base-schema fields of one `GEOMETRIC_OWNER` node.
+fn geometric_owner_fields() -> Vec<F> {
+    use F::P;
+    vec![P(2), P(1), P(1), P(31)]
+}
+
+/// The base-schema fields of one `PE_SURF` node.
+fn pe_surface_fields() -> Vec<F> {
+    use F::{Pointers, C, I, P};
+    vec![
+        I(20),
+        P(1),
+        P(1),
+        P(1),
+        P(1),
+        P(1),
+        C(b'+'),
+        C(b'0'),
+        P(1),
+        P(1),
+        Pointers(vec![]),
+    ]
+}
+
+#[test]
+fn the_families_that_name_nodes_and_hold_no_value_report_no_fact() {
+    let (bytes, _) = crate::test_support::sequence::sequence_of(&[
+        (70, 20, list_fields()),
+        (74, 21, pointer_list_block_fields()),
+        (101, 22, world_fields()),
+        (141, 23, geometric_owner_fields()),
+    ]);
+    let schema = owned_schema("SCH_999_999_13006");
+    let streams = vec![stream_with(XtKind::Partition, &bytes, &schema)];
+    let parsed = ParsedStreams::parse(&streams, &FixtureLayout).expect("the link fixture parses");
+    assert!(family_facts(&parsed).is_empty());
+}
+
+#[test]
+fn a_model_content_family_reports_its_fact_among_the_reference_families() {
+    let (bytes, _) = crate::test_support::sequence::sequence_of(&[
+        (74, 21, pointer_list_block_fields()),
+        (120, 22, pe_surface_fields()),
+    ]);
+    let schema = owned_schema("SCH_999_999_13006");
+    let streams = vec![stream_with(XtKind::Partition, &bytes, &schema)];
+    let parsed =
+        ParsedStreams::parse(&streams, &FixtureLayout).expect("the carrier fixture parses");
+    assert_eq!(family_facts(&parsed), [(120, 1)]);
 }

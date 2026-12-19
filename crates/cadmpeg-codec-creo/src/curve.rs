@@ -7477,6 +7477,20 @@ fn generic_compact_at(bytes: &[u8], offset: usize) -> Option<(u32, usize)> {
 /// its row terminator. The linkage has an optional entity link, an optional
 /// counted link list, and up to four terminal compact links. The final row may
 /// append the enclosing array close before the next namespace boundary.
+/// Length of a curve-row linkage link: a compact integer, the packed
+/// `c0..df XX YY` tier, or the extended `ea <3 bytes>` / `eb <4 bytes>` forms
+/// Creo writes after a row close. Link values are opaque linkage identifiers;
+/// only each link's extent bounds the linkage.
+fn compact_link_len_at(bytes: &[u8], offset: usize) -> Option<usize> {
+    match *bytes.get(offset)? {
+        0xea => (offset + 4 <= bytes.len()).then_some(4),
+        0xeb => (offset + 5 <= bytes.len()).then_some(5),
+        0xc0..=0xdf => (offset + 3 <= bytes.len()).then_some(3),
+        head if head <= 0xbf => generic_compact_at(bytes, offset).map(|(_, next)| next - offset),
+        _ => None,
+    }
+}
+
 fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
     let bytes = bytes
         .strip_suffix(&[0xe1, 0xf5, 0x05, 0xf6, 0xe0, 0x00])
@@ -7484,10 +7498,10 @@ fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
         .unwrap_or(bytes);
     let mut cursor = 0;
     if bytes.get(cursor) == Some(&psb::token::ENTITY_REF) {
-        let Some((_, next)) = generic_compact_at(bytes, cursor + 1) else {
+        let Some(length) = compact_link_len_at(bytes, cursor + 1) else {
             return false;
         };
-        cursor = next;
+        cursor += 1 + length;
     }
     if bytes.get(cursor) == Some(&psb::token::ARRAY_OPEN) {
         let Some((count, next)) = generic_compact_at(bytes, cursor + 1) else {
@@ -7501,18 +7515,18 @@ fn complete_curve_row_linkage(bytes: &[u8]) -> bool {
         };
         cursor = next;
         for _ in 0..count {
-            let Some((_, next)) = generic_compact_at(bytes, cursor) else {
+            let Some(length) = compact_link_len_at(bytes, cursor) else {
                 return false;
             };
-            cursor = next;
+            cursor += length;
         }
     }
     let mut terminal_count = 0;
     while cursor < bytes.len() {
-        let Some((_, next)) = generic_compact_at(bytes, cursor) else {
+        let Some(length) = compact_link_len_at(bytes, cursor) else {
             return false;
         };
-        cursor = next;
+        cursor += length;
         terminal_count += 1;
     }
     terminal_count <= 4

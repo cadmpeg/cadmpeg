@@ -316,6 +316,10 @@ fn tapped_hole_with_counterbore_states_bore_head_and_a_thread_loss() {
         other => panic!("expected a counterbore, found {other:?}"),
     }
     assert_eq!(hole.thread, None);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
     let found = codes(&result);
     assert_eq!(
         found
@@ -866,4 +870,74 @@ fn round_of_a_straight_edge_states_the_edge_line() {
         other => panic!("expected an edge set, found {other:?}"),
     }
     assert!(!codes(&result).contains(&"feature.selection-unread".to_owned()));
+}
+
+#[test]
+fn next_face_hole_states_extent_and_assumption() {
+    let result = hole_with(props(0, 0.004), 14.0, 1.0, &[[0.0, 0.0]], &[]);
+    assert!(matches!(hole(&result).extent, Some(Limit::Next)));
+    assert!(codes(&result).contains(&"feature.hole-extent-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.dressup-unread".to_owned()));
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
+}
+
+#[test]
+fn next_face_hole_rejects_wrong_extent_class() {
+    let result = hole_with(
+        props(0, 0.004),
+        14.0,
+        1.0,
+        &[[0.0, 0.0]],
+        &[(208, Dress::Value(Slot::Dim(14.0)))],
+    );
+    assert!(matches!(
+        operation(&result),
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+    assert!(!codes(&result).contains(&"feature.hole-extent-assumed".to_owned()));
+}
+
+#[test]
+fn next_face_hole_rejects_wrong_side_class() {
+    let result = hole_with(
+        props(0, 0.004),
+        14.0,
+        1.0,
+        &[[0.0, 0.0]],
+        &[(236, Dress::Value(Slot::Dim(1.0)))],
+    );
+    assert!(matches!(
+        operation(&result),
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(!codes(&result).contains(&"feature.hole-extent-assumed".to_owned()));
+}
+
+#[test]
+fn unlisted_hole_extent_stays_unresolved() {
+    let result = hole_with(props(0, 0.004), 99.0, 1.0, &[[0.0, 0.0]], &[]);
+    assert!(matches!(
+        operation(&result),
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(codes(&result).contains(&"feature.dressup-unread".to_owned()));
+}
+
+#[test]
+fn side_three_hole_assumes_direction_against_the_profile_normal() {
+    let result = hole_with(props(0, 0.004), 14.0, 3.0, &[[0.0, 0.0]], &[]);
+    let direction = hole(&result).direction.as_ref().unwrap().resolved.unwrap();
+    assert!(near(Vector3::from(direction).z, -1.0));
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
+    assert!(codes(&result)
+        .iter()
+        .any(|code| code == "feature.hole-side-assumed"));
+    assert!(!codes(&result)
+        .iter()
+        .any(|code| code == "feature.dressup-unread"));
 }

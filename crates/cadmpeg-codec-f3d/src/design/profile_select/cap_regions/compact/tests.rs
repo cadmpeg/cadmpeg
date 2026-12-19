@@ -220,6 +220,7 @@ fn added_run(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
     };
     let corners = [
@@ -476,6 +477,7 @@ fn concentric_circles() -> (
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
     };
     let entities = [("outer", 3.0), ("inner", 1.75)]
@@ -716,6 +718,7 @@ fn run_intersect_with_gaps(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
     };
     let entities = lines

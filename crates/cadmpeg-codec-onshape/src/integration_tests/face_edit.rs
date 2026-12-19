@@ -201,3 +201,32 @@ fn formula_face_motion_amounts_keep_their_parameter_and_direction() {
         }
     }
 }
+
+#[test]
+fn moved_face_keeps_the_rollback_surface_witness() {
+    for mode in ["OFFSET", "TRANSLATE", "ROTATE"] {
+        let bytes = review::edit(&bundle(mode, "MOVE", "BLIND", false), |path, value| {
+            if path.ends_with("bodydetails/2.json") {
+                value["bodies"][0]["faces"] = json!([{"id":"face","loops":[],
+                    "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.002},
+                    "normal":{"x":0.0,"y":0.0,"z":1.0}}}]);
+            }
+        });
+        let result = review::decode(&bytes);
+        let operation = review::design_operation(result.ir(), "Corner round");
+        let faces = if mode == "OFFSET" {
+            &operation["value"]["sets"][0]["faces"]
+        } else {
+            &operation["value"]["faces"]
+        };
+        assert_eq!(
+            faces["picks"]["value"][0]["witness"]["point"],
+            json!({"x":0.0,"y":0.0,"z":2.0})
+        );
+        assert_eq!(
+            faces["picks"]["value"][0]["witness"]["direction"],
+            json!({"x":0.0,"y":0.0,"z":1.0})
+        );
+        review::validate(result);
+    }
+}

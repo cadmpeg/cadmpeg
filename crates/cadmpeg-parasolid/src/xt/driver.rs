@@ -17,11 +17,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::{
-    blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
-    intersection_curves::IntcurveSupportContext, pcurve::Pcurve,
-    procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    blends::BlendCrossSection, blends::BlendRadiusLaw, intersection_curves::IntcurveSupportContext,
+    pcurve::Pcurve, procedural_curves::ProceduralCurveDefinition,
+    procedural_surfaces::ProceduralSurfaceDefinition, Curve, CurveGeometry, ProceduralCurve,
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
@@ -92,9 +91,9 @@ use crate::xt::project::{
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
     ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
     prune_unreferenced_unknown_carriers, resolve_offsets, retain_live_unknown_links,
-    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, DerivedBodyKind,
-    OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection, TopologyStream,
-    UnresolvedTopologyStream, XtProjectionHost,
+    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, ChainCutLoops,
+    DerivedBodyKind, OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection,
+    TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{CompositeCurve, Graph, Node, OffsetSurface};
@@ -290,6 +289,13 @@ pub trait XtHostHooks {
     /// stored BODY record join one derived body, region, and shell
     /// hierarchy.
     fn requires_stored_ownership(&self) -> bool {
+        false
+    }
+
+    /// Whether a FACE keeps the loops before a LOOP that is missing, that names
+    /// no FACE, or that another FACE owns. The chain still fails, and the
+    /// missing, unowned, or foreign LOOP is not invented.
+    fn keeps_loops_before_chain_cut(&self) -> bool {
         false
     }
 
@@ -755,6 +761,11 @@ fn decode_parsed<'a>(
             dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
+            chain_cut_loops: if host.hooks.keeps_loops_before_chain_cut() {
+                ChainCutLoops::Keep
+            } else {
+                ChainCutLoops::Drop
+            },
         };
         for (si, stream) in streams.iter().enumerate() {
             if stream.kind == XtKind::Preview {
@@ -3643,6 +3654,11 @@ fn finish_decode(
             dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
+            chain_cut_loops: if host.hooks.keeps_loops_before_chain_cut() {
+                ChainCutLoops::Keep
+            } else {
+                ChainCutLoops::Drop
+            },
         };
         finalize_point_topology(&mut ir, &mut annotations, &projection_host)?;
     }
@@ -3914,13 +3930,12 @@ fn attach_blend_supports(
             let mut supports = definition_payload.supports().clone();
             for (side, support) in supports.iter_mut().enumerate() {
                 if support.is_none() {
-                    *support =
-                        surfaces_by_xmt
-                            .get(&support_xmts[side])
-                            .map(|surface| BlendSupport {
-                                surface: surface.clone(),
-                                reversed: offsets[side].is_sign_negative(),
-                            });
+                    *support = surfaces_by_xmt.get(&support_xmts[side]).map(|surface| {
+                        crate::xt::carrier::blend::support_from_offset(
+                            surface.clone(),
+                            offsets[side],
+                        )
+                    });
                 }
             }
             definition_payload.set_supports(supports);

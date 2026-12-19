@@ -55,6 +55,7 @@ pub fn register_worker_idle_cleanup(hook: fn()) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_worker_idle_cleanups() {
     let Some(hooks) = WORKER_IDLE_CLEANUPS.get() else {
         return;
@@ -176,6 +177,7 @@ impl Schedule {
 
 /// The stack of a worker thread: that of a main thread, so that a worker
 /// runs what the calling thread runs.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WORKER_STACK_BYTES: usize = 8 << 20;
 
 /// Bounds on the results [`stream`] holds before its consumer takes them.
