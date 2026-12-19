@@ -841,10 +841,10 @@ fn decode_container<'a>(
     let (
         _,
         AsmTransferRemainder {
-            unknowns: kernel_unknowns,
+            unknowns: mut kernel_unknowns,
             stats: kernel_stats,
-            annotation_records: kernel_annotations,
-            unbounded_faces: kernel_unbounded_faces,
+            annotation_records: mut kernel_annotations,
+            unbounded_faces: mut kernel_unbounded_faces,
             withheld: _,
             undecoded_procedural_curve_edges: _,
             approximated_procedural_curve_edges: _,
@@ -1179,7 +1179,7 @@ fn decode_container<'a>(
         }
     }
     ir.set_native_unknowns(ctx, "inventor", &[])?;
-    let geometry_transferred = !(ir.geometry.surfaces.is_empty()
+    let mut geometry_transferred = !(ir.geometry.surfaces.is_empty()
         && ir.geometry.points.is_empty()
         && ir.geometry.faces.is_empty());
     let body_ids = ir
@@ -1269,6 +1269,26 @@ fn decode_container<'a>(
         })
     {
         losses.extend(kernel_dialect_loss(kernel));
+    }
+    // The changed solids of an assembly's own features move into the IR as
+    // instance bodies of the root definition, after the definition bodies are
+    // listed above and before the root definition states its own bodies, so
+    // no definition lists a changed solid among its own.
+    let mut changed_solid_stats = None;
+    if document_kind == DocumentKind::Assembly
+        && !ctx.container_only()
+        && delivered >= DecodeDepth::Geometry
+    {
+        if let Some(remainder) =
+            crate::assembly::changed_solids::emit(ctx, &container.rse, &mut ir, &mut losses)?
+        {
+            geometry_transferred = true;
+            kernel_unknowns.extend(remainder.unknowns);
+            kernel_annotations.extend(remainder.annotation_records);
+            kernel_unbounded_faces.extend(remainder.unbounded_faces);
+            losses.extend(kernel_stats_losses(&remainder.stats));
+            changed_solid_stats = Some(remainder.stats);
+        }
     }
     if !ctx.container_only()
         && !matches!(document_kind, DocumentKind::Assembly)
@@ -2136,7 +2156,10 @@ fn decode_container<'a>(
         ),
         (
             crate::coverage::KERNEL_UNKNOWN_SURFACE_FACES,
-            kernel_stats.unknown_surface_faces(),
+            kernel_stats.unknown_surface_faces()
+                + changed_solid_stats
+                    .as_ref()
+                    .map_or(0, cadmpeg_asm::brep::stats::Stats::unknown_surface_faces),
         ),
     ];
     let sheet_metal_coverage = [

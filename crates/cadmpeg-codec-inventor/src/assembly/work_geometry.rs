@@ -75,7 +75,7 @@ pub(crate) fn nodes(
     let records = &design.assembly;
     if records.feature_items != 0 {
         losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
-            "Retained {} Inventor assembly feature item record(s) as native records: the occurrence each feature changes and the coordinates of its changed solid are not joined.",
+            "Retained {} Inventor assembly feature item record(s) as native records: the feature's construction inputs are not read.",
             records.feature_items
         )));
     }

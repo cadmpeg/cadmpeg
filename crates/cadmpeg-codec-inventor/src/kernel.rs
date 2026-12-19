@@ -272,6 +272,68 @@ fn frame_kernel_records(
     })
 }
 
+/// Selects the kernel carrier of an assembly document's `AmBRep` segment.
+///
+/// The `AmBRep` segment carries the record layout of a part's `PmBRep`
+/// segment, so the carrier record parses with the same envelope. The caller
+/// reads the changed solids the segment's body descriptors name; a segment
+/// without a single framed carrier record selects nothing.
+pub(crate) fn select_assembly_carrier<'a>(
+    segments: &[SegmentDescriptor<'a>],
+) -> ActiveCarrierState<'a> {
+    let is_brep = |segment: &&SegmentDescriptor<'a>| matches!(segment.kind, SegmentKind::AmBRep);
+    let brep_count = segments.iter().filter(is_brep).count();
+    let Some(segment) = segments.iter().rfind(is_brep).filter(|_| brep_count == 1) else {
+        return ActiveCarrierState::Unavailable(format!(
+            "assembly document has {brep_count} AmBRep segments; expected one"
+        ));
+    };
+    let SegmentBulkState::Framed(bulk) = &segment.bulk else {
+        return ActiveCarrierState::Unavailable("AmBRep bulk stream is unavailable".to_owned());
+    };
+    let table = match &bulk.records {
+        RecordFrameState::Framed(table) => table,
+        RecordFrameState::Unavailable(_) => {
+            return ActiveCarrierState::Unavailable(
+                "AmBRep record table is unavailable".to_owned(),
+            );
+        }
+    };
+    let is_carrier = |record: &&RseRecordFrame<'a>| record.type_id == KERNEL_RECORD_TYPE_ID;
+    let carrier_count = table.records.iter().filter(is_carrier).count();
+    let Some(record) = table
+        .records
+        .iter()
+        .rfind(is_carrier)
+        .filter(|_| carrier_count == 1)
+    else {
+        return ActiveCarrierState::Unavailable(format!(
+            "AmBRep contains {carrier_count} typed kernel-carrier records; expected one"
+        ));
+    };
+    let Some(version) = segment.registry.map(|join| join.version_major) else {
+        return ActiveCarrierState::Unavailable(
+            "AmBRep segment version is unavailable from the registry".to_owned(),
+        );
+    };
+    match parse_carrier(
+        record.payload,
+        segment.pair.token.key(),
+        record.ordinal,
+        record.payload_offset,
+        version,
+    ) {
+        Ok(carrier) => ActiveCarrierState::Selected(carrier),
+        Err(error) => ActiveCarrierState::Unreadable {
+            segment_token: segment.pair.token.key().clone(),
+            record_ordinal: record.ordinal,
+            payload_offset: record.payload_offset,
+            payload: record.payload,
+            detail: error.to_string(),
+        },
+    }
+}
+
 pub(crate) fn select_active_carrier<'a>(
     segments: &[SegmentDescriptor<'a>],
     document_kind: &DocumentKind,
