@@ -1679,10 +1679,12 @@ fn decode_container<'a>(
         // An external-reference trailer is read in every document kind, so its loss is too.
         if let UfrxState::Parsed(document) = &container.ufrx {
             if document.reference_trailer_count != 0 {
-                losses.push(InventorLossCode::AssemblyReferenceTrailerUnattributed.note(format!(
-                    "Read {} external-reference trailer(s) without neutral semantics.",
-                    document.reference_trailer_count
-                )));
+                losses.push(
+                    InventorLossCode::AssemblyReferenceTrailerUnattributed.note(format!(
+                        "Read {} external-reference trailer(s) without neutral semantics.",
+                        document.reference_trailer_count
+                    )),
+                );
             }
         }
         if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
