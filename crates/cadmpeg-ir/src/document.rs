@@ -128,7 +128,7 @@ macro_rules! classified_arena_registry {
             configurations: crate::design::configuration::DesignConfiguration, design, design, "The configurations of the scopes.", [];
             arrangements: crate::design::configuration::Arrangement, design, design, "The arrangements of the scopes' occurrences.", [];
             publications: crate::design::configuration::Publication, design, design, "The publications: named entry points into the scopes.", [];
-            evaluations: crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states.", [];
+            evaluations: crate::design::evaluation::Evaluation, design, design, "The evaluations: the states of the scopes other than their current states, and aliases of current states.", [];
             setups: crate::process::setup::Setup, process, process, "The setups: placements of workpieces on a machine.", [];
             operations: crate::process::operation::Operation, process, process, "The operations and modifiers of the setups.", [];
             features: crate::process::feature::MachiningFeature, process, process, "The machining features.", [];
