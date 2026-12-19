@@ -1033,7 +1033,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 86 B
 
-Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-20, segment-major-21, segment-major-23, segment-major-25, segment-major-26, and segment-major-27 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`
@@ -1059,7 +1059,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 106 B
 
-Prefix of the segment-major-19 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-17, segment-major-18, and segment-major-19 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`

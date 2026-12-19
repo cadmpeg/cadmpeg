@@ -298,7 +298,7 @@ pub(crate) mod pm_dc_sheet_metal_style_operand_prefix {
 /// Spec §13.5. Record length 86 B.
 ///
 /// ```text
-/// Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix.
+/// Prefix of the segment-major-20, segment-major-21, segment-major-23, segment-major-25, segment-major-26, and segment-major-27 sheet-metal style record; the record continues after this prefix.
 /// ```
 pub(crate) mod pm_dc_sheet_metal_style_operand_prefix_legacy {
     /// Offset of `thickness` (`u32`, little-endian). Spec §13.5.
@@ -310,7 +310,7 @@ pub(crate) mod pm_dc_sheet_metal_style_operand_prefix_legacy {
 /// Spec §13.5. Record length 106 B.
 ///
 /// ```text
-/// Prefix of the segment-major-19 sheet-metal style record; the record continues after this prefix.
+/// Prefix of the segment-major-17, segment-major-18, and segment-major-19 sheet-metal style record; the record continues after this prefix.
 /// ```
 pub(crate) mod pm_dc_sheet_metal_style_operand_prefix_v19 {
     /// Offset of `thickness` (`u32`, little-endian). Spec §13.5.
