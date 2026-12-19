@@ -467,6 +467,229 @@ impl ComponentInstanceRecord {
     }
 }
 
+/// The hexadecimal text of a record type identifier.
+fn hex_type_id(type_id: &[u8; 16]) -> String {
+    let mut output = String::with_capacity(32);
+    for byte in type_id {
+        crate::decode::push_hex(&mut output, *byte);
+    }
+    output
+}
+
+/// One `AmDc` assembly constraint or joint node record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AssemblyConstraintRecord {
+    pub(crate) id: String,
+    pub(crate) segment_token: String,
+    pub(crate) record_ordinal: u32,
+    pub(crate) type_id: String,
+    pub(crate) header_value: u32,
+    pub(crate) header_id: u16,
+    pub(crate) label_reference: u32,
+    pub(crate) flags: u32,
+    pub(crate) owner_reference: u32,
+    pub(crate) index: u32,
+    pub(crate) invariant: u32,
+    pub(crate) group_reference: u32,
+    /// The kind byte of the node.
+    pub(crate) kind: u8,
+    pub(crate) sides: Vec<AssemblyConstraintSideRecord>,
+    pub(crate) holders: Vec<AssemblyConstraintHolderRecord>,
+    pub(crate) status: u8,
+    /// The number of the node's default name.
+    pub(crate) number: u32,
+    pub(crate) bits: u32,
+    pub(crate) suppressed: bool,
+    pub(crate) suffix_len: u64,
+    pub(crate) suffix_sha256: String,
+}
+
+impl AssemblyConstraintRecord {
+    pub(crate) fn from_node(
+        ctx: &DecodeContext<'_>,
+        node: &crate::assembly::constraints::ConstraintNode<'_>,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, "admit Inventor native assembly constraint")?;
+        Ok(Self {
+            id: format!(
+                "inventor:assembly:constraint#{}-{}",
+                node.segment_token, node.record_ordinal
+            ),
+            segment_token: node.segment_token.clone(),
+            record_ordinal: node.record_ordinal,
+            type_id: hex_type_id(&node.type_id),
+            header_value: node.header_value,
+            header_id: node.header_id,
+            label_reference: node.label_reference,
+            flags: node.flags,
+            owner_reference: node.owner_reference,
+            index: node.index,
+            invariant: node.invariant,
+            group_reference: node.group_reference,
+            kind: node.kind,
+            sides: node.sides.iter().map(Self::from_side).collect(),
+            holders: node.holders.iter().map(Self::from_holder).collect(),
+            status: node.status,
+            number: node.number,
+            bits: node.bits,
+            suppressed: node.suppressed(),
+            suffix_len: cadmpeg_core::decode::u64_from_index(node.suffix.window().len()),
+            suffix_sha256: cadmpeg_ir::hash::sha256_hex(node.suffix.window()),
+        })
+    }
+
+    fn from_side(
+        side: &crate::assembly::constraints::ConstraintSide<'_>,
+    ) -> AssemblyConstraintSideRecord {
+        AssemblyConstraintSideRecord {
+            type_id: hex_type_id(&side.type_id),
+            header_value: side.header_value,
+            header_id: side.header_id,
+            occurrence_reference: side.occurrence_reference,
+            occurrence_ordinal: side.occurrence_ordinal,
+            copy_reference: side.copy_reference,
+            copy_ordinal: side.copy_ordinal,
+            copy_type_id: hex_type_id(&side.copy_type_id),
+            copy_payload_len: cadmpeg_core::decode::u64_from_index(
+                side.copy_payload.window().len(),
+            ),
+            copy_payload_sha256: cadmpeg_ir::hash::sha256_hex(side.copy_payload.window()),
+            path: side.path.clone(),
+            geometry: Self::from_geometry(&side.geometry),
+            suffix_len: cadmpeg_core::decode::u64_from_index(side.suffix.window().len()),
+            suffix_sha256: cadmpeg_ir::hash::sha256_hex(side.suffix.window()),
+        }
+    }
+
+    fn from_holder(
+        holder: &crate::assembly::constraints::ParameterHolder,
+    ) -> AssemblyConstraintHolderRecord {
+        AssemblyConstraintHolderRecord {
+            role: holder.role,
+            name: holder.parameter.name.clone(),
+            nominal: holder.parameter.nominal,
+            value: holder.parameter.value,
+            unit_reference: holder.parameter.unit_reference,
+            formula_reference: holder.parameter.formula_reference,
+        }
+    }
+
+    fn from_geometry(
+        geometry: &crate::assembly::constraints::GeometryCopy,
+    ) -> AssemblyConstraintGeometryRecord {
+        use crate::assembly::constraints::GeometryCopy;
+        match geometry {
+            GeometryCopy::Plane { origin, u, v } => AssemblyConstraintGeometryRecord::Plane {
+                origin: *origin,
+                u: *u,
+                v: *v,
+            },
+            GeometryCopy::Line { point, direction } => AssemblyConstraintGeometryRecord::Line {
+                point: *point,
+                direction: *direction,
+            },
+            GeometryCopy::Direction { direction } => AssemblyConstraintGeometryRecord::Direction {
+                direction: *direction,
+            },
+            GeometryCopy::Point { point } => {
+                AssemblyConstraintGeometryRecord::Point { point: *point }
+            }
+            GeometryCopy::Circle {
+                centre,
+                normal,
+                major,
+                radius,
+            } => AssemblyConstraintGeometryRecord::Circle {
+                centre: *centre,
+                normal: *normal,
+                major: *major,
+                radius: *radius,
+            },
+            GeometryCopy::Cylinder {
+                radius,
+                point,
+                axis,
+            } => AssemblyConstraintGeometryRecord::Cylinder {
+                radius: *radius,
+                point: *point,
+                axis: *axis,
+            },
+            GeometryCopy::Unread => AssemblyConstraintGeometryRecord::Unread,
+        }
+    }
+}
+
+/// One side of an `AmDc` assembly constraint node record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AssemblyConstraintSideRecord {
+    pub(crate) type_id: String,
+    pub(crate) header_value: u32,
+    pub(crate) header_id: u16,
+    pub(crate) occurrence_reference: u32,
+    /// The block ordinal of the occurrence state record, when read.
+    pub(crate) occurrence_ordinal: Option<u32>,
+    pub(crate) copy_reference: u32,
+    /// The block ordinal of the geometry copy record.
+    pub(crate) copy_ordinal: u32,
+    pub(crate) copy_type_id: String,
+    pub(crate) copy_payload_len: u64,
+    pub(crate) copy_payload_sha256: String,
+    /// The occurrence path of the copy; empty for the assembly's own geometry.
+    pub(crate) path: Vec<u32>,
+    pub(crate) geometry: AssemblyConstraintGeometryRecord,
+    pub(crate) suffix_len: u64,
+    pub(crate) suffix_sha256: String,
+}
+
+/// The geometry a constraint side's copy stores, in the owner's coordinates,
+/// in centimetres.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum AssemblyConstraintGeometryRecord {
+    Plane {
+        origin: [f64; 3],
+        u: [f64; 3],
+        v: [f64; 3],
+    },
+    Line {
+        point: [f64; 3],
+        direction: [f64; 3],
+    },
+    Direction {
+        direction: [f64; 3],
+    },
+    Point {
+        point: [f64; 3],
+    },
+    Circle {
+        centre: [f64; 3],
+        normal: [f64; 3],
+        major: [f64; 3],
+        radius: f64,
+    },
+    Cylinder {
+        radius: f64,
+        point: [f64; 3],
+        axis: [f64; 3],
+    },
+    /// A copy whose type the reader does not decode.
+    Unread,
+}
+
+/// One parameter holder of an `AmDc` assembly constraint node record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AssemblyConstraintHolderRecord {
+    /// The role of the parameter: the high byte states the value or a limit,
+    /// the low byte the unit of the parameter.
+    pub(crate) role: u16,
+    pub(crate) name: String,
+    pub(crate) nominal: f64,
+    /// The stored value: centimetres for a length, radians for an angle.
+    pub(crate) value: f64,
+    pub(crate) unit_reference: u32,
+    pub(crate) formula_reference: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "AssemblyPlacementRecordWire")]
 pub(crate) struct AssemblyPlacementRecord {

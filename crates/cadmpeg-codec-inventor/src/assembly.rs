@@ -83,6 +83,8 @@ const fn stores_component_instances(version: u8) -> bool {
     version != 0 && version <= LAST_COMPONENT_INSTANCE_MAJOR
 }
 
+pub(crate) mod constraints;
+
 #[derive(Debug)]
 pub(crate) struct AssemblyInventory<'a> {
     pub(crate) occurrences: Vec<AssemblyOccurrence>,
