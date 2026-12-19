@@ -163,8 +163,10 @@ rmp = "=0.8.15"
 [profile.dev]
 # Debug info dominates a linked test binary and the linker holds all of it.
 # Leaving DWARF in the object files keeps every byte available to debuggers
-# while taking it off the link path. Most of the weight is in dependency rlibs.
+# while taking it off the link path. Keeping dev and test on the same debug
+# level lets `cargo build` and `cargo test` share `.rlib` caches.
 split-debuginfo = "unpacked"
+debug = "line-tables-only"
 
 [profile.dev.package.sha2]
 opt-level = 3
@@ -172,8 +174,10 @@ opt-level = 3
 # Hot JSON, compression, byte-search, and checksum dependencies stay at
 # opt-level 2; remaining third-party dependencies (syn, serde_derive, hdf5,
 # proptest, clap, regex, etc.) compile at opt-level 1 to cut cold build time.
+# Third-party dependencies omit debuginfo; workspace frames keep file:line.
 [profile.dev.package."*"]
 opt-level = 1
+debug = false
 
 [profile.dev.package.serde_json]
 opt-level = 2
@@ -213,11 +217,6 @@ opt-level = 1
 # opt-level 1 keeps quadrature fast while avoiding -O2 LLVM compile overhead.
 [profile.dev.package.cadmpeg-measure]
 opt-level = 1
-
-[profile.test]
-# Test failures need `file:line` in the backtrace; they do not need variable
-# and type DWARF. This drops the rest.
-debug = "line-tables-only"
 
 [profile.release]
 lto = "thin"
