@@ -12,7 +12,7 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
-use cadmpeg_ir::design::options::{BooleanOp, ProjectionDirection, SymmetricMeasure};
+use cadmpeg_ir::design::options::{BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::NonzeroVector3;
@@ -21,8 +21,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool,
-    SplitTool, Termination, TrimSide,
+    CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitFaceTool, SplitTool,
+    Termination, TrimSide,
 };
 
 use super::selections::SketchData;
@@ -291,14 +291,13 @@ fn project(
             solid,
             bodies,
         } => {
+            let output = swept::output_over_bodies(*op, Some(*solid), bodies)?;
             return extrude(
                 profile,
                 (*direction, *profile_normal),
                 origin,
                 extent,
-                *op,
-                *solid,
-                bodies,
+                output,
                 sketches,
             );
         }
@@ -494,15 +493,12 @@ fn project(
     Ok((value, Vec::new()))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn extrude(
     profile: &ProfileRead,
     direction: (UnitVector3, Option<bool>),
     origin: &ExtrudeOrigin,
     extent: &Extent,
-    op: BodyBoolean,
-    solid: bool,
-    bodies: &crate::feature::maps::BodyOperand,
+    output: SolidOutput,
     sketches: SketchData<'_>,
 ) -> Projected<(FeatureOperation, Vec<String>)> {
     let mut reasons = Vec::new();
@@ -550,7 +546,7 @@ fn extrude(
             fit: None,
             outside: None,
             sheet_cut: None,
-            output: swept::output_over_bodies(op, Some(solid), bodies)?,
+            output,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
