@@ -62,6 +62,10 @@ const COMPONENT_REFERENCE_TYPE: [u8; 16] = [
 /// component instance record.
 const COMPONENT_INSTANCE_STATE_LEN: usize = 101;
 const GROUNDED_FLAGS_BIT: u32 = 0x0200_0000;
+/// Occurrence identity that stores the `"DCx"` label and a trailer.
+const IDENTITY_MODE_LABEL: u16 = 0x0200;
+/// Occurrence identity that stores one record reference and then ends.
+const IDENTITY_MODE_REFERENCE: u16 = 0x0202;
 /// The last segment major version whose `AmRx` segment stores component
 /// instance records and whose placement records store no graphics label.
 const LAST_COMPONENT_INSTANCE_MAJOR: u8 = 10;
@@ -1044,24 +1048,34 @@ fn parse_occurrence<'a>(
         }
     }
     let child_reference = cursor.u32("occurrence child reference")?;
-    require(
-        u32::from(cursor.u16("occurrence identity mode")?),
-        0x0200,
-        "occurrence identity mode",
-    )?;
+    let identity_mode = cursor.u16("occurrence identity mode")?;
     let occurrence_id = cursor.u32("occurrence id")?;
-    let label = cursor.utf16(ctx, "occurrence record label", 256)?;
-    if label != "DCx" {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor occurrence record label is {label:?}, expected \"DCx\""
-        )));
+    if identity_mode == IDENTITY_MODE_REFERENCE {
+        let reference = cursor.u32("occurrence identity reference")?;
+        if reference & 0x8000_0000 == 0 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor occurrence identity reference is {reference:#010x}, expected a record reference"
+            )));
+        }
+    } else {
+        require(
+            u32::from(identity_mode),
+            u32::from(IDENTITY_MODE_LABEL),
+            "occurrence identity mode",
+        )?;
+        let label = cursor.utf16(ctx, "occurrence record label", 256)?;
+        if label != "DCx" {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor occurrence record label is {label:?}, expected \"DCx\""
+            )));
+        }
+        require(
+            u32::from(cursor.u16("occurrence trailer")?),
+            1,
+            "occurrence trailer",
+        )?;
+        cursor.version_word(words, "occurrence trailer version word")?;
     }
-    require(
-        u32::from(cursor.u16("occurrence trailer")?),
-        1,
-        "occurrence trailer",
-    )?;
-    cursor.version_word(words, "occurrence trailer version word")?;
     if !cursor.remaining("occurrence suffix")?.window().is_empty() {
         return Err(CodecError::Malformed(
             "Inventor occurrence record has trailing bytes".into(),
@@ -1126,25 +1140,33 @@ fn parse_placement<'a>(
     let branch = cursor.u8("placement branch")?;
     let graphics_state = cursor.u8("placement graphics state")?;
     let occurrence_id = cursor.u32("placement occurrence id")?;
-    let label = cursor.utf16(ctx, "placement record label", 256)?;
-    if label != "GRx" {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor placement record label is {label:?}, expected \"GRx\""
-        )));
-    }
-    require(
-        u32::from(cursor.u16("placement invariant")?),
-        1,
-        "placement invariant",
-    )?;
-    if words {
-        cursor.version_word(words, "placement graphics version word")?;
-        let offset = cursor.payload_offset("placement graphics offset")?;
+    let reference_form = {
+        let mut peek = cursor.source;
+        matches!(peek.u32_le(), Some(word) if word & 0x8000_0000 != 0)
+    };
+    if reference_form {
+        cursor.u32("placement identity reference")?;
+    } else {
+        let label = cursor.utf16(ctx, "placement record label", 256)?;
+        if label != "GRx" {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor placement record label is {label:?}, expected \"GRx\""
+            )));
+        }
         require(
-            cursor.u32("placement graphics offset")?,
-            offset,
-            "placement graphics offset",
+            u32::from(cursor.u16("placement invariant")?),
+            1,
+            "placement invariant",
         )?;
+        if words {
+            cursor.version_word(words, "placement graphics version word")?;
+            let offset = cursor.payload_offset("placement graphics offset")?;
+            require(
+                cursor.u32("placement graphics offset")?,
+                offset,
+                "placement graphics offset",
+            )?;
+        }
     }
     let graphics_index = cursor.u32("placement graphics index")?;
     let object_reference = cursor.u32("placement object reference")?;
@@ -1527,6 +1549,7 @@ mod tests {
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
 
+    mod reference_form;
     mod segment_versions;
     mod visibility;
 
