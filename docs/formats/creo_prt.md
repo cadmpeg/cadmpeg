@@ -6095,9 +6095,9 @@ supplies the section location in preference to the unlabelled form.
 
 A frame read from a definition that stores no `07 S2D<N> 00` or `07 NONAME 00`
 placement record states no sketch plane, plane flip or reference row. It is
-not a model-space section transform: the frame lies in the coordinate system
-of the definition's owner, and a positional definition with no owner feature
-supplies none. The decoder states no section transform for such a definition
+not a model-space section transform: the frame is not proven to lie in model
+coordinates (`DE-55`), and a positional definition with no owner feature
+supplies no owner transform. The decoder states no section transform for such a definition
 and does not take a plane from a neighbouring definition of the same class
 identifier, an `S2D` name or a definition order.
 
