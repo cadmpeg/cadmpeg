@@ -1481,9 +1481,11 @@ The slot-3 parameter is a length parameter, or a parameter with a dimensionless 
 The contour attachment control contains the attachment control fields followed by these fields, then ends:
 
 ```text
-extension u32
+extension u32   absent in some documents
 value u8
 ```
+
+When the record has one byte left after `second_option`, `extension` is absent and that byte is `value`. A contour flange whose attachment control has no extension keeps the same attachment checks except the extension relation, which has no record to test. The type check of its references then covers the 11 references of the plain attachment form.
 
 In the standalone form, `thickness` is the sheet thickness and `radius` is the inside bend radius. The first direction is the same reference as plate slot 1. The second direction references a stored direction record; the contour flange does not consume its vector. `control`, `first_option`, and `second_option` are Boolean false. `first_mode` is enumeration `(9, 1)` and `second_mode` is enumeration `(9, 4)`. `states` is `[1, 1, 1]` and `value` is 0. `extension` references a state-10 attachment-state record whose `attachment` is the contour attachment control and whose other references repeat the thickness, radius, relief width, minimum remnant, and option references. The relief and transition satisfy the relief and transition relations of the flange control form, including equality with the document-style forms.
 
