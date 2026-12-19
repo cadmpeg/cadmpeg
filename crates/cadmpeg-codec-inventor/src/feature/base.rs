@@ -418,6 +418,8 @@ pub(crate) struct Projection {
         cadmpeg_ir::design::options::NativeOptions,
     >,
     pub(crate) losses: Vec<LossNote>,
+    /// Derived features whose stored result body names one external reference.
+    pub(crate) resolved_derived: usize,
 }
 
 /// Records that the Base projection reads.
@@ -436,6 +438,8 @@ pub(crate) struct Inputs<'a> {
     /// Views of history states, for a result that the final model no longer
     /// holds.
     pub(crate) states: Option<&'a dyn ResultStates>,
+    /// Admitted external-reference entries, in table order.
+    pub(crate) external_references: &'a [crate::native::ufrx::ExternalReferenceRecord],
 }
 
 pub(crate) fn project(
@@ -452,6 +456,7 @@ pub(crate) fn project(
         bodies,
         nodes,
         states,
+        external_references,
     } = *inputs;
     let crate::kernel::ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
         return Ok(Projection::default());
@@ -731,6 +736,18 @@ pub(crate) fn project(
                 cadmpeg_ir::codec_name!("inventor:base_derived_transform"),
                 transform.id(),
             ));
+            if let Some(document) = super::derived::external_document(
+                label.name(),
+                external_references
+                    .iter()
+                    .map(|reference| (reference.id().as_str(), reference.path())),
+            ) {
+                records.push((
+                    cadmpeg_ir::codec_name!("inventor:base_derived_document"),
+                    document.to_owned(),
+                ));
+                projection.resolved_derived += 1;
+            }
         }
         projection
             .options

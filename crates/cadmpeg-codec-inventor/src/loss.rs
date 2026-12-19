@@ -373,7 +373,9 @@ pub(crate) enum InventorLossCode {
     FeatureLoftFinalModelContradicts,
     /// Inventor operations retain unresolved suppression and dependency state.
     FeatureStateUnresolved,
-    /// Derived components retain external source construction only natively.
+    /// A derived feature keeps external document selection native when its
+    /// label does not name exactly one external-reference path leaf, or when
+    /// its result body is not stated (DE-11).
     FeatureDerivedSourceNative,
     /// Derived result-body operands absent from the current model stay native: no state introduces the key, the state does not decode, or the state views passed their work cap.
     FeatureDerivedResultNative,

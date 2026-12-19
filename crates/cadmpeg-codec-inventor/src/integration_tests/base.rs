@@ -37,6 +37,7 @@ fn base_inputs<'a>(
         nodes: &[],
         keys,
         states: None,
+        external_references: &[],
     }
 }
 
