@@ -42,6 +42,28 @@
 
 **Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
 
+A protrusion or cutout of extent kind `72` names a `CLSID_JMKeyPointExtent` object
+at name-end + 184. The object names a vertex topology proxy at offset 200
+and a reference plane at offset 228; its finite depth is at offset 280 and
+its direction is at offset 288. The decoder reads the vertex position and
+keeps a point limit with a native proxy pick (§6.2). Need the persistent
+reference from that proxy to the upstream vertex under parameter edits
+and feature suppression, and the role of the plane reference.
+Extent kind `15` uses a start reference plane at +268 and an end reference
+plane at +296, or zero at +296 and an end-face topology proxy at +240.
+The side slot holds `1` or `2`. The end reference plane
+can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+Need the persistent reference from the end-face proxy to its upstream face
+under parameter edits and feature suppression.
+Hole extent kind `14` uses the §6.2 next-face reading with
+`feature.hole-extent-assumed`. Other unlisted kinds require their limiting
+operands. To locate them, save a base part with one finite hole and copies
+that change only its extent to next face, between two faces, and to a key
+point. Repeat for one protrusion and one cutout. For each limiting selection,
+save one further copy that changes only the selected face or point. Supply
+STEP exports and verify the selections after reopen. Keep all other feature
+parameters fixed.
+
 ### DR-1097. Body role values and the position of body records
 
 **Question.** Which role number does a design sheet body or a design wire body carry, what does bit `0x0040` of the flag word of a body entry state, what does the entry ordinal of §12.2 count, and what is the layout of a body record whose byte 3 is not `0x84`?
@@ -318,3 +340,19 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** Section 14.7 states the position, size and text of a text box and the text of one balloon form. No field that names the balloon form is known; the decoder reads a balloon text only when its counted units end at a terminal NUL. The position of each text box that a working sheet names lies inside that sheet. A working sheet can reach background annotations through a background wrapper and its sheet reference. The decoder assumes that this route preserves the sheet frame. An annotation of a shared background is stated once on each working sheet that shows it; one that two working sheets list directly stays counted. Layer membership alone does not establish sheet ownership. Two `f64` at balloon offsets 30 and 38 do not lie inside the sheet. `CLSID_JPropText` holds a property expression; its displayed value is not known.
 
 **Need.** Save a drawing with one note. Save one variant per change: the text, the sheet x, the sheet y, the rotation, the text height and the anchor corner. Repeat for a callout with a leader and for a balloon, and move only the leader tip in x and in y. Save one drawing with its background hidden and shown. Change only the property that a title-block text shows. Export each save and compare the text position.
+
+### DR-1283. Extrusion profile combination rule
+
+**Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
+
+**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. CADIR v11 states the profiles as distinct sketch picks in one extrusion operation. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
+
+**Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
+
+### DR-3806. Reference-plane parent constraints
+
+**Question.** Which constraints does the reference-plane construction selector apply to its parents?
+
+**Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
+
+**Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.

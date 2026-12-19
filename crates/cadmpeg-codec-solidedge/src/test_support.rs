@@ -654,7 +654,7 @@ fn feature_with_streams(
 }
 
 /// The class names of [`extent_document`], by form.
-pub(crate) const EXTENT_CLASSES: [&str; 17] = [
+pub(crate) const EXTENT_CLASSES: [&str; 19] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
     "CLSID_JMGroup",
@@ -672,11 +672,15 @@ pub(crate) const EXTENT_CLASSES: [&str; 17] = [
     "Double Value Object",
     "CLSID_JDim",
     "CLSID_JMRefAxis",
+    "CLSID_JMKeyPointExtent",
+    "CLSID_JMTopologyProxy",
 ];
 
 /// An object a feature's parameter slot names.
 #[derive(Clone, Copy)]
 pub(crate) enum Slot {
+    /// A key-point extent that names a vertex proxy with a model point in metres.
+    KeyPoint([f64; 3]),
     /// The slot holds `0`.
     Empty,
     /// A `Double Value Object` with this value.
@@ -721,6 +725,11 @@ fn dim_body(p: usize, target: u32, repeat: u32, value: f64) -> Vec<u8> {
 
 fn slot_object(id: u32, slot: Slot) -> Option<Object> {
     let (form, body) = match slot {
+        Slot::KeyPoint(_) => {
+            let mut body = vec![0_u8; 360 - 8];
+            put_words(&mut body, 200, &[id + 1000]);
+            (17, body)
+        }
         Slot::Empty => return None,
         Slot::Double(value) => (14, value.to_le_bytes().to_vec()),
         Slot::Dim(value) => (15, dim_body(148, 7, 7, value)),
@@ -740,6 +749,90 @@ fn slot_object(id: u32, slot: Slot) -> Option<Object> {
         flags: 0,
         body,
     })
+}
+
+/// [`extent_document`] of an extent between two planes, each a point in
+/// metres and a normal.
+pub(crate) fn limit_plane_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+) -> Vec<u8> {
+    limit_extent_document(function, frame, members, planes, EndLimits::PLANE, 1)
+}
+
+/// The side and the end operands of [`limit_extent_document`].
+#[derive(Clone, Copy)]
+pub(crate) struct EndLimits {
+    pub(crate) side: f64,
+    pub(crate) plane: bool,
+    pub(crate) face: bool,
+}
+
+impl EndLimits {
+    pub(crate) const PLANE: Self = Self {
+        side: 2.0,
+        plane: true,
+        face: false,
+    };
+}
+
+pub(crate) fn limit_extent_document(
+    function: &str,
+    frame: &ProfileFrame,
+    members: &[Member2d],
+    planes: [([f64; 3], [f64; 3]); 2],
+    limits: EndLimits,
+    count: usize,
+) -> Vec<u8> {
+    let mut body = part_body_with_profile(function, 72, EXTENT_SET + 1);
+    let base = body.len() - 72 - 4;
+    let end = base + 20 * (count - 1);
+    body.resize(end + 304, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = EXTENT_SET + u32::try_from(index).unwrap() * 1000;
+        let at = base + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&(set + 1).to_le_bytes());
+        extra.extend(profile_group(set, frame, 1, set + 100, members));
+    }
+    for (after, id, value) in [
+        (100, SLOT_OBJECT, 15.0),
+        (128, SLOT_OBJECT + 3, limits.side),
+    ] {
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        extra.extend(slot_object(id, Slot::Double(value)));
+    }
+    for (id, after, (point, normal)) in [
+        (SLOT_OBJECT + 1, 268, planes[0]),
+        (SLOT_OBJECT + 2, 296, planes[1]),
+    ] {
+        if after == 296 && !limits.plane {
+            continue;
+        }
+        body[end + after..end + after + 4].copy_from_slice(&id.to_le_bytes());
+        let mut plane = vec![0_u8; 61 - 8];
+        put_reals(&mut plane, 13, &point);
+        put_reals(&mut plane, 37, &normal);
+        extra.push(Object {
+            id,
+            form: 0,
+            flags: 0,
+            body: plane,
+        });
+    }
+    if limits.face {
+        let id = SLOT_OBJECT + 4;
+        body[end + 240..end + 244].copy_from_slice(&id.to_le_bytes());
+        extra.push(Object {
+            id,
+            form: 18,
+            flags: 0,
+            body: vec![],
+        });
+    }
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
 
 /// A document with one feature of `function` whose profile is a group of
@@ -778,9 +871,91 @@ pub(crate) fn extent_document_with_streams(
             let at = end + after;
             body[at..at + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(object);
+            if let Slot::KeyPoint(point) = slot {
+                let mut proxy = vec![0_u8; 16];
+                proxy.extend_from_slice(&[0x72, 0xc7, 0xd4, 0x1d, 0x15, 0x3a]);
+                proxy.extend_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0, 0x36, 0x9b, 0x41, 2]);
+                for value in point {
+                    proxy.extend_from_slice(&value.to_le_bytes());
+                }
+                extra.push(Object {
+                    id: id + 1000,
+                    form: 18,
+                    flags: 0,
+                    body: proxy,
+                });
+            }
         }
     }
     feature_with_streams(body, extra, &EXTENT_CLASSES, streams)
+}
+
+/// A feature of `count` profiles. Profile `broken` has a frame without a
+/// normal, which does not read.
+pub(crate) fn multi_profile_extent_document(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    broken: Option<usize>,
+    profile_side: Slot,
+    depth: Slot,
+) -> Vec<u8> {
+    let frame = ProfileFrame {
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        x_axis: [1.0, 0.0, 0.0],
+    };
+    let mut body = part_body_with_profile(function, 72, 101);
+    let end = body.len() - 72 - 4;
+    let shift = 20 * (count - 1);
+    body.resize(end + shift + 216 + 4, 0);
+    let mut extra = Vec::new();
+    for index in 0..count {
+        let set = 100 + u32::try_from(index).unwrap() * 1000;
+        let profile = if duplicate && index == count - 1 {
+            101
+        } else {
+            set + 1
+        };
+        let at = end + 72 + 20 * index;
+        body[at..at + 4].copy_from_slice(&profile.to_le_bytes());
+        let frame = ProfileFrame {
+            normal: if broken == Some(index) {
+                [0.0; 3]
+            } else {
+                frame.normal
+            },
+            ..frame
+        };
+        extra.extend(profile_group(
+            set,
+            &frame,
+            1,
+            set + 100,
+            &[Member2d::Circle([
+                f64::from(u32::try_from(index).unwrap()) * 0.01,
+                0.0,
+                0.001,
+            ])],
+        ));
+    }
+    for (index, (after, slot)) in [
+        (100, Slot::Double(13.0)),
+        (128, Slot::Double(2.0)),
+        (156, profile_side),
+        (184, depth),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = SLOT_OBJECT + u32::try_from(index).unwrap();
+        if let Some(object) = slot_object(id, slot) {
+            let at = end + after + shift;
+            body[at..at + 4].copy_from_slice(&id.to_le_bytes());
+            extra.push(object);
+        }
+    }
+    feature_with_groups(body, extra, &EXTENT_CLASSES)
 }
 
 /// A `CustomPropertyVariableInfo` stream that lists `records` as (index,
@@ -1018,7 +1193,10 @@ mod helix;
 pub(crate) use helix::{helix_document, HelixSpec};
 
 mod charts;
-pub(crate) use charts::{chart_partition, drawing_group, drawing_sheet, trimmed_chart_partition};
+pub(crate) use charts::{
+    chart_partition, drawing_group, drawing_sheet, nurbs_isoline_intersection_partition,
+    trimmed_chart_partition,
+};
 
 pub(crate) fn with_partitions(streams: &[Vec<u8>]) -> Vec<u8> {
     let fat = 2 + 8 * streams.len();
@@ -1113,13 +1291,17 @@ pub(crate) fn break_stream(mut file: Vec<u8>, value: &str) -> Vec<u8> {
 
 mod partitions;
 pub(crate) use partitions::{
-    body_entry, cube_partition, disc_partition, intersection_ring_partition,
-    intersection_swept_support_partition, role_partition, role_partition_with_identifier,
-    solid_regions_with_void_shell_partition, solid_with_cavity_partition, sphere_partition,
-    swept_ring_partition, two_solid_regions_partition, uncarried_ring_partition,
-    uncarried_swept_ring_partition, wire_members_partition,
+    body_entry, construction_tolerant_partition, cube_partition, disc_partition, edge_sp_partition,
+    intersection_ring_partition, intersection_swept_support_partition, role_partition,
+    role_partition_with_identifier, solid_regions_with_void_shell_partition,
+    solid_with_cavity_partition, sphere_partition, spun_partition, swept_ring_partition,
+    two_solid_regions_partition, uncarried_ring_partition, uncarried_swept_ring_partition,
+    wire_members_partition,
 };
-use partitions::{integer, node, pointer, real};
+use partitions::{integer, node, pointer, pointers, real, vector};
+
+mod reference_planes;
+pub(crate) use reference_planes::reference_plane_document;
 
 pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
     let (offset, width) = if balloon { (57, 2) } else { (16, 4) };
