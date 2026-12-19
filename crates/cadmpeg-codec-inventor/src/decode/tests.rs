@@ -46,6 +46,62 @@ fn built_in_properties_are_selected_by_embedded_set_identity() {
 }
 
 #[test]
+fn document_properties_come_from_root_property_set_streams() {
+    assert!(crate::property_set::is_property_set_name(
+        "\u{5}SummaryInformation"
+    ));
+    assert!(!crate::property_set::is_property_set_name(
+        "FBx/\u{5}SummaryInformation"
+    ));
+    assert!(!crate::property_set::is_property_set_name(
+        "CacheGraphics/\u{5}DocumentSummaryInformation"
+    ));
+    assert!(!crate::property_set::is_property_set_name(
+        "SummaryInformation"
+    ));
+}
+
+#[test]
+fn flat_pattern_extent_text_is_a_bom_property_under_its_own_name() {
+    assert_eq!(
+        built_in_property_name("Design Tracking Properties", 68),
+        Some("Flat Pattern Width")
+    );
+    assert_eq!(
+        built_in_property_name("Design Tracking Properties", 69),
+        Some("Flat Pattern Length")
+    );
+    assert_eq!(
+        built_in_property_name("Design Tracking Properties", 70),
+        Some("Flat Pattern Area")
+    );
+    let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking");
+    let mut projection = MetadataProjection::default();
+    projection.consider(
+        &tracking,
+        63,
+        Some("Flat Pattern Extents Width"),
+        Some("1.5"),
+    );
+    projection.consider(&tracking, 68, Some("Flat Pattern Width"), Some("15 mm"));
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Flat Pattern Width")
+            .map(String::as_str),
+        Some("15 mm")
+    );
+    assert_eq!(
+        projection
+            .bom_properties
+            .get("Flat Pattern Extents Width")
+            .map(String::as_str),
+        Some("1.5")
+    );
+    assert_eq!(projection.unmapped, 0);
+}
+
+#[test]
 fn metadata_projection_selects_summary_fields_by_fmtid_and_id() {
     let summary = known_property_set_fmtid("Inventor Summary Information").expect("summary fmtid");
     let tracking = known_property_set_fmtid("Design Tracking Properties").expect("tracking fmtid");

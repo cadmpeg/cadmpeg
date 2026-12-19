@@ -146,6 +146,8 @@ fn decode_container<'a>(
             }
             PropertySetState::Parsed(property_set) => {
                 admit_native_items(ctx, 1)?;
+                let document_properties =
+                    crate::property_set::is_property_set_name(&descriptor.path);
                 let id = format!("inventor:property:set#{}", descriptor.stream.directory_id());
                 property_sets.push(PropertySetRecord {
                     id,
@@ -162,7 +164,7 @@ fn decode_container<'a>(
                     let Some(section) = section else { continue };
                     assumed_property_code_pages += usize::from(section.code_page_assumed);
                     let set_name = property_set_name(section);
-                    if section.fmtid == MODEL_INFORMATION_FMTID {
+                    if document_properties && section.fmtid == MODEL_INFORMATION_FMTID {
                         for property in &section.properties {
                             let code = match &property.value {
                                 PropertyValue::Signed { value, .. } => Some(*value),
@@ -230,12 +232,14 @@ fn decode_container<'a>(
                             property.id
                         );
                         let scalar_value = property.value.scalar_text();
-                        metadata.consider(
-                            &section.fmtid,
-                            property.id,
-                            property_name.as_deref(),
-                            scalar_value.as_deref(),
-                        );
+                        if document_properties {
+                            metadata.consider(
+                                &section.fmtid,
+                                property.id,
+                                property_name.as_deref(),
+                                scalar_value.as_deref(),
+                            );
+                        }
                         if is_preview(&section.fmtid, property.id, property_name.as_deref()) {
                             if let Some((bytes, media_type)) = preview_bytes(&property.value) {
                                 let ordinal = ir.model.assets.len();
@@ -3942,6 +3946,9 @@ fn built_in_property_name(set_name: &str, id: u32) -> Option<&'static str> {
         ("Design Tracking Properties", 65) => Some("Flat Pattern Extents Area"),
         ("Design Tracking Properties", 66) => Some("Sheet Metal Rule"),
         ("Design Tracking Properties", 67) => Some("Last Updated With"),
+        ("Design Tracking Properties", 68) => Some("Flat Pattern Width"),
+        ("Design Tracking Properties", 69) => Some("Flat Pattern Length"),
+        ("Design Tracking Properties", 70) => Some("Flat Pattern Area"),
         ("Design Tracking Properties", 71) => Some("Material Identifier"),
         ("Design Tracking Properties", 72) => Some("Appearance"),
         ("Design Tracking Properties", 73) => Some("Flat Pattern Defer Update"),
