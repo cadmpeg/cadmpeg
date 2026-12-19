@@ -159,6 +159,10 @@ pub(crate) mod folder_object {
 /// Byte offsets for the `profile` record.
 ///
 /// Spec §5.1. Record length 304 B.
+///
+/// ```text
+/// A navigator profile uses the same frame and member-list fields as a consumed profile; trailing bytes are not interpreted.
+/// ```
 pub(crate) mod profile {
     /// Offset of `origin` (`f64[3]`, little-endian). Spec §5.1.
     pub(crate) const ORIGIN: usize = 26;
@@ -1242,6 +1246,50 @@ pub(crate) mod reference_plane_construction {
     pub(crate) const SECOND_PARENT: usize = 494;
     /// Offset of `third_parent` (`u32`, little-endian). Spec §8.2.
     pub(crate) const THIRD_PARENT: usize = 522;
+}
+
+/// Byte offsets for the `bsp_curve_2d` record.
+///
+/// Spec §5.2. Record length 42 B.
+pub(crate) mod bsp_curve_2d {
+    /// Offset of `pole_count` (`u32`, little-endian). Spec §5.2.
+    pub(crate) const POLE_COUNT: usize = 18;
+    /// Offset of `first_pole_x` (`f64`, little-endian). Spec §5.2.
+    pub(crate) const FIRST_POLE_X: usize = 26;
+}
+
+/// Byte offsets for the `part_copy` record.
+///
+/// Spec §6.6. Record length 520 B.
+///
+/// ```text
+/// Offsets start after the counted function name and its zero byte.
+/// ```
+pub(crate) mod part_copy {
+    /// Offset of `source` (`u32`, little-endian). Spec §6.6.
+    pub(crate) const SOURCE: usize = 68;
+    /// Offset of `double_1` (`u32`, little-endian). Spec §6.6.
+    pub(crate) const DOUBLE_1: usize = 96;
+    /// Offset of `double_2` (`u32`, little-endian). Spec §6.6.
+    pub(crate) const DOUBLE_2: usize = 124;
+    /// Offset of `double_3` (`u32`, little-endian). Spec §6.6.
+    pub(crate) const DOUBLE_3: usize = 152;
+    /// Offset of `optional_plane` (`u32`, little-endian). Spec §6.6.
+    #[cfg(test)]
+    pub(crate) const OPTIONAL_PLANE: usize = 180;
+    /// Offset of `double_4` (`u32`, little-endian). Spec §6.6.
+    pub(crate) const DOUBLE_4: usize = 208;
+    /// Offset of `second_source` (`u32`, little-endian). Spec §6.6.
+    #[cfg(test)]
+    pub(crate) const SECOND_SOURCE: usize = 516;
+}
+
+/// Byte offsets for the `part_reference` record.
+///
+/// Spec §6.6. Record length 32 B.
+pub(crate) mod part_reference {
+    /// Offset of `site` (`u32`, little-endian). Spec §6.6.
+    pub(crate) const SITE: usize = 28;
 }
 
 /// Byte offsets for the `fast_mirror_slots` record.

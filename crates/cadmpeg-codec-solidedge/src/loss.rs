@@ -61,12 +61,18 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureNavigatorTailUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
+    FeaturePartCopyAssumed,
+    FeaturePartCopyUnread,
     FeatureRollbackUnread,
     FeatureFolderUnread,
     FeatureFolderNameUnread,
     FeatureSuppressionUnread,
     SketchUnread,
+    SketchStandaloneAssumed,
     SketchRelationsUnread,
+    SketchEmptyMemberAssumed,
+    SketchPolynomialAssumed,
+    SketchDeletedMemberAssumed,
     FeatureExtentUnread,
     FeatureRevolveSenseAssumed,
     FeatureProfileSideAssumed,
@@ -339,6 +345,12 @@ impl SolidEdgeLossCode {
             Self::FeatureOperandsPending => {
                 ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
             }
+            Self::FeaturePartCopyAssumed => {
+                ("feature.part-copy-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FeaturePartCopyUnread => {
+                ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureKindUnknown => ("feature.kind-unknown", LossTaxonomy::RecordNotTyped),
             Self::FeatureFolderUnread => (
                 "feature.folder-unread",
@@ -527,6 +539,20 @@ impl SolidEdgeLossCode {
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchPolynomialAssumed => {
+                ("sketch.polynomial-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::SketchDeletedMemberAssumed => (
+                "sketch.deleted-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchEmptyMemberAssumed => (
+                "sketch.empty-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchStandaloneAssumed => {
+                ("sketch.standalone-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::PrimaryStateAssumed => (
                 "partition.primary-state-assumed",
                 LossTaxonomy::DecodeDiagnostic,

@@ -53,7 +53,14 @@ pub(crate) fn project(
     for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
         let loss_start = losses.len();
         let id = feature_id(entry);
-        let profile = match profile_of(ir, &id)
+        let sketch = ir
+            .design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.owner == id)
+            .map(|sketch| sketch.id.clone());
+        let profile = match sketch
+            .and_then(|sketch| profile_of(ir, &sketch))
             .ok_or_else(|| "the profile is not a stated sketch".to_owned())
             .and_then(|profile| profile_selection(&profile.id))
         {
