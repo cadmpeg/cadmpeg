@@ -13,7 +13,8 @@ use cadmpeg_ir::design::ops::sketch::{
     BoundedCurve, DefiningRole, EntityDefinition, EntityRole, Operand, SketchConstraint,
     SketchEntity, SketchRelation, SketchSolve, Spatial, SpatialCurve, SpatialSketch,
 };
-use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
+use cadmpeg_ir::geometry::analytic::{CircleCurve, EllipseCurve, LineCurve};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
@@ -25,7 +26,10 @@ use cadmpeg_ir::CadIr;
 use crate::feature::node::Nodes;
 use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind};
 use crate::loss::InventorLossCode;
-use crate::sketch::spatial::{ConstraintKind, Inventory, LocatedArc, LocatedConstraint, Record};
+use crate::sketch::spatial::{
+    ConstraintKind, Inventory, LocatedArc, LocatedConstraint, LocatedCopiedCurve,
+    LocatedEllipseArc, LocatedRoute, LocatedSpline, Record,
+};
 
 /// Internal centimetres to neutral millimetres.
 const CM_TO_MM: f64 = 10.0;
@@ -42,6 +46,19 @@ enum CurveShape {
         center: Point3,
         normal: Vector3,
         radius: f64,
+        start_point: Point3,
+        end_point: Point3,
+    },
+    Nurbs {
+        start_point: Point3,
+        end_point: Point3,
+    },
+    Ellipse {
+        center: Point3,
+        major_direction: Vector3,
+        minor_direction: Vector3,
+        major_radius: f64,
+        minor_radius: f64,
         start_point: Point3,
         end_point: Point3,
     },
@@ -65,6 +82,10 @@ struct MemberIndex<'m> {
     properties: HashMap<(String, u32), &'m PmDcFeatureProperty>,
     arcs: HashMap<(String, u32), &'m LocatedArc>,
     constraints: HashMap<(String, u32), &'m LocatedConstraint>,
+    splines: HashMap<(String, u32), &'m LocatedSpline>,
+    routes: HashMap<(String, u32), &'m LocatedRoute>,
+    ellipse_arcs: HashMap<(String, u32), &'m LocatedEllipseArc>,
+    copied_curves: HashMap<(String, u32), &'m LocatedCopiedCurve>,
 }
 
 impl<'m> MemberIndex<'m> {
@@ -108,10 +129,66 @@ impl<'m> MemberIndex<'m> {
                 )
             })
             .collect::<HashMap<_, _>>();
+        let splines = spatial
+            .splines
+            .iter()
+            .map(|spline| {
+                (
+                    (
+                        spline.identity.segment_token.as_str().to_owned(),
+                        spline.identity.record_ordinal,
+                    ),
+                    spline,
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let routes = spatial
+            .routes
+            .iter()
+            .map(|route| {
+                (
+                    (
+                        route.identity.segment_token.as_str().to_owned(),
+                        route.identity.record_ordinal,
+                    ),
+                    route,
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let ellipse_arcs = spatial
+            .ellipse_arcs
+            .iter()
+            .map(|arc| {
+                (
+                    (
+                        arc.identity.segment_token.as_str().to_owned(),
+                        arc.identity.record_ordinal,
+                    ),
+                    arc,
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let copied_curves = spatial
+            .copied_curves
+            .iter()
+            .map(|curve| {
+                (
+                    (
+                        curve.identity.segment_token.as_str().to_owned(),
+                        curve.identity.record_ordinal,
+                    ),
+                    curve,
+                )
+            })
+            .collect::<HashMap<_, _>>();
         Self {
             properties,
             arcs,
             constraints,
+            splines,
+            routes,
+            ellipse_arcs,
+            copied_curves,
         }
     }
 }
@@ -202,6 +279,31 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
                 && (rel.norm() - radius).abs() <= tolerance
                 && (rel.dot(*normal) / norm).abs() <= tolerance
         }
+        (
+            CurveShape::Point(point),
+            CurveShape::Ellipse {
+                center,
+                major_direction,
+                minor_direction,
+                major_radius,
+                minor_radius,
+                ..
+            },
+        ) => {
+            let rel = displacement(*point, *center);
+            let normal = major_direction.cross(*minor_direction);
+            let norm = normal.norm();
+            if norm == 0.0 {
+                false
+            } else {
+                let along_major = rel.dot(*major_direction) / major_radius;
+                let along_minor = rel.dot(*minor_direction) / minor_radius;
+                (rel.dot(normal) / norm).abs() <= tolerance
+                    && ((along_major * along_major + along_minor * along_minor).sqrt() - 1.0).abs()
+                        * major_radius
+                        <= tolerance
+            }
+        }
         _ => false,
     }
 }
@@ -233,7 +335,7 @@ pub(in crate::design_v11) fn project(
             .collect::<Vec<_>>()
             .join(", ");
         losses.push(InventorLossCode::SketchSpatialMemberNative.note(format!(
-            "Retained spatial sketch members natively: records whose kind is not read or did not parse exactly ({kinds}); {} point, line, or arc member(s) resolved to no transferable curve; {} role(s) not transferred, their point resolving to no transferred entity or disagreeing with its curve.",
+            "Retained spatial sketch members natively: records whose kind is not read or did not parse exactly ({kinds}); {} member(s) resolved to no transferable curve; {} role(s) not transferred, their point resolving to no transferred entity or disagreeing with its curve.",
             counts.unemitted, counts.disagreeing_roles
         )));
     }
@@ -284,7 +386,7 @@ fn project_record(
         return Ok(());
     }
     ctx.charge_entities(1, "project Inventor v11 spatial sketch")?;
-    let mut transferred = transfer_members(ctx, record, members, &id, counts)?;
+    let mut transferred = transfer_members(ctx, record, members, &id, tolerance, counts)?;
     resolve_roles(&mut transferred, tolerance, counts);
     emit_relations(
         ctx,
@@ -326,6 +428,7 @@ fn transfer_members<'r, 'm>(
     record: &'r Record,
     members: &'m MemberIndex<'m>,
     sketch: &SpatialSketchId,
+    tolerance: f64,
     counts: &mut NativeCounts,
 ) -> Result<TransferredSketch<'r, 'm>, CodecError> {
     let token = record.identity.segment_token.as_str();
@@ -357,6 +460,47 @@ fn transfer_members<'r, 'm>(
         }
         if let Some(arc) = members.arcs.get(&key) {
             emit_arc(ctx, arc, &key, &mut transferred, counts)?;
+            continue;
+        }
+        if let Some(spline) = members.splines.get(&key) {
+            emit_spline(
+                ctx,
+                spline,
+                members,
+                &key,
+                &mut transferred,
+                tolerance,
+                counts,
+            )?;
+            continue;
+        }
+        if let Some(route) = members.routes.get(&key) {
+            emit_route(
+                ctx,
+                route,
+                members,
+                &key,
+                &mut transferred,
+                tolerance,
+                counts,
+            )?;
+            continue;
+        }
+        if let Some(ellipse_arc) = members.ellipse_arcs.get(&key) {
+            emit_ellipse_arc(
+                ctx,
+                ellipse_arc,
+                members,
+                &key,
+                &mut transferred,
+                tolerance,
+                counts,
+            )?;
+            continue;
+        }
+        if members.copied_curves.contains_key(&key) {
+            // A copied curve stores no geometry of its own.
+            counts.unemitted += 1;
             continue;
         }
         if let Some(constraint) = members.constraints.get(&key) {
@@ -585,6 +729,394 @@ fn emit_arc(
     Ok(())
 }
 
+/// The position of a listed work point in millimetres, where the point record
+/// is read with the work geometry of the same segment.
+fn work_point_position(members: &MemberIndex<'_>, token: &str, ordinal: u32) -> Option<Point3> {
+    let property = members.properties.get(&(token.to_owned(), ordinal))?;
+    let PmDcFeaturePropertyKind::WorkPoint { origin, .. } = &property.kind else {
+        return None;
+    };
+    Some(Point3::new(
+        origin[0].get() * CM_TO_MM,
+        origin[1].get() * CM_TO_MM,
+        origin[2].get() * CM_TO_MM,
+    ))
+}
+
+/// Transfer a spline member as a bounded polynomial NURBS entity, only where
+/// the stored block is a clamped curve whose end poles agree with the listed
+/// end points, and collecting the roles of its two end points.
+fn emit_spline(
+    ctx: &DecodeContext<'_>,
+    spline: &LocatedSpline,
+    members: &MemberIndex<'_>,
+    key: &(String, u32),
+    transferred: &mut TransferredSketch<'_, '_>,
+    tolerance: f64,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    let curve = &spline.curve;
+    let pole_count = curve.poles.len();
+    let knot_count = curve.knots.len();
+    let settled = match (
+        usize::try_from(curve.degree),
+        usize::try_from(curve.knot_value),
+        usize::try_from(curve.pole_value),
+    ) {
+        (Ok(degree), Ok(knot_value), Ok(pole_value)) => {
+            curve.form == 0
+                && degree > 0
+                && pole_count >= 2
+                && knot_count == pole_count + degree + 1
+                && knot_value == knot_count
+                && pole_value == pole_count
+                && curve.weight_value == 0
+                && curve.weights.is_empty()
+                && curve.values == [1, 1]
+                && curve.knots[0] == curve.knots[degree]
+                && curve.knots[knot_count - 1] == curve.knots[pole_count]
+                && curve.interval[0] == curve.knots[degree]
+                && curve.interval[1] == curve.knots[pole_count]
+        }
+        _ => false,
+    };
+    if !settled {
+        counts.unemitted += 1;
+        return Ok(());
+    }
+    let references = spline.points.references();
+    let position = |index: usize| {
+        references
+            .get(index)
+            .and_then(|reference| reference.record_ordinal())
+            .and_then(|ordinal| work_point_position(members, transferred.token, ordinal))
+    };
+    let (Some(start_point), Some(end_point)) = (position(0), position(1)) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let pole = |index: usize| {
+        let pole = curve.poles[index];
+        Point3::new(
+            pole[0].get() * CM_TO_MM,
+            pole[1].get() * CM_TO_MM,
+            pole[2].get() * CM_TO_MM,
+        )
+    };
+    let first_pole = pole(0);
+    let last_pole = pole(pole_count - 1);
+    if displacement(start_point, first_pole).norm() > tolerance
+        || displacement(end_point, last_pole).norm() > tolerance
+    {
+        counts.unemitted += 1;
+        return Ok(());
+    }
+    let knots = curve
+        .knots
+        .iter()
+        .map(|knot| knot.get())
+        .collect::<Vec<_>>();
+    let Some(poles) = curve
+        .poles
+        .iter()
+        .map(|pole| {
+            FinitePoint3::new(Point3::new(
+                pole[0].get() * CM_TO_MM,
+                pole[1].get() * CM_TO_MM,
+                pole[2].get() * CM_TO_MM,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()
+    else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let (Ok(carrier), Some(range), Some(entity_id)) = (
+        NurbsCurve::new(
+            curve.degree,
+            knots,
+            NurbsPoles3::Polynomial { points: poles },
+            false,
+        ),
+        IncreasingParameterInterval::new([curve.interval[0].get(), curve.interval[1].get()]),
+        mint_entity_id(transferred.token, key.1),
+    ) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
+    for (index, role) in [DefiningRole::Start, DefiningRole::End]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(point) = references
+            .get(index)
+            .and_then(|reference| reference.record_ordinal())
+        {
+            transferred.pending_roles.push(PendingRole {
+                point: (transferred.token.to_owned(), point),
+                of: entity_id.clone(),
+                role,
+            });
+        }
+    }
+    transferred
+        .entity_ids
+        .insert(key.clone(), entity_id.clone());
+    transferred.curves.insert(
+        key.clone(),
+        CurveShape::Nurbs {
+            start_point: first_pole,
+            end_point: last_pole,
+        },
+    );
+    transferred.entities.push(SketchEntity {
+        id: entity_id,
+        sketch: transferred.sketch.clone(),
+        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Nurbs(carrier),
+            range: Some(range),
+        })),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: native_record_id(spline.id()),
+    });
+    Ok(())
+}
+
+/// Transfer a route line member as a bounded line entity, only where its
+/// three listed points agree with the stored origin and span, and collecting
+/// the roles of its two end points.
+fn emit_route(
+    ctx: &DecodeContext<'_>,
+    route: &LocatedRoute,
+    members: &MemberIndex<'_>,
+    key: &(String, u32),
+    transferred: &mut TransferredSketch<'_, '_>,
+    tolerance: f64,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    let references = route.points.references();
+    if references.len() != 3 {
+        counts.unemitted += 1;
+        return Ok(());
+    }
+    let position = |index: usize| {
+        references[index]
+            .record_ordinal()
+            .and_then(|ordinal| work_point_position(members, transferred.token, ordinal))
+    };
+    let (Some(start_point), Some(end_point), Some(middle_point)) =
+        (position(0), position(1), position(2))
+    else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let origin = Point3::new(
+        route.origin[0].get() * CM_TO_MM,
+        route.origin[1].get() * CM_TO_MM,
+        route.origin[2].get() * CM_TO_MM,
+    );
+    let span = Vector3::new(
+        route.span[0].get() * CM_TO_MM,
+        route.span[1].get() * CM_TO_MM,
+        route.span[2].get() * CM_TO_MM,
+    );
+    let stored_end = Point3::new(origin.x + span.x, origin.y + span.y, origin.z + span.z);
+    let stored_middle = Point3::new(
+        origin.x + span.x / 2.0,
+        origin.y + span.y / 2.0,
+        origin.z + span.z / 2.0,
+    );
+    if displacement(start_point, origin).norm() > tolerance
+        || displacement(end_point, stored_end).norm() > tolerance
+        || displacement(middle_point, stored_middle).norm() > tolerance
+    {
+        counts.unemitted += 1;
+        return Ok(());
+    }
+    let length = span.norm();
+    let direction = FiniteVector3::new(span).and_then(UnitVector3::normalized_nonzero);
+    let (Some(origin), Some(direction), Some(range), Some(entity_id)) = (
+        FinitePoint3::new(origin),
+        direction,
+        IncreasingParameterInterval::new([0.0, length]),
+        mint_entity_id(transferred.token, key.1),
+    ) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
+    for (index, role) in [DefiningRole::Start, DefiningRole::End]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(point) = references
+            .get(index)
+            .and_then(|reference| reference.record_ordinal())
+        {
+            transferred.pending_roles.push(PendingRole {
+                point: (transferred.token.to_owned(), point),
+                of: entity_id.clone(),
+                role,
+            });
+        }
+    }
+    transferred
+        .entity_ids
+        .insert(key.clone(), entity_id.clone());
+    transferred.curves.insert(
+        key.clone(),
+        CurveShape::Line {
+            origin: origin.get(),
+            direction: Vector3::from(direction),
+            length,
+        },
+    );
+    transferred.entities.push(SketchEntity {
+        id: entity_id,
+        sketch: transferred.sketch.clone(),
+        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Line(LineCurve::new(origin, direction)),
+            range: Some(range),
+        })),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: native_record_id(route.id()),
+    });
+    Ok(())
+}
+
+/// Transfer an ellipse arc member as a bounded ellipse entity, only where the
+/// listed end points agree with the stored frame, radii, and angles, and
+/// collecting the roles of its two end points.
+fn emit_ellipse_arc(
+    ctx: &DecodeContext<'_>,
+    arc: &LocatedEllipseArc,
+    members: &MemberIndex<'_>,
+    key: &(String, u32),
+    transferred: &mut TransferredSketch<'_, '_>,
+    tolerance: f64,
+    counts: &mut NativeCounts,
+) -> Result<(), CodecError> {
+    let references = arc.points.references();
+    let position = |index: usize| {
+        references
+            .get(index)
+            .and_then(|reference| reference.record_ordinal())
+            .and_then(|ordinal| work_point_position(members, transferred.token, ordinal))
+    };
+    let (Some(start_point), Some(end_point)) = (position(0), position(1)) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    let center = Point3::new(
+        arc.center[0].get() * CM_TO_MM,
+        arc.center[1].get() * CM_TO_MM,
+        arc.center[2].get() * CM_TO_MM,
+    );
+    let major_direction = Vector3::new(
+        arc.major_direction[0].get(),
+        arc.major_direction[1].get(),
+        arc.major_direction[2].get(),
+    );
+    let minor_direction = Vector3::new(
+        arc.minor_direction[0].get(),
+        arc.minor_direction[1].get(),
+        arc.minor_direction[2].get(),
+    );
+    let major_radius = arc.major_radius.get() * CM_TO_MM;
+    let minor_radius = arc.minor_radius.get() * CM_TO_MM;
+    let start = arc.start.get();
+    let end = arc.end.get();
+    let at = |angle: f64| {
+        let (cos, sin) = (angle.cos(), angle.sin());
+        Point3::new(
+            center.x
+                + major_radius * cos * major_direction.x
+                + minor_radius * sin * minor_direction.x,
+            center.y
+                + major_radius * cos * major_direction.y
+                + minor_radius * sin * minor_direction.y,
+            center.z
+                + major_radius * cos * major_direction.z
+                + minor_radius * sin * minor_direction.z,
+        )
+    };
+    let stored_start = at(start);
+    let stored_end = at(end);
+    if displacement(start_point, stored_start).norm() > tolerance
+        || displacement(end_point, stored_end).norm() > tolerance
+    {
+        counts.unemitted += 1;
+        return Ok(());
+    }
+    let axis = major_direction.cross(minor_direction);
+    let (Ok(carrier), Some(range), Some(entity_id)) = (
+        EllipseCurve::try_new(center, axis, major_direction, major_radius, minor_radius),
+        IncreasingParameterInterval::new([start, end]),
+        mint_entity_id(transferred.token, key.1),
+    ) else {
+        counts.unemitted += 1;
+        return Ok(());
+    };
+    ctx.charge_entities(1, "project Inventor v11 spatial sketch entity")?;
+    for (index, role) in [DefiningRole::Start, DefiningRole::End]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some(point) = references
+            .get(index)
+            .and_then(|reference| reference.record_ordinal())
+        {
+            transferred.pending_roles.push(PendingRole {
+                point: (transferred.token.to_owned(), point),
+                of: entity_id.clone(),
+                role,
+            });
+        }
+    }
+    transferred
+        .entity_ids
+        .insert(key.clone(), entity_id.clone());
+    transferred.curves.insert(
+        key.clone(),
+        CurveShape::Ellipse {
+            center,
+            major_direction,
+            minor_direction,
+            major_radius,
+            minor_radius,
+            start_point: stored_start,
+            end_point: stored_end,
+        },
+    );
+    transferred.entities.push(SketchEntity {
+        id: entity_id,
+        sketch: transferred.sketch.clone(),
+        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+            carrier: InlineCurve::Ellipse(carrier),
+            range: Some(range),
+        })),
+        roles: Vec::new(),
+        construction: None,
+        centerline: None,
+        native: None,
+        native_options: BTreeMap::default(),
+        source_settings: BTreeMap::default(),
+        native_ref: native_record_id(arc.id()),
+    });
+    Ok(())
+}
+
 /// Land the collected roles on the point entities, only where the point is a
 /// transferred entity of the sketch and its position agrees with the curve.
 fn resolve_roles(
@@ -645,6 +1177,26 @@ fn resolve_roles(
                 Some(CurveShape::Point(point)),
                 DefiningRole::Center,
             ) => displacement(*point, *center).norm() <= tolerance,
+            (
+                Some(CurveShape::Nurbs { start_point, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::Start,
+            ) => displacement(*point, *start_point).norm() <= tolerance,
+            (
+                Some(CurveShape::Nurbs { end_point, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::End,
+            ) => displacement(*point, *end_point).norm() <= tolerance,
+            (
+                Some(CurveShape::Ellipse { start_point, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::Start,
+            ) => displacement(*point, *start_point).norm() <= tolerance,
+            (
+                Some(CurveShape::Ellipse { end_point, .. }),
+                Some(CurveShape::Point(point)),
+                DefiningRole::End,
+            ) => displacement(*point, *end_point).norm() <= tolerance,
             _ => false,
         };
         if !agrees {
