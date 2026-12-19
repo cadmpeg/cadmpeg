@@ -539,7 +539,8 @@ pub(crate) enum InventorLossCode {
     /// No design record states which feature produces or consumes a history
     /// body, or the identifier of its state.
     FeatureHistoryBodyUnnamed,
-    /// A naming-bound state has one body, read as the feature result.
+    /// A naming-bound feature whose record states no result body has a state
+    /// with one body, read as the feature result.
     FeatureResultBodyAssumed,
     /// The history state of a history body has no evaluation in the part's
     /// timeline.

@@ -1153,6 +1153,7 @@ fn decode_container<'a>(
                         kernel_links: &feature_inventory.kernel_entity_links,
                         wrapper_links: &links,
                         properties: &feature_inventory.properties,
+                        results: &results,
                     },
                 )?;
                 if !history.records.is_empty() {
