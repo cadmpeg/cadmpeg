@@ -258,9 +258,9 @@ fn point_at(carrier: &CircleCurve, t: f64) -> Point3 {
 }
 
 /// Whether an angle lies on the interval from `start` to `end`, counted
-/// counter-clockwise from `start` within one turn, within the angular
-/// tolerance.
-fn angle_within(angle: f64, start: f64, end: f64, tolerance: f64) -> bool {
+/// counter-clockwise from `start` within one turn. `start_slack` and
+/// `end_slack` are the angular allowances at those ends.
+fn angle_within(angle: f64, start: f64, end: f64, start_slack: f64, end_slack: f64) -> bool {
     let turn = 2.0 * std::f64::consts::PI;
     if end - start >= turn {
         return true;
@@ -272,7 +272,7 @@ fn angle_within(angle: f64, start: f64, end: f64, tolerance: f64) -> bool {
     while angle >= start + turn {
         angle -= turn;
     }
-    angle <= end + tolerance || start + turn - angle <= tolerance
+    angle <= end + end_slack || start + turn - angle <= start_slack
 }
 
 /// Whether a transferred point lies on a transferred curve within the linear
@@ -318,7 +318,8 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
             }
             let side = normal.cross(*reference);
             let angle = rel.dot(side).atan2(rel.dot(*reference));
-            angle_within(angle, *start, *end, tolerance / *radius)
+            let slack = tolerance / *radius;
+            angle_within(angle, *start, *end, slack, slack)
         }
         (
             CurveShape::Point(point),
@@ -353,10 +354,18 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
             if radial > tolerance {
                 return false;
             }
-            // The parametric speed of an ellipse never exceeds its major
-            // radius, so this angular slack stays within the linear tolerance.
+            // Speed at angle θ is hypot(major sin θ, minor cos θ). The slack
+            // at each end is the linear tolerance divided by that speed.
+            let speed =
+                |theta: f64| (*major_radius * theta.sin()).hypot(*minor_radius * theta.cos());
             let angle = along_minor.atan2(along_major);
-            angle_within(angle, *start, *end, tolerance / *major_radius)
+            angle_within(
+                angle,
+                *start,
+                *end,
+                tolerance / speed(*start),
+                tolerance / speed(*end),
+            )
         }
         (
             CurveShape::Point(point),

@@ -565,8 +565,8 @@ pub(crate) struct SketchProjection {
     /// operands and no parameter binding; the parameter record did not
     /// project.
     pub(crate) relation_parameter_native: usize,
-    /// Spline-point relations that stay native: the spline did not resolve
-    /// to a polynomial curve, or the point does not lie on that curve.
+    /// Spline-point relations that remain, whose operands resolve, and whose
+    /// point does not lie on the polynomial curve.
     pub(crate) native_spline_points: usize,
 }
 
@@ -2290,13 +2290,7 @@ pub(crate) fn project(
     let mut relation_map_native = 0usize;
     let mut relation_parameter_native = 0usize;
     let mut projected_constraint_keys = HashSet::new();
-    let mut native_spline_points = 0usize;
     for constraint in &inventory.constraints {
-        let spline_point = matches!(
-            constraint.kind,
-            PmDcSketchConstraintKind::SplinePoint { .. }
-        );
-        let mut on_curve = false;
         let key = (
             constraint.identity.segment_token.as_str(),
             constraint.identity.record_ordinal,
@@ -2308,11 +2302,6 @@ pub(crate) fn project(
                 project_constraint(ctx, constraint, &read_by_key, &parameter_index, &axis_lines)
                     .transpose()?
             {
-                on_curve = spline_point
-                    && matches!(
-                        projected.relation.decision,
-                        read::RelationDecision::Coincident(_)
-                    );
                 projected_constraint_keys.insert(key);
                 match projected.fallback {
                     Some(NativeFallback::Map) => relation_map_native += 1,
@@ -2321,11 +2310,6 @@ pub(crate) fn project(
                 }
                 relations.push(projected.relation);
             }
-        }
-        if spline_point && !on_curve {
-            native_spline_points = native_spline_points
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("Inventor spline-point count overflows"))?;
         }
     }
     let mut unresolved_constraints = inventory
@@ -2436,6 +2420,8 @@ pub(crate) fn project(
         previous_constraint_count,
         relations.len(),
     )?;
+    let native_spline_points =
+        count_off_curve_spline_points(&relations, &raw_constraint_by_native, &read_entities)?;
     let (paired, unprojected_paired) =
         project_paired_points(ctx, inventory, &raw_entities, &read_entities)?;
     relations.extend(paired);
@@ -2609,21 +2595,36 @@ pub(crate) fn exclude_face_placed(
                 ))
         })
         .count();
+    let face_off_curve = {
+        let entity_by_native = reads
+            .entities
+            .iter()
+            .filter_map(|entity| entity.native_ref.as_deref().map(|native| (native, entity)))
+            .collect::<HashMap<_, _>>();
+        let raw_constraint_by_native = inventory
+            .constraints
+            .iter()
+            .map(|constraint| (constraint.id(), constraint))
+            .collect::<HashMap<_, _>>();
+        reads
+            .constraints
+            .iter()
+            .filter(|constraint| face_ids.contains(&constraint.design.sketch))
+            .filter(|constraint| {
+                constraint
+                    .design
+                    .native_ref
+                    .as_ref()
+                    .and_then(|native| raw_constraint_by_native.get(native.as_str()).copied())
+                    .is_some_and(|raw| spline_point_misses_curve(raw, &entity_by_native))
+            })
+            .count()
+    };
     let entities_before = reads.entities.len();
     reads
         .entities
         .retain(|entity| !face_ids.contains(&entity.sketch));
     let face_entities = entities_before - reads.entities.len();
-    // Both constraints of one point share its sketch, so a face exclusion
-    // removes them together. An odd remainder still counts the point.
-    let removed_paired = reads
-        .constraints
-        .iter()
-        .filter(|constraint| {
-            face_ids.contains(&constraint.design.sketch)
-                && paired_point_constraint(&constraint.design.id)
-        })
-        .count();
     let constraints_before = reads.constraints.len();
     reads
         .constraints
@@ -2639,18 +2640,11 @@ pub(crate) fn exclude_face_placed(
     projection.assembly_face_sketches += face_sketches;
     projection.assembly_face_entities += face_entities;
     projection.assembly_face_constraints += face_constraints;
-    projection.unprojected_paired = projection
-        .unprojected_paired
-        .checked_add(removed_paired.div_ceil(2))
-        .ok_or_else(|| CodecError::malformed("Inventor paired association count overflow"))?;
+    projection.native_spline_points = projection
+        .native_spline_points
+        .checked_sub(face_off_curve)
+        .ok_or_else(|| CodecError::malformed("Inventor spline-point count exceeds prior count"))?;
     Ok(())
-}
-
-/// Whether `id` is one of the two coincident constraints stated for a
-/// state-2 point.
-fn paired_point_constraint(id: &SketchConstraintId) -> bool {
-    let text = id.as_str();
-    text.ends_with("-paired-0") || text.ends_with("-paired-1")
 }
 
 /// Coincident constraints for state-2 points that lie on two projected lines,
@@ -3086,6 +3080,63 @@ pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bo
         && constraint.header.reference_map.metadata().is_none()
         && constraint.header.reference_map.entries().is_empty())
         || solver_hint(constraint)
+}
+
+/// Spline-point relations in `relations` whose operands resolve to read
+/// entities and whose point does not lie on the polynomial curve.
+fn count_off_curve_spline_points(
+    relations: &[read::PendingConstraint],
+    raw_by_native: &HashMap<String, &PmDcSketchConstraint>,
+    entities: &[read::ReadEntity],
+) -> Result<usize, CodecError> {
+    let by_native = entities
+        .iter()
+        .filter_map(|entity| entity.native_ref.as_deref().map(|native| (native, entity)))
+        .collect::<HashMap<_, _>>();
+    let mut count = 0usize;
+    for relation in relations {
+        let Some(raw) = raw_by_native.get(relation.native_ref.as_str()).copied() else {
+            continue;
+        };
+        if !spline_point_misses_curve(raw, &by_native) {
+            continue;
+        }
+        count = count
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("Inventor spline-point count overflows"))?;
+    }
+    Ok(count)
+}
+
+/// Whether `constraint` is a spline-point whose operands both resolve and
+/// whose point does not lie on the polynomial curve.
+fn spline_point_misses_curve(
+    constraint: &PmDcSketchConstraint,
+    by_native: &HashMap<&str, &read::ReadEntity>,
+) -> bool {
+    let PmDcSketchConstraintKind::SplinePoint { spline, point } = constraint.kind else {
+        return false;
+    };
+    let Some(spline_entity) = read_entity_named(constraint, spline, by_native) else {
+        return false;
+    };
+    let Some(point_entity) = read_entity_named(constraint, point, by_native) else {
+        return false;
+    };
+    !point_on_resolved_spline(spline_entity, point_entity)
+}
+
+fn read_entity_named<'a>(
+    constraint: &PmDcSketchConstraint,
+    reference: PmDcReference,
+    by_native: &HashMap<&str, &'a read::ReadEntity>,
+) -> Option<&'a read::ReadEntity> {
+    let ordinal = reference.index().checked_sub(1)?;
+    let native = format!(
+        "inventor:pmdc:sketch-entity#{}-{ordinal}",
+        constraint.identity.segment_token
+    );
+    by_native.get(native.as_str()).copied()
 }
 
 /// Whether the point operand lies on the spline operand's resolved
@@ -6369,6 +6420,183 @@ pub(crate) mod tests {
         assert_eq!(projected.unresolved_sketches, 0);
         assert_eq!(projected.unresolved_constraints, 0);
         assert_eq!(projected.reads.constraints.len(), 1);
+    }
+
+    fn spline_point_bytes(ordinal: u32, spline: u32, point: u32, mapped: bool) -> Vec<u8> {
+        let mut bytes = if mapped {
+            let mut bytes = content(ordinal);
+            bytes.extend_from_slice(&(-1i32).to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&6u16.to_le_bytes());
+            bytes.extend_from_slice(&0x3000u16.to_le_bytes());
+            bytes.extend_from_slice(&1u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&spline.to_le_bytes());
+            bytes.extend_from_slice(&0.0f64.to_le_bytes());
+            bytes.extend(list(6, &[]));
+            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes
+        } else {
+            constraint_header(ordinal, 0)
+        };
+        bytes.extend_from_slice(&spline.to_le_bytes());
+        bytes.extend_from_slice(&point.to_le_bytes());
+        bytes
+    }
+
+    /// The open cubic on the closed square's sketch, plus one spline-point
+    /// relation. `off_curve` adds a point that is not an endpoint pole.
+    fn cubic_with_spline_point(off_curve: bool, mapped: bool) -> SketchInventory {
+        let (mut inventory, mut sketch) = closed_square_inventory();
+        inventory.entities = crate::test_support::sketch_curves::open_cubic_entities()
+            .into_iter()
+            .map(|entity| {
+                located(
+                    PmDcSketchEntityPayload::clone(&entity),
+                    entity.kind.record_type_id(),
+                    entity.identity.record_ordinal,
+                )
+            })
+            .collect();
+        let point_index = if off_curve {
+            let mut off = PmDcSketchEntityPayload::clone(&inventory.entities[0]);
+            let PmDcSketchEntityKind::Point { position, .. } = &mut off.kind else {
+                panic!("spline endpoint");
+            };
+            *position = [real(5.0), real(5.0)];
+            inventory.entities.push(located(off, POINT_TYPE, 9));
+            10
+        } else {
+            4
+        };
+        let payload = parse(
+            &spline_point_bytes(11, 8, point_index, mapped),
+            |_, source| {
+                parse_constraint(SketchConstraintTag::SplinePoint, source, 22)
+                    .expect("spline point")
+            },
+        );
+        inventory.constraints.push(Located::new(
+            payload,
+            crate::record_identity::RecordTypeId::from_bytes(super::spline::POINT_RELATION_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            11,
+        ));
+        let mut references = vec![4, 5, 8];
+        if off_curve {
+            references.push(10);
+        }
+        references.push(12);
+        let (marker, metadata, _) = sketch.entities.clone().into_parts();
+        sketch.entities = PmDcReferenceList::new(
+            marker,
+            metadata,
+            references
+                .into_iter()
+                .map(PmDcReference::from_packed)
+                .collect(),
+        )
+        .expect("cubic member list");
+        inventory.sketches[0] = Located::new(
+            sketch,
+            crate::record_identity::RecordTypeId::from_bytes(SKETCH_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            2,
+        );
+        inventory
+    }
+
+    fn project_inventory(inventory: &SketchInventory) -> super::SketchProjection {
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        project(&ctx, inventory, &[]).expect("sketch projection")
+    }
+
+    #[test]
+    fn a_spline_point_on_the_curve_with_a_map_does_not_count_as_off_curve() {
+        let inventory = cubic_with_spline_point(false, true);
+        let projected = project_inventory(&inventory);
+        assert_eq!(projected.unresolved_sketches, 0);
+        assert_eq!(projected.native_spline_points, 0);
+        assert_eq!(projected.relation_map_native, 1);
+        assert_eq!(projected.reads.constraints.len(), 1);
+        let relation = &projected.reads.constraints[0].design.relation;
+        assert!(matches!(
+            relation,
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. }
+                if kind.as_str() == "inventor:spline_point"
+        ));
+    }
+
+    #[test]
+    fn a_spline_point_on_the_curve_with_empty_maps_is_coincident() {
+        let inventory = cubic_with_spline_point(false, false);
+        let projected = project_inventory(&inventory);
+        assert_eq!(projected.unresolved_sketches, 0);
+        assert_eq!(projected.native_spline_points, 0);
+        assert_eq!(projected.relation_map_native, 0);
+        let relation = &projected.reads.constraints[0].design.relation;
+        assert!(matches!(
+            relation,
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Coincident { .. }
+        ));
+    }
+
+    #[test]
+    fn a_spline_point_off_the_curve_counts_while_it_remains() {
+        let inventory = cubic_with_spline_point(true, false);
+        let projected = project_inventory(&inventory);
+        assert_eq!(projected.unresolved_sketches, 0);
+        assert_eq!(projected.native_spline_points, 1);
+        let relation = &projected.reads.constraints[0].design.relation;
+        assert!(matches!(
+            relation,
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. }
+                if kind.as_str() == "inventor:spline_point"
+        ));
+    }
+
+    #[test]
+    fn a_spline_point_whose_operands_do_not_resolve_does_not_count() {
+        let (mut inventory, _) = closed_square_inventory();
+        let payload = parse(&spline_point_bytes(20, 100, 101, false), |_, source| {
+            parse_constraint(SketchConstraintTag::SplinePoint, source, 22).expect("spline point")
+        });
+        inventory.constraints.push(Located::new(
+            payload,
+            crate::record_identity::RecordTypeId::from_bytes(super::spline::POINT_RELATION_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            20,
+        ));
+        let projected = project_inventory(&inventory);
+        assert_eq!(projected.unresolved_sketches, 0);
+        assert_eq!(projected.reads.sketches.len(), 1);
+        assert_eq!(projected.native_spline_points, 0);
+    }
+
+    #[test]
+    fn a_face_exclusion_drops_an_off_curve_spline_point_from_the_count() {
+        use crate::sketch::{exclude_face_placed, FacePlacementPayload, FACE_PLACEMENT_TYPE};
+
+        let inventory = cubic_with_spline_point(true, false);
+        let mut projected = project_inventory(&inventory);
+        assert_eq!(projected.native_spline_points, 1);
+        let face = Located::new(
+            FacePlacementPayload {
+                save_version_major: 22,
+                header: inventory.sketches[0].header.clone(),
+                transform: PmDcReference::new(1, false).expect("transform reference"),
+            },
+            crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            30,
+        );
+        exclude_face_placed(&mut projected, &inventory, &[face]).expect("face exclusion");
+        assert!(projected.reads.constraints.is_empty());
+        assert_eq!(projected.assembly_face_constraints, 1);
+        assert_eq!(projected.native_spline_points, 0);
     }
 
     /// The closed square with a horizontal constraint on its first line, the

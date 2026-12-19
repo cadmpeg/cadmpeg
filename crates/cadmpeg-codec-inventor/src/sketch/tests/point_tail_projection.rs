@@ -144,3 +144,28 @@ fn a_paired_point_off_its_lines_stays_native() {
     assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
     assert!(loss.message.starts_with("1 "));
 }
+
+#[test]
+fn a_face_exclusion_does_not_recount_paired_points() {
+    use crate::record_identity::Located;
+    use crate::sketch::{exclude_face_placed, FacePlacementPayload, FACE_PLACEMENT_TYPE};
+
+    let inventory = paired_on_square([0x8000_0008, 0x8000_000b]);
+    let mut projected = project_square(&inventory);
+    assert_eq!(projected.unprojected_paired, 0);
+    assert_eq!(projected.reads.constraints.len(), 2);
+    let face = Located::new(
+        FacePlacementPayload {
+            save_version_major: 22,
+            header: inventory.sketches[0].header.clone(),
+            transform: PmDcReference::new(1, false).expect("transform reference"),
+        },
+        crate::record_identity::RecordTypeId::from_bytes(FACE_PLACEMENT_TYPE),
+        cadmpeg_ir::identity_key!("segment"),
+        11,
+    );
+    exclude_face_placed(&mut projected, &inventory, &[face]).expect("face exclusion");
+    assert!(projected.reads.constraints.is_empty());
+    assert_eq!(projected.assembly_face_constraints, 2);
+    assert_eq!(projected.unprojected_paired, 0);
+}

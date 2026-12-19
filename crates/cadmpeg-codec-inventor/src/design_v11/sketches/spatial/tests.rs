@@ -102,6 +102,21 @@ fn point_on_curve_agreement_tests_the_bounded_interval() {
         &flat,
         tolerance
     ));
+    // At the major-axis end the carrier moves at the minor radius. An angle
+    // of 5e-7 before the start is 5e-6 mm past it, inside the tolerance.
+    let before = -5e-7_f64;
+    assert!(point_on_curve_agrees(
+        &point(100.0 * before.cos(), 10.0 * before.sin(), 0.0),
+        &flat,
+        tolerance
+    ));
+    // Twice that overhang is 2e-5 mm, outside the tolerance.
+    let earlier = -2e-6_f64;
+    assert!(!point_on_curve_agrees(
+        &point(100.0 * earlier.cos(), 10.0 * earlier.sin(), 0.0),
+        &flat,
+        tolerance
+    ));
 }
 
 #[test]
