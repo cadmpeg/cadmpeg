@@ -824,6 +824,40 @@ fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
 }
 
 #[test]
+fn kernel_stats_report_unread_tolerant_coedge_extensions() {
+    let codes = |stats: &cadmpeg_asm::brep::stats::Stats| {
+        super::kernel_stats_losses(stats)
+            .into_iter()
+            .map(|loss| (loss.code, loss.message))
+            .collect::<Vec<_>>()
+    };
+    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
+    assert!(codes(&stats).is_empty());
+    stats
+        .other_record_kinds
+        .insert("tcoedge-extension-unsettled".into(), 2);
+    stats
+        .other_record_kinds
+        .insert("tcoedge-extension-tail-unread".into(), 3);
+    let losses = codes(&stats);
+    assert_eq!(losses.len(), 2);
+    assert_eq!(
+        losses[0].0,
+        InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled.kind()
+    );
+    assert!(losses[0]
+        .1
+        .starts_with("2 tolerant coedge record(s) of save format 215 "));
+    assert_eq!(
+        losses[1].0,
+        InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread.kind()
+    );
+    assert!(losses[1]
+        .1
+        .starts_with("3 tolerant coedge record(s) keep their parameter interval"));
+}
+
+#[test]
 fn each_history_state_with_assumed_helix_axes_is_charged() {
     let state = |helix_axes_assumed| crate::feature::history_bodies::StateRecords {
         helix_axes_assumed,

@@ -230,70 +230,87 @@ fn tolerant_coedge_extension_retains_the_release_band() {
         tokens.extend_from_slice(suffix);
         tokens
     };
-    let decode = |tokens: Vec<Token>, major: u32| -> Option<TolerantCoedgeExtension> {
-        let records = [Record {
-            index: 0,
-            name: "tcoedge".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }];
-        let table = subtype_table(&records);
-        let reach = Reachable {
-            coedges: FastSet::from_iter([0]),
-            edges: FastSet::from_iter([1]),
-            loops: FastSet::from_iter([2]),
-            ..Reachable::default()
+    let decode =
+        |tokens: Vec<Token>, major: u32| -> (Option<TolerantCoedgeExtension>, (usize, usize)) {
+            let records = [Record {
+                index: 0,
+                name: "tcoedge".into(),
+                tokens: tokens.into(),
+                offset: 0,
+                len: 0,
+            }];
+            let table = subtype_table(&records);
+            let reach = Reachable {
+                coedges: FastSet::from_iter([0]),
+                edges: FastSet::from_iter([1]),
+                loops: FastSet::from_iter([2]),
+                ..Reachable::default()
+            };
+            let mut out = AsmBrep::default();
+            emit_coedges(
+                &mut out,
+                &records,
+                CoedgeDecodeInputs {
+                    token_table: &table,
+                    save_format_major: Some(major),
+                },
+                &Carriers::default(),
+                &reach,
+                crate::asm_format!("f3d"),
+            )
+            .unwrap();
+            assert!(out.tolerant_coedge_parameters.len() <= 1);
+            (
+                out.tolerant_coedge_parameters
+                    .first()
+                    .map(|parameters| parameters.extension.clone()),
+                (
+                    out.stats.tcoedge_extensions_unsettled(),
+                    out.stats.tcoedge_extension_tails_unread(),
+                ),
+            )
         };
-        let mut out = AsmBrep::default();
-        emit_coedges(
-            &mut out,
-            &records,
-            CoedgeDecodeInputs {
-                token_table: &table,
-                save_format_major: Some(major),
-            },
-            &Carriers::default(),
-            &reach,
-            crate::asm_format!("f3d"),
-        )
-        .unwrap();
-        assert!(out.tolerant_coedge_parameters.len() <= 1);
-        out.tolerant_coedge_parameters
-            .first()
-            .map(|parameters| parameters.extension.clone())
-    };
-    for (tokens, major, expected) in [
+    for (tokens, major, expected, counts) in [
         // Save formats 214, 216, and 217 end the record after one nullable
         // reference that follows the parameters.
         (
             legacy(&[Token::Ref(5)]),
             214,
             Some(TolerantCoedgeExtension::Reference { target: Some(5) }),
+            (0, 0),
         ),
         (
             legacy(&[Token::Ref(5)]),
             216,
             Some(TolerantCoedgeExtension::Reference { target: Some(5) }),
+            (0, 0),
         ),
         (
             legacy(&[Token::Ref(-1)]),
             217,
             Some(TolerantCoedgeExtension::Reference { target: None }),
+            (0, 0),
         ),
         // A record without the reference reads no extension fields.
-        (legacy(&[]), 216, Some(TolerantCoedgeExtension::None {})),
+        (
+            legacy(&[]),
+            216,
+            Some(TolerantCoedgeExtension::None {}),
+            (0, 0),
+        ),
         // Save formats 218 and 219 carry a selector that ends at the record
         // boundary: zero selects no curve payload.
         (
             modern(&[Token::Ref(-1), Token::Long(0)]),
             218,
             Some(TolerantCoedgeExtension::Empty { target: None }),
+            (0, 0),
         ),
         (
             modern(&[Token::Ref(7), Token::Long(0)]),
             219,
             Some(TolerantCoedgeExtension::Empty { target: Some(7) }),
+            (0, 0),
         ),
         // One inlines a curve whose suffix ends at the record boundary.
         (
@@ -305,6 +322,7 @@ fn tolerant_coedge_extension_retains_the_release_band() {
                 payload_token_count: 13,
                 parameter_range: None,
             }),
+            (0, 0),
         ),
         (
             embedded(&[
@@ -322,6 +340,7 @@ fn tolerant_coedge_extension_retains_the_release_band() {
                     cadmpeg_ir::units::FiniteVector::new([2.0, 9.0]).expect("finite interval"),
                 ),
             }),
+            (0, 0),
         ),
         // Save format 220 and later terminate the extension fields with a
         // LONG zero.
@@ -329,6 +348,7 @@ fn tolerant_coedge_extension_retains_the_release_band() {
             modern(&[Token::Ref(-1), Token::Long(0), Token::Long(0)]),
             220,
             Some(TolerantCoedgeExtension::Empty { target: None }),
+            (0, 0),
         ),
         (
             embedded(&[Token::False, Token::False, Token::Long(0)]),
@@ -339,20 +359,58 @@ fn tolerant_coedge_extension_retains_the_release_band() {
                 payload_token_count: 13,
                 parameter_range: None,
             }),
+            (0, 0),
         ),
-        // A modern record without the terminating LONG zero reads no
-        // extension fields.
-        (modern(&[Token::Ref(-1), Token::Long(0)]), 220, None),
-        // Save format 215 keeps its previous reading, and lower save formats
-        // read no extension fields.
+        // A modern record without the terminating LONG zero keeps its
+        // interval and reports the unread tail.
+        (
+            modern(&[Token::Ref(-1), Token::Long(0)]),
+            220,
+            Some(TolerantCoedgeExtension::None {}),
+            (0, 1),
+        ),
+        // A settled record that ends after the parameters keeps its interval
+        // and reports the unread tail.
+        (
+            modern(&[]),
+            218,
+            Some(TolerantCoedgeExtension::None {}),
+            (0, 1),
+        ),
+        // Save format 215 reads no extension field and reports the unsettled
+        // layout, whether the reference is present or the record ends after
+        // the parameters.
         (
             modern(&[Token::Ref(-1)]),
             215,
-            Some(TolerantCoedgeExtension::Reference { target: None }),
+            Some(TolerantCoedgeExtension::None {}),
+            (1, 0),
         ),
-        (modern(&[]), 214, Some(TolerantCoedgeExtension::None {})),
+        (
+            modern(&[Token::Ref(5)]),
+            215,
+            Some(TolerantCoedgeExtension::None {}),
+            (1, 0),
+        ),
+        (
+            modern(&[]),
+            215,
+            Some(TolerantCoedgeExtension::None {}),
+            (1, 0),
+        ),
+        // Lower save formats read no extension fields.
+        (
+            modern(&[]),
+            214,
+            Some(TolerantCoedgeExtension::None {}),
+            (0, 0),
+        ),
     ] {
-        assert_eq!(decode(tokens, major), expected, "save format {major}");
+        assert_eq!(
+            decode(tokens, major),
+            (expected, counts),
+            "save format {major}"
+        );
     }
 }
 

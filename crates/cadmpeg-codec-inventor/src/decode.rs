@@ -3988,6 +3988,22 @@ fn kernel_stats_losses(stats: &cadmpeg_asm::brep::stats::Stats) -> Vec<LossNote>
             stats.helix_axes_assumed
         )));
     }
+    if stats.tcoedge_extensions_unsettled() != 0 {
+        losses.push(
+            InventorLossCode::GeometryTolerantCoedgeExtensionUnsettled.note(format!(
+                "{} tolerant coedge record(s) of save format 215 keep their parameter interval; their extension fields are not read because the layout of that save format is unsettled.",
+                stats.tcoedge_extensions_unsettled()
+            )),
+        );
+    }
+    if stats.tcoedge_extension_tails_unread() != 0 {
+        losses.push(
+            InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread.note(format!(
+                "{} tolerant coedge record(s) keep their parameter interval; their extension fields are not read because the save format states no settled layout or the stored fields do not match it.",
+                stats.tcoedge_extension_tails_unread()
+            )),
+        );
+    }
     losses
 }
 

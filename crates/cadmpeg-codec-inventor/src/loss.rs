@@ -38,6 +38,14 @@ pub(crate) enum InventorLossCode {
     /// A helix curve record stores the zero vector as its axis; the axis is
     /// stated as the unit normal of the radial plane.
     GeometryHelixAxisAssumed,
+    /// A tolerant coedge of save format 215 keeps its parameter interval; its
+    /// extension fields are not read because the layout of that save format is
+    /// unsettled (KE-07).
+    GeometryTolerantCoedgeExtensionUnsettled,
+    /// A tolerant coedge keeps its parameter interval; its extension fields
+    /// are not read because its save format states no settled layout or the
+    /// stored fields do not match the settled layout.
+    GeometryTolerantCoedgeExtensionTailUnread,
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
@@ -601,6 +609,12 @@ impl InventorLossCode {
                 "geometry.procedural-surface-not-transferred"
             }
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
+            Self::GeometryTolerantCoedgeExtensionUnsettled => {
+                "geometry.tolerant-coedge-extension-unsettled"
+            }
+            Self::GeometryTolerantCoedgeExtensionTailUnread => {
+                "geometry.tolerant-coedge-extension-tail-unread"
+            }
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyBodyOutsideFinalSolid => "topology.body-outside-final-solid",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
@@ -949,7 +963,9 @@ impl InventorLossCode {
             | Self::KernelHistoryUnclosed
             | Self::UfrxTableMalformed
             | Self::AssemblyOccurrenceRecordUnread
-            | Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
+            | Self::GeometryHelixAxisAssumed
+            | Self::GeometryTolerantCoedgeExtensionUnsettled
+            | Self::GeometryTolerantCoedgeExtensionTailUnread => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved
             | Self::ContainerNoncanonical
@@ -1223,6 +1239,8 @@ mod tests {
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
                 "geometry.helix-axis-assumed",
+                "geometry.tolerant-coedge-extension-unsettled",
+                "geometry.tolerant-coedge-extension-tail-unread",
                 "topology.face-boundary-unstated",
                 "topology.body-outside-final-solid",
                 "rse.segment-pair-untyped",
