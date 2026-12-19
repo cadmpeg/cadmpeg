@@ -30,7 +30,8 @@ use crate::construction;
 use crate::extents::profile_selection;
 use crate::features::{feature_id, function_span, Kind, Listed};
 use crate::layout::{
-    arc_2d, bsp_curve_2d, circle_2d, hole_2d, line_2d, profile, profile_2d, sweep_list_entry, sweep_list_header, sweep_profile_lists, extent_slots, helix_options, hole_slots, loft_slots,
+    arc_2d, bsp_curve_2d, circle_2d, extent_slots, helix_options, hole_2d, hole_slots, line_2d,
+    loft_slots, profile, profile_2d, sweep_list_entry, sweep_list_header, sweep_profile_lists,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
