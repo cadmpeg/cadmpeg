@@ -1,0 +1,13 @@
+# Steps dist inserts into release.yml's build-local-artifacts job, before the
+# build (`github-build-setup` in dist-workspace.toml).
+#
+# `.cargo/config.toml` sets `jobs = 6` for developer machines. On the 16 GiB
+# Linux release runners, six concurrent dist-profile rustc processes exhaust
+# memory and swap; cadmpeg-codec-f3d alone peaks near 6 GiB. The kernel then
+# stalls or kills the runner agent, and the job ends with "received a shutdown
+# signal" or "lost communication with the server". Two jobs peak near 9.4 GiB.
+# The macOS legs (7 GiB on Apple Silicon) set the release's wall-clock time,
+# so the cap costs nothing there either.
+- name: Cap cargo's job count
+  shell: bash
+  run: echo "CARGO_BUILD_JOBS=2" >> "$GITHUB_ENV"

@@ -192,6 +192,7 @@ pub fn push_sketch(ir: &mut CadIr, key: &str, frame: FrameValue, curves: Vec<Pla
             resolved: Some(frame),
             resolved_in: BTreeMap::new(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

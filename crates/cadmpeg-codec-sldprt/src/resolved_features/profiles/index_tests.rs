@@ -11,7 +11,6 @@ fn feature(position: usize, native_ref: Option<String>) -> Node {
         suppressed: false,
         native_ref: native_ref.unwrap_or_default(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }

@@ -1762,6 +1762,7 @@ fn normalizing_preserves_block_instance_placements_and_references() {
         owner: feature("host"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -1776,6 +1777,7 @@ fn normalizing_preserves_block_instance_placements_and_references() {
         owner: feature("block"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

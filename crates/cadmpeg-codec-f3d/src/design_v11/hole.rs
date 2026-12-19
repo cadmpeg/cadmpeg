@@ -279,7 +279,8 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
 
 /// The face that the hole starts on: the first direct face operand of the
 /// scope, else the origin plane or work plane that the selection of a
-/// plane-point carrier names, else the face selection of its carrier. A hole that sketch points
+/// plane-point carrier names, else the plane of the Sketch that the face
+/// selection of its carrier names, else the face selection of its carrier. A hole that sketch points
 /// place can start on no face.
 fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Option<SetSelection> {
     let face = source
@@ -293,6 +294,14 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
         .flatten()
         .and_then(|selection| source.read.selected_plane(source.scope, selection));
     if let Some(plane) = plane {
+        return Some(source.selection(vec![plane], "the start face"));
+    }
+    let sketch_plane = face
+        .is_none()
+        .then(|| point?.face_selection.as_ref())
+        .flatten()
+        .and_then(|selection| source.read.selected_sketch_plane(source.scope, selection));
+    if let Some(plane) = sketch_plane {
         return Some(source.selection(vec![plane], "the start face"));
     }
     let record = face.or_else(|| Some(point?.face_selection.as_ref()?.record_index));

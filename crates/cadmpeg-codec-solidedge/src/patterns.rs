@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
+use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
@@ -33,7 +33,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, line_2d, mirror_group, pattern_group, reference_plane};
+use crate::layout::{arc_2d, line_2d, mirror_group, pattern_group};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
@@ -49,8 +49,8 @@ const ARC_CLASS: &str = "CLSID_JArc2d";
 /// group of no seeds; the identifier stands at this offset plus 4 per seed
 /// (§8.2).
 const MIRROR_PLANE_BASE: usize = 325;
-/// The class of a mirror plane.
-const PLANE_CLASS: &str = "ReferencePlaneObject";
+/// The class of a mirror plane and of a limiting plane.
+pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
 /// The class GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in stored byte
 /// order, after whose last occurrence in a pattern object the parameters
@@ -76,9 +76,6 @@ const WORD: usize = 4;
 const TRIPLE: usize = 12;
 /// Bytes of one `f64`.
 const REAL: usize = 8;
-
-/// A stored plane normal has unit length within this distance.
-const EPS_NORMAL_UNIT: f64 = 1e-6;
 
 fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
     View::u32_le_at(object.bytes, at)
@@ -269,39 +266,57 @@ fn read_pattern(
     let (Some(object), None) = (parameters.next(), parameters.next()) else {
         return Err("its profile has no single pattern-2d member".to_owned());
     };
-    let guide = object
+    let seeds = seeds(&[seed])?;
+    let base = parameter_base(&object)?;
+    let layout = sketch_layout(cluster, types, &frame, &object, base)?;
+    Ok(pattern(seeds, layout))
+}
+
+/// The offset `E` of the parameters of a part pattern's pattern-2d object: the
+/// offset after the last occurrence of the parameter GUID (§8.1).
+fn parameter_base(object: &Object<'_>) -> Result<usize, String> {
+    object
         .bytes
         .windows(PATTERN_GUID.len())
         .rposition(|window| window == PATTERN_GUID)
         .and_then(|at| at.checked_add(PATTERN_GUID.len()))
-        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())?;
+        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())
+}
+
+/// The layout of the pattern-2d object `object` in the profile frame `frame`,
+/// whose parameters stand at the offset `base` (§8.1).
+pub(crate) fn sketch_layout(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    frame: &FrameValue,
+    object: &Object<'_>,
+    base: usize,
+) -> Result<PatternLayout, String> {
     let after = |offset: usize| {
-        guide
-            .checked_add(offset)
+        base.checked_add(offset)
             .ok_or_else(|| "an offset overflows".to_owned())
     };
-    let kind = word(&object, after(KIND_AFTER_GUID)?, "pattern kind")?;
-    let first_count = word(&object, after(FIRST_COUNT_AFTER_GUID)?, "first count")?;
-    let second_count = word(&object, after(SECOND_COUNT_AFTER_GUID)?, "second count")?;
-    let first_step = real_at(&object, after(FIRST_STEP_AFTER_GUID)?, "first spacing")?;
-    let second_step = real_at(&object, after(SECOND_STEP_AFTER_GUID)?, "second spacing")?;
-    let seeds = seeds(&[seed])?;
+    let kind = word(object, after(KIND_AFTER_GUID)?, "pattern kind")?;
+    let first_count = word(object, after(FIRST_COUNT_AFTER_GUID)?, "first count")?;
+    let second_count = word(object, after(SECOND_COUNT_AFTER_GUID)?, "second count")?;
+    let first_step = real_at(object, after(FIRST_STEP_AFTER_GUID)?, "first spacing")?;
+    let second_step = real_at(object, after(SECOND_STEP_AFTER_GUID)?, "second spacing")?;
     match kind {
         KIND_RECTANGULAR => {
-            let lines = referenced(cluster, types, &object, LINE_CLASS);
+            let lines = referenced(cluster, types, object, LINE_CLASS);
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
             let layout = PatternLayout::Linear(LinearLayout {
                 first: linear_run(
-                    &frame,
+                    frame,
                     first,
                     count(first_count, "first")?,
                     first_step,
                     "first",
                 )?,
                 second: Some(linear_run(
-                    &frame,
+                    frame,
                     second,
                     count(second_count, "second")?,
                     second_step,
@@ -309,15 +324,15 @@ fn read_pattern(
                 )?),
                 seed_only: Some(Dimension::Literal(false)),
             });
-            Ok(pattern(seeds, layout))
+            Ok(layout)
         }
         KIND_CIRCULAR => {
-            let arcs = referenced(cluster, types, &object, ARC_CLASS);
+            let arcs = referenced(cluster, types, object, ARC_CLASS);
             let Some(arc) = arcs.first() else {
                 return Err("a circular pattern references no arc".to_owned());
             };
             let [u, v] = pair(arc, arc_2d::CENTER_X, "pattern arc")?;
-            let centre = model_point(&frame, u * MM_PER_M, v * MM_PER_M);
+            let centre = model_point(frame, u * MM_PER_M, v * MM_PER_M);
             let axis = AxisValue {
                 origin: finite_point(centre)?,
                 direction: frame.z_axis,
@@ -337,50 +352,10 @@ fn read_pattern(
                 radial: None,
                 orientation: None,
             });
-            Ok(pattern(seeds, layout))
+            Ok(layout)
         }
         other => Err(format!("the pattern kind {other} is not 1 or 2")),
     }
-}
-
-/// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
-fn mirror_plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, String> {
-    let at = |base: usize| -> Result<Vector3, String> {
-        let get = |index: usize| {
-            index
-                .checked_mul(REAL)
-                .and_then(|bytes| base.checked_add(bytes))
-                .ok_or_else(|| "an offset overflows".to_owned())
-                .and_then(|offset| real_at(object, offset, "mirror plane"))
-        };
-        Ok(Vector3::new(get(0)?, get(1)?, get(2)?))
-    };
-    let point = at(reference_plane::POINT)?;
-    let normal = at(reference_plane::NORMAL)?;
-    if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
-        return Err("the mirror plane normal is not a unit vector".to_owned());
-    }
-    let basis = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if normal.y.abs() <= normal.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    Ok(Construction::<kinds::Plane> {
-        resolved: Some(PlaneValue {
-            origin: finite_point(Vector3::new(
-                point.x * MM_PER_M,
-                point.y * MM_PER_M,
-                point.z * MM_PER_M,
-            ))?,
-            normal: UnitVector3::normalized(normal)
-                .ok_or_else(|| "the mirror plane normal is not a unit vector".to_owned())?,
-            x_axis: UnitVector3::normalized(normal.cross(basis))
-                .ok_or_else(|| "the mirror plane frame is degenerate".to_owned())?,
-        }),
-        ..construction::empty()
-    })
 }
 
 /// The seed identifiers of a mirror group, in stored order, and the offset
@@ -423,7 +398,7 @@ fn read_mirror(
         return Err(format!("the mirror plane object is of class {class}"));
     }
     let layout = PatternLayout::Mirror(MirrorLayout {
-        plane: mirror_plane(&plane)?,
+        plane: crate::reference_planes::plane(&plane)?,
         stitch_tolerance: None,
     });
     Ok(pattern(seeds(&ids)?, layout))

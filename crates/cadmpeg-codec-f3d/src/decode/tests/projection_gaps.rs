@@ -536,6 +536,7 @@ fn design_projection_gaps_count_unresolved_body_map_pairs() {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: "f3d:Design/BulkStream.dat:design-body-binding#0".into(),
             stream: "Design/BulkStream.dat".into(),
@@ -857,6 +858,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Default::default(),
         native_ref: Some("native:sketch-placement".into()),
     });

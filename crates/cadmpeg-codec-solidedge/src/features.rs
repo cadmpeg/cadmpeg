@@ -5,15 +5,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_container::compound::CompoundSnapshot;
+use crate::container::DocStreams;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback};
+use cadmpeg_ir::design::container::{Container, Folder, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
@@ -61,7 +62,12 @@ pub(crate) enum Navigator {
     Unread,
     /// The navigator's last-feature identifier and the features in
     /// feature-tree order.
-    Features { last: u32, listed: Vec<Listed> },
+    Features {
+        last: u32,
+        listed: Vec<Listed>,
+        /// Whether an opaque block follows the final state word (§4.1).
+        opaque_tail: bool,
+    },
 }
 
 /// One listed feature: its object and what its class states of its kind.
@@ -81,10 +87,15 @@ const NAMES_STREAM: &str = "PartsLiteData";
 /// The most name code units a name record can state, with its zero.
 const NAME_UNITS_MAX: usize = 256;
 
+/// The length of the opaque block after the final state word (§4.1).
+const OPAQUE_TAIL: usize = 32;
+
 /// The navigator's last-feature identifier and its listed object identifiers.
 struct Entries {
     last: u32,
     objects: Vec<u32>,
+    /// Whether an opaque block follows the final state word (§4.1).
+    opaque_tail: bool,
 }
 
 /// What a feature object states of its kind.
@@ -121,9 +132,15 @@ pub(crate) fn navigator(cluster: &Cluster<'_>, types: &TypeTable) -> Navigator {
         }
         candidates = true;
         if let Some(entries) = entries(object.bytes) {
-            let last = entries.last;
+            let Entries {
+                last, opaque_tail, ..
+            } = entries;
             return listed(cluster, types, &entries.objects).map_or(Navigator::Unread, |listed| {
-                Navigator::Features { last, listed }
+                Navigator::Features {
+                    last,
+                    listed,
+                    opaque_tail,
+                }
             });
         }
     }
@@ -139,7 +156,7 @@ pub(crate) fn has_feature_objects(cluster: &Cluster<'_>, types: &TypeTable) -> b
     cluster.objects().any(|object| {
         matches!(
             types.class_name(object.form, object.flags),
-            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS)
+            Some(PART_CLASS | GROUP_CLASS | OWNER_CLASS | "PartObject" | "JMPartOwner")
         )
     })
 }
@@ -221,12 +238,42 @@ fn entries(bytes: &[u8]) -> Option<Entries> {
             features.push(object);
         }
     }
-    // The final word, then at most one more word.
     word(bytes, &mut at)?;
-    matches!(bytes.len().checked_sub(at)?, 0 | 4).then_some(Entries {
+    let tail = bytes.len().checked_sub(at)?;
+    matches!(tail, 0 | 4 | OPAQUE_TAIL).then_some(Entries {
         last,
         objects: features,
+        opaque_tail: tail == OPAQUE_TAIL,
     })
+}
+
+fn unread_form(cluster: &Cluster<'_>) -> String {
+    for object in cluster.objects() {
+        let bytes = object.bytes;
+        if !names_navigator(bytes) {
+            continue;
+        }
+        if entries(bytes).is_some() {
+            return "unresolved or duplicate entry form".to_owned();
+        }
+        let position = || {
+            let mut at = navigator_prefix::GUID + NAVIGATOR_GUID.len();
+            skip_list(bytes, &mut at)?;
+            skip_list(bytes, &mut at)?;
+            skip(bytes, &mut at, BLOCK_BEFORE_NAME)?;
+            let length = usize::try_from(word(bytes, &mut at)?).ok()?;
+            skip(bytes, &mut at, length)?;
+            skip(bytes, &mut at, BLOCK_AFTER_NAME + WORDS_BEFORE_COUNT)?;
+            Some(at)
+        };
+        if let Some(at) = position() {
+            return format!(
+                "unsupported entry form at object offset {at}, object length {}",
+                bytes.len()
+            );
+        }
+    }
+    "unresolved or duplicate entry form".to_owned()
 }
 
 /// The kind of each listed object. An identifier listed twice makes the list
@@ -327,12 +374,20 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
         "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
+        "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
+        "JMScaleBodyFunction" => OperationFamily::TransformBodies,
         "JMHoleFunction" => OperationFamily::Hole,
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
         "JMThinwallAssocFunctionNew" => OperationFamily::Shell,
-        "JMBaseTabFunction" | "JMFlangeFunction" => OperationFamily::SheetMetal,
+        "JMBaseTabFunction"
+        | "JMFlangeFunction"
+        | "JMMultiFlangeFunction"
+        | "JMBaseContourFlangeFunction"
+        | "JMHemAssocFunction"
+        | "JMUnfoldFunction"
+        | "JMRefoldFunction" => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -342,6 +397,7 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let family = match kind {
         Kind::Group => Some(OperationFamily::Pattern),
         Kind::Function(Some(function)) => function_family(function),
+        Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
         Kind::Function(None) | Kind::Other(_) => None,
         Kind::Folder(_) | Kind::Unreadable => return None,
     };
@@ -370,7 +426,7 @@ pub(crate) fn feature_id(object: u32) -> FeatureId {
     )
 }
 
-fn container_id() -> ContainerId {
+pub(crate) fn container_id() -> ContainerId {
     ContainerId::from(cadmpeg_ir::ids::Identity::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
         cadmpeg_ir::identity_key!("timeline"),
@@ -656,6 +712,113 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     }
 }
 
+/// Preserve assembly copy definitions independently of the part navigator.
+fn assembly_copies(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    definition: &ProductDefinitionId,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let listed: Vec<_> = cluster
+        .objects()
+        .filter(|object| {
+            types.class_name(object.form, object.flags) == Some("CLSID_JAssemblyCopyFeature")
+        })
+        .map(|object| Listed {
+            object: object.id,
+            kind: Kind::Other("CLSID_JAssemblyCopyFeature".into()),
+            suppressed: None,
+        })
+        .collect();
+    let Some(Timeline { mut features, .. }) = timeline(&listed, &BTreeMap::new(), losses) else {
+        return;
+    };
+    if features.is_empty() {
+        return;
+    }
+    for feature in &mut features {
+        let Some(object) = cluster
+            .objects()
+            .find(|object| feature_id(object.id) == feature.id)
+        else {
+            continue;
+        };
+        let Some((name, reference, plane)) = copy_header(object.bytes) else {
+            feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            losses.push(
+                SolidEdgeLossCode::AssemblyCopyHeaderUnread.note(
+                    "an assembly copy header does not read; its name and links are not stated",
+                ),
+            );
+            continue;
+        };
+        feature.name = Some(name);
+        if let FeatureOperation::Native { native_options, .. } = &mut feature.definition.operation {
+            for (key, value) in [
+                ("copy-reference-object", reference),
+                ("mirror-plane-object", plane),
+            ] {
+                if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), key) {
+                    native_options.insert(
+                        key,
+                        NativeOption::Integer(Dimension::Literal(i64::from(value))),
+                    );
+                }
+            }
+        }
+    }
+    let id = ContainerId::from(cadmpeg_ir::ids::Identity::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "container"),
+        cadmpeg_ir::identity_key!("assembly-copies"),
+    ));
+    ir.design.containers.push(Container::Unordered {
+        id: id.clone(),
+        name: None,
+        kind: UnorderedKind::Group,
+        members: features
+            .iter()
+            .map(|feature| Member::Feature(feature.id.clone()))
+            .collect(),
+    });
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| &scope.definition == definition)
+    {
+        scope.roots.push(id);
+    } else {
+        ir.design.scopes.push(DesignScope {
+            definition: definition.clone(),
+            roots: vec![id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+            unstated: None,
+        });
+    }
+    ir.design.features.extend(features);
+    losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note("assembly copy definitions retain native object links; source selection and reversal are not decoded"));
+}
+
+fn copy_header(bytes: &[u8]) -> Option<(String, u32, u32)> {
+    use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
+    let count = usize::try_from(View::u32_le_at(bytes, header::NAME_UNITS)?).ok()?;
+    let end = header::LEN.checked_add(count.checked_mul(2)?)?;
+    let units = (0..count)
+        .map(|unit| View::u16_le_at(bytes, header::LEN.checked_add(unit.checked_mul(2)?)?))
+        .collect::<Option<Vec<_>>>()?;
+    let name = String::from_utf16(&units).ok()?;
+    Some((
+        name,
+        View::u32_le_at(bytes, end.checked_add(links::REFERENCE)?)?,
+        View::u32_le_at(bytes, end.checked_add(links::PLANE)?)?,
+    ))
+}
+
 /// Read the feature order of the document and state it as one timeline on
 /// `definition`. A stream that does not parse adds `feature.storage-unread`.
 /// A document with feature objects and no navigator adds
@@ -663,9 +826,10 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
 /// assembly, adds nothing. Features state their family and no operands.
 pub(crate) fn project<'a>(
     ctx: &DecodeContext<'a>,
-    snapshot: &CompoundSnapshot<'a>,
+    snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     definition: &ProductDefinitionId,
+    body_keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -711,8 +875,21 @@ pub(crate) fn project<'a>(
         return Ok(());
     };
     let (last, listed) = match navigator(&cluster, &types) {
-        Navigator::Features { last, listed } => (last, listed),
+        Navigator::Features {
+            last,
+            listed,
+            opaque_tail,
+        } => {
+            if opaque_tail {
+                losses.push(SolidEdgeLossCode::FeatureNavigatorTailUnread.note(format!(
+                    "the feature navigator ends with a {OPAQUE_TAIL}-byte block that is not read; \
+                     the feature order is transferred"
+                )));
+            }
+            (last, listed)
+        }
         Navigator::Absent => {
+            assembly_copies(&cluster, &types, definition, ir, losses);
             if has_feature_objects(&cluster, &types) {
                 losses.push(SolidEdgeLossCode::FeatureNavigatorAbsent.note(
                     "the document has feature objects and no part feature navigator; the feature \
@@ -722,9 +899,10 @@ pub(crate) fn project<'a>(
             return Ok(());
         }
         Navigator::Unread => {
-            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(
-                "the feature navigator does not parse; the feature order is not transferred",
-            ));
+            losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
+                "the feature navigator does not parse ({}); the feature order is not transferred",
+                unread_form(&cluster),
+            )));
             return Ok(());
         }
     };
@@ -818,9 +996,18 @@ pub(crate) fn project<'a>(
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
+    crate::helix::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::hem::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::contour::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::unfold::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::corner::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
+    crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
+    crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&listed, ir);
     let pending = ir
