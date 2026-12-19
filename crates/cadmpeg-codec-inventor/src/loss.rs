@@ -44,7 +44,8 @@ pub(crate) enum InventorLossCode {
     GeometryTolerantCoedgeExtensionUnsettled,
     /// A tolerant coedge keeps its parameter interval; its extension fields
     /// are not read because its save format states no settled layout or the
-    /// stored fields do not match the settled layout.
+    /// stored fields do not match the stated layout. The terminating tail
+    /// above save format 21900 is unsettled (KE-08).
     GeometryTolerantCoedgeExtensionTailUnread,
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
