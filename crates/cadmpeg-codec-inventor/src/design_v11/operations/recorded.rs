@@ -12,7 +12,9 @@ use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::SheetMetal;
 use cadmpeg_ir::design::ops::{body as body_ops, swept as new};
-use cadmpeg_ir::design::options::{BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure};
+use cadmpeg_ir::design::options::{
+    BodyForm, BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure,
+};
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::NonzeroVector3;
@@ -511,11 +513,12 @@ fn extrude(
             lengths_along_normal: None,
         },
     });
+    let draft = profile_plane_draft(origin, extent, &output);
     let origin = Some(match origin {
         ExtrudeOrigin::ProfilePlane => new::ExtrudeOrigin::ProfilePlane,
         ExtrudeOrigin::Plane(target) => new::ExtrudeOrigin::Plane(plane_of(target)?),
     });
-    if drafted(extent) {
+    if draft.is_none() && drafted(extent) {
         reasons.push(format!("draft: {DRAFT}"));
     }
     if extrusion_termination_unread(extent) {
@@ -542,7 +545,7 @@ fn extrude(
             direction: travel,
             origin,
             span,
-            draft: None,
+            draft,
             fit: None,
             outside: None,
             sheet_cut: None,
@@ -552,6 +555,36 @@ fn extrude(
         })),
         reasons,
     ))
+}
+
+/// End draft of a one-sided solid distance extrude from the profile plane.
+///
+/// The stored taper is the negation of the angle that narrows the outer
+/// profile along travel, and the profile section lies in the origin plane.
+fn profile_plane_draft(
+    origin: &ExtrudeOrigin,
+    extent: &Extent,
+    output: &SolidOutput,
+) -> Option<new::ExtrudeDraft> {
+    if !matches!(output.body, Some(BodyForm::Solid)) {
+        return None;
+    }
+    if !matches!(origin, ExtrudeOrigin::ProfilePlane) {
+        return None;
+    }
+    let Extent::One(side) = extent else {
+        return None;
+    };
+    if !matches!(side.termination, Termination::Blind(_)) {
+        return None;
+    }
+    let angle = Angle::new(-side.draft?.get())?;
+    Some(new::ExtrudeDraft {
+        end: Some(Dimension::Literal(angle)),
+        start: None,
+        neutral: Some(new::DraftNeutral::Origin),
+        holes: None,
+    })
 }
 
 fn drafted(extent: &Extent) -> bool {
