@@ -574,7 +574,7 @@ pub(crate) struct FeatureHistoryState {
     )]
     pub(crate) body_key: Option<i64>,
     /// Body key that the result wrappers of the feature's own record state
-    /// and that the state after the feature holds as its one body.
+    /// and that a body record live in the state after the feature holds.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -793,14 +793,11 @@ fn bind(
     });
     record.state_before = after.checked_sub(1);
     if check == Check::None {
-        // A result wrapper the record names states the body key; the key
-        // states the result body when the state after the feature holds that
-        // one body alone. A key that no live body record has, or that shares
-        // the state with another body, states nothing, and the record keeps
-        // no result key.
-        if let Some(key) =
-            stated.filter(|key| matches!(state.body_keys.as_slice(), [sole] if sole == key))
-        {
+        // The result wrappers state one body key. That key states the result
+        // when a body record live in the state after the feature holds it.
+        // Other body keys in the same state do not erase it. A key that no
+        // live body record has states nothing.
+        if let Some(key) = stated.filter(|key| state.body_keys.binary_search(key).is_ok()) {
             record.result_key = Some(key);
         }
         return record;

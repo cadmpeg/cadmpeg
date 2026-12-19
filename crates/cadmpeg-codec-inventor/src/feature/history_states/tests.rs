@@ -551,7 +551,7 @@ fn a_body_check_at_the_oldest_state_has_no_predecessor() {
 }
 
 #[test]
-fn a_stated_result_key_records_the_sole_body_of_the_state_after() {
+fn a_stated_result_key_records_a_body_key_the_state_after_holds() {
     // Source 5 first appears in state 1, whose body records hold key 7.
     let bound = bind(&index(), blank(5), Check::None, None, Some(7));
     assert_eq!(bound.binding, Binding::Bound);
@@ -561,12 +561,17 @@ fn a_stated_result_key_records_the_sole_body_of_the_state_after() {
     let absent = bind(&index(), blank(5), Check::None, None, Some(9));
     assert_eq!(absent.binding, Binding::Bound);
     assert_eq!(absent.result_key, None);
-    // A stated key that shares the state with another body states nothing.
+    // A stated key that shares the state with another body still states the
+    // result. The other key does too, and a key the state does not hold does not.
     let mut shared = index();
     shared.states[1].body_keys.push(9);
-    let shared = bind(&shared, blank(5), Check::None, None, Some(7));
-    assert_eq!(shared.binding, Binding::Bound);
-    assert_eq!(shared.result_key, None);
+    let among = bind(&shared, blank(5), Check::None, None, Some(7));
+    assert_eq!(among.binding, Binding::Bound);
+    assert_eq!(among.result_key, Some(7));
+    let other = bind(&shared, blank(5), Check::None, None, Some(9));
+    assert_eq!(other.result_key, Some(9));
+    let missing = bind(&shared, blank(5), Check::None, None, Some(3));
+    assert_eq!(missing.result_key, None);
 }
 
 #[test]

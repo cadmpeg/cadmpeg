@@ -25,6 +25,10 @@ pub(crate) struct ResultKeys<'a> {
     pub(crate) history: &'a [FeatureHistoryState],
     /// ASM body keys of the current model.
     pub(crate) body_keys: &'a [BodyNativeKey],
+    /// The part-solid key when the part has one part solid, and `None` when
+    /// it has none or more than one. A part solid is a kernel-entity link of
+    /// state 0 for the active carrier.
+    pub(crate) sole_part_key: Option<u64>,
 }
 
 /// Design-feature ids whose bound history state records one `result_key`.
@@ -208,9 +212,13 @@ pub(crate) fn charge(
             .iter()
             .filter_map(|wrapper| bodies.get(wrapper.as_str()))
             .filter(|body| {
-                let identified = stated
-                    .get(id.as_str())
-                    .is_some_and(|key| sole_keys.get(body.as_str()) == Some(key));
+                let history_key = stated.get(id.as_str());
+                let body_key = sole_keys.get(body.as_str());
+                let identified = history_key.is_some_and(|key| body_key == Some(key))
+                    || (history_key.is_none()
+                        && keys
+                            .sole_part_key
+                            .is_some_and(|part| body_key == Some(&part)));
                 !stored.contains(body)
                     && !produced.contains(&(body.as_str().to_owned(), id.as_str().to_owned()))
                     && !identified

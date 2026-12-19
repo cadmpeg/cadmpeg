@@ -2332,6 +2332,7 @@ fn decode_container<'a>(
                 crate::design_v11::omissions::ResultKeys {
                     history: &feature_history_states,
                     body_keys: &body_keys,
+                    sole_part_key: sole_part_key(&container.rse.active_carrier, &feature_inventory),
                 },
                 losses,
             );
@@ -2461,6 +2462,23 @@ fn decode_container<'a>(
         body,
         source_fidelity,
     })
+}
+
+/// The part-solid key when the active carrier has one part solid.
+fn sole_part_key(
+    carrier: &ActiveCarrierState<'_>,
+    inventory: &crate::feature::FeatureInventory,
+) -> Option<u64> {
+    let ActiveCarrierState::Selected(carrier) = carrier else {
+        return None;
+    };
+    let mut keys =
+        crate::feature::step_effects::part_solid_keys(&inventory.kernel_entity_links, carrier)
+            .into_iter();
+    match (keys.next(), keys.next()) {
+        (Some(key), None) => u64::try_from(key).ok(),
+        _ => None,
+    }
 }
 
 fn record_ordinal(ordinal: usize, what: &'static str) -> Result<u32, CodecError> {
