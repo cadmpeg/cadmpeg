@@ -3,8 +3,10 @@
 
 use super::laws::LawFormula;
 use super::lofts::{ClassicLoftProfileData, LoftSection, LoftSubdata};
+use super::revision_forms::{RevisionCacheForm, RevisionSurfaceParameterization};
 use crate::ids::CurveId;
 use crate::math::{Point3, Vector3};
+use crate::scalar::FiniteReal;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -121,6 +123,78 @@ pub struct SkinSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     pub discontinuities: [Vec<R>; 6],
     /// Native discontinuity tail flag.
     pub discontinuity_flag: bool,
+}
+
+/// One profile member of a revision-integer `skin_spl_sur` section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RevisionSkinMember {
+    /// Native member type integer.
+    pub type_code: i64,
+    /// Profile curve.
+    pub curve: CurveId,
+    /// Two optional parameter endpoints of the profile curve.
+    pub endpoints: [Option<f64>; 2],
+    /// Boolean serialized after the null pcurve sentinel.
+    pub first_flag: bool,
+    /// ASM integer, present only when the stream save format carries it.
+    pub asm_extension: Option<i64>,
+    /// Revision constraint subdata.
+    pub subdata: LoftSubdata,
+    /// Direction vector selected by the following boolean.
+    pub direction: Option<Vector3>,
+}
+
+/// One section of a revision-integer `skin_spl_sur` record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RevisionSkinEntry {
+    /// Five raw doubles at the start of the section.
+    pub scalars: [f64; 5],
+    /// Profile members, in stream order.
+    pub members: Vec<RevisionSkinMember>,
+    /// Path curve, absent for `null_curve`.
+    pub path: Option<CurveId>,
+    /// Optional endpoints of `path`. Both absent when the path is null.
+    pub path_endpoints: [Option<f64>; 2],
+    /// Auxiliary curves after the path.
+    pub auxiliaries: Vec<CurveId>,
+    /// Integer serialized after the auxiliary curves.
+    pub flag: i64,
+    /// Vector serialized after the flag. Not a length-bearing direction.
+    pub vector: Vector3,
+    /// Double serialized after the vector. Not a length.
+    pub scalar: f64,
+    /// Law formula. Only `null_law` is admitted for this record.
+    pub formula: LawFormula,
+}
+
+/// Revision-integer `skin_spl_sur` construction.
+///
+/// The three booleans are not the pre-revision surface enums. The five
+/// section doubles, the section vector, and the section double stay in the
+/// units stored in the record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RevisionSkinConstruction {
+    /// Serializer revision integer.
+    pub revision: i64,
+    /// Three booleans following the revision integer.
+    pub flags: [bool; 3],
+    /// Sections, in stream order.
+    pub entries: Vec<RevisionSkinEntry>,
+    /// Integer serialized after the sections.
+    pub closing: i64,
+    /// Shared revision-gated surface tail, solved-cache form.
+    #[cfg_attr(feature = "schema", schemars(with = "RevisionCacheForm"))]
+    pub cache: RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>>,
+    /// Six discontinuity arrays from the shared tail.
+    pub discontinuities: [Vec<f64>; 6],
+    /// Boolean terminating the shared tail.
+    pub tail_flag: bool,
 }
 
 /// Complete native `net_spl_sur` construction graph.
