@@ -105,6 +105,17 @@ pub(super) fn source_pick(selector: u32) -> Picked {
     pick
 }
 
+/// The source selection of a sketch curve that a projection link names: the
+/// source index of the edge naming selector that names the model edge, keyed
+/// as the edge picks of feature operations key their selectors.
+pub(in crate::design_v11) fn projected_source(edge: u32) -> Projected<OrderedSelection> {
+    Ok(Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(Members::new(vec![source_pick(edge)])?),
+        native: None,
+    })
+}
+
 /// The witness of an edge of the input state: its interior point, the carrier
 /// tangent there, and its two end points.
 pub(in crate::design_v11) fn edge_witness(sample: &EdgeGeometry) -> Witness {

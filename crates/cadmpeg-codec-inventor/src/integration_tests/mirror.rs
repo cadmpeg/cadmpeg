@@ -90,6 +90,9 @@ fn mirrors_without_a_history_or_with_multiple_segments_keep_the_pinned_loss() {
         opaque_base_units: std::collections::HashMap::default(),
     };
     let sketch = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches: Vec::new(),
         entities: Vec::new(),
         transforms: Vec::new(),

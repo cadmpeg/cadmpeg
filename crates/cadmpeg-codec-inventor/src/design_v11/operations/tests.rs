@@ -195,6 +195,7 @@ fn project_sketched(
         partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
+        projected_edges: Vec::new(),
     };
     let reads = super::super::Reads {
         sketches: &sketches,

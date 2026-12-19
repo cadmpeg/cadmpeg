@@ -339,6 +339,9 @@ fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
         ]
     );
     let inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches: Vec::new(),
         entities,
         transforms: Vec::new(),

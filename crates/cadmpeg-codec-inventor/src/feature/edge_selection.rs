@@ -276,7 +276,7 @@ pub(super) fn generated_family<'a>(record: &'a Record, fields: &[&'a Token]) -> 
     }
 }
 
-const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
+pub(crate) const SELECTOR_TYPE: [u8; 16] = crate::pmdc::inventor_id(0x9087_4d53);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Selector {

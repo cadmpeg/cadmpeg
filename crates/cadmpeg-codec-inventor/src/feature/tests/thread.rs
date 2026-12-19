@@ -220,6 +220,9 @@ fn thread_projects_native_faces_without_size_or_result_bodies() -> TestResult {
         opaque_base_units: std::collections::HashMap::default(),
     };
     let sketch = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches: Vec::new(),
         entities: Vec::new(),
         transforms: Vec::new(),

@@ -72,6 +72,9 @@ pub(crate) enum InventorLossCode {
     SketchLineEndpointsRoundingAssumed,
     /// A sketch-point paired association has no neutral relation semantics.
     SketchPairedAssociationUnprojected,
+    /// A projection link names a curve whose source edge does not resolve;
+    /// the curve projects as free geometry.
+    SketchProjectionSourceUnresolved,
     /// A sketch entity retains unresolved curve construction operands.
     SketchCurveNative,
     /// A listed sketch member has unresolved record and curve semantics.
@@ -519,6 +522,7 @@ impl InventorLossCode {
             Self::SketchDegenerateLineNative => "sketch.degenerate-line-native",
             Self::SketchLineEndpointsRoundingAssumed => "sketch.line-endpoints-rounding-assumed",
             Self::SketchPairedAssociationUnprojected => "sketch.paired-association-unprojected",
+            Self::SketchProjectionSourceUnresolved => "sketch.projection-source-unresolved",
             Self::SketchCurveNative => "sketch.curve-native",
             Self::SketchMemberNative => "sketch.member-native",
             Self::SketchTextMemberNative => "sketch.text-member-native",
@@ -945,6 +949,7 @@ impl InventorLossCode {
             | Self::SketchDegenerateLineNative
             | Self::SketchLineEndpointsRoundingAssumed
             | Self::SketchPairedAssociationUnprojected
+            | Self::SketchProjectionSourceUnresolved
             | Self::SketchCurveNative
             | Self::SketchMemberNative
             | Self::SketchTextMemberNative
@@ -1075,6 +1080,7 @@ mod tests {
                 "sketch.degenerate-line-native",
                 "sketch.line-endpoints-rounding-assumed",
                 "sketch.paired-association-unprojected",
+                "sketch.projection-source-unresolved",
                 "sketch.curve-native",
                 "sketch.member-native",
                 "sketch.text-member-native",

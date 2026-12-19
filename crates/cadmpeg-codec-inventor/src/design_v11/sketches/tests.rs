@@ -141,6 +141,7 @@ fn project_reads(
         partial_sketches: Vec::new(),
         entities: ir.entities.clone(),
         constraints,
+        projected_edges: Vec::new(),
     };
     change(&mut sketches);
     let nodes = [ir.node.clone()];

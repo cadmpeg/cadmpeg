@@ -75,6 +75,15 @@ pub(crate) fn closed_ellipse(entity: &PmDcSketchEntity) -> bool {
         if curve_ends(points) == Some(CurveEnds::Closed))
 }
 
+/// Whether the record is an ellipse piece: state 0 with two endpoint point
+/// references. The piece runs counterclockwise from the first point to the
+/// second on the stored ellipse.
+pub(crate) fn bounded_ellipse(entity: &PmDcSketchEntity) -> bool {
+    entity.identity.type_id == crate::record_identity::RecordTypeId::from_bytes(super::ELLIPSE_TYPE)
+        && matches!(&entity.kind, PmDcSketchEntityKind::Ellipse { points, state: 0, .. }
+        if matches!(curve_ends(points), Some(CurveEnds::Bounded(_, _))))
+}
+
 fn native_reason(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
@@ -91,9 +100,11 @@ fn native_reason(
         ),
         PmDcSketchEntityKind::Spline { .. } => super::spline::native_reason(entity, entities),
         PmDcSketchEntityKind::MemberCurve { data } => Some(data.native_reason()),
-        PmDcSketchEntityKind::Ellipse { .. } if !closed_ellipse(entity) => Some(
-            "ellipse state and endpoints require a directed trim rule",
-        ),
+        PmDcSketchEntityKind::Ellipse { .. }
+            if !closed_ellipse(entity) && !bounded_ellipse(entity) =>
+        {
+            Some("ellipse state and endpoints require a directed trim rule")
+        }
         PmDcSketchEntityKind::Point { .. }
         | PmDcSketchEntityKind::Line { .. }
         | PmDcSketchEntityKind::Circle { .. }

@@ -356,6 +356,7 @@ mod tests {
             partial_sketches: Vec::new(),
             entities: vec![curve],
             constraints: vec![constraint],
+            projected_edges: Vec::new(),
         };
         let mut ir = crate::test_support::root_part_ir();
         ir.model.product_definitions[0].kind =
