@@ -1945,6 +1945,7 @@
               "alibre:m0@brep:entity#19"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#20"
@@ -1957,6 +1958,7 @@
               "alibre:m0@brep:entity#30"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#31"
@@ -1969,6 +1971,7 @@
               "alibre:m0@brep:entity#42"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#51"
@@ -1981,6 +1984,7 @@
               "alibre:m0@brep:entity#7"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#8"
@@ -1993,6 +1997,7 @@
               "alibre:m0@brep:entity#78"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#79"
@@ -2005,6 +2010,7 @@
               "alibre:m0@brep:entity#12"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#13"
@@ -2363,7 +2369,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -5447,7 +5453,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4f4b126a2df75713226744271d16516104fcb81fb89bb7cb95d9056cce66f01f",
+    "content_digest": "77fc45b75228e7512d857f83ff68a2671487265ab003b6cce3db986f16048750",
     "decode_digest": "0c59f68ae33d2ee5ef3254e73e228cdf60f23606e1f9335a37cbd1195dfc017c",
     "file_digests": {},
     "retained_records": {},
