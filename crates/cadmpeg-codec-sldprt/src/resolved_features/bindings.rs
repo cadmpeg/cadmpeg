@@ -329,8 +329,8 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
     Ok(notes)
 }
 
-/// Whether the sketch record `feature` is an alias `<base><n>` of another
-/// sketch record of its history.
+/// Whether the sketch record `feature` is an alias `<base><n>` of exactly one
+/// sketch record `base` of its history that it repeats.
 fn repeats_a_sketch(
     histories: &[crate::records::FeatureHistory],
     feature: &crate::records::Feature,
@@ -340,7 +340,13 @@ fn repeats_a_sketch(
             .iter()
             .filter(|history| history.id == feature.parent)
             .flat_map(|history| &history.features)
-            .any(|other| other.xml_tag == "Sketch" && other.name == base)
+            .filter(|other| {
+                other.xml_tag == "Sketch"
+                    && other.name == base
+                    && crate::history::bind::repeats_sketch_record(feature, other)
+            })
+            .count()
+            == 1
     })
 }
 

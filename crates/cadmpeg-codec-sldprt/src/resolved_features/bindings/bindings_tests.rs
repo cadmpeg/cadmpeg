@@ -782,16 +782,18 @@ fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs
             ],
         )
     };
-    let owners = |history: &FeatureHistory, base: Option<&str>| {
+    let owners = |history: &FeatureHistory, bases: Vec<NativeFeature>| {
         let mut history = history.clone();
-        if let Some(base) = base {
-            history.features.push(user_sketch("base", 4, 2, base));
-        }
+        let represented = bases
+            .iter()
+            .map(|base| base.id.clone())
+            .collect::<HashSet<_>>();
+        history.features.extend(bases);
         let mut lane = lane();
         bind_detached_legacy_sketch_objects(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             std::slice::from_ref(&history),
-            &HashSet::from(["base".to_owned()]),
+            &represented,
             &mut lane,
         )
         .unwrap();
@@ -800,13 +802,38 @@ fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs
             .map(|entity| entity.feature_ref.clone())
             .collect::<Vec<_>>()
     };
+    let base = |id: &str, source: u32| user_sketch(id, source, 2, "Sketch3");
     let drawn = Some("drawn".to_owned());
     assert_eq!(
-        owners(&history("Sketch3<5>"), Some("Sketch3")),
+        owners(&history("Sketch3<5>"), vec![base("base", 4)]),
         [drawn.clone(), drawn]
     );
     // A `<n>` name whose base is no sketch of the history is an owner.
-    assert_eq!(owners(&history("Sketch3<5>"), None), [None, None]);
+    assert_eq!(owners(&history("Sketch3<5>"), Vec::new()), [None, None]);
+    // A `<n>` name whose record differs from its base's is an owner.
+    let mut differing = base("base", 4);
+    differing.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("D1").unwrap(),
+        "0.01".into(),
+    );
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![differing]),
+        [None, None]
+    );
+    let mut reclassed = base("base", 4);
+    reclassed.input_class = Some("moSketch_c".into());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![reclassed]),
+        [None, None]
+    );
+    // A `<n>` name with more than one matching base is an owner.
+    assert_eq!(
+        owners(
+            &history("Sketch3<5>"),
+            vec![base("base", 4), base("second-base", 6)]
+        ),
+        [None, None]
+    );
 }
 
 #[test]

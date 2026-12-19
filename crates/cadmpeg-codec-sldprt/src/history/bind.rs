@@ -73,18 +73,7 @@ pub(crate) fn bind_unique_sketch_feature(
             nodes[base].name.as_deref() == Some(base_name)
                 && alias
                     .zip(native_features.get(nodes[base].native_ref.as_str()))
-                    .is_some_and(|(alias, base)| {
-                        let compatible_class = alias.input_class == base.input_class
-                            || (alias.input_class.is_none()
-                                && base.input_class.as_deref() == Some("moProfileFeature_c")
-                                && crate::resolved_features::component_paths::is_dissected_profile_feature(
-                                    alias,
-                                ));
-                        alias.xml_tag == base.xml_tag
-                            && compatible_class
-                            && alias.parameters == base.parameters
-                            && alias.content == base.content
-                    })
+                    .is_some_and(|(alias, base)| repeats_sketch_record(alias, base))
         });
         let Some(base) = candidates.next() else {
             continue;
@@ -98,6 +87,22 @@ pub(crate) fn bind_unique_sketch_feature(
             nodes[index].repeats = Some(nodes[base].id.clone());
         }
     }
+}
+
+/// Whether the sketch record `alias` repeats the record `base`: both have the
+/// same XML element tag, feature-input class, parameters, and content.
+pub(crate) fn repeats_sketch_record(
+    alias: &crate::records::Feature,
+    base: &crate::records::Feature,
+) -> bool {
+    let compatible_class = alias.input_class == base.input_class
+        || (alias.input_class.is_none()
+            && base.input_class.as_deref() == Some("moProfileFeature_c")
+            && crate::resolved_features::component_paths::is_dissected_profile_feature(alias));
+    alias.xml_tag == base.xml_tag
+        && compatible_class
+        && alias.parameters == base.parameters
+        && alias.content == base.content
 }
 
 /// The base name of a sketch alias `<base><n>`, for decimal `n`.
