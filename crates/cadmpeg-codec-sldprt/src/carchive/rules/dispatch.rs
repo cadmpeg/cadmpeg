@@ -464,7 +464,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moOffsetRefSurface_c" => |r| feature::surfacefeature(r),
         "moSolidToSheetMetal_c" => |r| feature::framedfeature(r),
         "moCosmeticThread_c" | "moDerivedCosmeticThread_c" => |r| feature::framedfeature(r),
-        "moSplit_c" => |r| feature::framedfeature(r),
+        "moSplit_c" | "moCreateAssemFeat_c" => |r| feature::framedfeature(r),
         "moSplitItem_c" => |r| feature::split_item(r),
         "moCThreadData_c" => |r| feature::threaddata(r),
         "moRevolvSurfData_c" => |r| feature::revolvsurfdata(r),
