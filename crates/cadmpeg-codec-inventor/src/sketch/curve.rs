@@ -29,43 +29,9 @@ pub(crate) fn relation_stays_native(
             true
         }
         Kind::CircleParameter { .. } => false,
-        Kind::CircleCenter {
-            entity: first,
-            center: second,
-        }
-        | Kind::Midpoint {
-            entity: first,
-            point: second,
-            ..
-        }
-        | Kind::SplinePoint {
-            spline: first,
-            point: second,
-        }
-        | Kind::Coincident { first, second }
-        | Kind::Parallel { first, second, .. }
-        | Kind::Perpendicular { first, second, .. }
-        | Kind::Tangent { first, second, .. }
-        | Kind::HorizontalDistance { first, second, .. }
-        | Kind::VerticalDistance { first, second, .. }
-        | Kind::EqualRadius { first, second }
-        | Kind::EqualLength { first, second }
-        | Kind::Distance { first, second, .. }
-        | Kind::Angle { first, second, .. }
-        | Kind::HorizontalAlignment { first, second }
-        | Kind::VerticalAlignment { first, second }
-        | Kind::Collinear { first, second, .. } => [first, second].into_iter().any(non_geometric),
-        Kind::Horizontal { entity, .. }
-        | Kind::Vertical { entity, .. }
-        | Kind::Radius { entity, .. }
-        | Kind::Diameter { entity, .. }
-        | Kind::Fix { entity } => non_geometric(entity),
-        Kind::Symmetric {
-            first,
-            second,
-            axis,
-        } => [first, second, axis].into_iter().any(non_geometric),
-        Kind::EqualDistance { first, second } => first.into_iter().chain(second).any(non_geometric),
+        _ => super::operand_references(&constraint.kind)
+            .into_iter()
+            .any(|(_, reference)| non_geometric(reference)),
     }
 }
 

@@ -112,6 +112,14 @@ pub(crate) enum InventorLossCode {
     SketchEllipseCurveNative,
     /// A midpoint relation retains unresolved curve locus semantics.
     SketchMidpointCurveNative,
+    /// A sketch relation transfers as a native relation with its operands;
+    /// its constraint maps stay native, their locus semantics outside the
+    /// solved solver hints unresolved.
+    SketchConstraintMapNative,
+    /// A dimension relation transfers as a native relation with its operands
+    /// and no parameter binding; the parameter record stays native with its
+    /// own loss.
+    SketchDimensionParameterNative,
     /// A spatial sketch member record has a kind that is not read, did not
     /// parse exactly, resolves to no transferable curve, or carries a role
     /// whose point position disagrees with its curve; it stays native.
@@ -656,6 +664,8 @@ impl InventorLossCode {
             Self::SketchSplineCurveNative => "sketch.spline-curve-native",
             Self::SketchEllipseCurveNative => "sketch.ellipse-curve-native",
             Self::SketchMidpointCurveNative => "sketch.midpoint-curve-native",
+            Self::SketchConstraintMapNative => "sketch.constraint-map-native",
+            Self::SketchDimensionParameterNative => "sketch.dimension-parameter-native",
             Self::SketchSpatialMemberNative => "sketch.spatial-member-native",
             Self::SketchSpatialConstraintNative => "sketch.spatial-constraint-native",
             Self::SketchSpatialConstraintCurveUnevaluated => {
@@ -1128,6 +1138,8 @@ impl InventorLossCode {
             | Self::SketchSplineCurveNative
             | Self::SketchEllipseCurveNative
             | Self::SketchMidpointCurveNative
+            | Self::SketchConstraintMapNative
+            | Self::SketchDimensionParameterNative
             | Self::SketchSpatialMemberNative
             | Self::SketchSpatialConstraintNative
             | Self::SketchSpatialConstraintCurveUnevaluated
@@ -1286,6 +1298,8 @@ mod tests {
                 "sketch.spline-curve-native",
                 "sketch.ellipse-curve-native",
                 "sketch.midpoint-curve-native",
+                "sketch.constraint-map-native",
+                "sketch.dimension-parameter-native",
                 "sketch.spatial-member-native",
                 "sketch.spatial-constraint-native",
                 "sketch.spatial-constraint-curve-unevaluated",

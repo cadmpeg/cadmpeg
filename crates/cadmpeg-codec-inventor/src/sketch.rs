@@ -536,6 +536,13 @@ pub(crate) struct SketchProjection {
     pub(crate) assembly_face_sketches: usize,
     pub(crate) assembly_face_entities: usize,
     pub(crate) assembly_face_constraints: usize,
+    /// Relations transferred as native relations with their operands because
+    /// their constraint maps hold loci outside the solved solver hints.
+    pub(crate) relation_map_native: usize,
+    /// Dimension relations transferred as native relations with their
+    /// operands and no parameter binding; the parameter record did not
+    /// project.
+    pub(crate) relation_parameter_native: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2235,6 +2242,8 @@ pub(crate) fn project(
         .map(Located::id)
         .collect::<HashSet<_>>();
     let mut relations = Vec::new();
+    let mut relation_map_native = 0usize;
+    let mut relation_parameter_native = 0usize;
     let mut projected_constraint_keys = HashSet::new();
     for constraint in &inventory.constraints {
         if native_constraint_keys.contains(&(
@@ -2259,6 +2268,11 @@ pub(crate) fn project(
                     constraint.identity.segment_token.as_str(),
                     constraint.identity.record_ordinal,
                 ));
+                match projected.fallback {
+                    Some(NativeFallback::Map) => relation_map_native += 1,
+                    Some(NativeFallback::Parameter) => relation_parameter_native += 1,
+                    None => {}
+                }
                 relations.push(projected.relation);
             }
         }
@@ -2436,6 +2450,8 @@ pub(crate) fn project(
         assembly_face_sketches: 0,
         assembly_face_entities: 0,
         assembly_face_constraints: 0,
+        relation_map_native,
+        relation_parameter_native,
     })
 }
 
@@ -2630,8 +2646,228 @@ fn measures_axis_line(members: &[&read::ReadEntity; 2], axis_lines: &HashSet<Str
     })
 }
 
+/// The reason a constraint transfers as a native relation although its
+/// record reads exactly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NativeFallback {
+    /// The constraint maps hold loci outside the solved solver hints.
+    Map,
+    /// The dimension's parameter record did not project.
+    Parameter,
+}
+
+/// The operand references of a constraint kind, with the field name each
+/// reference is stored under. Group relations name no operands a native
+/// relation could state.
+fn operand_references(kind: &PmDcSketchConstraintKind) -> Vec<(&'static str, PmDcReference)> {
+    use PmDcSketchConstraintKind as Kind;
+    match kind {
+        Kind::SplinePoint { spline, point } => vec![("spline", *spline), ("point", *point)],
+        Kind::Coincident { first, second }
+        | Kind::Parallel { first, second, .. }
+        | Kind::Perpendicular { first, second, .. }
+        | Kind::Tangent { first, second, .. }
+        | Kind::HorizontalDistance { first, second, .. }
+        | Kind::VerticalDistance { first, second, .. }
+        | Kind::EqualRadius { first, second }
+        | Kind::EqualLength { first, second }
+        | Kind::Distance { first, second, .. }
+        | Kind::Angle { first, second, .. }
+        | Kind::HorizontalAlignment { first, second }
+        | Kind::VerticalAlignment { first, second }
+        | Kind::Collinear { first, second, .. } => vec![("first", *first), ("second", *second)],
+        Kind::Horizontal { entity, .. }
+        | Kind::Vertical { entity, .. }
+        | Kind::Radius { entity, .. }
+        | Kind::Diameter { entity, .. }
+        | Kind::CircleParameter { entity, .. }
+        | Kind::Fix { entity } => vec![("entity", *entity)],
+        Kind::CircleCenter { entity, center } => vec![("entity", *entity), ("center", *center)],
+        Kind::Midpoint { entity, point, .. } => vec![("entity", *entity), ("point", *point)],
+        Kind::Symmetric {
+            first,
+            second,
+            axis,
+        } => vec![("first", *first), ("second", *second), ("axis", *axis)],
+        Kind::EqualDistance { first, second } => vec![
+            ("first", first[0]),
+            ("first", first[1]),
+            ("second", second[0]),
+            ("second", second[1]),
+        ],
+        Kind::PolygonRelation { .. } | Kind::PolygonControl { .. } | Kind::BlockGroup { .. } => {
+            Vec::new()
+        }
+    }
+}
+
+/// The native relation kind name a constraint kind transfers under when its
+/// maps or parameter binding are unresolved.
+fn native_kind_name(kind: &PmDcSketchConstraintKind) -> &'static str {
+    use PmDcSketchConstraintKind as Kind;
+    match kind {
+        Kind::SplinePoint { .. } => "spline_point",
+        Kind::Coincident { .. } => "coincident",
+        Kind::Parallel { .. } => "parallel",
+        Kind::Perpendicular { .. } => "perpendicular",
+        Kind::Tangent { .. } => "tangent",
+        Kind::Horizontal { .. } => "horizontal",
+        Kind::Vertical { .. } => "vertical",
+        Kind::HorizontalDistance { .. } => "horizontal_distance_dimension",
+        Kind::VerticalDistance { .. } => "vertical_distance_dimension",
+        Kind::Radius { .. } => "radius",
+        Kind::Diameter { .. } => "diameter",
+        Kind::CircleParameter { .. } => "circle_parameter",
+        Kind::CircleCenter { .. } => read::CIRCLE_CENTER_KIND,
+        Kind::EqualRadius { .. } => "equal_radius",
+        Kind::EqualLength { .. } => "equal_length",
+        Kind::Distance { .. } => "distance",
+        Kind::Angle { .. } => "angle_dimension",
+        Kind::Midpoint { .. } => "midpoint",
+        Kind::Fix { .. } => "fix",
+        Kind::HorizontalAlignment { .. } => "horizontal_alignment",
+        Kind::VerticalAlignment { .. } => "vertical_alignment",
+        Kind::Collinear { .. } => "collinear",
+        Kind::Symmetric { .. } => "symmetric",
+        Kind::PolygonRelation { .. } => "polygon_relation",
+        Kind::BlockGroup { .. } => "block_group",
+        Kind::PolygonControl { .. } => "polygon_control",
+        Kind::EqualDistance { .. } => "equal_distance",
+    }
+}
+
+/// The orientation word a relation kind stores, as the relation projection
+/// states it.
+fn relation_orientation(kind: &PmDcSketchConstraintKind) -> Option<u32> {
+    use PmDcSketchConstraintKind as Kind;
+    match kind {
+        Kind::Parallel { orientation, .. } | Kind::Perpendicular { orientation, .. } => {
+            Some(u32::from(*orientation))
+        }
+        Kind::Tangent { extension, .. } => *extension,
+        Kind::Horizontal { state, .. } | Kind::Vertical { state, .. } => Some(u32::from(*state)),
+        Kind::Collinear { state, .. } => Some(u32::from(*state)),
+        _ => None,
+    }
+}
+
+/// The parameter reference a dimension kind binds, when the kind stores one.
+fn dimension_parameter(constraint: &PmDcSketchConstraint) -> Option<PmDcReference> {
+    use PmDcSketchConstraintKind as Kind;
+    match &constraint.kind {
+        Kind::Radius { .. }
+        | Kind::Diameter { .. }
+        | Kind::Distance { .. }
+        | Kind::Angle { .. } => constraint.header.parameter,
+        Kind::HorizontalDistance { parameter, .. } | Kind::VerticalDistance { parameter, .. } => {
+            Some(*parameter)
+        }
+        _ => None,
+    }
+}
+
+/// Whether a dimension relation's parameter binding fails to resolve, as its
+/// projection arm would refuse it.
+fn dimension_parameter_unresolved(
+    constraint: &PmDcSketchConstraint,
+    parameters: &HashMap<String, ParameterId>,
+) -> bool {
+    use PmDcSketchConstraintKind as Kind;
+    if !matches!(
+        constraint.kind,
+        Kind::Radius { .. }
+            | Kind::Diameter { .. }
+            | Kind::Distance { .. }
+            | Kind::Angle { .. }
+            | Kind::HorizontalDistance { .. }
+            | Kind::VerticalDistance { .. }
+    ) {
+        return false;
+    }
+    match dimension_parameter(constraint) {
+        Some(reference) => resolve_parameter(constraint, reference, parameters).is_none(),
+        None => true,
+    }
+}
+
+/// Transfers a constraint whose maps or parameter binding are unresolved as
+/// a native relation with its operands, when every operand reads exactly into
+/// one sketch. Group relations and circle parameters keep their refusal.
+fn native_fallback(
+    ctx: &DecodeContext<'_>,
+    constraint: &PmDcSketchConstraint,
+    entities: &HashMap<(&str, u32), &read::ReadEntity>,
+    parameters: &HashMap<String, ParameterId>,
+    reason: NativeFallback,
+) -> Option<Result<BuiltConstraint, CodecError>> {
+    macro_rules! admit {
+        ($result:expr) => {
+            if let Err(error) = $result {
+                return Some(Err(error));
+            }
+        };
+    }
+    let references = operand_references(&constraint.kind);
+    let mut members = Vec::with_capacity(references.len());
+    for (_, reference) in &references {
+        let ordinal = reference.index().checked_sub(1)?;
+        members.push(entities.get(&(constraint.identity.segment_token.as_str(), ordinal))?);
+    }
+    let first = members.first()?;
+    if members.iter().any(|member| member.sketch != first.sketch) {
+        return None;
+    }
+    let parameter = match reason {
+        NativeFallback::Map => dimension_parameter(constraint)
+            .and_then(|reference| resolve_parameter(constraint, reference, parameters)),
+        NativeFallback::Parameter => None,
+    };
+    let operands = references
+        .iter()
+        .map(|(field, reference)| {
+            Some(native_operand(
+                constraint,
+                cadmpeg_core::text::NonBlankString::new(*field)?,
+                *reference,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let flags = match &constraint.kind {
+        // The angle relation carries its flags in the kind word.
+        PmDcSketchConstraintKind::Angle { flags, .. } => u64::from(*flags),
+        _ => u64::from(constraint.header.content.flags),
+    };
+    let decision = read::RelationDecision::Native {
+        native_kind: cadmpeg_core::text::NonBlankString::new(native_kind_name(&constraint.kind))?,
+        native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
+        native_flags: Some(flags),
+        entities: members.iter().map(|member| member.id.clone()).collect(),
+        parameter,
+        operands,
+    };
+    let id = SketchConstraintId::mint(format!(
+        "inventor:design:sketch-constraint#{}-{}",
+        constraint.identity.segment_token, constraint.identity.record_ordinal
+    ))
+    .ok()?;
+    let relation = read::PendingConstraint {
+        decision,
+        orientation: relation_orientation(&constraint.kind),
+        id,
+        sketch: first.sketch.clone(),
+        native_ref: constraint.id(),
+    };
+    admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
+    Some(Ok(BuiltConstraint {
+        relation,
+        fallback: Some(reason),
+    }))
+}
+
 struct BuiltConstraint {
     relation: read::PendingConstraint,
+    /// Why the relation transferred as a native relation, when it did.
+    fallback: Option<NativeFallback>,
 }
 
 pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bool {
@@ -2657,8 +2893,26 @@ fn project_constraint(
         };
     }
 
-    if !constraint_maps_supported(constraint) {
-        return None;
+    let maps_ok = constraint_maps_supported(constraint);
+    let parameter_ok = !dimension_parameter_unresolved(constraint, parameters);
+    if !maps_ok || !parameter_ok {
+        // Group relations and circle parameters state no operands a native
+        // relation could carry; they keep their refusal.
+        if matches!(
+            constraint.kind,
+            PmDcSketchConstraintKind::CircleParameter { .. }
+                | PmDcSketchConstraintKind::BlockGroup { .. }
+                | PmDcSketchConstraintKind::PolygonControl { .. }
+                | PmDcSketchConstraintKind::PolygonRelation { .. }
+        ) {
+            return None;
+        }
+        let reason = if maps_ok {
+            NativeFallback::Parameter
+        } else {
+            NativeFallback::Map
+        };
+        return native_fallback(ctx, constraint, entities, parameters, reason);
     }
     let state = u64::from(constraint.header.state.cast_unsigned());
     let header_flags = u64::from(constraint.header.content.flags);
@@ -3107,7 +3361,10 @@ fn project_constraint(
         native_ref,
     };
     admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
-    Some(Ok(BuiltConstraint { relation }))
+    Some(Ok(BuiltConstraint {
+        relation,
+        fallback: None,
+    }))
 }
 
 /// Largest unqualified reference-map value of a tangent or perpendicular
@@ -5324,11 +5581,17 @@ pub(crate) mod tests {
             cadmpeg_ir::identity_key!("segment"),
             2,
         );
-        let incomplete = project(&ctx, &inventory, &[]).expect("incomplete sketch projection");
-        assert_eq!(incomplete.unresolved_sketches, 1);
-        assert_eq!(incomplete.unresolved_constraints, 1);
-        assert!(incomplete.reads.sketches.is_empty());
-        assert!(incomplete.reads.entities.is_empty());
+        let mapped = project(&ctx, &inventory, &[]).expect("mapped sketch projection");
+        assert_eq!(mapped.unresolved_sketches, 0);
+        assert_eq!(mapped.unresolved_constraints, 0);
+        assert_eq!(mapped.relation_map_native, 1);
+        assert_eq!(mapped.reads.sketches.len(), 1);
+        assert_eq!(mapped.reads.constraints.len(), 1);
+        let relation = &mapped.reads.constraints[0].design.relation;
+        let cadmpeg_ir::design::ops::sketch::SketchRelation::Native { kind, .. } = relation else {
+            panic!("native relation")
+        };
+        assert_eq!(kind.as_str(), "inventor:coincident");
     }
 
     fn circle_bytes(index: u32, sketch: u32, points: [u32; 2], center: u32, state: u8) -> Vec<u8> {
@@ -6105,6 +6368,7 @@ pub(crate) mod tests {
     mod degenerate_line;
     mod horizontal_vertical_distance;
     mod member_curve;
+    mod native_fallback;
     mod non_geometric;
     mod point_tail_projection;
     mod projection_link;
