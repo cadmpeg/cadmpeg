@@ -125,3 +125,49 @@ fn an_occurrence_identity_without_a_ufrx_occurrence_is_counted() {
     assert!(projection.occurrences.is_empty());
     assert_eq!(projection.unblocked, 1);
 }
+
+#[test]
+fn a_segment_version_15_visibility_off_references_an_occurrence_path() {
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, 0);
+    push_u16(&mut bytes, 0x0c);
+    push_u32(&mut bytes, 0x8000_0005);
+    bytes.push(0);
+    let arena = DecodeArena::new();
+    let mut paths = HashMap::new();
+    paths.insert(4u32, (vec![87u32], View::over_retained(&[])));
+    let mut positions = RecordReferenceTargets::default();
+    positions.count_segment("synthetic", [0u32, 1, 2, 3, 4]);
+    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        .expect("synthetic visibility state fits policy");
+    let state = parse_visibility_off(root, 15, &paths, Some(&positions), "synthetic")
+        .expect("version 15 visibility state parses");
+    assert_eq!(state.occurrence_path, vec![87]);
+    assert_eq!(state.value, 0);
+    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        .expect("synthetic visibility state fits policy");
+    assert!(parse_visibility_off(root, 14, &paths, Some(&positions), "synthetic").is_err());
+}
+
+#[test]
+fn a_segment_version_15_occurrence_path_stores_no_version_word() {
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, 0);
+    push_u16(&mut bytes, 0x0d);
+    push_u16(&mut bytes, 2);
+    push_u16(&mut bytes, 0x3000);
+    push_u32(&mut bytes, 1);
+    push_u32(&mut bytes, 6);
+    push_u32(&mut bytes, 0);
+    push_u32(&mut bytes, 87);
+    bytes.extend_from_slice(&[0x03, 0x02, 0x00, 0x00]);
+    let arena = DecodeArena::new();
+    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        .expect("synthetic occurrence path fits policy");
+    let (keys, tail) = parse_occurrence_path(root, 15).expect("version 15 path parses");
+    assert_eq!(keys, vec![87]);
+    assert_eq!(tail.window(), &[0x03, 0x02, 0x00, 0x00]);
+    let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+        .expect("synthetic occurrence path fits policy");
+    assert!(parse_occurrence_path(root, 14).is_err());
+}
