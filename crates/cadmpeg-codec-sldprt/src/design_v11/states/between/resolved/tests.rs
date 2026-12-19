@@ -593,6 +593,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Vec<
         definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
         features,
         solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default(),
+        caps: None,
     };
     let end = End {
         configuration: None,

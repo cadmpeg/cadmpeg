@@ -4715,6 +4715,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -5168,7 +5171,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -6106,7 +6109,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "cb2968398dc68278e253b09a98d7363f0e068f3d7df8ec472b3c8a02c157bef6",
+    "content_digest": "972781b6ac0ad88b42eed4067d45ea43c235887cfe408a82c0e1b538ad240ed7",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

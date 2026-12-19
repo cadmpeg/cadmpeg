@@ -185,7 +185,9 @@ fn assumed_plane_binding_names_each_route_and_its_plane() {
         "5 profile sketch(es) lie on a plane the decoder assumes (sldprt-open-items.md DI-73): \
          1 take the plane that the plane reference of the object before them in the lane names, \
          and neither their own object nor a plane object that the plane pointer of their sketch \
-         names holds a plane record the decoder reads (1 on the Right plane (Sketch4)); 1 take the \
+         names holds a plane record the decoder reads, and the object before them in the lane is \
+         not a reference plane whose frame the decoder reads (1 on the Right plane (Sketch4)); 1 \
+         take the \
          plane that the plane reference of the object before them in the lane names, because the \
          plane records of their own object give no single plane and no plane object that the plane \
          pointer of their sketch names gives one (1 on the Front plane (Sketch6)); 1 take the plane \

@@ -556,12 +556,14 @@ struct SecondFrameLayout {
 }
 
 /// The fields of one second-frame form: the record length, the rotation (or
-/// none), the translation, the scale, the zero byte, the trailer-kind word
-/// and the sentinel.
+/// none), the translation and whether it can move the origin within the
+/// sketch plane, the scale, the zero byte, the trailer-kind word and the
+/// sentinel.
 struct SecondFormLayout {
     len: usize,
     basis: Option<usize>,
     translation: usize,
+    in_plane_translation: bool,
     scale: usize,
     reserved: usize,
     kind: usize,
@@ -575,6 +577,7 @@ const COMPONENT_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
         len: second_translation::LEN,
         basis: None,
         translation: second_translation::SECOND_TRANSLATION,
+        in_plane_translation: false,
         scale: second_translation::SECOND_SCALE,
         reserved: second_translation::TRAILER_RESERVED,
         kind: second_translation::TRAILER_KIND,
@@ -584,6 +587,7 @@ const COMPONENT_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
         len: second_rotation::LEN,
         basis: Some(second_rotation::SECOND_BASIS),
         translation: second_rotation::SECOND_TRANSLATION,
+        in_plane_translation: true,
         scale: second_rotation::SECOND_SCALE,
         reserved: second_rotation::TRAILER_RESERVED,
         kind: second_rotation::TRAILER_KIND,
@@ -598,6 +602,7 @@ const PRINCIPAL_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
         len: principal_second_translation::LEN,
         basis: None,
         translation: principal_second_translation::SECOND_TRANSLATION,
+        in_plane_translation: false,
         scale: principal_second_translation::SECOND_SCALE,
         reserved: principal_second_translation::TRAILER_RESERVED,
         kind: principal_second_translation::TRAILER_KIND,
@@ -607,6 +612,7 @@ const PRINCIPAL_SECOND_FRAME: SecondFrameLayout = SecondFrameLayout {
         len: principal_second_rotation::LEN,
         basis: Some(principal_second_rotation::SECOND_BASIS),
         translation: principal_second_rotation::SECOND_TRANSLATION,
+        in_plane_translation: false,
         scale: principal_second_rotation::SECOND_SCALE,
         reserved: principal_second_rotation::TRAILER_RESERVED,
         kind: principal_second_rotation::TRAILER_KIND,
@@ -644,13 +650,17 @@ fn trailer_reads(
         && View::u32_le_at(bytes, sentinel) == Some(u32::MAX)
 }
 
+/// The largest offset, in metres, along the normal that the translation of a
+/// rotated second frame can store.
+const SECOND_TRANSLATION_NORMAL_EPS_M: f64 = 1e-9;
+
 /// The length and the inward mark of a record whose first frame is followed
 /// by `00 01 00` and a second frame (`layout`): flag `0` with no rotation, or
-/// flag `1` with a rotation that `rule` admits; then a zero translation, the
-/// scale `1`, one zero byte and a trailer of `kinds`. `None` where the
-/// marker is absent or the second frame does not read. The mark is whether
-/// the rotation is a half turn about the u-axis or the v-axis: one that
-/// negates the normal.
+/// flag `1` with a rotation that `rule` admits; then a zero translation, or
+/// one within the sketch plane where the form admits it, the scale `1`, one
+/// zero byte and a trailer of `kinds`. `None` where the marker is absent or
+/// the second frame does not read. The mark is whether the rotation is a
+/// half turn about the u-axis or the v-axis: one that negates the normal.
 fn second_frame(
     bytes: &[u8],
     layout: &SecondFrameLayout,
@@ -674,7 +684,13 @@ fn second_frame(
         _ => return None,
     };
     let bytes = bytes.get(..form.len)?;
-    (read_vector(bytes, form.translation)? == [0.0; 3]
+    let translation = read_vector(bytes, form.translation)?;
+    let translation_reads = if form.in_plane_translation {
+        translation[2].abs() <= SECOND_TRANSLATION_NORMAL_EPS_M
+    } else {
+        translation == [0.0; 3]
+    };
+    (translation_reads
         && View::f64_le_at(bytes, form.scale) == Some(1.0)
         && trailer_reads(
             bytes,
@@ -1174,7 +1190,9 @@ impl PlaneBindings {
             routes.push(format!(
                 "{} take the plane that the plane reference of the object before them in the lane \
                  names, and neither their own object nor a plane object that the plane pointer of \
-                 their sketch names holds a plane record the decoder reads ({borrowed})",
+                 their sketch names holds a plane record the decoder reads, and the object before \
+                 them in the lane is not a reference plane whose frame the decoder reads \
+                 ({borrowed})",
                 borrowed.count(),
             ));
         }

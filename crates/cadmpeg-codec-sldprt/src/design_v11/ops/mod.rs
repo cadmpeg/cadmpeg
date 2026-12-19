@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
@@ -81,6 +82,8 @@ pub(super) struct Out {
     /// The circular patterns whose stored copies contradict the axis that
     /// their objects state.
     contradicted_axes: Vec<FeatureId>,
+    placed_axes: Vec<FeatureId>,
+    unstated_axes: Vec<FeatureId>,
     /// The scales whose center word `0` is read as the centroid.
     centroid_centers: Vec<FeatureId>,
     /// The scales whose center word `1` is read as the model origin.
@@ -103,6 +106,14 @@ impl Out {
             .chain(self.revolves.profiles.picked.iter())
             .cloned()
             .collect()
+    }
+
+    /// The extrudes whose `Sketch` pick's closed regions differ from the
+    /// stored profile loops, with their name and how they differ.
+    pub(super) fn extrude_profiles_differ(
+        &self,
+    ) -> Vec<(FeatureId, Option<String>, Vec<Difference>)> {
+        self.extrudes.profiles.differs.clone()
     }
 
     pub(super) fn notes(&self) -> Vec<LossNote> {
@@ -175,6 +186,21 @@ impl Out {
             notes.push(SldprtLossCode::DesignPatternSeedsPartlyNamed.note(format!(
                 "{feature}: a copy face names a producer that no single earlier history record \
                  carries; the roster omits that entry (DI-41)"
+            )));
+        }
+        for feature in &self.unstated_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
+                "{feature}: the objects of the circular pattern state no axis; the axis runs \
+                 through the centre about which the copies in the stored solid stand, directed \
+                 so that a right-hand turn carries the seed towards its first copy"
+            )));
+        }
+        for feature in &self.placed_axes {
+            notes.push(SldprtLossCode::DesignPatternAxisFromCopies.note(format!(
+                "{feature}: the copies in the stored solid do not stand about the axis that the \
+                 objects of the circular pattern state; the axis keeps its reference and its \
+                 direction and runs through the centre about which the copies stand, and the \
+                 stored point and direction stay native options"
             )));
         }
         for feature in &self.contradicted_axes {
