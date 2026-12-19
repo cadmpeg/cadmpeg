@@ -419,7 +419,7 @@ fn parse_stream_grammar<'a>(
     } else {
         (
             Vec::new(),
-            parse_levels_of_detail(ctx, &mut cursor, lod_count)?,
+            parse_levels_of_detail(ctx, &mut cursor, lod_count, schema)?,
         )
     };
 
@@ -1129,7 +1129,10 @@ fn parse_levels_of_detail(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
     count: usize,
+    schema: u16,
 ) -> Result<Vec<UfrxLevelOfDetail>, CodecError> {
+    // Schema 11 stores neither the member trailer nor the record terminator.
+    let stores_framing_bytes = schema != 11;
     let mut levels = Vec::new();
     for _ in 0..count {
         let prefix = cursor.u8("level-of-detail prefix")?;
@@ -1157,14 +1160,14 @@ fn parse_levels_of_detail(
                     )));
                 }
             };
-            if cursor.u8("level-of-detail member trailer")? != 0 {
+            if stores_framing_bytes && cursor.u8("level-of-detail member trailer")? != 0 {
                 return Err(CodecError::Malformed(
                     "UFRxDoc level-of-detail member trailer is nonzero".into(),
                 ));
             }
             members.push(UfrxLevelOfDetailMember { occurrence, kind });
         }
-        if cursor.u8("level-of-detail terminator")? != 0 {
+        if stores_framing_bytes && cursor.u8("level-of-detail terminator")? != 0 {
             return Err(CodecError::Malformed(
                 "UFRxDoc level-of-detail terminator is nonzero".into(),
             ));
@@ -1414,46 +1417,48 @@ mod tests {
 
     #[test]
     fn pre_schema_15_levels_of_detail_are_framed() {
-        let bytes = with_levels_of_detail(11, &level_of_detail_records(1));
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic UFRxDoc fits policy");
-        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
-            .expect("levels of detail frame");
-        assert_eq!(
-            document.levels_of_detail,
-            vec![
-                UfrxLevelOfDetail {
-                    prefix: 2,
-                    name: "Reduced".into(),
-                    state: [2, 1],
-                    members: vec![
-                        UfrxLevelOfDetailMember {
-                            occurrence: "20".into(),
-                            kind: UfrxLevelOfDetailMemberKind::Listed,
+        let expected = vec![
+            UfrxLevelOfDetail {
+                prefix: 2,
+                name: "Reduced".into(),
+                state: [2, 1],
+                members: vec![
+                    UfrxLevelOfDetailMember {
+                        occurrence: "20".into(),
+                        kind: UfrxLevelOfDetailMemberKind::Listed,
+                    },
+                    UfrxLevelOfDetailMember {
+                        occurrence: "21".into(),
+                        kind: UfrxLevelOfDetailMemberKind::Nested {
+                            state: [2, 0],
+                            level_of_detail: "Master".into(),
                         },
-                        UfrxLevelOfDetailMember {
-                            occurrence: "21".into(),
-                            kind: UfrxLevelOfDetailMemberKind::Nested {
-                                state: [2, 0],
-                                level_of_detail: "Master".into(),
-                            },
-                        },
-                    ],
-                },
-                UfrxLevelOfDetail {
-                    prefix: 2,
-                    name: "Empty".into(),
-                    state: [3, 1],
-                    members: vec![],
-                },
-            ]
-        );
-        assert_eq!(document.references.len(), 1);
-        assert_eq!(document.occurrences.len(), 1);
-        assert_eq!(document.unparsed_tail.window(), b"tail");
+                    },
+                ],
+            },
+            UfrxLevelOfDetail {
+                prefix: 2,
+                name: "Empty".into(),
+                state: [3, 1],
+                members: vec![],
+            },
+        ];
+        for (schema, framed) in [(11_u16, false), (12, true)] {
+            let bytes = with_levels_of_detail(schema, &level_of_detail_records(1, framed));
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("levels of detail frame");
+            assert_eq!(document.schema, schema);
+            assert_eq!(document.levels_of_detail, expected);
+            assert_eq!(document.references.len(), 1);
+            assert_eq!(document.occurrences.len(), 1);
+            assert_eq!(document.unparsed_tail.window(), b"tail");
+        }
 
-        let bytes = with_levels_of_detail(11, &level_of_detail_records(9));
+        let bytes = with_levels_of_detail(11, &level_of_detail_records(9, false));
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic UFRxDoc fits policy");
@@ -1537,7 +1542,7 @@ mod tests {
     }
 
     fn assert_level_of_detail_malformed(records: &[u8], expected: &str) {
-        let bytes = with_levels_of_detail(11, records);
+        let bytes = with_levels_of_detail(12, records);
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic UFRxDoc fits policy");
@@ -1548,7 +1553,8 @@ mod tests {
     }
 
     /// Two level-of-detail records whose first member uses `first_kind`.
-    fn level_of_detail_records(first_kind: u8) -> Vec<u8> {
+    /// `framed` stores the schema-12 zero byte after each member and record.
+    fn level_of_detail_records(first_kind: u8, framed: bool) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 2);
         bytes.push(2);
@@ -1558,20 +1564,26 @@ mod tests {
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "20");
         bytes.push(first_kind);
-        bytes.push(0);
+        if framed {
+            bytes.push(0);
+        }
         push_utf16(&mut bytes, "21");
         bytes.push(2);
         push_u16(&mut bytes, 2);
         push_u16(&mut bytes, 0);
         push_utf16(&mut bytes, "Master");
-        bytes.push(0);
-        bytes.push(0);
+        if framed {
+            bytes.push(0);
+            bytes.push(0);
+        }
         bytes.push(2);
         push_utf16(&mut bytes, "Empty");
         push_u16(&mut bytes, 3);
         push_u16(&mut bytes, 1);
         push_u32(&mut bytes, 0);
-        bytes.push(0);
+        if framed {
+            bytes.push(0);
+        }
         bytes
     }
 
