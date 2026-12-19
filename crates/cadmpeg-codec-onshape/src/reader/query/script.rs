@@ -303,12 +303,18 @@ fn call(name: &str, args: &[Value]) -> Reading<Value> {
                 }
             }
         }
-        ("dummyQuery", [operation, entity]) => {
+        ("dummyQuery", [operation, entity, ..]) if args.len() <= 3 => {
             string(operation)?;
             object.insert("queryType".into(), "DUMMY".into());
             object.insert("entityType".into(), string(entity)?.into());
             object.insert("historyType".into(), "CREATION".into());
             object.insert("operationId".into(), Value::Array(vec![operation.clone()]));
+            if let Some(position) = args.get(2) {
+                if !position.is_number() {
+                    return Err(refused());
+                }
+                object.insert("dummyParameter".into(), position.clone());
+            }
         }
         ("topologyDisambiguation", [entities]) => {
             object.insert("disambiguationType".into(), "TOPOLOGY".into());

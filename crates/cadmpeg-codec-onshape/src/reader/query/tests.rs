@@ -225,6 +225,23 @@ fn repeated_plain_variables_charge_the_reference_budget() {
 }
 
 #[test]
+fn a_plain_dummy_query_keeps_its_numeric_third_argument() {
+    let value = query::resolved(&plain(
+        "query=dummyQuery(id+\"Fa_1.opHelix\",EntityType.VERTEX,1.0);",
+    ))
+    .unwrap();
+    assert_eq!(
+        value,
+        json!({"queryType":"DUMMY","entityType":"VERTEX","historyType":"CREATION",
+        "operationId":["Fa_1.opHelix"],"dummyParameter":1})
+    );
+    assert!(query::resolved(&plain(
+        "query=dummyQuery(id+\"Fa_1.opHelix\",EntityType.VERTEX,\"x\");"
+    ))
+    .is_err());
+}
+
+#[test]
 fn a_plain_dummy_query_states_a_built_in_operation_face() {
     let value = query::resolved(&plain(
         "query=dummyQuery(id+\"Front.planeOp\",EntityType.FACE);",
