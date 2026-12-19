@@ -9142,6 +9142,11 @@ pub(crate) fn refpointdata(r: &mut Reader<'_>) -> Res<V> {
     Ok(list(f64s(r, 3)?))
 }
 
+/// `moOnePtRefPointData_c`: the point's reference (a `moPointRef_w`).
+pub(crate) fn onepointref(r: &mut Reader<'_>) -> Res<V> {
+    Ok(V::from(r.ptr(Some(&["moPointRef_w"]))?))
+}
+
 /// `moFaceCenterRefPointData_c`.
 pub(crate) fn facecenterpt(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
