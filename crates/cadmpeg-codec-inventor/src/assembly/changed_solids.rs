@@ -77,14 +77,14 @@ pub(crate) struct ChangedSolids {
 
 /// The joined records of one segment: its token, its reference targets, and
 /// its records by block ordinal.
-struct SegmentRecords<'a> {
-    token: String,
-    targets: RecordReferenceTargets,
-    by_ordinal: HashMap<u32, (View<'a>, [u8; 16])>,
+pub(crate) struct SegmentRecords<'a> {
+    pub(crate) token: String,
+    pub(crate) targets: RecordReferenceTargets,
+    pub(crate) by_ordinal: HashMap<u32, (View<'a>, [u8; 16])>,
 }
 
 impl<'a> SegmentRecords<'a> {
-    fn new(token: &str, version: u8, table: &RseRecordTable<'a>) -> Self {
+    pub(crate) fn new(token: &str, version: u8, table: &RseRecordTable<'a>) -> Self {
         let mut targets = RecordReferenceTargets::default();
         targets.add_segment(
             token,
@@ -104,7 +104,7 @@ impl<'a> SegmentRecords<'a> {
     }
 
     /// The block ordinal that the record reference `reference` selects.
-    fn resolve(&self, reference: u32) -> Option<u32> {
+    pub(crate) fn resolve(&self, reference: u32) -> Option<u32> {
         self.targets.resolve(&self.token, reference)
     }
 }
@@ -182,14 +182,14 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
                 continue;
             }
             match participant_body(ctx, &records, record.payload, version) {
-                Ok(Some((path, indices, unknown))) => {
-                    result.unknown_entries += unknown;
-                    for index in indices {
+                Ok(Some(join)) => {
+                    result.unknown_entries += join.unknown;
+                    for index in join.indices {
                         match descriptors.get(&index) {
                             Some(entity_id) => {
                                 named.insert(index);
                                 result.solids.push(ChangedSolid {
-                                    path: path.clone(),
+                                    path: join.path.clone(),
                                     entity_id: *entity_id,
                                 });
                             }
@@ -210,10 +210,21 @@ pub(crate) fn joins(ctx: &DecodeContext<'_>, document: &RseInventory<'_>) -> Cha
     result
 }
 
-/// The join of one participant body: its occurrence-id path, the header
-/// indices of the body nodes its body list names in the participant entry
-/// form, and its count of entries in any other form.
-type BodyJoin = (Vec<u32>, Vec<u32>, usize);
+/// The join of one participant body record: the participant records its list
+/// names, its occurrence-id path, the header indices of the body nodes its
+/// body list names in the participant entry form, and its count of entries in
+/// any other form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParticipantBodyJoin {
+    /// The block ordinals of the participant records the body's list names.
+    pub(crate) participants: Vec<u32>,
+    /// The occurrence-id path of the changed occurrence, outermost first.
+    pub(crate) path: Vec<u32>,
+    /// The header indices of the body nodes in the participant entry form.
+    pub(crate) indices: Vec<u32>,
+    /// Body list entries whose leading word is not the participant entry form.
+    pub(crate) unknown: usize,
+}
 
 /// Parses one participant body record.
 ///
@@ -221,12 +232,12 @@ type BodyJoin = (Vec<u32>, Vec<u32>, usize);
 /// marker disagrees, a reference selects no record, the context stores no
 /// path, a body node record is not a body node, or no entry takes the
 /// participant form.
-fn participant_body(
+pub(crate) fn participant_body(
     ctx: &DecodeContext<'_>,
     records: &SegmentRecords<'_>,
     payload: View<'_>,
     version: u8,
-) -> Result<Option<BodyJoin>, CodecError> {
+) -> Result<Option<ParticipantBodyJoin>, CodecError> {
     let mut cursor = Cursor::new(payload);
     crate::pmdc::state_content_header(&mut cursor, version)?;
     if cursor.u32("participant body state word")? != 0xffff_ffff {
@@ -239,7 +250,8 @@ fn participant_body(
     if cursor.u32("participant body word")? != 1 {
         return Ok(None);
     }
-    crate::pmdc::reference_list(&mut cursor, 2, "participant body participant list")?;
+    let participant_list =
+        crate::pmdc::reference_list(&mut cursor, 2, "participant body participant list")?;
     let context_reference = cursor.reference("participant body context reference")?;
     // The body list: marker 6, then one entry of a word and a body node
     // reference per changed body. Only the participant entry form, whose
@@ -302,7 +314,17 @@ fn participant_body(
     if indices.is_empty() {
         return Ok(None);
     }
-    Ok(Some((path, indices, unknown)))
+    let participants = participant_list
+        .references()
+        .iter()
+        .filter_map(|reference| records.resolve(reference.index()))
+        .collect();
+    Ok(Some(ParticipantBodyJoin {
+        participants,
+        path,
+        indices,
+        unknown,
+    }))
 }
 
 /// Transfers the changed solids of an assembly document as instance bodies.
@@ -621,7 +643,15 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let payload = segment.by_ordinal[&2].0;
         let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(joined, Some((vec![7], vec![42], 0)));
+        assert_eq!(
+            joined,
+            Some(ParticipantBodyJoin {
+                participants: vec![0],
+                path: vec![7],
+                indices: vec![42],
+                unknown: 0,
+            })
+        );
     }
 
     #[test]
@@ -637,7 +667,15 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let payload = segment.by_ordinal[&2].0;
         let joined = participant_body(&ctx, &segment, payload, 28).expect("participant body");
-        assert_eq!(joined, Some((vec![7], vec![42], 0)));
+        assert_eq!(
+            joined,
+            Some(ParticipantBodyJoin {
+                participants: vec![0],
+                path: vec![7],
+                indices: vec![42],
+                unknown: 0,
+            })
+        );
     }
 
     #[test]
@@ -669,7 +707,15 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let payload = segment.by_ordinal[&2].0;
         let joined = participant_body(&ctx, &segment, payload, 25).expect("participant body");
-        assert_eq!(joined, Some((vec![7], vec![42], 1)));
+        assert_eq!(
+            joined,
+            Some(ParticipantBodyJoin {
+                participants: vec![0],
+                path: vec![7],
+                indices: vec![42],
+                unknown: 1,
+            })
+        );
     }
 
     #[test]

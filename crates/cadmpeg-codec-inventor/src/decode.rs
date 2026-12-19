@@ -610,6 +610,13 @@ fn decode_container<'a>(
             .collect::<Result<Vec<_>, CodecError>>()?;
         namespace.set_arena(ctx, "am_dc_constraints", &records)?;
     }
+    if !design_inventory.assembly.feature_items.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "am_dc_feature_items",
+            &design_inventory.assembly.feature_items,
+        )?;
+    }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
     namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
     namespace.set_arena(ctx, "pm_app_rendering_styles", &pm_app_rendering_styles)?;
@@ -1023,7 +1030,6 @@ fn decode_container<'a>(
         history_nodes.extend(crate::assembly::work_geometry::nodes(
             ctx,
             &design_inventory,
-            &mut losses,
         )?);
     }
     let mut stored_body_losses = Vec::new();
@@ -2408,6 +2414,15 @@ fn decode_container<'a>(
                     losses,
                 )
             })?;
+            let joins = crate::assembly::features::joins(ctx, &container.rse, &design_inventory);
+            let mut feature_counts =
+                crate::design_v11::assembly::features::FeatureCounts::default();
+            project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
+                feature_counts =
+                    crate::design_v11::assembly::features::project(ctx, ir, &joins, losses)?;
+                Ok(())
+            })?;
+            feature_counts.record(&mut body.coverage);
         } else if !constraint_nodes.is_empty() {
             body.source_holds(ArenaClass::Design);
         }

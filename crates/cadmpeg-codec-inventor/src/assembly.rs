@@ -85,6 +85,7 @@ const fn stores_component_instances(version: u8) -> bool {
 
 pub(crate) mod changed_solids;
 pub(crate) mod constraints;
+pub(crate) mod features;
 pub(crate) mod work_geometry;
 
 #[derive(Debug)]

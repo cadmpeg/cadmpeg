@@ -146,6 +146,7 @@ const OPTIONAL_ARENAS: &[&str] = &[
     "drawing_reference_tables",
     "drawing_record_issues",
     "pm_dc_pattern_operands",
+    "am_dc_feature_items",
 ];
 
 pub(crate) fn validate_native(

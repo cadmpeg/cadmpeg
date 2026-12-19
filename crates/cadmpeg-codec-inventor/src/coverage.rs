@@ -91,6 +91,18 @@ pub(crate) const ASSEMBLY_PLACEMENTS: CoverageKey = CoverageKey::new("assembly_p
 pub(crate) const ASSEMBLY_OCCURRENCES_TRANSFERRED: CoverageKey =
     CoverageKey::new("assembly_occurrences_transferred");
 pub(crate) const ASSEMBLY_RECORD_ISSUES: CoverageKey = CoverageKey::new("assembly_record_issues");
+pub(crate) const ASSEMBLY_FEATURE_ITEMS: CoverageKey = CoverageKey::new("assembly_feature_items");
+pub(crate) const ASSEMBLY_FEATURES_TRANSFERRED: CoverageKey =
+    CoverageKey::new("assembly_features_transferred");
+pub(crate) const ASSEMBLY_FEATURE_EXTRUSIONS: CoverageKey =
+    CoverageKey::new("assembly_feature_extrusions");
+pub(crate) const ASSEMBLY_FEATURE_REVOLUTIONS: CoverageKey =
+    CoverageKey::new("assembly_feature_revolutions");
+pub(crate) const ASSEMBLY_FEATURE_HOLES: CoverageKey = CoverageKey::new("assembly_feature_holes");
+pub(crate) const ASSEMBLY_FEATURE_FILLETS: CoverageKey =
+    CoverageKey::new("assembly_feature_fillets");
+pub(crate) const ASSEMBLY_FEATURE_CHAMFERS: CoverageKey =
+    CoverageKey::new("assembly_feature_chamfers");
 pub(crate) const ACTIVE_KERNEL_CARRIERS: CoverageKey = CoverageKey::new("active_kernel_carriers");
 pub(crate) const KERNEL_UNKNOWN_RECORDS: CoverageKey = CoverageKey::new("kernel_unknown_records");
 pub(crate) const KERNEL_UNKNOWN_SURFACE_FACES: CoverageKey =

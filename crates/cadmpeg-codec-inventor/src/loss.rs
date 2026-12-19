@@ -500,8 +500,16 @@ pub(crate) enum InventorLossCode {
     /// the native records.
     AssemblyConstraintNotSatisfied,
     /// An assembly feature item of the browser tree stays in the native
-    /// records: the feature's construction inputs are not read.
+    /// records: its holder node, its feature nodes, or its participants did
+    /// not join.
     AssemblyFeatureNative,
+    /// An assembly feature projects as a history feature with its kind and
+    /// its participants, but its construction inputs stay in the native
+    /// records: the profile, extent, position, and edge records resolve to
+    /// kernel entity links of the kernel carrier the design segment embeds
+    /// and to geometry of the referenced parts, which the decoder does not
+    /// read.
+    AssemblyFeatureOperandsNative,
     /// An assembly sketch that a face-placement record names stays in the
     /// native records with its entities and constraints: the sketch sits on a
     /// face of a body, and the join from that face to a transferred occurrence
@@ -877,6 +885,7 @@ impl InventorLossCode {
             Self::AssemblyConstraintLimitsNative => "assembly.constraint-limits-native",
             Self::AssemblyConstraintNotSatisfied => "assembly.constraint-not-satisfied",
             Self::AssemblyFeatureNative => "assembly.feature-native",
+            Self::AssemblyFeatureOperandsNative => "assembly.feature-operands-native",
             Self::AssemblySketchFaceNative => "assembly.sketch-face-native",
             Self::AssemblyChangedSolidNative => "assembly.changed-solid-native",
             Self::SourceDialectUnverified => "source.dialect-unverified",
@@ -1166,6 +1175,7 @@ impl InventorLossCode {
             | Self::AssemblyConstraintOperandsNative
             | Self::AssemblyConstraintLimitsNative
             | Self::AssemblyFeatureNative
+            | Self::AssemblyFeatureOperandsNative
             | Self::AssemblySketchFaceNative => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyConstraintGeometryNative => LossTaxonomy::RecordNotTyped,
             Self::AssemblyConstraintNotSatisfied => LossTaxonomy::DecodeDiagnostic,
@@ -1437,6 +1447,7 @@ mod tests {
                 "assembly.constraint-limits-native",
                 "assembly.constraint-not-satisfied",
                 "assembly.feature-native",
+                "assembly.feature-operands-native",
                 "assembly.sketch-face-native",
                 "assembly.changed-solid-native",
                 "source.dialect-unverified",

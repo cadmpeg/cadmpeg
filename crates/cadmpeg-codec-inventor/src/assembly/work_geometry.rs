@@ -17,7 +17,6 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::design::DesignInventory;
@@ -27,7 +26,6 @@ use crate::feature::{
     history_feature_id, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcWorkPlane,
 };
-use crate::loss::InventorLossCode;
 use crate::record_identity::RecordIdentity;
 
 /// The bound of the identity values of the origin items, in internal
@@ -65,20 +63,13 @@ impl<'a> Listed<'a> {
 /// stores are not listed and stay native. The first seven listed records are
 /// the origin items when they are, in order, the YZ, XZ, and XY planes, the X,
 /// Y, and Z axes, and the origin point, each at its identity value; otherwise
-/// no record is an origin item. Feature items of the browser tree are counted
-/// and reported once; their records stay native.
+/// no record is an origin item. Feature items of the browser tree are read
+/// beside the work geometry and project in their own pass.
 pub(crate) fn nodes(
     ctx: &DecodeContext<'_>,
     design: &DesignInventory,
-    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<Node>, CodecError> {
     let records = &design.assembly;
-    if records.feature_items != 0 {
-        losses.push(InventorLossCode::AssemblyFeatureNative.note(format!(
-            "Retained {} Inventor assembly feature item record(s) as native records: the feature's construction inputs are not read.",
-            records.feature_items
-        )));
-    }
     let mut labels: HashMap<(&str, u32), &PmDcFeatureLabel> = HashMap::new();
     let mut duplicate_owners: HashSet<(&str, u32)> = HashSet::new();
     for label in &records.labels {
@@ -422,9 +413,7 @@ mod tests {
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let design = inventory();
-        let mut losses = Vec::new();
-        let nodes = nodes(&ctx, &design, &mut losses).expect("datum nodes");
-        assert!(losses.is_empty(), "{losses:?}");
+        let nodes = nodes(&ctx, &design).expect("datum nodes");
         assert_eq!(nodes.len(), 9);
         for (index, node) in nodes.iter().enumerate() {
             let ordinal = u64::try_from(index).expect("test index fits u64");
@@ -458,29 +447,11 @@ mod tests {
         let mut design = inventory();
         design.assembly.work_planes[0] =
             plane(1, [5.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]);
-        let mut losses = Vec::new();
-        let nodes = nodes(&ctx, &design, &mut losses).expect("datum nodes");
+        let nodes = nodes(&ctx, &design).expect("datum nodes");
         assert_eq!(nodes.len(), 9);
         assert!(nodes
             .iter()
             .all(|node| node.holder == WorkGeometryHolder::User));
-    }
-
-    #[test]
-    fn feature_items_are_reported_and_stay_native() {
-        let arena = DecodeArena::new();
-        let policy = DecodePolicy::service();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
-        let mut design = inventory();
-        design.assembly.feature_items = 2;
-        let mut losses = Vec::new();
-        let nodes = nodes(&ctx, &design, &mut losses).expect("datum nodes");
-        assert_eq!(nodes.len(), 9);
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code,
-            InventorLossCode::AssemblyFeatureNative.note("").code
-        );
     }
 
     #[test]
@@ -490,21 +461,12 @@ mod tests {
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
         let mut design = inventory();
         design.assembly.roots.clear();
-        let mut losses = Vec::new();
-        assert!(nodes(&ctx, &design, &mut losses)
-            .expect("no nodes")
-            .is_empty());
+        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
         let mut design = inventory();
         design.assembly.roots.push(identity(1, ASSEMBLY_ROOT_TYPE));
-        let mut losses = Vec::new();
-        assert!(nodes(&ctx, &design, &mut losses)
-            .expect("no nodes")
-            .is_empty());
+        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
         let mut design = inventory();
         design.assembly.labels.clear();
-        let mut losses = Vec::new();
-        assert!(nodes(&ctx, &design, &mut losses)
-            .expect("no nodes")
-            .is_empty());
+        assert!(nodes(&ctx, &design).expect("no nodes").is_empty());
     }
 }
