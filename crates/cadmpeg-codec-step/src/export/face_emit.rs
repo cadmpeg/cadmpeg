@@ -1070,6 +1070,7 @@ pub(super) trait EmitStore<'a> {
     fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str);
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str);
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError);
+    fn record_surface_error(&mut self, error: cadmpeg_core::CodecError);
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String);
     fn loss(&mut self, code: StepLossCode, message: String);
 }
@@ -1961,17 +1962,25 @@ pub(super) fn emit_surface_with<'a, S: EmitStore<'a>>(
             let basis = geometry::emitted_basis(solved);
             // A rational net states an elliptical cone exactly; STEP has no
             // analytic surface for one.
-            let net = geometry::unplaced_elliptical_cone(solved).and_then(|cone| {
-                s.tables()
-                    .elliptical_cone_extent(
-                        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(s.context()),
-                        surface_id,
-                        cone,
-                    )
-                    .ok()
-                    .flatten()
-                    .and_then(|extent| geometry::elliptical_cone_net(cone, &extent))
-            });
+            let mut net = None;
+            if let Some(cone) = geometry::unplaced_elliptical_cone(solved) {
+                match s.tables().elliptical_cone_extent(
+                    cadmpeg_ir::eval::admission::EvaluationAdmission::Write(s.context()),
+                    surface_id,
+                    cone,
+                ) {
+                    Ok(extent) => {
+                        net =
+                            extent.and_then(|extent| geometry::elliptical_cone_net(cone, &extent));
+                    }
+                    Err(limit) => {
+                        // A refused evaluation propagates the limit; the cone
+                        // is not reduced to a circular carrier for it.
+                        s.record_surface_error(limit.into());
+                        return None;
+                    }
+                }
+            }
             if let Some(net) = net {
                 let reference = geometry::nurbs_surface(s.emitter(), &net)?;
                 s.record_elliptical_cone_net_surface(surface_id);

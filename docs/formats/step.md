@@ -1411,7 +1411,9 @@ closed `u` direction is four quarter arcs of the section ellipse: nine
 control points at the section angle of the first pole and at each half
 quarter turn from it, every second one the corner beyond the ellipse at
 `sqrt(2)` times the section radius with weight `sqrt(1/2)`, and the full knot
-vector `0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4` in quarter turns from that angle.
+vector in radians: the section angle `start` of the first pole three times,
+then `start + π/2`, `start + π`, and `start + 3π/2` twice each, and
+`start + 2π` three times.
 The `v` direction is one span of degree one from the lowest to the highest
 height over the axis. Every control point is a section at one of the two
 heights, and the section radius is affine in the height, so the net is the

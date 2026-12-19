@@ -166,3 +166,25 @@ fn a_band_that_crosses_the_apex_and_a_circular_cone_have_no_net() {
     .expect("finite elliptical cylinder");
     assert!(!is_elliptical_cone(&cylinder));
 }
+
+/// The written knot vectors state the specification's values: the `u` knots
+/// are the section angle of the first pole in radians with the quarter-turn
+/// multiplicities 3, 2, 2, 2, 3, and the `v` knots are the band heights.
+#[test]
+fn the_net_states_its_knot_values_in_radians_and_height() {
+    let cone = elliptical();
+    let start = std::f64::consts::FRAC_PI_4;
+    let extent = ConeNetExtent {
+        heights: [-4.0, 6.0],
+        start,
+    };
+    let net = elliptical_cone_net(&cone, &extent).expect("a regular band has a net");
+    let mut expected_u = Vec::new();
+    for (quarter, multiplicity) in (0_u32..).zip([3_u32, 2, 2, 2, 3]) {
+        for _ in 0..multiplicity {
+            expected_u.push(f64::from(quarter).mul_add(std::f64::consts::PI / 2.0, start));
+        }
+    }
+    assert_eq!(net.u_knots().as_slice(), expected_u.as_slice());
+    assert_eq!(net.v_knots().as_slice(), [-4.0, -4.0, 6.0, 6.0]);
+}
