@@ -2298,7 +2298,7 @@ fn decode_container<'a>(
                 )?;
             }
             crate::design_v11::feature_options::project(ctx, ir, &stored_options, losses)?;
-            crate::design_v11::step_effects::project(ctx, ir, &step_effects, losses)?;
+            crate::design_v11::step_effects::project(ctx, ir, &step_effects)?;
             crate::design_v11::evaluations::project(
                 ctx,
                 ir,
