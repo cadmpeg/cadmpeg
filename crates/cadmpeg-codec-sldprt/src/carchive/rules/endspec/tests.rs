@@ -1,0 +1,216 @@
+//! The end specification: the depth display object and the second direction's block after a
+//! through end, and the tails of an up-to-surface end.
+
+use super::endspec;
+use crate::carchive::reader::{Reader, Stop};
+use crate::carchive::rules::feature::is76;
+use crate::test_support::carchive::{declaration, face_support_9000};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Reads `bytes` as a `moEndSpec_c` body of a file of `version`, with `moDisplayDistanceDim_c` at
+/// class index 1; returns whether it read and where the reader stands.
+fn read_endspec(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize) {
+    let (result, at, _) = read_endspec_and_object(bytes, version);
+    (result, at)
+}
+
+/// [`read_endspec`], then the object after the body, read inside an extrusion; also returns where
+/// the reader stands after that object.
+fn read_endspec_and_object(bytes: &[u8], version: u32) -> (Result<(), Stop>, usize, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = HashMap::from([(1, Arc::<str>::from("moDisplayDistanceDim_c"))]);
+    let mut reader = Reader::new(&ctx, bytes, 0, known, 2, Some(version));
+    let result = endspec(&mut reader).map(|_| ());
+    let at = reader.p;
+    reader.depth = 1;
+    let after = if reader.ptr(None).is_ok() {
+        reader.p
+    } else {
+        at
+    };
+    (result, at, after)
+}
+
+/// The sixteen bytes, the end type and its value.
+fn head(typ: u32) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 1, 0];
+    bytes.extend([0; 12]);
+    bytes.extend(typ.to_le_bytes());
+    bytes.extend([0; 4]);
+    bytes
+}
+
+#[test]
+fn a_through_end_stops_at_its_depth_display_object() {
+    for typ in [1, 2] {
+        let mut bytes = head(typ);
+        let end = bytes.len();
+        bytes.extend(0x8001_u16.to_le_bytes());
+        bytes.extend([0; 8]);
+        assert_eq!(read_endspec(&bytes, 9000), (Ok(()), end), "type {typ}");
+        let mut bytes = head(typ);
+        let end = bytes.len();
+        bytes.extend(declaration("moDisplayDistanceDim_c"));
+        assert_eq!(read_endspec(&bytes, 15000), (Ok(()), end), "type {typ}");
+    }
+}
+
+#[test]
+fn a_through_end_without_a_display_object_writes_two_bytes() {
+    let mut bytes = head(1);
+    let end = bytes.len() + 2;
+    bytes.extend([0, 0]);
+    bytes.extend(0x8001_u16.to_le_bytes());
+    assert_eq!(read_endspec(&bytes, 9000), (Ok(()), end));
+}
+
+/// A 76-byte extrusion block: `00 00 01 00`, `00 01 00 00`, zero bytes, u32 `1` and eight zero
+/// bytes.
+fn block76() -> Vec<u8> {
+    let mut bytes = vec![0, 0, 1, 0, 0, 1, 0, 0];
+    bytes.resize(64, 0);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 8]);
+    bytes
+}
+
+/// A `moDisplayDistanceDim_c` object of a file of `version`, by its class index 1: its head, an
+/// empty identifier list, the gap, an empty string, 132 bytes and two null pointers.
+fn distance_display(version: u32) -> Vec<u8> {
+    let mut bytes = 0x8001_u16.to_le_bytes().to_vec();
+    bytes.extend([0; 151]);
+    bytes.extend(0_u32.to_le_bytes());
+    let gap = match version {
+        ..11000 => 105,
+        11000..14000 => 109,
+        _ => 261,
+    };
+    bytes.resize(bytes.len() + gap, 0);
+    bytes.extend([0xff, 0xfe, 0xff, 0]);
+    bytes.resize(bytes.len() + 132 + 4, 0);
+    bytes
+}
+
+#[test]
+fn a_second_direction_through_end_writes_its_block_after_the_two_bytes() {
+    for typ in [1, 2] {
+        let mut bytes = head(typ);
+        let end = bytes.len() + 2 + 76;
+        bytes.extend([0, 0]);
+        bytes.extend(block76());
+        bytes.extend(block76());
+        assert_eq!(read_endspec(&bytes, 9000), (Ok(()), end), "type {typ}");
+        assert!(is76_at(&bytes, end));
+    }
+}
+
+#[test]
+fn a_through_end_leaves_its_depth_display_and_the_blocks_after_it_to_the_extrusion() {
+    for (typ, version) in [(1, 9000), (2, 9000), (1, 15000)] {
+        let mut bytes = head(typ);
+        let display = bytes.len();
+        bytes.extend(distance_display(version));
+        let blocks = bytes.len();
+        bytes.extend(block76());
+        bytes.extend(block76());
+        assert_eq!(
+            read_endspec_and_object(&bytes, version),
+            (Ok(()), display, blocks),
+            "type {typ}, {version}"
+        );
+        assert!(is76_at(&bytes, blocks) && is76_at(&bytes, blocks + 76));
+    }
+}
+
+/// Whether a 76-byte extrusion block stands at `at` of `bytes`.
+fn is76_at(bytes: &[u8], at: usize) -> bool {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(9000));
+    is76(&reader, at)
+}
+
+/// An up-to-surface end with `faces` face references (back-references with their support).
+fn surface_faces(faces: u16) -> Vec<u8> {
+    let mut bytes = head(4);
+    bytes.extend([0, 0, 0, 0, 1]);
+    bytes.extend(faces.to_le_bytes());
+    for _ in 0..faces {
+        bytes.extend(5_u16.to_le_bytes());
+        bytes.extend(face_support_9000());
+    }
+    bytes
+}
+
+/// [`surface_faces`], then the short tail with `trailing` zero bytes after its flag word `flag`,
+/// then a `moFromEndSpec_c` declaration; returns the bytes, the offset of the tail and the offset
+/// of the declaration.
+fn surface_end(faces: u16, flag: u32, trailing: usize) -> (Vec<u8>, usize, usize) {
+    let mut bytes = surface_faces(faces);
+    let tail = bytes.len();
+    bytes.extend(0xa0_u32.to_le_bytes());
+    bytes.extend(0x2b_u32.to_le_bytes());
+    bytes.extend([1, 0, 0]);
+    bytes.extend(0.0438_f64.to_le_bytes());
+    bytes.extend([0; 48]);
+    bytes.extend(flag.to_le_bytes());
+    bytes.extend(vec![0; trailing]);
+    let end = bytes.len();
+    bytes.extend(declaration("moFromEndSpec_c"));
+    bytes.extend([0; 32]);
+    (bytes, tail, end)
+}
+
+/// The bytes an up-to-surface end of a later file writes before the extrusion's block.
+const SURFACE_TAIL: usize = 3;
+
+#[test]
+fn a_9000_up_to_surface_end_reads_its_short_tail_to_the_from_end_specification() {
+    for faces in [0, 1, 2] {
+        for flag in [0, 1] {
+            let (bytes, _, end) = surface_end(faces, flag, 4);
+            assert_eq!(
+                read_endspec(&bytes, 9000),
+                (Ok(()), end),
+                "{faces} faces, flag {flag}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_9000_short_tail_that_leaves_no_block_or_object_is_refused() {
+    for (flag, trailing) in [(2, 4), (1, 3), (1, 5), (2, 8), (0, 8), (1, 8)] {
+        let (bytes, _, _) = surface_end(1, flag, trailing);
+        let (result, _) = read_endspec(&bytes, 9000);
+        assert!(
+            matches!(result, Err(Stop::Bad(_))),
+            "{flag} {trailing}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_9000_end_reads_three_bytes_before_a_76_byte_block() {
+    for faces in [0, 1, 2] {
+        let mut bytes = surface_faces(faces);
+        let block = bytes.len() + SURFACE_TAIL;
+        bytes.extend([0; SURFACE_TAIL]);
+        bytes.extend(block76());
+        bytes.extend(declaration("moFromEndSpec_c"));
+        bytes.extend([0; 32]);
+        assert_eq!(read_endspec(&bytes, 9000), (Ok(()), block), "{faces} faces");
+        assert!(is76_at(&bytes, block));
+    }
+}
+
+#[test]
+fn a_later_up_to_surface_end_does_not_take_the_short_tail() {
+    let (bytes, tail, _) = surface_end(0, 1, 4);
+    assert_eq!(read_endspec(&bytes, 10000), (Ok(()), tail + SURFACE_TAIL));
+}

@@ -6,7 +6,8 @@ use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
     bodyhead, feature, isclass, item1, named_object_has_id, named_object_start, next_named_object,
-    objat, u32s, units_after_head, M12345, PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
+    objat, u32s, units_after_head, ver_or, M12345, PATTERN_INSTANCE_LIMIT, PMARK,
+    REVOLVE_HEAD_REACH,
 };
 use crate::carchive::reader::{bad, PatternBodyEnd, PatternSeedList, Ptr, Reader, Res, Stop, V};
 use cadmpeg_core::decode::View;
@@ -54,6 +55,44 @@ fn flagged_pattern_list_at(r: &Reader<'_>, q: usize) -> bool {
         && r.zeros(q + 2, 2 + PATTERN_FLAG_ZEROS)
         && r.byte(at).is_ok_and(|flag| flag == 1)
         && (objat(r, at + 1) || (r.zeros(at + 1, 2) && objat(r, at + 3)))
+}
+
+/// The most bytes between a pattern's third `suObList` and the first object of
+/// the pattern's own fields.
+const PATTERN_FIELDS_REACH: usize = 512;
+
+/// The first `swVersion` whose feature pattern writes a fourth `suObList` and
+/// the fixed block that precedes it.
+const PATTERN_FOURTH_LIST_VERSION: u32 = 10000;
+
+/// Whether an object stands at `q` that opens a pattern's own fields: a display
+/// object, or the plane of a mirror pattern.
+fn pattern_field_object_at(r: &Reader<'_>, q: usize, class: &str) -> bool {
+    isclass(r, q, DISPLAY).unwrap_or(false)
+        || (class == "moMirrorPattern_c"
+            && isclass(r, q, &["moCompRefPlane_c", "moCompFace_c"]).unwrap_or(false))
+}
+
+/// Where a pattern's own fields open, behind a third `suObList` that no fourth
+/// list and no fixed block follow: the first display object, or the first plane
+/// of a mirror pattern. `None` where the stream states no `swVersion` below
+/// [`PATTERN_FOURTH_LIST_VERSION`], where another object stands before the first
+/// of those, or where none stands within reach.
+pub(super) fn pattern_field_start(r: &Reader<'_>, class: &str) -> Option<usize> {
+    if ver_or(r, u32::MAX) >= PATTERN_FOURTH_LIST_VERSION {
+        return None;
+    }
+    let from = r.p;
+    let to = from.checked_add(PATTERN_FIELDS_REACH)?.min(r.len());
+    for q in from..to {
+        if pattern_field_object_at(r, q, class) {
+            return Some(q);
+        }
+        if objat(r, q) {
+            return None;
+        }
+    }
+    None
 }
 
 /// The bytes of a linear pattern's single-flag block: u32 `1` and twelve
@@ -179,7 +218,7 @@ pub(super) fn pattern_body_block(
     })();
     match result {
         Ok(block) => Ok(Some(block)),
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             reader.restore(saved);
             Ok(None)
@@ -254,7 +293,7 @@ pub(super) fn pattern_body_end(
             );
             Ok(Some(value))
         }
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             reader.restore(saved);
             Ok(None)
@@ -285,6 +324,11 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
         }
         Err(stop) => {
             let owner = reader.open.last().map(|(_, at)| *at);
+            for list in &mut reader.pattern_seeds {
+                if Some(list.at) == owner {
+                    list.reverse = None;
+                }
+            }
             let body = reader
                 .pattern_seeds
                 .iter()
@@ -327,10 +371,12 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 parameters: Vec::new(),
                 axis: None,
                 body_sources: None,
+                axis_line: false,
                 axis_reference: None,
                 body_carrier: None,
                 other_sources: false,
                 mirror_plane: None,
+                reverse: None,
             });
         }
     }
@@ -398,6 +444,16 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     {
         later = true;
         reader.skip(length);
+    } else if let Some(at) = pattern_field_start(reader, class) {
+        // No fourth list and no fixed block stand behind the third list: the
+        // pattern's own fields open at the first object behind that list.
+        reader.p = at;
+        reader.layout_assumptions.push(
+            "feature pattern: assume the pattern's own fields stand behind the first object \
+             that follows its third list, which no fourth list and no fixed block follow"
+                .to_owned(),
+        );
+        return pattern_fields(reader, class, count, later, body_ids.as_deref());
     } else {
         let block = if class == "moCirPattern_c" { 228 } else { 192 };
         let short = (reader.p..reader.p + block)
@@ -407,6 +463,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         reader.p = short.or(flagged).unwrap_or(reader.p + block);
     }
     reader.ptr(Some(&["suObList"]))?;
+    pattern_list_end(reader, class)?;
+    pattern_fields(reader, class, count, later, body_ids.as_deref())
+}
+
+/// The zero bytes behind a pattern's fourth `suObList`: eleven zero bytes, or
+/// the flag byte `1` after them, or the four zero bytes that a display object
+/// follows.
+fn pattern_list_end(reader: &mut Reader<'_>, class: &str) -> Res<()> {
     if reader.zeros(reader.p, PATTERN_FLAG_ZEROS)
         && reader.byte(reader.p + PATTERN_FLAG_ZEROS)? == 1
     {
@@ -428,10 +492,23 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         };
         reader.expect_zeros(run, "pattern zero run")?;
     }
+    Ok(())
+}
+
+/// The fields a pattern writes behind its lists: the display objects, the
+/// reverse flags and direction references of a linear pattern, the axis and
+/// instance block of a circular pattern, or the plane of a mirror pattern.
+fn pattern_fields(
+    reader: &mut Reader<'_>,
+    class: &str,
+    count: V,
+    later: bool,
+    body_ids: Option<&[V]>,
+) -> Res<V> {
     display_objects(reader)?;
     if class == "moLPattern_c" {
-        reader.u32()?;
-        reader.expect_bytes(&[0, 0], "lpattern u16 0")?;
+        let flags = linear_pattern_reverse(reader)?;
+        reader.note_pattern_reverse(flags);
         let d1 = reader.ptr(None)?;
         item1(reader, &d1)?;
         axistail(reader)?;
@@ -485,7 +562,14 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         return Err(bad(format!("lpattern end {zeros_}")));
     }
     if class == "moCirPattern_c" {
-        reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
+        // A favourite handle's zero bytes can take the u16 `0` before a
+        // temporary axis.
+        let taken = reader.p >= 2
+            && reader.zeros(reader.p - 2, 2)
+            && isclass(reader, reader.p, &["moTempAxisRef_w"])?;
+        if !taken {
+            reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
+        }
         if reader.zeros(reader.p, 4) && objat(reader, reader.p + 4) {
             reader.skip(4);
         }
@@ -497,7 +581,16 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             z += 1;
         }
         if z < PATTERN_END_GAP && objat(reader, reader.p + z) {
-            // The pattern ends with its axis.
+            // The pattern ends with its axis. A temporary axis holds the
+            // axis values itself.
+            if let Some(V::List(read)) = ax.value() {
+                if let [_, values @ V::List(_)] = read.as_slice() {
+                    reader.note_pattern_axis(values, 0, false);
+                }
+            }
+            if !ax.is_null() {
+                reader.note_pattern_axis_reference(axis_at);
+            }
             reader.skip(z);
             return Ok(count);
         }
@@ -508,7 +601,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
             if flag > 1 {
                 return Err(bad("cirpattern flag byte"));
             }
-            reader.note_pattern_axis(&tail, flag);
+            reader.note_pattern_axis(&tail, flag, ax.class() == Some("moLineRef_w"));
             if !ax.is_null() {
                 reader.note_pattern_axis_reference(axis_at);
             }
@@ -518,7 +611,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
                 display_objects(reader)?;
             }
         }
-        if let Some(ids) = body_ids.as_deref() {
+        if let Some(ids) = body_ids {
             if let Some(end) = pattern_body_end(reader, ids)? {
                 reader.note_pattern_body_end(end);
                 return Ok(count);
@@ -604,6 +697,36 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
 const MIRROR_FACE_HANDLE_REACH: usize = 128;
 /// How far the next named object can stand after that handle block.
 const MIRROR_FACE_VALUES_REACH: usize = 512;
+
+/// The reverse-flags record of a linear pattern, whose start can stand four
+/// bytes before the position the display objects leave: its u32 and its zero
+/// bytes then stand before that position, its separator at it, and the first
+/// direction's reference follows the separator.
+pub(super) fn linear_pattern_reverse(reader: &mut Reader<'_>) -> Res<u32> {
+    use crate::layout::linear_pattern_reverse_flags as flags;
+    let lead = flags::LEN - flags::SEPARATOR_VALUE.len();
+    let at = reader.p;
+    if at >= lead
+        && at + lead <= reader.len()
+        && reader.zeros(at - flags::ZERO, flags::ZERO)
+        && reader.zeros(at, flags::SEPARATOR_VALUE.len())
+        && reader.pu16(at + flags::SEPARATOR_VALUE.len())? == 0xffff
+    {
+        let word = reader.pu32(at - lead)?;
+        let bytes = word.to_le_bytes();
+        if bytes[flags::FIRST] <= 1 && bytes[flags::SECOND] <= 1 {
+            reader.layout_assumptions.push(format!(
+                "linear pattern: assume the reverse-flags record starts {lead} bytes before the \
+                 position its display objects leave"
+            ));
+            reader.skip(flags::SEPARATOR_VALUE.len());
+            return Ok(word);
+        }
+    }
+    let word = reader.u32()?;
+    reader.expect_bytes(&[0, 0], "lpattern u16 0")?;
+    Ok(word)
+}
 
 /// `while isclass(r, r.p, DISPLAY): objs.append(r.ptr()[1])`.
 fn display_objects(r: &mut Reader<'_>) -> Res<()> {

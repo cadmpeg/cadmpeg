@@ -86,6 +86,7 @@ fn resolve_symmetric_measures_upgrades_from_states_and_keeps_unproven_unstated()
             resolved: Some(frame),
             resolved_in: BTreeMap::new(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: Some(SolveState::Full),
             status: EvaluationStatus::Current,

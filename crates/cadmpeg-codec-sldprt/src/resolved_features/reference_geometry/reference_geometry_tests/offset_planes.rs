@@ -230,7 +230,6 @@ fn top_offset_plane_frame(
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };

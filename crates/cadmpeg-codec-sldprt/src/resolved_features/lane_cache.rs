@@ -29,12 +29,11 @@ pub(crate) struct CachedLane<'a> {
     record_lists: OnceCell<SketchRecordLists>,
     relation_tables: OnceCell<Vec<SketchTable>>,
     handle_declarations: OnceCell<Vec<(usize, String)>>,
-    curve_markers: OnceCell<HashSet<&'a str>>,
+    record_markers: OnceCell<HashSet<&'a str>>,
     feature_ranges: OnceCell<HashMap<&'a str, (usize, usize, usize)>>,
     names: OnceCell<FeatureObjectNames<'a>>,
     markers_by_feature: OnceCell<HashMap<&'a str, Vec<&'a SketchInputEntity>>>,
     terminal_carriers: OnceCell<TerminalRelationCarriers<'a>>,
-    unchecked_conflicts: OnceCell<Vec<(&'a str, ChordConflict)>>,
     lane_ids: OnceCell<LaneIds<'a>>,
     explicit_frames: RefCell<HashMap<(usize, usize), Option<PlaneFrame>>>,
 }
@@ -48,12 +47,11 @@ impl<'a> CachedLane<'a> {
             record_lists: OnceCell::new(),
             relation_tables: OnceCell::new(),
             handle_declarations: OnceCell::new(),
-            curve_markers: OnceCell::new(),
+            record_markers: OnceCell::new(),
             feature_ranges: OnceCell::new(),
             names: OnceCell::new(),
             markers_by_feature: OnceCell::new(),
             terminal_carriers: OnceCell::new(),
-            unchecked_conflicts: OnceCell::new(),
             lane_ids: OnceCell::new(),
             explicit_frames: RefCell::new(HashMap::new()),
         }
@@ -79,15 +77,17 @@ impl<'a> CachedLane<'a> {
             .get_or_init(|| handle_declarations(&self.lane.native_payload))
     }
 
-    pub(crate) fn curve_markers(&self) -> &HashSet<&'a str> {
-        self.curve_markers.get_or_init(|| {
+    /// The markers whose record is a curve or point record of a sketch
+    /// ([`super::sketch_lists::record_markers`]).
+    pub(crate) fn record_markers(&self) -> &HashSet<&'a str> {
+        self.record_markers.get_or_init(|| {
             let lists = self.record_lists();
             self.lane
                 .sketch_entities
                 .iter()
                 .filter(|marker| {
                     usize::try_from(marker.offset())
-                        .is_ok_and(|offset| lists.is_curve(&self.lane.native_payload, offset))
+                        .is_ok_and(|offset| lists.is_entity(&self.lane.native_payload, offset))
                 })
                 .map(SketchInputEntity::id)
                 .collect()
@@ -114,20 +114,21 @@ impl<'a> CachedLane<'a> {
             .get_or_init(|| TerminalRelationCarriers::new(self.lane))
     }
 
-    pub(crate) fn unchecked_conflicts(&self) -> &[(&'a str, ChordConflict)] {
-        self.unchecked_conflicts.get_or_init(|| {
-            let lists = self.record_lists();
-            self.lane
-                .sketch_entities
-                .iter()
-                .filter_map(|marker| {
-                    let offset = index_from_u64(marker.offset())?;
-                    let conflict =
-                        unchecked_record_conflict(&self.lane.native_payload, lists, offset)?;
-                    Some((marker.id(), conflict))
-                })
-                .collect()
-        })
+    pub(crate) fn unchecked_conflicts(
+        &self,
+        classes: Option<&HashMap<u16, String>>,
+    ) -> Vec<(&'a str, ChordConflict)> {
+        let lists = self.record_lists();
+        self.lane
+            .sketch_entities
+            .iter()
+            .filter_map(|marker| {
+                let offset = index_from_u64(marker.offset())?;
+                let conflict =
+                    unchecked_record_conflict(&self.lane.native_payload, lists, offset, classes)?;
+                Some((marker.id(), conflict))
+            })
+            .collect()
     }
 
     pub(crate) fn lane_ids(&self) -> &LaneIds<'a> {
@@ -186,12 +187,20 @@ pub(crate) struct CachedLaneContext<'cache, 'frames> {
 }
 
 impl CachedLaneContext<'_, '_> {
-    /// The `sgSketch` plane pointers the archive walk of `lane` read.
-    pub(crate) fn sketch_planes(
-        &self,
-        lane: &FeatureInputLane,
-    ) -> &[crate::carchive::reader::SketchPlanePointer] {
-        self.exact.map_or(&[], |exact| exact.planes(&lane.id))
+    /// The `sgSketch` plane pointers and the map-index classes that the
+    /// archive walk of `lane` read, and where it stopped. A lane that no walk
+    /// read stops at its start.
+    pub(crate) fn walk(&self, lane: &FeatureInputLane) -> super::holes::LaneWalk<'_> {
+        let tags = self.exact.and_then(|exact| exact.known_tags(&lane.id));
+        let stop = if tags.is_some() {
+            self.exact.and_then(|exact| exact.walk_stop(&lane.id))
+        } else {
+            Some(crate::carchive::WalkStop::unread(&lane.native_payload))
+        };
+        super::holes::LaneWalk {
+            pointers: self.exact.map_or(&[][..], |exact| exact.planes(&lane.id)),
+            classes: super::reference_geometry::WalkedClasses { tags, stop },
+        }
     }
 }
 

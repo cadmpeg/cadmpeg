@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::AlibreLossCode;
@@ -290,6 +291,7 @@ pub(crate) struct Feature {
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
+    pub(crate) length_unit: Option<UnitSymbol>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) features: Vec<Feature>,
     pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
@@ -1151,6 +1153,27 @@ enum Read {
     Unmapped(&'static str),
 }
 
+fn length_unit(part: &Part21) -> Option<UnitSymbol> {
+    let mut formats = part.instances.values().filter(|record| {
+        record.name == "MEASUREMENTFORMATPAIR"
+            && record.arg(0).and_then(Value::as_str) == Some("Distance Format")
+    });
+    let pair = formats.next()?;
+    if formats.next().is_some() {
+        return None;
+    }
+    let format = part.of(pair.arg(1)?.as_ref()?, "MEASUREMENTFORMAT")?;
+    let segments = format.arg(0)?.refs()?;
+    let [segment] = segments.as_slice() else {
+        return None;
+    };
+    let segment = part.of(*segment, "MEASUREMENTSEGMENTFORMAT")?;
+    match (segment.arg(6)?.as_str()?, segment.arg(10)?.as_real()?) {
+        ("\"", 25.4) => Some(UnitSymbol::In),
+        _ => None,
+    }
+}
+
 /// Reads the feature history, or `None` where the stream names another schema
 /// or holds no part state context.
 pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
@@ -1176,7 +1199,10 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         sketch_at: BTreeMap::new(),
         plane_at: BTreeMap::new(),
         axis_at: BTreeMap::new(),
-        history: History::default(),
+        history: History {
+            length_unit: length_unit(part),
+            ..History::default()
+        },
     };
     for table in part
         .instances
@@ -1321,17 +1347,50 @@ impl<'a> Reader<'a> {
     }
 
     fn sweep_sketch(&mut self, record: u32, role: &str) -> Result<usize, CodecError> {
-        self.sketch_feature(record).inspect_err(|_| {
-            let class = self
-                .part
-                .get(record)
-                .map_or("missing record", |item| item.name.as_str());
-            self.history
-                .losses
-                .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
-                    "sweep {role} record #{record} ({class}) has no decoded sketch state"
-                )));
-        })
+        let spatial = (role == "path")
+            .then(|| {
+                self.history.features.iter().position(|feature| {
+                    let Operation::SpatialSketch(sketch) = &feature.operation else {
+                        return false;
+                    };
+                    if sketch.record != record {
+                        return false;
+                    }
+                    let primitives = self
+                        .part
+                        .get(record)
+                        .and_then(|design| design.arg(1))
+                        .and_then(Value::as_ref)
+                        .and_then(|id| self.part.get(id))
+                        .and_then(|source| source.arg(1))
+                        .and_then(Value::refs)
+                        .unwrap_or_default();
+                    !primitives.is_empty()
+                        && primitives.iter().all(|id| {
+                            self.part
+                                .get(*id)
+                                .filter(|primitive| primitive.name == "FIGUREPRIMITIVEXYZ")
+                                .and_then(|primitive| primitive.arg(2))
+                                .and_then(Value::as_ref)
+                                .and_then(|id| self.part.get(id))
+                                .is_some_and(|geometry| geometry.name == "LINEXYZ")
+                        })
+                })
+            })
+            .flatten();
+        spatial
+            .map_or_else(|| self.sketch_feature(record), Ok)
+            .inspect_err(|_| {
+                let class = self
+                    .part
+                    .get(record)
+                    .map_or("missing record", |item| item.name.as_str());
+                self.history
+                    .losses
+                    .push(AlibreLossCode::HistorySweepSketchUnresolved.note(format!(
+                        "sweep {role} record #{record} ({class}) has no decoded sketch state"
+                    )));
+            })
     }
 
     fn feature(&mut self, state: &Instance, operation: &Instance) -> Result<Feature, CodecError> {
@@ -1755,6 +1814,54 @@ mod tests {
             loss.message,
             "sweep path record #1 (DESIGNSKETCHXYZ) has no decoded sketch state"
         );
+    }
+
+    #[test]
+    fn spatial_sweep_paths_require_only_lines() {
+        for geometry in ["LINEXYZ", "ARCXYZ", "BSPLINEXYZ", "UNKNOWNXYZ"] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let text = format!(
+                "DATA;
+                #1=DESIGNSKETCHXYZ('path',#2);
+                #2=SKETCHXYZ('',(#3,#4),(),(),#7);
+                #3=FIGUREPRIMITIVEXYZ((),(),#5);
+                #4=FIGUREPRIMITIVEXYZ((),(),#6);
+                #5=LINEXYZ($,#8,#9);
+                #6={geometry}($,#8,#9);
+                #7=CONSTRAINTCONTEXTXYZ((),());
+                #8=CARTESIAN_POINT($,(1.,2.,3.));
+                #9=VECTOR($,#10,4.);
+                #10=DIRECTION($,(0.,0.,1.)); ENDSEC;"
+            );
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let mut reader = Reader {
+                part: &part,
+                sketch_at: BTreeMap::new(),
+                plane_at: BTreeMap::new(),
+                axis_at: BTreeMap::new(),
+                history: History::default(),
+            };
+            let sketch = reader.spatial_sketch(part.get(1).unwrap()).unwrap();
+            reader.history.features.push(Feature {
+                record: 11,
+                name: "path".to_owned(),
+                operation: Operation::SpatialSketch(Box::new(sketch)),
+            });
+            assert_eq!(
+                reader.sweep_sketch(1, "path").is_ok(),
+                geometry == "LINEXYZ"
+            );
+            assert!(reader.sweep_sketch(1, "profile").is_err());
+            let unresolved = reader
+                .history
+                .losses
+                .iter()
+                .filter(|loss| loss.code == AlibreLossCode::HistorySweepSketchUnresolved.kind())
+                .count();
+            assert_eq!(unresolved, if geometry == "LINEXYZ" { 1 } else { 2 });
+        }
     }
 
     #[test]

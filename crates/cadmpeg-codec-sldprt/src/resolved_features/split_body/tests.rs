@@ -584,3 +584,24 @@ fn an_unchanged_enriched_history_writes_its_source_member() {
     assert_eq!(written, Some(source));
     assert!(losses.is_empty());
 }
+
+#[test]
+fn document_confirmation_propagates_a_depth_stop() {
+    use cadmpeg_core::decode::{ResourceDimension, ResourceLimits};
+    let bytes = tagged_document(PATH);
+    let policy = DecodePolicy {
+        limits: ResourceLimits {
+            max_recursion_depth: 1,
+            ..ResourceLimits::desktop()
+        },
+    };
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+    let Err(CodecError::ResourceLimit(limit)) =
+        complete_document(&ctx, &bytes, 0, DOCUMENT_INDEX | CLASS_TAG_BIT)
+    else {
+        panic!("document confirmation must propagate the nesting stop");
+    };
+    assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
+    assert!(ctx.resource_refusal().is_none());
+}
