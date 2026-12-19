@@ -4637,6 +4637,11 @@ precedes the selecting feature, whether or not the body holds the edge, and
 leaves each other member as a native pick of its identifier. A roster that has a
 repeated identifier, or no edge in the body, stays a native selection. A
 member with no topology row has no join to a model edge.
+A picked edge with a decoded carrier holds
+that carrier in `Picked.witness.curves`. A picked face of the transferred body
+holds its decoded carrier in `Picked.witness.surface`. Carrier geometry alone
+does not establish input-state trim limits, points, or endpoints.
+The roster lists affected edges and is not proven to contain the edge that a round or chamfer replaces (DE-53). The decoder reads the roster as the selection and does not replace it with an edge chosen by face adjacency.
 The bodies containing those selected edges are the feature's modified outputs.
 In the legacy ASCII feature graph, the unique Sld_Features root owns direct
 first_feat_ptr and next_feat_ptr feature nodes. A feature node has one scalar
@@ -6092,6 +6097,14 @@ this unique complete frame when the placement header is absent. The search
 then starts at the definition boundary. A labelled section-location frame
 supplies the section location in preference to the unlabelled form.
 
+A frame read from a definition that stores no `07 S2D<N> 00` or `07 NONAME 00`
+placement record states no sketch plane, plane flip or reference row. It is
+not a model-space section transform: the frame is not proven to lie in model
+coordinates (`DE-55`), and a positional definition with no owner feature
+supplies no owner transform. The decoder states no section transform for such a definition
+and does not take a plane from a neighbouring definition of the same class
+identifier, an `S2D` name or a definition order.
+
 A linear section frame is also complete when at least two distinct solved arc
 centers bind through same-feature class-200 entries to complete positional
 cylinders. The cylinders have one directed axis, each cylinder origin is the
@@ -7269,15 +7282,17 @@ field `e0 00 members\0`. The table places each component of the assembly. One
 
 ```text
 e0 00 members\0 f1 f8 <count> f7 <element> fb e3
-<row 1> f1 f7 <element> <terminator>
+<row 1> [f1 f7 <element>] <terminator>
 <row 2> <terminator>
 ...
 <row count> f4
 ```
 
 `count` and `element` are compact integers. `count` is the number of rows.
-The first row repeats `element` after its values. The terminator `e3` follows
-each row except the last. The terminator `f4` follows the last row.
+The first row may repeat `element` after its values; a following row may carry
+the same repeat. Saved assemblies often omit it. Where the repeat is present,
+it names `element`. The terminator `e3` follows each row except the last. The
+terminator `f4` follows the last row.
 
 The first row stores its fields as named records in this order:
 
@@ -7287,20 +7302,22 @@ The first row stores its fields as named records in this order:
 | `type`        | `e0 01 type\0`        | One byte. `01` is an assembly, `02` a part.   |
 | `name`        | `e0 0a name\0`        | NUL-terminated UTF-8 child model name.        |
 | `family_name` | `e0 0a family_name\0` | NUL-terminated UTF-8 family name.             |
-| `tha_ref`     | `e0 00 tha_ref\0`     | `e1`, the null value.                         |
+| `tha_ref`     | `e0 00 tha_ref\0`     | `e1`, the null value. Saved assemblies omit the field. |
 | `e1`          | `e0 02 e1\0`          | `f8 03`, then three frame slots.              |
 | `e2`          | `e0 02 e2\0`          | `f8 03`, then three frame slots.              |
 | `e3`          | `e0 02 e3\0`          | `f8 03`, then three frame slots.              |
 | `origin`      | `e0 02 origin\0`      | `f8 03`, then three frame slots.              |
 
-The decoder reads only the null `tha_ref` value.
+The decoder reads only the null `tha_ref` value, when the field is present.
 
 Each following row stores the same values in the same order without the
 named-record headers and without the `f8 03` array openers:
 
 ```text
-<id> <type> <name>\0 <family_name>\0 e1 <twelve frame slots>
+<id> <type> <name>\0 <family_name>\0 [e1] <twelve frame slots>
 ```
+
+The `e1` null reference may be omitted, as saved assemblies do.
 
 When `family_name` equals `name`, the row references the child model file
 `<name>.asm` for type `01` or `<name>.prt` for type `02`.

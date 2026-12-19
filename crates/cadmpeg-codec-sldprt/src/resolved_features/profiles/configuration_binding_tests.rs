@@ -58,7 +58,6 @@ fn feature(native: &str, name: &str, sketch: Option<SketchId>) -> Node {
         suppressed: false,
         native_ref: native.into(),
         role: Role::Sketch(sketch),
-        component: None,
         references: Vec::new(),
         repeats: None,
     }

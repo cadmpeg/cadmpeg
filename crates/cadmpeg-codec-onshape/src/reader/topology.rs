@@ -324,6 +324,25 @@ impl<'a> Inputs<'a> {
         }
     }
 
+    /// The stored attachment of the first sketch that lies on the plane feature `plane`.
+    pub(crate) fn plane_sketch_attachment(&self, plane: &str) -> Mapping<Option<Value>> {
+        for feature in self.features {
+            if super::sketch::plane_feature(feature).as_deref() != Some(plane) {
+                continue;
+            }
+            if let Some(stored) = feature.get("plane") {
+                return Ok(Some(stored.clone()));
+            }
+            let Some(sketch) = feature.get("featureId").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(stored) = self.sketch_plane(sketch)? {
+                return Ok(Some(stored));
+            }
+        }
+        Ok(None)
+    }
+
     fn legacy_sketch_plane(&self, native: &str) -> Mapping<Option<Value>> {
         let index = self.sketch_planes.as_ref().map_err(Clone::clone)?;
         match index.get(native) {
@@ -1029,14 +1048,15 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
 }
 
 impl State {
-    pub(crate) fn whole_body_scope(&self, feature: &Value) -> Mapping<()> {
-        self.whole_body_scope_key(feature, "booleanScope")
+    pub(crate) fn body_scope(&self, feature: &Value) -> Mapping<()> {
+        self.body_scope_key(feature, "booleanScope")
     }
 
-    pub(crate) fn whole_body_scope_key(&self, feature: &Value, key: &str) -> Mapping<()> {
-        let bodies = &self.input.bodies;
-        if bodies.len() != 1 {
-            return Err("Boolean scopes with multiple input bodies are not supported yet".into());
+    /// Proves that the scope names only bodies of the input state, each once.
+    pub(crate) fn body_scope_key(&self, feature: &Value, key: &str) -> Mapping<()> {
+        let bodies: BTreeSet<&str> = self.input.bodies.iter().map(String::as_str).collect();
+        if bodies.is_empty() {
+            return Err("the input body id is missing".into());
         }
         let mut selected = BTreeSet::new();
         for query in queries(feature, key)? {
@@ -1049,13 +1069,9 @@ impl State {
                 }
             }
         }
-        let body = bodies
-            .first()
-            .map(String::as_str)
-            .ok_or("the input body id is missing")?;
-        if selected.len() != 1 || !selected.contains(body) {
+        if selected.is_empty() || !selected.is_subset(&bodies) {
             return Err(
-                "the Boolean scope does not select the sole body at this feature's rollback index"
+                "the Boolean scope does not select bodies that exist at this feature's rollback index"
                     .into(),
             );
         }

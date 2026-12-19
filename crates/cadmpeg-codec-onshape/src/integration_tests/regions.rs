@@ -6,6 +6,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use serde_json::Value;
 
 use super::projection::replace_query;
+use crate::loss::OnshapeLossCode;
 use crate::reader::query;
 use crate::test_support::projection::{changed, selected};
 use crate::test_support::review;
@@ -464,4 +465,229 @@ fn one_query_that_unions_a_holed_region_and_its_island_selects_both() {
         "{pad}"
     );
     review::validate(result);
+}
+
+/// Makes every sketch point of the response a non-construction entity; gives their count.
+fn solid_points(value: &mut Value) -> usize {
+    match value {
+        Value::Object(object) => {
+            let point = object.get("btType").and_then(Value::as_str) == Some("BTMSketchPoint-158");
+            if point {
+                object.insert("isConstruction".into(), Value::Bool(false));
+            }
+            usize::from(point) + object.values_mut().map(solid_points).sum::<usize>()
+        }
+        Value::Array(items) => items.iter_mut().map(solid_points).sum(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn a_region_query_that_omits_a_boundary_edge_closes_beside_a_non_construction_point() {
+    let bytes = changed(|response| {
+        assert!(solid_points(response) > 0);
+        let [mut overlap, _] = overlap_faces(response, 0.004);
+        let entities = overlap["disambiguationData"][0]["entities"]
+            .as_array_mut()
+            .unwrap();
+        entities.remove(2);
+        replace_query(selected(response), &overlap);
+    });
+    let result = review::decode(&bytes);
+    assert_region_picks(&result, &[4]);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}
+
+#[test]
+fn a_region_query_that_omits_a_boundary_edge_closes_along_the_curve_its_vertices_name() {
+    let bytes = changed(|response| {
+        let [mut overlap, _] = overlap_faces(response, 0.004);
+        let entities = overlap["disambiguationData"][0]["entities"]
+            .as_array_mut()
+            .unwrap();
+        assert_eq!(entities.len(), 4);
+        entities.remove(2);
+        replace_query(selected(response), &overlap);
+    });
+    let result = review::decode(&bytes);
+    assert_region_picks(&result, &[4]);
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
+        "{:?}",
+        result.report().losses
+    );
+    let pad = review::design_operation(result.ir(), "raised-plate");
+    let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+    let mut entities: Vec<_> = region["outer"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|usage| {
+            usage["entity"]
+                .as_str()
+                .unwrap()
+                .rsplit('/')
+                .next()
+                .unwrap()
+        })
+        .collect();
+    entities.sort_unstable();
+    assert_eq!(entities, ["a_right", "a_top", "b_bottom", "b_left"]);
+    review::validate(result);
+}
+
+fn plain_picks(response: &mut Value, ids: &[&str], faces: &[&Value]) {
+    let template = selected(response).clone();
+    let queries: Vec<Value> = ids
+        .iter()
+        .zip(faces)
+        .map(|(id, face)| {
+            let mut query = template.clone();
+            query["btType"] = json!("BTMIndividualQuery-138");
+            query["deterministicIds"] = json!([id]);
+            super::projection::replace_query_plain(&mut query, face);
+            query
+        })
+        .collect();
+    response["features"][1]["parameters"][2]["queries"] = Value::Array(queries);
+}
+
+#[test]
+fn plain_picks_of_one_sketch_select_the_regions_the_compressed_pick_selects() {
+    let compressed = changed(|response| {
+        let faces = overlap_faces(response, 0.004);
+        let query = selected(response);
+        query["deterministicIds"] = json!(["first", "second"]);
+        replace_query(query, &json!({"queryType":"UNION","subqueries":faces}));
+    });
+    let plain = changed(|response| {
+        let [first, second] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "second"], &[&first, &second]);
+    });
+    let (compressed, plain) = (review::decode(&compressed), review::decode(&plain));
+    assert_region_picks(&plain, &[4, 6]);
+    let profile = |result: &DecodeResult| {
+        review::design_operation(result.ir(), "raised-plate")["value"]["profile"].clone()
+    };
+    assert_eq!(profile(&plain), profile(&compressed));
+    review::validate(plain);
+}
+
+#[test]
+fn plain_picks_that_share_an_id_agree_or_refuse() {
+    let same = changed(|response| {
+        let [first, _] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "first"], &[&first, &first]);
+    });
+    let same = review::decode(&same);
+    assert_region_picks(&same, &[4]);
+    review::validate(same);
+
+    let conflicting = changed(|response| {
+        let [first, second] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "first"], &[&first, &second]);
+    });
+    let result = review::decode(&conflicting);
+    assert!(
+        result.report().losses.iter().any(|loss| {
+            loss.code.to_string() == "onshape/history.not-supported"
+                && loss
+                    .message
+                    .contains("repeats a deterministic id with conflicting boundaries")
+        }),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}
+
+#[test]
+fn plain_picks_of_one_region_under_two_ids_refuse() {
+    let bytes = changed(|response| {
+        let [first, _] = overlap_faces(response, 0.004);
+        plain_picks(response, &["first", "second"], &[&first, &first]);
+    });
+    let result = review::decode(&bytes);
+    assert!(
+        result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("different sketch-region ids describe the same boundary")),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}
+
+// A square plate with a round hole. The query lists one whole edge of the plate outline. The
+// face on the inner side of that edge is the plate with the hole; the outer side is no face.
+#[test]
+fn a_region_query_that_lists_one_whole_loop_edge_selects_the_face_inside_the_loop() {
+    for side in [1_i64, -1] {
+        let bytes = changed(|response| {
+            response["features"][0]["constraints"] = json!([]);
+            response["features"][0]["entities"] = json!([
+                {"btType":"BTMSketchCurveSegment-155","entityId":"bottom","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.0,"dirX":1.0,"dirY":0.0}},
+                {"btType":"BTMSketchCurveSegment-155","entityId":"right","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.0,"dirX":0.0,"dirY":1.0}},
+                {"btType":"BTMSketchCurveSegment-155","entityId":"top","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.01,"pntY":0.01,"dirX":-1.0,"dirY":0.0}},
+                {"btType":"BTMSketchCurveSegment-155","entityId":"left","startParam":0.0,"endParam":0.01,
+                    "geometry":{"btType":"BTCurveGeometryLine-117","pntX":0.0,"pntY":0.01,"dirX":0.0,"dirY":-1.0}},
+                {"btType":"BTMSketchCurve-4","entityId":"hole","geometry":{
+                    "btType":"BTCurveGeometryCircle-115","xCenter":0.005,"yCenter":0.005,
+                    "radius":0.002,"xDir":1.0,"yDir":0.0}},
+            ]);
+            let mut face = query::resolved(selected(response)).unwrap();
+            let operation = face["operationId"][0]
+                .as_str()
+                .unwrap()
+                .strip_suffix(".imprint")
+                .unwrap()
+                .to_owned();
+            face["disambiguationData"][0]["entities"] = json!([[
+                {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
+                "operationId":[format!("{operation}.imprint")],
+                "derivedFrom":{"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
+                "operationId":[format!("{operation}.wireOp")],"sketchEntityId":"bottom"}},side]]);
+            replace_query(selected(response), &face);
+        });
+        let result = review::decode(&bytes);
+        let refused = result.report().losses.iter().any(|l| {
+            l.code.to_string() == "onshape/history.not-supported"
+                && l.message
+                    .contains("the directed sketch-region side lies outside its source loop")
+        });
+        if side < 0 {
+            assert!(refused, "{:?}", result.report().losses);
+            continue;
+        }
+        let pad = review::design_operation(result.ir(), "raised-plate");
+        assert_region_picks(&result, &[4]);
+        let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+        assert_eq!(region["holes"].as_array().unwrap().len(), 1, "{pad}");
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| OnshapeLossCode::RegionBoundaryInferred.matches(loss)),
+            "{:?}",
+            result.report().losses
+        );
+        review::validate(result);
+    }
 }
