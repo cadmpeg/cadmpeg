@@ -1876,7 +1876,7 @@ part.
 
 **Need.** A model with one such datum, saved with its parent plane offset by a known distance and then by a second distance, so that the changed bytes show which field holds the offset and which row holds the placed plane.
 
-### DE-54. Hole state rows that own no geometry
+### DE-56. Hole state rows that own no geometry
 
 **Question.** What construction does a `Hole` operation-state row describe when no generated-entity table, surface row, curve row, or dimension table of the model names its feature?
 
