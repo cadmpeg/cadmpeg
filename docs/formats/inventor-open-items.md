@@ -258,7 +258,7 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** Which PmDc unit graphs define compound dimensions, derived units, and offsets, and which functions do function-call codes other than 1, 2, and 3 name?
 
-**Known.** A scalar parameter unit with one supported numerator, no denominator, and no derived-unit reference transfers with exact length, angle, or dimensionless semantics. Literal, parameter-reference, unary, and binary arithmetic expression records form a closed ordered graph. Function-call codes 1, 2, and 3 are cosine, sine, and tangent.
+**Known.** A scalar parameter unit with one supported numerator, no denominator, and no derived-unit reference transfers with exact length, angle, or dimensionless semantics. Literal, parameter-reference, unary, and binary arithmetic expression records form a closed ordered graph. Function-call codes 1, 2, and 3 are cosine, sine, and tangent. Function-call codes 6, 10, and 19 also occur; a parameter whose graph holds one remains native with `parameter.graph-open`. Where a graph resolves, each arithmetic operator, unary operator, and known function reproduces its parameter's stored model value; the graphs that do not reproduce it are single literals whose value differs from the stored model value, and they transfer as the stored literal with `parameter.formula-value-mismatch`.
 
 **Need.** Save a part with a parameter that uses a product unit and a quotient unit; change only the unit display scale between saves. Compare the unit-definition numerator and denominator arrays, base-unit magnitude and factor fields, and parameter and literal unit references. Save a part with a derived unit and an offset unit; change only the unit definition between saves. Compare the derived-unit references, base-unit fields, and literal expression records to establish scale composition and offset application. Save a part with each function outside cosine, sine, and tangent; change only the function between saves while keeping its arguments fixed. Compare the function-call code, ordered argument references, argument and result unit graphs, and stored formula text to establish each function name, arity, and dimensional rule.
 
@@ -685,3 +685,21 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 **Known.** The ten-slot solid Bend Part vector has a boundary patch in slot 0, radius in slot 1, angle in slot 2 or arc length in slot 3, side in slot 5, body selection in slot 8, and dimensions in slot 9. Slots 4 and 6 are false; slot 7 is true. Side false selects positive and true selects negative. The boundary patch contains a profile selection of type `3b2477a4d1118f96000826bd0663dc09`. The body selection contains a surface-body wrapper. The size-mode selector is the null pattern of slots 2 and 3.
 
 **Need.** Save a solid bend with each remaining control changed separately. Reverse the sketch line and sketch plane separately. Compare the property vector, profile entity link and fixed material region. Vary the radius reference surface independently.
+
+## 9. Parameter records
+
+### DE-52. Text parameter records
+
+**Question.** Does the record layout read for a text parameter hold in every segment major version, what does the u32 word between the name and the text state, and does a parameter table list a text parameter in its member list and name map?
+
+**Known.** A record of type `25b16783d011f8d10008cabc0663dc09` is read as the content header of section 12, a counted UTF-16LE name, a u32 flag, and a counted UTF-16LE text, and transfers with the kind `text` under the owner its parameter table establishes, the same rule as a numeric parameter. The reading rests on the record layout only and is charged `parameter.text-layout-assumed`. No file the decoder was checked against holds a record of this type, so the layout, the flag word, and the table membership are unconfirmed.
+
+**Need.** A part that holds a text parameter, saved in two releases with only the text changed between saves. Compare the record bytes, the flag word, and the parameter table member list and name map to confirm the layout and the ownership rule.
+
+### DE-53. Parameter kind from use
+
+**Question.** Does a parameter whose unit record is plain take its kind from its use, as an angle where it drives an angle dimension, an extrusion taper, or a revolve angle?
+
+**Known.** Every angle-dimension constraint use the decoder read names a parameter whose unit record already gives the angle dimension, and every distance, radius, and diameter constraint use names a parameter whose unit record gives the length dimension. No constraint use with a plain unit occurred. Feature property uses were not checked.
+
+**Need.** A part with a parameter whose unit record is plain that drives an angle dimension, an extrusion taper (property 5), or a revolve angle (property 4), to settle whether the kind comes from the use.

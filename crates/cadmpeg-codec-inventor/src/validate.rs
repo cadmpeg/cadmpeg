@@ -78,6 +78,7 @@ const ARENAS: &[&str] = &[
     "pm_dc_pattern_features",
     "pm_dc_entity_style_links",
     "pm_dc_parameters",
+    "pm_dc_text_parameters",
     "pm_dc_directions",
     "pm_dc_sketch_entities",
     "pm_dc_sketch_constraints",

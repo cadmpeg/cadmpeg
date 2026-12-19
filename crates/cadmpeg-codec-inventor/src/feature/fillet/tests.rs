@@ -524,6 +524,7 @@ pub(crate) fn project_inventory_fixture(
     ));
     let design = crate::design::DesignInventory {
         parameters: raw_parameters,
+        text_parameters: Vec::new(),
         expressions: Vec::new(),
         units: Vec::new(),
         parameter_tables: Vec::new(),

@@ -350,6 +350,11 @@ pub(crate) enum InventorLossCode {
     ParameterUnitLayoutAssumed,
     /// Parameter records whose parameter table has no established owning model.
     ParameterScopeUnresolved,
+    /// Parameter records whose stored formula does not reproduce their stored
+    /// value carry that value as a literal expression.
+    ParameterFormulaValueMismatch,
+    /// Text parameter records are read by their record layout only (DE-52).
+    ParameterTextLayoutAssumed,
     /// Sketch, entity, or constraint records have a neutral graph that is not closed.
     SketchGraphOpen,
     /// OLE property-set streams are malformed.
@@ -691,6 +696,8 @@ impl InventorLossCode {
             Self::ParameterExpressionNative => "parameter.expression-native",
             Self::ParameterUnitLayoutAssumed => "parameter.unit-layout-assumed",
             Self::ParameterScopeUnresolved => "parameter.scope-unresolved",
+            Self::ParameterFormulaValueMismatch => "parameter.formula-value-mismatch",
+            Self::ParameterTextLayoutAssumed => "parameter.text-layout-assumed",
             Self::SketchGraphOpen => "sketch.graph-open",
             Self::PropertySetCodePageAssumed => "property-set.code-page-assumed",
             Self::PropertySetStreamMalformed => "property-set.stream-malformed",
@@ -948,6 +955,8 @@ impl InventorLossCode {
             | Self::ParameterExpressionNative
             | Self::ParameterUnitLayoutAssumed
             | Self::ParameterScopeUnresolved
+            | Self::ParameterFormulaValueMismatch
+            | Self::ParameterTextLayoutAssumed
             | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
@@ -1174,6 +1183,8 @@ mod tests {
                 "parameter.expression-native",
                 "parameter.unit-layout-assumed",
                 "parameter.scope-unresolved",
+                "parameter.formula-value-mismatch",
+                "parameter.text-layout-assumed",
                 "sketch.graph-open",
                 "property-set.stream-malformed",
                 "property-set.code-page-assumed",

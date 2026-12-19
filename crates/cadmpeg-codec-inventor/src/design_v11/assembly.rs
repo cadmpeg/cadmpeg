@@ -136,7 +136,7 @@ pub(crate) fn stateless_history(
         .ok_or_else(|| CodecError::malformed("Inventor assembly sketch history has no scope"))?;
     projected_scope.occurrences = scope.occurrences;
     projected_scope.unproduced = scope.unproduced;
-    super::parameters::project(ctx, ir, reads.parameters, records)?;
+    super::parameters::project(ctx, ir, reads.parameters, reads.text_parameters, records)?;
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
     super::omissions::charge(ir, reads, results, bodies, &[], losses);
@@ -201,7 +201,7 @@ pub(crate) fn parameters(
             )));
         }
     }
-    super::parameters::project(ctx, ir, &selected, records)?;
+    super::parameters::project(ctx, ir, &selected, &[], records)?;
     Ok(())
 }
 
@@ -389,6 +389,7 @@ mod tests {
         let parameters = [parameter];
         let input = super::super::Reads {
             parameters: &parameters,
+            text_parameters: &[],
             sketches: &reads,
             nodes: Nodes::EMPTY,
         };

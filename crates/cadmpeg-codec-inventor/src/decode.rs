@@ -593,6 +593,11 @@ fn decode_container<'a>(
         &presentation_inventory.issues,
     )?;
     namespace.set_arena(ctx, "pm_dc_parameters", &design_inventory.parameters)?;
+    namespace.set_arena(
+        ctx,
+        "pm_dc_text_parameters",
+        &design_inventory.text_parameters,
+    )?;
     namespace.set_arena(ctx, "pm_dc_expressions", &design_inventory.expressions)?;
     namespace.set_arena(ctx, "pm_dc_units", &design_inventory.units)?;
     namespace.set_arena(
@@ -1531,6 +1536,18 @@ fn decode_container<'a>(
         losses.extend(crate::design::layout_assumed_loss(
             &unresolved.layout_assumed_parameters,
         ));
+        if unresolved.formula_mismatches != 0 {
+            losses.push(InventorLossCode::ParameterFormulaValueMismatch.note(format!(
+                "Transferred {} Inventor parameter(s) with their stored value as a literal expression: the stored formula does not reproduce the stored value within 1e-9 relative.",
+                unresolved.formula_mismatches
+            )));
+        }
+        if unresolved.text_parameters != 0 {
+            losses.push(InventorLossCode::ParameterTextLayoutAssumed.note(format!(
+                "Transferred {} Inventor text parameter(s) with their name and text: the record reading rests on the record layout only, and the flag word between the name and the text is not interpreted.",
+                unresolved.text_parameters
+            )));
+        }
         losses.extend(crate::design::bounded_expression_loss(
             unresolved.bounded_parameters,
         ));
@@ -2030,6 +2047,7 @@ fn decode_container<'a>(
         let reads = match projected.as_ref() {
             Some(projected) => crate::design_v11::Reads {
                 parameters: projected.parameters.as_slice(),
+                text_parameters: projected.text_parameters.as_slice(),
                 sketches: &projected.sketches.reads,
                 nodes: Nodes {
                     nodes,
@@ -2047,6 +2065,7 @@ fn decode_container<'a>(
                 &feature_inventory,
                 crate::design_v11::ParameterRecords {
                     parameters: &design_inventory.parameters,
+                    text_parameters: &design_inventory.text_parameters,
                     tables: &design_inventory.parameter_tables,
                 },
                 reads,
@@ -2123,10 +2142,12 @@ fn decode_container<'a>(
                 project_layer(ctx, "inventor", &mut ir, &mut body.losses, |ir, losses| {
                     let records = crate::design_v11::ParameterRecords {
                         parameters: &design_inventory.parameters,
+                        text_parameters: &design_inventory.text_parameters,
                         tables: &design_inventory.parameter_tables,
                     };
                     let reads = crate::design_v11::Reads {
                         parameters: &projected.parameters,
+                        text_parameters: &projected.text_parameters,
                         sketches: &projected.sketches.reads,
                         nodes: Nodes {
                             nodes,
@@ -2155,6 +2176,7 @@ fn decode_container<'a>(
                 &ir,
                 crate::design_v11::Reads {
                     parameters: &projected.parameters,
+                    text_parameters: &projected.text_parameters,
                     sketches: &projected.sketches.reads,
                     nodes: Nodes {
                         nodes,
@@ -2209,6 +2231,8 @@ struct UnresolvedDesign {
     bounded_parameters: usize,
     value_only_parameters: usize,
     layout_assumed_parameters: std::collections::BTreeMap<[u8; 16], usize>,
+    formula_mismatches: usize,
+    text_parameters: usize,
     sketches: usize,
     sketch_entities: usize,
     sketch_constraints: usize,
@@ -2236,6 +2260,7 @@ struct UnresolvedDesign {
 struct ProjectedDesign {
     unresolved: UnresolvedDesign,
     parameters: Vec<crate::design::ReadParameter>,
+    text_parameters: Vec<crate::design::ReadTextParameter>,
     sketches: crate::sketch::SketchProjection,
     operations: crate::feature::operation::Operations,
     nodes: Vec<crate::feature::node::Node>,
@@ -2258,6 +2283,8 @@ fn project_design(
     let scopes = crate::design::parameter_scopes(design)?;
     let parameters =
         crate::design::project_parameters(ctx, design, &scopes, &mut admitted_entities)?;
+    let text_parameters =
+        crate::design::project_text_parameters(ctx, design, &scopes, &mut admitted_entities)?;
     let sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
@@ -2293,10 +2320,12 @@ fn project_design(
     Ok(ProjectedDesign {
         unresolved: UnresolvedDesign {
             parameters: parameters.unresolved,
-            parameter_scopes: parameters.unresolved_scopes,
+            parameter_scopes: parameters.unresolved_scopes + text_parameters.unresolved_scopes,
             bounded_parameters: parameters.bounded,
             value_only_parameters: parameters.value_only,
             layout_assumed_parameters: parameters.layout_assumed,
+            formula_mismatches: parameters.formula_mismatches,
+            text_parameters: text_parameters.reads.len(),
             sketches: sketches.unresolved_sketches,
             sketch_entities: sketches.unresolved_entities,
             sketch_constraints: sketches.unresolved_constraints,
@@ -2320,6 +2349,7 @@ fn project_design(
             mirror_losses: features.mirror_losses,
         },
         parameters: parameters.reads,
+        text_parameters: text_parameters.reads,
         sketches,
         operations: features.operations,
         nodes,

@@ -50,6 +50,7 @@ fn model_root(ordinal: u32, segment_name: &str) -> PmDcModelRoot {
 fn design() -> DesignInventory {
     DesignInventory {
         parameters: Vec::new(),
+        text_parameters: Vec::new(),
         expressions: Vec::new(),
         units: Vec::new(),
         parameter_tables: Vec::new(),
