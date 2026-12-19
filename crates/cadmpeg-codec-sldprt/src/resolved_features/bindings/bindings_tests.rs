@@ -757,6 +757,59 @@ fn detached_runs_after_the_first_dimension_handle_pair_where_only_with_them_the_
 }
 
 #[test]
+fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs() {
+    let history = |alias: &str| {
+        sketch_history(vec![
+            user_sketch("drawn", 3, 0, "Sketch1"),
+            user_sketch("alias", 5, 1, alias),
+        ])
+    };
+    let lane = || {
+        feature_input_lane(
+            CONFIG_LANE,
+            12_000,
+            vec![FeatureInputClass {
+                id: "handle".into(),
+                parent: CONFIG_LANE.into(),
+                ordinal: 0,
+                offset: 50,
+                name: "moFeatureDimHandle_c".into(),
+            }],
+            Vec::new(),
+            vec![
+                detached_point(CONFIG_LANE, "a", 100),
+                detached_point(CONFIG_LANE, "b", 200),
+            ],
+        )
+    };
+    let owners = |history: &FeatureHistory, base: Option<&str>| {
+        let mut history = history.clone();
+        if let Some(base) = base {
+            history.features.push(user_sketch("base", 4, 2, base));
+        }
+        let mut lane = lane();
+        bind_detached_legacy_sketch_objects(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            std::slice::from_ref(&history),
+            &HashSet::from(["base".to_owned()]),
+            &mut lane,
+        )
+        .unwrap();
+        lane.sketch_entities
+            .iter()
+            .map(|entity| entity.feature_ref.clone())
+            .collect::<Vec<_>>()
+    };
+    let drawn = Some("drawn".to_owned());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), Some("Sketch3")),
+        [drawn.clone(), drawn]
+    );
+    // A `<n>` name whose base is no sketch of the history is an owner.
+    assert_eq!(owners(&history("Sketch3<5>"), None), [None, None]);
+}
+
+#[test]
 fn a_sketch_that_a_main_lane_represents_owns_no_detached_run() {
     const MAIN_LANE: &str = "sldprt:feature-input:resolved-features#1";
     let history = sketch_history(vec![

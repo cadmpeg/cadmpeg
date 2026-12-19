@@ -100,7 +100,8 @@ pub(crate) fn bind_unique_sketch_feature(
     }
 }
 
-fn sketch_alias_base_name(name: &str) -> Option<&str> {
+/// The base name of a sketch alias `<base><n>`, for decimal `n`.
+pub(crate) fn sketch_alias_base_name(name: &str) -> Option<&str> {
     let (base, suffix) = name.rsplit_once('<')?;
     let ordinal = suffix.strip_suffix('>')?;
     (!base.is_empty() && !ordinal.is_empty() && ordinal.bytes().all(|byte| byte.is_ascii_digit()))
