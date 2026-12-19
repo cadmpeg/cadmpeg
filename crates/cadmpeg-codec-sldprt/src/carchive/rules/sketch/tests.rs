@@ -1332,6 +1332,34 @@ fn a_plane_trailer_with_a_chooser_and_no_object_or_zero_bytes_after_its_hops_sto
     assert!(matches!(read_plane_trailer(&bytes).0, Err(Stop::Bad(_))));
 }
 
+/// A point handle's tail can end, after the point, with u32 `0` before the next object.
+#[test]
+fn a_point_handle_tail_can_end_with_a_zero_word() {
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[1, 0]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&M12345);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&18000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0xff; 4]);
+    put_f64s(&mut bytes, &[0.015, 0.015, -0.022]);
+    bytes.extend_from_slice(&[0; 4]);
+    let end = bytes.len();
+    bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
+    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
+    let V::List(items) = tail else {
+        panic!("a list");
+    };
+    assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
+    assert_eq!(reader.p, end);
+}
+
 mod reference_curve;
 
 mod spatial_sketch;

@@ -5167,12 +5167,14 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             && objat(r, point_end + 12)
         {
             Some(12)
+        } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
+            Some(4)
         } else {
             None
         };
         if let Some(tail) = point_tail {
             // A point handle: the point after the i32 `-1`, then u16 `1` and a
-            // byte, f64 `1` and u32 `0`, or nothing before the next object.
+            // byte, f64 `1` and u32 `0`, u32 `0`, or nothing before the next object.
             r.p = q + 16;
             let point = f64s(r, 3)?;
             r.skip(tail);
