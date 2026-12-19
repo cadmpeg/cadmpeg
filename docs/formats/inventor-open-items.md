@@ -120,7 +120,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which record families define embedded local prototypes and parent-child placement inside one document?
 
-**Known.** A `UFRxDoc` occurrence joins its external reference through its `reference_id`, checked against its first-section document identifier, and joins `AmDc` and `AmGraphics` through the exact occurrence identifier. Current-document external occurrences are root placements. A referenced assembly remains one unresolved external prototype because the codec does not load it. External-reference state bit `0x2000` marks a suppressed occurrence.
+**Known.** A `UFRxDoc` occurrence joins its external reference through its `reference_id`, checked against its first-section document identifier, and joins `AmDc` and `AmGraphics` through the exact occurrence identifier. Current-document external occurrences are root placements. A referenced assembly remains one unresolved external prototype because the codec does not load it. External-reference state bit `0x2000` marks a suppressed occurrence. A suppressed reference that no `UFRxDoc` occurrence joins can keep a nonzero occurrence count; what that count counts is unresolved, so the declared-count checks skip it.
 
 The schema-15 representation/model-state branch and its occurrence table are framed exactly. Unsupported property and export tags stop semantic transfer without inventing a record boundary.
 
