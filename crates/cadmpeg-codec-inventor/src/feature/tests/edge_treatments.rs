@@ -283,6 +283,7 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
     let raw = [raw_parameter(40), raw_parameter(41), raw_parameter(42)];
     let design = crate::design::DesignInventory {
         parameters: raw.to_vec(),
+        text_parameters: Vec::new(),
         expressions: Vec::new(),
         units: Vec::new(),
         parameter_tables: Vec::new(),

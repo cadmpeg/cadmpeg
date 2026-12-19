@@ -51,6 +51,8 @@ const fn expression_id(time_low: u32) -> [u8; 16] {
 }
 
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
+/// A parameter whose value is a text rather than a number.
+pub(crate) const TEXT_PARAMETER_TYPE: [u8; 16] = inventor_id(0x8367_b125);
 const MILLIMETRE_TYPE: [u8; 16] = [
     0xbc, 0x20, 0x41, 0x62, 0xd2, 0x11, 0x9b, 0x0b, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
@@ -82,6 +84,7 @@ const UNDEFINED_BASE_UNIT_TYPE: [u8; 16] = [
 #[derive(Debug)]
 pub(crate) struct DesignInventory {
     pub(crate) parameters: Vec<PmDcParameter>,
+    pub(crate) text_parameters: Vec<PmDcTextParameter>,
     pub(crate) expressions: Vec<PmDcExpression>,
     pub(crate) units: Vec<PmDcUnit>,
     pub(crate) parameter_tables: Vec<scope::PmDcParameterTable>,
@@ -107,6 +110,17 @@ pub(crate) struct PmDcParameterPayload {
     pub(crate) model_value: cadmpeg_ir::scalar::FiniteReal,
     pub(crate) tolerance: u16,
     pub(crate) terminal_value: i16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PmDcTextParameterPayload {
+    pub(crate) save_version_major: u8,
+    #[serde(flatten)]
+    pub(crate) header: PmDcContentHeader,
+    pub(crate) name: String,
+    /// The word between the name and the text, retained uninterpreted.
+    pub(crate) flag: u32,
+    pub(crate) text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -347,6 +361,7 @@ pub(crate) fn inventory(
 ) -> Result<DesignInventory, CodecError> {
     let mut inventory = DesignInventory {
         parameters: Vec::new(),
+        text_parameters: Vec::new(),
         expressions: Vec::new(),
         units: Vec::new(),
         parameter_tables: Vec::new(),
@@ -396,6 +411,18 @@ pub(crate) fn inventory(
                         segment.pair.token.key(),
                         record.ordinal,
                         "admit Inventor PmDc parameter record",
+                    )
+                })
+            } else if record.type_id == TEXT_PARAMETER_TYPE {
+                parse_text_parameter(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.text_parameters,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc text parameter record",
                     )
                 })
             } else if let Some(operation) = binary_operation(record.type_id) {
@@ -580,6 +607,86 @@ impl ReadParameter {
     }
 }
 
+/// One text parameter read from its `PmDc` record.
+#[derive(Clone)]
+pub(crate) struct ReadTextParameter {
+    pub(crate) id: ParameterId,
+    pub(crate) owner: Option<cadmpeg_ir::design::ids::FeatureId>,
+    pub(crate) name: String,
+    pub(crate) text: String,
+    pub(crate) native_ref: String,
+}
+
+/// Text parameters projected from one design inventory and the records left
+/// out.
+pub(crate) struct TextParameterProjection {
+    pub(crate) reads: Vec<ReadTextParameter>,
+    /// Records whose parameter table has no established owner, or whose
+    /// segment and ordinal another record shares.
+    pub(crate) unresolved_scopes: usize,
+}
+
+/// States the part's text parameters from `inventory`, each read from its
+/// `PmDc` record and placed under the owner its parameter table establishes.
+pub(crate) fn project_text_parameters(
+    ctx: &DecodeContext<'_>,
+    inventory: &DesignInventory,
+    scopes: &ParameterScopes,
+    admitted_entities: &mut u64,
+) -> Result<TextParameterProjection, CodecError> {
+    let unique = unique_index(inventory.text_parameters.iter().map(|parameter| {
+        (
+            (
+                parameter.identity.segment_token.as_str(),
+                parameter.identity.record_ordinal,
+            ),
+            parameter,
+        )
+    }));
+    let mut reads = Vec::new();
+    let mut unresolved_scopes = 0usize;
+    for parameter in &inventory.text_parameters {
+        let token = parameter.identity.segment_token.as_str();
+        if unique
+            .get(&(token, parameter.identity.record_ordinal))
+            .and_then(Option::as_ref)
+            .is_none()
+        {
+            unresolved_scopes += 1;
+            continue;
+        }
+        let owner = match scopes.of(
+            token,
+            parameter.header.context,
+            parameter.identity.record_ordinal,
+            &parameter.name,
+        ) {
+            Some(ParameterScope::Document) => None,
+            Some(ParameterScope::FlatPattern(feature)) => Some(feature.clone()),
+            None => {
+                unresolved_scopes += 1;
+                continue;
+            }
+        };
+        ctx.admit_entities(
+            cadmpeg_core::decode::u64_from_index(reads.len()) + 1,
+            admitted_entities,
+            "project Inventor text parameter",
+        )?;
+        reads.push(ReadTextParameter {
+            id: parameter_id(parameter)?,
+            owner,
+            name: parameter.name.clone(),
+            text: parameter.text.clone(),
+            native_ref: parameter.id(),
+        });
+    }
+    Ok(TextParameterProjection {
+        reads,
+        unresolved_scopes,
+    })
+}
+
 /// Parameters projected from one design inventory and the records left out.
 pub(crate) struct ParameterProjection {
     pub(crate) reads: Vec<ReadParameter>,
@@ -596,6 +703,9 @@ pub(crate) struct ParameterProjection {
     /// recognised by record layout only, counted by type; they carry their
     /// value and no expression text.
     pub(crate) layout_assumed: BTreeMap<[u8; 16], usize>,
+    /// Projected records whose stored formula does not reproduce their stored
+    /// value; they carry that value as a literal expression.
+    pub(crate) formula_mismatches: usize,
 }
 
 /// The loss for parameter records whose root literal unit is a base-unit
@@ -668,11 +778,13 @@ pub(crate) fn project_parameters(
         )
     }));
     let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters);
+    let mut evaluator = ExpressionEvaluator::new(ctx, &expressions, &parameters);
     let mut projected: Vec<ReadParameter> = Vec::new();
     let mut unresolved = 0usize;
     let mut bounded = 0usize;
     let mut unresolved_scopes = 0usize;
     let mut value_only = 0usize;
+    let mut formula_mismatches = 0usize;
     let mut layout_assumed = BTreeMap::<[u8; 16], usize>::new();
     for parameter in &inventory.parameters {
         let token = parameter.identity.segment_token.as_str();
@@ -759,7 +871,18 @@ pub(crate) fn project_parameters(
             }
             (String::new(), Vec::new())
         } else {
-            renderer.emit(token, parameter.formula.index(), expression_length)?
+            let (text, dependencies) =
+                renderer.emit(token, parameter.formula.index(), expression_length)?;
+            match evaluator.evaluate(token, parameter.formula.index())? {
+                Some(evaluated) if !formula_reproduces(evaluated, parameter.model_value.get()) => {
+                    formula_mismatches += 1;
+                    match literal_text(parameter.model_value.get(), &unit) {
+                        Some(literal) => (literal, Vec::new()),
+                        None => (text, dependencies),
+                    }
+                }
+                _ => (text, dependencies),
+            }
         };
         projected.push(ReadParameter {
             id,
@@ -784,6 +907,7 @@ pub(crate) fn project_parameters(
         unresolved_scopes,
         value_only,
         layout_assumed,
+        formula_mismatches,
     })
 }
 
@@ -907,7 +1031,7 @@ fn close_parameter_graph(
     ))
 }
 
-fn parameter_id(parameter: &PmDcParameter) -> Result<ParameterId, CodecError> {
+fn parameter_id<T: RecordPayload>(parameter: &Located<T>) -> Result<ParameterId, CodecError> {
     Ok(ParameterId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "parameter"),
         parameter.identity.key()?,
@@ -1239,6 +1363,137 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
     }
 }
 
+/// Evaluates expression graphs in internal units: centimetres, radians, and
+/// plain numbers. A node's unit record sets its displayed text only, so the
+/// evaluation ignores it.
+struct ExpressionEvaluator<'a, 'b> {
+    ctx: &'b DecodeContext<'b>,
+    expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
+    parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    evaluated: HashMap<(&'a str, u32), Option<f64>>,
+    visiting: HashSet<(&'a str, u32)>,
+}
+
+impl<'a, 'b> ExpressionEvaluator<'a, 'b> {
+    fn new(
+        ctx: &'b DecodeContext<'b>,
+        expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
+        parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    ) -> Self {
+        Self {
+            ctx,
+            expressions,
+            parameters,
+            evaluated: HashMap::new(),
+            visiting: HashSet::new(),
+        }
+    }
+
+    /// The value of the expression `reference` names in segment `token`, or
+    /// `None` when a node of its graph does not resolve. A resolved value may
+    /// be non-finite.
+    fn evaluate(&mut self, token: &'a str, reference: u32) -> Result<Option<f64>, CodecError> {
+        let _depth = self.ctx.enter_nested("walk Inventor expression graph")?;
+        let Some(ordinal) = reference.checked_sub(1) else {
+            return Ok(None);
+        };
+        let key = (token, ordinal);
+        if self.visiting.contains(&key) {
+            return Ok(None);
+        }
+        if let Some(value) = self.evaluated.get(&key) {
+            return Ok(*value);
+        }
+        let Some(expression) = self.expressions.get(&key).copied().flatten() else {
+            return Ok(None);
+        };
+        self.visiting.insert(key);
+        let value = self.evaluate_node(token, expression)?;
+        self.visiting.remove(&key);
+        self.evaluated.insert(key, value);
+        Ok(value)
+    }
+
+    fn evaluate_node(
+        &mut self,
+        token: &'a str,
+        expression: &'a PmDcExpression,
+    ) -> Result<Option<f64>, CodecError> {
+        let value = match &expression.kind {
+            PmDcExpressionKind::Value { value, .. } => Some(value.get()),
+            PmDcExpressionKind::ParameterReference { operand } => {
+                match operand.index().checked_sub(1) {
+                    Some(ordinal) => self
+                        .parameters
+                        .get(&(token, ordinal))
+                        .copied()
+                        .flatten()
+                        .map(|parameter| parameter.model_value.get()),
+                    None => None,
+                }
+            }
+            PmDcExpressionKind::Unary { operation, operand } => self
+                .evaluate(token, operand.index())?
+                .map(|value| match operation {
+                    PmDcUnaryOperation::Negate => -value,
+                    PmDcUnaryOperation::Parentheses => value,
+                }),
+            PmDcExpressionKind::Binary {
+                operation,
+                left,
+                right,
+            } => {
+                let left = self.evaluate(token, left.index())?;
+                let right = self.evaluate(token, right.index())?;
+                match (left, right) {
+                    (Some(left), Some(right)) => Some(match operation {
+                        PmDcBinaryOperation::Add => left + right,
+                        PmDcBinaryOperation::Subtract => left - right,
+                        PmDcBinaryOperation::Multiply => left * right,
+                        PmDcBinaryOperation::Divide => left / right,
+                        PmDcBinaryOperation::Modulo => left % right,
+                        PmDcBinaryOperation::Power => left.powf(right),
+                    }),
+                    _ => None,
+                }
+            }
+            PmDcExpressionKind::Function {
+                function,
+                arguments,
+            } => {
+                let [argument] = arguments.references() else {
+                    return Ok(None);
+                };
+                match (*function, self.evaluate(token, argument.index())?) {
+                    (1, Some(value)) => Some(value.cos()),
+                    (2, Some(value)) => Some(value.sin()),
+                    (3, Some(value)) => Some(value.tan()),
+                    _ => None,
+                }
+            }
+        };
+        Ok(value)
+    }
+}
+
+/// The relative tolerance within which a worked-out formula reproduces the
+/// stored model value.
+const FORMULA_VALUE_RELATIVE_TOLERANCE: f64 = 1e-9;
+/// The absolute floor in internal units for a stored value at zero.
+const FORMULA_VALUE_ABSOLUTE_FLOOR: f64 = 1e-12;
+
+/// Whether an evaluated formula reproduces the stored model value: within
+/// [`FORMULA_VALUE_RELATIVE_TOLERANCE`] relative, with an absolute floor of
+/// [`FORMULA_VALUE_ABSOLUTE_FLOOR`] in internal units for a stored value at
+/// zero.
+fn formula_reproduces(evaluated: f64, stored: f64) -> bool {
+    evaluated.is_finite() && {
+        let difference = (evaluated - stored).abs();
+        difference <= FORMULA_VALUE_RELATIVE_TOLERANCE * stored.abs()
+            || difference <= FORMULA_VALUE_ABSOLUTE_FLOOR
+    }
+}
+
 /// The text of a value expression, or `None` when its unit or its value in
 /// that unit does not resolve.
 fn value_text(
@@ -1250,7 +1505,12 @@ fn value_text(
         return None;
     };
     let unit = resolve_unit(token, expression.unit.index(), units)?;
-    let mut text = displayed_value(value.get(), unit.scale_to_internal.get())?;
+    literal_text(value.get(), &unit)
+}
+
+/// The text of an internal value as a literal in the unit `unit` declares.
+fn literal_text(value: f64, unit: &ResolvedUnit) -> Option<String> {
+    let mut text = displayed_value(value, unit.scale_to_internal.get())?;
     if !unit.symbol.is_empty() {
         text.push(' ');
         text.push_str(unit.symbol);
@@ -1339,6 +1599,26 @@ fn parse_parameter(
         model_value,
         tolerance,
         terminal_value,
+    })
+}
+
+fn parse_text_parameter(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcTextParameterPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let name = cursor.utf16(ctx, "text parameter name")?;
+    let flag = cursor.u32("text parameter flag")?;
+    let text = cursor.utf16(ctx, "text parameter text")?;
+    cursor.finish("text parameter")?;
+    Ok(PmDcTextParameterPayload {
+        save_version_major: version,
+        header,
+        name,
+        flag,
+        text,
     })
 }
 
@@ -1642,6 +1922,12 @@ impl RecordPayload for PmDcParameterPayload {
     const KIND: &'static str = "parameter";
 }
 
+pub(crate) type PmDcTextParameter = Located<PmDcTextParameterPayload>;
+
+impl RecordPayload for PmDcTextParameterPayload {
+    const KIND: &'static str = "text-parameter";
+}
+
 pub(crate) type PmDcExpression = Located<PmDcExpressionPayload>;
 
 impl RecordPayload for PmDcExpressionPayload {
@@ -1799,14 +2085,15 @@ mod tests {
     use super::ParameterValue;
     use super::{
         base_unit, bounded_expression_loss, close_parameter_graph, inventory, metre_unit,
-        parse_binary_expression, parse_function_expression, parse_parameter,
+        parse_binary_expression, parse_function_expression, parse_parameter, parse_text_parameter,
         parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
-        BaseUnitScale, DesignInventory, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
-        PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation,
-        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE,
-        DIMENSIONLESS_TYPE, EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
+        project_text_parameters, BaseUnitScale, DesignInventory, ExpressionRenderer,
+        ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind, PmDcExpressionPayload,
+        PmDcParameterPayload, PmDcTextParameterPayload, PmDcUnaryOperation, PmDcUnitDimension,
+        PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE, DIMENSIONLESS_TYPE,
+        EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
         EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE,
-        UNIT_TYPE,
+        TEXT_PARAMETER_TYPE, UNIT_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::loss::InventorLossCode;
@@ -2408,6 +2695,7 @@ mod tests {
         );
         let inventory = DesignInventory {
             parameters: vec![first, second],
+            text_parameters: Vec::new(),
             expressions: vec![literal, reference_expression],
             units: vec![base, unit],
             parameter_tables: Vec::new(),
@@ -2530,6 +2818,7 @@ mod tests {
         );
         DesignInventory {
             parameters: vec![parameter],
+            text_parameters: Vec::new(),
             expressions: vec![literal],
             units: vec![base, unit],
             parameter_tables: Vec::new(),
@@ -3123,12 +3412,88 @@ mod tests {
         reference(3 + index, false)
     }
 
+    /// The value each expression of `kinds` works out to in internal units,
+    /// evaluated like the decoder's evaluator; `None` where a node does not
+    /// resolve. Expression `n` sits at record ordinal `n + 2`.
+    fn expression_values(kinds: &[PmDcExpressionKind]) -> Vec<Option<f64>> {
+        fn resolve(
+            kinds: &[PmDcExpressionKind],
+            reference: u32,
+            values: &mut [Option<f64>],
+            done: &mut [bool],
+        ) -> Option<f64> {
+            let index = usize::try_from(reference.checked_sub(3)?).ok()?;
+            if done[index] {
+                return values[index];
+            }
+            done[index] = true;
+            let value = match &kinds[index] {
+                PmDcExpressionKind::Value { value, .. } => Some(value.get()),
+                PmDcExpressionKind::ParameterReference { .. } => None,
+                PmDcExpressionKind::Unary { operation, operand } => {
+                    resolve(kinds, operand.index(), values, done).map(|value| match operation {
+                        PmDcUnaryOperation::Negate => -value,
+                        PmDcUnaryOperation::Parentheses => value,
+                    })
+                }
+                PmDcExpressionKind::Binary {
+                    operation,
+                    left,
+                    right,
+                } => match (
+                    resolve(kinds, left.index(), values, done),
+                    resolve(kinds, right.index(), values, done),
+                ) {
+                    (Some(left), Some(right)) => Some(match operation {
+                        PmDcBinaryOperation::Add => left + right,
+                        PmDcBinaryOperation::Subtract => left - right,
+                        PmDcBinaryOperation::Multiply => left * right,
+                        PmDcBinaryOperation::Divide => left / right,
+                        PmDcBinaryOperation::Modulo => left % right,
+                        PmDcBinaryOperation::Power => left.powf(right),
+                    }),
+                    _ => None,
+                },
+                PmDcExpressionKind::Function {
+                    function,
+                    arguments,
+                } => {
+                    let [argument] = arguments.references() else {
+                        return None;
+                    };
+                    match (*function, resolve(kinds, argument.index(), values, done)) {
+                        (1, Some(value)) => Some(value.cos()),
+                        (2, Some(value)) => Some(value.sin()),
+                        (3, Some(value)) => Some(value.tan()),
+                        _ => None,
+                    }
+                }
+            };
+            values[index] = value;
+            value
+        }
+        let mut values = vec![None; kinds.len()];
+        let mut done = vec![false; kinds.len()];
+        for index in 0..kinds.len() {
+            resolve(
+                kinds,
+                u32::try_from(index + 3).expect("small fixture"),
+                &mut values,
+                &mut done,
+            );
+        }
+        values
+    }
+
     /// One segment with a symbol-free dimensionless unit, `kinds` as its
-    /// expressions, and one parameter per formula reference.
+    /// expressions, and one parameter per formula reference. Each parameter's
+    /// stored value is the value its formula works out to, so the formula is
+    /// kept.
     fn formula_inventory(
         kinds: Vec<PmDcExpressionKind>,
         formulas: &[PmDcReference],
     ) -> DesignInventory {
+        let values = expression_values(&kinds);
         let token = cadmpeg_ir::identity_key!("segment");
         let type_id = || crate::record_identity::RecordTypeId::from_bytes([0; 16]);
         let base = Located::new(
@@ -3192,6 +3557,15 @@ mod tests {
             .iter()
             .zip(0..)
             .map(|(formula, index)| {
+                let stored = formula
+                    .index()
+                    .checked_sub(3)
+                    .and_then(|node| usize::try_from(node).ok())
+                    .and_then(|node| values.get(node))
+                    .copied()
+                    .flatten()
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(1.0);
                 Located::new(
                     PmDcParameterPayload {
                         save_version_major: 22,
@@ -3209,8 +3583,8 @@ mod tests {
                         name_value: 0,
                         unit: reference(2, false),
                         formula: *formula,
-                        nominal_value: real(1.0),
-                        model_value: real(1.0),
+                        nominal_value: real(stored),
+                        model_value: real(stored),
                         tolerance: 0,
                         terminal_value: -1,
                     },
@@ -3222,6 +3596,7 @@ mod tests {
             .collect();
         DesignInventory {
             parameters,
+            text_parameters: Vec::new(),
             expressions,
             units: vec![base, unit],
             parameter_tables: Vec::new(),
@@ -3345,6 +3720,242 @@ mod tests {
                 if limit.dimension == ResourceDimension::RetainedBytes
                     && limit.operation == "retain Inventor parameter expression text"
         ));
+    }
+
+    /// One parameter whose formula is `formula` over `kinds`, with the stored
+    /// value `stored` whatever the formula works out to.
+    fn stored_formula_inventory(
+        kinds: Vec<PmDcExpressionKind>,
+        formula: PmDcReference,
+        stored: f64,
+    ) -> DesignInventory {
+        let mut inventory = formula_inventory(kinds, &[formula]);
+        inventory.parameters[0].edit(|parameter| {
+            parameter.nominal_value = real(stored);
+            parameter.model_value = real(stored);
+        });
+        inventory
+    }
+
+    fn leaf(value: f64) -> PmDcExpressionKind {
+        PmDcExpressionKind::Value {
+            value: real(value),
+            value_type: 0,
+            state: 0,
+        }
+    }
+
+    #[test]
+    fn each_binary_operator_reproduces_its_value() {
+        for (operation, expected) in [
+            (PmDcBinaryOperation::Add, 9.0),
+            (PmDcBinaryOperation::Subtract, 3.0),
+            (PmDcBinaryOperation::Multiply, 18.0),
+            (PmDcBinaryOperation::Divide, 2.0),
+            (PmDcBinaryOperation::Modulo, 0.0),
+            (PmDcBinaryOperation::Power, 216.0),
+        ] {
+            let kinds = vec![
+                leaf(6.0),
+                leaf(3.0),
+                PmDcExpressionKind::Binary {
+                    operation,
+                    left: formula_node(0),
+                    right: formula_node(1),
+                },
+            ];
+            let inventory = stored_formula_inventory(kinds, formula_node(2), expected);
+            let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+            assert_eq!(projection.formula_mismatches, 0, "{operation:?}");
+            assert_eq!(projection.reads.len(), 1, "{operation:?}");
+        }
+    }
+
+    #[test]
+    fn each_unary_operator_and_function_reproduces_its_value() {
+        for (operation, expected) in [
+            (PmDcUnaryOperation::Negate, -6.0),
+            (PmDcUnaryOperation::Parentheses, 6.0),
+        ] {
+            let kinds = vec![
+                leaf(6.0),
+                PmDcExpressionKind::Unary {
+                    operation,
+                    operand: formula_node(0),
+                },
+            ];
+            let inventory = stored_formula_inventory(kinds, formula_node(1), expected);
+            let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+            assert_eq!(projection.formula_mismatches, 0, "{operation:?}");
+            assert_eq!(projection.reads.len(), 1, "{operation:?}");
+        }
+        let angle = std::f64::consts::PI / 3.0;
+        for (function, expected) in [
+            (1_u32, angle.cos()),
+            (2_u32, angle.sin()),
+            (3_u32, angle.tan()),
+        ] {
+            let kinds = vec![
+                leaf(angle),
+                PmDcExpressionKind::Function {
+                    function,
+                    arguments: crate::test_support::sheet_metal::list(&[3]),
+                },
+            ];
+            let inventory = stored_formula_inventory(kinds, formula_node(1), expected);
+            let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+            assert_eq!(projection.formula_mismatches, 0, "function {function}");
+            assert_eq!(projection.reads.len(), 1, "function {function}");
+        }
+    }
+
+    #[test]
+    fn a_parameter_reference_reproduces_its_target_value() {
+        let mut inventory = formula_inventory(
+            vec![
+                leaf(6.0),
+                PmDcExpressionKind::ParameterReference {
+                    operand: reference(5, true),
+                },
+            ],
+            &[formula_node(0), formula_node(1)],
+        );
+        // The second parameter's formula names the first parameter, whose
+        // record ordinal is 4 (one-based reference 5).
+        inventory.parameters[1].edit(|parameter| {
+            parameter.nominal_value = real(6.0);
+            parameter.model_value = real(6.0);
+        });
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 0);
+        assert_eq!(projection.reads.len(), 2);
+        assert_eq!(projection.reads[1].expression, "p0");
+        assert_eq!(
+            projection.reads[1].dependencies.as_slice(),
+            vec![projection.reads[0].id.clone()]
+        );
+    }
+
+    #[test]
+    fn a_formula_that_fails_to_reproduce_becomes_the_stored_literal() {
+        let kinds = vec![
+            leaf(6.0),
+            leaf(3.0),
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Add,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+        let inventory = stored_formula_inventory(kinds, formula_node(2), 4.0);
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 1);
+        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads[0].expression, "4");
+        assert!(projection.reads[0].dependencies.is_empty());
+        assert_eq!(projection.reads[0].number, Some(real(4.0)));
+    }
+
+    #[test]
+    fn a_non_finite_evaluation_becomes_the_stored_literal() {
+        let kinds = vec![
+            leaf(1.0),
+            leaf(0.0),
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Divide,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+        let inventory = stored_formula_inventory(kinds, formula_node(2), 2.0);
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 1);
+        assert_eq!(projection.reads[0].expression, "2");
+    }
+
+    #[test]
+    fn a_stored_value_at_zero_admits_an_evaluated_zero() {
+        let kinds = vec![
+            leaf(6.0),
+            leaf(6.0),
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Subtract,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+        let inventory = stored_formula_inventory(kinds, formula_node(2), 0.0);
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 0);
+        assert_eq!(projection.reads[0].expression, "(6) - (6)");
+    }
+
+    #[test]
+    fn parses_generated_text_parameter_record() {
+        use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
+        let mut payload = Vec::new();
+        push_u32(&mut payload, 0);
+        push_u16(&mut payload, 0);
+        push_u32(&mut payload, 0);
+        push_u32(&mut payload, 0);
+        push_u32(&mut payload, 0);
+        push_u32(&mut payload, 0);
+        push_utf16(&mut payload, "job_number");
+        push_u32(&mut payload, 1);
+        push_utf16(&mut payload, "A-102");
+        let arena = DecodeArena::new();
+        let (ctx, source) =
+            DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service())
+                .expect("text parameter view");
+        let parsed = parse_text_parameter(&ctx, source, 22).expect("text parameter parses");
+        assert_eq!(parsed.name, "job_number");
+        assert_eq!(parsed.flag, 1);
+        assert_eq!(parsed.text, "A-102");
+    }
+
+    #[test]
+    fn a_text_parameter_projects_under_its_table_owner() {
+        let mut inventory = single_parameter_inventory();
+        inventory.text_parameters.push(Located::new(
+            PmDcTextParameterPayload {
+                save_version_major: 22,
+                header: PmDcContentHeader {
+                    header_value: 0,
+                    header_id: 0,
+                    next: reference(0, false),
+                    flags: 0,
+                    flags_extension: None,
+                    context: reference(DOCUMENT_TABLE_INDEX, true),
+                    source_index: 1,
+                    stamps: Vec::new(),
+                },
+                name: "job_number".into(),
+                flag: 0,
+                text: "A-102".into(),
+            },
+            crate::record_identity::RecordTypeId::from_bytes(TEXT_PARAMETER_TYPE),
+            cadmpeg_ir::identity_key!("segment"),
+            6,
+        ));
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("empty fixture view");
+        let scopes = document_scopes(&[("ratio", 3), ("job_number", 6)]);
+        let projection =
+            project_text_parameters(&ctx, &inventory, &scopes, &mut 0).expect("projection");
+        assert_eq!(projection.unresolved_scopes, 0);
+        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads[0].name, "job_number");
+        assert_eq!(projection.reads[0].text, "A-102");
+        assert_eq!(
+            projection.reads[0].id.as_str(),
+            "inventor:design:parameter#segment-6"
+        );
+        let missing = document_scopes(&[("ratio", 3)]);
+        let projection =
+            project_text_parameters(&ctx, &inventory, &missing, &mut 0).expect("projection");
+        assert_eq!(projection.unresolved_scopes, 1);
+        assert!(projection.reads.is_empty());
     }
 
     mod serialization;
