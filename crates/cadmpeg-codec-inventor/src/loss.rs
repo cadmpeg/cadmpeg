@@ -396,6 +396,10 @@ pub(crate) enum InventorLossCode {
     /// A loft keeps its mapped-point operand record native; the record type is
     /// not read (DE-54).
     FeatureLoftPointMapNative,
+    /// A loft reads its mapped-point records with their curve references and
+    /// endpoint selectors; how the points pair across the sections is
+    /// unresolved (DE-54).
+    FeatureLoftPointMapPairingUnresolved,
     /// A loft section keeps a non-free condition native; the condition meaning
     /// is unresolved (DE-54).
     FeatureLoftSectionConditionNative,
@@ -817,6 +821,9 @@ impl InventorLossCode {
             }
             Self::FeatureLoftClosedLoopAssumed => "feature.loft-closed-loop-assumed",
             Self::FeatureLoftPointMapNative => "feature.loft-point-map-native",
+            Self::FeatureLoftPointMapPairingUnresolved => {
+                "feature.loft-point-map-pairing-unresolved"
+            }
             Self::FeatureLoftSectionConditionNative => "feature.loft-section-condition-native",
             Self::FeatureSweepDefinitionPartial => "feature.sweep-definition-partial",
             Self::FeatureSweepGuideRailNative => "feature.sweep-guide-rail-native",
@@ -1100,6 +1107,7 @@ impl InventorLossCode {
             | Self::FeatureLoftCenterlineEffectUnresolved
             | Self::FeatureLoftClosedLoopAssumed
             | Self::FeatureLoftPointMapNative
+            | Self::FeatureLoftPointMapPairingUnresolved
             | Self::FeatureLoftSectionConditionNative
             | Self::FeatureSweepDefinitionPartial
             | Self::FeatureSweepGuideRailNative
@@ -1375,6 +1383,7 @@ mod tests {
                 "feature.loft-centerline-effect-unresolved",
                 "feature.loft-closed-loop-assumed",
                 "feature.loft-point-map-native",
+                "feature.loft-point-map-pairing-unresolved",
                 "feature.loft-section-condition-native",
                 "feature.sweep-definition-partial",
                 "feature.sweep-guide-rail-native",
