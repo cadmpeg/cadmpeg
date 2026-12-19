@@ -45,7 +45,12 @@ enum CurveShape {
     Arc {
         center: Point3,
         normal: Vector3,
+        /// The unit direction of angle 0, square to the normal.
+        reference: Vector3,
         radius: f64,
+        /// The start and end angles in radians.
+        start: f64,
+        end: f64,
         start_point: Point3,
         end_point: Point3,
     },
@@ -59,6 +64,9 @@ enum CurveShape {
         minor_direction: Vector3,
         major_radius: f64,
         minor_radius: f64,
+        /// The start and end angles in radians.
+        start: f64,
+        end: f64,
         start_point: Point3,
         end_point: Point3,
     },
@@ -211,6 +219,9 @@ struct NativeCounts {
     unemitted: usize,
     disagreeing_roles: usize,
     relations: usize,
+    /// Point-on-curve relations whose curve is a spline the reader does not
+    /// evaluate and whose point agrees with neither stored end pole.
+    unevaluated_curves: usize,
 }
 
 /// The entity id of a member record of the sketch with the given token.
@@ -246,6 +257,24 @@ fn point_at(carrier: &CircleCurve, t: f64) -> Point3 {
     )
 }
 
+/// Whether an angle lies on the interval from `start` to `end`, counted
+/// counter-clockwise from `start` within one turn, within the angular
+/// tolerance.
+fn angle_within(angle: f64, start: f64, end: f64, tolerance: f64) -> bool {
+    let turn = 2.0 * std::f64::consts::PI;
+    if end - start >= turn {
+        return true;
+    }
+    let mut angle = angle;
+    while angle < start {
+        angle += turn;
+    }
+    while angle >= start + turn {
+        angle -= turn;
+    }
+    angle <= end + tolerance || start + turn - angle <= tolerance
+}
+
 /// Whether a transferred point lies on a transferred curve within the linear
 /// tolerance.
 fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64) -> bool {
@@ -269,15 +298,27 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
             CurveShape::Arc {
                 center,
                 normal,
+                reference,
                 radius,
+                start,
+                end,
                 ..
             },
         ) => {
+            if *radius <= 0.0 {
+                return false;
+            }
             let rel = displacement(*point, *center);
             let norm = normal.norm();
-            norm > 0.0
-                && (rel.norm() - radius).abs() <= tolerance
-                && (rel.dot(*normal) / norm).abs() <= tolerance
+            if norm == 0.0 || (rel.norm() - *radius).abs() > tolerance {
+                return false;
+            }
+            if (rel.dot(*normal) / norm).abs() > tolerance {
+                return false;
+            }
+            let side = normal.cross(*reference);
+            let angle = rel.dot(side).atan2(rel.dot(*reference));
+            angle_within(angle, *start, *end, tolerance / *radius)
         }
         (
             CurveShape::Point(point),
@@ -287,22 +328,45 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
                 minor_direction,
                 major_radius,
                 minor_radius,
+                start,
+                end,
                 ..
             },
         ) => {
+            if *major_radius <= 0.0 || *minor_radius <= 0.0 {
+                return false;
+            }
             let rel = displacement(*point, *center);
             let normal = major_direction.cross(*minor_direction);
             let norm = normal.norm();
             if norm == 0.0 {
-                false
-            } else {
-                let along_major = rel.dot(*major_direction) / major_radius;
-                let along_minor = rel.dot(*minor_direction) / minor_radius;
-                (rel.dot(normal) / norm).abs() <= tolerance
-                    && ((along_major * along_major + along_minor * along_minor).sqrt() - 1.0).abs()
-                        * major_radius
-                        <= tolerance
+                return false;
             }
+            if (rel.dot(normal) / norm).abs() > tolerance {
+                return false;
+            }
+            let along_major = rel.dot(*major_direction) / *major_radius;
+            let along_minor = rel.dot(*minor_direction) / *minor_radius;
+            let radial = ((along_major * along_major + along_minor * along_minor).sqrt() - 1.0)
+                .abs()
+                * *major_radius;
+            if radial > tolerance {
+                return false;
+            }
+            let angle = along_minor.atan2(along_major);
+            angle_within(angle, *start, *end, tolerance / *minor_radius)
+        }
+        (
+            CurveShape::Point(point),
+            CurveShape::Nurbs {
+                start_point,
+                end_point,
+            },
+        ) => {
+            // The reader does not evaluate a spline curve; only a point at a
+            // stored end pole agrees.
+            displacement(*point, *start_point).norm() <= tolerance
+                || displacement(*point, *end_point).norm() <= tolerance
         }
         _ => false,
     }
@@ -344,6 +408,14 @@ pub(in crate::design_v11) fn project(
             "Retained {} spatial sketch constraint(s) natively: their operands resolved to no transferred entity, or their stored geometry disagrees with the transferred curves.",
             counts.relations
         )));
+    }
+    if counts.unevaluated_curves != 0 {
+        losses.push(
+            InventorLossCode::SketchSpatialConstraintCurveUnevaluated.note(format!(
+                "Retained {} spatial sketch point-on-curve relation(s) natively: the curve is a spline the reader does not evaluate, and the point agrees with neither stored end pole within the linear tolerance.",
+                counts.unevaluated_curves
+            )),
+        );
     }
     ir.design.spatial_sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design
@@ -443,6 +515,7 @@ fn transfer_members<'r, 'm>(
     };
     for reference in record.entities.references() {
         let Some(member_ordinal) = reference.record_ordinal() else {
+            counts.unemitted += 1;
             continue;
         };
         let key = (token.to_owned(), member_ordinal);
@@ -505,6 +578,8 @@ fn transfer_members<'r, 'm>(
         }
         if let Some(constraint) = members.constraints.get(&key) {
             transferred.pending_constraints.push(constraint);
+        } else {
+            counts.unemitted += 1;
         }
     }
     Ok(transferred)
@@ -706,7 +781,10 @@ fn emit_arc(
         CurveShape::Arc {
             center,
             normal,
+            reference: direction,
             radius,
+            start: arc.start.get(),
+            end: arc.end.get(),
             start_point,
             end_point,
         },
@@ -1095,6 +1173,8 @@ fn emit_ellipse_arc(
             minor_direction,
             major_radius,
             minor_radius,
+            start,
+            end,
             start_point: stored_start,
             end_point: stored_end,
         },
@@ -1272,15 +1352,25 @@ fn emit_relations(
                     .copied()
                     .flatten()
                     .map(|ordinal| (transferred.token.to_owned(), ordinal));
-                let agrees = match (
+                let shapes = (
                     point_key.and_then(|key| transferred.curves.get(&key)),
                     curve_key.and_then(|key| transferred.curves.get(&key)),
-                ) {
+                );
+                let agrees = match shapes {
                     (Some(point), Some(curve)) => point_on_curve_agrees(point, curve, tolerance),
                     _ => false,
                 };
                 if !agrees {
-                    counts.relations += 1;
+                    if matches!(
+                        shapes,
+                        (Some(CurveShape::Point(_)), Some(CurveShape::Nurbs { .. }))
+                    ) {
+                        // The reader does not evaluate a spline curve; only a
+                        // point at a stored end pole agrees.
+                        counts.unevaluated_curves += 1;
+                    } else {
+                        counts.relations += 1;
+                    }
                     continue;
                 }
                 SketchRelation::Coincident {
@@ -1316,3 +1406,6 @@ fn emit_relations(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

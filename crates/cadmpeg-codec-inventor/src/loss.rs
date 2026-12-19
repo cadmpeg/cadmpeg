@@ -110,6 +110,10 @@ pub(crate) enum InventorLossCode {
     /// A spatial sketch relation resolved to no transferred operand, or its
     /// stored geometry disagrees with the transferred curves; it stays native.
     SketchSpatialConstraintNative,
+    /// A spatial sketch point-on-curve relation names a spline curve the
+    /// reader does not evaluate, and the point agrees with neither stored end
+    /// pole; it stays native (DE-06).
+    SketchSpatialConstraintCurveUnevaluated,
     /// Profile-body records do not decode, so the profiles that select them
     /// stay native.
     FeatureProfileBodyUndecoded,
@@ -391,11 +395,12 @@ pub(crate) enum InventorLossCode {
     /// A loft reads its closed-loop Boolean as joining the last section to the
     /// first (DE-54).
     FeatureLoftClosedLoopAssumed,
-    /// A loft keeps its mapped-point operand record native; the record type is
-    /// not read (DE-54).
+    /// A loft keeps its mapped-point operand native; the operand record or one
+    /// of its members is not a read point-map form (DE-54).
     FeatureLoftPointMapNative,
-    /// A loft reads its mapped-point records with their curve references and
-    /// endpoint selectors; how the points pair across the sections is
+    /// A loft reads its mapped-point records; each member option names the
+    /// retained native record, which holds the curve reference, and states the
+    /// endpoint selector; how the points pair across the sections is
     /// unresolved (DE-54).
     FeatureLoftPointMapPairingUnresolved,
     /// A loft section keeps a non-free condition native; the condition meaning
@@ -634,6 +639,9 @@ impl InventorLossCode {
             Self::SketchMidpointCurveNative => "sketch.midpoint-curve-native",
             Self::SketchSpatialMemberNative => "sketch.spatial-member-native",
             Self::SketchSpatialConstraintNative => "sketch.spatial-constraint-native",
+            Self::SketchSpatialConstraintCurveUnevaluated => {
+                "sketch.spatial-constraint-curve-unevaluated"
+            }
             Self::FeatureProfileBodyUndecoded => "feature.profile-body-undecoded",
             Self::FeatureLabelNameReplaced => "feature.label-name-replaced",
             Self::FeatureRectangularPatternOperandsNative => {
@@ -1102,6 +1110,7 @@ impl InventorLossCode {
             | Self::SketchMidpointCurveNative
             | Self::SketchSpatialMemberNative
             | Self::SketchSpatialConstraintNative
+            | Self::SketchSpatialConstraintCurveUnevaluated
             | Self::FeatureStateUnresolved
             | Self::FeatureDerivedSourceNative
             | Self::FeatureDerivedResultNative
@@ -1258,6 +1267,7 @@ mod tests {
                 "sketch.midpoint-curve-native",
                 "sketch.spatial-member-native",
                 "sketch.spatial-constraint-native",
+                "sketch.spatial-constraint-curve-unevaluated",
                 "feature.profile-body-undecoded",
                 "feature.label-name-replaced",
                 "feature.operation-graph-open",
