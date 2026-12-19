@@ -723,6 +723,7 @@ impl Fixture {
             &inventory,
             &design,
             &sketch,
+            &crate::sketch::spatial::Inventory::default(),
             &[],
             &crate::feature::ProjectedSketches {
                 sketches: &[],

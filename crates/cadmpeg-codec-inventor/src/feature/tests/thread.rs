@@ -252,6 +252,7 @@ fn thread_projects_native_faces_without_size_or_result_bodies() -> TestResult {
         &inventory,
         &design,
         &sketch,
+        &crate::sketch::spatial::Inventory::default(),
         &[],
         &ProjectedSketches {
             sketches: &[],

@@ -75,8 +75,10 @@ fn decode_container<'a>(
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
     let mut design_inventory = crate::design::inventory(ctx, &container.rse)?;
     let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
-    let spatial_inventory = crate::sketch::spatial::inventory(ctx, &container.rse)?;
-    sketch_inventory.issues.extend(spatial_inventory.issues);
+    let mut spatial_inventory = crate::sketch::spatial::inventory(ctx, &container.rse)?;
+    sketch_inventory
+        .issues
+        .extend(std::mem::take(&mut spatial_inventory.issues));
     let mut feature_inventory = crate::feature::inventory(ctx, &container.rse)?;
     // A record of a segment major version with class-offset words that does
     // not parse keeps its stored bytes as a loss, not as a record issue.
@@ -606,6 +608,16 @@ fn decode_container<'a>(
     if !spatial_inventory.records.is_empty() {
         namespace.set_arena(ctx, "pm_dc_spatial_sketches", &spatial_inventory.records)?;
     }
+    if !spatial_inventory.arcs.is_empty() {
+        namespace.set_arena(ctx, "pm_dc_spatial_sketch_arcs", &spatial_inventory.arcs)?;
+    }
+    if !spatial_inventory.constraints.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "pm_dc_spatial_sketch_constraints",
+            &spatial_inventory.constraints,
+        )?;
+    }
     namespace.set_arena(ctx, "pm_dc_sketch_entities", &sketch_inventory.entities)?;
     namespace.set_arena(ctx, "pm_dc_transforms", &sketch_inventory.transforms)?;
     namespace.set_arena(ctx, "pm_dc_directions", &sketch_inventory.directions)?;
@@ -833,6 +845,7 @@ fn decode_container<'a>(
             &container.rse,
             &design_inventory,
             &sketch_inventory,
+            &spatial_inventory,
             &feature_inventory,
             result_states,
         )?)
@@ -864,6 +877,26 @@ fn decode_container<'a>(
                 record: record.clone(),
                 ordinal: 0,
                 name: sketch.name.clone(),
+                suppressed: None,
+                placed: false,
+                below_end: false,
+                flat_pattern: false,
+                kind: crate::feature::node::NodeKind::Sketch,
+            });
+        }
+        for record in &spatial_inventory.records {
+            let Ok(owner) = crate::feature::history_feature_id(&record.identity) else {
+                continue;
+            };
+            if !named.insert(owner.clone()) {
+                continue;
+            }
+            ctx.charge_entities(1, "project Inventor history feature")?;
+            projected.nodes.push(crate::feature::node::Node {
+                id: owner,
+                record: record.id(),
+                ordinal: 0,
+                name: None,
                 suppressed: None,
                 placed: false,
                 below_end: false,
@@ -1904,6 +1937,14 @@ fn decode_container<'a>(
             spatial_inventory.records.len(),
         ),
         (
+            crate::coverage::PM_DC_SPATIAL_SKETCH_ARCS,
+            spatial_inventory.arcs.len(),
+        ),
+        (
+            crate::coverage::PM_DC_SPATIAL_SKETCH_CONSTRAINTS,
+            spatial_inventory.constraints.len(),
+        ),
+        (
             crate::coverage::PM_DC_SKETCH_ENTITIES,
             sketch_inventory.entities.len(),
         ),
@@ -2045,6 +2086,7 @@ fn decode_container<'a>(
                 ctx,
                 ir,
                 &feature_inventory,
+                &spatial_inventory,
                 crate::design_v11::ParameterRecords {
                     parameters: &design_inventory.parameters,
                     tables: &design_inventory.parameter_tables,
@@ -2245,12 +2287,14 @@ struct ProjectedDesign {
 }
 
 /// Reads the design inventories of a document.
+#[allow(clippy::too_many_arguments)] // Each inventory is an independent input.
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     rse: &crate::rse::RseInventory<'_>,
     design: &crate::design::DesignInventory,
     sketch: &crate::sketch::SketchInventory,
+    spatial: &crate::sketch::spatial::Inventory,
     feature: &crate::feature::FeatureInventory,
     result_states: Option<&dyn crate::feature::history_views::ResultStates>,
 ) -> Result<ProjectedDesign, CodecError> {
@@ -2265,6 +2309,7 @@ fn project_design(
         feature,
         design,
         sketch,
+        spatial,
         &parameters.reads,
         &crate::feature::ProjectedSketches {
             sketches: &sketches.reads.sketches,

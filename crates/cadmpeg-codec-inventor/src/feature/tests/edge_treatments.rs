@@ -336,6 +336,7 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
             &inventory,
             &design,
             &sketch,
+            &crate::sketch::spatial::Inventory::default(),
             &neutral,
             &ProjectedSketches {
                 sketches: &[],

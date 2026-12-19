@@ -190,7 +190,7 @@ const FORM_73_PARAMETER_BYTES: usize = 156;
 /// First segment major version whose surface records store a u32 extension
 /// value after the three references.
 const SURFACE_EXTENSION_FIRST_MAJOR: u8 = 22;
-const WORK_POINT_TYPE: [u8; 16] = [
+pub(crate) const WORK_POINT_TYPE: [u8; 16] = [
     0x3e, 0xdf, 0x52, 0xce, 0xd0, 0x11, 0xd0, 0xd2, 0x00, 0x08, 0xcc, 0xbc, 0x06, 0x63, 0xdc, 0x09,
 ];
 /// Work-plane value that precedes the explicit plane frame in its extended form.
@@ -2372,6 +2372,7 @@ pub(crate) fn project(
     inventory: &FeatureInventory,
     design: &DesignInventory,
     sketch: &SketchInventory,
+    spatial: &crate::sketch::spatial::Inventory,
     parameters: &[ReadParameter],
     projected: &ProjectedSketches<'_>,
 ) -> Result<FeatureProjection, CodecError> {
@@ -2607,7 +2608,14 @@ pub(crate) fn project(
     }));
     let token = feature_tokens.iter().next().copied();
     let history = match token {
-        Some(token) => history::build(ctx, token, inventory, design, &sketch.sketches)?,
+        Some(token) => history::build(
+            ctx,
+            token,
+            inventory,
+            design,
+            &sketch.sketches,
+            &spatial.records,
+        )?,
         None => history::History::default(),
     };
     let mut contours =
@@ -3021,6 +3029,30 @@ pub(crate) fn project(
         });
     }
     for record in &sketch.sketches {
+        let Some(placement) = history.placement(record.identity.record_ordinal) else {
+            continue;
+        };
+        if placement.kind != history::HistoryNodeKind::Sketch {
+            continue;
+        }
+        let label = label_of(record.identity.record_ordinal);
+        charge_history_feature(ctx)?;
+        projected.push(HistoryItem {
+            record: record.identity.record_ordinal,
+
+            node: node::Node::new(
+                &record.identity,
+                record.id(),
+                record.header.flags,
+                label,
+                node::NodeKind::Sketch,
+            )?,
+            label,
+            result: None,
+            neutral: false,
+        });
+    }
+    for record in &spatial.records {
         let Some(placement) = history.placement(record.identity.record_ordinal) else {
             continue;
         };
@@ -5346,6 +5378,7 @@ pub(crate) mod tests {
                 &inventory,
                 &design,
                 &sketch,
+                &crate::sketch::spatial::Inventory::default(),
                 &[],
                 &super::ProjectedSketches {
                     sketches: &[],
