@@ -117,6 +117,30 @@ fn current_body_checks_source_state_and_carrier_reference() {
 }
 
 #[test]
+fn current_body_accepts_a_state_3_link_with_one_current_key() {
+    let output = wrapper(1);
+    let mut payload = (*link()).clone();
+    payload.state = 3;
+    let outside = Located::new(
+        payload.clone(),
+        RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
+        cadmpeg_ir::identity_key!("seg"),
+        1,
+    );
+    assert!(current_body(&output, &outside, "seg", 0, &[body_key()]).is_some());
+    assert!(current_body(&output, &outside, "seg", 0, &[]).is_none());
+    assert!(!history_candidate(&output, &outside, "seg", 0, &[]));
+    payload.state = 4;
+    let rejected = Located::new(
+        payload,
+        RecordTypeId::from_bytes(KERNEL_ENTITY_LINK_TYPE),
+        cadmpeg_ir::identity_key!("seg"),
+        1,
+    );
+    assert!(current_body(&output, &rejected, "seg", 0, &[body_key()]).is_none());
+}
+
+#[test]
 fn result_link_requires_one_external_header_in_its_segment() {
     let link = link();
     assert!(unique_link_header(&link, std::slice::from_ref(&link)));

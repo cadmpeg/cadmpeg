@@ -185,8 +185,6 @@ pub(crate) enum InventorLossCode {
     FeatureSheetMetalCutLayoutAssumed,
     /// Sheet-metal Cut controls remain in native records.
     FeatureSheetMetalCutControlsNative,
-    /// A surface extrusion direction rests on the assumed polarity of Boolean slot 3.
-    FeatureSurfaceExtrusionPolarityAssumed,
     /// A through-all surface extrusion reads its neutral extent as bounded by the selected solid body.
     FeatureSurfaceExtrusionSolidBoundAssumed,
     /// An extrusion target face retains its stored surface record without a resolved body-face identity.
@@ -322,8 +320,6 @@ pub(crate) enum InventorLossCode {
     FeatureSplitModeTwoNative,
     /// A surface-tool Split retains its unresolved kept side.
     FeatureSplitTrimSideNative,
-    /// A work-plane trim uses the retained-side rule of the settled versions.
-    FeatureSplitPlaneSideAssumed,
     /// Selected Split faces retain their historical selector identity.
     FeatureSplitFaceSelectionNative,
     /// Selected-face Split uses the segment-major-19 control reading.
@@ -701,9 +697,6 @@ impl InventorLossCode {
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
             Self::FeatureSheetMetalCutLayoutAssumed => "feature.sheet-metal-cut-layout-assumed",
             Self::FeatureSheetMetalCutControlsNative => "feature.sheet-metal-cut-controls-native",
-            Self::FeatureSurfaceExtrusionPolarityAssumed => {
-                "feature.surface-extrusion-polarity-assumed"
-            }
             Self::FeatureSurfaceExtrusionSolidBoundAssumed => {
                 "feature.surface-extrusion-solid-bound-assumed"
             }
@@ -817,7 +810,6 @@ impl InventorLossCode {
             Self::FeatureSplitOperandsNative => "feature.split-operands-native",
             Self::FeatureSplitModeOneNative => "feature.split-mode-one-native",
             Self::FeatureSplitModeTwoNative => "feature.split-mode-two-native",
-            Self::FeatureSplitPlaneSideAssumed => "feature.split-plane-side-assumed",
             Self::FeatureSplitTrimSideNative => "feature.split-trim-side-native",
             Self::FeatureSplitFaceSelectionNative => "feature.split-face-selection-native",
             Self::FeatureSplitFaceControlsAssumed => "feature.split-face-controls-assumed",
@@ -1020,7 +1012,6 @@ impl InventorLossCode {
             | Self::FeatureExtrusionProfileNative
             | Self::FeatureSheetMetalCutLayoutAssumed
             | Self::FeatureSheetMetalCutControlsNative
-            | Self::FeatureSurfaceExtrusionPolarityAssumed
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
             | Self::FeatureExtrusionStartControlUnread
@@ -1088,7 +1079,6 @@ impl InventorLossCode {
             | Self::FeatureSplitOperandsNative
             | Self::FeatureSplitModeOneNative
             | Self::FeatureSplitModeTwoNative
-            | Self::FeatureSplitPlaneSideAssumed
             | Self::FeatureSplitTrimSideNative
             | Self::FeatureSplitFaceControlsAssumed
             | Self::FeatureSplitFaceSelectionNative
@@ -1326,7 +1316,6 @@ mod tests {
                 "feature.extrusion-profile-native",
                 "feature.sheet-metal-cut-layout-assumed",
                 "feature.sheet-metal-cut-controls-native",
-                "feature.surface-extrusion-polarity-assumed",
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
                 "feature.extrusion-start-control-unread",
@@ -1395,7 +1384,6 @@ mod tests {
                 "feature.split-mode-one-native",
                 "feature.split-mode-two-native",
                 "feature.split-trim-side-native",
-                "feature.split-plane-side-assumed",
                 "feature.split-face-selection-native",
                 "feature.split-face-controls-assumed",
                 "feature.body-selection-native",

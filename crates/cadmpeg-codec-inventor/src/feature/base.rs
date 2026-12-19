@@ -157,9 +157,9 @@ pub(crate) fn surface_reference(property: &PmDcFeatureProperty) -> Option<PmDcRe
     }
 }
 
-/// Whether `link` selects the active carrier record from the Base result
-/// wrapper `wrapper`. The body key then names a body of that carrier.
-fn carrier_link(
+/// Whether `link` selects the active carrier record from the surface-body
+/// wrapper `wrapper`, apart from the link's state byte.
+fn carrier_selection(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
     carrier_token: &str,
@@ -171,11 +171,23 @@ fn carrier_link(
     reference.index() != 0
         && !reference.qualified()
         && link.header_value == 0
-        && link.state == 0
         && link.selection_source == wrapper.header.source_index
         && link.identity.segment_token.as_str() == carrier_token
         && link.body.qualified()
         && link.body.record_ordinal() == Some(carrier_ordinal)
+}
+
+/// Whether `link` selects the active carrier record from the Base result
+/// wrapper `wrapper`. The body key then names a body of that carrier.
+/// State 0 marks a body of the final solid. A link in any other state does
+/// not select a history body.
+fn carrier_link(
+    wrapper: &PmDcFeatureProperty,
+    link: &PmDcKernelEntityLink,
+    carrier_token: &str,
+    carrier_ordinal: u32,
+) -> bool {
+    carrier_selection(wrapper, link, carrier_token, carrier_ordinal) && link.state == 0
 }
 
 /// Bodies of the final model that carry the key of `link`.
@@ -197,6 +209,13 @@ pub(crate) fn result_key(link: &PmDcKernelEntityLink) -> i64 {
     i64::from(link.entity_id)
 }
 
+/// The unique current body whose ASM key equals `link`'s entity identifier.
+///
+/// The link selects the active carrier. State 0 names a body of the final
+/// solid. State 3 names a stored body outside that solid when the key is
+/// present. Any other state names no current body. A state-3 link with no
+/// current key is not a history body: [`history_candidate`] still requires
+/// state 0.
 pub(crate) fn current_body<'a>(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -204,7 +223,9 @@ pub(crate) fn current_body<'a>(
     carrier_ordinal: u32,
     keys: &'a [BodyNativeKey],
 ) -> Option<&'a BodyNativeKey> {
-    if !carrier_link(wrapper, link, carrier_token, carrier_ordinal) {
+    if !carrier_selection(wrapper, link, carrier_token, carrier_ordinal)
+        || !matches!(link.state, 0 | 3)
+    {
         return None;
     }
     one(keyed_bodies(link, carrier_token, carrier_ordinal, keys))
