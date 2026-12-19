@@ -7597,7 +7597,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "Revision-integer `skin_spl_sur` construction.\n\nThe three booleans are not the pre-revision surface enums. The five\nsection doubles, the section vector, and the section double stay in the\nunits stored in the record.",
+  "description": "Revision-integer `skin_spl_sur` construction.\n\nWhen a member curve is an ellipse and both endpoints are present, the\nendpoints are that ellipse's radian interval: parameter 0 is the major-axis\nend, and the positive sense is the cross product of the ellipse normal and\nthe major axis. The interval selects an arc of the ellipse. It is not the\nparameter of the member NURBS curve. Two such arcs, in section order, are\nthe ruled blend of those arcs. At blend parameter `v` in `[0, 1]`, the\npoint is `(1-v)` times the point at the same fraction of the first arc\nplus `v` times the point at that fraction of the second arc. The solved\nNURBS cache approximates that blend within the cache fit tolerance. The\nface carrier is the cache.\n\nThe three booleans are not the pre-revision surface enums. The five\nsection doubles, the section vector, the section double, and the optional\nmember vector are retained as stored. They are not lengths, not the arc\nendpoints, and not inputs of the blend.",
   "type": "object",
   "properties": {
     "revision": {
@@ -7669,7 +7669,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "type": "object",
   "properties": {
     "scalars": {
-      "description": "Five raw doubles at the start of the section.",
+      "description": "Five raw doubles at the start of the section. Retained as stored.\nNot arc endpoints and not inputs of the ruled blend.",
       "type": "array",
       "items": {
         "type": "number",
@@ -7715,11 +7715,11 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "format": "int64"
     },
     "vector": {
-      "description": "Vector serialized after the flag. Not a length-bearing direction.",
+      "description": "Vector serialized after the flag. Retained as stored. Not a length and\nnot an input of the ruled blend.",
       "$ref": "#/$defs/Vector3"
     },
     "scalar": {
-      "description": "Double serialized after the vector. Not a length.",
+      "description": "Double serialized after the vector. Retained as stored. Not a length\nand not an input of the ruled blend.",
       "type": "number",
       "format": "double"
     },
@@ -7759,7 +7759,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/CurveId"
     },
     "endpoints": {
-      "description": "Two optional parameter endpoints of the profile curve.",
+      "description": "Radian interval of an elliptical profile when both values are present.\nParameter 0 is the major-axis end. The positive sense is the cross\nproduct of the ellipse normal and the major axis. The interval is not\nthe parameter of the member NURBS curve.",
       "type": "array",
       "items": {
         "type": [
@@ -7784,8 +7784,8 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "description": "Revision constraint subdata.",
       "$ref": "#/$defs/LoftSubdata"
     },
-    "direction": {
-      "description": "Direction vector selected by the following boolean.",
+    "vector": {
+      "description": "Optional vector selected by a boolean. Retained as stored. Not an\ninput of the ruled blend.",
       "$ref": "#/$defs/Vector3"
     }
   },

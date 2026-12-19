@@ -134,7 +134,10 @@ pub struct RevisionSkinMember {
     pub type_code: i64,
     /// Profile curve.
     pub curve: CurveId,
-    /// Two optional parameter endpoints of the profile curve.
+    /// Radian interval of an elliptical profile when both values are present.
+    /// Parameter 0 is the major-axis end. The positive sense is the cross
+    /// product of the ellipse normal and the major axis. The interval is not
+    /// the parameter of the member NURBS curve.
     pub endpoints: [Option<f64>; 2],
     /// Boolean serialized after the null pcurve sentinel.
     pub first_flag: bool,
@@ -142,8 +145,9 @@ pub struct RevisionSkinMember {
     pub asm_extension: Option<i64>,
     /// Revision constraint subdata.
     pub subdata: LoftSubdata,
-    /// Direction vector selected by the following boolean.
-    pub direction: Option<Vector3>,
+    /// Optional vector selected by a boolean. Retained as stored. Not an
+    /// input of the ruled blend.
+    pub vector: Option<Vector3>,
 }
 
 /// One section of a revision-integer `skin_spl_sur` record.
@@ -151,7 +155,8 @@ pub struct RevisionSkinMember {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct RevisionSkinEntry {
-    /// Five raw doubles at the start of the section.
+    /// Five raw doubles at the start of the section. Retained as stored.
+    /// Not arc endpoints and not inputs of the ruled blend.
     pub scalars: [f64; 5],
     /// Profile members, in stream order.
     pub members: Vec<RevisionSkinMember>,
@@ -163,9 +168,11 @@ pub struct RevisionSkinEntry {
     pub auxiliaries: Vec<CurveId>,
     /// Integer serialized after the auxiliary curves.
     pub flag: i64,
-    /// Vector serialized after the flag. Not a length-bearing direction.
+    /// Vector serialized after the flag. Retained as stored. Not a length and
+    /// not an input of the ruled blend.
     pub vector: Vector3,
-    /// Double serialized after the vector. Not a length.
+    /// Double serialized after the vector. Retained as stored. Not a length
+    /// and not an input of the ruled blend.
     pub scalar: f64,
     /// Law formula. Only `null_law` is admitted for this record.
     pub formula: LawFormula,
@@ -173,9 +180,21 @@ pub struct RevisionSkinEntry {
 
 /// Revision-integer `skin_spl_sur` construction.
 ///
+/// When a member curve is an ellipse and both endpoints are present, the
+/// endpoints are that ellipse's radian interval: parameter 0 is the major-axis
+/// end, and the positive sense is the cross product of the ellipse normal and
+/// the major axis. The interval selects an arc of the ellipse. It is not the
+/// parameter of the member NURBS curve. Two such arcs, in section order, are
+/// the ruled blend of those arcs. At blend parameter `v` in `[0, 1]`, the
+/// point is `(1-v)` times the point at the same fraction of the first arc
+/// plus `v` times the point at that fraction of the second arc. The solved
+/// NURBS cache approximates that blend within the cache fit tolerance. The
+/// face carrier is the cache.
+///
 /// The three booleans are not the pre-revision surface enums. The five
-/// section doubles, the section vector, and the section double stay in the
-/// units stored in the record.
+/// section doubles, the section vector, the section double, and the optional
+/// member vector are retained as stored. They are not lengths, not the arc
+/// endpoints, and not inputs of the blend.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]

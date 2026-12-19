@@ -1438,7 +1438,9 @@ pub struct EmbeddedRevisionSkinMember {
     pub type_code: i64,
     /// Embedded profile curve.
     pub curve: NurbsCurve,
-    /// Two optional parameter endpoints of the profile curve.
+    /// Radian interval of an elliptical profile when both values are present.
+    /// Parameter 0 is the major-axis end. The positive sense is the cross
+    /// product of the ellipse normal and the major axis.
     pub endpoints: [Option<f64>; 2],
     /// Boolean serialized after the null pcurve sentinel.
     pub first_flag: bool,
@@ -1446,8 +1448,9 @@ pub struct EmbeddedRevisionSkinMember {
     pub asm_extension: Option<i64>,
     /// Revision constraint subdata.
     pub subdata: cadmpeg_ir::geometry::lofts::LoftSubdata,
-    /// Direction vector selected by the following boolean.
-    pub direction: Option<Vector3>,
+    /// Optional vector selected by a boolean. Retained as stored. Not an
+    /// input of the ruled blend.
+    pub vector: Option<Vector3>,
 }
 
 /// One section of a revision-integer `skin_spl_sur` record.
@@ -2945,7 +2948,7 @@ fn revision_skin_member(
         None
     };
     let subdata = loft_subdata_form(cur, true)?;
-    let direction = if cur.take_bool()? {
+    let vector = if cur.take_bool()? {
         let value = cur.take_vector3()?;
         Some(Vector3::new(value[0], value[1], value[2]))
     } else {
@@ -2958,7 +2961,7 @@ fn revision_skin_member(
         first_flag,
         asm_extension,
         subdata,
-        direction,
+        vector,
     })
 }
 
@@ -5688,7 +5691,7 @@ mod tests {
         assert_eq!(entry.members.len(), 1);
         assert_eq!(entry.members[0].asm_extension, Some(-1));
         assert_eq!(entry.members[0].type_code, 1);
-        assert!(entry.members[0].direction.is_none());
+        assert!(entry.members[0].vector.is_none());
 
         let without_extension = revision_skin_tokens(false);
         let earlier_decoded = procedural_surface_resolving_refs(&ctx, &without_extension, &earlier)

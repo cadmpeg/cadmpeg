@@ -2010,7 +2010,7 @@ fn emit_revision_skin_entry(
             first_flag: member.first_flag,
             asm_extension: member.asm_extension,
             subdata: member.subdata,
-            direction: member.direction,
+            vector: member.vector,
         });
     }
     let path = entry.path.map(|curve| {
