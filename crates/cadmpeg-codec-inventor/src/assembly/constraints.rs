@@ -362,7 +362,7 @@ pub(crate) fn inventory<'a>(
             ctx,
             segment.pair.token.as_str(),
             segment.pair.token.key(),
-            segment.registry.map_or(0, |join| join.version_major),
+            segment.registry.map(|join| join.version_major),
             table,
             epoch,
             &mut inventory,
@@ -419,27 +419,20 @@ struct Segment<'a> {
 }
 
 impl<'a> Segment<'a> {
-    /// The segment of `token` and major version `version` over `table`.
-    fn new(token: &str, version: u8, table: &RseRecordTable<'a>) -> Self {
+    /// The segment of `token` and major version `version` over `records`.
+    ///
+    /// A segment with no registry join stores no major version; its references
+    /// resolve as a current segment, index `n` to block ordinal `n - 1`, like
+    /// a segment absent from the major-version map of
+    /// [`RecordReferenceTargets::from_records`].
+    fn new(token: &str, version: Option<u8>, records: Vec<RecordRef<'a>>) -> Self {
         let mut targets = RecordReferenceTargets::default();
-        targets.add_segment(
-            token,
-            version,
-            table.records.iter().map(|record| record.ordinal),
-        );
-        let by_ordinal = table
-            .records
-            .iter()
-            .map(|record| {
-                (
-                    record.ordinal,
-                    RecordRef {
-                        ordinal: record.ordinal,
-                        type_id: record.type_id,
-                        payload: record.payload,
-                    },
-                )
-            })
+        if let Some(version) = version {
+            targets.add_segment(token, version, records.iter().map(|record| record.ordinal));
+        }
+        let by_ordinal = records
+            .into_iter()
+            .map(|record| (record.ordinal, record))
             .collect();
         Self {
             token: token.to_owned(),
@@ -458,12 +451,24 @@ fn read_segment<'a>(
     ctx: &DecodeContext<'a>,
     token: &str,
     token_key: &cadmpeg_ir::ids::IdentityKey,
-    version: u8,
+    version: Option<u8>,
     table: &RseRecordTable<'a>,
     epoch: Epoch,
     inventory: &mut ConstraintInventory<'a>,
 ) -> Result<(), CodecError> {
-    let segment = Segment::new(token, version, table);
+    let segment = Segment::new(
+        token,
+        version,
+        table
+            .records
+            .iter()
+            .map(|record| RecordRef {
+                ordinal: record.ordinal,
+                type_id: record.type_id,
+                payload: record.payload,
+            })
+            .collect(),
+    );
     // Pass 1: the node headers, with their references resolved.
     let mut partials = Vec::new();
     for record in &table.records {
@@ -1117,13 +1122,17 @@ fn parse_parameter(
 }
 
 /// Parses the geometry of a copy record. A copy whose type the reader does
-/// not decode stays unread.
+/// not decode stays unread. A tail-anchored copy stores its geometry in the
+/// last bytes of the record; the tail starts at or after the copy data
+/// offset, so a short record cannot overlap the header words with its
+/// geometry.
 fn parse_copy(
     type_id: [u8; 16],
     payload: View<'_>,
     epoch: Epoch,
 ) -> Result<GeometryCopy, CodecError> {
     let len = payload.window().len();
+    let data_offset = epoch.copy_data_offset();
     let triple = |offset: usize, field: &'static str| -> Result<[f64; 3], CodecError> {
         Ok([
             f64_at(payload, offset, field)?,
@@ -1132,9 +1141,9 @@ fn parse_copy(
         ])
     };
     if type_id == COPY_PLANE_TYPE {
-        if len < 72 {
+        if len < data_offset + 72 {
             return Err(CodecError::malformed(format_args!(
-                "Inventor plane copy is {len} bytes, expected at least 72"
+                "Inventor plane copy is {len} bytes, too short for its header and 72-byte tail"
             )));
         }
         Ok(GeometryCopy::Plane {
@@ -1165,9 +1174,9 @@ fn parse_copy(
         }
         Ok(GeometryCopy::Line { point, direction })
     } else if type_id == COPY_DIRECTION_TYPE {
-        if len < 24 {
+        if len < data_offset + 24 {
             return Err(CodecError::malformed(format_args!(
-                "Inventor direction copy is {len} bytes, expected at least 24"
+                "Inventor direction copy is {len} bytes, too short for its header and 24-byte tail"
             )));
         }
         Ok(GeometryCopy::Direction {
@@ -1191,9 +1200,9 @@ fn parse_copy(
         }
         Ok(GeometryCopy::Point { point })
     } else if type_id == COPY_CIRCLE_TYPE {
-        if len < 100 {
+        if len < data_offset + 100 {
             return Err(CodecError::malformed(format_args!(
-                "Inventor circle copy is {len} bytes, expected at least 100"
+                "Inventor circle copy is {len} bytes, too short for its header and 100-byte tail"
             )));
         }
         Ok(GeometryCopy::Circle {
@@ -1203,9 +1212,9 @@ fn parse_copy(
             radius: f64_at(payload, len - 28, "circle radius")?,
         })
     } else if type_id == COPY_CYLINDER_TYPE {
-        if len < 128 {
+        if len < data_offset + 128 {
             return Err(CodecError::malformed(format_args!(
-                "Inventor cylinder copy is {len} bytes, expected at least 128"
+                "Inventor cylinder copy is {len} bytes, too short for its header and 128-byte tail"
             )));
         }
         Ok(GeometryCopy::Cylinder {
@@ -1481,6 +1490,79 @@ mod tests {
         assert_eq!(value.value, 0.5);
         assert!(!node.has_limits());
         assert!(!node.suppressed());
+    }
+
+    #[test]
+    fn a_tail_anchored_copy_overlapping_its_header_is_refused() {
+        let epoch = Epoch::of(Some(22)).expect("epoch");
+        // The header of a major-22 copy ends at byte 38. A plane copy shorter
+        // than 38 + 72 would read its context word and trailing words as
+        // geometry.
+        let short = vec![0u8; 100];
+        assert!(parse_copy(COPY_PLANE_TYPE, View::over_retained(&short), epoch).is_err());
+        let short = vec![0u8; 60];
+        assert!(parse_copy(COPY_DIRECTION_TYPE, View::over_retained(&short), epoch).is_err());
+        let short = vec![0u8; 130];
+        assert!(parse_copy(COPY_CIRCLE_TYPE, View::over_retained(&short), epoch).is_err());
+        let short = vec![0u8; 160];
+        assert!(parse_copy(COPY_CYLINDER_TYPE, View::over_retained(&short), epoch).is_err());
+        // A copy whose tail starts exactly at the copy data offset is read.
+        let exact = vec![0u8; 38 + 24];
+        assert!(parse_copy(COPY_DIRECTION_TYPE, View::over_retained(&exact), epoch).is_ok());
+    }
+
+    #[test]
+    fn a_circle_copy_reads_its_radius_before_the_two_angles() {
+        let epoch = Epoch::of(Some(22)).expect("epoch");
+        // The last 100 bytes are the centre, the normal, the major direction,
+        // the radius, the start angle, the end angle, and a state word. The
+        // values differ so a shifted radius offset cannot pass.
+        let mut bytes = vec![0u8; 38 + 100];
+        let mut at = bytes.len() - 100;
+        for value in [
+            1.0f64, 2.0, 3.0, // centre
+            0.0, 0.0, 1.0, // normal
+            1.0, 0.0, 0.0, // major direction
+            2.5, // radius
+            -3.0, 3.0, // start and end angle
+        ] {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+            at += 8;
+        }
+        bytes[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
+        let GeometryCopy::Circle {
+            centre,
+            normal,
+            major,
+            radius,
+        } = parse_copy(COPY_CIRCLE_TYPE, View::over_retained(&bytes), epoch).expect("circle copy")
+        else {
+            panic!("circle copy expected")
+        };
+        assert_eq!(centre, [1.0, 2.0, 3.0]);
+        assert_eq!(normal, [0.0, 0.0, 1.0]);
+        assert_eq!(major, [1.0, 0.0, 0.0]);
+        assert_eq!(radius, 2.5);
+    }
+
+    #[test]
+    fn a_segment_without_a_registry_join_resolves_references_as_current() {
+        // Records at block ordinals 2, 5, and 9: the stored positions differ
+        // from the block ordinals.
+        let records = [2u32, 5, 9]
+            .map(|ordinal| RecordRef {
+                ordinal,
+                type_id: CONSTRAINT_SIDE_TYPE,
+                payload: View::over_retained(&[]),
+            })
+            .to_vec();
+        // A segment with no registry join resolves index 3 to block ordinal 2.
+        let segment = Segment::new("t", None, records.clone());
+        assert_eq!(segment.resolve(0x8000_0003), Some(2));
+        // A segment of major version 15 counts stored records: index 3 selects
+        // the third stored record, at block ordinal 9.
+        let counted = Segment::new("t", Some(15), records);
+        assert_eq!(counted.resolve(0x8000_0003), Some(9));
     }
 
     #[test]
