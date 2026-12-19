@@ -557,6 +557,9 @@ pub(crate) struct SketchProjection {
     /// lines, or one projected line and one projected circle, that both carry
     /// the stored point.
     pub(crate) unprojected_paired: usize,
+    /// Spline-point relations that stay native: the spline did not resolve
+    /// to a polynomial curve, or the point does not lie on that curve.
+    pub(crate) native_spline_points: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2261,31 +2264,37 @@ pub(crate) fn project(
         .collect::<HashSet<_>>();
     let mut relations = Vec::new();
     let mut projected_constraint_keys = HashSet::new();
+    let mut native_spline_points = 0usize;
     for constraint in &inventory.constraints {
-        if native_constraint_keys.contains(&(
+        let spline_point = matches!(
+            constraint.kind,
+            PmDcSketchConstraintKind::SplinePoint { .. }
+        );
+        let mut on_curve = false;
+        let key = (
             constraint.identity.segment_token.as_str(),
             constraint.identity.record_ordinal,
-        )) {
-            continue;
-        }
-        if raw_constraints
-            .get(&(
-                constraint.identity.segment_token.as_str(),
-                constraint.identity.record_ordinal,
-            ))
-            .and_then(Option::as_ref)
-            .is_some()
+        );
+        if !native_constraint_keys.contains(&key)
+            && raw_constraints.get(&key).and_then(Option::as_ref).is_some()
         {
             if let Some(projected) =
                 project_constraint(ctx, constraint, &read_by_key, &parameter_index, &axis_lines)
                     .transpose()?
             {
-                projected_constraint_keys.insert((
-                    constraint.identity.segment_token.as_str(),
-                    constraint.identity.record_ordinal,
-                ));
+                on_curve = spline_point
+                    && matches!(
+                        projected.relation.decision,
+                        read::RelationDecision::Coincident(_)
+                    );
+                projected_constraint_keys.insert(key);
                 relations.push(projected.relation);
             }
+        }
+        if spline_point && !on_curve {
+            native_spline_points = native_spline_points
+                .checked_add(1)
+                .ok_or_else(|| CodecError::malformed("Inventor spline-point count overflows"))?;
         }
     }
     let mut unresolved_constraints = inventory
@@ -2470,6 +2479,7 @@ pub(crate) fn project(
         assembly_face_entities: 0,
         assembly_face_constraints: 0,
         unprojected_paired,
+        native_spline_points,
     })
 }
 
@@ -2825,6 +2835,18 @@ pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bo
         || solver_hint(constraint)
 }
 
+/// Whether the point operand lies on the spline operand's resolved
+/// polynomial curve. Any other pair stays a native spline-point relation.
+fn point_on_resolved_spline(spline: &read::ReadEntity, point: &read::ReadEntity) -> bool {
+    let Some(PlanarCurve::Nurbs(curve)) = &spline.curve.planar else {
+        return false;
+    };
+    let Some(PlanarCurve::Point(position)) = &point.curve.planar else {
+        return false;
+    };
+    spline::point_lies_on_polynomial_spline(curve, position.get())
+}
+
 fn project_constraint(
     ctx: &DecodeContext<'_>,
     constraint: &PmDcSketchConstraint,
@@ -2870,7 +2892,9 @@ fn project_constraint(
     let (decision, orientation, members) = match constraint.kind {
         PmDcSketchConstraintKind::SplinePoint { spline, point } => {
             let members = [resolve(spline)?, resolve(point)?];
-            (
+            let decision = if point_on_resolved_spline(members[0], members[1]) {
+                read::RelationDecision::Coincident([members[0].id.clone(), members[1].id.clone()])
+            } else {
                 native(
                     cadmpeg_core::nonblank_literal!("spline_point"),
                     members,
@@ -2884,10 +2908,9 @@ fn project_constraint(
                         native_operand(constraint, cadmpeg_core::nonblank_literal!("point"), point),
                     ],
                     header_flags,
-                ),
-                None,
-                members,
-            )
+                )
+            };
+            (decision, None, members)
         }
         PmDcSketchConstraintKind::Coincident { first, second } => {
             let members = [resolve(first)?, resolve(second)?];
