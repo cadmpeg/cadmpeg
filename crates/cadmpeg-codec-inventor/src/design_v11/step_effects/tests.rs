@@ -32,10 +32,11 @@ fn feature_id(key: &str) -> FeatureId {
     FeatureId::mint(format!("inventor:design:feature#{key}")).expect("feature id")
 }
 
-/// Every feature that stays native either states its step's class as the
-/// option `inventor:step_effect` or reports `feature.step-effect-unclassified`.
+/// A feature that stays native states its step's class as the option
+/// `inventor:step_effect` exactly when the reader classified the step; a
+/// feature whose step is not classified carries no option.
 #[test]
-fn every_native_feature_states_a_class_or_reports_the_loss() {
+fn native_features_state_the_class_of_a_classified_step() {
     let keys = [
         "aaaaaaaaaaaaaaaaaaaaaaaa-0",
         "bbbbbbbbbbbbbbbbbbbbbbbb-1",
@@ -73,11 +74,10 @@ fn every_native_feature_states_a_class_or_reports_the_loss() {
     };
     let mut effects = BTreeMap::new();
     effects.insert(native_ref(keys[0]), StepEffect::ChangesSolid);
-    effects.insert(native_ref(keys[1]), StepEffect::Unclassified);
-    // keys[2] has no entry: the feature has no history state row.
+    // keys[1] and keys[2] have no entry: the reader did not classify their
+    // steps.
 
-    let mut losses = Vec::new();
-    project(&ctx, &mut ir, &effects, &mut losses).expect("step effects");
+    project(&ctx, &mut ir, &effects).expect("step effects");
 
     let option_key = cadmpeg_ir::codec_name!("inventor:step_effect");
     let stated = |key: &str| {
@@ -104,23 +104,6 @@ fn every_native_feature_states_a_class_or_reports_the_loss() {
     assert_eq!(stated(keys[1]), None);
     assert_eq!(stated(keys[2]), None);
 
-    for key in [keys[1], keys[2]] {
-        let id = feature_id(key);
-        assert!(
-            losses.iter().any(|note| {
-                note.code.local_code() == "feature.step-effect-unclassified"
-                    && note.message.contains(&id.to_string())
-            }),
-            "feature {key} is not charged"
-        );
-    }
-    assert!(
-        !losses
-            .iter()
-            .any(|note| note.message.contains(&feature_id(keys[0]).to_string())),
-        "the classified feature is charged"
-    );
-
     for feature in &ir.design.features {
         let native = match &feature.definition.operation {
             FeatureOperation::Native { native_options, .. }
@@ -129,12 +112,13 @@ fn every_native_feature_states_a_class_or_reports_the_loss() {
             }
             _ => continue,
         };
-        let charged = losses
-            .iter()
-            .any(|note| note.message.contains(&feature.id.to_string()));
-        assert!(
-            native || charged,
-            "feature {} is neither stated nor charged",
+        let classified = feature
+            .native_ref
+            .as_ref()
+            .is_some_and(|native| effects.contains_key(native.as_str()));
+        assert_eq!(
+            native, classified,
+            "feature {} states the option exactly when its step is classified",
             feature.id
         );
     }

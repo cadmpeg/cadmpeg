@@ -279,7 +279,7 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
     // A cap that pays for the reach of the state after the step and for the
     // version map of the state before it, but not for that state's reach.
     let effect = super::classify(&ctx, &closed, &records, &part_keys, 3).expect("classify");
-    assert_eq!(effect.get(feature), Some(&StepEffect::Unclassified));
+    assert_eq!(effect.get(feature), None);
 
     // A cap that pays for both reaches classifies the step.
     let effect = super::classify(&ctx, &closed, &records, &part_keys, 64).expect("classify");

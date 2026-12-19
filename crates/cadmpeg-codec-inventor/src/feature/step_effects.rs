@@ -7,7 +7,7 @@
 //! classifies the step of each joined feature from the records the step
 //! touched: the bulletin-board entries of the `state_after` state, read
 //! forward from `state_before`. The class is stated on the native feature
-//! as an option; a step the reader cannot read is charged as unclassified.
+//! as an option; a step the reader cannot read states no option.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::ControlFlow;
@@ -41,8 +41,6 @@ pub(crate) enum StepEffect {
     /// reader does not separate a step that only divides faces from a step
     /// that changes the shape.
     ChangesSolid,
-    /// The step could not be read or classified.
-    Unclassified,
 }
 
 impl StepEffect {
@@ -53,7 +51,6 @@ impl StepEffect {
             Self::MakesOrRemovesPartSolid => "makes-or-removes-part-solid",
             Self::NoPartSolidTouched => "no-part-solid-touched",
             Self::ChangesSolid => "changes-solid",
-            Self::Unclassified => "unclassified",
         }
     }
 }
@@ -208,9 +205,9 @@ fn decide_with_reach(
 }
 
 /// Classify the step of every joined feature. The map holds one entry per
-/// feature record, keyed by the feature's native record id; features whose
-/// step is not read hold [`StepEffect::Unclassified`]. `work_cap` bounds the
-/// work units each walk charges.
+/// feature whose step is read and classified, keyed by the feature's native
+/// record id; a feature whose step is not read has no entry.
+/// `work_cap` bounds the work units each walk charges.
 pub(crate) fn classify(
     ctx: &DecodeContext<'_>,
     closed: &Closed<'_>,
@@ -218,10 +215,7 @@ pub(crate) fn classify(
     part_keys: &HashSet<i64>,
     work_cap: usize,
 ) -> Result<BTreeMap<String, StepEffect>, CodecError> {
-    let mut out: BTreeMap<String, StepEffect> = records
-        .iter()
-        .map(|record| (record.feature.clone(), StepEffect::Unclassified))
-        .collect();
+    let mut out: BTreeMap<String, StepEffect> = BTreeMap::new();
     if part_keys.is_empty() {
         return Ok(out);
     }
