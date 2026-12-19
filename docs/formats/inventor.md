@@ -136,7 +136,7 @@ The solid bodies of the part are the kind-0 bodies. A body with a stated kind 0 
 
 The neutral model states no role for a body, so the reader keeps every stored body as a body of the model. A kind-3 body that the geometry states as a closed solid charges `topology.body-outside-final-solid`, because no neutral field separates it from the solid bodies of the part.
 
-The reader reads the kind for segment major versions 15 through 23 and 25 through 31. Segment major version 24 stores no read record grammar (DE-07 of the open items), and segment major versions 10 and 13 store the 27-byte descriptor of KE-06, which the reader does not read, so the parts of those versions state no kind.
+The reader reads the kind for segment major versions 15 through 31. Segment major versions 10 and 13 store the 27-byte descriptor of KE-06, which the reader does not read, so the parts of those versions state no kind.
 
 ## 6. OLE properties and preview
 
