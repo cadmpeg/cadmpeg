@@ -525,6 +525,27 @@ fn peer_booleans_use_the_stored_tool_order_without_a_target() {
 }
 
 #[test]
+fn a_boolean_with_a_feature_script_version_tag_still_decodes() {
+    let bytes = part_studio("derived", |document| {
+        document["features"][3] = feature(
+            "Cut",
+            "booleanBodies",
+            json!([
+                {"parameterId":"operationType","value":"UNION"},
+                {"parameterId":"tools","queries":[{"deterministicIds":["inserted","base"]}]},
+                {"parameterId":"keepTools","value":false},
+                {"parameterId":"asVersion","value":"V608_MERGE_FROM_TOOLS"},
+            ]),
+        );
+    });
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Cut");
+    assert_eq!(operation["kind"], "combine");
+    assert_eq!(operation["value"]["op"]["kind"], "join");
+    validate(result);
+}
+
+#[test]
 fn an_up_to_face_extrude_extends_and_translates_its_limit() {
     for flip in [false, true] {
         let bytes = part_studio("plate-fillet", |document| {

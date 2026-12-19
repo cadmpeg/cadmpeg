@@ -530,6 +530,7 @@ fn read_boolean<'a>(
                 | "offsetDistance"
                 | "oppositeDirection"
                 | "reFillet"
+                | "asVersion"
         ) {
             return Err(format!("Boolean parameter {key} is not supported yet"));
         }
