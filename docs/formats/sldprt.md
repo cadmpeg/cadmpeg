@@ -3934,6 +3934,18 @@ them, else the end caps. Where the caps it reads are such caps and the sketch's
 curves bound other regions too, the decoder picks the regions that the caps
 bound. Otherwise it keeps the pick of the whole sketch.
 
+Where the state holds no such cap, as for a cut through a wall, the side faces
+of the extrusion show its regions. A side face carries the role of a face swept
+from a sketch curve (`moFromSktEntSurfIdRep_c` 74 or `moFromSktEnt3IntSurfIdRep_c`
+83) with the extrusion's identifier and the curve's local identifier, which the
+sketch's identity records join to the curve. Where the curves that generate side
+faces of the extrusion in its own stored state form closed chains of whole curves
+that meet no other curve, and a region of the sketch that shares a curve with
+those chains is not bounded by them alone, the decoder picks the regions that
+the chains bound. A region that cuts or adds no material makes no side face,
+whether or not the extrusion takes it, so a region that shares no curve with the
+chains shows nothing, and the decoder then keeps the pick of the whole sketch.
+
 A single-face component selection that supplies only the source and local
 identity selects a face only when that pair has one distinct current target.
 Document, configuration, and mirror-plane selections use this rule. Earlier
