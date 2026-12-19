@@ -52,6 +52,7 @@ const OFFSET_TOLERANCE: f64 = 1e-4;
 /// The most a stored angle may exceed one half turn.
 const ANGLE_TOLERANCE: f64 = 1e-9;
 /// The most examples a loss note lists.
+// resource-cap: MAX_LOSS_EXAMPLES = 4
 const MAX_LOSS_EXAMPLES: usize = 3;
 
 /// One side with its placement and its turn bit, for the rule checks.
@@ -211,17 +212,36 @@ impl Rejection {
     }
 }
 
+/// A constraint kind with a neutral joint mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProjectedKind {
+    Mate,
+    Flush,
+    Angle,
+    Insert,
+}
+
+impl ProjectedKind {
+    /// The projected kind of a stored kind byte, when it has a mapping.
+    fn of(kind: u8) -> Option<Self> {
+        match kind {
+            KIND_MATE => Some(Self::Mate),
+            KIND_FLUSH => Some(Self::Flush),
+            KIND_ANGLE => Some(Self::Angle),
+            KIND_INSERT => Some(Self::Insert),
+            _ => None,
+        }
+    }
+}
+
 /// The joint of one constraint, or the reason it states none.
 fn joint(occurrences: &OccurrenceIndex, node: &ConstraintNode<'_>) -> Result<Feature, Failure> {
-    let kind = match node.kind {
-        KIND_MATE | KIND_FLUSH | KIND_ANGLE | KIND_INSERT => node.kind,
-        other => {
-            return Err(Rejection::new(
-                InventorLossCode::AssemblyConstraintKindNative,
-                format!("kind {other} has no neutral joint mapping"),
-            )
-            .into())
-        }
+    let Some(kind) = ProjectedKind::of(node.kind) else {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintKindNative,
+            format!("kind {} has no neutral joint mapping", node.kind),
+        )
+        .into());
     };
     if node.has_limits() {
         return Err(Rejection::new(
@@ -237,7 +257,7 @@ fn joint(occurrences: &OccurrenceIndex, node: &ConstraintNode<'_>) -> Result<Fea
         )
         .into());
     }
-    let unit = if kind == KIND_ANGLE {
+    let unit = if kind == ProjectedKind::Angle {
         ROLE_ANGLE
     } else {
         ROLE_LENGTH
@@ -272,11 +292,10 @@ fn joint(occurrences: &OccurrenceIndex, node: &ConstraintNode<'_>) -> Result<Fea
         ))
     })?;
     let (joint_kind, alignment) = match kind {
-        KIND_MATE => mate_pair(node, &placed, value.value),
-        KIND_FLUSH => plane_pair(node, &placed, value.value, true),
-        KIND_INSERT => insert_pair(node, &placed, value.value),
-        KIND_ANGLE => angle_pair(node, &placed, value.value),
-        _ => unreachable!("kind is gated above"),
+        ProjectedKind::Mate => mate_pair(node, &placed, value.value),
+        ProjectedKind::Flush => plane_pair(node, &placed, value.value, true),
+        ProjectedKind::Insert => insert_pair(node, &placed, value.value),
+        ProjectedKind::Angle => angle_pair(node, &placed, value.value),
     }?;
     feature(node, first, second, joint_kind, alignment).map_err(Failure::Error)
 }

@@ -136,8 +136,10 @@ pub(crate) const ROLE_UPPER: u16 = 2;
 pub(crate) const MM_PER_CM: f64 = 10.0;
 
 /// The most units a counted text of these records stores.
+// resource-cap: MAX_TEXT_UNITS = 2
 const MAX_TEXT_UNITS: usize = 256;
 /// The most references a counted list of these records stores.
+// resource-cap: MAX_LIST_REFERENCES = 2
 const MAX_LIST_REFERENCES: usize = 64;
 
 /// The field offsets of the constraint records of one save major version.
