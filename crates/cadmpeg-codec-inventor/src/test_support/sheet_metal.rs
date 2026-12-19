@@ -319,7 +319,7 @@ impl ContourFixture {
                     first_option: reference(23),
                     states: cadmpeg_ir::native::bytes::NativeBytes::new([1, 1, 1]),
                     second_option: reference(24),
-                    extension: reference(51),
+                    extension: Some(reference(51)),
                     value: 0,
                 },
             };
