@@ -1452,3 +1452,9 @@ or `external.member-missing`), projecting `RefTarget::External` against a
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable
 forward reference.
+
+### Malformed history records
+
+A `booleanScope` whose `queries` value is not a list stays native and charges
+`onshape/history.scope-malformed`. The reader does not select a default body
+scope for it.
