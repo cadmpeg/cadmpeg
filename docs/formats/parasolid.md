@@ -580,6 +580,15 @@ list is `n_entries, index_map_offset, next_block, entries[count]`. Its
 variable count precedes the XMT identity; `next_block` is independent of the
 counted entries. These node names correspond to types 70 and 74.
 
+The base GEOMETRIC_OWNER (type 141) list is `owner, next, previous,
+shared_geometry`. All four fields are status-framed pointers. `next` and
+`previous` target class 141. `owner` and `shared_geometry` target the
+geometry union, class 1003; neither field has a fixed surface, curve, or
+point type. These links do not contain a carrier payload. The links alone
+do not establish that the referenced geometry has transferred. The reader
+keeps the family loss and names each linked type that has no emitted point,
+surface, curve, or pcurve carrier, with separate owner and shared-link counts.
+
 The SWEPT_SURF (type 67) `owner` targets the SURFACE_OWNER union, pointer
 class 1007; it is not a fixed BODY reference. Its `sense` is positive `2b` or
 negative `2d`.
@@ -1378,6 +1387,12 @@ torus:    Y = A×X;  P = C_mm + (R + r·cos v)·(cos u · X + sin u · Y) + r·s
 **UV validation.** The first and last evaluated UV samples reproduce the term endpoints within `1e-6` mm.
 
 **Type-59 BLEND_BOUND (`0x003b`)** contains the XMT, five common-header references, sense, `boundary_index` (0/1), and `blend_surface_ref` to a BLEND_SURF construction surface. The optional `0xff` after the tag is an envelope escape. The typed source record retains every field, the escape form, and the inflated-stream offset. For participating support `A`, `B.support_refs[1 - boundary_index] == A`. `B.support_refs[boundary_index]` identifies the support that closes the blend rolling-ball law at the cap.
+
+The curve of a BLEND_BOUND is the boundary of its blend surface at
+`v = boundary_index`. For a solved NURBS cache clamped at `v = 0` and `v = 1`,
+the first or last control column, with its weights, is the exact boundary
+curve of that cache. The boundary curve has the cache's u degree, knots,
+and periodicity.
 
 ### 6.4 TRIMMED_CURVE (133) and SP_CURVE (137)
 

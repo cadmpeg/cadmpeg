@@ -575,6 +575,7 @@ struct DecodeState {
     /// tolerance each EDGE record states.
     chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
     completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders,
+    blend_boundaries: BlendBoundaries,
     record_provenance: bool,
 }
 
@@ -617,6 +618,13 @@ struct StreamCarriers {
 }
 
 impl StreamCarriers {
+    fn has_carrier(&self, id: u32) -> bool {
+        self.points_by_xmt.contains_key(&id)
+            || self.surfaces_by_xmt.contains_key(&id)
+            || self.curves_by_xmt.contains_key(&id)
+            || self.pcurves_by_xmt.contains_key(&id)
+    }
+
     /// The carrier maps the trim and surface-curve bindings read and extend.
     fn bindings(&mut self) -> CarrierBindings<'_> {
         CarrierBindings {
@@ -688,7 +696,7 @@ fn decode_parsed<'a>(
     mut parsed: ParsedStreams<'a>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let primary_facts: Vec<XtLoss> = parsed.primary_facts();
+    let mut primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
         annotations: AnnotationBuilder::new(),
@@ -707,6 +715,7 @@ fn decode_parsed<'a>(
         model_endpoint_witnesses: EndpointWitnesses::new(),
         support_uv_lane_geometry_exhausted: false,
         chart_edges: BTreeMap::new(),
+        blend_boundaries: BlendBoundaries::default(),
         completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
         record_provenance: host.hooks.record_provenance(),
     };
@@ -803,6 +812,7 @@ fn decode_parsed<'a>(
                     source_stream: StreamHandle::new(part_stream.name.clone()),
                 },
                 part_stream,
+                primary_facts.as_mut_slice(),
             )?;
         }
     }
@@ -985,6 +995,7 @@ fn decode_stream(
     budgets: &DecodeBudgets<'_>,
     pass: &StreamPass<'_, '_>,
     part_stream: &PartStream,
+    primary_facts: &mut [XtLoss],
 ) -> Result<(), CodecError> {
     // The stream projects into its own model, so every per-stream pass
     // scans only the stream's entities. The model joins the accumulated
@@ -1092,6 +1103,16 @@ fn decode_stream(
     settle_stream_carriers(state, pass, &mut carriers, &mut intersection_index)?;
     let stated_lanes =
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(&state.ir, procedural_start);
+    // An EDGE runs against a type-59 BLEND_BOUND curve whose common-header
+    // sense is `-` (§5.3), as it does against any other curve.
+    if let Some(primary) = parsed.primary(pass.si) {
+        carriers.reversed_curves.extend(
+            primary
+                .nodes()
+                .filter(|node| node.kind() == 59 && node.char("sense") == Some(b'-'))
+                .map(|node| node.index()),
+        );
+    }
     let (topology_projection, intersection_starts) = project_stream_topology(
         ctx,
         state,
@@ -1116,6 +1137,30 @@ fn decode_stream(
             (intersection_starts, &stated_lanes),
         )?;
     }
+    if let Some(primary) = parsed.primary(pass.si) {
+        collect_blend_boundaries(state, pass, &carriers, primary)?;
+        let boundaries: BTreeSet<_> = primary
+            .nodes()
+            .filter(|node| node.kind() == 59)
+            .map(|node| node.index())
+            .collect();
+        let missing = untransferred_owner_links(primary, |id| {
+            carriers.has_carrier(id) && !boundaries.contains(&id)
+        });
+        for fact in primary_facts.iter_mut() {
+            if let XtLoss::PrimaryFamilyUnread {
+                stream,
+                kind: 141,
+                untransferred_links,
+                ..
+            } = fact
+            {
+                if *stream == pass.si {
+                    untransferred_links.clone_from(&missing);
+                }
+            }
+        }
+    }
     retain_stream_record(state, pass, first_surface, first_curve)?;
     // A lane the stream's later passes completed copies to a
     // parameterization-equivalent side.
@@ -1134,6 +1179,265 @@ fn decode_stream(
     )?
     .unwrap_or_else(|never| match never {});
     Ok(())
+}
+
+fn blend_boundary_curve(
+    geometry: &SurfaceGeometry,
+    boundary: u16,
+) -> Option<cadmpeg_ir::geometry::nurbs::NurbsCurve> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+
+    let SolvedSurfaceGeometry::Nurbs(surface) = geometry.solved()? else {
+        return None;
+    };
+    let v = match boundary {
+        0 => 0,
+        1 => surface.v_count().checked_sub(1)?,
+        _ => return None,
+    };
+    let multiplicity = usize::try_from(surface.v_degree()).ok()?.checked_add(1)?;
+    let knots = surface.v_knots().as_slice();
+    if surface.v_periodic()
+        || !knots.get(..multiplicity)?.iter().all(|k| *k == 0.0)
+        || !knots
+            .get(knots.len().checked_sub(multiplicity)?..)?
+            .iter()
+            .all(|k| *k == 1.0)
+    {
+        return None;
+    }
+    let points = (0..surface.u_count())
+        .map(|u| surface.pole(u, v))
+        .collect::<Option<Vec<_>>>()?;
+    let weights = if surface.weight(0, v).is_some() {
+        Some(
+            (0..surface.u_count())
+                .map(|u| surface.weight(u, v))
+                .collect::<Option<Vec<_>>>()?,
+        )
+    } else {
+        None
+    };
+    let poles = NurbsPoles3::from_checked_lanes(points, weights).ok()?;
+    NurbsCurve::new(
+        surface.u_degree(),
+        surface.u_knots().clone(),
+        poles,
+        surface.u_periodic(),
+    )
+    .ok()
+}
+
+/// Blend boundaries waiting for the host's solved-cache completion pass.
+#[derive(Debug, Default)]
+pub struct BlendBoundaries(Vec<PendingBlendBoundary>);
+
+#[derive(Debug)]
+struct PendingBlendBoundary {
+    stream: usize,
+    surface: Option<SurfaceId>,
+    curve: CurveId,
+    boundary: u16,
+    source: StreamHandle,
+    offset: usize,
+    retained_stream: UnknownId,
+    links: [usize; 2],
+}
+
+fn collect_blend_boundaries(
+    state: &mut DecodeState,
+    pass: &StreamPass<'_, '_>,
+    carriers: &StreamCarriers,
+    primary: &crate::records::PrimaryRecords<'_>,
+) -> Result<(), CodecError> {
+    let host = pass.host;
+    let mut owner_links = BTreeMap::<u32, [usize; 2]>::new();
+    for owner in primary.nodes().filter(|node| node.kind() == 141) {
+        for (slot, role) in ["owner", "shared_geometry"].into_iter().enumerate() {
+            if let Some(target) = owner.pointer(role) {
+                owner_links.entry(target).or_default()[slot] += 1;
+            }
+        }
+    }
+    for bound in primary.nodes().filter(|node| node.kind() == 59) {
+        let links = owner_links.get(&bound.index()).copied().unwrap_or_default();
+        let surface = bound
+            .pointer("blend")
+            .filter(|xmt| {
+                pass.view
+                    .blend_surfaces
+                    .iter()
+                    .any(|blend| blend.xmt == *xmt)
+            })
+            .and_then(|xmt| carriers.surfaces_by_xmt.get(&xmt))
+            .cloned();
+        let curve = pass.scope.id_from_display_kind(
+            host.profiles.identity.kind(XtIdentityKind::UnresolvedCurve),
+            format_args!("unknown-{}", bound.index()),
+        )?;
+        let retained_stream = pass.container_scope.id_from_display_kind(
+            host.profiles.identity.kind(XtIdentityKind::RetainedStream),
+            pass.ordinal,
+        )?;
+        state.blend_boundaries.0.push(PendingBlendBoundary {
+            stream: pass.si,
+            surface,
+            curve,
+            boundary: bound.short("boundary").unwrap_or(u16::MAX),
+            source: pass.source_stream.clone(),
+            offset: bound.range().start,
+            retained_stream,
+            links,
+        });
+    }
+    Ok(())
+}
+
+/// Transfer blend boundaries after the host has completed its blend caches.
+pub fn complete_blend_boundaries(
+    ctx: &DecodeContext<'_>,
+    decode: &mut XtDecode,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
+
+    if decode.blend_boundaries.0.is_empty() {
+        return Ok(());
+    }
+    let mut consumers = BTreeSet::new();
+    let mut collect = |id: &str| {
+        consumers.insert(id.to_owned());
+        Ok(())
+    };
+    let geometry = &decode.ir.geometry;
+    geometry
+        .edges
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .coedges
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .pcurves
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .surfaces
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .procedural_curves
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .procedural_surfaces
+        .visit_identity_references(ctx, &mut collect)?;
+    for curve in &geometry.curves {
+        curve
+            .geometry
+            .visit_identity_references(ctx, &mut collect)?;
+    }
+    let surfaces: BTreeMap<_, _> = decode
+        .ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| (&surface.id, &surface.geometry))
+        .collect();
+    let mut curves: BTreeMap<_, _> = decode
+        .ir
+        .geometry
+        .curves
+        .iter_mut()
+        .map(|curve| (curve.id.clone(), curve))
+        .collect();
+    let mut transferred = BTreeMap::<usize, [usize; 2]>::new();
+    let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut decode.annotations));
+    for bound in std::mem::take(&mut decode.blend_boundaries).0 {
+        if !consumers.contains(bound.curve.as_str()) {
+            continue;
+        }
+        let Some(carrier) = curves.get_mut(&bound.curve) else {
+            continue;
+        };
+        if !matches!(
+            carrier.geometry.solved(),
+            Some(SolvedCurveGeometry::Unknown { .. })
+        ) {
+            continue;
+        }
+        let geometry = bound
+            .surface
+            .as_ref()
+            .and_then(|id| surfaces.get(id))
+            .and_then(|geometry| blend_boundary_curve(geometry, bound.boundary));
+        let Some(geometry) = geometry else {
+            continue;
+        };
+        annotations.note(
+            &bound.curve,
+            &bound.source,
+            cadmpeg_core::decode::u64_from_index(bound.offset),
+            Some("BLEND_BOUND"),
+        );
+        annotations.exactness(
+            &bound.curve,
+            crate::xt::policy::XtExactness::Derived.into_ir(),
+        );
+        for record in &mut decode.unknowns {
+            if record.id() == &bound.retained_stream {
+                record.links_mut().push(bound.curve.as_str().to_owned());
+            }
+        }
+        carrier.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry));
+        decode.stats.counts.nurbs_curves += 1;
+        let counts = transferred.entry(bound.stream).or_default();
+        for (count, links) in counts.iter_mut().zip(bound.links) {
+            *count += links;
+        }
+    }
+    for fact in &mut decode.losses.primary {
+        if let XtLoss::PrimaryFamilyUnread {
+            stream,
+            kind: 141,
+            untransferred_links,
+            ..
+        } = fact
+        {
+            if let Some(counts) = transferred.get(stream) {
+                for (role, kind, count) in untransferred_links.iter_mut() {
+                    if *kind == 59 {
+                        *count -= counts[usize::from(*role == "shared_geometry")];
+                    }
+                }
+                untransferred_links.retain(|(_, _, count)| *count != 0);
+            }
+        }
+    }
+    decode.annotations = annotations.build();
+    Ok(())
+}
+
+fn untransferred_owner_links(
+    primary: &crate::records::PrimaryRecords<'_>,
+    transferred: impl Fn(u32) -> bool,
+) -> Vec<(&'static str, u16, usize)> {
+    if !primary.nodes().any(|node| node.kind() == 141) {
+        return Vec::new();
+    }
+    let nodes: BTreeMap<_, _> = primary.nodes().map(|node| (node.index(), node)).collect();
+    let mut counts = BTreeMap::new();
+    for node in primary.nodes().filter(|node| node.kind() == 141) {
+        for role in ["owner", "shared_geometry"] {
+            let Some(id) = node.pointer(role).filter(|id| *id != 1) else {
+                continue;
+            };
+            let target = nodes.get(&id);
+            if !target.is_some_and(|node| transferred(node.index())) {
+                let kind = target.map_or(0, crate::records::primary::Node::kind);
+                *counts.entry((role, kind)).or_insert(0_usize) += 1;
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .map(|((role, kind), count)| (role, kind, count))
+        .collect()
 }
 
 /// Give up each NURBS or surface record of the stream that states no
@@ -3262,6 +3566,7 @@ fn finish_decode(
         support_uv_lane_geometry_exhausted,
         chart_edges,
         completed_rail_orders,
+        blend_boundaries,
         record_provenance,
     } = state;
     let DecodeBudgets {
@@ -3419,7 +3724,7 @@ fn finish_decode(
         adaptive_geometry_exhausted: adaptive_geometry_budget.exhausted(),
         lane_attempts,
     };
-    Ok(Ok(XtDecode {
+    let mut decoded = XtDecode {
         ir,
         annotations,
         unknowns,
@@ -3436,7 +3741,12 @@ fn finish_decode(
         parts: Some(parts),
         chart_edges,
         completed_rail_orders,
-    }))
+        blend_boundaries,
+    };
+    if !host.hooks.completes_boundaries() {
+        complete_blend_boundaries(ctx, &mut decoded)?;
+    }
+    Ok(Ok(decoded))
 }
 
 /// States the document tolerances of `ir` from the `res_linear` its held
