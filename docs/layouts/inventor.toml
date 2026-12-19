@@ -3038,10 +3038,10 @@ anchor = "transition_radius u32"
 name = "pm_dc_sheet_metal_style_operand_prefix_legacy"
 kind = "byte"
 section = "13.5"
-anchor = "segment major versions 20, 23, and 25"
+anchor = "segment major versions 20, 21, 23, 25, 26, and 27"
 size = 86
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs"
-note = "Prefix of the segment-major-20, segment-major-23, and segment-major-25 sheet-metal style record; the record continues after this prefix."
+note = "Prefix of the segment-major-20, segment-major-21, segment-major-23, segment-major-25, segment-major-26, and segment-major-27 sheet-metal style record; the record continues after this prefix."
 
 [[record.field]]
 name = "prefix"
@@ -3145,10 +3145,10 @@ anchor = "transition_radius u32"
 name = "pm_dc_sheet_metal_style_operand_prefix_v19"
 kind = "byte"
 section = "13.5"
-anchor = "For PmDc segment major version 19"
+anchor = "For PmDc segment major versions 17, 18, and 19"
 size = 106
 parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs"
-note = "Prefix of the segment-major-19 sheet-metal style record; the record continues after this prefix."
+note = "Prefix of the segment-major-17, segment-major-18, and segment-major-19 sheet-metal style record; the record continues after this prefix."
 
 [[record.field]]
 name = "prefix"

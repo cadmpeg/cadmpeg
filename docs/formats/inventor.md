@@ -1795,7 +1795,7 @@ transition_form u32
 transition_radius u32
 ```
 
-For PmDc segment major versions 20, 23, and 25, the same operand sequence has `prefix bytes[26]` in place of `prefix bytes[30]`. For PmDc segment major version 19, the same operand sequence has `prefix bytes[26]` in place of `prefix bytes[30]` and `values u32[8]` in place of `values u32[3]`. The operand prefix ends after `transition_radius`; the record continues with a suffix.
+For PmDc segment major versions 20, 21, 23, 25, 26, and 27, the same operand sequence has `prefix bytes[26]` in place of `prefix bytes[30]`. For PmDc segment major versions 17, 18, and 19, the same operand sequence has `prefix bytes[26]` in place of `prefix bytes[30]` and `values u32[8]` in place of `values u32[3]`. The operand prefix ends after `transition_radius`; the record continues with a suffix. A segment major version other than 17 through 21, 23, and 25 through 31 has no style operand layout.
 
 The length operands reference the parameters `Thickness`, `BendRadius`, `BendReliefWidth`, `BendReliefDepth`, `CornerReliefSize`, `SeamGap`, `MinimumRemnant`, and `TransitionRadius`. The relief-form references select type `720c3e2bd311976060007aa99dccefb0`. The transition-form reference selects type `07a66130d4118895600053aa9dccefb0`. The option references a Boolean. Enumeration identity includes both `type_value` and `value`; equal values in distinct types do not identify equal forms. A length formula that consists of a parameter-reference expression to the style operand uses that style parameter. A literal expression is an explicit length operand, including when its evaluated value equals the style parameter.
 
