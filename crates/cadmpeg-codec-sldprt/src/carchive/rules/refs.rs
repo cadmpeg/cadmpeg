@@ -508,6 +508,9 @@ pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>,
         .then_some((refs, q + PMARK_GUID_REFS_TAIL))
 }
 
+/// How far the words of a derived feature reference's feature can run before its `moFR_c`.
+const DERIVED_FIELDS_REACH: usize = 256;
+
 /// `moDerivedFeatRef_w`: a feature of the source part of a derived part, its `moFR_c`, a u32 and
 /// the feature's data object.
 pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
@@ -515,9 +518,19 @@ pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
     if r.ffs(r.p, 4) && isclass(r, r.p + 4, &["moFR_c"])? {
         // i32 `-1` after the feature's component.
         r.skip(4);
+    } else if let Some(at) = (r.p..r.p + DERIVED_FIELDS_REACH)
+        .find(|&q| r.ffs(q, 4) && isclass(r, q + 4, &["moFR_c"]).unwrap_or(false))
+        .filter(|&at| !(r.p..at).any(|q| objat(r, q)))
+    {
+        // The feature's words and handle block, which end with i32 `-1`, before its `moFR_c`.
+        r.p = at + 4;
     }
     let fr = r.ptr(Some(&["moFR_c"]))?;
     let word = r.u32()?;
+    if r.zeros(r.p, 2) && objat(r, r.p + 2) {
+        // u16 `0` before the feature's data object.
+        r.skip(2);
+    }
     let data = r.ptr(None)?;
     Ok(V::map([
         ("feature", V::from(feature)),

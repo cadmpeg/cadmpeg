@@ -50,6 +50,7 @@ pub(crate) fn scaled_sweep_document(
     let end = body.len();
     body.resize(end + 632, 0);
     let mut classes = SKETCH_CLASSES.to_vec();
+    let double_form = u16::try_from(classes.len()).unwrap();
     classes.push("Double Value Object");
     if let Some(scales) = scales {
         for (index, (offset, value)) in [600, 628].into_iter().zip(scales).enumerate() {
@@ -57,7 +58,7 @@ pub(crate) fn scaled_sweep_document(
             body[end + offset..end + offset + 4].copy_from_slice(&id.to_le_bytes());
             extra.push(super::Object {
                 id,
-                form: 14,
+                form: double_form,
                 flags: 0,
                 body: value.to_le_bytes().to_vec(),
             });

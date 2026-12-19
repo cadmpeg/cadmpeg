@@ -482,6 +482,66 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
     }
 }
 
+fn with_face(surface: &Value) -> Vec<u8> {
+    let parameters = json!([
+        query("entities", "opening"), {"parameterId":"deleteFaceType","value":"HEAL"}
+    ]);
+    review::edit(&bundle("deleteFace", &parameters), |path, value| {
+        if path.ends_with("bodydetails/2.json") {
+            value["bodies"][0]["faces"] =
+                json!([{"id":"opening","loops":[],"surface":surface.clone()}]);
+        }
+    })
+}
+
+fn face_pick(bytes: &[u8]) -> Value {
+    let result = review::decode(bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    operation["value"]["faces"]["picks"]["value"][0].clone()
+}
+
+#[test]
+fn plane_face_witness_is_its_origin_and_normal_in_millimetres() {
+    let pick = face_pick(&with_face(&json!({"type":"PLANE",
+        "origin":{"x":0.0,"y":0.0,"z":0.002},"normal":{"x":0.0,"y":0.0,"z":1.0}})));
+    assert_eq!(pick["witness"]["point"], json!({"x":0.0,"y":0.0,"z":2.0}));
+    assert_eq!(
+        pick["witness"]["direction"],
+        json!({"x":0.0,"y":0.0,"z":1.0})
+    );
+    assert!(pick["witness"].get("surface").is_none());
+}
+
+#[test]
+fn cylinder_axis_assumption_supplies_the_witness_direction() {
+    let bytes = with_face(&json!({"type":"CYLINDER","radius":0.001,
+        "origin":{"x":0.001,"y":0.0,"z":0.0},"axis":{"x":0.0,"y":0.0,"z":2.0}}));
+    let result = review::decode(&bytes);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::CylinderAxisAssumed.matches(loss)));
+    let pick = face_pick(&bytes);
+    assert_eq!(pick["witness"]["point"], json!({"x":1.0,"y":0.0,"z":0.0}));
+    assert_eq!(
+        pick["witness"]["direction"],
+        json!({"x":0.0,"y":0.0,"z":1.0})
+    );
+}
+
+#[test]
+fn unsupported_face_surface_has_no_witness_and_no_loss() {
+    let supported = review::decode(&with_face(&json!({"type":"PLANE",
+        "origin":{"x":0.0,"y":0.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}})));
+    let other = review::decode(&with_face(&json!({"type":"TORUS",
+        "origin":{"x":0.0,"y":0.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}})));
+    let operation = review::design_operation(other.ir(), "Corner round");
+    let pick = &operation["value"]["faces"]["picks"]["value"][0];
+    assert!(pick.get("witness").is_none());
+    assert_eq!(supported.report().losses.len(), other.report().losses.len());
+}
+
 #[test]
 fn split_part_one_side_charges_the_assumed_front_side() {
     for stated in [false, true] {
@@ -822,6 +882,126 @@ fn circular_feature_pattern_refusals_preserve_native_parameters() {
         }
         review::validate(result);
     }
+}
+
+#[test]
+fn linear_feature_pattern_directions_and_refusals() {
+    for (second, reversed, direction, seed, kind, reason) in [
+        (false, false, "upright", "Plate", "FEATURE", None),
+        (true, false, "upright", "Plate", "FEATURE", None),
+        (false, true, "upright", "Plate", "FEATURE", None),
+        (
+            false,
+            false,
+            "missing",
+            "Plate",
+            "FEATURE",
+            Some("directionOne"),
+        ),
+        (
+            false,
+            false,
+            "upright",
+            "missing",
+            "FEATURE",
+            Some("missing"),
+        ),
+    ] {
+        let parameters = json!([
+            {"btType":"BTMParameterEnum-145","parameterId":"patternType","value":kind},
+            {"btType":"BTMParameterFeatureList-1749","parameterId":"instanceFunction","featureIds":[seed]},
+            query("directionOne", direction),
+            {"parameterId":"distance","expression":"8 mm"},
+            {"parameterId":"instanceCount","expression":"4"},
+            {"parameterId":"oppositeDirection","value":reversed},
+            {"parameterId":"hasSecondDir","value":second},
+            query("directionTwo", "upright"),
+            {"parameterId":"distanceTwo","expression":"16 mm"},
+            {"parameterId":"instanceCountTwo","expression":"2"},
+            {"parameterId":"oppositeDirectionTwo","value":false}
+        ]);
+        let result = review::decode(&bundle("linearPattern", &parameters));
+        let op = review::design_operation(result.ir(), "Corner round");
+        if let Some(reason) = reason {
+            assert_eq!(op["kind"], "unresolved");
+            assert!(result.report().losses.iter().any(|loss| {
+                loss.message.contains(reason)
+                    && (reason != "directionOne"
+                        || loss.code.to_string() == "onshape/history.design-operation-unresolved")
+            }));
+        } else {
+            assert_eq!(op["kind"], "pattern", "{:?}", result.report().losses);
+            assert_eq!(op["value"]["seeds"]["kind"], "features");
+            let layout = &op["value"]["layout"]["value"];
+            assert_eq!(
+                layout["first"]["direction"]["inputs"][0]["reversed"],
+                reversed
+            );
+            assert_eq!(
+                layout["first"]["direction"]["resolved"],
+                json!({"x":0.0,"y":0.0,"z":1.0})
+            );
+            assert_eq!(!layout["second"].is_null(), second);
+        }
+        review::validate(result);
+    }
+}
+
+#[test]
+
+fn cylinder_without_axis_charges_loss_and_has_no_direction() {
+    let bytes = with_face(&json!({"type":"CYLINDER","radius":0.001,
+        "origin":{"x":0.001,"y":0.0,"z":0.0},
+        "normal":{"x":0.0,"y":0.0,"z":1.0}}));
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    let pick = &operation["value"]["faces"]["picks"]["value"][0];
+    assert!(pick["witness"].get("direction").is_none());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::CylinderAxisMissing.matches(loss)));
+}
+
+#[test]
+fn sheet_metal_unfold_fixed_face_has_an_input_witness() {
+    sheet_metal_face_witness("sheetMetalUnfold", "holdEntity", true);
+}
+
+#[test]
+fn sheet_metal_refold_selected_face_has_an_input_witness() {
+    sheet_metal_face_witness("sheetMetalRefold", "toRefold", false);
+}
+
+fn sheet_metal_face_witness(kind: &str, key: &str, unfold: bool) {
+    let bytes = review::edit(
+        &with_face(&json!({"type":"PLANE",
+            "origin":{"x":0.0,"y":0.0,"z":0.002},
+            "normal":{"x":0.0,"y":0.0,"z":1.0}})),
+        |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"][2]["featureType"] = json!(kind);
+                value["features"][2]["parameters"] = if unfold {
+                    json!([query(key, "opening"), {"parameterId":"unfoldAll","value":true}])
+                } else {
+                    json!([query(key, "opening")])
+                };
+            }
+        },
+    );
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(operation["kind"], "sheet_metal");
+    let value = &operation["value"]["kind"]["value"];
+    let selection = if unfold {
+        &value["fixed"]
+    } else {
+        &value["bends"]
+    };
+    let witness = &selection["picks"]["value"][0]["witness"];
+    assert_eq!(witness["point"], json!({"x":0.0,"y":0.0,"z":2.0}));
+    assert_eq!(witness["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
 }
 
 #[test]

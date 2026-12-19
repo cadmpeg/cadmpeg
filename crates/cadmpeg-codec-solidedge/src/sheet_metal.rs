@@ -358,8 +358,13 @@ fn wall(
     ir: &CadIr,
     id: &FeatureId,
 ) -> Result<FeatureOperation, String> {
+    let profile = end
+        .checked_add(crate::sketches::PROFILE_AFTER_NAME)
+        .and_then(|at| View::u32_le_at(object.bytes, at))
+        .ok_or_else(|| "the profile slot does not read".to_owned())?;
+    let sketch = crate::sketches::stated_sketch(ir, id, profile, "base tab")?;
     let profile =
-        profile_of(ir, id).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
+        profile_of(ir, &sketch).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;
     let thickness = double_slot(
         cluster,
         types,

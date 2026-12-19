@@ -89,6 +89,41 @@ fn a_named_plane_record_follows_a_reference_plane() {
 }
 
 #[test]
+fn a_named_plane_record_can_follow_a_null_pointer_or_a_converted_entity() {
+    use crate::carchive::reader::Ptr;
+    let object = |class: &str| Ptr::Obj {
+        class: class.into(),
+        value: V::None,
+    };
+    assert!(super::bare_plane_owner(&Ptr::Null));
+    assert!(super::bare_plane_owner(&object("sgExtEnt_c")));
+    assert!(!super::bare_plane_owner(&object("moCompRefPlane_c")));
+}
+
+/// A converted face's handle tail: twelve zero bytes, sixteen further bytes and the three i32
+/// `-12345`.
+fn extent_face_tail() -> Vec<u8> {
+    let mut bytes = vec![0; 12];
+    bytes.push(0x6f);
+    bytes.resize(28, 0);
+    bytes.extend_from_slice(&M12345);
+    bytes
+}
+
+#[test]
+fn a_converted_face_tail_starts_two_bytes_before_the_face_end() {
+    let bytes = extent_face_tail();
+    with_reader(&bytes, |r| {
+        assert!(super::extent_face_tail_at(r, 2));
+        assert!(!super::extent_face_tail_at(r, 0));
+        assert!(!super::extent_face_tail_at(r, 3));
+    });
+    let mut bytes = extent_face_tail();
+    bytes[4] = 1;
+    with_reader(&bytes, |r| assert!(!super::extent_face_tail_at(r, 2)));
+}
+
+#[test]
 fn a_named_plane_record_follows_a_null_pointer() {
     let mut bytes = plane_record_head(0x100);
     bytes[0] = 5;
@@ -1358,6 +1393,85 @@ fn a_point_handle_tail_can_end_with_a_zero_word() {
     };
     assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
     assert_eq!(reader.p, end);
+}
+
+/// Reads the end of a dimension tail at the start of `bytes` under the class map `known`.
+fn tail_handle_end_of(bytes: &[u8], known: &[(u32, &str)]) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let known = known
+        .iter()
+        .map(|&(index, name)| (index, Arc::<str>::from(name)))
+        .collect();
+    let reader = Reader::new(&ctx, bytes, 0, known, 8, Some(18000));
+    super::tail_handle_end(&reader).expect("the tail reads")
+}
+
+/// A dimension tail's three u16 and u16 `0`, then `handle`, the handle's ten bytes and `zeros`
+/// zero bytes.
+fn tail_with_handle(handle: &[u8], zeros: usize) -> Vec<u8> {
+    let mut bytes = vec![1, 0, 1, 0, 1, 0, 0, 0];
+    bytes.extend_from_slice(handle);
+    bytes.extend_from_slice(&[0, 0, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    bytes.extend(vec![0; zeros]);
+    bytes
+}
+
+#[test]
+fn a_dimension_tail_can_end_with_a_declared_plane_handle_and_zero_bytes() {
+    let mut bytes = tail_with_handle(
+        &crate::test_support::carchive::declaration("sg3DPlaneHandle"),
+        26,
+    );
+    let end = bytes.len();
+    bytes.extend(crate::test_support::carchive::declaration(
+        "sgPntPntVertDist",
+    ));
+    assert_eq!(tail_handle_end_of(&bytes, &[]), Some(end));
+}
+
+#[test]
+fn a_dimension_tail_can_end_with_a_tagged_plane_handle_and_zero_bytes() {
+    let mut bytes = tail_with_handle(&0x8003_u16.to_le_bytes(), 24);
+    let end = bytes.len();
+    bytes.extend(0x8005_u16.to_le_bytes());
+    let known = [(3, "sg3DPlaneHandle"), (5, "sgPntPntDist")];
+    assert_eq!(tail_handle_end_of(&bytes, &known), Some(end));
+}
+
+#[test]
+fn a_dimension_tail_with_another_object_after_its_words_has_no_handle_end() {
+    let mut bytes = tail_with_handle(&0x8003_u16.to_le_bytes(), 24);
+    bytes.extend(0x8005_u16.to_le_bytes());
+    let known = [(3, "moCompFace_c"), (5, "sgPntPntDist")];
+    assert_eq!(tail_handle_end_of(&bytes, &known), None);
+}
+
+/// A point handle's tail can end, after the point, with zero bytes up to the stream's end.
+#[test]
+fn a_point_handle_tail_can_end_with_zero_bytes_at_the_stream_end() {
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[1, 0]);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&M12345);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&18000_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 12]);
+    bytes.extend_from_slice(&[0xff; 4]);
+    put_f64s(&mut bytes, &[0.015, 0.015, -0.022]);
+    bytes.extend_from_slice(&[0; 6]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(18000));
+    let tail = cseh_tail(&mut reader, false).expect("the tail reads");
+    let V::List(items) = tail else {
+        panic!("a list");
+    };
+    assert_eq!(items.get(1).and_then(V::as_list).map(<[V]>::len), Some(3));
+    assert_eq!(reader.p, bytes.len());
 }
 
 mod reference_curve;

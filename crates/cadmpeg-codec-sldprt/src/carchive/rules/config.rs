@@ -1122,6 +1122,13 @@ pub(crate) fn threadrefmgr(r: &mut Reader<'_>) -> Res<V> {
     } else {
         (r.u32()?, r.u32()?)
     };
+    if isclass(r, r.p + 4, &["moDervPartCTRefEntHolder_c"])? {
+        // A derived part's holders of its source threads' entities: a u32 count and the holders.
+        let holders = r.u32()?;
+        for _ in 0..holders {
+            r.ptr(Some(&["moDervPartCTRefEntHolder_c"]))?;
+        }
+    }
     if b != 0 || n != 0 {
         let Some(end) = r.find(EXPLODED_VIEW_DECLARATION, r.p, r.len()) else {
             return Err(bad(format!("thread reference manager: {b} {n} records")));
@@ -1129,6 +1136,26 @@ pub(crate) fn threadrefmgr(r: &mut Reader<'_>) -> Res<V> {
         r.p = end;
     }
     Ok(V::from(n))
+}
+
+/// The zero bytes after the identity hops of a `moDervPartCTRefEntHolder_c`.
+const THREAD_HOLDER_ZEROS: usize = 8;
+
+/// `moDervPartCTRefEntHolder_c`: a u32, the identity hops of a source thread entity
+/// (`moDerivedSurfIdRep_c` objects), eight zero bytes and two u32.
+pub(crate) fn thread_holder(r: &mut Reader<'_>) -> Res<V> {
+    let entity = r.u32()?;
+    let mut hops = Vec::new();
+    while isclass(r, r.p, &["moDerivedSurfIdRep_c"])? {
+        hops.push(V::from(r.ptr(None)?));
+    }
+    r.expect_zeros(THREAD_HOLDER_ZEROS, "thread holder zero bytes")?;
+    let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
+    Ok(V::map([
+        ("entity", V::from(entity)),
+        ("hops", V::List(hops)),
+        ("words", V::List(words)),
+    ]))
 }
 
 /// The bytes of a `moAssemblyTimings_c` body.

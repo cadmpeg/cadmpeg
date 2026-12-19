@@ -196,30 +196,32 @@ def check(path: Path) -> list[str]:
     lines = path.read_text(encoding="utf-8").split("\n")
 
     for number, text in enumerate(lines, 1):
-        for spec, line_number in LINE_REFERENCE.findall(text):
-            failures.append(
-                f"{label(path)}:{number}: line reference `{spec}:{line_number}`; "
-                f"cite the section number and the paragraph start instead"
-            )
-
-        for spec, section, name, phrase in REFERENCE.findall(text):
-            target = DOCS / spec
-            if not target.exists():
-                failures.append(f"{label(path)}:{number}: no file {spec}")
-                continue
-            if spec not in specs:
-                specs[spec] = section_bodies(target.read_text(encoding="utf-8").split("\n"))
-            body = specs[spec].get(section)
-            if body is None:
-                failures.append(f"{label(path)}:{number}: {spec} has no section §{section}")
-                continue
-            anchor = name or phrase
-            found = count_matches(body, name or None, phrase or None)
-            if found != 1:
+        if ".md" in text:
+            for spec, line_number in LINE_REFERENCE.findall(text):
                 failures.append(
-                    f"{label(path)}:{number}: {spec} §{section} {anchor!r} "
-                    f"selects {found} paragraphs; expected 1"
+                    f"{label(path)}:{number}: line reference `{spec}:{line_number}`; "
+                    f"cite the section number and the paragraph start instead"
                 )
+
+            if "§" in text:
+                for spec, section, name, phrase in REFERENCE.findall(text):
+                    target = DOCS / spec
+                    if not target.exists():
+                        failures.append(f"{label(path)}:{number}: no file {spec}")
+                        continue
+                    if spec not in specs:
+                        specs[spec] = section_bodies(target.read_text(encoding="utf-8").split("\n"))
+                    body = specs[spec].get(section)
+                    if body is None:
+                        failures.append(f"{label(path)}:{number}: {spec} has no section §{section}")
+                        continue
+                    anchor = name or phrase
+                    found = count_matches(body, name or None, phrase or None)
+                    if found != 1:
+                        failures.append(
+                            f"{label(path)}:{number}: {spec} §{section} {anchor!r} "
+                            f"selects {found} paragraphs; expected 1"
+                        )
 
     failures.extend(check_schema(path, lines))
     return failures
@@ -254,7 +256,12 @@ def check_citations(documents: list[Path]) -> list[str]:
             named = set(OPEN_ITEMS_NAME.findall(text)) & headings.keys()
             default = named.pop() if len(named) == 1 else None
         for number, line in enumerate(text.split("\n"), 1):
-            mentions = [(match.start(), match.group()) for match in OPEN_ITEMS_NAME.finditer(line)]
+            if "-" not in line:
+                continue
+            mentions = (
+                [(match.start(), match.group()) for match in OPEN_ITEMS_NAME.finditer(line)]
+                if "-open-items.md" in line else []
+            )
             for citation in CITATION.finditer(line):
                 after = NAMED_AFTER.match(line, citation.end())
                 before = [name for start, name in mentions if start < citation.start()]

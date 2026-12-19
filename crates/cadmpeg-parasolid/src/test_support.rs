@@ -11,6 +11,7 @@ pub mod parasolid;
 pub mod pcurve;
 pub mod polyline;
 pub mod replay;
+pub mod sequence;
 pub mod test_pmarks;
 pub mod transmit;
 pub mod world;

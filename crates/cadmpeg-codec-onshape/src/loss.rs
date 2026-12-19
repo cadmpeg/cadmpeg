@@ -55,14 +55,18 @@ pub(super) enum OnshapeLossCode {
     FilletEndRadiusAssumed,
     FilletCrossSectionAssumed,
     SplitSideAssumed,
+    HelixFaceFrameAssumed,
     ParameterExpressionText,
     EmptyMember,
     SketchGeometryNotSupported,
     SnapshotUnreadable,
     SnapshotInputStateAssumed,
+    ScopeMalformed,
     RecordMalformed,
     MemberUnreadable,
     EdgeGeometryUnsampled,
+    CylinderAxisMissing,
+    CylinderAxisAssumed,
     StepUnreadable,
     StepTextUnavailable,
     RollbackUnread,
@@ -134,13 +138,17 @@ impl OnshapeLossCode {
             Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
             Self::FilletCrossSectionAssumed => "history.fillet-cross-section-assumed",
             Self::SplitSideAssumed => "history.split-side-assumed",
+            Self::HelixFaceFrameAssumed => "history.helix-face-frame-assumed",
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
             Self::SketchGeometryNotSupported => "sketch.geometry-not-supported",
             Self::SnapshotUnreadable => "snapshot.unreadable",
             Self::SnapshotInputStateAssumed => "snapshot.input-state-assumed",
+            Self::ScopeMalformed => "history.scope-malformed",
             Self::RecordMalformed => "record.malformed",
             Self::MemberUnreadable => "member.unreadable",
+            Self::CylinderAxisAssumed => "topology.cylinder-axis-assumed",
+            Self::CylinderAxisMissing => "topology.cylinder-axis-missing",
             Self::EdgeGeometryUnsampled => "topology.edge-geometry-unsampled",
             Self::StepUnreadable => "step.unreadable",
             Self::StepTextUnavailable => "step.source-text-unavailable",
@@ -214,6 +222,10 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::RegionQueryEmpty.code(),
             "sketch.region-query-empty"
+        );
+        assert_eq!(
+            OnshapeLossCode::HelixFaceFrameAssumed.code(),
+            "history.helix-face-frame-assumed"
         );
     }
 }

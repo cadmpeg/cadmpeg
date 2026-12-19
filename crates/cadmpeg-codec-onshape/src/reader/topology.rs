@@ -98,11 +98,33 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) vertices: Option<[String; 2]>,
 }
 
+/// A cylindrical face of a stored state, in millimetres. `low` and `high` are the
+/// axial extent of the face boundary from `origin` along `axis`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::reader) struct Cylinder {
+    pub(in crate::reader) origin: [f64; 3],
+    pub(in crate::reader) axis: [f64; 3],
+    pub(in crate::reader) radius: f64,
+    pub(in crate::reader) low: f64,
+    pub(in crate::reader) high: f64,
+}
+
+/// The analytic frame of one face of a stored state, in millimetres: a point
+/// of its surface and the direction that fixes its orientation. A plane gives
+/// its origin and normal; a cylinder gives a point of its axis and the axis.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct FaceSample {
+    pub(in crate::reader) face: String,
+    pub(in crate::reader) origin: [f64; 3],
+    pub(in crate::reader) direction: [f64; 3],
+}
+
 /// The stored state before one feature.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
+    pub(in crate::reader) faces: Vec<FaceSample>,
 }
 
 pub(crate) struct State {
@@ -327,6 +349,14 @@ impl<'a> Inputs<'a> {
         }
     }
 
+    /// The position and record of the feature `native`.
+    pub(in crate::reader) fn feature_record(&self, native: &str) -> Option<(usize, &Value)> {
+        self.features
+            .iter()
+            .enumerate()
+            .find(|(_, feature)| feature.get("featureId").and_then(Value::as_str) == Some(native))
+    }
+
     /// The stored attachment of the first sketch that lies on the plane feature `plane`.
     pub(crate) fn plane_sketch_attachment(&self, plane: &str) -> Mapping<Option<Value>> {
         for feature in self.features {
@@ -442,12 +472,7 @@ impl<'a> Inputs<'a> {
         native: &str,
         kind: OperandKind,
     ) -> Mapping<String> {
-        if let Some(created) = self
-            .snapshot
-            .as_ref()
-            .and_then(|s| s.get("createdBy"))
-            .and_then(Value::as_object)
-        {
+        if let Some(created) = self.snapshot.as_ref().and_then(super::snapshot::creations) {
             let candidates: Vec<_> = self
                 .features
                 .iter()
@@ -939,16 +964,60 @@ fn load_response(
         }
     }
     text(feature, "featureId")?;
+    let faces_sampled = faces
+        .iter()
+        .filter_map(|(id, face)| {
+            if face.get("surface").is_some_and(|surface| {
+                surface.get("type").and_then(Value::as_str) == Some("CYLINDER")
+            }) {
+                let (code, message) = if face["surface"].get("axis").is_some() {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisAssumed,
+                        "the cylinder axis is read from the `axis` field, which no recorded sample settles",
+                    )
+                } else {
+                    (
+                        crate::loss::OnshapeLossCode::CylinderAxisMissing,
+                        "cylinder surface axis is missing; omitted the face witness direction",
+                    )
+                };
+                report.push_coded(
+                    id,
+                    code,
+                    format!("rollback index {ordinal}: {message}"),
+                );
+            }
+            face_sample(id, face)
+        })
+        .collect();
     Ok(State {
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
+            faces: faces_sampled,
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
         vertices,
+    })
+}
+
+/// The witness frame of a face whose surface is a plane or a cylinder. Any
+/// other surface, or a surface with a missing or non-finite frame, has none.
+fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
+    let surface = face.get("surface")?;
+    let origin = vector(surface.get("origin")?, 1000.0).ok()?;
+    let direction = match text(surface, "type").ok()? {
+        "PLANE" => surface.get("normal")?,
+        "CYLINDER" => surface.get("axis")?,
+        _ => return None,
+    };
+    Some(FaceSample {
+        face: id.to_owned(),
+        origin,
+        direction: unit(vector(direction, 1.0).ok()?).ok()?,
     })
 }
 
@@ -1316,6 +1385,82 @@ impl State {
         )
     }
 
+    /// The one cylindrical face that `key` selects, with its axial extent.
+    pub(in crate::reader) fn cylinder(&self, feature: &Value, key: &str) -> Reading<Cylinder> {
+        let selection = self.selection(feature, key, OperandKind::Face)?;
+        let [face_id] = selection.ids.as_slice() else {
+            return Err("a cylindrical axis needs exactly one face".into());
+        };
+        let face = self.faces.get(face_id).ok_or("the axis face is missing")?;
+        let surface = face
+            .get("surface")
+            .ok_or("the axis face surface is missing")?;
+        if text(surface, "type")? != "CYLINDER" {
+            return Err("the selected axis face is not cylindrical".into());
+        }
+        let origin = vector(
+            surface
+                .get("origin")
+                .ok_or("the cylinder origin is missing")?,
+            1000.0,
+        )?;
+        let axis = unit(vector(
+            surface.get("axis").ok_or("the cylinder axis is missing")?,
+            1.0,
+        )?)?;
+        let radius = super::number(surface, "radius")? * 1000.0;
+        if !(radius > 0.0 && radius.is_finite()) {
+            return Err("the cylinder radius is not positive".into());
+        }
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut note = |point: [f64; 3]| {
+            let along: f64 = sub(point, origin)
+                .iter()
+                .zip(axis)
+                .map(|(a, b)| a * b)
+                .sum();
+            low = low.min(along);
+            high = high.max(along);
+        };
+        for lp in rows(face, "loops")? {
+            for coedge in rows(lp, "coedges")? {
+                let edge = self
+                    .edges
+                    .get(text(coedge, "edgeId")?)
+                    .ok_or("a cylinder boundary edge is missing")?;
+                if edge.pointer("/curve/type").and_then(Value::as_str) == Some("CIRCLE") {
+                    let center = edge
+                        .pointer("/curve/origin")
+                        .ok_or("a cylinder boundary circle has no origin")?;
+                    note(vector(center, 1000.0)?);
+                    continue;
+                }
+                let geometry = edge
+                    .get("geometry")
+                    .ok_or("a cylinder boundary edge has no geometry")?;
+                for key in ["startPoint", "endPoint"] {
+                    note(vector(
+                        geometry
+                            .get(key)
+                            .ok_or("a cylinder boundary edge end is missing")?,
+                        1000.0,
+                    )?);
+                }
+            }
+        }
+        if !(low.is_finite() && high.is_finite() && high > low) {
+            return Err("the cylinder face has no axial extent".into());
+        }
+        Ok(Cylinder {
+            origin,
+            axis,
+            radius,
+            low,
+            high,
+        })
+    }
+
     pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Reading<Axis> {
         let selection = match self.selection(feature, key, OperandKind::Edge) {
             Ok(selection) => selection,
@@ -1375,11 +1520,21 @@ impl State {
 
 #[cfg(test)]
 impl State {
+    pub(crate) fn testing_faces(faces: Vec<Value>, edges: Vec<Value>) -> Self {
+        let mut state = Self::testing(edges);
+        state.faces = faces
+            .into_iter()
+            .filter_map(|face| Some((face.get("id")?.as_str()?.to_owned(), face)))
+            .collect();
+        state
+    }
+
     pub(crate) fn testing(edges: Vec<Value>) -> Self {
         Self {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
+                faces: Vec::new(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),

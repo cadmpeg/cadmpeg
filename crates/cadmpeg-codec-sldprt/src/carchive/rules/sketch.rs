@@ -688,15 +688,21 @@ const PLANE_RECORD_NAME_MARK: [u8; 2] = [0, 1];
 /// Whether a plane record stands at `at`: u32 `4`, seven zero bytes and f64
 /// `1` after a pointer that held a `mo3DPlaneBackedUpData_c`, or after one
 /// that held a `moCompRefPlane_c` when u16 `0x100` and the plane name stand
-/// at their offset (also after a null pointer).
-fn plane_record_at(r: &Reader<'_>, at: usize, after_null: bool) -> bool {
-    let named = (r.st.sk.ref_plane() || after_null)
+/// at their offset (also after a null pointer or a converted entity, `bare`).
+fn plane_record_at(r: &Reader<'_>, at: usize, bare: bool) -> bool {
+    let named = (r.st.sk.ref_plane() || bare)
         && r.eq(at + PLANE_RECORD_NAME_AT, &PLANE_RECORD_NAME_MARK)
         && r.eq(at + PLANE_RECORD_NAME_AT + 2, &[0xff, 0xfe, 0xff]);
     (r.st.sk.plane_3d() || named)
         && r.pu32(at).is_ok_and(|w| w == 4 || w == 5)
         && r.zeros(at + 4, 7)
         && r.pf64(at + 11).is_ok_and(|v| v == 1.0)
+}
+
+/// Whether a record's pointer lets a named plane record follow it without a reference plane: a
+/// null pointer or a converted entity (`sgExtEnt_c`).
+fn bare_plane_owner(ext: &Ptr) -> bool {
+    ext.is_null() || ext.obj_class() == Some("sgExtEnt_c")
 }
 
 /// `rhead`: the 64 bytes every sketch record starts with.
@@ -718,7 +724,7 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     r.st.sk.set_plane_3d(false);
     r.st.sk.set_ref_plane(false);
     let ext = r.ptr(None)?;
-    if plane_record_at(r, r.p, ext.is_null()) {
+    if plane_record_at(r, r.p, bare_plane_owner(&ext)) {
         r.skip(PLANE_RECORD_NAME_AT);
         r.u16()?;
         let name = r.cstring()?;
@@ -2323,8 +2329,43 @@ fn region_tail(reader: &mut Reader<'_>) -> Res<V> {
     sktail(reader)
 }
 
+/// How far the three i32 `-12345` of a relation dimension's handle can stand after the end of
+/// the sketch it holds.
+const RELATION_WORDS_REACH: usize = 160;
+/// The most nonzero bytes in the dimension's words before that run.
+const RELATION_WORD_BYTES: usize = 8;
+
+/// The end of a sketch that a relation's dimension (`moRelDimension_c`) holds: after its regions,
+/// zero bytes and the dimension's words (a nonzero u32, eight zero bytes and four u32, which a
+/// region's two u32 can take in part) stand before the three i32 `-12345` of the dimension's
+/// handle, with no tail marker, compressed body or object. The sketch ends at the reader's
+/// position.
+fn relation_sketch_end(reader: &Reader<'_>) -> Option<usize> {
+    if !reader
+        .open
+        .iter()
+        .any(|(class, _)| &**class == "moRelDimension_c")
+    {
+        return None;
+    }
+    let run = reader.find(&M12345, reader.p, reader.p + RELATION_WORDS_REACH)?;
+    let words = reader.slice(reader.p, run - reader.p);
+    let set = words.iter().filter(|&&byte| byte != 0).count();
+    (set <= RELATION_WORD_BYTES
+        && !words.contains(&0xff)
+        && !(reader.p..run).any(|at| objat(reader, at)))
+    .then_some(reader.p)
+}
+
+/// The most zero bytes between a point handle's point and the end of its stream.
+const POINT_STREAM_END_ZEROS: usize = 8;
+
 /// `sktail`: the end of a sketch, to its plane.
 pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
+    if let Some(end) = relation_sketch_end(reader) {
+        reader.p = end;
+        return Ok(V::map([("plane", V::None)]));
+    }
     let entries_end = tail_entries_end(reader);
     if let Some(end) = entries_end {
         reader.p = end;
@@ -3634,6 +3675,22 @@ fn body_handle_block(r: &Reader<'_>, at: usize) -> Option<usize> {
 /// The offset of the -12345 run in an end point reference's handle block, from its u32 `1`.
 const END_POINT_RUN_AT: usize = 24;
 
+/// The bytes from the end of a converted face's component back to its handle tail.
+const EXTENT_FACE_TAIL_BACK: usize = 2;
+/// The zero bytes at the start of that handle tail.
+const EXTENT_FACE_TAIL_ZEROS: usize = 12;
+/// The offset of the tail's three i32 `-12345` from its start.
+const EXTENT_FACE_TAIL_RUN: usize = 28;
+
+/// Whether the handle tail of a converted face starts [`EXTENT_FACE_TAIL_BACK`] bytes before
+/// `at`: zero bytes, then the three i32 `-12345` at their offset.
+fn extent_face_tail_at(reader: &Reader<'_>, at: usize) -> bool {
+    at.checked_sub(EXTENT_FACE_TAIL_BACK).is_some_and(|start| {
+        reader.zeros(start, EXTENT_FACE_TAIL_ZEROS)
+            && reader.eq(start + EXTENT_FACE_TAIL_RUN, &m3())
+    })
+}
+
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
         .last_class()
@@ -3647,6 +3704,16 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     if reader.st.reference.mate_reference {
         return mate_reference_tail(reader, entry);
+    }
+    if in_extent
+        && me == "moSketchExtRef_w"
+        && entry.obj_class() == Some("moCompFace_c")
+        && extent_face_tail_at(reader, at)
+    {
+        // The handle tail of a converted face starts in the last two zero bytes of the face.
+        reader.p = at - EXTENT_FACE_TAIL_BACK;
+        let kind = cseh_tail(reader, false)?;
+        return Ok(V::List(vec![V::from(entry), kind]));
     }
     if !reader.st.mate
         && me == "moSingleFaceRef_w"
@@ -5170,11 +5237,14 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
             Some(4)
         } else {
-            None
+            r.len()
+                .checked_sub(point_end)
+                .filter(|&rest| rest <= POINT_STREAM_END_ZEROS && r.zeros(point_end, rest))
         };
         if let Some(tail) = point_tail {
             // A point handle: the point after the i32 `-1`, then u16 `1` and a
-            // byte, f64 `1` and u32 `0`, u32 `0`, or nothing before the next object.
+            // byte, f64 `1` and u32 `0`, u32 `0`, or nothing before the next object; or zero
+            // bytes up to the stream's end.
             r.p = q + 16;
             let point = f64s(r, 3)?;
             r.skip(tail);
@@ -5874,6 +5944,14 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
         skip_tail_handle(r, count_at.unwrap_or(l2))?;
         return Ok(V::from(p));
     }
+    if let Some(end) = tail_handle_end(r)? {
+        // Three u16 and u16 `0`, a third handle (a 3D plane's) and zero bytes up to the next
+        // dimension.
+        r.skip(DIM_TAIL_WORDS);
+        r.ptr(None)?;
+        r.p = end;
+        return Ok(V::from(p));
+    }
     for l2 in [32_usize, 34, 36] {
         let w = r.pu16(r.p + l2)?;
         if known_tag(r, w) || (w == 0xffff && r.eq(r.p + l2 + 2, &[1, 0])) {
@@ -5883,6 +5961,40 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     }
     r.skip(l);
     Ok(V::from(p))
+}
+
+/// The bytes of a dimension tail's three u16 and u16 `0` before its third handle.
+const DIM_TAIL_WORDS: usize = 8;
+/// The most zero bytes between a dimension tail's third handle and the next dimension.
+const DIM_TAIL_HANDLE_ZEROS: usize = 64;
+
+/// The end of a dimension tail whose three u16 and u16 `0` are followed by a third handle
+/// object (declared or tagged) and zero bytes up to the next dimension.
+fn tail_handle_end(r: &Reader<'_>) -> Res<Option<usize>> {
+    let at = r.p + DIM_TAIL_WORDS;
+    if !r.zeros(at - 2, 2) || !objat(r, at) {
+        return Ok(None);
+    }
+    let body_end = if r.pu16(at)? == 0xffff {
+        let len = usize::from(r.pu16(at + 4)?);
+        if !r.slice(at + 6, len).ends_with(b"Handle") {
+            return Ok(None);
+        }
+        at + 6 + len + HANDLE_BODY
+    } else if r.tagged_class_at(at).is_some_and(|c| c.ends_with("Handle")) {
+        at + 2 + HANDLE_BODY
+    } else {
+        return Ok(None);
+    };
+    for z in 0..=DIM_TAIL_HANDLE_ZEROS {
+        if !r.zeros(body_end, z) {
+            break;
+        }
+        if isdim(r, body_end + z)? {
+            return Ok(Some(body_end + z));
+        }
+    }
+    Ok(None)
 }
 
 /// Moves past a dimension's `len`-byte tail; a handle object at its start (an arc length
@@ -6080,17 +6192,8 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
     {
         // A from-end target's plane: i32 `-1` after the twelve zero bytes.
         Some(PLANE_BOX_THREE_LEAD + 4)
-    } else if r.eq(r.p, &[0, 0, 1, 0]) {
-        // An in-context plane: fields up to a handle block with three values,
-        // u32 0, the version and twelve zero bytes, then the box.
-        (r.p..r.p + PLANE_CONTEXT_REACH)
-            .find(|&q| {
-                r.zeros(q + 12, 4)
-                    && isver(r, q + 16)
-                    && r.zeros(q + 20, 12)
-                    && box_plane_at(r, q + 32).unwrap_or(false)
-            })
-            .map(|q| q + 32 - r.p)
+    } else if r.eq(r.p, &[0, 0, 1, 0]) || (r.zeros(r.p, 4) && r.eq(r.p + 4, &[0, 0, 1, 0])) {
+        context_plane_box_lead(r)
     } else {
         None
     };
@@ -6406,6 +6509,24 @@ const PLANE_BOX_LIMIT: f64 = 1.0e6;
 /// Whether a box-form plane frame starts at `at`: four non-zero box values,
 /// its flag byte after the box, point and normal, and f64 `1` after the
 /// flag's f64 values.
+/// The bytes from the reader's position to the box of an in-context plane: fields up to a
+/// handle block with three values, u32 `0`, the version and twelve zero bytes, then the box, or
+/// i32 `-1` and the box in a derived part.
+pub(crate) fn context_plane_box_lead(r: &Reader<'_>) -> Option<usize> {
+    (r.p..r.p + PLANE_CONTEXT_REACH).find_map(|q| {
+        if !(r.zeros(q + 12, 4) && isver(r, q + 16) && r.zeros(q + 20, 12)) {
+            return None;
+        }
+        if box_plane_at(r, q + 32).unwrap_or(false) {
+            Some(q + 32 - r.p)
+        } else if r.ffs(q + 32, 4) && box_plane_at(r, q + 36).unwrap_or(false) {
+            Some(q + 36 - r.p)
+        } else {
+            None
+        }
+    })
+}
+
 pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     let flag = at + PLANE_BOX_FRAME;
     if flag >= r.len() || r.byte(flag)? > 1 {

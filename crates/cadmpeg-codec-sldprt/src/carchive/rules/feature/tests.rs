@@ -1920,9 +1920,11 @@ fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
 }
 
 mod block_tail;
+mod derived_part;
 mod pattern;
 mod radius_object;
 mod reference_point_data;
+mod save_bodies;
 
 fn extrusion_block(lead: [u8; 4]) -> Vec<u8> {
     let mut bytes = lead.to_vec();

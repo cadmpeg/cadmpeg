@@ -282,8 +282,15 @@ pub(crate) struct Object {
     pub(crate) body: Vec<u8>,
 }
 
+/// The form of an [`Object`] that the document deleted: the space map lists
+/// its serial as free and the cluster does not hold it.
+const DELETED_FORM: u16 = u16::MAX;
+
 /// The cluster stream and the space-map stream of `objects`, in order.
 pub(crate) fn cluster_and_map(objects: &[Object]) -> (Vec<u8>, Vec<u8>) {
+    let (deleted, objects): (Vec<&Object>, Vec<&Object>) = objects
+        .iter()
+        .partition(|object| object.form == DELETED_FORM);
     let count = u32::try_from(objects.len()).unwrap();
     let mut cluster = Vec::new();
     cluster.extend_from_slice(&0x6C90_F544_u32.to_le_bytes());
@@ -292,7 +299,10 @@ pub(crate) fn cluster_and_map(objects: &[Object]) -> (Vec<u8>, Vec<u8>) {
     map.extend_from_slice(&u16::try_from(objects.len()).unwrap().to_le_bytes());
     map.extend_from_slice(&0_u16.to_le_bytes());
     map.extend_from_slice(&u16::try_from(objects.len() + 1).unwrap().to_le_bytes());
-    map.extend_from_slice(&0_u16.to_le_bytes());
+    map.extend_from_slice(&u16::try_from(deleted.len()).unwrap().to_le_bytes());
+    for object in deleted {
+        map.extend_from_slice(&u16::try_from(object.id & 0x1FFF).unwrap().to_le_bytes());
+    }
     for object in objects {
         let offset = u32::try_from(cluster.len()).unwrap();
         cluster.extend_from_slice(&0x5151_u16.to_le_bytes());
@@ -357,6 +367,11 @@ pub(crate) fn type_table_with_declaration_words(
 pub(crate) enum Feature<'a> {
     /// A `CLSID_JMPart` with this function name.
     Part(&'a str),
+    PartCopy {
+        plane: bool,
+        valid_source: bool,
+        linked: bool,
+    },
     /// A `CLSID_JMPart` with this function name and state word.
     PartState(&'a str, u32),
     /// A `CLSID_JMGroup` whose object ends before its suppressed state.
@@ -414,6 +429,71 @@ pub(crate) fn feature_document_named(
         listed.push(id);
         let (form, body) = match feature {
             Feature::Part(function) => (1, part_body(function)),
+            Feature::PartCopy {
+                plane,
+                valid_source,
+                linked,
+            } => {
+                let mut body = part_body("JMPartCopyFunction");
+                let end = body.len();
+                body.resize(end + crate::layout::part_copy::SECOND_SOURCE + 4, 0);
+                let source_id = 1000 + id * 10;
+                classes.push(if *valid_source {
+                    "CLSID_JMPartReference"
+                } else {
+                    "OtherObject"
+                });
+                objects.push(Object {
+                    id: source_id,
+                    form: u16::try_from(classes.len() - 1).unwrap(),
+                    flags: 0,
+                    body: vec![0; 16],
+                });
+                for offset in [
+                    crate::layout::part_copy::SOURCE,
+                    crate::layout::part_copy::SECOND_SOURCE,
+                ] {
+                    body[end + offset..end + offset + 4].copy_from_slice(&source_id.to_le_bytes());
+                }
+                if *linked {
+                    let source = objects.last_mut().unwrap();
+                    source.body.resize(24, 0);
+                    source.body[20..24].copy_from_slice(&4000_u32.to_le_bytes());
+                    classes.push("CLSID_JSite");
+                    objects.push(Object {
+                        id: 4000,
+                        form: u16::try_from(classes.len() - 1).unwrap(),
+                        flags: 0,
+                        body: vec![0; 4],
+                    });
+                }
+                classes.push("Double Value Object");
+                let form = u16::try_from(classes.len() - 1).unwrap();
+                for (index, offset) in [
+                    crate::layout::part_copy::DOUBLE_1,
+                    crate::layout::part_copy::DOUBLE_2,
+                    crate::layout::part_copy::DOUBLE_3,
+                    crate::layout::part_copy::DOUBLE_4,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let value_id = source_id + 1 + u32::try_from(index).unwrap();
+                    objects.push(Object {
+                        id: value_id,
+                        form,
+                        flags: 0,
+                        body: 1.0_f64.to_le_bytes().to_vec(),
+                    });
+                    body[end + offset..end + offset + 4].copy_from_slice(&value_id.to_le_bytes());
+                }
+                if *plane {
+                    let at = end + crate::layout::part_copy::OPTIONAL_PLANE;
+                    body[at..at + 4].copy_from_slice(&1_u32.to_le_bytes());
+                }
+                (1, body)
+            }
+
             Feature::PartState(function, state) => (1, part_body_state(function, *state)),
             Feature::Group => (2, vec![0; 4]),
             Feature::GroupState(state) => (2, [1_u32.to_le_bytes(), state.to_le_bytes()].concat()),
@@ -454,6 +534,15 @@ pub(crate) fn feature_document_named(
         ("PSMspacemap/0x00000000", map),
         ("PSMtypetable", type_table(&classes, &[])),
     ];
+    if features
+        .iter()
+        .any(|f| matches!(f, Feature::PartCopy { linked: true, .. }))
+    {
+        streams.push((
+            "JSite4000/\u{1}Ole",
+            assembly::link_stream(["source.par", "source.par"], [None, None]),
+        ));
+    }
     if !names.is_empty() {
         streams.push(("PartsLiteData", names_stream(names)));
     }
@@ -474,10 +563,16 @@ pub(crate) enum Member2d {
     Constraint,
     /// The identifier `0xFFFFFFFF`, which names no object.
     None,
+    /// The identifier `0xFFFFFFFD`.
+    AssumedEmpty,
+    /// A member whose object the document deleted.
+    Deleted,
     /// The identifier of the member at this earlier index, listed again.
     Repeat(usize),
     /// A hole position by x and y.
     Hole([f64; 2]),
+    /// A spline by its poles and its knots with their multiplicities.
+    Spline(&'static [[f64; 2]], &'static [(u32, f64)]),
 }
 
 /// The cluster objects of a profile group `set`, `set + 1`, `set + 2`, with the
@@ -511,6 +606,10 @@ pub(crate) fn profile_group(
             ids.push(u32::MAX);
             continue;
         }
+        if matches!(member, Member2d::AssumedEmpty) {
+            ids.push(0xFFFF_FFFD);
+            continue;
+        }
         if let Member2d::Repeat(earlier) = member {
             ids.push(ids[*earlier]);
             continue;
@@ -518,17 +617,21 @@ pub(crate) fn profile_group(
         let id = first_member + u32::try_from(index).unwrap();
         ids.push(id);
         let (form, body) = match member {
-            Member2d::None | Member2d::Repeat(_) => unreachable!("handled above"),
+            Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) => {
+                unreachable!("handled above")
+            }
             Member2d::Line(values) => (8, curve_body(&values[..], 42)),
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),
             Member2d::Arc(values) => (10, arc_body(values)),
             Member2d::Keypoint => (11, vec![0; 8]),
+            Member2d::Deleted => (DELETED_FORM, Vec::new()),
             Member2d::Constraint => (12, vec![0; 8]),
             Member2d::Hole(values) => {
                 let mut bytes = vec![0_u8; 24 - 8];
                 put_reals(&mut bytes, 8, &values[..]);
                 (17, bytes)
             }
+            Member2d::Spline(poles, knots) => (14, spline_body(poles, knots)),
         };
         stored.push(Object {
             id,
@@ -554,6 +657,26 @@ fn curve_body(values: &[f64], size: usize) -> Vec<u8> {
     body
 }
 
+fn spline_body(poles: &[[f64; 2]], knots: &[(u32, f64)]) -> Vec<u8> {
+    use crate::layout::{bsp_curve_2d, object_frame};
+
+    let mut body = vec![0_u8; bsp_curve_2d::POLE_COUNT - object_frame::LEN];
+    body.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
+    body.resize(bsp_curve_2d::FIRST_POLE_X - object_frame::LEN, 0);
+    for value in poles.iter().flatten() {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    body.push(0);
+    body.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
+    for (multiplicity, _) in knots {
+        body.extend_from_slice(&multiplicity.to_le_bytes());
+    }
+    for (_, value) in knots {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    body
+}
+
 fn arc_body(values: &[f64; 5]) -> Vec<u8> {
     let mut body = vec![0_u8; 51 - 8];
     put_reals(&mut body, 10, &values[..3]);
@@ -562,7 +685,7 @@ fn arc_body(values: &[f64; 5]) -> Vec<u8> {
 }
 
 /// The class names of [`sketch_document`], by form.
-pub(crate) const SKETCH_CLASSES: [&str; 14] = [
+pub(crate) const SKETCH_CLASSES: [&str; 15] = [
     "ReferencePlaneObject",
     "CLSID_JMPart",
     "CLSID_JMGroup",
@@ -577,6 +700,7 @@ pub(crate) const SKETCH_CLASSES: [&str; 14] = [
     "CLSID_JKeyPoint2d",
     "CLSID_JConstraint2d",
     "CLSID_JPatternProfile",
+    "CLSID_JBspCurve2d",
 ];
 
 /// A document with one base-plane triple, one feature of `function` whose
@@ -1318,6 +1442,30 @@ use partitions::{integer, node, pointer, pointers, real, vector};
 
 mod reference_planes;
 pub(crate) use reference_planes::reference_plane_document;
+pub(crate) mod standalone_profiles;
+
+pub(crate) fn drawing_text(id: u32, balloon: bool, text: &str) -> Object {
+    let (offset, width) = if balloon { (57, 2) } else { (16, 4) };
+    let mut units: Vec<_> = text.encode_utf16().collect();
+    if balloon {
+        units.push(0);
+    }
+    let mut body = vec![0; offset];
+    if !balloon {
+        body[..8].copy_from_slice(&0.03_f64.to_le_bytes());
+        body[8..16].copy_from_slice(&0.07_f64.to_le_bytes());
+    }
+    body.extend_from_slice(&u32::try_from(units.len()).unwrap().to_le_bytes()[..width]);
+    for unit in units {
+        body.extend_from_slice(&unit.to_le_bytes());
+    }
+    Object {
+        id,
+        form: 0,
+        flags: 0,
+        body,
+    }
+}
 
 pub(crate) mod scale;
 
