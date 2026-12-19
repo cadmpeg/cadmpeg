@@ -430,6 +430,10 @@ Additional wire memberships remain in the native shape record with
 `fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
+A face whose every boundary wire uses one seam edge forward and reversed, where the edge's two
+parameter-space curves on the face surface are equal records, encloses no (u, v) area. The
+reader omits that face, with `fcstd/topology.zero-area-face-omitted`. A seam whose two curves
+differ keeps its face.
 
 A vertex occurrence has the identity of its vertex TShape and composed location chain within
 its body root. A direct compound child can name the same occurrence as an edge endpoint.
