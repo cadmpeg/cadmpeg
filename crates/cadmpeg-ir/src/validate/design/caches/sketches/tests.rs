@@ -71,6 +71,7 @@ fn sketched(
         owner: id("feature", "extrude"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

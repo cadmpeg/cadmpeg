@@ -226,6 +226,40 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
+    /// The parameter period of a periodic curve, or of a clamped NURBS curve
+    /// whose endpoints coincide within relative rounding.
+    pub(crate) fn closed_period(&self) -> Option<f64> {
+        if let Some(period) = self.period() {
+            return Some(period);
+        }
+        let nurbs = self.nurbs?;
+        let [low, high] = self.domain()?;
+        if low >= high || !low.is_finite() || !high.is_finite() {
+            return None;
+        }
+        let degree = usize::try_from(nurbs.degree()).ok()?;
+        let knots = nurbs.knots().as_slice();
+        if knots.len() < 2 * (degree + 1)
+            || knots[..=degree].iter().any(|knot| *knot != low)
+            || knots[knots.len() - degree - 1..]
+                .iter()
+                .any(|knot| *knot != high)
+        {
+            return None;
+        }
+        let (start, end) = match nurbs.pole_rows() {
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
+                (points.first()?.get(), points.last()?.get())
+            }
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
+                (points.first()?.point.get(), points.last()?.point.get())
+            }
+        };
+        let (start, end) = (self.placement.point(start), self.placement.point(end));
+        let scale = start.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
+        (start.distance(end) <= scale * (f64::EPSILON * 1024.0)).then_some(high - low)
+    }
+
     /// The finite parameter domain the carrier states, when it states one.
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {
         if let Some(range) = self.curve.parameter_range {

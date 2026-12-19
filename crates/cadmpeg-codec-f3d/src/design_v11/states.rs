@@ -115,7 +115,7 @@ macro_rules! topology_arenas {
     };
 }
 
-mod steps;
+pub(crate) mod steps;
 
 use steps::{Change, Current, Source, StepStop, Stepper, Steps, Target};
 
@@ -174,13 +174,33 @@ pub(crate) fn prepare_projection(
     scope: &Scope,
     tails: &Tails<'_>,
 ) -> Result<PreparedScope, CodecError> {
+    prepare_projection_with_workers(
+        ctx,
+        ir,
+        records,
+        walk,
+        scope,
+        tails,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+pub(crate) fn prepare_projection_with_workers(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    records: &Records,
+    walk: &Inputs<'_>,
+    scope: &Scope,
+    tails: &Tails<'_>,
+    workers: usize,
+) -> Result<PreparedScope, CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
     let mut reader = Reader {
-        workers: cadmpeg_core::parallelism(),
+        workers: workers.max(1),
         projected_ends: 0,
         ctx: &local,
         ir,
@@ -903,6 +923,8 @@ struct Consumed {
     unowned: BTreeSet<u64>,
     /// The ids of the body-map pairs of each key.
     pairs: BTreeMap<u64, BTreeSet<String>>,
+    /// The keys are zero-based body ordinals of the history's blob.
+    ordinal_keys: bool,
 }
 
 /// The one owner of the current bodies of each history in `held`, if any.
@@ -924,6 +946,13 @@ fn history_owners(
 }
 
 impl Consumed {
+    /// Records the history-only body-map pair `id` of `key`, whose selector
+    /// is a body ordinal when `ordinal`.
+    fn pair(&mut self, key: u64, id: String, ordinal: bool) {
+        self.ordinal_keys |= ordinal;
+        self.pairs.entry(key).or_default().insert(id);
+    }
+
     /// Gives each placed body the one owner in `current` of the live bodies
     /// that `pairs` places with it, by key. Where `current` holds none of
     /// them, it takes the definition that `pairs` binds to its entity
@@ -1716,11 +1745,7 @@ impl<'r> Reader<'r, '_> {
                 continue;
             };
             let key = binding.asm_body_key;
-            out[at]
-                .pairs
-                .entry(key)
-                .or_default()
-                .insert(binding.id().clone());
+            out[at].pair(key, binding.id().clone(), binding.selector_ordinal);
             let entry = keyed[at].entry(key).or_default();
             if let Some(pair) = self.pairs.get(binding.id().as_str()) {
                 entry.0.extend(pair.peers.iter().cloned());
@@ -1812,7 +1837,8 @@ impl<'r> Reader<'r, '_> {
                     revision_work: &Rc<WorkBudget>,
                     index: usize,
                     reach: Reach,
-                    shared: Option<&AtomicUsize>|
+                    shared: Option<&AtomicUsize>,
+                    inner_workers: usize|
          -> Result<Attempt, CodecError> {
             let history = &histories[index];
             let head = heads[index].map(|state| Want {
@@ -1827,6 +1853,7 @@ impl<'r> Reader<'r, '_> {
                 keys: &keys,
                 unnamed: owners[index].is_some(),
                 unconsumed: &unconsumed,
+                ordinal_keys: consumed[index].ordinal_keys,
             };
             let projected = bodies.projected();
             if !projected && wants.iter().all(|wants| wants[index] == head) {
@@ -1855,7 +1882,14 @@ impl<'r> Reader<'r, '_> {
                 native: &native,
                 carried: HashMap::new(),
             }));
-            let read = reader.read(ctx, &history.blob, &bodies, &wanted, &mut stepper)?;
+            let read = reader.read_with_workers(
+                ctx,
+                &history.blob,
+                &bodies,
+                &wanted,
+                &mut stepper,
+                inner_workers,
+            )?;
             let cancelled = stepper.cancelled.get();
             let walk = read.and_then(|read| {
                 if Some(read.head) != heads[index] {
@@ -1894,13 +1928,31 @@ impl<'r> Reader<'r, '_> {
             .map_or(0, |last| last + 1);
         let workers = self.workers.min(parallel);
         if workers > 1 {
+            struct OuterGuard<'a>(&'a AtomicUsize);
+            impl Drop for OuterGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, Relaxed);
+                }
+            }
+            let outer_workers = self.workers;
+            let heavy_inner_workers = (outer_workers / 2).max(1);
+            let light_cap = outer_workers.min(4);
+            let light_floor = 2.min(light_cap);
+            let active_outer = AtomicUsize::new(0);
             let indices = (0..parallel).collect::<Vec<_>>();
             let options = ForkOptions {
                 workers,
                 max_inflight_weight: Some(WINDOW),
             }
             .with_heavy_weight(8 << 20);
-            'waves: for end in [2 * workers, 4 * workers, parallel] {
+            let mut wave_ends = vec![(2 * workers).min(parallel)];
+            let step = (4 * workers).clamp(16, 64);
+            let mut next = 2 * workers;
+            while next < parallel {
+                next = (next + step).min(parallel);
+                wave_ends.push(next);
+            }
+            'waves: for end in wave_ends {
                 let end = end.min(parallel);
                 let start = out.len();
                 if end <= start {
@@ -1916,11 +1968,21 @@ impl<'r> Reader<'r, '_> {
                     &indices[start..end],
                     |&index| u64_from_index(histories[index].blob.bytes.len()),
                     |ctx, &index| {
+                        active_outer.fetch_add(1, Relaxed);
+                        let _guard = OuterGuard(&active_outer);
                         let reader = stored_states::StateReader::with_budget(
                             ir.tolerances,
                             WorkBudget::drawing_from(&state_pool, work),
                         );
                         let revision = Rc::new(WorkBudget::drawing_from(&revision_pool, revisions));
+                        let item_workers = if histories[index].blob.bytes.len() > (8 << 20) {
+                            heavy_inner_workers
+                        } else if outer_workers > 1 {
+                            (outer_workers / active_outer.load(Relaxed).max(1))
+                                .clamp(light_floor, light_cap)
+                        } else {
+                            1
+                        };
                         let result = read(
                             ctx,
                             &reader,
@@ -1928,6 +1990,7 @@ impl<'r> Reader<'r, '_> {
                             index,
                             Reach(shared.load(Relaxed)),
                             Some(&shared),
+                            item_workers,
                         )
                         .ok()?;
                         if reader.work.exhausted() || revision.exhausted() {
@@ -1982,6 +2045,7 @@ impl<'r> Reader<'r, '_> {
                 index,
                 Reach(reach.0),
                 None,
+                self.workers,
             )?;
             reach.0 = reach.0.min(attempt.stop);
             out.push(attempt.walk);

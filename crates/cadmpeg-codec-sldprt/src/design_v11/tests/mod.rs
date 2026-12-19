@@ -21,7 +21,6 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::read::selections::Hops;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::compact_reference_planes::PlaneBindings;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::test_support::container::{make_block, native_envelope_fixture, sldprt_with_body};
 use crate::test_support::history::resolved_feature_classes_with_ids;
@@ -101,17 +100,15 @@ fn with_history(mut source: Vec<u8>, keywords: &[u8], classes: &[(&str, &str, u3
     source
 }
 
-/// No seed list, and no sketch that a principal-plane component places.
+/// No seed list and no walked profile.
 fn witnessed() -> super::Witnessed<'static> {
     static NONE: LazyLock<(
         WalkedPatterns,
-        PlaneBindings,
         crate::resolved_features::profiles::ExactProfiles,
     )> = LazyLock::new(Default::default);
-    let (patterns, planes, exact_profiles) = &*NONE;
+    let (patterns, exact_profiles) = &*NONE;
     super::Witnessed {
         patterns,
-        planes,
         exact_profiles,
     }
 }
@@ -122,12 +119,14 @@ fn objects<'a>(
     lanes: &'a [crate::records::FeatureInputLane],
 ) -> super::read::objects::Objects<'a> {
     let ctx = service_decode_context();
-    super::read::objects::Objects::read(&ctx, histories, lanes, None, witnessed()).unwrap()
+    super::read::objects::Objects::read(&ctx, &[], histories, lanes, None, witnessed(), None)
+        .unwrap()
 }
 
 fn no_ids() -> super::Persistent<'static> {
     super::Persistent {
         faces: &[],
+        wrapped: &[],
         bodies: &[],
     }
 }
@@ -895,6 +894,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
@@ -1002,6 +1002,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             length_unit: Some(UnitSymbol::Mm),
             length_places: None,
             bound: typed.bound,
+            conic_ratio: std::collections::HashSet::new(),
             measured: typed.measured,
             driven: typed.references,
             manager: std::collections::HashMap::new(),
@@ -1087,6 +1088,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
@@ -1172,6 +1174,24 @@ fn typed_timeline_with_read<'a>(
     super::parameters::Entries<'a>,
     super::typed::Typed<'static>,
 ) {
+    typed_timeline_with_ids(ir, native, active, objects, read, None, no_ids())
+}
+
+/// The typed timeline of `ir`, whose stored solid builds the first `built`
+/// features where stated, and whose faces carry the stored lists `persistent`.
+fn typed_timeline_with_ids<'a>(
+    ir: &CadIr,
+    native: &'a crate::native::SldprtNative,
+    active: Option<usize>,
+    objects: super::read::objects::Objects<'_>,
+    read: &crate::design_read::DesignRead,
+    built: Option<usize>,
+    persistent: super::Persistent<'static>,
+) -> (
+    super::tree::Timeline,
+    super::parameters::Entries<'a>,
+    super::typed::Typed<'static>,
+) {
     let lanes = native.feature_input_lanes.as_slice();
     let mut timeline = super::tree::timeline(&native.feature_histories).unwrap();
     let mut entries = super::parameters::Entries::new(
@@ -1206,7 +1226,7 @@ fn typed_timeline_with_read<'a>(
                 &native.feature_histories,
                 witnessed().exact_profiles,
                 None,
-                no_ids(),
+                persistent,
                 active,
                 &mut Vec::new(),
             ),
@@ -1223,9 +1243,10 @@ fn typed_timeline_with_read<'a>(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
-        no_ids(),
+        persistent,
     )
     .expect("the session admits the evaluation");
     (timeline, entries, typed)
@@ -1282,6 +1303,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
             length_unit: Some(UnitSymbol::Mm),
             length_places: None,
             bound: typed.bound,
+            conic_ratio: std::collections::HashSet::new(),
             measured: typed.measured,
             driven: typed.references,
             manager: std::collections::HashMap::new(),
@@ -1386,7 +1408,7 @@ fn a_sketch_with_an_unbound_dimension_or_an_entity_without_a_curve_is_stated_wit
         SldprtLossCode::DesignSketchEntityNative,
         TEXT,
     );
-    assert!(typed.sketch_notes.iter().any(|note| {
+    assert!(typed.sketch_notes.notes().iter().any(|note| {
         note.code == SldprtLossCode::DesignSketchEntityNative.kind()
             && note.message.contains("sldprt:sketch-text")
             && note
@@ -1499,10 +1521,11 @@ fn assert_sketch_stated(
     assert!(
         typed
             .sketch_notes
+            .notes()
             .iter()
             .any(|note| note.code == code.kind() && note.message.contains(named)),
         "{:#?}",
-        typed.sketch_notes
+        typed.sketch_notes.notes()
     );
     let (mut parameters, _, _) = entries.parameters(
         &ir.design.scopes[0].definition,
@@ -1515,6 +1538,7 @@ fn assert_sketch_stated(
             length_unit: Some(UnitSymbol::Mm),
             length_places: None,
             bound: typed.bound.clone(),
+            conic_ratio: std::collections::HashSet::new(),
             measured: typed.measured.clone(),
             driven: typed.references.clone(),
             manager: std::collections::HashMap::new(),
@@ -1659,6 +1683,7 @@ fn members_follow_the_features_they_pick() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
@@ -1896,14 +1921,7 @@ fn a_configuration_whose_bodies_are_current_bodies_charges_a_loss() {
         panic!("one timeline: {:#?}", ir.design.containers);
     };
     let features = std::collections::HashMap::new();
-    let names = super::names::Names::new(
-        super::Persistent {
-            faces: &[],
-            bodies: &[],
-        },
-        &[],
-        &features,
-    );
+    let names = super::names::Names::new(no_ids(), &[], &features);
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
@@ -1954,18 +1972,23 @@ mod dimension_curves;
 mod dressup;
 mod extrude;
 mod hole;
+mod hole_sketches;
+mod hole_start;
+mod hole_witness;
 mod native_values;
 mod operations;
 pub(super) mod outside_history;
 mod parameters;
 mod pattern;
+mod planar_boundary;
 pub(crate) mod restated;
 mod revolve;
 mod rollback;
 mod scene_lights;
+mod short_guide;
 mod sketch_kinds;
+mod sketch_text;
 pub(crate) mod state_zero;
-
 #[test]
 fn root_states_length_without_an_unread_angle() {
     use cadmpeg_ir::design::units::UnitSymbol;

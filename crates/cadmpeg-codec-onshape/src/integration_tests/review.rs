@@ -523,6 +523,31 @@ fn blind_holes_require_drill_point_and_depth_reference_and_read_thread_facts() {
             } else {
                 assert_eq!(hole["value"]["shape"]["bottom"]["value"]["depth_to"], "tip");
             }
+        } else if matches!(
+            case,
+            "missing-angle" | "missing-thread-hand" | "missing-thread-mode"
+        ) {
+            let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
+            assert_eq!(hole["kind"], "hole", "{case}: {:?}", result.report().losses);
+            assert!(loss(
+                &result,
+                "onshape/history.hole-default-assumed",
+                Charge::Note
+            ));
+            if case == "missing-angle" {
+                let bottom = &hole["value"]["shape"]["bottom"];
+                assert_eq!(bottom["kind"], "drill_point");
+                assert_eq!(bottom["value"]["depth_to"], "shoulder");
+                let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
+                assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9);
+            } else if case == "missing-thread-hand" {
+                assert_eq!(hole["value"]["thread"]["hand"], "right");
+            } else {
+                assert_eq!(
+                    hole["value"]["thread"]["modeled"],
+                    json!({"kind":"literal","value":false})
+                );
+            }
         } else {
             assert!(loss(&result, "onshape/history.not-supported", Charge::Note));
         }
@@ -1029,12 +1054,8 @@ fn unresolved_variables_refuse_sketch_dimension_values_and_leave_inactive_values
 }
 
 #[test]
-fn tapped_lookup_path_does_not_supply_missing_construction_facts() {
-    for (missing, expected) in [
-        ("all", "hand is missing"),
-        ("hand", "hand is missing"),
-        ("tip", "parameter tipAngle is missing"),
-    ] {
+fn tapped_lookup_path_omissions_take_the_usual_reading_and_charge_it() {
+    for missing in ["all", "hand", "tip"] {
         let bytes = edit(&fixture("hole-forms"), |path, response| {
             if !path.ends_with("features.json") {
                 return;
@@ -1045,8 +1066,10 @@ fn tapped_lookup_path_does_not_supply_missing_construction_facts() {
                     .as_object_mut()
                     .unwrap();
                 table.remove("hand");
-                table.remove("modeled");
-                table.remove("cosmetic");
+                if missing == "all" {
+                    table.remove("modeled");
+                    table.remove("cosmetic");
+                }
             }
             if missing != "hand" {
                 feature["parameters"]
@@ -1056,19 +1079,100 @@ fn tapped_lookup_path_does_not_supply_missing_construction_facts() {
             }
         });
         let result = decode(&bytes);
-        assert!(
-            result.report().losses.iter().any(|note| {
-                note.code.to_string() == "onshape/history.not-supported"
-                    && note.message.contains(expected)
-            }),
+        let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
+        assert_eq!(
+            hole["kind"],
+            "hole",
             "{missing}: {:?}",
             result.report().losses
         );
-        let operation = crate::test_support::review::design_operation(result.ir(), "Tapped");
-        assert_eq!(operation["kind"], "unresolved");
-        assert!(operation["value"]["native_options"]
-            .get("onshape:holeDepth")
-            .is_some());
+        assert!(
+            loss(
+                &result,
+                "onshape/history.hole-default-assumed",
+                Charge::Note
+            ),
+            "{missing}"
+        );
+        if missing != "tip" {
+            assert_eq!(hole["value"]["thread"]["hand"], "right");
+        }
+        if missing != "hand" {
+            let bottom = &hole["value"]["shape"]["bottom"];
+            assert_eq!(bottom["kind"], "drill_point");
+            assert_eq!(bottom["value"]["depth_to"], "shoulder");
+            let angle = bottom["value"]["angle"]["value"].as_f64().unwrap();
+            assert!((angle - 118.0_f64.to_radians()).abs() < 1e-9);
+        }
         validate(result);
     }
+}
+
+#[test]
+fn unreadable_hole_hands_and_drill_points_stay_unresolved() {
+    for case in ["unknown-hand", "custom-without-angle"] {
+        let bytes = edit(&fixture("hole-forms"), |path, response| {
+            if !path.ends_with("features.json") {
+                return;
+            }
+            let feature = &mut response["features"][5];
+            match case {
+                "unknown-hand" => {
+                    parameter(feature, "standardTappedOrClearance")["value"]["hand"] = json!("up");
+                }
+                "custom-without-angle" => {
+                    let rows = feature["parameters"].as_array_mut().unwrap();
+                    rows.retain(|p| p["parameterId"] != "tipAngle");
+                    rows.push(json!({"parameterId":"tipAngleStyle","value":"CUSTOM"}));
+                }
+                _ => unreachable!(),
+            }
+        });
+        let result = decode(&bytes);
+        let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
+        assert_eq!(hole["kind"], "unresolved", "{case}");
+        assert!(
+            !loss(
+                &result,
+                "onshape/history.hole-default-assumed",
+                Charge::Note
+            ),
+            "{case}"
+        );
+        validate(result);
+    }
+}
+
+#[test]
+fn hole_start_face_keeps_the_rollback_surface_witness() {
+    let bytes = edit(&fixture("hole-forms"), |path, value| {
+        if path.ends_with("features.json") {
+            let parameters = value["features"][5]["parameters"].as_array_mut().unwrap();
+            parameters.retain(|p| {
+                p["parameterId"] != "startStyle" && p["parameterId"] != "startBoundEntity"
+            });
+            parameters.push(json!({"parameterId":"startStyle","value":"PLANE"}));
+            parameters.push(json!({"parameterId":"startBoundEntity","queries":[{"deterministicIds":["start-face"]}]}));
+        }
+    });
+    let bytes = crate::test_support::review::members(&bytes, |members| {
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[5]".to_vec(),
+        );
+        let body = json!({"bodies":[{"id":"body","type":"SOLID","edges":[],"vertices":[],
+            "faces":[{"id":"start-face","loops":[],
+                "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.002},
+                "normal":{"x":0.0,"y":0.0,"z":1.0}}}]}]});
+        members.insert(
+            "partstudios/studio/bodydetails/5.json".into(),
+            serde_json::to_vec(&body).unwrap(),
+        );
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let operation = crate::test_support::review::design_operation(result.ir(), "Tapped");
+    let witness = &operation["value"]["start"]["picks"]["value"][0]["witness"];
+    assert_eq!(witness["point"], json!({"x":0.0,"y":0.0,"z":2.0}));
+    assert_eq!(witness["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    crate::test_support::review::validate(result);
 }

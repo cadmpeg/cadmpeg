@@ -1842,3 +1842,50 @@ fn batched_native_rows_preserve_ties_and_the_original_error_ordinal() {
         store(&malformed, false).unwrap_err().to_string()
     );
 }
+
+#[test]
+fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round_trip() {
+    use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
+    use crate::test_support::zip_fixture::f3d_with_smbh;
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+
+    let bytes = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let namespace = decoded.ir().native.namespace("f3d").unwrap();
+    let states = &namespace.arenas()["asm_delta_states"];
+    assert!(!states.is_empty());
+    assert!(states.iter().all(|state| {
+        state.field("transition").is_none()
+            && state.field("state_id").is_some()
+            && state.field("node_index").is_some()
+            && state.field("parent").is_some()
+    }));
+
+    let mut round_tripped = Vec::new();
+    let report = F3dCodec
+        .plan(EncodeInput::new(
+            decoded.ir(),
+            Some(decoded.source_fidelity()),
+        ))
+        .unwrap()
+        .write_to(&mut round_tripped)
+        .unwrap();
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "export/native.records-omitted"),
+        "{:?}",
+        report.losses
+    );
+
+    let redecoded = F3dCodec
+        .decode(&mut Cursor::new(&round_tripped), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(
+        redecoded.ir().native.namespace("f3d").unwrap().arenas()["asm_delta_states"].len(),
+        states.len()
+    );
+}

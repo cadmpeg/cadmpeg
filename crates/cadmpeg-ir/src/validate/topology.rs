@@ -409,6 +409,11 @@ pub(super) fn check_references_with<'ir>(
                 binding.appearance.as_str(),
             );
         }
+        // A target that names a state resolves in that state's records, which
+        // the typed-reference check resolves.
+        if binding.target.state.is_some() {
+            continue;
+        }
         match &binding.target.entity {
             AppearanceTarget::Body(body)
                 if ids

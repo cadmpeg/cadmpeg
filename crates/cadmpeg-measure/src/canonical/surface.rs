@@ -869,14 +869,17 @@ fn distinct_knots(knots: &[f64]) -> usize {
 
 impl Chart<'_> {
     /// Whether the inner integrals of a region run along `u`: on a NURBS
-    /// chart with no periodic axis whose `u` knots bound fewer spans than
-    /// its `v` knots.
+    /// chart periodic only in `v`, or with no periodic axis whose `u` knots
+    /// bound fewer spans than its `v` knots.
     pub(crate) fn inner_along_u(&self) -> bool {
         match self {
-            Self::Nurbs(nurbs) => {
-                nurbs.periods == [None, None]
-                    && distinct_knots(&nurbs.u_breaks()) < distinct_knots(&nurbs.v_breaks())
-            }
+            Self::Nurbs(nurbs) => match nurbs.periods {
+                [None, Some(_)] => true,
+                [None, None] => {
+                    distinct_knots(&nurbs.u_breaks()) < distinct_knots(&nurbs.v_breaks())
+                }
+                _ => false,
+            },
             _ => false,
         }
     }

@@ -93,6 +93,8 @@ impl Serialize for LaneArenaView<'_> {
 }
 
 const SERIALIZE_CHUNK: usize = 512;
+const NATIVE_PAR_MIN: usize = SERIALIZE_CHUNK;
+const NATIVE_PAR_BYTES: usize = 256 * 1024;
 
 fn set_arena_forked<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::native::NativeNamespace,
@@ -100,15 +102,17 @@ fn set_arena_forked<T: Serialize + Sync>(
     name: &str,
     records: &[T],
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    set_arena_forked_with_schedule(
+    set_arena_forked_with_estimate(
         namespace,
         ctx,
         name,
         records,
         cadmpeg_core::parallelism::Schedule::default(),
+        records.len().checked_mul(256),
     )
 }
 
+#[cfg(test)]
 pub(crate) fn set_arena_forked_with_schedule<T: Serialize + Sync>(
     namespace: &mut cadmpeg_ir::native::NativeNamespace,
     ctx: &DecodeContext<'_>,
@@ -116,11 +120,47 @@ pub(crate) fn set_arena_forked_with_schedule<T: Serialize + Sync>(
     records: &[T],
     schedule: cadmpeg_core::parallelism::Schedule,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    if records.len() <= SERIALIZE_CHUNK {
+    set_arena_forked_with_estimate(
+        namespace,
+        ctx,
+        name,
+        records,
+        schedule,
+        records.len().checked_mul(256),
+    )
+}
+
+fn set_arena_forked_with_estimate<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::native::NativeNamespace,
+    ctx: &DecodeContext<'_>,
+    name: &str,
+    records: &[T],
+    schedule: cadmpeg_core::parallelism::Schedule,
+    total_estimated_bytes: Option<usize>,
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    let bytes_trigger = total_estimated_bytes.is_none_or(|bytes| bytes >= NATIVE_PAR_BYTES);
+    if records.len() <= 1
+        || schedule.runs_serially()
+        || (records.len() < NATIVE_PAR_MIN && !bytes_trigger)
+    {
         return namespace.set_arena_from(ctx, name, records.iter());
     }
-    let chunks = records.chunks(SERIALIZE_CHUNK).collect::<Vec<_>>();
-    let converted = ctx.map_ordered_with(schedule, &chunks, |ctx, chunk| {
+    let effective_schedule = if records.len() < NATIVE_PAR_MIN {
+        cadmpeg_core::parallelism::Schedule {
+            serial_span: std::time::Duration::ZERO,
+            workers: schedule.workers.min(4),
+        }
+    } else {
+        schedule
+    };
+    let workers = effective_schedule.workers.max(1);
+    let chunk_size = if records.len() >= NATIVE_PAR_MIN {
+        SERIALIZE_CHUNK
+    } else {
+        records.len().div_ceil(workers).max(1)
+    };
+    let chunks = records.chunks(chunk_size).collect::<Vec<_>>();
+    let converted = ctx.map_ordered_with(effective_schedule, &chunks, |ctx, chunk| {
         cadmpeg_ir::native::arena_from(
             ctx,
             chunk.iter().map(Ok::<_, cadmpeg_ir::NativeConvertError>),
@@ -138,10 +178,15 @@ pub(crate) fn set_arena_forked_with_schedule<T: Serialize + Sync>(
             }
             Err(cadmpeg_ir::NativeConvertError::WriteRecord { ordinal, source }) => {
                 cadmpeg_ir::NativeConvertError::WriteRecord {
-                    ordinal: index * SERIALIZE_CHUNK + ordinal,
+                    ordinal: index * chunk_size + ordinal,
                     source,
                 }
             }
+            Err(
+                source @ cadmpeg_ir::NativeConvertError::Resource(
+                    cadmpeg_core::CodecError::ResourceLimit(_),
+                ),
+            ) => return Err(source),
             Err(source) => source,
         };
         return Err(cadmpeg_ir::NativeConvertError::Arena {
@@ -184,12 +229,28 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
+            let estimated_bytes =
+                model
+                    .feature_histories
+                    .iter()
+                    .try_fold(0_usize, |acc, history| {
+                        let props = history.properties.len().checked_mul(64)?.checked_add(128)?;
+                        let item = history.content.len().checked_mul(256)?.checked_add(props)?;
+                        acc.checked_add(item)
+                    });
             let records = model
                 .feature_histories
                 .iter()
                 .map(HistoryArenaView)
                 .collect::<Vec<_>>();
-            set_arena_forked(namespace, ctx, row.arena, &records)
+            set_arena_forked_with_estimate(
+                namespace,
+                ctx,
+                row.arena,
+                &records,
+                cadmpeg_core::parallelism::Schedule::default(),
+                estimated_bytes,
+            )
         },
         len: |model| model.feature_histories.len(),
         counts_toward_emptiness: true,
@@ -251,12 +312,27 @@ const SLDPRT_FAMILIES: &[SldprtFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
+            let estimated_bytes =
+                model
+                    .feature_input_lanes
+                    .iter()
+                    .try_fold(0_usize, |acc, lane| {
+                        let item = lane.native_payload.len().checked_mul(4)?.checked_add(128)?;
+                        acc.checked_add(item)
+                    });
             let records = model
                 .feature_input_lanes
                 .iter()
                 .map(LaneArenaView)
                 .collect::<Vec<_>>();
-            set_arena_forked(namespace, ctx, row.arena, &records)
+            set_arena_forked_with_estimate(
+                namespace,
+                ctx,
+                row.arena,
+                &records,
+                cadmpeg_core::parallelism::Schedule::default(),
+                estimated_bytes,
+            )
         },
         len: |model| model.feature_input_lanes.len(),
         counts_toward_emptiness: true,
@@ -829,12 +905,12 @@ impl SldprtNative {
                 }
                 let references = match usize::try_from(record.offset) {
                     Ok(offset) => {
-                        let feature_kind = features_by_id
-                            .get(record.feature_ref.as_str())
-                            .map(|feature| feature.kind.as_str())
-                            .unwrap_or_default();
+                        let variable_fillet =
+                            features_by_id.get(record.feature_ref.as_str()).is_some_and(
+                                |feature| crate::history::project::modify::variable_fillet(feature),
+                            );
                         crate::resolved_features::selections::compact_edge_reference_list_for_feature(
-                            &lane.native_payload, offset, feature_kind,
+                            &lane.native_payload, offset, variable_fillet,
                         )
                     }
                     Err(_) => None,

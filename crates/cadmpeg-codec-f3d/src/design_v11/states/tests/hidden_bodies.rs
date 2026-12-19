@@ -558,3 +558,96 @@ fn parallel_walks_retry_the_same_history_at_the_retained_limit() {
     assert_ne!(short, full);
     assert_eq!(run(4, full.1 - 1), short);
 }
+
+#[test]
+fn nested_worker_pool_decodes_light_histories_with_many_states_matching_serial() {
+    let bytes = crate::test_support::history_stream::DesignScale {
+        states: 12,
+        bodies: 12,
+        faces_per_body: 1,
+        updates_per_state: 1,
+    }
+    .history_smbh();
+    assert!(bytes.len() <= (8 << 20));
+
+    let state_ids: Vec<i64> =
+        crate::test_support::with_decode_policy(&DecodePolicy::desktop(), |ctx| {
+            let cadmpeg_asm::history::ChainFraming::Framed(chain) =
+                cadmpeg_asm::history::frame_history_chain(ctx, &bytes, RefWidth::Eight)
+                    .expect("framed chain")
+            else {
+                panic!("expected framed chain");
+            };
+            chain
+                .views(&bytes)
+                .into_iter()
+                .map(|s| s.state_id)
+                .collect()
+        });
+    assert!(state_ids.len() >= 10);
+
+    let names: Vec<String> = (0..state_ids.len()).map(|i| format!("f{i}")).collect();
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let tip = name_refs.last().copied().unwrap();
+    let design = design(&name_refs, tip, Vec::new());
+    let current = design
+        .ir
+        .resolved_current_state(&design.scope.definition, &design.scope.at)
+        .unwrap();
+
+    let count = 6_usize;
+    let histories = (0..count)
+        .map(|i| History {
+            blob: Blob {
+                bytes: &bytes,
+                stream: Box::leak(format!("BREP.{i}").into_boxed_str()),
+                width: RefWidth::Eight,
+                namespace: None,
+            },
+            name: "BREP.x",
+            space: "f3d:brep:".to_owned(),
+            states: BTreeMap::new(),
+        })
+        .collect::<Vec<_>>();
+    let held = vec![BTreeSet::new(); count];
+    let consumed = (0..count).map(|_| Consumed::default()).collect::<Vec<_>>();
+    let heads = vec![state_ids.first().copied(); count];
+    let wants: Vec<Vec<Option<Want>>> = state_ids
+        .iter()
+        .rev()
+        .map(|&sid| vec![Some(want(sid, &[])); count])
+        .collect();
+    assert!(wants.len() >= 8);
+
+    let run_workers = |workers: usize| {
+        let policy = DecodePolicy::desktop();
+        crate::test_support::with_decode_policy(&policy, |ctx| {
+            let mut losses = Vec::new();
+            let reader = Reader {
+                workers,
+                projected_ends: 0,
+                ctx,
+                ir: &design.ir,
+                fidelity: &no_fidelity(),
+                scope: &design.scope,
+                tails: &Tails::new(),
+                pairs: &std::collections::HashMap::new(),
+                bindings: &[],
+                body_states: &BTreeSet::new(),
+                losses: &mut losses,
+            };
+            let walks = reader
+                .reads(&histories, &held, &heads, &consumed, &wants, &current)
+                .unwrap();
+            let summary: Vec<_> = walks
+                .into_iter()
+                .map(|w| w.map(|w| (w.read.head, w.steps.changes.len(), w.steps.stops_at)))
+                .collect();
+            (summary, losses, ctx.resource_refusal())
+        })
+    };
+
+    let serial = run_workers(1);
+    assert!(serial.0.iter().all(Result::is_ok));
+    assert_eq!(run_workers(16), serial);
+}

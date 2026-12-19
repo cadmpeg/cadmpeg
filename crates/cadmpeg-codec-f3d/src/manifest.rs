@@ -91,6 +91,9 @@ struct AssetManifestHeader<'a> {
 pub(crate) struct DesignAssetFolder {
     pub(crate) folder: String,
     pub(crate) asset_guid: String,
+    /// The other archive folder of the same listed base, which holds no
+    /// `Manifest.dat`, when the base resolves to both `<base>` and `<base>[Active]`.
+    pub(crate) shadowed_folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -593,6 +596,7 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
                 }
             }
         }
+        let mut shadowed_folder = None;
         let folder = match folder_matches {
             [Some(folder), None] | [None, Some(folder)] => folder,
             [None, None] => {
@@ -601,11 +605,27 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
                     format_args!("listed base {base:?} has no archive folder"),
                 ))
             }
-            [Some(_), Some(_)] => {
-                return Err(parse_malformed(
-                    "top-level manifest asset-folder run",
-                    format_args!("listed base {base:?} resolves to multiple archive folders"),
-                ))
+            [Some(plain), Some(active_folder)] => {
+                let mut holds_manifest =
+                    |folder: &str| entry_bytes(&format!("{folder}/Manifest.dat")).is_some();
+                match (holds_manifest(plain), holds_manifest(active_folder)) {
+                    (true, false) => {
+                        shadowed_folder = Some(active_folder.to_string());
+                        plain
+                    }
+                    (false, true) => {
+                        shadowed_folder = Some(plain.to_string());
+                        active_folder
+                    }
+                    _ => {
+                        return Err(parse_malformed(
+                            "top-level manifest asset-folder run",
+                            format_args!(
+                                "listed base {base:?} resolves to multiple archive folders"
+                            ),
+                        ))
+                    }
+                }
             }
         };
         let manifest_name = format!("{folder}/Manifest.dat");
@@ -638,6 +658,7 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
         folders.push(DesignAssetFolder {
             folder: folder.to_string(),
             asset_guid: header.primary_guid.to_string(),
+            shadowed_folder,
         });
     }
     if design_folders.is_empty() {
