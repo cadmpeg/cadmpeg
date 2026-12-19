@@ -49,11 +49,6 @@ pub(super) fn project(
         if operation.has_native_section() {
             losses.push(profile_loss());
         }
-        for _ in 0..stored_face_targets(operation) {
-            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
-                "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
-            ));
-        }
         for _ in 0..selected_face_targets(operation, FaceSelection::Surface) {
             losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
                 "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face.",
@@ -88,11 +83,6 @@ pub(super) fn project_surface(
         if operation.has_native_section() {
             losses.push(profile_loss());
         }
-        for _ in 0..stored_face_targets(operation) {
-            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
-                "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
-            ));
-        }
         if source
             .properties
             .references()
@@ -116,24 +106,6 @@ fn terminations(operation: &Operation) -> Vec<&Termination> {
         Extent::One(side) | Extent::Symmetric(side) => vec![&side.termination],
         Extent::Two { first, second } => vec![&first.termination, &second.termination],
     }
-}
-
-/// The start and end planes that the record reads from a stored planar face.
-fn stored_face_targets(operation: &Operation) -> usize {
-    let is_face =
-        |target: &PlaneTarget| usize::from(matches!(target.source, PlaneSource::FaceSurface));
-    let start = match operation {
-        Operation::Extrude {
-            origin: ExtrudeOrigin::Plane(target),
-            ..
-        } => is_face(target),
-        _ => 0,
-    };
-    let ends = terminations(operation).into_iter().map(|end| match end {
-        Termination::ToPlane(target) => is_face(target),
-        _ => 0,
-    });
-    start + ends.sum::<usize>()
 }
 
 /// The ends of the record that select a face by a stored record without a
