@@ -5,6 +5,8 @@ use super::reference_table_ends_at;
 use crate::test_support::lp_utf16;
 use cadmpeg_core::serde_erase::json;
 
+mod assemble_tail;
+
 fn marked_named_combine(
     label: &str,
     associated: &[u32],

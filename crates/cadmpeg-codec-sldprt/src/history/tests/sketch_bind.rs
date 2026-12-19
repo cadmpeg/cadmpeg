@@ -547,7 +547,6 @@ fn matching_numbered_sketch_alias_binds_the_base_geometry() {
         suppressed: false,
         native_ref: native_ref.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -802,4 +801,105 @@ fn decode_projects_non_rational_and_rational_nurbs_sketch_geometry() {
     assert!(splines
         .iter()
         .any(|curve| curve.pole_rows().weights() == Some(vec![1.0, 0.5, 1.0])));
+}
+
+#[test]
+fn a_numbered_sketch_alias_whose_own_sketch_closes_no_profile_repeats_its_base() {
+    use std::collections::BTreeMap;
+
+    use crate::design_read::nodes::{Node, Role};
+    use crate::design_read::sketches::{Sketch, SketchEntityUse, SketchProfiles};
+    use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let sketch = |id: &str, name: &str, closed: bool| Sketch {
+        id: SketchId::mint(id).unwrap(),
+        name: Some(name.into()),
+        configuration: None,
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: if closed {
+            SketchProfiles::try_from(vec![vec![SketchEntityUse {
+                entity: SketchEntityId::mint(format!("{id}:entity")).unwrap(),
+                reversed: false,
+            }]])
+            .unwrap()
+        } else {
+            SketchProfiles::default()
+        },
+        native_ref: None,
+    };
+    let node = |id: &str, name: &str, native_ref: &str| Node {
+        id: FeatureId::mint(id).unwrap(),
+        name: Some(name.into()),
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role: Role::Sketch(None),
+        references: Vec::new(),
+        repeats: None,
+    };
+    let native = |id: &str, name: &str| crate::records::Feature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Sketch".into(),
+        tree_parent: None,
+        source_id: None,
+        ordinal: 0,
+        name: name.into(),
+        kind: "Sketch".into(),
+        input_class: Some("moProfileFeature_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let history = crate::records::FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            native("native-base", "Profile"),
+            native("native-empty", "Profile<3>"),
+            native("native-drawn", "Profile<4>"),
+        ],
+    };
+    let sketches = [
+        sketch("synthetic:test:id#base-sketch", "Profile", true),
+        sketch("synthetic:test:id#empty-sketch", "Profile<3>", false),
+        sketch("synthetic:test:id#drawn-sketch", "Profile<4>", true),
+    ];
+    let mut features = vec![
+        node("synthetic:test:id#base", "Profile", "native-base"),
+        node("synthetic:test:id#empty", "Profile<3>", "native-empty"),
+        node("synthetic:test:id#drawn", "Profile<4>", "native-drawn"),
+    ];
+
+    crate::history::bind::bind_unique_sketch_feature(&mut features, &sketches, &[history]);
+
+    assert_eq!(features[1].repeats.as_ref(), Some(&features[0].id));
+    assert!(features[2].repeats.is_none());
+    let note = crate::history::bind::reused_contours_note(&features, &sketches)
+        .expect("the empty alias takes every contour of its base");
+    assert_eq!(
+        note.code,
+        crate::loss::SldprtLossCode::SketchReuseContoursAssumed.kind()
+    );
+    assert!(
+        note.message.contains("synthetic:test:id#empty"),
+        "{}",
+        note.message
+    );
+    assert!(
+        !note.message.contains("synthetic:test:id#drawn"),
+        "{}",
+        note.message
+    );
 }

@@ -663,6 +663,7 @@ fn stored_body_scope_keeps_equal_state_without_a_stored_body_proof_unbound() {
     assert!(feature.outputs.is_empty());
 }
 
+mod ordinal_selectors;
 mod stored_results;
 mod unbound_states;
 

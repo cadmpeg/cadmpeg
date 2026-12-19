@@ -205,6 +205,7 @@ fn model() -> Sketches {
             name: Some("Sketch1".to_owned()),
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
+            origin: None,
             profiles: Vec::new(),
             native_ref: None,
         }],

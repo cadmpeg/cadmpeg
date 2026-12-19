@@ -41,7 +41,7 @@ fn own_principal_component_record_names_the_profile_plane() {
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::{
         feature_input_sketch_frame, feature_input_support_frame_with_cache,
-        principal_profile_frame, reference_support_frame,
+        principal_profile_frame, reference_support_frame, LaneWalk,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
@@ -90,7 +90,8 @@ fn own_principal_component_record_names_the_profile_plane() {
         // for the sketch and for the hole positions that the profile gives.
         for context in [0, start] {
             assert_eq!(
-                principal_profile_frame(&frames, &index, context, start, payload.len()),
+                principal_profile_frame(&frames, &index, context, start, payload.len())
+                    .map(|placement| (placement.frame, placement.plane)),
                 principal
             );
             assert_eq!(
@@ -110,7 +111,7 @@ fn own_principal_component_record_names_the_profile_plane() {
                     &payload,
                     &frames,
                     &index,
-                    &[],
+                    LaneWalk::default(),
                     [context, start, payload.len()],
                 )
                 .map(|support| support.binding),
@@ -148,13 +149,8 @@ fn own_principal_component_record_names_the_profile_plane() {
                 cadmpeg_ir::math::Point2::new(3.0, -2.0),
                 QUANTUM,
             );
-            let transform = crate::resolved_features::holes::feature_input_sketch_marker_transform(
-                &frames,
-                &index,
-                [context, start, payload.len()],
-                &sketch,
-                QUANTUM,
-                true,
+            let transform = crate::resolved_features::transforms::sketch_frame_marker_transform(
+                &sketch, QUANTUM,
             )
             .unwrap();
             // The marker pair `(a, b)` is the local sketch coordinate: Top
@@ -179,7 +175,8 @@ fn own_principal_component_record_names_the_profile_plane() {
         reused.extend(&payload[start..]);
         let reused_index = CompactReferencePlaneIndex::new(&reused);
         assert_eq!(
-            principal_profile_frame(&frames, &reused_index, context, profile_start, reused.len()),
+            principal_profile_frame(&frames, &reused_index, context, profile_start, reused.len())
+                .map(|placement| (placement.frame, placement.plane)),
             principal
         );
         let mut invalid = payload.clone();
@@ -199,26 +196,21 @@ fn own_principal_component_record_names_the_profile_plane() {
             Some(principal_sketch_frame(plane))
         );
         assert_eq!(
-            principal_profile_frame(&frames, &index, 0, start, payload.len()),
+            principal_profile_frame(&frames, &index, 0, start, payload.len())
+                .map(|placement| (placement.frame, placement.plane)),
             principal
         );
     }
 }
 
 #[test]
-fn serialized_offset_component_uses_model_plane_and_local_markers() {
-    use crate::design_read::sketches::{Sketch, SketchPlacement, SketchProfiles};
+fn serialized_offset_component_places_the_model_plane() {
     use crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex;
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-    use crate::resolved_features::grid::quantize;
-    use crate::resolved_features::holes::{
-        feature_input_sketch_frame, feature_input_sketch_marker_transform,
-    };
-    use cadmpeg_ir::design::ids::SketchId;
-    use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use crate::resolved_features::holes::feature_input_sketch_frame;
+    use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
-    const QUANTUM: f64 = 1.0e-8;
     for distance in [-6.0, 6.0] {
         let mut payload = [0u8; 138];
         payload[..4].copy_from_slice(&7u32.to_le_bytes());
@@ -259,28 +251,6 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
         let frame = feature_input_sketch_frame(&payload, &frames, &index, 0, 0, payload.len())
             .expect("paired component plane");
         assert_eq!(frame, expected);
-        let sketch = Sketch {
-            id: SketchId::mint("sldprt:model:sketch#synthetic-offset").unwrap(),
-            name: None,
-            configuration: None,
-            placement: SketchPlacement::try_resolved(frame.0, frame.1, frame.2).unwrap(),
-            profiles: SketchProfiles::default(),
-            native_ref: None,
-        };
-        let transform = feature_input_sketch_marker_transform(
-            &frames,
-            &index,
-            [0, 0, payload.len()],
-            &sketch,
-            QUANTUM,
-            false,
-        )
-        .expect("local marker coordinates");
-        let point = quantize(Point2::new(3.0, -2.0), QUANTUM);
-        assert_eq!(transform.apply(point), point.cells());
-        let v_axis = frame.1.cross(frame.2);
-        let world = frame.0.translated(frame.2, 3.0).translated(v_axis, -2.0);
-        assert_eq!(world, Point3::new(3.0, distance, 2.0));
         let opposite = (Point3::new(0.0, -distance, 0.0), frame.1, frame.2);
         let opposite_frames = HashMap::from([(
             7,
@@ -290,16 +260,6 @@ fn serialized_offset_component_uses_model_plane_and_local_markers() {
             feature_input_sketch_frame(&payload, &opposite_frames, &index, 0, 0, payload.len()),
             Some(opposite)
         );
-        let rejected = feature_input_sketch_marker_transform(
-            &opposite_frames,
-            &index,
-            [0, 0, payload.len()],
-            &sketch,
-            QUANTUM,
-            false,
-        )
-        .unwrap();
-        assert_ne!(rejected.apply(point), point.cells());
     }
 }
 
@@ -343,14 +303,15 @@ fn enclosing_custom_component_retains_its_profile_frame() {
         ),
     )]);
     assert_eq!(
-        principal_profile_frame(&frames, &index, 0, start, payload.len()),
+        principal_profile_frame(&frames, &index, 0, start, payload.len())
+            .map(|placement| (placement.frame, placement.plane)),
         None
     );
     assert_eq!(
         feature_input_sketch_frame(&payload, &frames, &index, 0, start, payload.len()),
         Some((
             Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, -1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
             Vector3::new(1.0, 0.0, 0.0)
         ))
     );
@@ -367,7 +328,9 @@ fn support_frame_records_a_principal_top_reference() {
         principal_sketch_frame, CompactReferencePlaneIndex,
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, SupportFrame};
+    use crate::resolved_features::holes::{
+        feature_input_support_frame_with_cache, LaneWalk, SupportFrame,
+    };
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
@@ -392,7 +355,7 @@ fn support_frame_records_a_principal_top_reference() {
                 &payload,
                 &frames,
                 &index,
-                &[],
+                LaneWalk::default(),
                 [0, 0, payload.len()],
             ),
             Some(SupportFrame {
@@ -413,7 +376,7 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
         principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
-    use crate::resolved_features::holes::feature_input_support_frame_with_cache;
+    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
@@ -431,7 +394,7 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
             &payload,
             &frames,
             &index,
-            &[],
+            LaneWalk::default(),
             [context, start, payload.len()],
         )
         .map(|support| (support.frame, support.binding))
@@ -439,7 +402,11 @@ fn support_frame_from_the_preceding_object_or_the_lane_is_assumed() {
     assert_eq!(binding(0, 0), Some((front, PlaneBinding::Stored)));
     let borrowed = PlaneBinding::Borrowed { own_records: false };
     assert_eq!(binding(0, record_end), Some((front, borrowed)));
-    assert_eq!(binding(record_end, record_end), Some((front, borrowed)));
+    assert_eq!(
+        binding(record_end, record_end),
+        Some((front, PlaneBinding::LaneDefault { own_records: false })),
+        "the lane default is the plane the profile takes where no object before it states one"
+    );
 }
 
 /// A profile whose own object holds a declared Front record and a
@@ -454,7 +421,7 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::{
-        feature_input_support_frame_with_cache, principal_profile_frame,
+        feature_input_support_frame_with_cache, principal_profile_frame, LaneWalk,
     };
     use std::collections::HashMap;
 
@@ -493,7 +460,8 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             SketchPlaneFrame::from_frame(front, SketchPlaneUAxisSource::Native),
         )]);
         assert_eq!(
-            principal_profile_frame(&frames, &index, 0, start, payload.len()),
+            principal_profile_frame(&frames, &index, 0, start, payload.len())
+                .map(|placement| (placement.frame, placement.plane)),
             Some((
                 principal_sketch_frame(PrincipalPlane::Top),
                 PrincipalPlane::Top
@@ -505,7 +473,7 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             &payload,
             &frames,
             &index,
-            &[],
+            LaneWalk::default(),
             [0, start, declared_only_end],
         )
         .map(|support| (support.frame, support.binding));
@@ -515,7 +483,7 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
             &payload,
             &frames,
             &index,
-            &[],
+            LaneWalk::default(),
             [0, start, payload.len()],
         )
         .map(|support| (support.frame, support.binding));
@@ -529,17 +497,73 @@ fn own_declared_front_record_keeps_the_principal_plane_in_both_numberings() {
     }
 }
 
+/// A profile whose own object holds a principal-plane component record that
+/// turns the Top axes about the normal, with a second frame, lies on Top with
+/// the turned axes, over the lane's declared Front record (`sldprt.md` §2,
+/// §3.3).
+#[test]
+fn turned_principal_record_places_the_profile_on_its_axes() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
+    use crate::test_support::plane_records::{
+        principal_record_bytes, Second, QUARTER_TURN, TOP_TURNED,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashMap;
+
+    let mut payload = super::profile_reference_plane_payload(false);
+    let start = payload.len();
+    payload.extend(principal_record_bytes(
+        2,
+        TOP_TURNED,
+        Second::Rotation(QUARTER_TURN),
+    ));
+    payload.extend([0u8; 16]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let support = feature_input_support_frame_with_cache(
+        None,
+        &payload,
+        &frames,
+        &index,
+        LaneWalk::default(),
+        [0, start, payload.len()],
+    )
+    .map(|support| (support.frame, support.binding));
+    assert_eq!(
+        support,
+        Some((
+            (
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                Vector3::new(0.0, 0.0, -1.0),
+            ),
+            PlaneBinding::Principal(PrincipalPlane::Top),
+        ))
+    );
+}
+
 /// A marker sketch whose own lane gives no frame takes the frame table's
 /// principal Top frame, and reads its marker pairs as Top sketch coordinates
-/// (`sldprt.md` §3.3) by the same decision: the projected entities and the
-/// readers that follow the feature's coordinate tag agree.
+/// (`sldprt.md` §2, §3.3): the projected entities and the later readers
+/// agree.
 #[test]
 fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     use crate::classification::PrincipalPlane;
     use crate::design_read::sketches::SketchGeometryDefinition;
     use crate::resolved_features::compact_reference_planes::principal_sketch_frame;
     use crate::resolved_features::grid::quantize;
-    use crate::resolved_features::transforms::feature_sketch_marker_transform;
+    use crate::resolved_features::transforms::sketch_frame_marker_transform;
     use cadmpeg_ir::math::Point2;
 
     let (history, lanes, position) = super::table_top_position_sketch();
@@ -558,7 +582,6 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
         )),
         Some((origin, normal, u_axis))
     );
-    assert_eq!(features[0].component, Some(PrincipalPlane::Top));
     let [entity] = entities.as_slice() else {
         panic!("one point entity: {entities:?}");
     };
@@ -568,7 +591,7 @@ fn table_top_frame_reads_marker_pairs_by_the_same_decision() {
     ));
     let stored = quantize(Point2::new(2.0, 3.0), 1.0e-8);
     assert_eq!(
-        feature_sketch_marker_transform(sketch, EPS_MARKER_FRAME, &features)
+        sketch_frame_marker_transform(sketch, EPS_MARKER_FRAME)
             .and_then(|transform| transform.apply(stored)),
         stored.cells()
     );
@@ -599,6 +622,172 @@ fn picture_object_does_not_end_the_support_interval() {
     assert!(!ranges.contains_key("picture"));
 }
 
+/// A `moFaceRefPlnData_c` body with flag `1` (`sldprt.md` §2) for the face
+/// `y = 20` mm: the origin `(0, 0.02, 0)` m, the normal `(0, 1, 0)`, the flag
+/// and the row-major matrix whose columns are the u-axis `(0, 0, 1)`, the
+/// v-axis `(1, 0, 0)` and the normal. Its first row, `(0, 1, 0)`, is no
+/// in-plane axis.
+fn face_plane_body() -> Vec<u8> {
+    use crate::layout::constructed_reference_plane_matrix_frame as matrix_plane;
+    let mut body = vec![0; matrix_plane::LEN];
+    for (offset, values) in [
+        (matrix_plane::ORIGIN, [0.0_f64, 0.02, 0.0]),
+        (matrix_plane::NORMAL, [0.0, 1.0, 0.0]),
+        (matrix_plane::BASIS_MATRIX, [0.0, 1.0, 0.0]),
+        (matrix_plane::BASIS_MATRIX + 24, [0.0, 0.0, 1.0]),
+        (matrix_plane::BASIS_MATRIX + 48, [1.0, 0.0, 0.0]),
+    ] {
+        for (index, value) in values.into_iter().enumerate() {
+            let at = offset + index * 8;
+            body[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    body[matrix_plane::FRAME_MARKER] = 1;
+    body
+}
+
+/// The frame that `face_plane_body` stores.
+fn face_plane_frame() -> (
+    cadmpeg_ir::math::Point3,
+    cadmpeg_ir::math::Vector3,
+    cadmpeg_ir::math::Vector3,
+) {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    (
+        Point3::new(0.0, 20.0, 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    )
+}
+
+/// A face-plane data object written as a class token places a profile whose
+/// own object holds no plane record. The frame is stored where the walk's
+/// class map names the token's class, and assumed where the walk stopped
+/// before the class declaration; a walk that names another class, or no walk,
+/// leaves the inherited plane.
+#[test]
+fn profile_face_frame_from_a_class_token() {
+    use crate::carchive::WalkStop;
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::{feature_input_support_frame_with_cache, LaneWalk};
+    use crate::resolved_features::reference_geometry::WalkedClasses;
+    use std::collections::HashMap;
+
+    const INDEX: u16 = 0x0123;
+    let mut payload = super::profile_reference_plane_payload(false);
+    let start = payload.len();
+    payload.extend([0; 6]);
+    payload.extend((0x8000 | INDEX).to_le_bytes());
+    payload.extend(face_plane_body());
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let face = face_plane_frame();
+    let bind = |classes| {
+        feature_input_support_frame_with_cache(
+            None,
+            &payload,
+            &frames,
+            &index,
+            LaneWalk {
+                pointers: &[],
+                classes,
+            },
+            [0, start, payload.len()],
+        )
+        .map(|support| (support.frame, support.binding))
+    };
+    let named = HashMap::from([(INDEX, "moFaceRefPlnData_c".to_owned())]);
+    assert_eq!(
+        bind(WalkedClasses {
+            tags: Some(&named),
+            stop: None
+        }),
+        Some((face, PlaneBinding::Stored))
+    );
+    let walked = HashMap::from([(0x0100, "moCompFace_c".to_owned())]);
+    assert_eq!(
+        bind(WalkedClasses {
+            tags: Some(&walked),
+            stop: Some(WalkStop {
+                at: start,
+                counter: 0x0110
+            }),
+        }),
+        Some((face, PlaneBinding::FaceClassAssumed))
+    );
+    let inherited = Some((
+        principal_sketch_frame(PrincipalPlane::Front),
+        PlaneBinding::Borrowed { own_records: false },
+    ));
+    assert_eq!(bind(WalkedClasses::default()), inherited);
+    let other = HashMap::from([
+        (INDEX, "moFixedRefPlnData_c".to_owned()),
+        (0x0200, "moFaceRefPlnData_c".to_owned()),
+    ]);
+    assert_eq!(
+        bind(WalkedClasses {
+            tags: Some(&other),
+            stop: None
+        }),
+        inherited
+    );
+}
+
+/// A record whose first frame reads as a component frame keeps a profile off
+/// its face frame, whether the decoder reads the record or not: the record's
+/// first frame is the sketch frame, and the face frame is that frame turned by
+/// the record's second rotation (`sldprt.md` §2).
+#[test]
+fn a_frame_record_keeps_the_profile_off_its_face_frame() {
+    use crate::classification::PrincipalPlane;
+    use crate::resolved_features::compact_reference_planes::{
+        principal_sketch_frame, CompactReferencePlaneIndex, PlaneBinding,
+    };
+    use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
+    use crate::resolved_features::holes::reference_support_frame;
+    use std::collections::HashMap;
+
+    const KIND: usize = 122;
+    let header = super::profile_reference_plane_payload(false);
+    let record = super::profile_reference_plane_payload(true)[header.len()..].to_vec();
+    let frames = HashMap::from([(
+        2,
+        SketchPlaneFrame::from_frame(
+            principal_sketch_frame(PrincipalPlane::Front),
+            SketchPlaneUAxisSource::Native,
+        ),
+    )]);
+    let bind = |kind: u32| {
+        let mut record = record.clone();
+        record[KIND..KIND + 4].copy_from_slice(&kind.to_le_bytes());
+        let start = header.len();
+        let mut payload = header.clone();
+        payload.extend(record);
+        payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
+        payload.extend(face_plane_body());
+        let index = CompactReferencePlaneIndex::new(&payload);
+        reference_support_frame(&payload, &frames, &index, 0, start, payload.len())
+            .map(|support| (support.frame, support.binding))
+    };
+    let unread = bind(2);
+    assert_ne!(unread.map(|(frame, _)| frame), Some(face_plane_frame()));
+    assert!(matches!(
+        unread,
+        Some((_, PlaneBinding::Borrowed { own_records: false }))
+    ));
+    assert_ne!(bind(4).map(|(frame, _)| frame), Some(face_plane_frame()));
+}
+
 #[test]
 fn profile_face_frame_overrides_inherited_front_reference() {
     use crate::classification::PrincipalPlane;
@@ -607,18 +796,13 @@ fn profile_face_frame_overrides_inherited_front_reference() {
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::reference_support_frame;
-    use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
     let mut payload = super::profile_reference_plane_payload(false);
     let start = payload.len();
     payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
     let body = payload.len();
-    payload.resize(body + 97, 0);
-    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
-        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    payload[body + 48] = 1;
+    payload.extend(face_plane_body());
     let frames = HashMap::from([(
         2,
         SketchPlaneFrame::from_frame(
@@ -630,14 +814,7 @@ fn profile_face_frame_overrides_inherited_front_reference() {
     let support =
         reference_support_frame(&payload, &frames, &index, 0, start, payload.len()).unwrap();
     assert_eq!(support.binding, PlaneBinding::Stored);
-    assert_eq!(
-        support.frame,
-        (
-            Point3::new(0.0, 20.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-    );
+    assert_eq!(support.frame, face_plane_frame());
     payload[body + 48] = 0;
     let index = CompactReferencePlaneIndex::new(&payload);
     assert!(matches!(
@@ -656,18 +833,12 @@ fn profile_face_frame_yields_to_a_plane_record_of_the_profile() {
     };
     use crate::resolved_features::curves::{SketchPlaneFrame, SketchPlaneUAxisSource};
     use crate::resolved_features::holes::reference_support_frame;
-    use cadmpeg_ir::math::{Point3, Vector3};
     use std::collections::HashMap;
 
     let start = super::profile_reference_plane_payload(false).len();
     let mut payload = super::profile_reference_plane_payload(true);
     payload.extend(b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c");
-    let body = payload.len();
-    payload.resize(body + 97, 0);
-    for (offset, value) in [(8, 0.02_f64), (32, 1.0), (49, 1.0), (89, -1.0)] {
-        payload[body + offset..body + offset + 8].copy_from_slice(&value.to_le_bytes());
-    }
-    payload[body + 48] = 1;
+    payload.extend(face_plane_body());
     let frames = HashMap::from([(
         2,
         SketchPlaneFrame::from_frame(
@@ -677,53 +848,45 @@ fn profile_face_frame_yields_to_a_plane_record_of_the_profile() {
     )]);
     let index = CompactReferencePlaneIndex::new(&payload);
     assert!(index.holds_plane_record(start, payload.len()));
-    let face = (
-        Point3::new(0.0, 20.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(1.0, 0.0, 0.0),
-    );
     let support = reference_support_frame(&payload, &frames, &index, 0, start, payload.len());
-    assert!(support.is_none_or(|support| support.frame != face));
+    assert!(support.is_none_or(|support| support.frame != face_plane_frame()));
 }
 
 #[test]
-fn a_hole_block_runs_through_its_profile_sketches_to_the_next_feature() {
-    use crate::records::TreeParent;
-    use crate::resolved_features::holes::feature_block_in;
+fn a_hole_data_block_runs_past_other_objects_to_the_next_hole() {
+    use crate::resolved_features::holes::data_block_in;
     use std::collections::HashMap;
 
     let mut history = native_history();
     let hole = history.features[0].clone();
-    let mut sketch = |id: &str, parent: Option<&str>| {
+    let mut feature = |id: &str, tag: &str, class: Option<&str>| {
         let mut feature = hole.clone();
         feature.id = id.into();
-        feature.kind = "ProfileFeature".into();
-        feature.source_id = None;
-        feature.tree_parent = parent.map(|record_id| TreeParent::Record {
-            record_id: record_id.into(),
-            source_id: None,
-        });
-        history.features.push(feature.clone());
-        feature
+        feature.xml_tag = tag.into();
+        feature.kind = "localized".into();
+        feature.input_class = class.map(Into::into);
+        history.features.push(feature);
     };
-    sketch("size-sketch", Some("native-hole"));
-    sketch("position-sketch", Some("native-hole"));
-    sketch("next-sketch", None);
+    feature("legacy-sketch", "Feature", Some("moProfileFeature_c"));
+    feature("legacy-thread", "Feature", Some("moCosmeticThread_c"));
+    feature("legacy-hole", "Feature", Some("moHoleWzd_c"));
+    feature("tagged-hole", "HoleWizard", None);
     let ranges = HashMap::from([
         ("native-hole", (0, 10, 20)),
-        ("size-sketch", (10, 20, 30)),
-        ("position-sketch", (20, 30, 40)),
-        ("next-sketch", (30, 40, 90)),
+        ("legacy-sketch", (10, 20, 30)),
+        ("legacy-thread", (20, 30, 40)),
+        ("legacy-hole", (30, 40, 50)),
+        ("tagged-hole", (40, 50, 90)),
     ]);
     let histories = [history];
-    assert_eq!(
-        feature_block_in(&ranges, &histories, &hole, 90),
-        Some((10, 40))
-    );
-    let mut alone = ranges.clone();
-    alone.remove("next-sketch");
-    assert_eq!(
-        feature_block_in(&alone, &histories, &hole, 90),
-        Some((10, 90))
-    );
+    let block = |ranges: &HashMap<&str, (usize, usize, usize)>| {
+        data_block_in(ranges, &histories, &hole, 90)
+    };
+    assert_eq!(block(&ranges), Some((10, 40)));
+    let mut tagged = ranges.clone();
+    tagged.remove("legacy-hole");
+    assert_eq!(block(&tagged), Some((10, 50)));
+    let mut alone = tagged.clone();
+    alone.remove("tagged-hole");
+    assert_eq!(block(&alone), Some((10, 90)));
 }

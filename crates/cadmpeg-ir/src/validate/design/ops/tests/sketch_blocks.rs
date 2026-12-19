@@ -19,6 +19,7 @@ fn add_sketch(ir: &mut CadIr, key: &str, owner: &str, plane: SketchPlane) -> Ske
         owner: feature(owner),
         name: None,
         plane,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

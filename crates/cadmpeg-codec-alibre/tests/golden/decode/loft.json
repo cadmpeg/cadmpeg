@@ -478,7 +478,8 @@
                 "feature": "alibre:step:feature#202",
                 "kind": "face",
                 "role": {
-                  "kind": "end"
+                  "kind": "other",
+                  "value": "alibre:BF"
                 }
               }
             },
@@ -503,7 +504,8 @@
                 "feature": "alibre:step:feature#202",
                 "kind": "face",
                 "role": {
-                  "kind": "start"
+                  "kind": "other",
+                  "value": "alibre:FF"
                 }
               }
             },
@@ -6566,6 +6568,9 @@
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -7011,7 +7016,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -7982,7 +7987,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "c43dccbb52a5182193da888ec1c6803e9e5a1a37fdf161907bea27df7ce9c263",
+    "content_digest": "8f4db709fcc8b9eb696642dc342b71c495a3b89687a73d2a175153fefb28b992",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

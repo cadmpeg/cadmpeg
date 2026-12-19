@@ -3,6 +3,7 @@
 //! (`docs/formats/sldprt.md` §2.3).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 use cadmpeg_core::decode::View;
 
@@ -52,6 +53,14 @@ pub(crate) struct SelectionHops<'c> {
     /// order settle, by its map index (the tag with bit 15 clear). A
     /// contradicted tag is not listed.
     pub(crate) classes: HashMap<u16, &'c str>,
+}
+
+/// The own words one identity class writes (`sldprt.md` §2.3).
+pub(crate) fn own_words(class: &str) -> Option<usize> {
+    CLASSES
+        .iter()
+        .find(|(name, _, _)| *name == class)
+        .map(|(_, _, words)| *words)
 }
 
 /// `FACE_ID_2001` list words for one `*IdRep_c` hop (`[code, fid, ts, 0, own...]`).
@@ -126,17 +135,50 @@ pub(crate) fn selection_hops_with<'a>(
 
 /// The `FACE_ID_2001` lists that `values` holds end to end, each of a class
 /// that wraps no other.
-pub(crate) fn face_lists(mut values: &[i64]) -> Option<Vec<&[i64]>> {
+pub(crate) fn face_lists(values: &[i64]) -> Option<Vec<&[i64]>> {
+    let lists = face_list_prefix(values);
+    let read = lists.iter().map(|list| list.len()).sum::<usize>();
+    (read == values.len()).then_some(lists)
+}
+
+/// The `FACE_ID_2001` lists that `values` holds end to end, up to the first
+/// word that no class of established own-word count delimits: a wrapping
+/// class, whose hop follows its own words, ends them.
+pub(crate) fn face_list_prefix(mut values: &[i64]) -> Vec<&[i64]> {
     let mut lists = Vec::new();
     while let [code, _, _, 0, ..] = values {
-        let (_, _, words) = CLASSES
+        let Some(&(_, _, words)) = CLASSES
             .iter()
-            .find(|(_, class, _)| i64::from(*class) == *code)?;
-        let (list, rest) = values.split_at_checked(words.checked_add(4)?)?;
+            .find(|(_, class, _)| i64::from(*class) == *code)
+        else {
+            break;
+        };
+        let Some((list, rest)) = values.split_at_checked(words + 4) else {
+            break;
+        };
         lists.push(list);
         values = rest;
     }
-    values.is_empty().then_some(lists)
+    lists
+}
+
+/// The most own words that a hop of each tag can hold: the words before the
+/// next hop that starts after it.
+fn room(hops: &BTreeMap<usize, Hop<'_>>) -> HashMap<u16, usize> {
+    let mut room = HashMap::<u16, usize>::new();
+    for (&at, hop) in hops {
+        let HopClass::Tag(tag) = hop.class else {
+            continue;
+        };
+        let next = hops.range((Bound::Excluded(at), Bound::Unbounded)).next();
+        if let Some((&next, _)) = next.filter(|&(&next, _)| next >= hop.own) {
+            let words = (next - hop.own) / 4;
+            room.entry(tag)
+                .and_modify(|room| *room = (*room).min(words))
+                .or_insert(words);
+        }
+    }
+    room
 }
 
 /// The offset of the vector of each edge and surface selection of `lane`.
@@ -384,6 +426,7 @@ impl<'a> Vectors<'a> {
                     .push((name, fields));
             }
         }
+        let room = room(hops);
         let mut votes = HashMap::<u16, BTreeSet<&'static str>>::new();
         for hop in hops.values() {
             let HopClass::Tag(tag) = hop.class else {
@@ -393,6 +436,7 @@ impl<'a> Vectors<'a> {
                 .get(&(hop.producer, hop.timestamp))
                 .into_iter()
                 .flatten()
+                .filter(|(_, fields)| room.get(&tag).is_none_or(|&room| fields.len() <= room))
                 .filter(|(_, fields)| self.words(hop.own, fields.len()).as_deref() == Some(*fields))
                 .map(|&(name, _)| name)
                 .collect::<BTreeSet<_>>();
@@ -404,6 +448,15 @@ impl<'a> Vectors<'a> {
             }
         }
         votes.retain(|_, names| !names.is_empty());
+        let mut takers = HashMap::<&'static str, usize>::new();
+        for names in votes.values() {
+            if let [name] = names.iter().collect::<Vec<_>>().as_slice() {
+                *takers.entry(**name).or_default() += 1;
+            }
+        }
+        // One class takes one cell: tags that each join only the same class
+        // contradict one another, and the declarations pair them instead.
+        votes.retain(|_, names| names.len() != 1 || names.iter().all(|name| takers[name] == 1));
         votes
     }
 
