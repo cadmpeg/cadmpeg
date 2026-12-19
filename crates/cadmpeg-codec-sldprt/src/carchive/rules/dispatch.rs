@@ -601,7 +601,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "sgPGMProfileData_c" => |r| sketch::pgmprofile(r),
         "sgPntLineDist" => |r| sketch::pntpntdist(r),
         "sgPntPntDist" => |r| sketch::pntpntdist(r),
-        "sgPoint3DPlaneDist" => |r| sketch::pntpntdist(r),
+        "sgPoint3DPlaneDist" | "sgLine3DPlaneDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorzDist" => |r| sketch::pntpntdist(r),
         "sgPntPntVerDist" => |r| sketch::pntpntdist(r),
