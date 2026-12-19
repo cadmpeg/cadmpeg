@@ -1,7 +1,7 @@
-use super::read_object;
 use crate::carchive::reader::Stop;
 use crate::carchive::rules::feature::dimension::refdimhandle;
 use crate::carchive::rules::rule;
+use crate::test_support::carchive::read_object;
 
 /// A new-class declaration of `name`, whose object follows.
 fn declaration(name: &str) -> Vec<u8> {
@@ -177,4 +177,14 @@ fn a_truncated_reference_dimension_frame_stops() {
     let bytes = framed_dimension(19000, 1);
     let (result, _) = read_object(&bytes[..80], Some(19000), refdim2e);
     assert!(matches!(result, Err(Stop::End(_))));
+}
+
+#[test]
+fn a_reference_dimension_handle_can_open_a_one_entity_dimension() {
+    let mut bytes = handle_prefix(None);
+    bytes.extend(declaration("moRefDim1E_c"));
+    bytes.extend(dimension_body(0x1167, 0x2cd, 41));
+    let (result, end) = read_object(&bytes, Some(16000), refdimhandle);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(end, bytes.len());
 }

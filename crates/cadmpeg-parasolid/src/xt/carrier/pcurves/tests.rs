@@ -894,3 +894,221 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
         }
     });
 }
+
+#[test]
+fn intersection_incidence_index_interned_matches_canonical_order() {
+    use cadmpeg_ir::geometry::{
+        SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    };
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let surf_a = SurfaceId::mint("nx:s0:surface#10").unwrap();
+    let surf_b = SurfaceId::mint("nx:s0:surface#20").unwrap();
+    let surf_c = SurfaceId::mint("nx:s0:surface#30").unwrap();
+    let curve_ids = [
+        CurveId::mint("nx:s0:intersection-crv#30").unwrap(),
+        CurveId::mint("nx:s0:intersection-crv#10").unwrap(),
+        CurveId::mint("nx:s0:intersection-crv#20").unwrap(),
+    ];
+    let mut ir = CadIr::empty();
+    let plane = |origin| {
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                origin,
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        ))
+    };
+    for (idx, sid) in [&surf_a, &surf_b, &surf_c].into_iter().enumerate() {
+        let z = f64::from(u32::try_from(idx).unwrap());
+        ir.geometry.surfaces.push(Surface {
+            id: sid.clone(),
+            geometry: plane(Point3::new(0.0, 0.0, z)),
+            source_object: None,
+        });
+    }
+
+    let make_pcurve = |y: f64| {
+        PcurveGeometry::Line(
+            cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                Point2::new(0.0, y),
+                Point2::new(1.0, y),
+            )
+            .unwrap(),
+        )
+    };
+    for (i, cid) in curve_ids.iter().enumerate() {
+        let offset = f64::from(u32::try_from(i).unwrap());
+        let proc_id = ProceduralCurveId::mint(format!("nx:s0:intersection-proc#{i}")).unwrap();
+        let face_a = FaceId::mint(format!("nx:s0:face#a{i}")).unwrap();
+        let face_b = FaceId::mint(format!("nx:s0:face#b{i}")).unwrap();
+        let loop_a = LoopId::mint(format!("nx:s0:loop#a{i}")).unwrap();
+        let loop_b = LoopId::mint(format!("nx:s0:loop#b{i}")).unwrap();
+        let edge_id = EdgeId::mint(format!("nx:s0:edge#{i}")).unwrap();
+        let pcurve_a = PcurveId::mint(format!("nx:s0:pcurve#a{i}")).unwrap();
+        let pcurve_b = PcurveId::mint(format!("nx:s0:pcurve#b{i}")).unwrap();
+        let vtx = VertexId::mint(format!("nx:s0:vertex#{i}")).unwrap();
+
+        ir.geometry.curves.push(Curve {
+            id: cid.clone(),
+            parameter_range: None,
+            geometry: CurveGeometry::Procedural {
+                construction: proc_id.clone(),
+                cache: Some(SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        Point3::new(0.0, offset, 0.0),
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                )),
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            proc_id,
+            ProceduralCurveDefinition::Intersection {
+                context: IntcurveSupportContext::without_discontinuities(
+                    [
+                        IntcurveSupportSide {
+                            surface: Some(surf_a.clone()),
+                            pcurve: None,
+                        },
+                        IntcurveSupportSide {
+                            surface: None,
+                            pcurve: None,
+                        },
+                    ],
+                    [0.0, 1.0],
+                )
+                .unwrap(),
+                asm: None,
+                cache: None,
+            },
+        ));
+        ir.geometry.faces.push(Face {
+            id: face_a.clone(),
+            shell: ShellId::mint("nx:s0:shell#0").unwrap(),
+            surface: surf_a.clone(),
+            sense: Sense::Forward,
+            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_a.clone()]),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        ir.geometry.faces.push(Face {
+            id: face_b.clone(),
+            shell: ShellId::mint("nx:s0:shell#0").unwrap(),
+            surface: surf_b.clone(),
+            sense: Sense::Forward,
+            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_b.clone()]),
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        ir.geometry.loops.push(Loop {
+            id: loop_a.clone(),
+            face: face_a,
+            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
+                cadmpeg_ir::topology::LoopRing::new(
+                    vec![CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap()],
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+        });
+        ir.geometry.loops.push(Loop {
+            id: loop_b.clone(),
+            face: face_b,
+            boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
+                cadmpeg_ir::topology::LoopRing::new(
+                    vec![CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap()],
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id.clone(),
+            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(cid.clone())),
+            ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vtx.clone(), vtx)),
+            tolerance: None,
+        });
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve_a.clone(),
+            geometry: make_pcurve(offset + 1.0),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+        ir.geometry.pcurves.push(Pcurve {
+            id: pcurve_b.clone(),
+            geometry: make_pcurve(offset + 10.0),
+            metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
+        });
+        ir.geometry.coedges.push(Coedge {
+            id: CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
+            owner_loop: loop_a,
+            edge: edge_id.clone(),
+            radial_next: CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
+            sense: Sense::Forward,
+            pcurves: vec![PcurveUse {
+                pcurve: pcurve_a,
+                isoparametric: None,
+                parameter_range: None,
+            }],
+            use_curve: None,
+        });
+        ir.geometry.coedges.push(Coedge {
+            id: CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
+            owner_loop: loop_b,
+            edge: edge_id,
+            radial_next: CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
+            sense: Sense::Reversed,
+            pcurves: vec![PcurveUse {
+                pcurve: pcurve_b,
+                isoparametric: None,
+                parameter_range: None,
+            }],
+            use_curve: None,
+        });
+    }
+
+    let mut index = super::IntersectionIncidenceIndex::default();
+    let affected = index.index_stream(&ir, super::IntersectionEntityStarts::default());
+    let sorted_curves: Vec<_> = affected
+        .iter()
+        .map(|&idx| index.curves[idx].clone())
+        .collect();
+    let mut expected_curves = curve_ids.to_vec();
+    expected_curves.sort();
+    assert_eq!(sorted_curves, expected_curves);
+
+    let mut ir_stream = ir.clone();
+    index.complete_supports(&mut ir_stream, &affected);
+    index.complete_pcurves(&mut ir_stream, &affected);
+
+    let mut ir_model = ir;
+    super::IntersectionIncidenceIndex::default().complete_from_model(&mut ir_model);
+    assert_eq!(
+        ir_stream.geometry.procedural_curves,
+        ir_model.geometry.procedural_curves
+    );
+
+    for (i, procedural) in ir_stream.geometry.procedural_curves.iter().enumerate() {
+        let offset = f64::from(u32::try_from(i).unwrap());
+        let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+        else {
+            panic!("expected intersection curve");
+        };
+        assert_eq!(context.sides()[0].surface, Some(surf_a.clone()));
+        assert_eq!(context.sides()[1].surface, Some(surf_b.clone()));
+        assert_eq!(
+            context.sides()[0].pcurve,
+            Some(make_pcurve(offset + 1.0).into())
+        );
+        assert_eq!(
+            context.sides()[1].pcurve,
+            Some(make_pcurve(offset + 10.0).into())
+        );
+    }
+}

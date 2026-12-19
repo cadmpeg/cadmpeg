@@ -286,6 +286,7 @@ impl Projection<'_> {
                 resolved: Some(frame_value(&sketch.frame)?),
                 ..empty_construction()
             })),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,
@@ -430,8 +431,27 @@ impl Projection<'_> {
         let all_read = self.history.first_unread.is_none_or(|first| first > at);
         let new_body = all_read && initial_solid(&self.history.features[..at]);
         let output = || SolidOutput {
-            body: None,
+            body: self
+                .history
+                .solid_outputs
+                .contains(&feature.record)
+                .then_some(BodyForm::Solid),
             boolean: new_body.then_some(Boolean::NewBody),
+        };
+        let solid_output = |cut: Option<bool>| SolidOutput {
+            boolean: match cut {
+                Some(true) if all_read => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Cut,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                Some(false) if new_body => Some(Boolean::NewBody),
+                Some(false) if all_read => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Join,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                _ => None,
+            },
+            ..output()
         };
         Ok(match &feature.operation {
             Operation::Origin(position) => {
@@ -481,6 +501,7 @@ impl Projection<'_> {
                     .ok_or_else(|| invalid("a sketch state has no sketch identity"))?,
             ),
             Operation::Extrude {
+                cut,
                 sketch,
                 end,
                 reversed,
@@ -499,7 +520,11 @@ impl Projection<'_> {
                 fit: None,
                 outside: None,
                 sheet_cut: None,
-                output: output(),
+                output: if cut.is_some() {
+                    solid_output(*cut)
+                } else {
+                    output()
+                },
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
@@ -759,16 +784,33 @@ impl Projection<'_> {
                 section: SweepSection::Profile(self.sketch_pick(*profile)?),
                 path: named(
                     path.iter()
-                        .map(|sketch| {
-                            self.sketches
+                        .map(|sketch| match &self.history.features[*sketch].operation {
+                            Operation::SpatialSketch(spatial) => spatial
+                                .entities
+                                .iter()
+                                .filter(|(_, curve)| {
+                                    matches!(curve, crate::history::SpatialCurve::Line { .. })
+                                })
+                                .map(|(record, _)| {
+                                    Ok(PickTarget::SpatialSketchEntity(mint(
+                                        "spatial-sketch-entity",
+                                        record,
+                                    )?))
+                                })
+                                .collect::<Result<Vec<_>, CodecError>>(),
+                            _ => self
+                                .sketches
                                 .get(sketch)
                                 .cloned()
-                                .map(PickTarget::Sketch)
+                                .map(|id| vec![PickTarget::Sketch(id)])
                                 .ok_or_else(|| {
                                     invalid("an operation names a state that holds no sketch")
-                                })
+                                }),
                         })
-                        .collect::<Result<Vec<_>, CodecError>>()?,
+                        .collect::<Result<Vec<_>, CodecError>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                 )?,
                 controls: SweepControls {
                     orientation: None,
@@ -1142,17 +1184,12 @@ pub(crate) fn project(
             }
         }
     }
-    if history
-        .features
-        .iter()
-        .any(|feature| matches!(feature.operation, Operation::Extrude { .. }))
-    {
-        notes.push(AlibreLossCode::HistoryDirectionFlagAssumed.note(
-            "the logical of a blind end condition is read as the reversal of the sketch normal",
-        ));
-    }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        if history.length_unit.is_some() {
+            "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
+        } else {
+            "document profile, measurement format, font, hatch, configuration, and version records are not mapped"
+        },
     ));
     let mut projection = Projection {
         history,
@@ -1365,6 +1402,21 @@ pub(crate) fn project(
         .filter(|candidate| candidate.id == *definition)
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
+    if let Some(length) = history.length_unit {
+        if let Some(product) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|p| p.id == *definition)
+        {
+            product.units = Some(cadmpeg_ir::design::units::UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            });
+        }
+    }
     losses.append(&mut notes);
     ir.design.spatial_sketches.extend(spatial_sketches);
     ir.design.spatial_sketch_entities.extend(spatial_entities);

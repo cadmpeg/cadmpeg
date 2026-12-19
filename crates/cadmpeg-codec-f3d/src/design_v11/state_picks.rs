@@ -100,7 +100,8 @@ impl SharedBaseGeometry {
 
 /// Populate `Picked.resolved` on features of `scope_definition` whose picks
 /// anchor in a stored state of `ir` and whose ASM slots are already resolved in
-/// `records`.
+/// `records`. Returns the features whose picks the resolution changed and
+/// whose operation then states no operand field in native terms alone.
 pub(crate) fn resolve(
     ir: &mut CadIr,
     records: &Records,
@@ -108,7 +109,7 @@ pub(crate) fn resolve(
     inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     resolve_inner(ir, None, records, scope_definition, inputs, marks, losses)
 }
 
@@ -122,7 +123,7 @@ pub(crate) fn resolve_with_base(
     inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     resolve_inner(
         ir,
         Some(base),
@@ -142,14 +143,14 @@ fn resolve_inner(
     inputs: &Inputs<'_>,
     marks: &mut Vec<Mark>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+) -> Result<BTreeSet<FeatureId>, CodecError> {
     let Inputs {
         scope_histories,
         body_tails,
         bound_move_faces,
     } = *inputs;
     let Some(meta) = ScopeMeta::collect(ir, scope_definition) else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
     let Some(states) = ScopeStates::build(
         &ir.geometry,
@@ -159,7 +160,7 @@ fn resolve_inner(
         meta,
         shared_base,
     ) else {
-        return Ok(());
+        return Ok(BTreeSet::new());
     };
     let slots = OperandSlots::new(records, scope_histories);
     let prefix = history_prefix(scope_definition.as_str());
@@ -205,6 +206,9 @@ fn resolve_inner(
             stream,
             scope_record_index,
             asm_move_face_slots: bound_move_faces.contains(&feature.id),
+            datum_element: false,
+            assumed_datum: std::cell::Cell::new(false),
+            assumed_datum_face: std::cell::Cell::new(false),
             changed: false,
             unstored: 0,
             marks,
@@ -218,6 +222,18 @@ fn resolve_inner(
         for (code, reason) in std::mem::take(&mut walker.loft_losses) {
             losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
         }
+        if walker.assumed_datum_face.get() {
+            losses.push(F3dLossCode::FeatureDatumReferencedFaceAssumed.note(format!(
+                "feature {}: its simple datum face recipe is assumed to select the one explicitly referenced face candidate that is unique in every stored input state",
+                feature.id
+            )));
+        }
+        if walker.assumed_datum.get() {
+            losses.push(F3dLossCode::FeatureDatumRecipeAssumed.note(format!(
+                "feature {}: its datum element reference is assumed to select the one entity that its decoded topology recipe names in every stored input state",
+                feature.id
+            )));
+        }
         if walker.unstored > 0 {
             losses.push(F3dLossCode::FeaturePickStateUnstored.note(format!(
                 "feature {}: {} picks resolve to entities of a state that the document does not store at the anchor of their selection; the picks keep their native references and state no resolved entities",
@@ -226,7 +242,7 @@ fn resolve_inner(
         }
         if walker.assumed_tail.get() {
             losses.push(F3dLossCode::FeatureBodyTailSlotAssumed.note(format!(
-                "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts",
+                "feature {}: a body browser node of its whole-body reference tail is assumed to name the one body that the transition into the state of its creating scope inserts; when the consuming state is unavailable or belongs to a new component, the pick is assumed to read that body after its creating scope",
                 feature.id
             )));
         }
@@ -252,10 +268,14 @@ fn resolve_inner(
         }
     }
 
+    let mut cleared = BTreeSet::new();
     for (feature_id, selected) in refreshed {
         refresh_native_loss(losses, &feature_id, &selected.native);
+        if selected.native.is_empty() {
+            cleared.insert(feature_id);
+        }
     }
-    Ok(())
+    Ok(cleared)
 }
 
 fn groups_by_scope(
@@ -385,6 +405,7 @@ struct BodyRecipeSlots {
 
 /// Resolved ASM historical slots indexed by `(stream, scope_record, operand_record)`.
 struct OperandSlots<'a> {
+    datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
@@ -429,6 +450,51 @@ impl<'a> OperandSlots<'a> {
                     (operand.resolved_face_slots.clone(), false),
                 ))
             }));
+
+        let datum_scopes = records
+            .design_parameter_scopes
+            .iter()
+            .filter(|scope| {
+                matches!(
+                    scope.kind(),
+                    crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                        | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+                )
+            })
+            .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
+            .collect::<HashSet<_>>();
+        let mut datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>> = HashMap::new();
+        for operand in &records.design_face_operands {
+            let Some(stream) = native_stream(&operand.id) else {
+                continue;
+            };
+            if !datum_scopes.contains(&(stream, operand.scope_record_index))
+                || operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::Face
+                || !operand.historical_support_contexts.is_empty()
+                || operand.group_record_index().is_some()
+            {
+                continue;
+            }
+            let key = (stream, operand.scope_record_index, operand.record_index());
+            if faces.contains_key(&key) {
+                continue;
+            }
+            if let Some(slots) = crate::history::face_resolution::datum_referenced_face_slots(
+                &operand.recipe_program,
+                &operand.candidate_faces,
+                &operand.unreferenced_candidate_faces,
+                &operand.alternate_selector_candidate_faces,
+            ) {
+                datum_face_candidates
+                    .entry(key)
+                    .and_modify(|held| {
+                        if held.as_ref() != Some(&slots) {
+                            *held = None;
+                        }
+                    })
+                    .or_insert(Some(slots));
+            }
+        }
 
         for scope in &records.design_parameter_scopes {
             let (Some(stream), Some(selection)) = (
@@ -629,6 +695,7 @@ impl<'a> OperandSlots<'a> {
             .collect();
 
         Self {
+            datum_face_candidates,
             bodies,
             faces,
             edges,
@@ -639,6 +706,48 @@ impl<'a> OperandSlots<'a> {
             face_operands,
             vertex_operands,
         }
+    }
+
+    fn resolve_datum(&self, key: OperandKey<'_>) -> Option<(EntityKind, Vec<i64>, bool)> {
+        if [&self.faces, &self.edges, &self.vertices]
+            .iter()
+            .any(|map| map.get(&key).is_some_and(Option::is_none))
+            || self.bodies.get(&key).is_some_and(Option::is_none)
+            || self
+                .datum_face_candidates
+                .get(&key)
+                .is_some_and(Option::is_none)
+        {
+            return None;
+        }
+        let vertex = self.vertices.get(&key).and_then(|value| {
+            value
+                .as_ref()
+                .map(|(slots, inferred)| (EntityKind::Vertex, slots.clone(), *inferred))
+        });
+        let mut found = None;
+        for candidate in [
+            self.resolve(key, ExpectedKind::Face).or_else(|| {
+                self.datum_face_candidates
+                    .get(&key)?
+                    .as_ref()
+                    .map(|slots| (EntityKind::Face, slots.clone(), true))
+            }),
+            self.resolve(key, ExpectedKind::Edge),
+            self.resolve(key, ExpectedKind::Body),
+            vertex,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if (candidate.1.len() != 1 && !self.datum_face_candidates.contains_key(&key))
+                || found.is_some()
+            {
+                return None;
+            }
+            found = Some(candidate);
+        }
+        found
     }
 
     fn resolve(
@@ -1505,6 +1614,13 @@ impl<'a> ScopeStates<'a> {
         shared_base: Option<&'a SharedBaseGeometry>,
     ) -> Option<Self> {
         let scope = scopes.iter().find(|scope| &scope.definition == scope_def)?;
+        let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = evals
+            .iter()
+            .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
+            .collect();
+        if scope.current.is_empty() && scope.unproduced.is_empty() && scope_evals.is_empty() {
+            return None;
+        }
 
         let mut pool = EntityPool::default();
         let mut topo = TopoIndex::new(geometry, shared_base);
@@ -1527,14 +1643,8 @@ impl<'a> ScopeStates<'a> {
             has_current = true;
         }
 
-        // Resolve all evaluations of `scope_def` by walking from bases.
-        let scope_evals: Vec<&cadmpeg_ir::design::evaluation::Evaluation> = evals
-            .iter()
-            .filter(|eval| &eval.scope == scope_def && eval.content.is_some())
-            .collect();
-        if !has_current && scope_evals.is_empty() {
-            return None;
-        }
+        // Resolve only the evaluations of `scope_def` needed by `Evaluated::State` targets,
+        // moving single-use non-output intermediates instead of cloning their live state.
         for eval in &scope_evals {
             if let Some(content) = &eval.content {
                 topo.record_topology(&content.delta.records);
@@ -1546,36 +1656,92 @@ impl<'a> ScopeStates<'a> {
             .enumerate()
             .map(|(idx, eval)| (eval.id.as_str(), idx))
             .collect();
-        let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
-        let mut progress = true;
-        while progress {
-            progress = false;
-            for (idx, eval) in scope_evals.iter().enumerate() {
-                if resolved_evals[idx].is_some() {
+        let parent: Vec<Option<usize>> = scope_evals
+            .iter()
+            .map(|eval| {
+                eval.content
+                    .as_ref()
+                    .and_then(|content| match &content.base {
+                        StateBase::Evaluation(base_id) => eval_by_id.get(base_id.as_str()).copied(),
+                        _ => None,
+                    })
+            })
+            .collect();
+        let mut visit_state = vec![0u8; scope_evals.len()];
+        let mut resolvable = vec![false; scope_evals.len()];
+        let mut order = Vec::with_capacity(scope_evals.len());
+        let mut stack = Vec::new();
+        for start in 0..scope_evals.len() {
+            if !matches!(scope_evals[start].of, Evaluated::State(_)) || visit_state[start] != 0 {
+                continue;
+            }
+            stack.push((start, false));
+            while let Some((idx, expanded)) = stack.pop() {
+                if expanded {
+                    if visit_state[idx] == 1 {
+                        let can_resolve = match &scope_evals[idx].content {
+                            Some(content) => match &content.base {
+                                StateBase::Empty | StateBase::Current(_) => true,
+                                StateBase::Evaluation(_) => {
+                                    parent[idx].is_some_and(|p| resolvable[p])
+                                }
+                            },
+                            None => false,
+                        };
+                        resolvable[idx] = can_resolve;
+                        visit_state[idx] = 2;
+                        if can_resolve {
+                            order.push(idx);
+                        }
+                    }
                     continue;
                 }
-                let Some(content) = &eval.content else {
+                if visit_state[idx] != 0 {
                     continue;
-                };
-                let base_state = match &content.base {
-                    StateBase::Empty => Some(LiveState::default()),
-                    StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
-                    StateBase::Evaluation(base_id) => eval_by_id
-                        .get(base_id.as_str())
-                        .and_then(|&bidx| resolved_evals[bidx].clone()),
-                };
-                let Some(mut live) = base_state else {
-                    continue;
-                };
-                apply_delta(
-                    &mut live,
-                    &content.delta.records,
-                    &content.delta.removed,
-                    &mut pool,
-                );
-                resolved_evals[idx] = Some(live);
-                progress = true;
+                }
+                visit_state[idx] = 1;
+                stack.push((idx, true));
+                if let Some(p) = parent[idx] {
+                    if visit_state[p] == 0 {
+                        stack.push((p, false));
+                    }
+                }
             }
+        }
+        let mut remaining_uses = vec![0usize; scope_evals.len()];
+        for &idx in &order {
+            if let Some(p) = parent[idx] {
+                remaining_uses[p] += 1;
+            }
+        }
+        let mut resolved_evals: Vec<Option<LiveState>> = vec![None; scope_evals.len()];
+        for idx in order {
+            let Some(content) = &scope_evals[idx].content else {
+                continue;
+            };
+            let base_state = match &content.base {
+                StateBase::Empty => Some(LiveState::default()),
+                StateBase::Current(pos) => extents.get(&PosKey::of(pos)).cloned(),
+                StateBase::Evaluation(_) => parent[idx].and_then(|bidx| {
+                    remaining_uses[bidx] -= 1;
+                    let want_output = matches!(scope_evals[bidx].of, Evaluated::State(_));
+                    if remaining_uses[bidx] == 0 && !want_output {
+                        resolved_evals[bidx].take()
+                    } else {
+                        resolved_evals[bidx].clone()
+                    }
+                }),
+            };
+            let Some(mut live) = base_state else {
+                continue;
+            };
+            apply_delta(
+                &mut live,
+                &content.delta.records,
+                &content.delta.removed,
+                &mut pool,
+            );
+            resolved_evals[idx] = Some(live);
         }
 
         let mut evaluations: FastMap<(PosKey, Option<ConfigurationId>), Vec<LiveState>> =
@@ -2486,6 +2652,9 @@ struct FeatureWalker<'a, 'b> {
     stream: &'a str,
     scope_record_index: u32,
     asm_move_face_slots: bool,
+    datum_element: bool,
+    assumed_datum: std::cell::Cell<bool>,
+    assumed_datum_face: std::cell::Cell<bool>,
     changed: bool,
     /// The picks whose resolved entities a selection anchored at an unstored
     /// state gives up.
@@ -2509,34 +2678,47 @@ impl FeatureWalker<'_, '_> {
     ) {
         let stored = self.states.anchored_states(self.feature, &selection.at);
         let mut seen = HashSet::new();
-        let record_pick =
-            |pick: &Picked, seen: &mut HashSet<u32>, out: &mut Vec<(F3dLossCode, String)>| {
-                if pick.resolved.is_some()
-                    || pick.context.is_some()
-                    || pick.target != (PickTarget::Native { within: None })
-                {
-                    return;
-                }
-                let Some(NativeNameValue::Integers(values)) =
-                    pick.native.as_ref().map(|native| &native.value)
-                else {
-                    return;
-                };
-                let Some(record) = (match values.as_slice() {
-                    &[value] => u32::try_from(value).ok(),
-                    _ => None,
-                }) else {
-                    return;
-                };
-                if !seen.insert(record) {
-                    return;
-                }
-                let reason = self.unresolved_reason(&stored, record, expected);
-                out.push((
-                    code,
-                    format!("its {role} pick {record} keeps its native identity: {reason}"),
-                ));
+        let record_pick = |pick: &Picked,
+                           seen: &mut HashSet<u32>,
+                           out: &mut Vec<(F3dLossCode, String)>| {
+            if pick.resolved.is_some()
+                || pick.context.is_some()
+                || pick.target != (PickTarget::Native { within: None })
+            {
+                return;
+            }
+            let Some(NativeNameValue::Integers(values)) =
+                pick.native.as_ref().map(|native| &native.value)
+            else {
+                return;
             };
+            let Some(record) = (match values.as_slice() {
+                &[value] => u32::try_from(value).ok(),
+                _ => None,
+            }) else {
+                return;
+            };
+            if !seen.insert(record) {
+                return;
+            }
+            let key = (self.stream, self.scope_record_index, record);
+            let reason = if code == F3dLossCode::FeatureDatumElementUnresolved
+                && !stored.is_empty()
+                && self.slots.resolve_datum(key).is_none()
+                && self
+                    .slots
+                    .resolve(key, expected)
+                    .is_some_and(|(_, slots, _)| slots.len() == 1)
+            {
+                "its decoded operands do not identify one unambiguous entity kind and slot of the input state".to_owned()
+            } else {
+                self.unresolved_reason(&stored, record, expected)
+            };
+            out.push((
+                code,
+                format!("its {role} pick {record} keeps its native identity: {reason}"),
+            ));
+        };
         let mut out = Vec::new();
         match &selection.picks {
             Picks::Unread => {}
@@ -2569,7 +2751,13 @@ impl FeatureWalker<'_, '_> {
             return "the decoded design holds no input state for the feature".to_owned();
         }
         let key = (self.stream, self.scope_record_index, record);
-        if let Some((kind, slots, _)) = self.slots.resolve(key, expected) {
+        if let Some((kind, slots, _)) = self.slots.resolve(key, expected).or_else(|| {
+            self.slots
+                .datum_face_candidates
+                .get(&key)?
+                .as_ref()
+                .map(|slots| (EntityKind::Face, slots.clone(), true))
+        }) {
             let entity = match kind {
                 EntityKind::Body => "body",
                 EntityKind::Face => "face",
@@ -2609,7 +2797,7 @@ impl FeatureWalker<'_, '_> {
             None if self.slots.vertex_operands.contains(&key) => {
                 "its vertex recipe selects no vertex of the state before the feature".to_owned()
             }
-            None => "its native record is no face operand that the decoder reads".to_owned(),
+            None => "its native record has no decoded operand-slot binding".to_owned(),
         }
     }
 
@@ -2650,8 +2838,12 @@ impl FeatureWalker<'_, '_> {
             Some((EntityKind::Face, vec![value], false))
         } else {
             u32::try_from(value).ok().and_then(|record| {
-                self.slots
-                    .resolve((self.stream, self.scope_record_index, record), expected)
+                let key = (self.stream, self.scope_record_index, record);
+                if self.datum_element {
+                    self.slots.resolve_datum(key)
+                } else {
+                    self.slots.resolve(key, expected)
+                }
             })
         };
         if let Some(tail) = tail.filter(|tail| !tail.assumed || slot_resolution.is_none()) {
@@ -2663,8 +2855,29 @@ impl FeatureWalker<'_, '_> {
             }
         }
         let (kind, slots, inferred) = slot_resolution?;
+        let datum_candidates = self.datum_element
+            && u32::try_from(value).ok().is_some_and(|record| {
+                self.slots.datum_face_candidates.contains_key(&(
+                    self.stream,
+                    self.scope_record_index,
+                    record,
+                ))
+            });
+        if self.datum_element && !datum_candidates && slots.len() != 1 {
+            return None;
+        }
         let mut resolved = Vec::with_capacity(slots.len());
         for slot in slots {
+            if self.datum_element {
+                match self
+                    .states
+                    .slot_entities(stored, self.prefix, self.brep_source, kind, slot)
+                {
+                    0 if datum_candidates => continue,
+                    1 => {}
+                    _ => return None,
+                }
+            }
             let entity =
                 self.states
                     .match_slot(stored, self.prefix, self.brep_source, kind, slot)?;
@@ -2672,10 +2885,23 @@ impl FeatureWalker<'_, '_> {
                 resolved.push(entity);
             }
         }
-        if resolved.is_empty() {
+        if resolved.is_empty() || (self.datum_element && resolved.len() != 1) {
             return None;
         }
-        let exactness = if inferred {
+        if self.datum_element {
+            if u32::try_from(value).ok().is_some_and(|record| {
+                self.slots.datum_face_candidates.contains_key(&(
+                    self.stream,
+                    self.scope_record_index,
+                    record,
+                ))
+            }) {
+                self.assumed_datum_face.set(true);
+            } else {
+                self.assumed_datum.set(true);
+            }
+        }
+        let exactness = if inferred || self.datum_element {
             Exactness::Inferred
         } else {
             Exactness::Derived
@@ -3120,11 +3346,21 @@ impl FeatureWalker<'_, '_> {
     ) {
         for (index, input) in construction.inputs.iter_mut().enumerate() {
             if let Some(InputReference::Picks(picks)) = &mut input.reference {
+                self.datum_element = at == "element.value";
                 self.selection(
                     &format!("{at}.inputs.{index}.reference.value"),
                     picks,
                     expected,
                 );
+                self.datum_element = false;
+                if at == "element.value" {
+                    self.unresolved_picks(
+                        F3dLossCode::FeatureDatumElementUnresolved,
+                        &format!("{at}.inputs.{index}"),
+                        expected,
+                        picks,
+                    );
+                }
             }
         }
     }

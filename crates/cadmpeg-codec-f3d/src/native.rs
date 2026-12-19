@@ -341,6 +341,15 @@ impl<'a> From<&'a AsmDeltaState> for FlatAsmDeltaState<'a> {
     }
 }
 
+impl<'a> FlatAsmDeltaState<'a> {
+    fn header_only(state: &'a AsmDeltaState) -> Self {
+        Self {
+            transition: None,
+            ..Self::from(state)
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct FlatAsmBulletinBoard<'a> {
     id: &'a str,
@@ -596,19 +605,34 @@ fn emit_asm_histories(
     )
 }
 
+fn emit_asm_delta_states_inner(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    model: &F3dNative,
+    arena: &str,
+    namespace: &mut cadmpeg_ir::NativeNamespace,
+    include_transitions: bool,
+) -> Result<(), cadmpeg_ir::NativeConvertError> {
+    let map_state = if include_transitions {
+        FlatAsmDeltaState::from
+    } else {
+        FlatAsmDeltaState::header_only
+    };
+    let states = model
+        .asm_histories
+        .iter()
+        .flat_map(crate::history_records::AsmHistory::states)
+        .map(map_state)
+        .collect::<Vec<_>>();
+    namespace.set_arena_par(ctx, arena, &states)
+}
+
 fn emit_asm_delta_states(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     model: &F3dNative,
     row: &F3dFamilyRow,
     namespace: &mut cadmpeg_ir::NativeNamespace,
 ) -> Result<(), cadmpeg_ir::NativeConvertError> {
-    let states = model
-        .asm_histories
-        .iter()
-        .flat_map(crate::history_records::AsmHistory::states)
-        .map(FlatAsmDeltaState::from)
-        .collect::<Vec<_>>();
-    namespace.set_arena_par(ctx, row.arena, &states)
+    emit_asm_delta_states_inner(ctx, model, row.arena, namespace, true)
 }
 
 fn emit_asm_bulletin_boards(
@@ -2785,6 +2809,25 @@ impl F3dNative {
                 _ => ctx.wants(Product::ModelingHistory) && reads_arena(row.arena),
             };
             if needed {
+                if row.arena == "asm_delta_states" {
+                    emit_asm_delta_states_inner(ctx, self, row.arena, namespace, false)?;
+                } else {
+                    (row.emit)(ctx, self, row, namespace)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn store_decoded(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        namespace: &mut cadmpeg_ir::NativeNamespace,
+    ) -> Result<(), cadmpeg_ir::NativeConvertError> {
+        for row in F3D_FAMILIES {
+            if row.arena == "asm_delta_states" {
+                emit_asm_delta_states_inner(ctx, self, row.arena, namespace, false)?;
+            } else {
                 (row.emit)(ctx, self, row, namespace)?;
             }
         }

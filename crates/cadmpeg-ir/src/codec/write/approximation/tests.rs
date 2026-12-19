@@ -852,6 +852,75 @@ fn a_cylinder_spline_intersection_is_fitted_within_the_document_tolerance() {
 }
 
 #[test]
+fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
+    use crate::geometry::curve_offsets::{CurveOffsetRange, OffsetSide};
+    use crate::geometry::curve_payloads::OffsetCurveConstruction;
+    use crate::geometry::{Curve, CurveGeometry, ProceduralCurve};
+    use crate::math::Vector3;
+
+    let fit = |range: [f64; 2]| {
+        let source = CurveId::mint("test:offset:curve#source").unwrap();
+        let owner = CurveId::mint("test:offset:curve#offset").unwrap();
+        let construction = ProceduralCurveId::mint("test:offset:construction#offset").unwrap();
+        // Two straight spans meet at a right angle at the double knot.
+        let corner = NurbsCurve::from_lanes(
+            2,
+            vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(2.0, 0.0, 0.0),
+                Point3::new(2.0, 1.0, 0.0),
+                Point3::new(2.0, 2.0, 0.0),
+            ],
+            None,
+            false,
+        )
+        .unwrap();
+        let mut ir = crate::examples::unit_cube().unwrap();
+        let curve = |id: &CurveId, geometry| Curve {
+            id: id.clone(),
+            geometry,
+            parameter_range: None,
+            source_object: None,
+        };
+        ir.geometry.curves.push(curve(
+            &source,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(corner)),
+        ));
+        ir.geometry.curves.push(curve(
+            &owner,
+            CurveGeometry::Procedural {
+                construction: construction.clone(),
+                cache: None,
+            },
+        ));
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            construction,
+            ProceduralCurveDefinition::Offset(
+                OffsetCurveConstruction::try_new(
+                    source,
+                    0.25,
+                    OffsetSide::PlaneNormal {
+                        normal: Vector3::new(0.0, 0.0, 1.0),
+                    },
+                    Some(CurveOffsetRange::uniform(range).unwrap()),
+                )
+                .unwrap(),
+            ),
+        ));
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        Approximator::new(&ir, &context).curve(owner.as_str())
+    };
+
+    assert!(fit([0.0, 0.5]).is_none());
+    assert!(fit([0.0, 0.25]).is_some());
+    assert!(fit([0.5, 1.0]).is_some());
+}
+
+#[test]
 fn plane_projection_retains_conic_carriers() {
     use crate::geometry::analytic::PlaneSurface;
     use crate::geometry::SolvedSurfaceGeometry;
@@ -1293,4 +1362,92 @@ fn ahead_prefix_sums_stop_early_without_wave_barriers() {
             );
         }
     }
+}
+
+#[test]
+fn commit_ahead_batch_with_chunk_is_atomic_on_mismatch_and_refusal() {
+    use super::{AheadKind, AheadRequest, BatchCommitOutcome};
+
+    let (mut ir, curve0) = cylinder_on_spline_intersection(1.0e-5);
+    let mut twin = ir.geometry.curves.last().unwrap().clone();
+    twin.id = CurveId::mint("test:approximation:curve#atomic-batch-twin").unwrap();
+    let curve1 = twin.id.clone();
+    ir.geometry.curves.push(twin);
+    let requests = [
+        AheadRequest::ExactIntersection(curve0.as_str()),
+        AheadRequest::ExactIntersection(curve1.as_str()),
+    ];
+
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let mut ahead = Approximator::new(&ir, &context);
+    ahead.fit_requests_ahead_with_workers(&requests, 4);
+    assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
+    assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
+
+    let items = vec![
+        (AheadKind::ExactIntersection, curve0.as_str()),
+        (AheadKind::ExactIntersection, curve1.as_str()),
+        (
+            AheadKind::ExactIntersection,
+            "test:missing:curve#nonexistent",
+        ),
+    ];
+    let dummy_fork = context
+        .fork_each(2, &[0_u8, 1_u8], |_, _| Some(()))
+        .pop()
+        .unwrap();
+    let before_samples = ahead.budget.samples;
+    let before_poles = ahead.budget.poles;
+    assert_eq!(
+        ahead.commit_ahead_batch_with_chunk(&items, &dummy_fork),
+        BatchCommitOutcome::ApproximatorMismatch
+    );
+    // Neither budget nor ahead caches were mutated for earlier items in the failed batch.
+    assert_eq!(ahead.budget.samples, before_samples);
+    assert_eq!(ahead.budget.poles, before_poles);
+    assert!(ahead.exact_ahead.contains_key(curve0.as_str()));
+    assert!(ahead.exact_ahead.contains_key(curve1.as_str()));
+    assert!(ahead.exact_intersections.is_empty());
+
+    // Simulate a chunk fork that trips the context's entity ceiling after ahead items pass.
+    let mut tight_policy = DecodePolicy::default();
+    tight_policy.limits.max_entities = 2;
+    let tight_arena = DecodeArena::new();
+    let tight_ctx = DecodeContext::new(&tight_arena, &tight_policy, DecodeDepth::Design);
+    let mut tight_ahead = Approximator::new(&ir, &tight_ctx);
+    tight_ahead.fit_requests_ahead_with_workers(&requests, 4);
+    let heavy_fork = tight_ctx
+        .fork_each(2, &[0_u8, 1_u8], |fork_ctx, _| {
+            fork_ctx.charge_entities(2, "test entity refusal").ok()?;
+            Some(())
+        })
+        .pop()
+        .unwrap();
+    tight_ctx
+        .charge_entities(1, "consume parent entity budget")
+        .unwrap();
+    let valid_items = vec![
+        (AheadKind::ExactIntersection, curve0.as_str()),
+        (AheadKind::ExactIntersection, curve1.as_str()),
+    ];
+    let tight_samples = tight_ahead.budget.samples;
+    let tight_poles = tight_ahead.budget.poles;
+    assert_eq!(
+        tight_ahead.commit_ahead_batch_with_chunk(&valid_items, &heavy_fork),
+        BatchCommitOutcome::ContextRefused
+    );
+    assert_eq!(tight_ahead.budget.samples, tight_samples);
+    assert_eq!(tight_ahead.budget.poles, tight_poles);
+    assert!(tight_ahead.exact_ahead.contains_key(curve0.as_str()));
+    assert!(tight_ahead.exact_ahead.contains_key(curve1.as_str()));
+    assert!(tight_ahead.exact_intersections.is_empty());
+
+    assert_eq!(
+        ahead.commit_ahead_batch_with_chunk(&valid_items, &dummy_fork),
+        BatchCommitOutcome::Committed
+    );
+    assert!(ahead.exact_ahead.is_empty());
+    assert!(ahead.exact_intersections.contains_key(curve0.as_str()));
+    assert!(ahead.exact_intersections.contains_key(curve1.as_str()));
 }

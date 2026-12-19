@@ -237,17 +237,30 @@ fn circular_full_turn_has_no_sense_note() {
 }
 
 #[test]
-fn circular_partial_turn_adds_the_sense_note() {
+fn circular_partial_turn_has_no_sense_note() {
     let result = circular(3, FRAC_PI_6, [0.020, 0.015]);
-    assert!(matches!(
-        pattern(&result).layout,
-        PatternLayout::Circular(_)
+    let PatternLayout::Circular(CircularLayout { axis, angular, .. }) = &pattern(&result).layout
+    else {
+        panic!("expected a circular layout");
+    };
+    // Instances turn counter-clockwise about the profile normal, which is a
+    // positive step about the axis direction +Z.
+    let direction = axis.resolved.as_ref().unwrap().direction.as_raw();
+    assert!(near3(
+        [direction.x, direction.y, direction.z],
+        [0.0, 0.0, 1.0]
     ));
-    let sense = codes(&result)
-        .iter()
-        .filter(|code| code.as_str() == "feature.pattern-sense-unread")
-        .count();
-    assert_eq!(sense, 1);
+    match &angular.spacing {
+        Spacing::Pitch {
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(step)),
+        } => {
+            assert_eq!(*count, 3);
+            assert!(near(step.get(), FRAC_PI_6));
+        }
+        other => panic!("expected a literal pitch, found {other:?}"),
+    }
+    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
 fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
@@ -270,10 +283,24 @@ fn plane_of(result: &DecodeResult) -> ([f64; 3], [f64; 3]) {
 fn mirror_about_x_20() {
     let result = decode(mirror_document(&MirrorSpec {
         count: 1,
-        seed: 10,
+        seeds: &[10],
         plane: Some(([0.020, 0.0, 0.0], [1.0, 0.0, 0.0])),
     }));
     assert_seed(pattern(&result));
+    let feature = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| f.id == feature_id(20))
+        .unwrap();
+    let FeatureOperation::Datum(datum) = &feature.definition.operation else {
+        panic!("expected datum plane")
+    };
+    let cadmpeg_ir::design::ops::datum::DatumElement::Plane(plane) = &datum.element else {
+        panic!("expected plane")
+    };
+    assert_eq!(plane.resolved.as_ref().unwrap().origin.get().x, 20.0);
     let (origin, normal) = plane_of(&result);
     assert!(near3(origin, [20.0, 0.0, 0.0]));
     assert!(near3(normal, [1.0, 0.0, 0.0]));
@@ -283,7 +310,7 @@ fn mirror_about_x_20() {
 fn mirror_about_y_15_with_negative_normal() {
     let result = decode(mirror_document(&MirrorSpec {
         count: 1,
-        seed: 10,
+        seeds: &[10],
         plane: Some(([0.0, 0.015, 0.0], [0.0, -1.0, 0.0])),
     }));
     let (origin, normal) = plane_of(&result);
@@ -292,10 +319,36 @@ fn mirror_about_y_15_with_negative_normal() {
 }
 
 #[test]
-fn mirror_of_two_seeds_is_unread() {
+fn mirror_of_two_seeds_reads_the_plane_at_333() {
     let result = decode(mirror_document(&MirrorSpec {
         count: 2,
-        seed: 10,
+        seeds: &[10, 13],
+        plane: Some(([0.0, 0.0, 0.025], [0.0, 0.0, 1.0])),
+    }));
+    let PatternSeeds::Features { features, .. } = &pattern(&result).seeds else {
+        panic!("expected feature seeds");
+    };
+    let Picks::Named(members) = &features.picks else {
+        panic!("expected named picks");
+    };
+    let targets: Vec<_> = members.as_slice().iter().map(|pick| &pick.target).collect();
+    assert_eq!(
+        targets,
+        [
+            &PickTarget::FeatureResult(feature_id(10)),
+            &PickTarget::FeatureResult(feature_id(13))
+        ]
+    );
+    let (origin, normal) = plane_of(&result);
+    assert!(near3(origin, [0.0, 0.0, 25.0]));
+    assert!(near3(normal, [0.0, 0.0, 1.0]));
+}
+
+#[test]
+fn mirror_without_a_seed_is_unread() {
+    let result = decode(mirror_document(&MirrorSpec {
+        count: 0,
+        seeds: &[],
         plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
     }));
     assert!(unresolved(&result));
@@ -303,10 +356,85 @@ fn mirror_of_two_seeds_is_unread() {
 }
 
 #[test]
+fn fast_mirror_reads_the_group_seed_and_function_plane() {
+    use crate::features::{Kind, Listed};
+    use crate::layout::{pattern_group, reference_plane};
+    use crate::psm::{Cluster, SpaceMap, TypeTable};
+    use crate::test_support::{cluster_and_map, part_body_with_profile, type_table, Object};
+    let mut group = vec![0; pattern_group::SEED + 4 - 8];
+    group[pattern_group::SEED - 8..pattern_group::SEED - 4].copy_from_slice(&10_u32.to_le_bytes());
+    let mut plane = vec![0; reference_plane::NORMAL + 24 - 8];
+    plane[reference_plane::POINT - 8..reference_plane::POINT]
+        .copy_from_slice(&0.02_f64.to_le_bytes());
+    plane[reference_plane::NORMAL - 8..reference_plane::NORMAL]
+        .copy_from_slice(&1.0_f64.to_le_bytes());
+    let objects = [
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: group,
+        },
+        Object {
+            id: 2,
+            form: 1,
+            flags: 0,
+            body: part_body_with_profile("JMFastMirrorFunction", 68, 3),
+        },
+        Object {
+            id: 3,
+            form: 2,
+            flags: 0,
+            body: plane,
+        },
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(
+        &["CLSID_JMGroup", "CLSID_JMPart", "ReferencePlaneObject"],
+        &[],
+    ))
+    .unwrap();
+    let listed = [Listed {
+        object: 10,
+        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+        suppressed: Some(false),
+    }];
+    let part = cluster.object(2).unwrap();
+    let (_, end) = crate::features::function_span(&part).unwrap();
+    let operation = super::read_fast_mirror(
+        &cluster,
+        &types,
+        &listed,
+        &cluster.object(1).unwrap(),
+        &part,
+        end,
+    )
+    .unwrap();
+    let FeatureOperation::Pattern(pattern) = operation else {
+        panic!("expected a pattern")
+    };
+    assert_seed(&pattern);
+    let PatternLayout::Mirror(layout) = pattern.layout else {
+        panic!("expected a mirror")
+    };
+    let plane = layout.plane.resolved.unwrap();
+    assert!(near3(
+        [
+            plane.origin.get().x,
+            plane.origin.get().y,
+            plane.origin.get().z
+        ],
+        [20.0, 0.0, 0.0]
+    ));
+}
+
+#[test]
 fn mirror_with_an_unlisted_seed_is_unread() {
     let result = decode(mirror_document(&MirrorSpec {
         count: 1,
-        seed: 999,
+        seeds: &[999],
         plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
     }));
     assert!(unresolved(&result));
@@ -324,7 +452,7 @@ fn mirror_whose_seed_is_not_an_earlier_readable_feature_is_unread() {
         let result = decode(mirror_document_listing(
             &MirrorSpec {
                 count: 1,
-                seed,
+                seeds: &[seed],
                 plane: Some(([0.0, 0.0, 0.0], [1.0, 0.0, 0.0])),
             },
             &listed,
@@ -350,23 +478,79 @@ fn pattern_without_the_parameter_guid_is_unread() {
 }
 
 #[test]
-fn circular_over_one_turn_keeps_the_sense_note() {
+fn circular_over_one_turn_has_no_sense_note() {
     let result = circular(3, 5.0 * FRAC_PI_6, [0.020, 0.015]);
     assert!(matches!(
         pattern(&result).layout,
         PatternLayout::Circular(_)
     ));
-    assert_eq!(
-        codes(&result)
-            .iter()
-            .filter(|code| code.as_str() == "feature.pattern-sense-unread")
-            .count(),
-        1
-    );
+    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
 }
 
 #[test]
-fn circular_two_full_turns_has_no_sense_note() {
-    let result = circular(12, FRAC_PI_3, [0.020, 0.015]);
-    assert!(!codes(&result).contains(&"feature.pattern-sense-unread".to_owned()));
+fn fast_mirror_decodes_with_an_assumption() {
+    let result = decode(crate::test_support::fast_mirror_document(10, 1, 0));
+    let mut ir = result.ir().clone();
+    ir.source = None;
+    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+    assert!(matches!(pattern(&result).layout, PatternLayout::Mirror(_)));
+    assert!(codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()));
+    assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
+}
+
+#[test]
+fn fast_mirror_wrong_slot_classes_stay_unresolved() {
+    for (part_form, plane_form) in [(0, 0), (1, 1)] {
+        let result = decode(crate::test_support::fast_mirror_document(
+            10, part_form, plane_form,
+        ));
+        assert!(unresolved(&result));
+        assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+    }
+}
+
+#[test]
+fn fast_mirror_unlisted_seed_stays_unresolved() {
+    let result = decode(crate::test_support::fast_mirror_document(999, 1, 0));
+    assert!(unresolved(&result));
+    assert!(codes(&result).contains(&"feature.pattern-unread".to_owned()));
+}
+
+#[test]
+fn an_unlisted_seed_is_refused_with_its_class() {
+    use crate::features::{Kind, Listed};
+    use crate::psm::{Cluster, SpaceMap, TypeTable};
+    use crate::test_support::{cluster_and_map, type_table, Object};
+    let objects = [
+        Object {
+            id: 1,
+            form: 0,
+            flags: 0,
+            body: vec![],
+        },
+        Object {
+            id: 2,
+            form: 1,
+            flags: 0,
+            body: vec![],
+        },
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types =
+        TypeTable::parse(&type_table(&["CLSID_JMPart", "ReferencePlaneObject"], &[])).unwrap();
+    let listed = [Listed {
+        object: 1,
+        kind: Kind::Function(Some("JMProtrusionFunction".to_owned())),
+        suppressed: Some(false),
+    }];
+    assert_eq!(super::seed_of(&cluster, &types, &listed, 9, 1).unwrap(), 1);
+    assert!(super::seed_of(&cluster, &types, &[], 9, 1)
+        .unwrap_err()
+        .contains("CLSID_JMPart"));
+    assert!(super::seed_of(&cluster, &types, &listed, 9, 2)
+        .unwrap_err()
+        .contains("ReferencePlaneObject"));
+    assert!(super::seed_of(&cluster, &types, &listed, 9, 3).is_err());
 }

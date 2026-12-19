@@ -36,6 +36,8 @@ pub(crate) struct UfrxDocument<'a> {
     pub(crate) model_states: Vec<UfrxModelState<'a>>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetail>,
     pub(crate) references: Vec<InventorExternalReference>,
+    /// External references whose record ends in a counted name and a u32.
+    pub(crate) reference_trailer_count: usize,
     pub(crate) embedded_references: Vec<InventorEmbeddedReference<'a>>,
     pub(crate) occurrences: Vec<UfrxOccurrence<'a>>,
     /// Set when an occurrence record did not match the known layout; the
@@ -204,6 +206,9 @@ pub(crate) struct InventorEmbeddedReference<'a> {
     pub(crate) state_values: [u8; 8],
     pub(crate) source: View<'a>,
 }
+
+/// An external-reference flag bit that adds a counted UTF-16LE name and a u32 after the record.
+const REFERENCE_TRAILER_FLAG: u32 = 0x20;
 
 pub(crate) fn parse<'a>(
     ctx: &DecodeContext<'a>,
@@ -413,6 +418,7 @@ fn parse_stream_grammar<'a>(
     let caption = cursor.utf16(ctx, "external-reference caption", 65_536)?;
     cursor.u32("external-reference table state")?;
     let mut references = Vec::new();
+    let mut reference_trailer_count = 0;
     for _ in 0..reference_count {
         let path = cursor.utf16(ctx, "external path", 65_536)?;
         let library_id = cursor.i32("reference library id")?;
@@ -440,6 +446,15 @@ fn parse_stream_grammar<'a>(
         ];
         let document_id = cursor.array("referenced document id")?;
         let database_id = cursor.array("referenced database id")?;
+        let reference_id = cursor.u32("reference id")?;
+        let occurrence_count = cursor.u32("reference occurrence count")?;
+        let version = cursor.u32("reference version")?;
+        let flags = cursor.u32("reference flags")?;
+        if flags & REFERENCE_TRAILER_FLAG != 0 {
+            cursor.utf16(ctx, "reference trailer name", 65_536)?;
+            cursor.u32("reference trailer value")?;
+            reference_trailer_count += 1;
+        }
         references.push(InventorExternalReference {
             path,
             library_id,
@@ -449,10 +464,10 @@ fn parse_stream_grammar<'a>(
             state,
             document_id,
             database_id,
-            reference_id: cursor.u32("reference id")?,
-            occurrence_count: cursor.u32("reference occurrence count")?,
-            version: cursor.u32("reference version")?,
-            flags: cursor.u32("reference flags")?,
+            reference_id,
+            occurrence_count,
+            version,
+            flags,
         });
     }
     if section_versions[4] >= 2 && cursor.u8("external-reference terminator")? != 0 {
@@ -491,6 +506,7 @@ fn parse_stream_grammar<'a>(
         model_states,
         levels_of_detail,
         references,
+        reference_trailer_count,
         embedded_references,
         occurrences,
         occurrence_stop,
@@ -2141,6 +2157,44 @@ mod tests {
         push_occurrence(&mut bytes, 18, 0, 7, 42, "placed");
         bytes.extend_from_slice(b"tail");
         (bytes, invariant_offset)
+    }
+
+    #[test]
+    fn a_reference_with_the_trailer_flag_ends_in_a_name_and_a_u32() {
+        let (bytes, _) = fixture(12);
+        let mut record_tail = Vec::new();
+        for value in [7_u32, 1, 12, 4] {
+            push_u32(&mut record_tail, value);
+        }
+        let at = bytes
+            .windows(record_tail.len())
+            .position(|window| window == record_tail)
+            .expect("the fixture reference identifiers")
+            + record_tail.len();
+        let mut flagged = bytes.clone();
+        flagged[at - 4..at].copy_from_slice(&0x24_u32.to_le_bytes());
+        let mut trailer = Vec::new();
+        push_utf16(&mut trailer, "component-02");
+        push_u32(&mut trailer, 2);
+        flagged.splice(at..at, trailer);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&flagged, &arena, &DecodePolicy::default())
+                .expect("synthetic UFRxDoc fits policy");
+
+        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("the trailer keeps the reference table framed");
+
+        assert_eq!(document.reference_trailer_count, 1);
+        assert_eq!(document.references[0].flags, 0x24);
+        assert_eq!(document.occurrences.len(), 1);
+        assert_eq!(document.unparsed_tail.window(), b"tail");
+
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let plain = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("an unflagged reference parses");
+        assert_eq!(plain.reference_trailer_count, 0);
     }
 
     #[test]

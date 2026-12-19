@@ -4633,7 +4633,7 @@
             "namespace": "fcstd"
           }
         },
-        "message": "30 appearance binding(s) and 0 tessellation(s) of shapes held outside the current geometry remain in the GUI document and the side entries of their shapes",
+        "message": "30 appearance binding(s) and 0 tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes",
         "severity": "warning"
       }
     ],
