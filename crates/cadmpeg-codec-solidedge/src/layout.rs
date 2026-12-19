@@ -384,6 +384,9 @@ pub(crate) mod mirror_group {
 ///
 /// Spec §8.2. Record length 61 B.
 pub(crate) mod reference_plane {
+    /// Record length in bytes. Spec §8.2.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 61;
     /// Offset of `point` (`f64[3]`, little-endian). Spec §8.2.
     pub(crate) const POINT: usize = 13;
     /// Offset of `normal` (`f64[3]`, little-endian). Spec §8.2.
@@ -1209,6 +1212,52 @@ pub(crate) mod drawing_spline_tail {
     pub(crate) const POLYNOMIAL: usize = 10;
     /// Offset of `closed` (`u8`). Spec §14.6.
     pub(crate) const CLOSED: usize = 12;
+}
+
+/// Byte offsets for the `multi_profile_slots` record.
+///
+/// Spec §6.1. Record length 160 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod multi_profile_slots {
+    /// Offset of `profile_side` (`u32`, little-endian). Spec §6.1.
+    pub(crate) const PROFILE_SIDE: usize = 156;
+}
+
+/// Byte offsets for the `reference_plane_construction` record.
+///
+/// Spec §8.2. Record length 526 B.
+pub(crate) mod reference_plane_construction {
+    /// Offset of `kind` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const KIND: usize = 438;
+    /// Offset of `first_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const FIRST_PARENT: usize = 466;
+    /// Offset of `second_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const SECOND_PARENT: usize = 494;
+    /// Offset of `third_parent` (`u32`, little-endian). Spec §8.2.
+    pub(crate) const THIRD_PARENT: usize = 522;
+}
+
+/// Byte offsets for the `key_point_extent` record.
+///
+/// Spec §6.2. Record length 360 B.
+pub(crate) mod key_point_extent {
+    /// Offset of `vertex` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const VERTEX: usize = 200;
+}
+
+/// Byte offsets for the `between_planes_slots` record.
+///
+/// Spec §6.2. Record length 300 B.
+pub(crate) mod between_planes_slots {
+    /// Offset of `end_face` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const END_FACE: usize = 240;
+    /// Offset of `start_plane` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const START_PLANE: usize = 268;
+    /// Offset of `end_plane` (`u32`, little-endian). Spec §6.2.
+    pub(crate) const END_PLANE: usize = 296;
 }
 
 /// Byte offsets for the `sweep_profile_lists` record.
