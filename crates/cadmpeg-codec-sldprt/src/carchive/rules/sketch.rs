@@ -688,15 +688,21 @@ const PLANE_RECORD_NAME_MARK: [u8; 2] = [0, 1];
 /// Whether a plane record stands at `at`: u32 `4`, seven zero bytes and f64
 /// `1` after a pointer that held a `mo3DPlaneBackedUpData_c`, or after one
 /// that held a `moCompRefPlane_c` when u16 `0x100` and the plane name stand
-/// at their offset (also after a null pointer).
-fn plane_record_at(r: &Reader<'_>, at: usize, after_null: bool) -> bool {
-    let named = (r.st.sk.ref_plane() || after_null)
+/// at their offset (also after a null pointer or a converted entity, `bare`).
+fn plane_record_at(r: &Reader<'_>, at: usize, bare: bool) -> bool {
+    let named = (r.st.sk.ref_plane() || bare)
         && r.eq(at + PLANE_RECORD_NAME_AT, &PLANE_RECORD_NAME_MARK)
         && r.eq(at + PLANE_RECORD_NAME_AT + 2, &[0xff, 0xfe, 0xff]);
     (r.st.sk.plane_3d() || named)
         && r.pu32(at).is_ok_and(|w| w == 4 || w == 5)
         && r.zeros(at + 4, 7)
         && r.pf64(at + 11).is_ok_and(|v| v == 1.0)
+}
+
+/// Whether a record's pointer lets a named plane record follow it without a reference plane: a
+/// null pointer or a converted entity (`sgExtEnt_c`).
+fn bare_plane_owner(ext: &Ptr) -> bool {
+    ext.is_null() || ext.obj_class() == Some("sgExtEnt_c")
 }
 
 /// `rhead`: the 64 bytes every sketch record starts with.
@@ -718,7 +724,7 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     r.st.sk.set_plane_3d(false);
     r.st.sk.set_ref_plane(false);
     let ext = r.ptr(None)?;
-    if plane_record_at(r, r.p, ext.is_null()) {
+    if plane_record_at(r, r.p, bare_plane_owner(&ext)) {
         r.skip(PLANE_RECORD_NAME_AT);
         r.u16()?;
         let name = r.cstring()?;
@@ -3669,6 +3675,22 @@ fn body_handle_block(r: &Reader<'_>, at: usize) -> Option<usize> {
 /// The offset of the -12345 run in an end point reference's handle block, from its u32 `1`.
 const END_POINT_RUN_AT: usize = 24;
 
+/// The bytes from the end of a converted face's component back to its handle tail.
+const EXTENT_FACE_TAIL_BACK: usize = 2;
+/// The zero bytes at the start of that handle tail.
+const EXTENT_FACE_TAIL_ZEROS: usize = 12;
+/// The offset of the tail's three i32 `-12345` from its start.
+const EXTENT_FACE_TAIL_RUN: usize = 28;
+
+/// Whether the handle tail of a converted face starts [`EXTENT_FACE_TAIL_BACK`] bytes before
+/// `at`: zero bytes, then the three i32 `-12345` at their offset.
+fn extent_face_tail_at(reader: &Reader<'_>, at: usize) -> bool {
+    at.checked_sub(EXTENT_FACE_TAIL_BACK).is_some_and(|start| {
+        reader.zeros(start, EXTENT_FACE_TAIL_ZEROS)
+            && reader.eq(start + EXTENT_FACE_TAIL_RUN, &m3())
+    })
+}
+
 pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     let me = reader
         .last_class()
@@ -3682,6 +3704,16 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     if reader.st.reference.mate_reference {
         return mate_reference_tail(reader, entry);
+    }
+    if in_extent
+        && me == "moSketchExtRef_w"
+        && entry.obj_class() == Some("moCompFace_c")
+        && extent_face_tail_at(reader, at)
+    {
+        // The handle tail of a converted face starts in the last two zero bytes of the face.
+        reader.p = at - EXTENT_FACE_TAIL_BACK;
+        let kind = cseh_tail(reader, false)?;
+        return Ok(V::List(vec![V::from(entry), kind]));
     }
     if !reader.st.mate
         && me == "moSingleFaceRef_w"
