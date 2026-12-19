@@ -715,7 +715,12 @@ ordinate when the selected ordinates differ and all other point identities and
 coordinates are complete and unambiguous. Other function-10 forms remain
 native.
 
-**Need.** We must know each equation to solve the section geometry.
+**Need.** Each equation, to solve the section geometry. For distance
+dimensions: save one with no `dim_ref` item, then one with two non-null
+reference items. Change only the measured entity and compare `dim_ref`,
+saved-section identifiers, `order_table`, and relation operands. The one-item
+sense-4 form binds through the saved entity and order table; the no-reference
+and two-item forms still need their complete binding rule.
 
 ### SP-05. Type-1 direction selectors
 
