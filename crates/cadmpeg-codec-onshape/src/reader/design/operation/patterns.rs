@@ -42,7 +42,11 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             } else {
                 "entities"
             };
-            PatternSeeds::Faces(picks::selected(source, key)?)
+            PatternSeeds::Faces(picks::selected_in(
+                source,
+                key,
+                context.state(source).as_deref(),
+            )?)
         }
         "FEATURE" => {
             let seeds = feature_seeds(source, context)?;
