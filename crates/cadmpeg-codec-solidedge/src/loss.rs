@@ -72,6 +72,10 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureProfileCombinationAssumed,
     FeaturePlaneConstructionAssumed,
     FeaturePlaneUnread,
+    FeatureHelixThinWallNative,
+    FeatureHelixPitchInvalid,
+    FeatureHelixTaperSideAssumed,
+    FeatureHelixTaperSideUnread,
     FeatureSweepScaleUnread,
     FeatureDressupUnread,
     FeatureThreadUnread,
@@ -97,6 +101,9 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalBaseTabUnread,
     SheetMetalFlangeFieldUnread,
     AssemblyRelationUnread,
+    AssemblyOldRelationPrefixAssumed,
+    AssemblyOldListAssumed,
+    AssemblyRefPlanePickAssumed,
     AssemblyRatioUnread,
     AssemblyRelationNotTyped,
     AssemblyGroundDisagrees,
@@ -307,6 +314,10 @@ impl SolidEdgeLossCode {
                 "feature.folder-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
+            Self::SketchRelationsUnread => {
+                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -318,6 +329,22 @@ impl SolidEdgeLossCode {
             Self::FeatureProfileCombinationAssumed => (
                 "feature.profile-combination-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureHelixThinWallNative => (
+                "feature.helix-thin-wall-native",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixPitchInvalid => (
+                "feature.helix-pitch-invalid",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureHelixTaperSideAssumed => (
+                "feature.helix-taper-side-assumed",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixTaperSideUnread => (
+                "feature.helix-taper-side-unread",
+                LossTaxonomy::RecordNotTyped,
             ),
             Self::FeatureSweepScaleUnread => {
                 ("feature.sweep-scale-unread", LossTaxonomy::RecordNotTyped)
@@ -365,6 +392,17 @@ impl SolidEdgeLossCode {
                 "assembly.visibility-unread",
                 LossTaxonomy::MetadataNotTransferred,
             ),
+            Self::AssemblyOldListAssumed => {
+                ("assembly.old-list-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyRefPlanePickAssumed => (
+                "assembly.ref-plane-pick-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyOldRelationPrefixAssumed => (
+                "assembly.old-relation-prefix-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyPatternUnread => {
                 ("assembly.pattern-unread", LossTaxonomy::RecordNotTyped)
             }
@@ -405,7 +443,6 @@ impl SolidEdgeLossCode {
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
             Self::SketchPolynomialAssumed => {
                 ("sketch.polynomial-assumed", LossTaxonomy::DecodeDiagnostic)
             }
@@ -419,9 +456,6 @@ impl SolidEdgeLossCode {
             ),
             Self::SketchStandaloneAssumed => {
                 ("sketch.standalone-assumed", LossTaxonomy::DecodeDiagnostic)
-            }
-            Self::SketchRelationsUnread => {
-                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
             }
             Self::PrimaryStateAssumed => (
                 "partition.primary-state-assumed",

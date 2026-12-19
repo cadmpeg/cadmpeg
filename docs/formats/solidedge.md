@@ -308,6 +308,7 @@ byte. The function names are:
 | `JMCutoutFunction` | extruded cutout |
 | `JMRevolvedProtrusionFunction` | revolved protrusion |
 | `JMMultiSweepProtrusionFunction` | swept protrusion |
+| `JMHelixProtrusionFunction` | helical protrusion |
 | `JMLoftedProtrusionFunction` | lofted protrusion |
 | `JMHoleFunction` | hole |
 | `JMRoundFunction` | round |
@@ -429,7 +430,9 @@ A `CLSID_JMPart` feature with function `JMProtrusionFunction`,
 `JMBaseTabFunction` stores the identifier of its profile as the `u32` 72
 bytes after the end of its function name (§4.2). A feature with function
 `JMHoleFunction`, `JMFlangeFunction` or `JMFastPatternFunction` stores it 68
-bytes after the end of its function name. The identifier names a
+bytes after the end of its function name. A feature with function
+`JMHelixProtrusionFunction` stores it 128 bytes after the end of its function
+name. The identifier names a
 `CLSID_JProfile` object, or a `CLSID_JPatternProfile` object for a pattern
 profile. At most one feature names a profile.
 
@@ -469,7 +472,8 @@ profile lies on its own frame (§5.1), and its curves are in that frame
 Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
 store `47` for a closed loft. A closed loft has one periodic face through the
-sections.
+sections. Extent objects that hold another value, or that disagree, add
+`feature.extent-unread` and mark the feature as incomplete.
 
 A feature with function `JMMultiSweepProtrusionFunction` stores two lists of
 profiles. The first list holds the trace curves and the second holds the
@@ -584,6 +588,119 @@ A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 
 Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
 
 If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity, mirror controls and separate result body are unread. Set `bodies` to `None` and mark the feature `unstated`. Never assign the final part body to this feature. Charge `feature.part-copy-unread` for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
+
+### 6.5 Helical protrusion
+
+A `CLSID_JMPart` feature with function `JMHelixProtrusionFunction` stores
+these object identifiers after the end of its function name (§4.2):
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 68 | `CLSID_JMRefAxis` helix axis (§6.4) |
+| 96 | `Double Value Object` start-end |
+| 128 | the profile (§5.3) |
+| 156 | `Double Value Object` extent kind |
+| 184 | `Double Value Object` height |
+| 212 | `Double Value Object` pitch |
+| 240 | `Double Value Object` revolution count |
+| 268 | `Double Value Object` hand |
+| 296 | `ReferencePlaneObject` first limit |
+| 324 | `ReferencePlaneObject` second limit |
+| 352 | `Double Value Object` taper angle |
+| 380 | `Double Value Object` taper side |
+| 408 | `Double Value Object` end pitch |
+| 436 | `Double Value Object` pitch increment |
+| 464 | `Double Value Object` start radius |
+| 492 | `Double Value Object` end radius |
+| 520 | `Double Value Object`, `1` |
+| 636 | thin-wall enabled object |
+| 656 | thin-wall end-cap object |
+| 676 | thin-wall remove-inside object |
+| 696 | thin-wall thickness object |
+| 716 | thin-wall side object |
+
+Taper side `4` and an absent side apply the angle inward. Side `5`
+applies the angle outward. A positive inward angle decreases the radius
+along the advance direction. A negative inward angle increases it.
+A radius taper uses its radii for either side `4` or `5`.
+The angle is in radians. At axial distance `z`, the radius decreases by
+`z*tan(angle)`. A radius taper stores its start and end radii in
+metres and varies the radius linearly along the advance. Zero radii select
+the angle taper; a zero angle gives a constant radius. The end pitch is a length in metres. The pitch increment is the
+`DeltaPitch` argument of `Models.AddFiniteBaseHelix`.
+For axial distance `z` and turns `t`, end pitch selects
+`z(t) = p*t + (e-p)*t²/(2*N)`, where `p` is start pitch,
+`e` is end pitch and `N` is the revolution count. Zero end pitch
+selects `e = p`. The total height is `(p+e)*N/2`.
+The native law retains the expression and the stored height remains
+`stored_height`. DeltaPitch is a dimensionless pitch ratio per turn. Its axial law is quadratic in turns: `z(t) = p*t + a*t²/2`.
+`a = p*r/(1-r*N/2)`, where `r` is the stored ratio and `N` is the
+stored revolution count. The ratio is valid when `r*N/2 < 1`.
+Start pitch is `p`, mean pitch is `p/(1-r*N/2)`, and end pitch is
+`p*(1+r*N/2)/(1-r*N/2)`. Nonzero end pitch with nonzero DeltaPitch selects
+constant start pitch; the height is start pitch times revolution count.
+
+The source API exposes the thin-wall thickness dimension. Pitch, turns,
+height, taper and DeltaPitch field meanings follow the body controls.
+
+The `HelixProtrusions` add-method arguments write these slots:
+`TaperAngle` the object at 352, `TaperSide` the object at 380, `EndPitch`
+the object at 408, `PitchRatio` the object at 436, `TaperStartRadius` the
+object at 464 and `TaperEndRadius` the object at 492. The taper side is a
+`Double Value Object` whose value is the `TaperSide` argument, with or
+without a taper. Identifier `0` at 380 names no object and states no taper
+side. A save with a `TaperSide` argument also names new objects in the
+slots from 408 to 520.
+
+Identifier `0` in a field from 352 to 716 names no object and states nothing.
+A taper angle, end pitch, pitch increment or radius object that does not read
+leaves the feature unresolved. A taper-side, thin-wall or offset 520 object
+that does not read marks the feature as incomplete. A taper-side object adds
+`feature.helix-taper-side-unread` and each other object adds
+`feature.extent-unread`.
+
+The extent kind is `13` for a finite helix and `15` for a helix limited
+by two planes. A reverse-side parallel plane gives a body; a normal-side
+parallel plane gives no body. The pitch stays fixed and the turn count follows
+the extent: 20 mm at pitch 5 mm gives four turns and a -1440 degree sweep;
+15 mm gives three turns and a -1080 degree sweep. The limiting objects are 1012 bytes long. Each slot names
+the plane object directly. The first limit is the `FromPlane` argument of
+`AddFromTo` and the second limit is its `ToPlane` argument. The first limit
+object stores the `f64` at offset 21, the offset distance of the plane in
+metres, negated. Offset 21 is the second coordinate of the plane point that
+§8.2 states. A displaced plane also changes its object in five runs at a
+24-byte stride in `[102, 221)`. Both limit objects change at 924,
+`[926, 928)` and 966 also when only the first plane moves.
+
+The thin-wall enabled, end-cap and remove-inside objects store scalar flags:
+`0` clears the control and `1` sets it. The thickness object is a `CLSID_JDim`
+with a length in metres when enabled, and a zero `Double Value Object` when
+disabled. The side object stores `1` or `2` for the thickness side; the disabled
+value is `4`. Side `2` and remove-inside `1` give the same body as side `1`
+and remove-inside `0` for the rectangular section. The side codes retain the
+source selection. Thin wall changes the profile length from 790 to 796 bytes.
+For the rectangular section, the solid has volume 3015.42 mm³ and six faces.
+Thickness 0.5 mm gives 1510.59 mm³ and ten faces; end caps give 1516.38 mm³
+and twelve faces. Thickness 1 mm gives 2516.13 mm³.
+
+The helix starts at the profile and turns about the axis. The profile
+frame stores the start rotation through its plane normal (§5.1). The
+radial direction from the axis to the profile centre sets the helix
+frame x axis. The scalar at 520 is `1` in a 52-byte object.
+The scalar remains `1` for either hand, either start-end value,
+and changes to height, pitch, revolution count, end pitch, radius taper
+and thin-wall controls. Height writes the scalar at 184, pitch at 212,
+revolution count at 240, end pitch at 408, and radius taper at 464 and 492. `ProfileSide` leaves the option
+scalars unchanged and has no geometric effect for own profiles, profiles
+offset on either side of the axis plane, and YZ profiles. The native value
+remains retained without a geometry loss. An open-line thin wall gives no body. The profile is
+the swept section. The start-end value `29` advances the helix along the axis
+direction and `30` advances it against the axis direction. Hand `2` turns opposite to the right-hand rule along the advance
+direction; hand `1` turns with that rule. For hand `2`, four turns about
+axis +Y give -1440 degrees from the start and +1440 degrees from the end. The height is the
+advance along the axis. For constant pitch it equals pitch times revolution count. The
+file stores all three values and does not state which two the user entered.
+The initial helix radius is the distance from the axis to the section.
 
 ## 7. Holes, rounds, chamfers and thin walls
 
@@ -743,6 +860,19 @@ A proxy of 559 bytes that selects a straight edge holds the geometry class
 identifier at object offset 104, so that its geometry record starts at offset
 120 and the edge start point, the unit direction and the length are at object
 offsets 121, 145 and 177.
+
+The 559-byte straight-edge proxy stores this feature reference:
+
+| Object offset | Field |
+| ---: | --- |
+| 360 | `u32` `16` |
+| 364 | `u32` `0x80000000` |
+| 368 | `u32` identifier of a `CLSID_JMPart` feature |
+
+The reference does not name the feature that created the selected edge. Where
+an older feature supplies the edge, the reference names a later feature, in
+most proxies the one directly before the selecting feature. The byte at object
+offset 70 differs between edges of one feature.
 
 A proxy of another size holds the geometry class identifier at another
 offset, and its geometry record follows it as above. The geometry record of a
@@ -961,24 +1091,38 @@ occurrence. A hidden occurrence keeps its entry.
 
 The cluster-0 object of class `Constraints Collection Object` lists the
 relations of an assembly document. The `u32` at object offset 16 is the
-relation count `n`. `ceil(n / 8)` bytes follow it, then `n` entries of five
-bytes. An entry is a `u32` identifier of a relation object and one zero byte.
+relation count `n`. The collection form byte selects the entry grammar.
+Form 3 stores `ceil(n / 8)` bitmap bytes after the count, then `n` entries of
+five bytes. An entry is a `u32` relation identifier and one zero byte. Form 1 uses a four-byte control after the count and eight-byte entries.
+Each eight-byte entry stores a relation identifier and an entry control word.
+The control word takes values 0 and 1. The decoder reads a list with another
+form byte as form 3 and charges `assembly.old-list-assumed`.
+The old collection header stores a marker, a self reference, a document reference,
+a tag, a type word, and the form byte. See the old collection layout table.
+A `JAsmRefPlane` pick identifies an assembly reference plane. In a planar,
+axial, tangent or gear relation, a zero occurrence reference with this pick
+selects the assembly frame. The decoder retains the
+pick identifier and charges `assembly.ref-plane-pick-assumed`.
+
 Every relation object of the document has an entry. The class of a relation
 object selects its layout:
 
 | Class | Relation | Section |
 | --- | --- | --- |
-| `CLSID_JAsmGroundConstraint` | ground | 9.6 |
-| `CLSID_JAsmPlanarConstraint` | planar | 9.7 |
-| `CLSID_JAsmAxialConstraint` | axial | 9.7 |
-| `CLSID_JAsmTangentConstraint` | tangent | 9.7 |
-| `CLSID_JAsmAngularConstraint` | angular | 9.8 |
-| `CLSID_JAsmPointConstraint` | point connect | 9.9 |
-| `CLSID_JAsmGearConstraint` | gear | 9.10 |
+| `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` | ground | 9.6 |
+| `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` | planar | 9.7 |
+| `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` | axial | 9.7 |
+| `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` | tangent | 9.7 |
+| `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` | angular | 9.8 |
+| `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` | point connect | 9.9 |
+| `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` | gear | 9.10 |
+
+The rigid set, coordinate-system and centre-plane relation classes,
+`JMembassy` and `JDoubleValue` are read with or without the `CLSID_` prefix.
 
 ### 9.6 Ground relation
 
-A `CLSID_JAsmGroundConstraint` object stores:
+An object of class `CLSID_JAsmGroundConstraint` or `JAsmGroundConstraint` stores:
 
 | Offset | Field |
 | ---: | --- |
@@ -1002,6 +1146,10 @@ A planar, axial or tangent relation object starts with four `u32` values:
 | 16 | identifier of the `CLSID_JMembassy` pick object of the first operand |
 | 20 | identifier of the `CLSID_JMembassy` pick object of the second operand |
 
+A short planar relation has length 40. A short axial relation has length 32 or 52.
+These forms use the four operand and pick slots above. The decoder assumes
+this shared prefix and keeps the remaining control bytes in `unread_controls`.
+
 A pick object selects the entity of the referenced document that the
 relation constrains on its operand.
 
@@ -1022,7 +1170,14 @@ operand has its own plane pick. A change of the selected face changes that
 operand's point and normal. A change of occurrence placement preserves
 these local fields.
 
-A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:
+An axis pick is a `CLSID_JMembassy` object with byte `3` or `23` at offset
+22. It holds three `f64` components of the unit axis direction at offset 47.
+With byte `23`, it also holds three `f64` coordinates of a point on the axis
+at offset 23, in metres. The point and direction use the local coordinates
+of the referenced document. The sign of the stored direction does not state
+whether the two placed axes of a relation are aligned or opposed.
+
+An object of class `CLSID_JAsmPlanarConstraint` or `JAsmPlanarConstraint` is 52 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
@@ -1031,7 +1186,7 @@ A `CLSID_JAsmPlanarConstraint` object is 52 bytes long and continues:
 | 44 | `u32` flags: bit `0x2` is set when the plane normals oppose and clear when they point the same way |
 | 48 | `u32` identifier of the `CLSID_JDim` object of the offset |
 
-A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:
+An object of class `CLSID_JAsmAxialConstraint` or `JAsmAxialConstraint` is 64 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
@@ -1040,7 +1195,7 @@ A `CLSID_JAsmAxialConstraint` object is 64 bytes long and continues:
 | 40 | `f64` parallel-axis offset, in metres |
 | 52 | `u32` `1` |
 
-A `CLSID_JAsmTangentConstraint` object is 60 bytes long and continues:
+An object of class `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` is 60 bytes long and continues:
 
 | Offset | Field |
 | ---: | --- |
@@ -1060,7 +1215,7 @@ The bytes of these objects that no table states are zero.
 
 ### 9.8 Angular relation
 
-A `CLSID_JAsmAngularConstraint` object is 54 bytes long. It starts with two
+An object of class `CLSID_JAsmAngularConstraint` or `JAsmAngularConstraint` is 54 bytes long. It starts with two
 operand groups of 13 bytes, at offsets 8 and 21. A group is the `u32`
 identifier of an operand `CLSID_JAsmReference` object, the `u32` identifier of
 its `CLSID_JMembassy` pick object, a direction byte, and the operand identifier
@@ -1082,7 +1237,7 @@ measurement when clear.
 
 ### 9.9 Point connect relation
 
-A `CLSID_JAsmPointConstraint` object is 62 bytes long. Two operand groups
+An object of class `CLSID_JAsmPointConstraint` or `JAsmPointConstraint` is 62 bytes long. Two operand groups
 start at offsets 8 and 17. Each group holds a `u32` occurrence identifier,
 a `u32` pick identifier and one key-point selector byte. The selector belongs
 to the operand; a change of target geometry can retain its value. Point,
@@ -1104,7 +1259,7 @@ The bit of byte 33 and the encoding of the limit are not stated.
 
 ### 9.10 Gear relation
 
-A `CLSID_JAsmGearConstraint` object is 41 bytes long. Its occurrence and pick
+An object of class `CLSID_JAsmGearConstraint` or `JAsmGearConstraint` is 41 bytes long. Its occurrence and pick
 identifiers use the four-word layout of §9.7. The `u32` values at offsets 24
 and 28 identify the first and second ratio value objects. Each value object
 has class `CLSID_JDoubleValue` and stores its dimensionless `f64` value at

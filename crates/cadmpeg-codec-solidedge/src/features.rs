@@ -376,6 +376,7 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
         "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
+        "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
         "JMScaleBodyFunction" => OperationFamily::TransformBodies,
         "JMHoleFunction" => OperationFamily::Hole,
@@ -995,6 +996,7 @@ pub(crate) fn project<'a>(
     part_copy::project(ctx, snapshot, &cluster, &types, &listed, ir, losses)?;
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
+    crate::helix::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);

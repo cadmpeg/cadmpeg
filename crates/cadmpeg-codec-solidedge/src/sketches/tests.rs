@@ -331,6 +331,10 @@ fn a_member_listed_twice_states_one_curve() {
     );
     assert_eq!(result.ir().design.sketch_entities.len(), 1);
     assert_eq!(messages(&result, "sketch.unread").len(), 1);
+    assert_eq!(
+        result.ir().design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
 }
 
 #[test]
