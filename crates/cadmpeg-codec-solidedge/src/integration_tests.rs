@@ -1313,6 +1313,8 @@ fn empty_display_stream_reports_unread_state() {
     ));
 }
 
+mod drawings;
+
 mod torus_sheet;
 
 #[test]
@@ -1338,6 +1340,8 @@ fn geometry_depth_decode_states_no_design_records() {
     assert!(ir.design.sheet_metal_rules.is_empty());
     assert!(ir.scope_violations().is_empty());
 }
+
+mod flange_options;
 
 #[test]
 fn shell_wire_members_keep_curves_and_millimetre_points() {

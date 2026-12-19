@@ -404,6 +404,15 @@
                 "output": {
                   "body": {
                     "kind": "solid"
+                  },
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "join"
+                    },
+                    "targets": {
+                      "kind": "all"
+                    }
                   }
                 },
                 "profile": {
@@ -6346,7 +6355,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "82fc564a5df2040a66d0b39514b6defa14979843849d1aab8f766a618f2ba71d",
+    "content_digest": "01cc97acf8106f335c3e7a40c0346cd736323e86f8876f0231e3e09584a6d00a",
     "decode_digest": "5c186c13933701d9f6067afb89c8d253413dc7ddd03d771bb6e5753f1bef826a",
     "file_digests": {},
     "retained_records": {},

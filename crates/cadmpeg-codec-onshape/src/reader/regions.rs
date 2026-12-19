@@ -332,6 +332,10 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         attach_tangencies(&sketch_id, &mut edges, &sketches, &mut recovery.budget)?;
         let region = if outside {
             exterior_region(&sketch_id, &edges, &sketches, &mut recovery)?
+        } else if let Some(face) = loop_face(&edges, &joins, &sketch_id, &sketches, &mut recovery)?
+        {
+            boundary_inferred = true;
+            face
         } else {
             recovery
                 .budget
@@ -458,26 +462,7 @@ pub(super) fn filtered_profile(
             }
         }
     }
-    let mut containers: Vec<Vec<usize>> = topology.rings.iter().map(|_| Vec::new()).collect();
-    for (i, ring) in topology.rings.iter().enumerate() {
-        let point = ring.edges.first().ok_or("the sketch region is empty")?.0.a;
-        for (j, other) in topology.rings.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            budget.work(
-                ring.edges
-                    .len()
-                    .checked_mul(other.edges.len())
-                    .ok_or(BUDGET_LOSS)?,
-            )?;
-            admit_separate_rings(ring, other)?;
-            budget.work(other.edges.len())?;
-            if other.contains(point)? {
-                containers.get_mut(i).ok_or(BUDGET_LOSS)?.push(j);
-            }
-        }
-    }
+    let containers = ring_containers(topology, budget)?;
     if containers.iter().any(|c| c.len() > 1) {
         return Err(
             "filtered sketch regions nested more than one level are not supported yet".into(),
@@ -518,6 +503,101 @@ pub(super) fn filtered_profile(
         sketch: sketch.clone(),
         regions,
     })
+}
+
+/// The face that one untrimmed boundary edge names when that edge is a whole edge of a closed
+/// source loop and the directed side lies inside the loop. The face is the loop less the loops
+/// directly inside it. A side outside the loop, a loop in a deeper nest, or an open divider that
+/// is not isolated names no face here.
+fn loop_face(
+    edges: &[Edge],
+    joins: &[Option<[Join; 2]>],
+    sketch: &str,
+    sketches: &[SolvedSketch],
+    recovery: &mut Recovery,
+) -> Mapping<Option<TrimmedRegion>> {
+    let ([edge], [None]) = (edges, joins) else {
+        return Ok(None);
+    };
+    if edge.closed {
+        return Ok(None);
+    }
+    let Recovery { budget, loops } = recovery;
+    let topology = loops
+        .entry(sketch.to_owned())
+        .or_insert_with(|| source_loops(sketch, sketches, budget))
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let mut holder = None;
+    for (index, ring) in topology.rings.iter().enumerate() {
+        budget.work(ring.edges.len())?;
+        for (member, reverse) in &ring.edges {
+            if member.id == edge.id && holder.replace((index, *reverse)).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    let Some((outer_index, ring_reverse)) = holder else {
+        return Ok(None);
+    };
+    let outer = topology.rings.get(outer_index).ok_or(BUDGET_LOSS)?;
+    let same_direction = (edge.side < 0) == ring_reverse;
+    if same_direction != outer.counterclockwise()? {
+        return Err("the directed sketch-region side lies outside its source loop".into());
+    }
+    let containers = ring_containers(topology, budget)?;
+    if containers.iter().any(|c| c.len() > 1) {
+        return Err(
+            "the sketch region has source loops nested more than one level inside its loop".into(),
+        );
+    }
+    for open in &topology.open {
+        if !isolated(open, topology, budget)? {
+            return Err("the sketch region has an unresolved open divider".into());
+        }
+    }
+    let mut holes = Vec::new();
+    for (j, hole) in topology.rings.iter().enumerate() {
+        budget.work(1)?;
+        if containers.get(j).ok_or(BUDGET_LOSS)?.as_slice() == [outer_index] {
+            for (member, _) in &hole.edges {
+                budget.boundary(member)?;
+            }
+            holes.push(hole.oriented(false)?);
+        }
+    }
+    for (member, _) in &outer.edges {
+        budget.boundary(member)?;
+    }
+    Ok(Some(TrimmedRegion {
+        outer: outer.oriented(true)?,
+        holes,
+    }))
+}
+
+/// For each source ring, the rings that contain it.
+fn ring_containers(topology: &Loops, budget: &mut Budget) -> Mapping<Vec<Vec<usize>>> {
+    let mut containers: Vec<Vec<usize>> = topology.rings.iter().map(|_| Vec::new()).collect();
+    for (i, ring) in topology.rings.iter().enumerate() {
+        let point = ring.edges.first().ok_or("the sketch region is empty")?.0.a;
+        for (j, other) in topology.rings.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            budget.work(
+                ring.edges
+                    .len()
+                    .checked_mul(other.edges.len())
+                    .ok_or(BUDGET_LOSS)?,
+            )?;
+            admit_separate_rings(ring, other)?;
+            budget.work(other.edges.len())?;
+            if other.contains(point)? {
+                containers.get_mut(i).ok_or(BUDGET_LOSS)?.push(j);
+            }
+        }
+    }
+    Ok(containers)
 }
 
 fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {

@@ -1188,6 +1188,7 @@ mod synthetic {
             30,
             "E",
             Operation::Extrude {
+                cut: Some(false),
                 sketch: 1,
                 end: End::Blind(0),
                 reversed: false,
@@ -1205,25 +1206,28 @@ mod synthetic {
 
     #[test]
     fn an_extrusion_after_an_unread_state_states_no_boolean() {
-        let mut h = history();
-        h.features.truncate(2);
-        // A state between the sketch and the extrusion did not read: it may
-        // have made the body that the extrusion joins or cuts.
-        h.first_unread = Some(2);
-        h.features.push(feature(
-            30,
-            "E",
-            Operation::Extrude {
-                sketch: 1,
-                end: End::Blind(0),
-                reversed: false,
-            },
-        ));
-        let (ir, _) = project_of(&h);
-        let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
-            panic!("extrusion");
-        };
-        assert_eq!(extrude.output.boolean, None);
+        for cut in [Some(false), Some(true)] {
+            let mut h = history();
+            h.features.truncate(2);
+            // A state between the sketch and the extrusion did not read: it may
+            // have made or removed the bodies that the extrusion joins or cuts.
+            h.first_unread = Some(2);
+            h.features.push(feature(
+                30,
+                "E",
+                Operation::Extrude {
+                    cut,
+                    sketch: 1,
+                    end: End::Blind(0),
+                    reversed: false,
+                },
+            ));
+            let (ir, _) = project_of(&h);
+            let FeatureOperation::Extrude(extrude) = operation(&ir, "E") else {
+                panic!("extrusion");
+            };
+            assert_eq!(extrude.output.boolean, None, "cut {cut:?}");
+        }
     }
 
     #[test]
@@ -1511,6 +1515,47 @@ mod synthetic {
             .losses
             .iter()
             .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
+    }
+}
+
+#[test]
+fn corpus_extrusions_preserve_join_and_cut() {
+    use cadmpeg_ir::design::options::Boolean;
+    for (bytes, last) in [
+        (
+            super::T03A,
+            Boolean::Apply {
+                op: cadmpeg_ir::design::options::BooleanOp::Join,
+                targets: Some(cadmpeg_ir::design::options::Targets::All),
+            },
+        ),
+        (
+            super::T04A,
+            Boolean::Apply {
+                op: cadmpeg_ir::design::options::BooleanOp::Cut,
+                targets: Some(cadmpeg_ir::design::options::Targets::All),
+            },
+        ),
+    ] {
+        let result = decode(bytes);
+        let actual: Vec<_> = timeline(result.ir())
+            .into_iter()
+            .filter_map(|f| match &f.definition.operation {
+                FeatureOperation::Extrude(e) => Some(e.output.boolean.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            vec![
+                Some(Boolean::NewBody),
+                Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Join,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All)
+                }),
+                Some(last)
+            ]
+        );
     }
 }
 
