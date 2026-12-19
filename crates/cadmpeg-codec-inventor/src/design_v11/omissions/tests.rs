@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::design_v11::project_history;
+use crate::feature::history_states::{Binding, FeatureHistoryState, StateRef};
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -13,6 +14,17 @@ use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
 
 fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNote> {
+    output_losses_keyed(kind, role, delta_body, None, &[], true)
+}
+
+fn output_losses_keyed(
+    kind: &str,
+    role: Option<Role>,
+    delta_body: bool,
+    result_key: Option<i64>,
+    asm_keys: &[u64],
+    bound: bool,
+) -> Vec<LossNote> {
     let mut ir = root_part_ir();
     let nodes = ["earlier", kind, "later"].map(|key| Node {
         id: FeatureId::mint(format!("inventor:design:feature#{key}")).expect("feature"),
@@ -115,6 +127,43 @@ fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNo
         edges: Vec::new(),
         native_ref: wrapper.to_owned(),
     };
+    let history = result_key
+        .map(|key| FeatureHistoryState {
+            id: format!("inventor:pmdc:feature-history-state#{}", nodes[1].record),
+            feature: nodes[1].record.clone(),
+            source_index: 1,
+            kind: kind.to_owned(),
+            state_after: Some(StateRef {
+                ordinal: 1,
+                state_id: 1,
+            }),
+            state_before: Some(0),
+            body_key: None,
+            result_key: Some(key),
+            binding: if bound {
+                Binding::Bound
+            } else {
+                Binding::Unbound {
+                    reason: crate::feature::history_states::UnboundReason::NoTag,
+                }
+            },
+        })
+        .into_iter()
+        .collect::<Vec<_>>();
+    let keys = asm_keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| cadmpeg_asm::brep::records::BodyNativeKey {
+            source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
+                cadmpeg_asm::asm_format!("inventor"),
+            ),
+            record_index: u32::try_from(index).expect("key index"),
+            body: body.id.clone(),
+            body_ordinal: 0,
+            source_brep: Some("Bseg:record:0".into()),
+            asm_body_key: Some(*key),
+        })
+        .collect::<Vec<_>>();
     let mut losses = Vec::new();
     charge(
         &ir,
@@ -122,6 +171,10 @@ fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNo
         &[result],
         &HashMap::from([(wrapper.to_owned(), body.id)]),
         &held,
+        ResultKeys {
+            history: &history,
+            body_keys: &keys,
+        },
         &mut losses,
     );
     losses
@@ -150,4 +203,31 @@ fn sole_body_result_keeps_resolved_state_credit() {
 #[test]
 fn delta_body_keeps_feature_credit() {
     assert!(output_losses("Fillet", None, true).is_empty());
+}
+
+#[test]
+fn stated_result_key_identifies_the_current_body() {
+    assert!(output_losses_keyed("Fillet", None, false, Some(7), &[7], true).is_empty());
+}
+
+#[test]
+fn a_different_body_key_stays_unstated() {
+    let losses = output_losses_keyed("Fillet", None, false, Some(9), &[7], true);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureOutputNotStated.note("").code
+    );
+}
+
+#[test]
+fn several_body_keys_stay_unstated() {
+    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7, 8], true);
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn an_unbound_result_key_stays_unstated() {
+    let losses = output_losses_keyed("Fillet", None, false, Some(7), &[7], false);
+    assert_eq!(losses.len(), 1);
 }

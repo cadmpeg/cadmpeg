@@ -451,6 +451,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         std::slice::from_ref(&result),
         &bodies,
         &[],
+        omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+        },
         &mut losses,
     );
     let code = crate::loss::InventorLossCode::FeatureOutputNotStated
@@ -473,6 +477,10 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         std::slice::from_ref(&result),
         &bodies,
         &[],
+        omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+        },
         &mut losses,
     );
     assert!(losses.is_empty());
@@ -480,7 +488,18 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     missing
         .edges
         .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
-    omissions::charge(&ir, reads, &[missing], &bodies, &[], &mut losses);
+    omissions::charge(
+        &ir,
+        reads,
+        &[missing],
+        &bodies,
+        &[],
+        omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+        },
+        &mut losses,
+    );
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, code);
     assert!(losses[0].message.contains(node.id.as_str()));

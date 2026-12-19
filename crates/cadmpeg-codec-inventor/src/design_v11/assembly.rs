@@ -149,7 +149,18 @@ pub(crate) fn stateless_history(
     super::parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
-    super::omissions::charge(ir, reads, results, bodies, &[], losses);
+    super::omissions::charge(
+        ir,
+        reads,
+        results,
+        bodies,
+        &[],
+        super::omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+        },
+        losses,
+    );
     Ok(true)
 }
 
