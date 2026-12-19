@@ -7315,6 +7315,12 @@ fn contour_groups_at(r: &Reader<'_>, at: usize) -> bool {
 const CONTOUR_GROUP_LIMIT: u32 = 4096;
 
 /// Two hop lists (u16 count and pointers, twice); returns their lengths.
+/// Whether u32 `1` and the next object stand at the reader's position, in place of a chooser's two
+/// hop lists.
+fn chooser_word_one_at(r: &Reader<'_>) -> bool {
+    r.eq(r.p, &1_u32.to_le_bytes()) && objat(r, r.p + 4)
+}
+
 fn hops2(r: &mut Reader<'_>) -> Res<(u16, u16)> {
     let n = r.u16()?;
     for _ in 0..n {
@@ -7641,6 +7647,16 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
             r.ptr(Some(&["suObArray"]))?;
         }
         skip_chooser_tail_word(r);
+        if chooser_word_one_at(r) {
+            // u32 `1` in place of the hop lists, then the next object.
+            r.skip(4);
+            return Ok(V::List(vec![
+                V::Int(0),
+                V::from(count),
+                V::List(vec![triple(bid, 0, 0)]),
+                V::from(1_u32),
+            ]));
+        }
         let (n, m) = hops2(r)?;
         return Ok(V::List(vec![
             V::Int(0),

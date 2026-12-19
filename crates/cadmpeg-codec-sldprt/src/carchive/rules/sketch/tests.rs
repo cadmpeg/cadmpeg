@@ -124,6 +124,17 @@ fn a_converted_face_tail_starts_two_bytes_before_the_face_end() {
 }
 
 #[test]
+fn a_chooser_can_write_u32_one_before_the_next_object_for_its_hop_lists() {
+    let with = |word: u32, next: &[u8]| [&word.to_le_bytes()[..], next].concat();
+    let next = declaration("moGeneralCurveRef_w");
+    with_reader(&with(1, &next), |r| assert!(super::chooser_word_one_at(r)));
+    with_reader(&with(0, &next), |r| assert!(!super::chooser_word_one_at(r)));
+    with_reader(&with(1, &[0; 8]), |r| {
+        assert!(!super::chooser_word_one_at(r));
+    });
+}
+
+#[test]
 fn a_named_plane_record_follows_a_null_pointer() {
     let mut bytes = plane_record_head(0x100);
     bytes[0] = 5;
