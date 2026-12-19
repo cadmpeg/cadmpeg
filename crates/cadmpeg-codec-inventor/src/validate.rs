@@ -127,6 +127,10 @@ const OPTIONAL_ARENAS: &[&str] = &[
     "pm_dc_spatial_sketches",
     "pm_dc_spatial_sketch_arcs",
     "pm_dc_spatial_sketch_constraints",
+    "pm_dc_spatial_sketch_splines",
+    "pm_dc_spatial_sketch_routes",
+    "pm_dc_spatial_sketch_ellipse_arcs",
+    "pm_dc_spatial_sketch_copied_curves",
     "pm_dc_thread_definitions",
     "body_wrapper_links",
     "composite_member_links",
@@ -665,6 +669,25 @@ fn validate_sketches_with_raw(
             ));
         }
     }
+    validate_spatial_curve_members(findings, raw, &data.pm_dc_spatial_sketch_splines, "spline");
+    validate_spatial_curve_members(
+        findings,
+        raw,
+        &data.pm_dc_spatial_sketch_routes,
+        "route line",
+    );
+    validate_spatial_curve_members(
+        findings,
+        raw,
+        &data.pm_dc_spatial_sketch_ellipse_arcs,
+        "ellipse arc",
+    );
+    validate_spatial_curve_members(
+        findings,
+        raw,
+        &data.pm_dc_spatial_sketch_copied_curves,
+        "copied curve",
+    );
     unique(
         findings,
         data.pm_dc_sketches.iter().map(|record| {
@@ -1917,6 +1940,10 @@ struct NativeData {
     pm_dc_spatial_sketches: Vec<crate::sketch::spatial::Record>,
     pm_dc_spatial_sketch_arcs: Vec<crate::sketch::spatial::LocatedArc>,
     pm_dc_spatial_sketch_constraints: Vec<crate::sketch::spatial::LocatedConstraint>,
+    pm_dc_spatial_sketch_splines: Vec<crate::sketch::spatial::LocatedSpline>,
+    pm_dc_spatial_sketch_routes: Vec<crate::sketch::spatial::LocatedRoute>,
+    pm_dc_spatial_sketch_ellipse_arcs: Vec<crate::sketch::spatial::LocatedEllipseArc>,
+    pm_dc_spatial_sketch_copied_curves: Vec<crate::sketch::spatial::LocatedCopiedCurve>,
     pm_dc_sketch_entities: Vec<PmDcSketchEntity>,
     pm_dc_sketch_constraints: Vec<PmDcSketchConstraint>,
     pm_dc_transforms: Vec<PmDcTransform>,
@@ -2014,6 +2041,14 @@ impl NativeData {
                 .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_arcs")?,
             pm_dc_spatial_sketch_constraints: namespace
                 .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_constraints")?,
+            pm_dc_spatial_sketch_splines: namespace
+                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_splines")?,
+            pm_dc_spatial_sketch_routes: namespace
+                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_routes")?,
+            pm_dc_spatial_sketch_ellipse_arcs: namespace
+                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_ellipse_arcs")?,
+            pm_dc_spatial_sketch_copied_curves: namespace
+                .arena_as_for_decode(ctx, "pm_dc_spatial_sketch_copied_curves")?,
             pm_dc_sketch_entities: namespace.arena_as_for_decode(ctx, "pm_dc_sketch_entities")?,
             pm_dc_sketch_constraints: namespace
                 .arena_as_for_decode(ctx, "pm_dc_sketch_constraints")?,
@@ -2821,6 +2856,63 @@ fn document_kind(ir: &CadIr) -> Option<&str> {
         .map(String::as_str)
 }
 
+/// Check the spatial curve members that list their points in a type-2 list
+/// and name the owning spatial sketch in their second value word.
+fn validate_spatial_curve_members<T>(
+    findings: &mut Vec<Finding>,
+    raw: &HashMap<(&str, u32), &str>,
+    records: &[crate::record_identity::Located<T>],
+    kind: &str,
+) where
+    T: crate::sketch::spatial::SpatialCurveMember + crate::record_identity::RecordPayload,
+{
+    let spatial_type = crate::pmdc::type_id_string(crate::sketch::spatial::TYPE);
+    unique(
+        findings,
+        records.iter().map(|record| {
+            (
+                record.identity.segment_token.as_str(),
+                record.identity.record_ordinal,
+            )
+        }),
+        &format!("Inventor PmDc spatial sketch {kind}"),
+    );
+    for record in records {
+        let token = record.identity.segment_token.as_str();
+        let member: &T = record;
+        let references = std::iter::once(member.header().next.index())
+            .chain(std::iter::once(member.header().context.index()))
+            .chain(
+                member
+                    .points()
+                    .references()
+                    .iter()
+                    .map(|reference| reference.index()),
+            )
+            .collect::<Vec<_>>();
+        let packed = member.values().get(1).copied().unwrap_or(0) & 0x7FFF_FFFF;
+        let names_sketch =
+            packed != 0 && raw.get(&(token, packed - 1)).copied() == Some(spatial_type.as_str());
+        let exact = raw.get(&(token, record.identity.record_ordinal)).copied()
+            == Some(record.identity.type_id.as_str());
+        let resolves = references
+            .iter()
+            .all(|reference| *reference == 0 || raw.contains_key(&(token, reference - 1)));
+        if !matches!(member.save_version_major(), 15..=31)
+            || member.points().marker() != 2
+            || !names_sketch
+            || !exact
+            || !resolves
+        {
+            findings.push(finding(
+                Check::NativeLinks,
+                format!("Inventor PmDc spatial-sketch {kind} record or reference does not resolve"),
+                Some(record.id()),
+            ));
+        }
+    }
+}
+
 fn unique<T: Eq + std::hash::Hash>(
     findings: &mut Vec<Finding>,
     values: impl IntoIterator<Item = T>,
@@ -3016,6 +3108,10 @@ impl NativeData {
             pm_dc_spatial_sketches: Vec::new(),
             pm_dc_spatial_sketch_arcs: Vec::new(),
             pm_dc_spatial_sketch_constraints: Vec::new(),
+            pm_dc_spatial_sketch_splines: Vec::new(),
+            pm_dc_spatial_sketch_routes: Vec::new(),
+            pm_dc_spatial_sketch_ellipse_arcs: Vec::new(),
+            pm_dc_spatial_sketch_copied_curves: Vec::new(),
             properties: Vec::new(),
             property_issues: Vec::new(),
             protein: ProteinRecord::Absent { id: String::new() },

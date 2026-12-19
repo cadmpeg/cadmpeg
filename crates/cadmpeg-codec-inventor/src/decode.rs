@@ -658,6 +658,34 @@ fn decode_container<'a>(
             &spatial_inventory.constraints,
         )?;
     }
+    if !spatial_inventory.splines.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "pm_dc_spatial_sketch_splines",
+            &spatial_inventory.splines,
+        )?;
+    }
+    if !spatial_inventory.routes.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "pm_dc_spatial_sketch_routes",
+            &spatial_inventory.routes,
+        )?;
+    }
+    if !spatial_inventory.ellipse_arcs.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "pm_dc_spatial_sketch_ellipse_arcs",
+            &spatial_inventory.ellipse_arcs,
+        )?;
+    }
+    if !spatial_inventory.copied_curves.is_empty() {
+        namespace.set_arena(
+            ctx,
+            "pm_dc_spatial_sketch_copied_curves",
+            &spatial_inventory.copied_curves,
+        )?;
+    }
     namespace.set_arena(ctx, "pm_dc_sketch_entities", &sketch_inventory.entities)?;
     namespace.set_arena(ctx, "pm_dc_transforms", &sketch_inventory.transforms)?;
     namespace.set_arena(ctx, "pm_dc_directions", &sketch_inventory.directions)?;
@@ -2052,6 +2080,22 @@ fn decode_container<'a>(
         (
             crate::coverage::PM_DC_SPATIAL_SKETCH_CONSTRAINTS,
             spatial_inventory.constraints.len(),
+        ),
+        (
+            crate::coverage::PM_DC_SPATIAL_SKETCH_SPLINES,
+            spatial_inventory.splines.len(),
+        ),
+        (
+            crate::coverage::PM_DC_SPATIAL_SKETCH_ROUTES,
+            spatial_inventory.routes.len(),
+        ),
+        (
+            crate::coverage::PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS,
+            spatial_inventory.ellipse_arcs.len(),
+        ),
+        (
+            crate::coverage::PM_DC_SPATIAL_SKETCH_COPIED_CURVES,
+            spatial_inventory.copied_curves.len(),
         ),
         (
             crate::coverage::PM_DC_SKETCH_ENTITIES,
