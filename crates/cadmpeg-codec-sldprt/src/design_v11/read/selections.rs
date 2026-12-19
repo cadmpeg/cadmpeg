@@ -17,7 +17,7 @@ use crate::resolved_features::component_paths::{
 use crate::resolved_features::hops::selection_hops_with;
 use crate::resolved_features::names::payload_classes;
 use crate::resolved_features::projections::{
-    operand_selections, variable_fillet_radius_groups, RadiusStation,
+    chamfer_record_edges, operand_selections, variable_fillet_radius_groups, RadiusStation,
 };
 use crate::resolved_features::side_generators::LaneTagClasses;
 use crate::resolved_features::terminations::compact_surface_selection_value;
@@ -150,6 +150,11 @@ pub(in crate::design_v11) struct Stored<'a> {
 }
 
 impl Read<'_> {
+    /// The slot of the active configuration.
+    pub(in crate::design_v11) fn active_slot(&self) -> Option<usize> {
+        self.hops.active
+    }
+
     /// The lane of the active configuration where it holds `stored`, else
     /// the first lane that does.
     fn lane(&self, stored: impl Fn(&FeatureInputLane) -> bool) -> Option<&FeatureInputLane> {
@@ -193,10 +198,42 @@ impl Read<'_> {
         &self,
         record: &records::Feature,
     ) -> Option<StoredEdges<'_>> {
+        let (lane, owned) = self.owned_edges(record)?;
+        Some(self.stored_edges(record, lane, operand_selections(&owned)))
+    }
+
+    /// The edges that the chamfer `record` stores, and whether they are the
+    /// edge references of its mark records by [`chamfer_record_edges`].
+    pub(in crate::design_v11) fn chamfer_edges(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(StoredEdges<'_>, bool)> {
+        let (lane, owned) = self.owned_edges(record)?;
+        let record_edges = chamfer_record_edges(&owned, |vector: &FeatureInputEdgeSelection| {
+            self.hops(&vector.id)
+        });
+        let assumed = record_edges.is_some();
+        let operands = record_edges.unwrap_or_else(|| operand_selections(&owned));
+        Some((self.stored_edges(record, lane, operands), assumed))
+    }
+
+    /// The lane that holds the edge vectors of `record`, and those vectors.
+    fn owned_edges(
+        &self,
+        record: &records::Feature,
+    ) -> Option<(&FeatureInputLane, Vec<&FeatureInputEdgeSelection>)> {
         let owns = |vector: &&FeatureInputEdgeSelection| vector.feature_ref == record.id;
         let lane = self.lane(|lane| lane.edge_selections.iter().any(|vector| owns(&vector)))?;
-        let owned = lane.edge_selections.iter().filter(owns).collect::<Vec<_>>();
-        let operands = operand_selections(&owned);
+        Some((lane, lane.edge_selections.iter().filter(owns).collect()))
+    }
+
+    /// The edges of `record` whose vectors in `lane` are `operands`.
+    fn stored_edges<'s>(
+        &'s self,
+        record: &records::Feature,
+        lane: &'s FeatureInputLane,
+        operands: Vec<&'s FeatureInputEdgeSelection>,
+    ) -> StoredEdges<'s> {
         let radii = variable_fillet_radius_groups(&record.id, &self.fillets, &operands, Some(lane))
             .into_iter()
             .flatten()
@@ -210,7 +247,7 @@ impl Read<'_> {
                 (edges, group.stations)
             })
             .collect();
-        Some(StoredEdges {
+        StoredEdges {
             native: compact_edge_selection_set_value(&operands),
             radii,
             edges: operands
@@ -222,7 +259,7 @@ impl Read<'_> {
                     producers: &vector.producer_feature_refs,
                 })
                 .collect(),
-        })
+        }
     }
 
     /// The faces that `paths` name.
@@ -298,18 +335,15 @@ impl Read<'_> {
         &self,
         position: &records::Feature,
     ) -> Option<HoleStartCandidate> {
-        let lane = self.lane(|lane| {
-            crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names)
-                .of(position)
-                .is_some()
-        })?;
-        let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
-        let name = names.of(position)?;
-        let start = usize::try_from(name.offset).ok()?;
-        let starts =
-            crate::resolved_features::scalars::FeatureObjectStarts::new(self.histories, &names);
-        let end = starts.end(name.offset, lane.native_payload.len());
+        let (lane, start, end) = self.placement_sketch_span(position)?;
         let exact = self.objects.witnessed.exact_profiles;
+        // A stop inside this object has not finished its face references.
+        // The walked face below still supplies the start when its hop list
+        // is a stored face identity; otherwise the caller yields to the
+        // plane-face marker.
+        let stopped_inside = exact
+            .walk_stop(&lane.id)
+            .is_some_and(|stop| (start..end).contains(&stop.at));
 
         if let Some(plane) =
             crate::resolved_features::holes::pointed_plane(exact.planes(&lane.id), start, end)
@@ -332,29 +366,82 @@ impl Read<'_> {
                     refs.push(fr);
                 }
             }
+            // A unique walked face, or a datum plane with no face reference, is
+            // the start. Any other reading of this plane falls through to the
+            // marker after the walk's stop, which a non-unique set must not hide.
             if !refs.is_empty() {
-                return unique_walked_face_candidate(self.histories, &refs);
+                if let Some(candidate) = unique_walked_face_candidate(self.histories, &refs) {
+                    return Some(candidate);
+                }
+            } else if let Some(datum) = plane
+                .feature
+                .and_then(|fid| self.record_of_source(fid))
+                .filter(|record| is_datum_plane_record(record))
+            {
+                return Some(HoleStartCandidate::Datum(datum.id.clone()));
             }
-            let fid = plane.feature?;
-            let datum = self.record_of_source(fid)?;
-            return is_datum_plane_record(datum)
-                .then(|| HoleStartCandidate::Datum(datum.id.clone()));
         }
 
-        let is_3d_sketch = position.input_class.as_deref() == Some("mo3DProfileFeature_c")
-            || position.xml_tag == "3DSketch";
         let walked_in_range = exact
             .face_refs(&lane.id)
             .iter()
             .filter(|fr| fr.start >= start && fr.end <= end)
             .collect::<Vec<_>>();
         if !walked_in_range.is_empty() {
-            return unique_walked_face_candidate(self.histories, &walked_in_range);
+            if let Some(HoleStartCandidate::Face { hops, owner, .. }) =
+                unique_walked_face_candidate(self.histories, &walked_in_range)
+            {
+                return Some(HoleStartCandidate::Face {
+                    hops,
+                    owner,
+                    stopped_inside,
+                });
+            }
         }
+        self.plane_face_marker_start(position, lane, start, end)
+    }
+
+    /// The plane-face marker, or the datum plane, after a walked face of the
+    /// placement sketch has been set aside. A 3D sketch has neither.
+    pub(in crate::design_v11) fn hole_start_plane_marker(
+        &self,
+        position: &records::Feature,
+    ) -> Option<HoleStartCandidate> {
+        let (lane, start, end) = self.placement_sketch_span(position)?;
+        self.plane_face_marker_start(position, lane, start, end)
+    }
+
+    fn placement_sketch_span(
+        &self,
+        position: &records::Feature,
+    ) -> Option<(&FeatureInputLane, usize, usize)> {
+        let lane = self.lane(|lane| {
+            crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names)
+                .of(position)
+                .is_some()
+        })?;
+        let names = crate::resolved_features::scalars::FeatureObjectNames::new(&lane.names);
+        let name = names.of(position)?;
+        let start = usize::try_from(name.offset).ok()?;
+        let starts =
+            crate::resolved_features::scalars::FeatureObjectStarts::new(self.histories, &names);
+        let end = starts.end(name.offset, lane.native_payload.len());
+        Some((lane, start, end))
+    }
+
+    fn plane_face_marker_start(
+        &self,
+        position: &records::Feature,
+        lane: &FeatureInputLane,
+        start: usize,
+        end: usize,
+    ) -> Option<HoleStartCandidate> {
+        let is_3d_sketch = position.input_class.as_deref() == Some("mo3DProfileFeature_c")
+            || position.xml_tag == "3DSketch";
         if is_3d_sketch {
             return None;
         }
-
+        let exact = self.objects.witnessed.exact_profiles;
         let markers = post_stop_plane_face_markers(lane, start, end, exact.known_tags(&lane.id));
         if !markers.is_empty() {
             let [marker] = markers.as_slice() else {
@@ -370,19 +457,23 @@ impl Read<'_> {
             return Some(HoleStartCandidate::Face {
                 hops: vec![first],
                 owner,
+                stopped_inside: false,
             });
         }
-        if let Some(fid) =
+        let no_planes = HashMap::new();
+        let plane_frames = self
+            .objects
+            .plane_frames
+            .get(&lane.id)
+            .unwrap_or(&no_planes);
+        let datum =
             crate::resolved_features::compact_reference_planes::CompactReferencePlaneIndex::new(
                 &lane.native_payload,
             )
-            .profile_declared_source(start, start, end)
-        {
-            let datum = self.record_of_source(fid)?;
-            return is_datum_plane_record(datum)
-                .then(|| HoleStartCandidate::Datum(datum.id.clone()));
-        }
-        None
+            .profile_declared_source([start, start, end], plane_frames)
+            .and_then(|source| source.feature(plane_frames))
+            .and_then(|feature| self.record_of_source(feature))?;
+        is_datum_plane_record(datum).then(|| HoleStartCandidate::Datum(datum.id.clone()))
     }
 }
 
@@ -390,6 +481,8 @@ pub(in crate::design_v11) enum HoleStartCandidate {
     Face {
         hops: Vec<Vec<u32>>,
         owner: Option<String>,
+        /// The archive walk stopped inside the placement sketch.
+        stopped_inside: bool,
     },
     Datum(String),
 }
@@ -424,6 +517,7 @@ fn unique_walked_face_candidate(
     Some(HoleStartCandidate::Face {
         hops: vec![list],
         owner,
+        stopped_inside: false,
     })
 }
 

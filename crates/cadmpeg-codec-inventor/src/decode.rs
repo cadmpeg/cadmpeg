@@ -1556,7 +1556,7 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::curve::native_losses(
             &sketch_inventory.entities,
         ));
-        losses.extend(crate::sketch::curve::relation_loss(&sketch_inventory));
+        losses.extend(crate::sketch::curve::relation_losses(&sketch_inventory));
         losses.extend(crate::sketch::curve::member_losses(
             &sketch_inventory,
             &container.rse,
@@ -2070,6 +2070,7 @@ fn decode_container<'a>(
                 &mut state_unknowns,
                 losses,
             )?;
+            crate::design_v11::outputs::project(ir, &results, &joined);
             crate::design_v11::omissions::charge(
                 ir,
                 reads,

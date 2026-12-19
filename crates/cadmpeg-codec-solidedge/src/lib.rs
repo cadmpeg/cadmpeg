@@ -21,8 +21,10 @@ mod dimension;
 mod drawing;
 mod dressup;
 mod extents;
+mod family;
 mod features;
 mod geometry;
+mod helix;
 mod intersection;
 mod isocurve;
 mod layout;
@@ -33,7 +35,9 @@ mod parts_lite;
 mod patterns;
 mod proxy;
 mod psm;
+mod reference_planes;
 mod settings;
+mod sheet_metal;
 mod sketches;
 mod sp_curve;
 mod sweeps;
@@ -76,3 +80,5 @@ impl CodecBackend for SolidEdgeCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+
+mod scale;

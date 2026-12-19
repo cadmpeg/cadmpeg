@@ -32,7 +32,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** Which entities and attributes store a pattern, mirror, shell, thread, draft, and rib, and which attributes of a sweep state its condition, its orientation, and its other settings?
 
-**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path has no decoded sketch state and reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
+**Known.** `alibre.md` §4 lists the operation entities of the extrusion, revolution, fillet, chamfer, hole, loft, sweep, offset plane, and sketch. A sweep of a circle along a path of two lines and an arc (P10a, P10b) stores the profile sketch at attribute 2 and the path sketches at attribute 3 of `SWEEPSKETCHOPERATION`. Its other attributes are the integer 0, three nulls, a logical `.F.`, the integer 2, a `SWEEPENTIREPATHCONDITION` record with no attribute, and a logical `.F.`; the decoder does not map them and reports `alibre/history.sweep-settings-unmapped`. A state with another operation entity is a `DESIGNSTATE` whose operation attribute references that entity. A sweep profile and each planar path sketch use the same whole-sketch selection as an extrusion profile. A `DESIGNSKETCHXYZ` path made only of `LINEXYZ` primitives selects spatial line entities in primitive order. A path with an arc or spline reports `alibre/history.sweep-sketch-unresolved` with its role and record class. The decoder keeps the state as a native feature named after the entity and reports `alibre/history.operation-unmapped`.
 
 **Need.** Parts with one feature of each family, saved in turn, with the new entity families compared against the state list. A sweep saved with each setting changed in turn (a partial path condition, a twist, a guide curve, a corner type, a path of several sketches, and a profile that is not a circle), with the attributes compared against the settings.
 
@@ -56,9 +56,9 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** Which edges of a fillet and which face of a sketch does a `TOPOLOGYSIGNATURE` select, in a part with more than one choice?
 
-**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs.
+**Known.** `alibre.md` §4.7 gives the resolution: the text `#<n>` is a signature record of `AUTOGRAPH_DATA`, whose target is a face record or an edge between two face records, and a face of `SAB_DATA` names its face record by its `Autograph-Alibre-attrib`. It resolves a fillet of one edge, of several edges in one operation, and several fillets in turn; a sketch on a cap of an extrusion, normal or reversed, and on a lateral face; and a sketch on a face that a later feature trims. A face that a later feature splits carries the record it was split from and a piece record, and no signature that names the record resolves. `FF` names the cap on the plane of the sketch and `BF` the cap at the far end of an extrusion, whichever way it runs. A partial revolution stores `FF` on its angle-zero cap and `BF` on its end-angle cap. A loft stores `FF` on the first section cap and `BF` on the last section cap.
 
-**Need.** The `FF` and `BF` records of a revolution and of a loft, with the cap of each; the signature of an edge or a face used by a feature other than a fillet or a sketch (a hole direction, an extrusion to a face); and a face that a later feature merges with another, to show what its record then names. For a split face: a part with a sketch on one piece and a second sketch on the other piece, each made after the split, and a part with a fillet of an edge of a face that a later cut splits, saved before and after the cut, with the signature records compared.
+**Need.** Save a revolution with unequal profile segments, change one segment, and compare its lateral face records with the swept segments. Save a loft with unequal section profiles, change a section segment, and compare the lateral face records with the section segments. Save a hole whose direction selects a face and an extrusion whose end selects a face, and compare their signatures. Save a feature that merges two faces and compare the records before and after the merge. For a split face, save a part with a sketch on one piece and a second sketch on the other piece, each made after the split. Save a fillet of an edge of a face that a later cut splits, before and after the cut, and compare the signature records.
 
 ### ALB-16. Variable fillet chain origin
 
@@ -94,11 +94,11 @@ This document uses ASD-STE100 Simplified Technical English.
 
 ### ALB-03. Other streams
 
-**Question.** What do `PROP_DATA`, `VERSION`, `AUTOGRAPH_DATA`, `HOLE_OPERATIONS_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, `STANDARD_DESIGN_PROP_DATA`, `GLOBAL_PARAMETER_DATA_CACHE`, and `LIGHT_CONFIGURATION_DATA` hold?
+**Question.** What are the auxiliary configuration fields, hole-operation payload fields, nonempty property and thread records, and the remaining `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` fields?
 
-**Known.** A part stores all of these streams. `AUTOGRAPH_DATA` holds the face, fillet-face, piece, and signature records of `alibre.md` §4.7, whose fields are all stated there except the zeros: the second and fourth fields of a face record and the two fields of an edge record after its class hold 0 in every record read, and the decoder does not interpret them. The streams other than `PROP_DATA`, `VERSION`, and `AUTOGRAPH_DATA` hold at most 48 bytes.
+**Known.** `DESIGN_PARAMETER_DATA` holds parameter names, scalar types, configuration data, and values. Its extent changes with the parameter list. `HOLE_OPERATIONS_DATA` has a 20-byte empty form and a 362-byte populated form; the populated form changes with hole dimensions. `EXTERNAL_THREAD_OPERATIONS_DATA`, `CUSTOM_ITEM_PROP_DATA`, and `STANDARD_DESIGN_PROP_DATA` have 12-byte empty forms. `GLOBAL_PARAMETER_DATA_CACHE` has a 20-byte zero-filled form. `LIGHT_CONFIGURATION_DATA` has a 48-byte single-configuration form and an 86-byte two-configuration form. Its configuration names repeat those of `STEP_DATA`; other fields vary between parts and assemblies. `AUTOGRAPH_DATA` holds face, fillet-face, piece, and signature records (§4.7); the second and fourth fields of a face record and the two fields after an edge record's class have the value zero and remain uninterpreted.
 
-**Need.** Parts that change one document property, one hole operation, or one thread at a time, with the stream changes compared.
+**Need.** Save a part with two configurations and distinct parameter values, then change only the active configuration. Compare the parameter and light-configuration streams against the configuration records in `STEP_DATA`. Add a second hole, then change its diameter, depth, and placement separately and compare the hole stream. Add one external thread and one custom property separately and compare their nonempty records. Change one standard design property and compare its stream.
 
 ### ALB-21. Design parameter stream with more than one set of values
 
@@ -134,7 +134,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A coincident mate with the aligned sense and a mate with the second operand flipped, to compare the logicals at attributes 3 to 6 and 8; a distance mate with a negative distance; a mate on an edge, a cone, a sphere, or a face of a feature that is not an extrusion or a hole, to read the signature that names it; a part whose faces carry a record with an integer other than 3 after the second zero; an angle mate whose second operand is flipped, to state which of the angle and its supplement the mate holds.
 
-**Operand saves needed.** Save an assembly with one mate on a member origin plane, then replace that operand with an offset datum plane. Repeat with an origin axis and a derived axis. Save each state with its component parts and a STEP export. Save separate mates on a split face, a sketch line, and an edge, before and after a parameter edit that changes the referenced feature. Include a suppressed component and a nested member. These saves must distinguish datum GUID lookup, member ownership, and persistent topology selection. A meaning without corpus evidence remains unmapped.
+**Note.** Operand saves needed: Save an assembly with one mate on a member origin plane, then replace that operand with an offset datum plane. Repeat with an origin axis and a derived axis. Save each state with its component parts and a STEP export. Save separate mates on a split face, a sketch line, and an edge, before and after a parameter edit that changes the referenced feature. Include a suppressed component and a nested member. These saves must distinguish datum GUID lookup, member ownership, and persistent topology selection. A meaning without corpus evidence remains unmapped.
 
 ### ALB-10. Component references and document streams of an assembly
 
@@ -160,10 +160,42 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A subassembly with one suppressed component, and a flexible subassembly with a moved component, with the members, the configuration lists, and the placement compared.
 
-### ALB-17. Extrusion, revolution, and sweep output body form
+### ALB-17. Thin extrusion, revolution, and sweep output
 
-**Question.** Which records distinguish solid and thin extrusion, revolution, and sweep output?
+**Question.** Which attributes store the wall thickness and side of a thin extrusion, revolution, or sweep?
 
-**Known.** The decoder leaves these body forms unset. `LOFTOPERATION` has solid output; the loft record has no thickness parameter.
+**Known.** The specification lists the attribute shapes of the full-solid records. The decoder states a solid only for these shapes, and leaves the body form unset for any other. `LOFTOPERATION` has solid output; the loft record has no thickness parameter. No thin specimen has been read.
 
-**Need.** Save each thin variant with a changed thickness and compare its operation and parameter records.
+**Need.** Save a thin extrusion, a thin revolution, and a thin sweep. Change the wall thickness and the wall side in separate saves. Compare the operation attributes and the parameter references.
+
+### ALB-18. Block dimension references
+
+**Question.** What do the two references of `BLOCKDIMENSION` select?
+
+**Known.** `BLOCKDIMENSION` has two reference attributes. The history reader has no class-specific projection for this record.
+
+**Need.** Save a block primitive with three unequal dimensions. Change each dimension separately, then rename one dimension. Compare both references and their target records before and after each edit.
+
+### ALB-19. Spatial sketch constraint and axis references
+
+**Question.** What do the fields of `CONSTRAINTPAIRXYZ`, `REFERENCEAXISXYZ`, and `REFERENCEDEPENDENTXYZ` select?
+
+**Known.** `CONSTRAINTPAIRXYZ` has a list, a reference, three integers, two nulls, and a real. `REFERENCEAXISXYZ` has an enumeration, three references, and a list. `REFERENCEDEPENDENTXYZ` has a reference and an integer. `CONSTRAINTCONTEXTXYZ` stores its constraint list at attribute 0. The sketch reader retains unmapped constraints with their class.
+
+**Need.** Save a spatial sketch of two unequal lines. Add coincidence, parallelism, perpendicularity, and an axis constraint in separate saves. Change one constrained point and reverse one line. Compare the constraint records, the axis references, the dependent references, and the referenced geometry after each change.
+
+### ALB-20. Tangent mate controls
+
+**Question.** Which attributes of `TANGENTMATEOPERATION` select the tangent geometry, contact side, and offset?
+
+**Known.** The attribute types are list, reference, list, four enumerations, integer, enumeration, null, real, integer, and enumeration. The assembly reader has no class-specific tangent mate projection.
+
+**Need.** Save an assembly with a cylinder tangent to a plane. Reverse the contact side, change the offset, and suppress the mate in separate saves. Repeat with two cylinders. Compare the operation attributes, selection records, and occurrence transforms after each change.
+
+### ALB-22. Presentation controls and part configurations
+
+**Question.** Which profile controls state decimal precision, which records select a part configuration, and which document fields have portable meaning?
+
+**Known.** `INTEGERVALUEPAIR` stores `Distance Units` with value 3, `Distance Precision` with value 3, and `Angle Precision` with value 2. `MEASUREMENTFORMATPAIR` selects primary and dual distance formats by name. A primary single-segment format stores the suffix `"` and scale 25.4; a dual format stores `mm` and scale 1. The segment also stores integers and logicals. The primary inch unit maps independently of these controls. Font, hatch, configuration, version, and remaining profile controls retain the presentation loss.
+
+**Need.** Save a dimensioned part with primary units changed from inches to millimetres, then change decimal precision, fractional display, dual units, font, and hatch separately. Compare profile pairs, segment fields, and dimension formats. Save a second named part configuration with one changed parameter and one suppressed feature; compare configuration records and the active selection. Change one non-identity document field at a time and compare its STEP records. Exclude property-stream and identity values.

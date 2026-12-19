@@ -275,3 +275,79 @@ fn inline_fr_declaration_and_extra_surface_offsets_resolve_hops() {
         Some(&vec![vec![77, 55, 0x520f_b216, 0, 9]])
     );
 }
+
+#[test]
+fn a_class_with_more_words_than_a_hop_of_the_tag_holds_is_not_its_class() {
+    // The last side-face hop is followed by the vector's zero trailer, so its
+    // id and the trailer equal the words of an end face. The other hop of
+    // the tag holds one word before the next hop, which an end face cannot.
+    let vectors: [&[Option<Hop<'_>>]; 2] = [
+        &[
+            Some((Declared(END), [9, 100], &[1, 0])),
+            Some((Declared(SIDE), [9, 100], &[4])),
+        ],
+        &[
+            Some((Tag(0x118), [9, 100], &[0, 0])),
+            Some((Tag(0x11b), [9, 100], &[2])),
+            Some((Tag(0x11b), [9, 100], &[1])),
+        ],
+    ];
+    let end: &[u32] = &[40, 9, 100, 0, 1, 0];
+    assert_eq!(
+        hops(&lane(&vectors), &[], &[end])[1],
+        Some(vec![
+            vec![40, 9, 100, 0, 0, 0],
+            vec![74, 9, 100, 0, 2],
+            vec![74, 9, 100, 0, 1],
+        ])
+    );
+}
+
+#[test]
+fn tags_that_join_only_the_same_class_take_their_declaration_order() {
+    // The end-face hop's first word equals the one word of a side face, and
+    // no end face of its words survives, so both tags join the side class.
+    // One class takes one tag, so the declarations pair them.
+    let vectors: [&[Option<Hop<'_>>]; 2] = [
+        &[
+            Some((Declared(END), [9, 100], &[1, 0])),
+            Some((Declared(SIDE), [9, 100], &[4])),
+        ],
+        &[
+            Some((Tag(0x118), [9, 100], &[1, 100_000])),
+            Some((Tag(0x11b), [9, 100], &[11])),
+        ],
+    ];
+    let first: &[u32] = &[74, 9, 100, 0, 1];
+    let side: &[u32] = &[74, 9, 100, 0, 11];
+    assert_eq!(
+        hops(&lane(&vectors), &[], &[first, side])[1],
+        Some(vec![vec![40, 9, 100, 0, 1, 100_000], side.to_vec()])
+    );
+}
+
+/// The own-word counts of the classes the table holds, and none for a class
+/// that wraps another hop.
+#[test]
+fn own_words_states_the_count_of_a_class_that_wraps_nothing() {
+    assert_eq!(super::own_words(SIDE), Some(1));
+    assert_eq!(super::own_words(END), Some(2));
+    assert_eq!(super::own_words("moMirPatternSurfIdRep_c"), None);
+}
+
+/// A run of `FACE_ID_2001` lists ends at the first word that no class of
+/// established own-word count delimits: `face_list_prefix` keeps the lists
+/// before it, and `face_lists` states the run only when they fill it.
+#[test]
+fn a_face_list_prefix_ends_at_a_class_whose_own_words_the_table_does_not_hold() {
+    let side: &[i64] = &[74, 9, 100, 0, 4];
+    let end: &[i64] = &[40, 9, 100, 0, 1, 0];
+    let wrapping: &[i64] = &[59, 9, 100, 0, 7, 8];
+    let known = [side, end].concat();
+    let with_wrapping = [side, end, wrapping].concat();
+    let prefix = super::face_list_prefix(&with_wrapping);
+    assert_eq!(prefix, vec![side, end]);
+    assert_eq!(super::face_list_prefix(&known), vec![side, end]);
+    assert_eq!(super::face_lists(&known), Some(vec![side, end]));
+    assert_eq!(super::face_lists(&with_wrapping), None);
+}

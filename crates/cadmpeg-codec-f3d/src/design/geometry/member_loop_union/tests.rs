@@ -42,6 +42,7 @@ fn divided_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchEntityUse>) {
             name: None,
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
+            origin: None,
             profiles: Vec::new(),
             native_ref: None,
         },

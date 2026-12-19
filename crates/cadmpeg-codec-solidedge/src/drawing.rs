@@ -13,13 +13,16 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, SetSheet, Sheet, SheetSize,
-    View as DrawingView, ViewDerivation,
+    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, ProjectionAngle, SetSheet, Sheet,
+    SheetSize, View as DrawingView, ViewDerivation,
 };
+use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::CadIr;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn is_drawing<'a>(
     ctx: &DecodeContext<'a>,
@@ -77,8 +80,174 @@ pub(crate) fn project<'a>(
         losses.push(Loss::DrawingSheetPrefixUnread.note("PSM cluster is unread"));
         return Ok(());
     };
-    transfer(&cluster, &types, ir, losses);
+    let models = model_references(ctx, snapshot, &cluster, &types, ir)?;
+    transfer(&cluster, &types, &models, ir, losses);
     Ok(())
+}
+
+use crate::layout::{
+    drawing_model_occurrence as model_occurrence, drawing_preference_value as preference,
+    drawing_typed_relation as typed_relation,
+};
+
+fn projection_key() -> Vec<u8> {
+    "JDV_ThirdAngleProjectionOnOff\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+fn projection_preference(body: &[u8]) -> Option<ProjectionAngle> {
+    let key = projection_key();
+    let mut result = None;
+    for (start, _) in body
+        .windows(key.len())
+        .enumerate()
+        .filter(|(_, bytes)| *bytes == key.as_slice())
+    {
+        let count_at = start.checked_sub(4)?;
+        let count = View::u32_le_at(body, count_at)?;
+        if count % 2 != 0 {
+            return None;
+        }
+        let length = bounded_len(u64::from(count), 1, body.get(start..)?.len())?;
+        let name = body.get(start..start.checked_add(length)?)?;
+        if name.get(key.len()..)?.iter().any(|byte| *byte != 0) {
+            return None;
+        }
+        let suffix = body
+            .get(start.checked_add(length)?..)?
+            .get(..preference::LEN)?;
+        if View::u32_le_at(suffix, preference::KIND)? != 6 {
+            return None;
+        }
+        let projection = match View::u32_le_at(suffix, preference::VALUE)? {
+            0 => ProjectionAngle::First,
+            1 => ProjectionAngle::Third,
+            _ => return None,
+        };
+        if result.is_some_and(|old| old != projection) {
+            return None;
+        }
+        result = Some(projection);
+    }
+    result
+}
+
+fn document_projection(cluster: &Cluster<'_>, types: &TypeTable) -> Option<ProjectionAngle> {
+    let key = projection_key();
+    let mut result = None;
+    for object in cluster
+        .objects()
+        .filter(|object| types.class_name(object.form, object.flags) == Some("JPrefPersist"))
+    {
+        let body = object.bytes.get(crate::layout::object_frame::LEN..)?;
+        if !body.windows(key.len()).any(|bytes| bytes == key.as_slice()) {
+            continue;
+        }
+        let projection = projection_preference(body)?;
+        if result.is_some_and(|old| old != projection) {
+            return None;
+        }
+        result = Some(projection);
+    }
+    result
+}
+
+fn view_model_occurrences(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+) -> BTreeMap<u32, BTreeSet<u32>> {
+    let mut models = BTreeMap::<u32, BTreeSet<u32>>::new();
+    for relation in cluster.objects().filter(|object| {
+        types.class_name(object.form, object.flags) == Some("CLSID_JDraftTypedRelation")
+    }) {
+        let Some(body) = relation
+            .bytes
+            .get(crate::layout::object_frame::LEN..)
+            .filter(|body| body.len() >= typed_relation::LEN)
+        else {
+            continue;
+        };
+        let Some(source) = View::u32_le_at(body, typed_relation::SOURCE)
+            .and_then(|object| cluster.object(object))
+            .filter(|object| {
+                types.class_name(object.form, object.flags) == Some("CLSID_JModelOccurrence")
+            })
+        else {
+            continue;
+        };
+        let Some(target) = View::u32_le_at(body, typed_relation::TARGET)
+            .and_then(|object| cluster.object(object))
+            .filter(|object| {
+                types.class_name(object.form, object.flags) == Some("CLSID_JDrawingView3d")
+            })
+        else {
+            continue;
+        };
+        models.entry(target.id).or_default().insert(source.id);
+    }
+    models
+}
+
+fn model_references<'a>(
+    ctx: &DecodeContext<'a>,
+    snapshot: &CompoundSnapshot<'a>,
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    ir: &mut CadIr,
+) -> Result<BTreeMap<u32, (ProductDefinitionId, bool)>, CodecError> {
+    let mut models = BTreeMap::new();
+    let mut definitions = BTreeMap::<u32, (ProductDefinitionId, bool)>::new();
+    for (view, occurrences) in view_model_occurrences(cluster, types) {
+        let mut occurrences = occurrences.into_iter();
+        let (Some(occurrence), None) = (occurrences.next(), occurrences.next()) else {
+            continue;
+        };
+        let Some(site) = cluster
+            .object(occurrence)
+            .and_then(|object| object.bytes.get(crate::layout::object_frame::LEN..))
+            .and_then(|body| View::u32_le_at(body, model_occurrence::SITE))
+            .and_then(|object| cluster.object(object))
+            .filter(|object| {
+                matches!(
+                    types.class_name(object.form, object.flags),
+                    Some("JSite" | "CLSID_JSite")
+                )
+            })
+        else {
+            continue;
+        };
+        if let Some(definition) = definitions.get(&site.id) {
+            models.insert(view, definition.clone());
+            continue;
+        }
+        let path = if let Some(entry) = snapshot.stream(&crate::assembly::site_stream(site.id)) {
+            match snapshot.open(ctx, entry) {
+                Ok(bytes) => crate::assembly::link_path(bytes.window()),
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
+        ctx.charge_entities(1, "project Solid Edge drawing model document")?;
+        let product = ProductDefinitionId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
+            site.id,
+        );
+        let path_read = path.is_some();
+        ir.model.product_definitions.push(ProductDefinition::new(
+            product.clone(),
+            Storage::External(ExternalDocument {
+                path,
+                ..ExternalDocument::default()
+            }),
+        ));
+        definitions.insert(site.id, (product.clone(), path_read));
+        models.insert(view, (product, path_read));
+    }
+    Ok(models)
 }
 
 fn id(object: u32) -> DrawingId {
@@ -88,7 +257,14 @@ fn id(object: u32) -> DrawingId {
     )
 }
 
-fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &mut Vec<LossNote>) {
+fn transfer(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    models: &BTreeMap<u32, (ProductDefinitionId, bool)>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let projection = document_projection(cluster, types);
     let mut counts = std::collections::BTreeMap::new();
     for object in cluster.objects() {
         *counts
@@ -100,7 +276,7 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
             .or_insert(0usize) += 1;
     }
     losses.push(Loss::DrawingContentUnread.note(format!(
-        "drawing content is unread; counts by class: {counts:?}"
+        "remaining drawing content is unread; counts by class: {counts:?}"
     )));
     let mut set = DrawingSet::default();
     let mut seen = std::collections::BTreeSet::new();
@@ -148,6 +324,7 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
                 id(target.id),
                 DrawingDefinition::Sheet(Sheet {
                     size,
+                    projection,
                     ..Sheet::default()
                 }),
             );
@@ -162,7 +339,14 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
     if !found {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
-    views(cluster, types, &owners, ir, losses);
+    if projection.is_some() && !set.sheets.is_empty() {
+        losses.push(
+            Loss::DrawingViewProjectionAssumed
+                .note("document projection-angle preference applies to the working sheet"),
+        );
+    }
+    let curves = views(cluster, types, &owners, models, projection, ir, losses);
+    dimensions(cluster, types, &owners, &curves, ir, losses);
     ir.model
         .drawings
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
@@ -237,27 +421,154 @@ fn view_derivation(body: &[u8]) -> Option<ViewDerivation> {
     }
 }
 
+fn table_orientation(body: &[u8]) -> Option<(NonzeroVector<3>, NonzeroVector<3>)> {
+    let read = |offsets: [usize; 3]| {
+        Some([
+            View::f64_le_at(body, offsets[0])?,
+            View::f64_le_at(body, offsets[1])?,
+            View::f64_le_at(body, offsets[2])?,
+        ])
+    };
+    let direction = read([ct::DIRECTION_X, ct::DIRECTION_Y, ct::DIRECTION_Z])?;
+    let x = read([ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z])?;
+    let unit = |v: [f64; 3]| {
+        v.iter().all(|n| n.is_finite())
+            && (v.iter().map(|n| n * n).sum::<f64>().sqrt() - 1.0).abs() <= UNIT_LENGTH_TOLERANCE
+    };
+    if !unit(direction)
+        || !unit(x)
+        || direction
+            .iter()
+            .zip(x)
+            .map(|(a, b)| a * b)
+            .sum::<f64>()
+            .abs()
+            > ORTHOGONALITY_TOLERANCE
+    {
+        return None;
+    }
+    Some((NonzeroVector::new(direction)?, NonzeroVector::new(x)?))
+}
+
+fn table_orientation_matches(body: &[u8], view: &DrawingView) -> bool {
+    use crate::layout::drawing_curve_table as ct;
+    [
+        (
+            &view.direction,
+            [ct::DIRECTION_X, ct::DIRECTION_Y, ct::DIRECTION_Z],
+        ),
+        (
+            &view.x_direction,
+            [ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z],
+        ),
+    ]
+    .into_iter()
+    .all(|(vector, offsets)| {
+        vector.as_ref().is_none_or(|vector| {
+            offsets
+                .into_iter()
+                .zip(vector.as_raw())
+                .all(|(at, expected)| View::f64_le_at(body, at) == Some(*expected))
+        })
+    })
+}
+
 fn views(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     owners: &std::collections::BTreeMap<u32, Vec<DrawingId>>,
+    models: &BTreeMap<u32, (ProductDefinitionId, bool)>,
+    projection: Option<ProjectionAngle>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
-) {
-    for object in cluster
+) -> BTreeMap<(u32, u32), Vec<u32>> {
+    let mut curve_indices = BTreeMap::new();
+    let mut ordered_views: Vec<_> = cluster
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDrawingView3d"))
-    {
-        for code in [
-            Loss::DrawingViewDirectionUnread,
-            Loss::DrawingViewXDirectionUnread,
-            Loss::DrawingViewProjectionUnread,
-            Loss::DrawingViewModelUnread,
-        ] {
-            losses.push(code.note(format!("view {} field is unread", object.id)));
+        .collect();
+    let mut tables: Vec<_> = cluster
+        .objects()
+        .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_ViewTable"))
+        .collect();
+    ordered_views.sort_by_key(|o| o.id);
+    tables.sort_by_key(|o| o.id);
+    let paired = ordered_views.len() == tables.len();
+    for (ordinal, object) in ordered_views.into_iter().enumerate() {
+        if projection.is_none() {
+            losses
+                .push(Loss::DrawingViewProjectionUnread.note(
+                    "document projection-angle preference is absent, invalid or conflicting",
+                ));
         }
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
+        if let Some((product, _)) = models.get(&object.id) {
+            view.shows.push(InstanceTarget::new(PmiTarget::Product {
+                product: product.clone(),
+            }));
+        }
+        if !models
+            .get(&object.id)
+            .is_some_and(|(_, path_read)| *path_read)
+        {
+            losses.push(
+                Loss::DrawingViewModelUnread
+                    .note("unique class-qualified model relation or document moniker is unread"),
+            );
+        }
+        let direct = View::u32_le_at(body, link::TABLE)
+            .and_then(|target| cluster.object(target))
+            .filter(|target| {
+                types.class_name(target.form, target.flags) == Some("CLSID_ViewTable")
+            });
+        let table = direct.or_else(|| paired.then(|| tables[ordinal]));
+        if let Some(table) = table {
+            if let Some(body) = table.bytes.get(crate::layout::object_frame::LEN..) {
+                if let Some((direction, x_direction)) = table_orientation(body) {
+                    view.direction = Some(direction);
+                    view.x_direction = Some(x_direction);
+                }
+                if table_orientation_matches(body, &view) {
+                    view.curves = table_curves(body, losses);
+                    if direct.is_some() {
+                        for (edge, indices) in table_curve_indices(body) {
+                            curve_indices.insert((object.id, edge), indices);
+                        }
+                    }
+                    losses.push(if direct.is_some() {
+                        Loss::DrawingCurveAssumed.note("class-qualified direct reference selects curve table owner")
+                    } else {
+                        Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order")
+                    });
+                } else {
+                    losses.push(
+                        Loss::DrawingCurveOwnerUnread
+                            .note("curve table orientation differs from view orientation"),
+                    );
+                }
+            }
+        } else {
+            losses.push(
+                Loss::DrawingCurveOwnerUnread.note(
+                    "direct curve table reference is absent and document object counts differ",
+                ),
+            );
+        }
+        if view.direction.is_none() {
+            losses.push(
+                Loss::DrawingViewDirectionUnread.note(
+                    "view table orientation is absent, truncated, non-unit or non-orthogonal",
+                ),
+            );
+        }
+        if view.x_direction.is_none() {
+            losses.push(
+                Loss::DrawingViewXDirectionUnread.note(
+                    "view table orientation is absent, truncated, non-unit or non-orthogonal",
+                ),
+            );
+        }
         let mut position = None;
         let mut rotation = None;
         view.derivation = view_derivation(body);
@@ -315,6 +626,500 @@ fn views(
             drawing,
             DrawingDefinition::View(Box::new(view)),
         ));
+    }
+    curve_indices
+}
+
+use crate::layout::{
+    drawing_dimension_header as dh, drawing_dimension_reference as dr,
+    drawing_dimension_value as dv,
+};
+use crate::layout::{
+    drawing_edge_broker as broker, drawing_member_association as association,
+    drawing_member_entry as member_entry, drawing_view_members as view_members,
+};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
+use cadmpeg_ir::design::{dimension::Dimension, options::NativeOption};
+use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::pmi::{
+    MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind,
+    PmiQuantity, PmiTarget, PmiValue, Presentation, ViewElementRef,
+};
+use cadmpeg_ir::references::InstanceTarget;
+use cadmpeg_ir::scalar::FiniteReal;
+
+/// The `(member, target)` pairs of a member list whose form byte is at
+/// `form_at`.
+fn member_entries(
+    bytes: &[u8],
+    form_at: usize,
+    form: u8,
+    count_at: usize,
+    start: usize,
+    losses: &mut Vec<LossNote>,
+) -> Option<Vec<(u32, u32)>> {
+    if *bytes.get(form_at)? != form {
+        return None;
+    }
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let mut entries = Vec::new();
+    for index in 0..count {
+        let entry = index
+            .checked_mul(member_entry::LEN)
+            .and_then(|offset| start.checked_add(offset))
+            .and_then(|at| bytes.get(at..at.checked_add(member_entry::LEN)?));
+        let Some(entry) = entry else {
+            losses.push(Loss::DrawingMemberListUnread.note(format!(
+                "a member list ends after {index} of {count} entries"
+            )));
+            break;
+        };
+        if entry[member_entry::TAG] != member_entry::TAG_VALUE {
+            losses.push(
+                Loss::DrawingMemberListUnread
+                    .note(format!("entry {index} of a member list has an unread tag")),
+            );
+            continue;
+        }
+        entries.push((
+            View::u32_le_at(entry, member_entry::MEMBER)?,
+            View::u32_le_at(entry, member_entry::TARGET)?,
+        ));
+    }
+    Some(entries)
+}
+
+fn association_entries(body: &[u8], losses: &mut Vec<LossNote>) -> Option<Vec<(u32, u32)>> {
+    member_entries(
+        body,
+        association::FORM,
+        association::FORM_VALUE,
+        association::COUNT,
+        association::LEN,
+        losses,
+    )
+}
+
+/// The member list form of a drawing view that stores no list.
+const VIEW_WITHOUT_MEMBERS: u8 = 2;
+
+fn view_member_entries(body: &[u8], losses: &mut Vec<LossNote>) -> Option<Vec<(u32, u32)>> {
+    let base = view_prefix(body)?[0].checked_sub(numeric::DIAGONAL_X)?;
+    if *body.get(base.checked_add(view_members::FORM)?)? == VIEW_WITHOUT_MEMBERS {
+        return Some(Vec::new());
+    }
+    member_entries(
+        body,
+        base.checked_add(view_members::FORM)?,
+        view_members::FORM_VALUE,
+        base.checked_add(view_members::COUNT)?,
+        base.checked_add(view_members::LEN)?,
+        losses,
+    )
+}
+
+fn broker_identifiers(body: &[u8]) -> Option<Vec<u32>> {
+    let count = View::u32_le_at(body, broker::COUNT)?;
+    let count = bounded_len(u64::from(count), 4, body.get(broker::LEN..)?.len())?;
+    (0..count)
+        .map(|index| View::u32_le_at(body, broker::LEN.checked_add(index.checked_mul(4)?)?))
+        .collect()
+}
+
+use crate::layout::{
+    drawing_dimension_legacy_end as legacy_end, drawing_dimension_legacy_header as legacy_dim,
+};
+
+fn dimension_shift(body: &[u8]) -> Option<usize> {
+    let kind = View::u16_le_at(body, dh::KIND)?;
+    let shift = if kind == 258 { 4 } else { 0 };
+    if View::u32_le_at(body, dh::REFERENCE_COUNT - shift).is_some_and(|count| {
+        body.get(dh::LEN - shift..)
+            .is_some_and(|rest| bounded_len(u64::from(count), dr::LEN, rest.len()).is_some())
+    }) {
+        return Some(shift);
+    }
+    if kind != 257 {
+        return None;
+    }
+    let count = View::u32_le_at(body, legacy_dim::COUNT)?;
+    if count == 0 {
+        return None;
+    }
+    let count = bounded_len(
+        u64::from(count),
+        dr::LEN,
+        body.get(legacy_dim::LEN..)?.len(),
+    )?;
+    let at = legacy_dim::LEN.checked_add(count.checked_mul(dr::LEN)?)?;
+    let value = View::f64_le_at(body, at)?;
+    (value.is_finite() && value > 0.0).then_some(dh::LEN - legacy_dim::LEN)
+}
+
+/// Member association references: the header member, then each nonzero
+/// entry member.
+fn dimension_members(body: &[u8]) -> Option<Vec<u32>> {
+    let shift = dimension_shift(body)?;
+    let mut members = vec![View::u32_le_at(body, dh::MEMBER.checked_sub(shift)?)?];
+    let count = View::u32_le_at(body, dh::REFERENCE_COUNT.checked_sub(shift)?)?;
+    let start = dh::LEN.checked_sub(shift)?;
+    let count = bounded_len(u64::from(count), dr::LEN, body.get(start..)?.len())?;
+    for index in 0..count {
+        let entry = start.checked_add(index.checked_mul(dr::LEN)?)?;
+        let member = View::u32_le_at(body, entry.checked_add(dr::MEMBER)?)?;
+        if member != 0 {
+            members.push(member);
+        }
+    }
+    Some(members)
+}
+
+fn text_offset(body: &[u8]) -> Option<[FiniteReal; 2]> {
+    if View::u16_le_at(body, dh::KIND)? == 258
+        || dimension_shift(body) == Some(dh::LEN - legacy_dim::LEN)
+    {
+        return None;
+    }
+    Some([
+        FiniteReal::new(f64::from(View::f32_le_at(body, dh::TEXT_OFFSET_X)?))?,
+        FiniteReal::new(f64::from(View::f32_le_at(body, dh::TEXT_OFFSET_Y)?))?,
+    ])
+}
+
+/// Member-association links of one cluster.
+#[derive(Default)]
+struct Attachments {
+    /// For each member, the member associations that list it and their
+    /// targets.
+    associations: BTreeMap<u32, Vec<(u32, u32)>>,
+    /// For each member association, the drawing views that list it.
+    views: BTreeMap<u32, Vec<u32>>,
+    /// Edge broker model identifiers.
+    brokers: BTreeMap<u32, Vec<u32>>,
+}
+
+/// The owning view and the `(view, model identifier)` targets of a dimension,
+/// with a reason for each unresolved link.
+struct Resolved {
+    view: Option<u32>,
+    targets: Vec<(u32, u32)>,
+    problems: Vec<(Loss, String)>,
+}
+
+impl Attachments {
+    fn new(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Self {
+        let mut unread = 0_usize;
+        let class = |object: u32| {
+            cluster
+                .object(object)
+                .and_then(|record| types.class_name(record.form, record.flags))
+        };
+        let mut links = Self::default();
+        for object in cluster.objects() {
+            let Some(body) = object.bytes.get(crate::layout::object_frame::LEN..) else {
+                continue;
+            };
+            match types.class_name(object.form, object.flags) {
+                Some("CLSID_JMembassy") => {
+                    for (member, target) in association_entries(body, losses).unwrap_or_else(|| {
+                        unread += 1;
+                        Vec::new()
+                    }) {
+                        links
+                            .associations
+                            .entry(member)
+                            .or_default()
+                            .push((object.id, target));
+                    }
+                }
+                Some("CLSID_JDrawingView3d") => {
+                    for (member, table) in view_member_entries(body, losses).unwrap_or_else(|| {
+                        unread += 1;
+                        Vec::new()
+                    }) {
+                        if class(table) == Some("CLSID_ViewTable") {
+                            links.views.entry(member).or_default().push(object.id);
+                        }
+                    }
+                }
+                Some("CLSID_EdgeBroker") => {
+                    if let Some(identifiers) = broker_identifiers(body) {
+                        links.brokers.insert(object.id, identifiers);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if unread > 0 {
+            losses.push(
+                Loss::DrawingMemberListUnread
+                    .note(format!("the header of {unread} member lists does not read")),
+            );
+        }
+        links
+    }
+
+    /// The links of the dimension members.
+    fn resolve(&self, members: &[u32], is_member: &impl Fn(u32) -> bool) -> Resolved {
+        let mut views = BTreeSet::new();
+        let mut targets = Vec::new();
+        let mut problems = Vec::new();
+        for &member in members.iter().filter(|&&member| is_member(member)) {
+            let Some(&[(owner, target)]) = self.associations.get(&member).map(Vec::as_slice) else {
+                problems.push((
+                    Loss::DrawingDimensionTargetUnread,
+                    format!("member {member}: no unique view member association lists it"),
+                ));
+                continue;
+            };
+            let Some(&[view]) = self.views.get(&owner).map(Vec::as_slice) else {
+                problems.push((
+                    Loss::DrawingDimensionViewUnread,
+                    format!("member association {owner}: no unique drawing view lists it"),
+                ));
+                continue;
+            };
+            views.insert(view);
+            match self.brokers.get(&target) {
+                Some(identifiers) if !identifiers.is_empty() => {
+                    targets.extend(identifiers.iter().map(|&identifier| (view, identifier)));
+                }
+                _ => problems.push((
+                    Loss::DrawingDimensionTargetUnread,
+                    format!("member association {owner}: target {target} is no edge broker with identifiers"),
+                )),
+            }
+        }
+        if !members.iter().any(|&member| is_member(member)) {
+            problems.push((
+                Loss::DrawingDimensionTargetUnread,
+                "dimension names no member association".to_owned(),
+            ));
+        }
+        let view = match views.into_iter().collect::<Vec<_>>().as_slice() {
+            [view] => Some(*view),
+            [] => None,
+            _ => {
+                problems.push((
+                    Loss::DrawingDimensionViewUnread,
+                    "dimension members lie in different views".to_owned(),
+                ));
+                None
+            }
+        };
+        Resolved {
+            view,
+            targets,
+            problems,
+        }
+    }
+}
+
+fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
+    let selector = View::u16_le_at(body, dh::KIND)?;
+    let (kind, _, quantity, factor) = match selector {
+        257 => (PmiDimensionKind::Linear, 0, PmiQuantity::Length, 1000.0),
+        258 => (PmiDimensionKind::Radius, 4, PmiQuantity::Length, 1000.0),
+        259 => (PmiDimensionKind::Angular, 0, PmiQuantity::Angle, 1.0),
+        261 => (PmiDimensionKind::Diameter, 0, PmiQuantity::Length, 1000.0),
+        _ => return None,
+    };
+    let shift = dimension_shift(body)?;
+    let count = View::u32_le_at(body, dh::REFERENCE_COUNT.checked_sub(shift)?)?;
+    let start = dh::LEN.checked_sub(shift)?;
+    let count = bounded_len(u64::from(count), dr::LEN, body.get(start..)?.len())?;
+    let at = start.checked_add(count.checked_mul(dr::LEN)?)?;
+    let value = PmiValue::new(View::f64_le_at(body, at + dv::MEASURED)? * factor, quantity)?;
+    Some((kind, value, at))
+}
+
+fn dimension_anchor(body: &[u8], at: usize) -> Option<[FiniteReal; 2]> {
+    Some([
+        FiniteReal::new(View::f64_le_at(body, at.checked_add(dv::ANCHOR_X)?)?)?,
+        FiniteReal::new(View::f64_le_at(body, at.checked_add(dv::ANCHOR_Y)?)?)?,
+    ])
+}
+
+fn dimensions(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    owners: &std::collections::BTreeMap<u32, Vec<DrawingId>>,
+    curves: &BTreeMap<(u32, u32), Vec<u32>>,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    let links = Attachments::new(cluster, types, losses);
+    let is_member = |object: u32| {
+        cluster
+            .object(object)
+            .and_then(|record| types.class_name(record.form, record.flags))
+            == Some("CLSID_JMembassy")
+    };
+    for object in cluster
+        .objects()
+        .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDim"))
+    {
+        let Some(body) = object.bytes.get(crate::layout::object_frame::LEN..) else {
+            losses.push(Loss::DrawingDimensionUnread.note("dimension body is truncated"));
+            continue;
+        };
+        let Some((kind, value, at)) = dimension(body) else {
+            losses.push(
+                Loss::DrawingDimensionUnread
+                    .note("dimension selector, references or value is unread"),
+            );
+            continue;
+        };
+        let identity = PmiId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "drawing", "dimension"),
+            object.id,
+        );
+        let mut payload = PmiDimension::new(kind);
+        payload.nominal = Some(Dimension::Literal(value));
+        let Resolved {
+            view,
+            targets,
+            problems,
+        } = links.resolve(&dimension_members(body).unwrap_or_default(), &is_member);
+        payload.measured = view.map(|view| MeasuredIn::View(id(view)));
+        if view.is_none() {
+            losses.push(Loss::DrawingDimensionViewUnread.note(format!(
+                "dimension {}: owning view is unresolved",
+                object.id
+            )));
+        }
+        for (code, problem) in problems {
+            losses.push(code.note(format!("dimension {}: {problem}", object.id)));
+        }
+        let mut target_assumed = false;
+        let targets = targets
+            .into_iter()
+            .map(|(view, identifier)| {
+                let element = match curves.get(&(view, identifier)).map(Vec::as_slice) {
+                    Some([index]) => ViewElementRef::Curve(*index),
+                    _ => {
+                        target_assumed = true;
+                        ViewElementRef::Native(NativeName {
+                            codec: cadmpeg_ir::codec_id!("solidedge"),
+                            value: NativeNameValue::Integers(vec![i64::from(identifier)]),
+                        })
+                    }
+                };
+                InstanceTarget::new(PmiTarget::ViewElement {
+                    view: id(view),
+                    element: Some(element),
+                })
+            })
+            .collect();
+        if target_assumed {
+            losses.push(
+                Loss::DrawingDimensionTargetAssumed
+                    .note("edge broker model identifier has no unique primary view curve"),
+            );
+        }
+        let mut annotation =
+            PmiAnnotation::new(identity.clone(), targets, PmiDefinition::Dimension(payload));
+        if let Some(offset) = text_offset(body) {
+            for (name, value) in ["dimension-text-offset-x", "dimension-text-offset-y"]
+                .into_iter()
+                .zip(offset)
+            {
+                if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name) {
+                    annotation
+                        .native_options
+                        .insert(key, NativeOption::Real(Dimension::Literal(value)));
+                }
+            }
+            losses.push(Loss::DrawingDimensionTextOffsetAssumed.note(
+                "f32 fields at body offsets 63 and 67 store the sheet text translation; the y field is unconfirmed",
+            ));
+        } else {
+            losses.push(Loss::DrawingDimensionUnread.note("dimension text offset is unread"));
+        }
+        if View::u16_le_at(body, dh::KIND)
+            .is_some_and(|selector| matches!(selector, 257 | 258 | 259 | 261))
+        {
+            if let Some(anchor) = dimension_anchor(body, at) {
+                for (name, value) in ["dimension-anchor-x", "dimension-anchor-y"]
+                    .into_iter()
+                    .zip(anchor)
+                {
+                    if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name) {
+                        annotation
+                            .native_options
+                            .insert(key, NativeOption::Real(Dimension::Literal(value)));
+                    }
+                }
+            } else {
+                losses.push(Loss::DrawingDimensionUnread.note("dimension anchor is unread"));
+            }
+        }
+        if dimension_shift(body) == Some(dh::LEN - legacy_dim::LEN) {
+            losses.push(
+                Loss::DrawingDimensionAssumed
+                    .note("bounded shortened linear prefix supplies references and numeric base"),
+            );
+            for (name, offset) in [
+                ("dimension-end-x", legacy_end::X),
+                ("dimension-end-y", legacy_end::Y),
+            ] {
+                if let Some(value) = View::f64_le_at(body, at + offset).and_then(FiniteReal::new) {
+                    if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name) {
+                        annotation
+                            .native_options
+                            .insert(key, NativeOption::Real(Dimension::Literal(value)));
+                    }
+                } else {
+                    losses.push(
+                        Loss::DrawingDimensionUnread
+                            .note("shortened linear definition point is unread"),
+                    );
+                }
+            }
+        }
+        let selector = View::u16_le_at(body, dh::KIND);
+        let copy = if selector == Some(257) || selector == Some(259) {
+            dv::LINEAR_COPY
+        } else {
+            dv::RADIAL_COPY
+        };
+        if let Some(raw) = View::f64_le_at(body, at + copy).and_then(FiniteReal::new) {
+            if let Some(key) =
+                CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "dimension-secondary")
+            {
+                annotation
+                    .native_options
+                    .insert(key, NativeOption::Real(Dimension::Literal(raw)));
+            }
+        } else {
+            losses.push(Loss::DrawingDimensionUnread.note("dimension secondary value is unread"));
+        }
+        ir.model.pmi.push(annotation);
+        losses.push(Loss::DrawingDimensionAssumed.note("measured value supplies nominal; secondary value retains source units; absolute text position and display fields are unread"));
+        if let Some([owner]) = owners.get(&object.id).map(Vec::as_slice) {
+            let presentation_id = PmiId::compose(
+                &cadmpeg_ir::identity_namespace!("solidedge", "drawing", "dimension-presentation"),
+                object.id,
+            );
+            ir.model.pmi.push(PmiAnnotation::new(
+                presentation_id,
+                Vec::new(),
+                PmiDefinition::Presentation(Presentation::new(
+                    None,
+                    Some(Placement::Drawing {
+                        on: owner.clone(),
+                        at: None,
+                        rotation: None,
+                    }),
+                    vec![identity],
+                )),
+            ));
+        } else {
+            losses.push(
+                Loss::DrawingDimensionOwnerUnread
+                    .note("dimension has no unique sheet reference-list owner"),
+            );
+        }
     }
 }
 
@@ -398,3 +1203,580 @@ fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<Sh
 
 #[cfg(test)]
 mod tests;
+
+use crate::layout::{
+    drawing_curve_circle as cc, drawing_curve_line as cl, drawing_curve_link as link,
+    drawing_curve_table as ct,
+};
+use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
+
+fn table_curve_indices(body: &[u8]) -> BTreeMap<u32, Vec<u32>> {
+    let mut indices: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let Some((mut at, count, _)) = primary_records(body) else {
+        return indices;
+    };
+    let mut index = 0_u32;
+    for _ in 0..count {
+        let Some(raw) = body.get(at..) else {
+            return BTreeMap::new();
+        };
+        let Some((size, entries)) = curve_record(raw) else {
+            return BTreeMap::new();
+        };
+        let Some(edge) = size
+            .checked_sub(4)
+            .and_then(|offset| View::u32_le_at(raw, offset))
+        else {
+            return BTreeMap::new();
+        };
+        for _ in entries {
+            indices.entry(edge).or_default().push(index);
+            let Some(next) = index.checked_add(1) else {
+                return BTreeMap::new();
+            };
+            index = next;
+        }
+        let Some(next) = at.checked_add(size) else {
+            return BTreeMap::new();
+        };
+        at = next;
+    }
+    indices
+}
+
+/// The offset of the first primary curve record, the primary record count,
+/// and whether the prefix sentinel selected the extended count.
+fn primary_records(body: &[u8]) -> Option<(usize, u32, bool)> {
+    let count = View::u32_le_at(body, ct::COUNT)?;
+    if bounded_len(
+        u64::from(count),
+        cc::LEN,
+        body.get(ct::LEN..).map_or(0, <[u8]>::len),
+    )
+    .is_some()
+    {
+        return Some((ct::LEN, count, false));
+    }
+    let extended = body
+        .get(ct::LEN..)
+        .and_then(|bytes| {
+            bytes
+                .windows(4)
+                .position(|word| word == u32::MAX.to_le_bytes())
+        })
+        .and_then(|marker| {
+            let count_at = ct::LEN + marker + 4;
+            let candidate = View::u32_le_at(body, count_at)?;
+            bounded_len(
+                u64::from(candidate),
+                cc::LEN,
+                body.get(count_at + 4..).map_or(0, <[u8]>::len),
+            )?;
+            Some((count_at + 4, candidate, true))
+        });
+    Some(extended.unwrap_or((ct::LEN, count, false)))
+}
+
+fn table_curves(body: &[u8], losses: &mut Vec<LossNote>) -> Vec<DrawingCurve> {
+    let mut curves = Vec::new();
+    let Some((mut at, count, extended)) = primary_records(body) else {
+        losses.push(Loss::DrawingCurveUnread.note("curve table count is truncated"));
+        return curves;
+    };
+    if extended {
+        losses.push(
+            Loss::DrawingCurveAssumed.note("prefix sentinel selects the extended curve count"),
+        );
+    }
+    for index in 0..count {
+        let Some((size, entries)) = read_curve_record(body.get(at..).unwrap_or_default(), losses)
+        else {
+            losses.push(Loss::DrawingCurveUnread.note(format!(
+                "{} records skipped at unknown, invalid or truncated record",
+                count - index
+            )));
+            return curves;
+        };
+        curves.extend(entries);
+        losses.push(
+            Loss::DrawingCurveEdgeUnread
+                .note("model identifier has no drawing curve identity field"),
+        );
+        losses.push(Loss::DrawingCurveAssumed.note(
+            "curve flags select geometry and segment display; selector 4 assumes an undrawn whole curve; auxiliary fields remain unresolved",
+        ));
+        at += size;
+    }
+    if let Some(n) = View::u32_le_at(body, at) {
+        at += 4;
+        for _ in 0..n {
+            let Some((size, mut entries)) = read_curve_record(&body[at..], losses) else {
+                losses.push(
+                    Loss::DrawingCurveUnread
+                        .note("secondary curve sequence stops at unread record"),
+                );
+                break;
+            };
+            let Some(_selectors) = body.get(at + size..at + size + 2) else {
+                losses
+                    .push(Loss::DrawingCurveUnread.note("secondary curve selectors are truncated"));
+                break;
+            };
+            for entry in &mut entries {
+                entry.source = None;
+                entry.visibility = Some(if body.get(at + cl::FLAG) == Some(&2) {
+                    cadmpeg_ir::drawings::CurveVisibility::Hidden
+                } else {
+                    cadmpeg_ir::drawings::CurveVisibility::Visible
+                });
+            }
+            curves.extend(entries);
+            losses.push(Loss::DrawingCurveAssumed.note("secondary curve list selects silhouettes; selector 4 assumes undrawn whole curves; trailing selector semantics are unresolved"));
+            at += size + 2;
+        }
+    }
+    curves
+}
+
+use crate::layout::{
+    drawing_arc as ca, drawing_conic_header as cp, drawing_segment_header as cs,
+    drawing_spline_header as sp, drawing_spline_tail as st,
+};
+use cadmpeg_ir::units::UnitVector2;
+
+/// The largest deviation from length 1 of a stored view direction.
+const UNIT_LENGTH_TOLERANCE: f64 = 1e-9;
+/// The largest dot product of the two stored view directions.
+const ORTHOGONALITY_TOLERANCE: f64 = 1e-9;
+
+fn curve_record_base(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
+    let read = |at| View::f64_le_at(raw, at);
+    let point = |x, y| FiniteVector::new([x, y]);
+    let mut geometries = Vec::new();
+    let size;
+    match *raw.first()? {
+        0x67 => {
+            size = cl::LEN;
+            let x = read(cl::X)? * 1000.0;
+            let y = read(cl::Y)? * 1000.0;
+            let first = read(cl::PARAMETER_START)? * 1000.0;
+            let last = read(cl::PARAMETER_END)? * 1000.0;
+            geometries.push((
+                DrawingCurveGeometry::Line {
+                    start: point(x + read(cl::DX)? * first, y + read(cl::DY)? * first)?,
+                    end: point(x + read(cl::DX)? * last, y + read(cl::DY)? * last)?,
+                },
+                None,
+            ));
+        }
+        kind @ (0x73 | 0x74) => {
+            let x = read(cl::X)? * 1000.0;
+            let y = read(cl::Y)? * 1000.0;
+            let radius = PositiveLength::new(read(cc::RADIUS)? * 1000.0)?;
+            let rotation = read(cp::ROTATION)?;
+            let ratio = read(cp::RATIO)?;
+            if !(0.0 < ratio && ratio <= 1.0) {
+                return None;
+            }
+            let center = point(x, y)?;
+            let make = |range: Option<[f64; 2]>| -> Option<DrawingCurveGeometry> {
+                if ratio == 1.0 {
+                    if let Some([first, last]) = range {
+                        let at = |t: f64| {
+                            point(
+                                x + radius.get() * (t + rotation).cos(),
+                                y + radius.get() * (t + rotation).sin(),
+                            )
+                        };
+                        return Some(DrawingCurveGeometry::Arc {
+                            center,
+                            radius,
+                            start: at(first)?,
+                            middle: at(f64::midpoint(first, last))?,
+                            end: at(last)?,
+                        });
+                    }
+                    return Some(DrawingCurveGeometry::Circle { center, radius });
+                }
+                Some(DrawingCurveGeometry::Ellipse {
+                    center,
+                    major: UnitVector2::new([rotation.cos(), rotation.sin()])?,
+                    radii: [radius, PositiveLength::new(radius.get() * ratio)?],
+                    range: match range {
+                        Some([first, last]) => Some([Angle::new(first)?, Angle::new(last)?]),
+                        None => None,
+                    },
+                })
+            };
+            if kind == 0x74 {
+                size = ca::LEN;
+                geometries.push((make(Some(arc_parameters(raw)?))?, None));
+            } else if *raw.get(cp::FORM)? == 6 {
+                let count = bounded_len(
+                    u64::from(View::u32_le_at(raw, cs::COUNT)?),
+                    1,
+                    raw.get(cs::LEN..)?.len(),
+                )?;
+                if count < 2 {
+                    return None;
+                }
+                let angles = cs::LEN.checked_add(count)?;
+                let edge = angles.checked_add((count - 1).checked_mul(8)?)?;
+                size = edge.checked_add(4)?;
+                let mut start = 0.0;
+                for i in 0..count {
+                    let end = if i + 1 == count {
+                        std::f64::consts::TAU
+                    } else {
+                        read(angles + i * 8)?
+                    };
+                    geometries.push((make(Some([start, end]))?, Some(*raw.get(cs::LEN + i)? == 0)));
+                    start = end;
+                }
+            } else if *raw.get(cp::FORM)? <= 1 {
+                size = cc::LEN;
+                geometries.push((make(None)?, None));
+            } else {
+                return None;
+            }
+        }
+        0x7f => {
+            use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+            use cadmpeg_ir::math::Point2;
+            let count = bounded_len(
+                u64::from(View::u32_le_at(raw, sp::COUNT)?),
+                16,
+                raw.get(sp::LEN..)?.len(),
+            )?;
+            let end = sp::LEN.checked_add(count.checked_mul(16)?)?;
+            let knot_count_at = end.checked_add(4)?;
+            let knots_at = knot_count_at.checked_add(4)?;
+            let knot_count = bounded_len(
+                u64::from(View::u32_le_at(raw, knot_count_at)?),
+                8,
+                raw.get(knots_at..)?.len(),
+            )?;
+            let tail = knots_at.checked_add(knot_count.checked_mul(8)?)?;
+            size = tail.checked_add(st::LEN)?;
+            raw.get(..size)?;
+            let order = u32::from(*raw.get(tail + st::ORDER)?);
+            if raw[tail + st::POLYNOMIAL] != 1 {
+                return None;
+            }
+            let mut points = Vec::new();
+            for i in 0..count {
+                points.push(Point2::new(
+                    read(sp::LEN + i * 16)? * 1000.0,
+                    read(sp::LEN + i * 16 + 8)? * 1000.0,
+                ));
+            }
+            let mut knots = Vec::new();
+            for i in 0..knot_count {
+                knots.push(read(knots_at + i * 8)?);
+            }
+            let nurbs = PcurveNurbs::new(
+                order.checked_sub(1)?,
+                knots,
+                PcurveNurbsPoles::Polynomial { points },
+                raw[tail + st::CLOSED] != 0,
+            )
+            .ok()?;
+            geometries.push((DrawingCurveGeometry::Nurbs { nurbs }, None));
+        }
+        _ => return None,
+    }
+    raw.get(..size)?;
+    let mut curves = Vec::new();
+    for (geometry, displayed) in geometries {
+        if !geometry.is_valid() {
+            return None;
+        }
+        curves.push(DrawingCurve {
+            geometry,
+            displayed,
+            visibility: None,
+            source: None,
+        });
+    }
+    Some((size, curves))
+}
+
+fn arc_parameters(raw: &[u8]) -> Option<[f64; 2]> {
+    let start = View::f64_le_at(raw, ca::START)?;
+    let mut end = View::f64_le_at(raw, ca::END)?;
+    let counterclockwise = *raw.get(cp::FLAG)? != 0;
+    if counterclockwise && end < start {
+        end += std::f64::consts::TAU;
+    }
+    if !counterclockwise && end > start {
+        end -= std::f64::consts::TAU;
+    }
+    Some([start, end])
+}
+
+fn read_curve_record(raw: &[u8], losses: &mut Vec<LossNote>) -> Option<(usize, Vec<DrawingCurve>)> {
+    if let Some(record) = curve_record(raw) {
+        return Some(record);
+    }
+    let record = curve_record_base(raw)?;
+    losses.push(Loss::DrawingCurveSegmentsUnread.note(
+        "display segments unread; readable geometry retained and base record boundary assumed",
+    ));
+    Some(record)
+}
+
+fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
+    let kind = *raw.first()?;
+    let edge = match kind {
+        0x67 => cl::LEN.checked_sub(4)?,
+        0x73 => cc::LEN.checked_sub(4)?,
+        0x74 => ca::LEN.checked_sub(4)?,
+        0x7f => {
+            let poles = bounded_len(
+                u64::from(View::u32_le_at(raw, sp::COUNT)?),
+                16,
+                raw.get(sp::LEN..)?.len(),
+            )?;
+            let knot_count_at = sp::LEN
+                .checked_add(poles.checked_mul(16)?)?
+                .checked_add(4)?;
+            let knots_at = knot_count_at.checked_add(4)?;
+            let knots = bounded_len(
+                u64::from(View::u32_le_at(raw, knot_count_at)?),
+                8,
+                raw.get(knots_at..)?.len(),
+            )?;
+            knots_at
+                .checked_add(knots.checked_mul(8)?)?
+                .checked_add(st::LEN.checked_sub(4)?)?
+        }
+        _ => return None,
+    };
+    let selector = *raw.get(edge.checked_sub(1)?)?;
+    if selector != 6 {
+        let (size, mut curves) = curve_record_base(raw)?;
+        if selector == 4 {
+            for curve in &mut curves {
+                curve.displayed = Some(false);
+            }
+        }
+        return Some((size, curves));
+    }
+    let count = bounded_len(
+        u64::from(View::u32_le_at(raw, edge)?),
+        1,
+        raw.get(edge.checked_add(4)?..)?.len(),
+    )?;
+    if count < 2 {
+        return None;
+    }
+    let display = edge.checked_add(4)?;
+    let parameters = display.checked_add(count)?;
+    let identifier = parameters.checked_add(count.checked_sub(1)?.checked_mul(8)?)?;
+    let size = identifier.checked_add(4)?;
+    raw.get(..size)?;
+    let mut base = raw.get(..edge)?.to_vec();
+    *base.last_mut()? = 1;
+    base.extend_from_slice(raw.get(identifier..size)?);
+    let (_, mut entries) = curve_record_base(&base)?;
+    let geometry = entries.pop()?.geometry;
+    let (first, last) = match &geometry {
+        DrawingCurveGeometry::Line { .. } => (
+            View::f64_le_at(raw, cl::PARAMETER_START)?,
+            View::f64_le_at(raw, cl::PARAMETER_END)?,
+        ),
+        DrawingCurveGeometry::Ellipse { .. } if kind == 0x74 => {
+            let [first, last] = arc_parameters(raw)?;
+            (first, last)
+        }
+        DrawingCurveGeometry::Circle { .. } | DrawingCurveGeometry::Ellipse { .. } => {
+            (0.0, std::f64::consts::TAU)
+        }
+        DrawingCurveGeometry::Arc { .. } => {
+            let [first, last] = arc_parameters(raw)?;
+            (first, last)
+        }
+        DrawingCurveGeometry::Nurbs { nurbs } => {
+            let knots: Vec<_> = nurbs.knots().as_slice().to_vec();
+            let degree = usize::try_from(nurbs.degree()).ok()?;
+            (
+                *knots.get(degree)?,
+                *knots.get(knots.len().checked_sub(degree.checked_add(1)?)?)?,
+            )
+        }
+        DrawingCurveGeometry::Polyline { .. } => return None,
+    };
+    let mut start = first;
+    let mut curves = Vec::new();
+    for index in 0..count {
+        let mut end = if index + 1 == count {
+            last
+        } else {
+            View::f64_le_at(raw, parameters.checked_add(index.checked_mul(8)?)?)?
+        };
+        if kind == 0x74 {
+            if last > first && end < start {
+                end += std::f64::consts::TAU;
+            }
+            if last < first && end > start {
+                end -= std::f64::consts::TAU;
+            }
+        }
+        if !start.is_finite()
+            || !end.is_finite()
+            || (last >= first && end < start)
+            || (last < first && end > start)
+            || start < first.min(last)
+            || start > first.max(last)
+            || end < first.min(last)
+            || end > first.max(last)
+        {
+            return None;
+        }
+        let geometry = trim_curve(&geometry, raw, start, end)?;
+        curves.push(DrawingCurve {
+            geometry,
+            displayed: Some(*raw.get(display + index)? == 0),
+            visibility: None,
+            source: None,
+        });
+        start = end;
+    }
+    Some((size, curves))
+}
+
+fn trim_curve(
+    geometry: &DrawingCurveGeometry,
+    raw: &[u8],
+    start: f64,
+    end: f64,
+) -> Option<DrawingCurveGeometry> {
+    let point = |x, y| FiniteVector::new([x, y]);
+    match geometry {
+        DrawingCurveGeometry::Line { .. } => {
+            let x = View::f64_le_at(raw, cl::X)? * 1000.0;
+            let y = View::f64_le_at(raw, cl::Y)? * 1000.0;
+            let dx = View::f64_le_at(raw, cl::DX)? * 1000.0;
+            let dy = View::f64_le_at(raw, cl::DY)? * 1000.0;
+            Some(DrawingCurveGeometry::Line {
+                start: point(x + dx * start, y + dy * start)?,
+                end: point(x + dx * end, y + dy * end)?,
+            })
+        }
+        DrawingCurveGeometry::Circle { center, radius }
+        | DrawingCurveGeometry::Arc { center, radius, .. } => {
+            let rotation = View::f64_le_at(raw, cp::ROTATION)?;
+            let [x, y] = center.get();
+            let at = |t: f64| {
+                point(
+                    x + radius.get() * (t + rotation).cos(),
+                    y + radius.get() * (t + rotation).sin(),
+                )
+            };
+            Some(DrawingCurveGeometry::Arc {
+                center: *center,
+                radius: *radius,
+                start: at(start)?,
+                middle: at(f64::midpoint(start, end))?,
+                end: at(end)?,
+            })
+        }
+        DrawingCurveGeometry::Ellipse {
+            center,
+            major,
+            radii,
+            ..
+        } => Some(DrawingCurveGeometry::Ellipse {
+            center: *center,
+            major: *major,
+            radii: *radii,
+            range: Some([Angle::new(start)?, Angle::new(end)?]),
+        }),
+        DrawingCurveGeometry::Nurbs { .. } => {
+            trim_polynomial(raw, start, end).map(|nurbs| DrawingCurveGeometry::Nurbs { nurbs })
+        }
+        DrawingCurveGeometry::Polyline { .. } => None,
+    }
+}
+
+fn trim_polynomial(
+    raw: &[u8],
+    start: f64,
+    end: f64,
+) -> Option<cadmpeg_ir::geometry::pcurve::PcurveNurbs> {
+    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::math::Point2;
+    let count = bounded_len(
+        u64::from(View::u32_le_at(raw, sp::COUNT)?),
+        16,
+        raw.get(sp::LEN..)?.len(),
+    )?;
+    let mut points = (0..count)
+        .map(|i| {
+            Some([
+                View::f64_le_at(raw, sp::LEN + i * 16)? * 1000.0,
+                View::f64_le_at(raw, sp::LEN + i * 16 + 8)? * 1000.0,
+            ])
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let count_at = sp::LEN
+        .checked_add(count.checked_mul(16)?)?
+        .checked_add(4)?;
+    let knots_at = count_at.checked_add(4)?;
+    let count = bounded_len(
+        u64::from(View::u32_le_at(raw, count_at)?),
+        8,
+        raw.get(knots_at..)?.len(),
+    )?;
+    let mut knots = (0..count)
+        .map(|i| View::f64_le_at(raw, knots_at + i * 8))
+        .collect::<Option<Vec<_>>>()?;
+    let tail = knots_at.checked_add(count.checked_mul(8)?)?;
+    let degree = usize::from(*raw.get(tail + st::ORDER)?).checked_sub(1)?;
+    for parameter in [start, end] {
+        while knots.iter().filter(|k| **k == parameter).count() <= degree {
+            let span = knots
+                .iter()
+                .rposition(|k| *k <= parameter)?
+                .min(points.len().checked_sub(1)?);
+            let multiplicity = knots.iter().filter(|k| **k == parameter).count();
+            let mut inserted = Vec::new();
+            for i in 0..=points.len() {
+                let point = if i <= span.checked_sub(degree)? {
+                    *points.get(i)?
+                } else if i > span.checked_sub(multiplicity)? {
+                    *points.get(i.checked_sub(1)?)?
+                } else {
+                    let alpha =
+                        (parameter - *knots.get(i)?) / (*knots.get(i + degree)? - *knots.get(i)?);
+                    let a = points.get(i.checked_sub(1)?)?;
+                    let b = points.get(i)?;
+                    [
+                        (1.0 - alpha) * a[0] + alpha * b[0],
+                        (1.0 - alpha) * a[1] + alpha * b[1],
+                    ]
+                };
+                inserted.push(point);
+            }
+            knots.insert(span + 1, parameter);
+            points = inserted;
+        }
+    }
+    let first = knots.iter().position(|k| *k == start)?;
+    let last = knots.iter().position(|k| *k == end)?;
+    let poles = points
+        .get(first..last)?
+        .iter()
+        .map(|p| Point2::new(p[0], p[1]))
+        .collect();
+    let knots = knots
+        .get(first..last.checked_add(degree.checked_add(1)?)?)?
+        .to_vec();
+    PcurveNurbs::new(
+        u32::try_from(degree).ok()?,
+        knots,
+        PcurveNurbsPoles::Polynomial { points: poles },
+        false,
+    )
+    .ok()
+}

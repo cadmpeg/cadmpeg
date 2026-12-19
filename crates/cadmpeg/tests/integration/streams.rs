@@ -138,7 +138,9 @@ fn a_directory_input_names_its_path_once() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
     let name = dir.path().display().to_string();
-    assert!(stderr.contains(&format!("reading {name}")), "{stderr}");
+    // Windows refuses to open a directory; other systems open it and refuse the read.
+    let action = if cfg!(windows) { "opening" } else { "reading" };
+    assert!(stderr.contains(&format!("{action} {name}")), "{stderr}");
     assert_eq!(stderr.matches("os error").count(), 1, "{stderr}");
 }
 

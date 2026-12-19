@@ -1141,7 +1141,15 @@ face sense belongs to the state before the shell.
 
 **Known.** Class `952` form `0` defines a flange wall. Owner-bound dimensions can include unequal type-`1` lengths and unequal type-`9` distances. A type alone does not select height or relief. The affected-edge array states a roster, with no established attachment role. A type-`10` angle supplies the assumed bend sweep in degrees.
 
-**Need.** Save a flat wall with one flange. Change only its height, then only its attachment edge. Compare the dimension references in the feature production and the edge references against the affected-edge roster. Repeat with a sketched flange section and with a second attachment edge. Change only corner-relief size and compare its dimension reference. Change only bend radius, height datum, and bend direction in separate saves.
+Each `dim_array` element stores an attribute word between its owner identifier and its `dim_dat_ptr` compound. A flange owns type-`1` elements with the attribute pair `21 20` or `21 c1` and other type-`1` elements with the pair `01 20`. Only the first group follows the wall height: its stored value equals the distance from the outer face of the base to the wall tip, it changes when only the height changes, and the measured body agrees. The type-`10` angle carries the same first attribute byte. The type-`1` elements with first byte `01` do not follow the height. A flange whose height datum differs from the default stores the height as a type-`2` element with first byte `21`, and the measured wall tip then lies the sheet thickness beyond the stored value. The stored type does not state which datum option was chosen.
+
+A corner relief of a flange with two attachment edges stores its size as one type-`9` element. Its value changes when only the relief size changes. A change of only the corner gap adds one type-`9` element that holds the gap. The decoded body of these saves does not show the relief, so the body cannot confirm either element. The affected-edge roster gains two edges and one geometry identifier when a second attachment edge is added. It does not change when only height, angle, relief size, or gap change.
+
+A part-width flange stores its offsets as type-`9` elements without the first attribute byte `21`: one element for a width set from one corner, two for offsets from both ends. The stored width is absent. The roster changes with the width mode.
+
+No single save changes only the attachment edge, so no stored field is proved to select it. The roster states several edges and no element marks one of them.
+
+**Need.** Save a flat wall with one flange. Change only its attachment edge to a different edge of the same face, then to an edge of another face, and compare the roster and the feature production for the field that follows the edge. Repeat with a sketched flange section. Save the flange with each height datum option in turn, keeping height 20, to map the type and attribute word to the option. Save a flange with the bend radius set by the flange and not by the sheet, and compare its type-`3` element and attribute word. Save a corner relief of each shape with the same size to learn which elements the shape disables. Change only bend direction in a separate save.
 
 ## 4. Topology and appearance
 

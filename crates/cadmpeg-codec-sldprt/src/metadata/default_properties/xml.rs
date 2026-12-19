@@ -217,7 +217,10 @@ fn scalar(
     Ok(scalar_value(node.tag_name().name(), value))
 }
 
-fn scalar_value(kind: &str, value: String) -> Option<(AttributeValue, &'static str)> {
+pub(in crate::metadata) fn scalar_value(
+    kind: &str,
+    value: String,
+) -> Option<(AttributeValue, &'static str)> {
     let text = value.trim();
     let (value, kind) = match kind {
         "lpstr" => (AttributeValue::String(value), "lpstr"),

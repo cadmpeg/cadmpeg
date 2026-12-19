@@ -2,6 +2,7 @@
 //! face (its face reference block).
 
 use super::super::reader::{bad, Reader, Res, V};
+use super::feature::extrusion_block::EXTRUSION_OVERLAP_VERSION;
 use super::feature::{
     f64s, flag_run_end, is76, isblob, isclass, isver, list, objat, two_handle_at, ver_or, FFFEFF,
     M12345, SURFACE_BODY_HANDLE_REACH, TWO_HANDLE_RUN,
@@ -9,6 +10,7 @@ use super::feature::{
 use super::refs::refblock;
 use super::sketch;
 use crate::layout::from_end_spec_stamped_start as from_end;
+use crate::layout::up_to_surface_short_tail as surface_tail_short;
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
@@ -273,6 +275,17 @@ const DIRECTED_SURFACE_GAP: usize = 10;
 /// after its type and value, before the extrusion's 76-byte block.
 const DIRECTED_END_BYTES: usize = 20;
 
+/// A 76-byte block of the extrusion's kind. The plain block opens
+/// `00 00 01 00 00 01 00 00`. A drafted block has a nonzero byte at +1 and
+/// `01 00 00 01 00 00` at +2. `is76` is wider than this lead, so the
+/// short-tail fallback must not use it.
+fn extrusion_block_lead(r: &Reader<'_>, at: usize) -> bool {
+    const PLAIN: [u8; 8] = [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
+    const DRAFTED: [u8; 6] = [0x01, 0x00, 0x00, 0x01, 0x00, 0x00];
+    r.eq(at, &PLAIN)
+        || (r.slice(at + 1, 1).first().is_some_and(|&byte| byte != 0) && r.eq(at + 2, &DRAFTED))
+}
+
 /// `moEndSpec_c`.
 pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
     let directed = isclass(r, r.p, &["moDirectionSpec_c"])?;
@@ -312,9 +325,12 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
         return Ok(list(vec![V::from("blind-ish"), V::from(typ)]));
     }
     if matches!(typ, 1 | 2) {
-        r.skip(2);
-        if is76(r, r.p) && is76(r, r.p + 76) {
-            r.skip(76);
+        // The display object of the end's depth dimension stands in place of the two bytes.
+        if !isclass(r, r.p, super::feature::dimension::DISPLAY)? {
+            r.skip(2);
+            if is76(r, r.p) && is76(r, r.p + 76) {
+                r.skip(76);
+            }
         }
         return Ok(list(vec![V::from("depth"), V::from(typ)]));
     }
@@ -348,13 +364,45 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
                 sketch::support(r, 1)?;
             }
         }
+        let at = r.p;
+        let short_lead = ver_or(r, 0) == EXTRUSION_OVERLAP_VERSION
+            && r.eq(
+                at + surface_tail_short::LEAD,
+                &surface_tail_short::LEAD_VALUE,
+            );
+        if short_lead
+            && r.pf64(at + surface_tail_short::SURFACE_OFFSET)
+                .is_ok_and(f64::is_finite)
+            && r.zeros(
+                at + surface_tail_short::ZEROS,
+                surface_tail_short::FLAG - surface_tail_short::ZEROS,
+            )
+            && matches!(r.pu32(at + surface_tail_short::FLAG), Ok(0 | 1))
+            && r.zeros(
+                at + surface_tail_short::TRAILING_ZEROS,
+                surface_tail_short::LEN - surface_tail_short::TRAILING_ZEROS,
+            )
+            && isclass(r, at + surface_tail_short::LEN, &["moFromEndSpec_c"])?
+        {
+            // The target's two identifiers and the 67-byte remainder of the extrusion's block,
+            // up to the from-end specification.
+            r.skip(surface_tail_short::LEN);
+            return Ok(list(vec![V::from("up-to-surface"), V::from(n)]));
+        }
         let mut found = false;
         for l in [5_usize, 3] {
-            if r.eq(r.p + l + 4, &[0x00, 0x01, 0x00, 0x00]) {
+            // After the short tail's lead, the later tail stands only before a 76-byte block of
+            // the extrusion's kind, or before the next object.
+            if r.eq(r.p + l + 4, &[0x00, 0x01, 0x00, 0x00])
+                && (!short_lead || extrusion_block_lead(r, r.p + l) || objat(r, r.p + l))
+            {
                 r.skip(l);
                 found = true;
                 break;
             }
+        }
+        if short_lead && !found {
+            return Err(bad(format!("up-to-surface short tail at +{at}")));
         }
         if !found && r.eq(r.p + 8, &[1, 1, 0]) {
             return up_to_body(r);
@@ -405,14 +453,9 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
             r.expect_bytes(&M12345, "up-to-vertex handle -12345")?;
             r.expect_zeros(4, "up-to-vertex handle u32 0")?;
             r.u32()?;
-            if r.zeros(r.p, 12) && r.ffs(r.p + 12, 4) {
-                // Twelve zero bytes and i32 `-1` before the point.
-                r.skip(16);
-            } else if r.zeros(r.p, 12) && point.is_some_and(|point| r.eq(r.p + 12, point)) {
-                // Twelve zero bytes before the point that precedes the block.
-                r.skip(12);
-            } else {
-                r.expect_zeros(10, "up-to-vertex handle tail")?;
+            match up_to_vertex_handle_tail(r.slice(r.p, 12 + POINT_BYTES), point.as_slice()) {
+                Some(tail) => r.skip(tail),
+                None => r.expect_zeros(10, "up-to-vertex handle tail")?,
             }
             f64s(r, 3)?;
         }
@@ -425,7 +468,30 @@ pub(crate) fn endspec(r: &mut Reader<'_>) -> Res<V> {
 }
 
 /// The bytes of a point: three f64.
-const POINT_BYTES: usize = 24;
+pub(crate) const POINT_BYTES: usize = 24;
+
+/// The length of the tail that ends an up-to-vertex point's handle block,
+/// read from `tail`, the bytes after the version: twelve zero bytes and
+/// i32 `-1` (16); twelve zero bytes before a point equal to one of `points`,
+/// the copies of the point that can precede the block (12); or ten zero
+/// bytes (10).
+pub(crate) fn up_to_vertex_handle_tail(tail: &[u8], points: &[&[u8]]) -> Option<usize> {
+    let zeros = |n: usize| {
+        tail.get(..n)
+            .is_some_and(|bytes| bytes.iter().all(|&byte| byte == 0))
+    };
+    if zeros(12) && tail.get(12..16) == Some(&[0xff; 4]) {
+        Some(16)
+    } else if zeros(12)
+        && tail
+            .get(12..12 + POINT_BYTES)
+            .is_some_and(|point| points.contains(&point))
+    {
+        Some(12)
+    } else {
+        zeros(10).then_some(10)
+    }
+}
 
 /// The most zero bytes an up-to-surface end writes in place of its tail.
 const UP_TO_SURFACE_ZEROS: usize = 64;
@@ -645,3 +711,6 @@ pub(crate) fn id_list_box_end(r: &Reader<'_>, values: &[V]) -> Res<Option<V>> {
         ("more", V::Bool(more)),
     ])))
 }
+
+#[cfg(test)]
+mod tests;

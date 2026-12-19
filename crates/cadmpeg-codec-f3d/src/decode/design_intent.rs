@@ -2616,7 +2616,7 @@ fn extend_related_design_records(
                             scan,
                             scopes,
                             groups,
-                            headers,
+                            (headers, &prereqs.design_types),
                             recipes,
                             &mut edge_losses,
                         )?;
@@ -2672,7 +2672,7 @@ fn extend_related_design_records(
             scan,
             &design.design_parameter_scopes,
             &design.design_construction_operand_groups,
-            &design.design_record_headers,
+            (&design.design_record_headers, &prereqs.design_types),
             &prereqs.construction_recipes,
             &mut profile_losses,
         )?;
