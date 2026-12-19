@@ -48,6 +48,8 @@ pub(crate) struct HeldBody {
     pub(crate) ordinal: u32,
     /// Identifier that the source assigns to the state.
     pub(crate) identifier: i64,
+    /// The feature's own record names the body as its result.
+    pub(crate) stated: bool,
 }
 
 /// Which side of a feature holds the body.
@@ -75,6 +77,8 @@ struct Want {
     /// Body key.
     key: i64,
     role: Role,
+    /// The feature's own record names the body as its result.
+    stated: bool,
 }
 
 /// Counts of the bodies that were asked for.
@@ -219,6 +223,7 @@ fn wants(records: &[FeatureHistoryState], outcome: &mut Outcome) -> Vec<Want> {
             state_id: 0,
             key,
             role,
+            stated: false,
         });
     }
     wants
@@ -253,6 +258,7 @@ fn result_requests(
             state_id: after.state_id,
             key: *key,
             role: Role::Result,
+            stated: row.result_key.is_some(),
         });
         outcome.requested += 1;
     }
@@ -469,6 +475,7 @@ fn candidate(
                     slot: body.body.clone(),
                     ordinal: want.ordinal,
                     identifier: want.state_id,
+                    stated: want.stated,
                 };
                 Ok(Some((held, extent)))
             }

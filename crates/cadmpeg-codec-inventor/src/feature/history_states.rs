@@ -20,6 +20,7 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
@@ -572,6 +573,14 @@ pub(crate) struct FeatureHistoryState {
         deserialize_with = "deserialize_body_key"
     )]
     pub(crate) body_key: Option<i64>,
+    /// Body key that the result wrappers of the feature's own record state
+    /// and that the state after the feature holds as its one body.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_result_key"
+    )]
+    pub(crate) result_key: Option<i64>,
     /// Join outcome.
     #[serde(flatten)]
     pub(crate) binding: Binding,
@@ -580,6 +589,7 @@ pub(crate) struct FeatureHistoryState {
 cadmpeg_core::named_optional_field!(deserialize_state_after, StateRef, "state_after");
 cadmpeg_core::named_optional_field!(deserialize_state_before, u32, "state_before");
 cadmpeg_core::named_optional_field!(deserialize_body_key, i64, "body_key");
+cadmpeg_core::named_optional_field!(deserialize_result_key, i64, "result_key");
 
 /// Records the join reads.
 pub(crate) struct Inputs<'a> {
@@ -593,6 +603,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) wrapper_links: &'a [WrapperLink],
     /// Feature property records, which include the surface-body wrappers.
     pub(crate) properties: &'a [PmDcFeatureProperty],
+    /// Result surface-body wrappers that feature records name.
+    pub(crate) results: &'a [super::result::FeatureResult],
 }
 
 /// Feature-label class whose wrappers a body-creating `kind` uses.
@@ -659,6 +671,42 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             )
         })
         .collect::<HashMap<_, _>>();
+    // The body key that a feature's own result wrappers state, joined through
+    // the current-model join. A feature states a key when every wrapper its
+    // result records name joins, and all of them join to one distinct key.
+    let mut by_feature = HashMap::<&FeatureId, Vec<&super::result::FeatureResult>>::new();
+    for result in inputs.results {
+        by_feature
+            .entry(&result.output_of)
+            .or_default()
+            .push(result);
+    }
+    let mut stated_keys = HashMap::new();
+    for (feature, results) in by_feature {
+        let mut keys = BTreeSet::new();
+        let mut joined = true;
+        for wrapper in results.iter().flat_map(|result| result.bodies.iter()) {
+            match wrappers
+                .get(wrapper.as_str())
+                .and_then(|join| links.get(join.link.as_str()))
+                .map(|link| i64::from(link.entity_id))
+            {
+                Some(key) => {
+                    keys.insert(key);
+                }
+                None => {
+                    joined = false;
+                    break;
+                }
+            }
+        }
+        if joined {
+            let mut keys = keys.iter();
+            if let (Some(&key), None) = (keys.next(), keys.next()) {
+                stated_keys.insert(feature.clone(), key);
+            }
+        }
+    }
     let mut records = Vec::new();
     for node in inputs.nodes.nodes {
         let native = node.record.as_str();
@@ -689,6 +737,11 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         let key = link
             .and_then(|id| links.get(id))
             .map(|link| i64::from(link.entity_id));
+        let stated = if check == Check::None {
+            stated_keys.get(&node.id).copied()
+        } else {
+            None
+        };
         let source_index = feature.header.source_index;
         records.push(bind(
             index,
@@ -703,10 +756,12 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
                 state_after: None,
                 state_before: None,
                 body_key: None,
+                result_key: None,
                 binding: Binding::Bound,
             },
             check,
             key,
+            stated,
         ));
     }
     records
@@ -718,6 +773,7 @@ fn bind(
     mut record: FeatureHistoryState,
     check: Check,
     key: Option<i64>,
+    stated: Option<i64>,
 ) -> FeatureHistoryState {
     let unbound = |reason| Binding::Unbound { reason };
     let Some(&after) = index.first.get(&record.source_index) else {
@@ -737,6 +793,16 @@ fn bind(
     });
     record.state_before = after.checked_sub(1);
     if check == Check::None {
+        // A result wrapper the record names states the body key; the key
+        // states the result body when the state after the feature holds that
+        // one body alone. A key that no live body record has, or that shares
+        // the state with another body, states nothing, and the record keeps
+        // no result key.
+        if let Some(key) =
+            stated.filter(|key| matches!(state.body_keys.as_slice(), [sole] if sole == key))
+        {
+            record.result_key = Some(key);
+        }
         return record;
     }
     let Some(key) = key else {
@@ -1149,6 +1215,18 @@ pub(crate) fn validate(
         } else if bound && record.body_key.is_some() {
             findings.push(format!(
                 "feature history state {} has a body key without a body check",
+                record.id
+            ));
+        }
+        if record.result_key.is_some() && (!bound || body_checked(&record.kind)) {
+            findings.push(format!(
+                "feature history state {} has a result key outside a bound unchecked feature",
+                record.id
+            ));
+        }
+        if record.result_key.is_some() && record.body_key.is_some() {
+            findings.push(format!(
+                "feature history state {} has both a body key and a result key",
                 record.id
             ));
         }

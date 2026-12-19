@@ -84,6 +84,7 @@ fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNo
             slot: body.id.clone(),
             ordinal: 1,
             identifier: 1,
+            stated: false,
         })
         .into_iter()
         .collect::<Vec<_>>();
@@ -94,6 +95,7 @@ fn output_losses(kind: &str, role: Option<Role>, delta_body: bool) -> Vec<LossNo
         slot: body.id.clone(),
         ordinal: 0,
         identifier: 0,
+        stated: false,
     });
     let wrapper = "inventor:native:body#result";
     ir.native

@@ -96,6 +96,7 @@ fn history_body(key: &str, ordinal: u32, consumed: bool, slot: u32) -> HeldBody 
         slot: body(slot).id,
         ordinal,
         identifier: 12,
+        stated: false,
     }
 }
 
@@ -170,6 +171,7 @@ fn bound_history(
         }),
         state_before: after.checked_sub(1),
         body_key,
+        result_key: None,
         binding: Binding::Bound,
     }
 }
@@ -997,4 +999,27 @@ fn a_split_cannot_enter_a_state_older_than_its_predecessors_bound_result() {
     assert!(losses.iter().any(|loss| loss
         .message
         .contains("ordinal conflicts with its timeline boundary")));
+}
+
+#[test]
+fn a_stated_result_body_is_not_charged_as_assumed() {
+    let held = |stated: bool| HeldBody {
+        id: Identity::new("inventor:history-body:nest#h0000").expect("id"),
+        feature: FeatureId::mint("inventor:design:feature#f").expect("id"),
+        role: Role::Result,
+        slot: body(7).id,
+        ordinal: 1,
+        identifier: 12,
+        stated,
+    };
+    let mut losses = Vec::new();
+    charge_unnamed(&held(false), true, true, &mut losses);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        InventorLossCode::FeatureResultBodyAssumed.note("").code
+    );
+    let mut losses = Vec::new();
+    charge_unnamed(&held(true), true, true, &mut losses);
+    assert!(losses.is_empty(), "{losses:?}");
 }

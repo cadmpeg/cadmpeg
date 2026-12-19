@@ -37,6 +37,7 @@ fn record(kind: &str, native: &str, before: Option<u32>, key: Option<i64>) -> Fe
         }),
         state_before: before,
         body_key: key,
+        result_key: None,
         binding: Binding::Bound,
     }
 }
@@ -80,6 +81,37 @@ fn unbound_features_and_a_split_at_the_oldest_state_are_not_requested() {
     let mut outcome = Outcome::default();
     assert!(wants(&[unbound, keyless, oldest], &mut outcome).is_empty());
     assert_eq!(outcome.requested, 0);
+}
+
+#[test]
+fn a_stated_result_key_marks_the_sole_body_request_as_stated() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    let mut stated = record("extrude", "stated", Some(0), None);
+    stated.result_key = Some(9);
+    let records = [stated, record("extrude", "assumed", Some(0), None)];
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9],
+    });
+    index.states.push(IndexedState {
+        state_id: 1,
+        body_keys: vec![9],
+    });
+    let mut requested = Vec::new();
+    let mut outcome = Outcome::default();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    let found = requested
+        .iter()
+        .map(|want| (want.record, want.role, want.key, want.stated))
+        .collect::<Vec<_>>();
+    // Both features hold the sole body of their state; only the feature whose
+    // own record states the key marks the request as stated.
+    assert_eq!(
+        found,
+        [(0, Role::Result, 9, true), (1, Role::Result, 9, false)]
+    );
+    assert_eq!(outcome.requested, 2);
 }
 
 #[test]

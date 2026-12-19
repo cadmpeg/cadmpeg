@@ -527,7 +527,7 @@ fn has_state(ir: &CadIr, member: &Member) -> bool {
 /// or consumes it where the feature's operation does not name it, and the
 /// identifier of its state where no `recorded` state holds it.
 fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
-    if body.role == Role::Result {
+    if body.role == Role::Result && !body.stated {
         losses.push(InventorLossCode::FeatureResultBodyAssumed.note(format!(
             "Feature {} result is read as the sole body {} of naming-bound history state {}.",
             body.feature, body.slot, body.ordinal
