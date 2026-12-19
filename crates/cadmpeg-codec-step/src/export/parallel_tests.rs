@@ -1215,6 +1215,7 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
             imp_reg_id,
         ));
         ir.geometry.faces.push(cadmpeg_ir::topology::Face {
+            non_boundary_wires: Vec::new(),
             id: imp_face_id,
             shell: imp_shell_id,
             surface: bounded_sid,
@@ -1322,6 +1323,7 @@ fn periodic_implicit_outer_seam_ring_and_construction_only_are_byte_identical_be
     });
     let ring_shell_id = ir.geometry.shells[0].id.clone();
     ir.geometry.faces.push(cadmpeg_ir::topology::Face {
+        non_boundary_wires: Vec::new(),
         id: ring_face_id,
         shell: ring_shell_id,
         surface: ring_sf_id,
