@@ -936,6 +936,7 @@ mod synthetic {
             })
             .collect();
         History {
+            dimension_annotations: Vec::new(),
             parameters: vec![
                 parameter(1, "D1", Some("{0F0E-GUID}"), 6.0),
                 parameter(2, "R1", None, 2.0),

@@ -1072,6 +1072,26 @@ impl Projection<'_> {
                 NativeOption::Text(Dimension::Literal(guid)),
             );
         }
+        let annotations = self
+            .history
+            .dimension_annotations
+            .iter()
+            .filter(|annotation| annotation.parameter == at)
+            .map(|annotation| {
+                let mut values = vec![NativeOption::Frame(frame_value(&annotation.plane)?)];
+                for point in annotation.points {
+                    values.push(NativeOption::Point(point3([point[0], point[1], 0.0])?));
+                }
+                Ok(NativeOption::List(values))
+            })
+            .collect::<Result<Vec<_>, CodecError>>()?;
+        let mut native_options = NativeOptions::new();
+        if !annotations.is_empty() {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("alibre:dimension-placements"),
+                NativeOption::List(annotations),
+            );
+        }
         Ok(DesignParameter {
             id: self.parameters[at].clone(),
             scope: self.scope.clone(),
@@ -1089,7 +1109,7 @@ impl Projection<'_> {
             tolerance: None,
             decimals: None,
             comment: None,
-            native_options: BTreeMap::new(),
+            native_options,
             source_settings,
             native_ref: None,
         })
