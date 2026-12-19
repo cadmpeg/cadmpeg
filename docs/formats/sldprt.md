@@ -2780,7 +2780,9 @@ first flag, which a flange of two thicknesses may set, is unread; the pairs
 
 A Convert to Sheet Metal (`moSolidToSheetMetal_c`) writes its bend features
 (`moOneBend_c`) after it, and its parameters in a `moCompSheetmetalFeat_c`
-after them. The parameters lie in the bytes from the object of the conversion
+after them. Each bend is a child of the conversion's feature block and ends with its
+block trailer (67 bytes); the conversion's own block tail and fields follow the
+last bend's trailer. The parameters lie in the bytes from the object of the conversion
 to the next object of a feature that is not a bend or a profile feature. An
 object name that names no feature does not end these bytes. From the end of the
 `moCompSheetmetalFeat_c` declaration, the parameters hold:

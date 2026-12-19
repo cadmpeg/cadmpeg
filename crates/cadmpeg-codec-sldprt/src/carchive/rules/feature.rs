@@ -542,6 +542,18 @@ fn bend_trailer_end(reader: &Reader<'_>, from: usize) -> Option<usize> {
         .map(|at| at + bend_trailer::LEN)
 }
 
+/// The end of the block trailer of a bend that a `moSolidToSheetMetal_c` holds as a block child,
+/// within [`BEND_WINDOW`] bytes of the reader's position.
+pub(crate) fn conversion_bend_end(reader: &Reader<'_>) -> Option<usize> {
+    reader
+        .open
+        .iter()
+        .rev()
+        .nth(1)
+        .filter(|(class, _)| &**class == "moSolidToSheetMetal_c")?;
+    bend_trailer_end(reader, reader.p)
+}
+
 /// Whether the head of a bend's block starts at `at`.
 fn bend_block_headed(reader: &Reader<'_>, at: usize) -> bool {
     BEND_BLOCK_WORDS
@@ -8051,6 +8063,12 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
         && reader.eq(reader.p, &[0x00, 0x00, 0x80, 0x00, 0x08, 0x00, 0x00, 0x00])
     {
         reader.skip(608);
+        return Ok(V::map([("n", count), ("cf", V::from(cf))]));
+    }
+    if let Some(end) = conversion_bend_end(reader) {
+        // A bend of a solid converted to sheet metal ends with its block trailer; the
+        // conversion's own block tail and fields follow.
+        reader.jump(end)?;
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
     let snapshot = reader.snapshot();
