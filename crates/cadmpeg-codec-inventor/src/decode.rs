@@ -1767,7 +1767,7 @@ fn decode_container<'a>(
             )));
         }
         losses.extend(crate::sketch::point_tail::paired_association_loss(
-            &sketch_inventory,
+            unresolved.paired_associations,
         ));
         losses.extend(crate::sketch::curve::native_losses(
             &sketch_inventory.entities,
@@ -2490,6 +2490,8 @@ struct UnresolvedDesign {
     assembly_face_sketches: usize,
     assembly_face_entities: usize,
     assembly_face_constraints: usize,
+    /// State-2 sketch points whose paired operands stay native.
+    paired_associations: usize,
     extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2602,6 +2604,7 @@ fn project_design(
             assembly_face_sketches: sketches.assembly_face_sketches,
             assembly_face_entities: sketches.assembly_face_entities,
             assembly_face_constraints: sketches.assembly_face_constraints,
+            paired_associations: sketches.unprojected_paired,
             extrusion_losses: features.extrusion_losses,
             revolve_losses: features.revolve_losses,
             edge_treatment_losses: features.edge_treatment_losses,

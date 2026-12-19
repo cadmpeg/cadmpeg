@@ -553,6 +553,10 @@ pub(crate) struct SketchProjection {
     pub(crate) assembly_face_sketches: usize,
     pub(crate) assembly_face_entities: usize,
     pub(crate) assembly_face_constraints: usize,
+    /// State-2 points that stay native. Their operands are not two projected
+    /// lines, or one projected line and one projected circle, that both carry
+    /// the stored point.
+    pub(crate) unprojected_paired: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2392,6 +2396,9 @@ pub(crate) fn project(
         previous_constraint_count,
         relations.len(),
     )?;
+    let (paired, unprojected_paired) =
+        project_paired_points(ctx, inventory, &raw_entities, &read_entities)?;
+    relations.extend(paired);
     let native_carrier_conflicts = carrier_conflicts
         .iter()
         .filter(|sketch| closed_sketch_ids.contains(sketch))
@@ -2462,6 +2469,7 @@ pub(crate) fn project(
         assembly_face_sketches: 0,
         assembly_face_entities: 0,
         assembly_face_constraints: 0,
+        unprojected_paired,
     })
 }
 
@@ -2563,6 +2571,16 @@ pub(crate) fn exclude_face_placed(
         .entities
         .retain(|entity| !face_ids.contains(&entity.sketch));
     let face_entities = entities_before - reads.entities.len();
+    // Both constraints of one point share its sketch, so a face exclusion
+    // removes them together. An odd remainder still counts the point.
+    let removed_paired = reads
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            face_ids.contains(&constraint.design.sketch)
+                && paired_point_constraint(&constraint.design.id)
+        })
+        .count();
     let constraints_before = reads.constraints.len();
     reads
         .constraints
@@ -2578,7 +2596,146 @@ pub(crate) fn exclude_face_placed(
     projection.assembly_face_sketches += face_sketches;
     projection.assembly_face_entities += face_entities;
     projection.assembly_face_constraints += face_constraints;
+    projection.unprojected_paired = projection
+        .unprojected_paired
+        .checked_add(removed_paired.div_ceil(2))
+        .ok_or_else(|| CodecError::malformed("Inventor paired association count overflow"))?;
     Ok(())
+}
+
+/// Whether `id` is one of the two coincident constraints stated for a
+/// state-2 point.
+fn paired_point_constraint(id: &SketchConstraintId) -> bool {
+    let text = id.as_str();
+    text.ends_with("-paired-0") || text.ends_with("-paired-1")
+}
+
+/// Coincident constraints for state-2 points that lie on two projected lines,
+/// or on one projected line and one projected circle, and the count of paired
+/// points that stay native.
+fn project_paired_points(
+    ctx: &DecodeContext<'_>,
+    inventory: &SketchInventory,
+    raw_entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    read_entities: &[read::ReadEntity],
+) -> Result<(Vec<read::PendingConstraint>, usize), CodecError> {
+    let by_id = read_entities
+        .iter()
+        .map(|entity| (entity.id.clone(), entity))
+        .collect::<HashMap<_, _>>();
+    let mut pending = Vec::new();
+    let mut unprojected = 0usize;
+    for record in &inventory.entities {
+        let PmDcSketchEntityKind::Point {
+            position,
+            tail: PointTail::Paired(paired),
+            ..
+        } = &record.kind
+        else {
+            continue;
+        };
+        if !emit_paired_point(
+            ctx,
+            record,
+            *position,
+            paired,
+            raw_entities,
+            &by_id,
+            &mut pending,
+        )? {
+            unprojected += 1;
+        }
+    }
+    Ok((pending, unprojected))
+}
+
+fn emit_paired_point(
+    ctx: &DecodeContext<'_>,
+    record: &PmDcSketchEntity,
+    position: [FiniteReal; 2],
+    paired: &PointPairedAssociation,
+    raw_entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+    by_id: &HashMap<SketchEntityId, &read::ReadEntity>,
+    pending: &mut Vec<read::PendingConstraint>,
+) -> Result<bool, CodecError> {
+    let Some(point_id) = entity_id(record) else {
+        return Ok(false);
+    };
+    let Some(point) = by_id.get(&point_id) else {
+        return Ok(false);
+    };
+    if !matches!(point.curve.planar, Some(PlanarCurve::Point(_))) {
+        return Ok(false);
+    }
+    let token = record.identity.segment_token.as_str();
+    let mut curves = [None, None];
+    for (slot, reference) in paired.operands().iter().enumerate() {
+        let Some(ordinal) = reference.record_ordinal() else {
+            return Ok(false);
+        };
+        let Some(raw) = raw_entities.get(&(token, ordinal)).and_then(|found| *found) else {
+            return Ok(false);
+        };
+        let Some(id) = entity_id(raw) else {
+            return Ok(false);
+        };
+        let Some(read) = by_id.get(&id) else {
+            return Ok(false);
+        };
+        if read.sketch != point.sketch || read.id == point.id {
+            return Ok(false);
+        }
+        let Some(curve) = read.curve.planar.as_ref() else {
+            return Ok(false);
+        };
+        if !projected_paired_curve(&raw.kind, curve) {
+            return Ok(false);
+        }
+        curves[slot] = Some((raw, *read));
+    }
+    let [Some((left, left_read)), Some((right, right_read))] = curves else {
+        return Ok(false);
+    };
+    if left_read.id == right_read.id {
+        return Ok(false);
+    }
+    let at = |reference: PmDcReference| resolve_point(token, reference.index(), raw_entities);
+    if !point_tail::on_line_or_circle_pair(position, [&left.kind, &right.kind], at) {
+        return Ok(false);
+    }
+    let mut ids = Vec::new();
+    for slot in 0..2 {
+        let Some(id) = SketchConstraintId::mint(format!(
+            "inventor:design:sketch-constraint#{}-{}-paired-{slot}",
+            record.identity.segment_token, record.identity.record_ordinal
+        ))
+        .ok() else {
+            return Ok(false);
+        };
+        ids.push(id);
+    }
+    ctx.charge_entities(2, "project Inventor sketch constraint")?;
+    for (id, curve) in ids.into_iter().zip([left_read, right_read]) {
+        pending.push(read::PendingConstraint {
+            decision: read::RelationDecision::Coincident([point_id.clone(), curve.id.clone()]),
+            orientation: None,
+            id,
+            sketch: point.sketch.clone(),
+            native_ref: record.id(),
+        });
+    }
+    Ok(true)
+}
+
+fn projected_paired_curve(kind: &PmDcSketchEntityKind, curve: &PlanarCurve) -> bool {
+    matches!(
+        (kind, curve),
+        (PmDcSketchEntityKind::Line { .. }, PlanarCurve::Line { .. })
+            | (
+                PmDcSketchEntityKind::Circle { .. },
+                PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. },
+            )
+    )
 }
 
 /// The loss for construction lines whose stored carrier and endpoints

@@ -79,7 +79,8 @@ pub(crate) enum InventorLossCode {
     SketchDegenerateLineNative,
     /// Distinct line endpoints are read as one position under an assumption of rounding.
     SketchLineEndpointsRoundingAssumed,
-    /// A sketch-point paired association has no neutral relation semantics.
+    /// A state-2 sketch point whose operands are not two projected lines, or
+    /// one projected line and one projected circle, that the stored point lies on.
     SketchPairedAssociationUnprojected,
     /// A projection link names a curve whose source edge does not resolve;
     /// the curve projects as free geometry.
