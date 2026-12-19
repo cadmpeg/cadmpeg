@@ -16,6 +16,7 @@ use crate::nurbs::proc_curve::subset_patch_layout;
 use crate::nurbs::proc_curve::vector_offset_patch_layout;
 use crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition;
 use crate::nurbs::toks::lex_test_span;
+use crate::nurbs::toks::SubtypeTable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 
@@ -94,6 +95,123 @@ fn extrusion_definition_decodes_without_a_solved_surface_cache() {
         assert_eq!(parameter_interval, [-2.0, 3.0]);
         assert_eq!(direction, Vector3::new(40.0, 50.0, 60.0));
         assert_eq!(native_position, Point3::new(70.0, 80.0, 90.0));
+    }
+}
+
+fn revision_extrusion_bytes(
+    int_width: RefWidth,
+    sense_reversed: bool,
+    ranges: RevisionExtrusionRanges,
+) -> Vec<u8> {
+    let mut bytes = vec![0x0f];
+    push_ident(&mut bytes, "cyl_spl_sur");
+    push_int(&mut bytes, 0x04, 21_601, int_width);
+    push_ident(&mut bytes, "intcurve");
+    bytes.push(if sense_reversed { 0x0a } else { 0x0b });
+    bytes.push(0x0f);
+    push_ident(&mut bytes, "exact_int_cur");
+    bytes.extend_from_slice(&curve_block(int_width));
+    bytes.push(0x10);
+    match ranges {
+        RevisionExtrusionRanges::Absent => bytes.extend_from_slice(&[0x0b, 0x0b]),
+        RevisionExtrusionRanges::StartOnly(start) => {
+            bytes.push(0x0a);
+            push_f64(&mut bytes, start);
+            bytes.push(0x0b);
+        }
+        RevisionExtrusionRanges::EndOnly(end) => {
+            bytes.push(0x0b);
+            bytes.push(0x0a);
+            push_f64(&mut bytes, end);
+        }
+        RevisionExtrusionRanges::Present(start, end) => {
+            bytes.push(0x0a);
+            push_f64(&mut bytes, start);
+            bytes.push(0x0a);
+            push_f64(&mut bytes, end);
+        }
+    }
+    push_vector(&mut bytes, [0.0, 0.0, 1.0]);
+    push_position(&mut bytes, [1.0, 2.0, 3.0]);
+    push_int(&mut bytes, 0x15, 0, int_width);
+    bytes.extend_from_slice(&surface_block(int_width));
+    push_f64(&mut bytes, 0.001);
+    for _ in 0..6 {
+        push_int(&mut bytes, 0x04, 0, int_width);
+    }
+    bytes.push(0x0b);
+    bytes.push(0x10);
+    bytes
+}
+
+#[derive(Clone, Copy)]
+enum RevisionExtrusionRanges {
+    Absent,
+    StartOnly(f64),
+    EndOnly(f64),
+    Present(f64, f64),
+}
+
+fn decode_revision_extrusion(
+    int_width: RefWidth,
+    sense_reversed: bool,
+    ranges: RevisionExtrusionRanges,
+) -> Option<crate::nurbs::proc_surface::DecodedProceduralSurface> {
+    let bytes = revision_extrusion_bytes(int_width, sense_reversed, ranges);
+    crate::nurbs::blend::cyl_spl_sur(
+        &lex_test_span(&bytes, int_width).expect("valid revision extrusion fixture"),
+        Some(&SubtypeTable::from_records(&[])),
+    )
+}
+
+#[test]
+fn revision_extrusion_absent_directrix_bounds_inherit_the_sensed_knot_domain() {
+    for int_width in [RefWidth::Four, RefWidth::Eight] {
+        for (sense_reversed, expected) in [(false, [0.0, 1.0]), (true, [-1.0, 0.0])] {
+            let decoded = decode_revision_extrusion(
+                int_width,
+                sense_reversed,
+                RevisionExtrusionRanges::Absent,
+            )
+            .unwrap_or_else(|| {
+                panic!("absent bounds at width {int_width} reversed {sense_reversed}")
+            });
+            assert!(decoded.cache_fit_tolerance().is_some());
+            let (definition, _) = decoded.into_parts();
+            let DecodedProceduralSurfaceDefinition::Extrusion {
+                parameter_interval, ..
+            } = definition
+            else {
+                panic!("expected extrusion definition")
+            };
+            assert_eq!(parameter_interval, expected);
+        }
+        assert!(decode_revision_extrusion(
+            int_width,
+            false,
+            RevisionExtrusionRanges::StartOnly(0.25),
+        )
+        .is_none());
+        assert!(decode_revision_extrusion(
+            int_width,
+            false,
+            RevisionExtrusionRanges::EndOnly(0.75),
+        )
+        .is_none());
+        let decoded = decode_revision_extrusion(
+            int_width,
+            true,
+            RevisionExtrusionRanges::Present(0.25, 0.75),
+        )
+        .unwrap_or_else(|| panic!("present bounds at width {int_width}"));
+        let (definition, _) = decoded.into_parts();
+        let DecodedProceduralSurfaceDefinition::Extrusion {
+            parameter_interval, ..
+        } = definition
+        else {
+            panic!("expected extrusion definition")
+        };
+        assert_eq!(parameter_interval, [0.25, 0.75]);
     }
 }
 
