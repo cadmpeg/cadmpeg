@@ -324,6 +324,9 @@ parameters `offset`, `offsetAll`, `entitiesToOffset`, `offsetDistance`,
 `SUBTRACTION` with the default `offset` has one target body and one or more
 disjoint tool bodies, each present in the rollback state before the feature.
 Each body resolves to the single feature that made it in the rollback history.
+`asVersion` names the FeatureScript version of the feature and does not change
+the operation. A `tools` query that stores a `queryString` together with
+deterministic IDs selects the bodies of those IDs.
 
 ### 3.2 Design projection
 
@@ -1050,6 +1053,14 @@ A circular pattern stores `axis`, `angle`, and `instanceCount`.
 a full turn distributes the instances around the axis without a repeated
 endpoint. With `equalSpace` false, `angle` is the increment between instances.
 `oppositeDirection` reverses the angular sense.
+A pattern or revolve `axis` query that selects one cylindrical face takes the
+axis of that face's cylinder: the stored surface `origin` and `axis` in the
+rollback state before the feature. A revolve that takes its axis from a face
+depends on the rollback producer of that face. A circular `PART` pattern with
+`operationType` `ADD`, a stored `defaultScope` row with the value false and an
+empty `booleanScope` merges into no body, so its instances stay new bodies, as
+with `NEW`. Without a stored `defaultScope` row, the default scope applies and
+the pattern stays unresolved.
 
 Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
 `INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
@@ -1119,7 +1130,9 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 `fillet` stores its edge query in `entities`, with `filletType` `EDGE`,
 `crossSection` `CIRCULAR`, `blendControlType` `RADIUS` or `WIDTH`, and the
 default `radius`. With `isVariable` false, `radius` is the constant radius of
-the edge set.
+the edge set. A constant-radius fillet that states no `crossSection` takes
+`CIRCULAR`, the default of the enumeration, and charges
+`history.fillet-cross-section-assumed`; a variable fillet states it.
 
 With `isVariable` true, `vertexSettings` is an array whose items state
 `vertex` (a query that names one edge end vertex) and `vertexRadius`, and can
