@@ -175,6 +175,10 @@ pub(in crate::decode) fn drilled_hole_from_boundaries(
     ) else {
         return Ok(None);
     };
+    // A table entry that names one surface row twice is one surface, not two.
+    if cylinder_ids[0] == cylinder_ids[1] || cone_ids[0] == cone_ids[1] {
+        return Ok(None);
+    }
     let solved = |surface_id: u32| -> Option<&SolvedSurfaceGeometry> {
         let face = exactly_one(ir.geometry.faces.iter().filter(|face| {
             crate::identity::matches_numbered_identity(

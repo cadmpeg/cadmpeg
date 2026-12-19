@@ -283,7 +283,11 @@ mod boundaries {
     }
 
     fn table() -> crate::feature::entity::FeatureEntityTable {
-        let entries = [11, 12, 13, 14]
+        table_of([11, 12, 13, 14])
+    }
+
+    fn table_of(entity_ids: [u32; 4]) -> crate::feature::entity::FeatureEntityTable {
+        let entries = entity_ids
             .into_iter()
             .map(
                 |entity_id| crate::feature::entity::FeatureEntityTableEntry {
@@ -307,7 +311,7 @@ mod boundaries {
             &std::collections::BTreeSet::new(),
             0,
         )
-        .with_surface_ids([11, 12, 13, 14])
+        .with_surface_ids(entity_ids)
     }
 
     #[test]
@@ -391,7 +395,8 @@ mod boundaries {
     #[test]
     fn a_table_listing_one_cylinder_and_one_cone_twice_gives_no_hole() {
         let (scan, ir) = scene([0.0, 0.0]);
-        let repeated = table().with_surface_ids([11, 11, 13, 13]);
+        let repeated = table_of([11, 11, 13, 13]);
+        assert_eq!(repeated.surface_ids_iter().collect::<Vec<_>>(), [11, 11, 13, 13]);
         assert!(read_hole(&scan, &ir, &repeated).is_none());
     }
 
