@@ -1343,7 +1343,7 @@ anchor = "padding bytes[8] = 0"
 name = "pm_app_default_style_compact"
 kind = "byte"
 section = "10"
-anchor = "Segment major version 10 and below use a 51-byte compact payload"
+anchor = "Segment major versions 11 and below use a 51-byte compact payload"
 size = 51
 
 [[record.field]]
