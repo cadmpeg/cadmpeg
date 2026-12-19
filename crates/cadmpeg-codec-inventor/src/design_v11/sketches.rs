@@ -38,20 +38,20 @@ pub(super) fn project(
         ..
     } = reads;
     let mut losses = Vec::new();
-    let roles = endpoint_roles(&reads.entities);
-    let stored_points = unique_index(reads.entities.iter().filter_map(|entity| {
+    let curves = reads.curve_entities();
+    let roles = endpoint_roles(curves.as_ref());
+    let stored_points = unique_index(curves.iter().filter_map(|entity| {
         if !matches!(entity.curve.planar, Some(PlanarCurve::Point(_))) {
             return None;
         }
         Some(((&entity.sketch, entity.native_ref.as_deref()?), &entity.id))
     }));
-    let mut taken = reads
-        .entities
+    let mut taken = curves
         .iter()
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    let centers = center_roles(&reads.entities, &reads.constraints, tolerance);
+    let centers = center_roles(curves.as_ref(), &reads.constraints, tolerance);
     let projected_edges = reads
         .projected_edges
         .iter()
@@ -136,11 +136,7 @@ pub(super) fn project(
                 )),
             );
         }
-        for entity in reads
-            .entities
-            .iter()
-            .filter(|entity| entity.sketch == source.id)
-        {
+        for entity in curves.iter().filter(|entity| entity.sketch == source.id) {
             ctx.charge_entities(1, "project Inventor v11 sketch entity")?;
             let definition = match &entity.curve.planar {
                 Some(curve) => match entity

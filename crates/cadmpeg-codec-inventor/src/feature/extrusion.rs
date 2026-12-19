@@ -769,7 +769,7 @@ pub(super) fn native_direction_controls(
 
 pub(super) fn profile_loss() -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::InventorLossCode::FeatureExtrusionProfileNative.note(
-        "Extrusion retains its boundary-patch profile selection; the consumed planar sketch has no closed neutral graph.",
+        "Extrusion retains its boundary-patch profile selection; a selected ring does not join a projected curve of the consumed sketch.",
     )
 }
 

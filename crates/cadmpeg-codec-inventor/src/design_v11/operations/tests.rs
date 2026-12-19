@@ -192,10 +192,7 @@ fn project_sketched(
     let key = ir.node.record.clone();
     let sketches = crate::sketch::read::SketchReads {
         sketches,
-        partial_sketches: Vec::new(),
-        entities: Vec::new(),
-        constraints: Vec::new(),
-        projected_edges: Vec::new(),
+        ..crate::sketch::read::SketchReads::EMPTY
     };
     let reads = super::super::Reads {
         sketches: &sketches,

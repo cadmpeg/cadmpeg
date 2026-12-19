@@ -187,7 +187,7 @@ pub(crate) enum InventorLossCode {
     FeatureFaceMatchQualifierAssumed,
     /// Extrusion construction operands remain native.
     FeatureExtrusionOperandsNative,
-    /// An extrusion retains its exact profile selection without a neutral sketch graph.
+    /// An extrusion keeps its boundary-patch profile selection when a selected ring does not join a projected curve.
     FeatureExtrusionProfileNative,
     /// Sheet-metal Cut uses the extrusion operand interpretation.
     FeatureSheetMetalCutLayoutAssumed,

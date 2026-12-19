@@ -2350,6 +2350,15 @@ pub(crate) fn project(
         .iter()
         .map(|sketch| &sketch.id)
         .collect::<HashSet<_>>();
+    let partial_ids = partial_sketches
+        .iter()
+        .map(|sketch| &sketch.id)
+        .collect::<HashSet<_>>();
+    let open_entities = read_entities
+        .iter()
+        .filter(|entity| partial_ids.contains(&entity.sketch))
+        .cloned()
+        .collect::<Vec<_>>();
     let previous_entity_count = read_entities.len();
     read_entities.retain(|entity| closed_sketch_ids.contains(&entity.sketch));
     unresolved_entities = count_removed(
@@ -2462,6 +2471,7 @@ pub(crate) fn project(
             sketches: read_sketches,
             partial_sketches,
             entities: read_entities,
+            open_entities,
             constraints: read_constraints,
             projected_edges,
         },

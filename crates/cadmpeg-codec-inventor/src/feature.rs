@@ -2426,6 +2426,8 @@ pub(crate) struct ProjectionIndex<'a> {
     sketches: HashMap<(&'a str, u32), Option<&'a crate::sketch::PmDcSketch>>,
     sketch_ids: HashMap<&'a str, cadmpeg_ir::design::ids::SketchId>,
     sketches_by_id: HashMap<&'a str, &'a ReadSketch>,
+    /// Open sketches keyed by the native sketch record id.
+    open_sketches: HashMap<&'a str, &'a ReadSketch>,
     neutral_entities: HashMap<&'a str, &'a ReadEntity>,
     /// Sketches with a record that has no neutral entity.
     incomplete_sketches: HashSet<(&'a str, u32)>,
@@ -2454,6 +2456,10 @@ pub(crate) struct ProjectionIndex<'a> {
 pub(crate) struct ProjectedSketches<'a> {
     pub(crate) sketches: &'a [ReadSketch],
     pub(crate) entities: &'a [ReadEntity],
+    /// Sketches whose member list is not a closed neutral graph, and the
+    /// curves that did project on them.
+    pub(crate) open_sketches: &'a [ReadSketch],
+    pub(crate) open_entities: &'a [ReadEntity],
     /// The decoded profile bodies that extrusion profiles resolve through.
     pub(crate) profile_bodies: &'a [profile::ProfileBody],
     pub(crate) result_model: Option<&'a CadIr>,
@@ -2472,6 +2478,8 @@ pub(crate) fn project(
     let ProjectedSketches {
         sketches,
         entities: sketch_entities,
+        open_sketches,
+        open_entities,
         profile_bodies,
         result_model,
         result_states,
@@ -2579,6 +2587,12 @@ pub(crate) fn project(
             record,
         )
     }));
+    let profile_entities = {
+        let mut all = Vec::with_capacity(sketch_entities.len() + open_entities.len());
+        all.extend_from_slice(sketch_entities);
+        all.extend_from_slice(open_entities);
+        all
+    };
     let mut index = ProjectionIndex {
         result_model,
         result_states,
@@ -2650,6 +2664,10 @@ pub(crate) fn project(
             .iter()
             .map(|sketch| (sketch.id.as_str(), sketch))
             .collect(),
+        open_sketches: open_sketches
+            .iter()
+            .filter_map(|sketch| sketch.native_ref.as_deref().map(|native| (native, sketch)))
+            .collect(),
         neutral_entities: sketch_entities
             .iter()
             .map(|entity| (entity.id.as_str(), entity))
@@ -2683,7 +2701,7 @@ pub(crate) fn project(
             &inventory.kernel_entity_links,
             &inventory.entity_style_links,
             &sketch.entities,
-            sketch_entities,
+            &profile_entities,
         ),
         plate_sketches: plate_sketches(inventory, sketch),
         operations: std::cell::RefCell::new(BTreeMap::new()),
@@ -3898,6 +3916,64 @@ impl<'a> BoundaryProfile<'a> {
     }
 }
 
+/// Rings of a zero-value boundary patch on a sketch that has no closed
+/// neutral graph, when every selected wire joins a curve that did project.
+fn open_sketch_regions(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    index: &ProjectionIndex<'_>,
+) -> Option<maps::ProfileRead> {
+    let [participant] = label.participants.references() else {
+        return None;
+    };
+    let token = source.identity.segment_token.as_str();
+    let raw = index
+        .sketches
+        .get(&(token, participant.record_ordinal()?))?
+        .as_ref()?;
+    let neutral = *index.open_sketches.get(raw.id().as_str())?;
+    let boundary = references(source, 1, PmDcFeatureReferenceFamily::BoundaryPatch, index)?;
+    let mut distinct = HashSet::new();
+    if !boundary
+        .references()
+        .iter()
+        .all(|selection| distinct.insert(selection.index()))
+    {
+        return None;
+    }
+    let mut links = Vec::new();
+    let mut inner = Vec::new();
+    for reference in boundary.references() {
+        let property = resolve_property(token, reference.index(), index)?;
+        let PmDcFeaturePropertyKind::ProfileSelection {
+            entity_link,
+            value: 0,
+        } = &property.kind
+        else {
+            return None;
+        };
+        let ordinal = entity_link.index().checked_sub(1)?;
+        if !index.entity_style_links.contains(&(token, ordinal)) {
+            return None;
+        }
+        links.push(ordinal);
+        inner.push(property.header.flags & PROFILE_SELECTION_REGION == 0);
+    }
+    if links.is_empty() {
+        return None;
+    }
+    let ordinal = raw.identity.record_ordinal;
+    let marked = if inner.first() == Some(&false) {
+        index
+            .profiles
+            .material_marked(token, ordinal, neutral, &links, &inner)
+    } else {
+        None
+    };
+    let read = marked.or_else(|| index.profiles.material(token, ordinal, neutral, &links))?;
+    matches!(read, maps::ProfileRead::Regions { .. }).then_some(read)
+}
+
 fn project_extrusion(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -3941,7 +4017,10 @@ fn project_extrusion(
     }
     let profile = match boundary {
         Some(boundary) => boundary.resolve(index),
-        None => native_profile?,
+        None => {
+            let native = native_profile?;
+            open_sketch_regions(source, label, index).unwrap_or(native)
+        }
     };
     let bodies = body_targets(source, slots, op, index);
     let operation = Operation::Extrude {
@@ -6421,6 +6500,7 @@ pub(crate) mod tests {
                 .iter()
                 .map(|sketch| (sketch.id.as_str(), sketch))
                 .collect(),
+            open_sketches: std::collections::HashMap::new(),
             neutral_entities: std::collections::HashMap::new(),
             incomplete_sketches: std::collections::HashSet::new(),
             directions: directions

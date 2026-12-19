@@ -262,6 +262,8 @@ fn thread_projects_native_faces_without_size_or_result_bodies() -> TestResult {
         &ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,

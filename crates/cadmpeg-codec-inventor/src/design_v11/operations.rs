@@ -47,6 +47,7 @@ pub(super) fn project(
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let curves = reads.sketches.curve_entities();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
     let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
     let property_records = properties;
@@ -86,7 +87,7 @@ pub(super) fn project(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
-                entities: &reads.sketches.entities,
+                entities: curves.as_ref(),
                 arrangements: Some(&arrangements),
             },
             reads.nodes,
