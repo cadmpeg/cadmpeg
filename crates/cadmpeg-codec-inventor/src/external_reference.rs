@@ -700,59 +700,36 @@ fn parse_occurrence_record<'a>(
     let header_id = cursor.u32("occurrence id")?;
     let occurrence_key = cursor.u32("occurrence key")?;
     let header_value = cursor.u32("occurrence header value")?;
-    let title_count = cursor.count32("occurrence title marker", 65_536)?;
+    let title_count = cursor.count32("occurrence title", 65_536)?;
     let title = if title_count == 0 {
         None
-    } else if section_version >= 28 && save_year < 2025 {
-        Some(cursor.utf16(ctx, "occurrence title", 65_536)?)
     } else {
         Some(cursor.utf16_counted(ctx, "occurrence title", title_count)?)
     };
     let mut header_name = None;
+    let mut closed_without_sections = false;
     let header_padding_words = if section_version >= 28 {
         let mut header = parse_extended_header(cursor, save_year)?;
         if header.state[1] == 0 {
-            for _ in 0..3 {
-                require_u32(
-                    u32::from(cursor.u16("occurrence name block padding")?),
-                    0,
-                    "occurrence name block padding",
-                )?;
-            }
-            require_u32(
-                cursor.u32("occurrence name block marker")?,
-                u32::MAX,
-                "occurrence name block marker",
-            )?;
-            require_u32(
-                cursor.u32("occurrence name block state")?,
-                0,
-                "occurrence name block state",
-            )?;
-            require_u32(
-                cursor.u32("occurrence name block state")?,
-                0,
-                "occurrence name block state",
-            )?;
-            require_u32(
-                u32::from(cursor.u8("occurrence name block state")?),
-                0,
-                "occurrence name block state",
-            )?;
-            for expected in [1, 2, 2, 1] {
-                require_u32(
-                    cursor.u32("occurrence name block state")?,
-                    expected,
-                    "occurrence name block state",
-                )?;
-            }
-            let units = cursor.count32("occurrence name block length", 65_536)?;
-            header_name = Some(cursor.utf16_counted(ctx, "occurrence name block", units)?);
-            header = parse_extended_header(cursor, save_year)?;
-            if header.state[1] != 1 {
-                return Err(CodecError::Malformed(
-                    "UFRxDoc occurrence name block is followed by a second name block".into(),
-                ));
+            let checkpoint = cursor.view;
+            match parse_name_block(ctx, cursor) {
+                Ok(name) => {
+                    header_name = Some(name);
+                    header = parse_extended_header(cursor, save_year)?;
+                    if header.state[1] != 1 {
+                        return Err(CodecError::Malformed(
+                            "UFRxDoc occurrence name block is followed by a second name block"
+                                .into(),
+                        ));
+                    }
+                }
+                Err(name_error) => {
+                    cursor.view = checkpoint;
+                    if parse_no_section_trailer(ctx, cursor).is_err() {
+                        return Err(name_error);
+                    }
+                    closed_without_sections = true;
+                }
             }
         }
         header.padding_words
@@ -774,10 +751,12 @@ fn parse_occurrence_record<'a>(
         header_id
     };
     let mut join = OccurrenceJoinProperties::default();
-    parse_occurrence_section(ctx, cursor, Some(&mut join))?;
-    parse_occurrence_section(ctx, cursor, None)?;
-    parse_occurrence_settings(ctx, cursor)?;
-    parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
+    if !closed_without_sections {
+        parse_occurrence_section(ctx, cursor, Some(&mut join))?;
+        parse_occurrence_section(ctx, cursor, None)?;
+        parse_occurrence_settings(ctx, cursor)?;
+        parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
+    }
     let record = source
         .child(source.start() + start, source.start() + cursor.position())
         .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
@@ -793,6 +772,76 @@ fn parse_occurrence_record<'a>(
         component_name: join.component_name.into_value(),
         source: record,
     })
+}
+
+/// The name block between the two extended headers of one record.
+fn parse_name_block(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<String, CodecError> {
+    for _ in 0..3 {
+        require_u32(
+            u32::from(cursor.u16("occurrence name block padding")?),
+            0,
+            "occurrence name block padding",
+        )?;
+    }
+    require_u32(
+        cursor.u32("occurrence name block marker")?,
+        u32::MAX,
+        "occurrence name block marker",
+    )?;
+    require_u32(
+        cursor.u32("occurrence name block state")?,
+        0,
+        "occurrence name block state",
+    )?;
+    require_u32(
+        cursor.u32("occurrence name block state")?,
+        0,
+        "occurrence name block state",
+    )?;
+    require_u32(
+        u32::from(cursor.u8("occurrence name block state")?),
+        0,
+        "occurrence name block state",
+    )?;
+    for expected in [1, 2, 2, 1] {
+        require_u32(
+            cursor.u32("occurrence name block state")?,
+            expected,
+            "occurrence name block state",
+        )?;
+    }
+    let units = cursor.count32("occurrence name block length", 65_536)?;
+    cursor.utf16_counted(ctx, "occurrence name block", units)
+}
+
+/// The record ending that replaces the property sections when the extended
+/// header's second state word is 0 and the following bytes are not a name block.
+fn parse_no_section_trailer(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<(), CodecError> {
+    let _member = cursor.u32("occurrence trailer member")?;
+    require_u32(
+        u32::from(cursor.u16("occurrence trailer padding")?),
+        0,
+        "occurrence trailer padding",
+    )?;
+    require_u32(
+        cursor.u32("occurrence trailer marker")?,
+        u32::MAX,
+        "occurrence trailer marker",
+    )?;
+    // The text has no settled role. Reading it fixes the record boundary.
+    let _text = cursor.utf16(ctx, "occurrence trailer text", 65_536)?;
+    require_u32(
+        u32::from(cursor.u8("occurrence trailer end")?),
+        0,
+        "occurrence trailer end",
+    )?;
+    Ok(())
 }
 
 fn parse_occurrence_section(
@@ -1819,7 +1868,7 @@ mod tests {
         assert_eq!(table.occurrences[0].occurrence_id, 9);
         let stop = table.stop.expect("the stop is reported");
         assert_eq!((stop.index, stop.count, stop.offset), (1, 2, second_start));
-        assert!(stop.detail.contains("occurrence title marker"));
+        assert!(stop.detail.contains("occurrence title"));
         assert_eq!(cursor.position(), second_start);
     }
 
@@ -2288,12 +2337,7 @@ mod tests {
         push_u32(bytes, occurrence_id);
         push_u32(bytes, occurrence_key);
         push_u32(bytes, 0);
-        if section_version >= 28 && save_year < 2025 {
-            push_u32(bytes, 1);
-            push_utf16(bytes, title);
-        } else {
-            push_utf16(bytes, title);
-        }
+        push_utf16(bytes, title);
         if section_version >= 28 {
             match name_block {
                 Some(name) => {
@@ -2513,16 +2557,61 @@ mod tests {
     }
 
     #[test]
-    fn a_title_is_counted_once_from_2025_and_twice_before() {
-        for (year, title) in [(2024, "before"), (2025, "current"), (2026, "later")] {
+    fn a_title_count_is_the_code_unit_count_in_every_save_year() {
+        for (year, title) in [(2022, "before"), (2024, "current"), (2025, "later")] {
             let mut bytes = Vec::new();
             push_u32(&mut bytes, 1);
             push_u32(&mut bytes, 0);
             push_occurrence(&mut bytes, 28, year, 9, 17, title);
             let table = parse_table(&bytes, year).expect("the table parses");
             assert!(!table.stopped, "year {year}");
+            assert_eq!(table.end, table.len, "year {year}");
             assert_eq!(table.titles, [Some(title.to_owned())], "year {year}");
         }
+    }
+
+    /// A separately counted title after a marker word is not the record.
+    #[test]
+    fn a_separately_counted_title_does_not_parse() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 17);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 1);
+        push_utf16(&mut bytes, "before");
+        push_extended_header(&mut bytes, 2, [0, 1, 0]);
+        let table = parse_table(&bytes, 2024).expect("a bad record ends the table");
+        assert!(table.stopped);
+        assert!(table.titles.is_empty());
+    }
+
+    #[test]
+    fn a_second_state_word_of_zero_without_a_name_block_ends_the_record() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 4);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_extended_header(&mut bytes, 3, [0, 0, 0]);
+        push_u32(&mut bytes, 0);
+        push_u16(&mut bytes, 0);
+        push_u32(&mut bytes, u32::MAX);
+        push_utf16(&mut bytes, "");
+        bytes.push(0);
+        let end = bytes.len();
+        bytes.push(0xff);
+        let table = parse_table(&bytes, 2023).expect("the trailer record parses");
+        assert!(!table.stopped);
+        assert_eq!(table.end, end);
+        assert_eq!(table.ids, [9]);
+        assert_eq!(table.names, [None]);
+        assert_eq!(table.titles, [None]);
     }
 
     #[test]
