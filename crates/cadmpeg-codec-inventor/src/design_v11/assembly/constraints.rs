@@ -5,8 +5,9 @@
 //! sides name geometry the reader decodes, and the kind's rule holds on the
 //! sides placed in the assembly. A path of one step uses the occurrence
 //! transform. An empty path is the assembly's own geometry. A longer path
-//! composes that transform with one level matrix per later step. An angle
-//! whose path is longer than one step stays native. A constraint that fails
+//! composes that transform with one level matrix per later step. An ordinary
+//! angle uses that placement. An explicit angle whose path is longer than
+//! one step stays native. A constraint that fails
 //! a gate keeps its native record and charges a loss. A suppressed constraint
 //! projects with its picks and no resolved values: its rule need not hold on
 //! the current placement.
@@ -369,8 +370,7 @@ fn project_joint(
     let mut connectors = Vec::with_capacity(2);
     let mut placed = Vec::with_capacity(2);
     for (position, side) in node.sides.iter().enumerate() {
-        let (context, transform) =
-            placed_side(occurrences, root, side, kind).map_err(Failure::Reject)?;
+        let (context, transform) = placed_side(occurrences, root, side).map_err(Failure::Reject)?;
         let turned = node.turned(position);
         let connector =
             connector(side, &context, turned, node.suppressed()).map_err(Failure::Reject)?;
@@ -430,14 +430,13 @@ impl From<Rejection> for Failure {
 ///
 /// An empty path is the assembly's own geometry. A one-step path uses the
 /// occurrence transform and ignores level matrices. A longer path composes
-/// that transform with one matrix per later step, except an angle, which
-/// stays native. The resolved connector value stays in the geometry owner's
-/// coordinates; the placement is used only to check the kind's rule.
+/// that transform with one matrix per later step. The resolved connector
+/// value stays in the geometry owner's coordinates; the placement is used
+/// only to check the kind's rule.
 fn placed_side(
     occurrences: &OccurrenceIndex,
     root: &ProductDefinitionId,
     side: &ConstraintSide<'_>,
-    kind: ProjectedKind,
 ) -> Result<(PickContext, Option<Transform>), Rejection> {
     let path_rejection =
         |reason: String| Rejection::new(InventorLossCode::AssemblyConstraintPathNative, reason);
@@ -449,12 +448,6 @@ fn placed_side(
             }),
             Some(Transform::identity()),
         ));
-    }
-    if side.path.len() > 1 && kind == ProjectedKind::Angle {
-        return Err(path_rejection(format!(
-            "the side names a path of {} steps",
-            side.path.len()
-        )));
     }
     let first = side.path[0];
     let (id, transform) = match occurrences.get(&first) {
@@ -747,8 +740,8 @@ const ZERO_OFFSET_TOLERANCE: f64 = 1e-9;
 /// side order. A plane pair states a coincident joint with opposed planes.
 /// A line pair with a zero offset states concentric axes. Only the side-1
 /// turn bit, or both turn bits, states opposed alignment when the status
-/// byte is zero and each path is one step. A line and a plane state a
-/// coincident joint with the plane first.
+/// byte is zero. A line and a plane state a coincident joint with the plane
+/// first.
 fn mate_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -824,9 +817,10 @@ fn line_plane_pair(
 /// The kind of a mate on two line sides: concentric axes.
 ///
 /// Neither turn bit states no alignment. Only the side-1 turn bit, or both
-/// turn bits, states opposed alignment when the status byte is zero and each
-/// path is one step: the placed directions oppose. A nonzero offset, only
-/// the side-2 turn bit, a nonzero status, or another path stays native.
+/// turn bits, states opposed alignment when the status byte is zero: the
+/// placed directions oppose. An empty path and a longer path use the same
+/// placement. A nonzero offset, only the side-2 turn bit, or a nonzero
+/// status stays native.
 fn line_pair(
     node: &ConstraintNode<'_>,
     placed: &[SidePlacement<'_>; 2],
@@ -851,13 +845,6 @@ fn line_pair(
         return Err(Rejection::new(
             InventorLossCode::AssemblyConstraintOperandsNative,
             "a turned line mate has a nonzero status",
-        )
-        .into());
-    }
-    if turned && placed.iter().any(|(side, _, _)| side.path.len() != 1) {
-        return Err(Rejection::new(
-            InventorLossCode::AssemblyConstraintOperandsNative,
-            "a turned line mate names a path other than one step",
         )
         .into());
     }
@@ -896,11 +883,17 @@ fn explicit_angle(
         .into());
     };
     let value = parameter.value;
+    if node.sides.iter().any(|side| side.path.len() > 1) {
+        return Err(Rejection::new(
+            InventorLossCode::AssemblyConstraintPathNative,
+            "an explicit angle names a path longer than one step",
+        )
+        .into());
+    }
     let mut connectors = Vec::with_capacity(2);
     let mut placed = Vec::with_capacity(3);
     for (position, side) in node.sides.iter().enumerate() {
-        let (context, transform) =
-            placed_side(occurrences, root, side, ProjectedKind::Angle).map_err(Failure::Reject)?;
+        let (context, transform) = placed_side(occurrences, root, side).map_err(Failure::Reject)?;
         if position < 2 {
             let connector =
                 connector(side, &context, false, node.suppressed()).map_err(Failure::Reject)?;
@@ -1561,7 +1554,7 @@ fn motion_joint(
     let mut connectors = Vec::with_capacity(2);
     let mut placed = Vec::with_capacity(2);
     for side in &node.sides {
-        let (context, transform) = placed_side(occurrences, root, side, kind)?;
+        let (context, transform) = placed_side(occurrences, root, side)?;
         connectors.push(frame_connector(side, &context, node.suppressed())?);
         placed.push((side, transform));
     }
@@ -2264,29 +2257,44 @@ mod tests {
             .code
             .to_string()
             .contains("constraint-operands-native"));
-        // A path of more than one step stays native.
+        // A longer path composes its level matrix. An identity level leaves
+        // the agreeing lines opposed after the side-1 turn.
         let mut ir = assembly_ir();
         let mut deep = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
         deep.sides[1].path = vec![2, 9];
-        deep.sides[1].levels = Some(vec![CompactMatrix::try_from_rows(
-            0x8421,
-            0x7bde,
-            [
-                [1.0, 0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0, 0.0],
-                [0.0, 0.0, 1.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-            ],
-        )
-        .expect("identity level")]);
+        deep.sides[1].levels = Some(vec![x_shift_cm(0.0)]);
         let nodes = [deep];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        assert_eq!(joint.kind, JointKind::Concentric);
+        assert_eq!(joint.alignment, Some(Alignment::Opposed));
+        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
+        // A level shift that separates the axes holds no rule.
+        let mut ir = assembly_ir();
+        let mut apart = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
+        apart.sides[1].path = vec![2, 9];
+        apart.sides[1].levels = Some(vec![x_shift_cm(1.0)]);
+        let nodes = [apart];
         let mut losses = Vec::new();
         project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
         assert!(ir.design.features.is_empty());
         assert!(losses[0]
             .code
             .to_string()
-            .contains("constraint-path-native"));
+            .contains("constraint-not-satisfied"));
+        // An empty path is the assembly's own geometry and uses the same rule.
+        let mut ir = assembly_ir();
+        let mut rooted = line_node(KIND_MATE, TURNED_FIRST_FLAG, 0.0);
+        rooted.sides[0].path.clear();
+        let nodes = [rooted];
+        let mut losses = Vec::new();
+        project(&ctx, &mut ir, &nodes, &mut losses).expect("projection");
+        assert!(losses.is_empty(), "{losses:?}");
+        assert_eq!(ir.design.features.len(), 1);
     }
 
     #[test]
@@ -2867,6 +2875,21 @@ mod tests {
         (ir, losses)
     }
 
+    /// A compact matrix that rotates a quarter turn about z, taking +x to +y.
+    fn z_quarter_turn() -> CompactMatrix {
+        CompactMatrix::try_from_rows(
+            0,
+            0,
+            [
+                [0.0, -1.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        )
+        .expect("quarter turn")
+    }
+
     /// A compact matrix that translates by `centimetres` along x.
     fn x_shift_cm(centimetres: f64) -> CompactMatrix {
         CompactMatrix::try_from_rows(
@@ -3007,11 +3030,54 @@ mod tests {
     }
 
     #[test]
-    fn a_longer_angle_path_stays_native() {
-        let mut node = angle_node(0, 0.0, [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]);
-        node.sides[0].path = vec![1, 9];
-        node.sides[0].levels = Some(vec![x_shift_cm(0.0)]);
-        let (ir, losses) = project_nodes(&[node]);
+    fn a_longer_angle_path_uses_the_composed_placement() {
+        // A quarter turn about z takes +x to +y, so a stored angle of 0 holds
+        // only when the level matrix is applied.
+        let mut held = angle_node(0, 0.0, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        held.sides[0].path = vec![1, 9];
+        held.sides[0].levels = Some(vec![z_quarter_turn()]);
+        let (ir, losses) = project_nodes(&[held]);
+        assert!(losses.is_empty(), "{losses:?}");
+        let FeatureOperation::Joint(joint) = &ir.design.features[0].definition.operation else {
+            panic!("joint operation expected")
+        };
+        let JointKind::Angle {
+            angle: Some(Dimension::Literal(angle)),
+            limits: None,
+        } = joint.kind
+        else {
+            panic!("angle joint expected")
+        };
+        assert!(angle.get().abs() < 1e-12);
+        let JointConnector::Direction(first) = &joint.connectors[0] else {
+            panic!("direction connector expected")
+        };
+        let PickContext::Occurrence(path) = first_pick(&first.inputs).context.as_ref().unwrap()
+        else {
+            panic!("occurrence path expected")
+        };
+        assert!(matches!(path.0[1].occurrence, StepRef::Native(_)));
+        assert!(design_errors(&ir).is_empty(), "{:?}", design_errors(&ir));
+        // The same turn against a second +x does not make a stored angle of 0.
+        let mut missed = angle_node(0, 0.0, [1.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+        missed.sides[0].path = vec![1, 9];
+        missed.sides[0].levels = Some(vec![z_quarter_turn()]);
+        let (ir, losses) = project_nodes(&[missed]);
+        assert!(ir.design.features.is_empty());
+        assert!(losses[0]
+            .code
+            .to_string()
+            .contains("constraint-not-satisfied"));
+        // An angle outside one half turn stays native on a longer path.
+        let mut wide = angle_node(
+            0,
+            3.0 * std::f64::consts::FRAC_PI_2,
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, 1.0],
+        );
+        wide.sides[0].path = vec![1, 9];
+        wide.sides[0].levels = Some(vec![x_shift_cm(0.0)]);
+        let (ir, losses) = project_nodes(&[wide]);
         assert!(ir.design.features.is_empty());
         assert!(losses[0]
             .code
