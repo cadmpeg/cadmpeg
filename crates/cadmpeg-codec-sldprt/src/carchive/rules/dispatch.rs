@@ -653,6 +653,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatColorTab_c" => |r| config::featcolortab(r),
         "moSketchBlockMgr_c" => |r| config::sketchblockmgr(r),
         "moCThreadRefMgr_c" => |r| config::threadrefmgr(r),
+        "moDervPartCTRefEntHolder_c" => |r| config::thread_holder(r),
+        "moHoleWizardInfo_c" => |r| feature::hole_wizard_info(r),
         "moPrtExplViewManager_c" => |r| config::explviewmanager(r),
         "moExplViewManager_c" => |r| config::explviewmanager(r),
         "moAssemblyTimings_c" => |r| config::assembly_timings(r),

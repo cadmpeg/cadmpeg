@@ -6142,17 +6142,8 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
     {
         // A from-end target's plane: i32 `-1` after the twelve zero bytes.
         Some(PLANE_BOX_THREE_LEAD + 4)
-    } else if r.eq(r.p, &[0, 0, 1, 0]) {
-        // An in-context plane: fields up to a handle block with three values,
-        // u32 0, the version and twelve zero bytes, then the box.
-        (r.p..r.p + PLANE_CONTEXT_REACH)
-            .find(|&q| {
-                r.zeros(q + 12, 4)
-                    && isver(r, q + 16)
-                    && r.zeros(q + 20, 12)
-                    && box_plane_at(r, q + 32).unwrap_or(false)
-            })
-            .map(|q| q + 32 - r.p)
+    } else if r.eq(r.p, &[0, 0, 1, 0]) || (r.zeros(r.p, 4) && r.eq(r.p + 4, &[0, 0, 1, 0])) {
+        context_plane_box_lead(r)
     } else {
         None
     };
@@ -6468,6 +6459,24 @@ const PLANE_BOX_LIMIT: f64 = 1.0e6;
 /// Whether a box-form plane frame starts at `at`: four non-zero box values,
 /// its flag byte after the box, point and normal, and f64 `1` after the
 /// flag's f64 values.
+/// The bytes from the reader's position to the box of an in-context plane: fields up to a
+/// handle block with three values, u32 `0`, the version and twelve zero bytes, then the box, or
+/// i32 `-1` and the box in a derived part.
+pub(crate) fn context_plane_box_lead(r: &Reader<'_>) -> Option<usize> {
+    (r.p..r.p + PLANE_CONTEXT_REACH).find_map(|q| {
+        if !(r.zeros(q + 12, 4) && isver(r, q + 16) && r.zeros(q + 20, 12)) {
+            return None;
+        }
+        if box_plane_at(r, q + 32).unwrap_or(false) {
+            Some(q + 32 - r.p)
+        } else if r.ffs(q + 32, 4) && box_plane_at(r, q + 36).unwrap_or(false) {
+            Some(q + 36 - r.p)
+        } else {
+            None
+        }
+    })
+}
+
 pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     let flag = at + PLANE_BOX_FRAME;
     if flag >= r.len() || r.byte(flag)? > 1 {
