@@ -419,7 +419,7 @@ fn parse_stream_grammar<'a>(
     } else {
         (
             Vec::new(),
-            parse_levels_of_detail(ctx, &mut cursor, lod_count)?,
+            parse_levels_of_detail(ctx, &mut cursor, lod_count, section_versions[2])?,
         )
     };
 
@@ -1200,7 +1200,11 @@ fn parse_levels_of_detail(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
     count: usize,
+    header_version: u16,
 ) -> Result<Vec<UfrxLevelOfDetail>, CodecError> {
+    // Section-version entry 2 below 13 stores no record terminator, and a
+    // kind-1 member has no trailer. A kind-2 member still ends with one.
+    let framed = header_version >= 13;
     let mut levels = Vec::new();
     for _ in 0..count {
         let prefix = cursor.u8("level-of-detail prefix")?;
@@ -1213,7 +1217,8 @@ fn parse_levels_of_detail(
         let mut members = Vec::new();
         for _ in 0..member_count {
             let occurrence = cursor.utf16(ctx, "level-of-detail occurrence", 65_536)?;
-            let kind = match cursor.u8("level-of-detail member kind")? {
+            let kind_byte = cursor.u8("level-of-detail member kind")?;
+            let kind = match kind_byte {
                 1 => UfrxLevelOfDetailMemberKind::Listed,
                 2 => UfrxLevelOfDetailMemberKind::Nested {
                     state: [
@@ -1228,14 +1233,14 @@ fn parse_levels_of_detail(
                     )));
                 }
             };
-            if cursor.u8("level-of-detail member trailer")? != 0 {
+            if (framed || kind_byte != 1) && cursor.u8("level-of-detail member trailer")? != 0 {
                 return Err(CodecError::Malformed(
                     "UFRxDoc level-of-detail member trailer is nonzero".into(),
                 ));
             }
             members.push(UfrxLevelOfDetailMember { occurrence, kind });
         }
-        if cursor.u8("level-of-detail terminator")? != 0 {
+        if framed && cursor.u8("level-of-detail terminator")? != 0 {
             return Err(CodecError::Malformed(
                 "UFRxDoc level-of-detail terminator is nonzero".into(),
             ));
@@ -1581,7 +1586,7 @@ mod tests {
             push_u16(&mut records, 1);
             push_u32(&mut records, 0);
             records.push(terminator);
-            assert_level_of_detail_malformed(&records, "level-of-detail terminator is nonzero");
+            assert_level_of_detail_malformed(&records, 13, "level-of-detail terminator is nonzero");
         }
     }
 
@@ -1604,12 +1609,34 @@ mod tests {
             }
             records.push(1);
             records.push(0);
-            assert_level_of_detail_malformed(&records, "level-of-detail member trailer is nonzero");
+            assert_level_of_detail_malformed(
+                &records,
+                13,
+                "level-of-detail member trailer is nonzero",
+            );
         }
     }
 
-    fn assert_level_of_detail_malformed(records: &[u8], expected: &str) {
-        let bytes = with_levels_of_detail(11, records);
+    #[test]
+    fn level_of_detail_kind_2_keeps_its_trailer_before_section_version_13() {
+        let mut records = Vec::new();
+        push_u32(&mut records, 1);
+        records.push(2);
+        push_utf16(&mut records, "Reduced");
+        push_u16(&mut records, 2);
+        push_u16(&mut records, 1);
+        push_u32(&mut records, 1);
+        push_utf16(&mut records, "20");
+        records.push(2);
+        push_u16(&mut records, 0);
+        push_u16(&mut records, 0);
+        push_utf16(&mut records, "Master");
+        records.push(4);
+        assert_level_of_detail_malformed(&records, 12, "level-of-detail member trailer is nonzero");
+    }
+
+    fn assert_level_of_detail_malformed(records: &[u8], header_version: u16, expected: &str) {
+        let bytes = with_levels_of_detail_at(11, header_version, records);
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic UFRxDoc fits policy");
@@ -1630,27 +1657,34 @@ mod tests {
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "20");
         bytes.push(first_kind);
-        bytes.push(0);
         push_utf16(&mut bytes, "21");
         bytes.push(2);
         push_u16(&mut bytes, 2);
         push_u16(&mut bytes, 0);
         push_utf16(&mut bytes, "Master");
-        bytes.push(0);
+        // Kind 2 still ends with a trailer when section-version entry 2 is
+        // below 13. The record itself has no terminator.
         bytes.push(0);
         bytes.push(2);
         push_utf16(&mut bytes, "Empty");
         push_u16(&mut bytes, 3);
         push_u16(&mut bytes, 1);
         push_u32(&mut bytes, 0);
-        bytes.push(0);
         bytes
     }
 
     /// Replaces the empty LOD count of a pre-schema-15 fixture with `records`.
     fn with_levels_of_detail(schema: u16, records: &[u8]) -> Vec<u8> {
-        let (mut bytes, invariant_offset) = fixture(schema);
-        let lod_count_offset = invariant_offset + 2 + 4 + 4;
+        with_levels_of_detail_at(schema, if schema == 15 { 16 } else { 12 }, records)
+    }
+
+    fn with_levels_of_detail_at(schema: u16, header_version: u16, records: &[u8]) -> Vec<u8> {
+        let (mut bytes, invariant_offset) =
+            fixture_with_header_version(schema, header_version, true);
+        let mut lod_count_offset = invariant_offset + 2 + 4 + 4;
+        if header_version >= 13 {
+            lod_count_offset += 32;
+        }
         bytes.splice(
             lod_count_offset..lod_count_offset + 4,
             records.iter().copied(),
