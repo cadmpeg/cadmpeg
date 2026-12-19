@@ -5576,6 +5576,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         },
         {
@@ -5627,6 +5630,9 @@
                 "kind": "classified"
               }
             }
+          },
+          "units": {
+            "length": "in"
           }
         },
         {
@@ -6106,7 +6112,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 9.999999999999999e-6
+      "linear": 1e-6
     },
     "units": {
       "angle": "radian",
@@ -6212,7 +6218,19 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_box: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_box: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-tolerance-unmerged",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_box: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       },
       {
@@ -6272,7 +6290,19 @@
             "namespace": "alibre"
           }
         },
-        "message": "component sub3/asm_cylinder: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "component sub3/asm_cylinder: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-tolerance-unmerged",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component sub3/asm_cylinder: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -7289,7 +7319,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "199b6c063f0573317ef80c43050429afa834a90891dbccacf5f434f30d827ef0",
+    "content_digest": "19129677baedf35ce4ae496506998587dbe9f545e73d947badbf02a6bcb29778",
     "decode_digest": "2f8cdd0f10a105ec65eb593271e7e56ee0fead0ea62c981892e622e2393a17e7",
     "file_digests": {},
     "retained_records": {},

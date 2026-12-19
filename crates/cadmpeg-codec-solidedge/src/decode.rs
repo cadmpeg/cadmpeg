@@ -34,6 +34,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
         }),
     );
+    let mut body_keys = std::collections::BTreeMap::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
     if !ctx.container_only() && drawing {
@@ -87,16 +88,6 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 &mut ir,
                 &mut body.losses,
             )?;
-            if design {
-                features::project(
-                    ctx,
-                    &member,
-                    cluster,
-                    &definition,
-                    &mut ir,
-                    &mut body.losses,
-                )?;
-            }
         }
         sheet_metal::complete_scope(&mut ir);
         let displays = match member.stream(parts_lite::STREAM) {
@@ -246,6 +237,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     candidate.native,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
+                body_keys.extend(brep::body_keys(&records, stream));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
@@ -268,6 +260,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             body.losses.push(
                 SolidEdgeLossCode::BodiesPending.note("document has no primary partition stream"),
             );
+        }
+        if let Ok(cluster) = cluster {
+            if design {
+                features::project(
+                    ctx,
+                    &member,
+                    cluster,
+                    &definition,
+                    &body_keys,
+                    &mut ir,
+                    &mut body.losses,
+                )?;
+            }
         }
         let mut layers = dialect::layers();
         for message in cadmpeg_parasolid::push_extras(
