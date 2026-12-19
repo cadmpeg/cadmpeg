@@ -1567,6 +1567,17 @@ fn decode_container<'a>(
             (&mut issue_records, &mut given_up),
             &mut losses,
         )?;
+        unresolved.features = unresolved
+            .features
+            .checked_sub(crate::feature::tagging::non_solid_derived_result_count(
+                &feature_inventory,
+                &step_effects,
+            ))
+            .ok_or_else(|| {
+                CodecError::malformed(
+                    "Inventor non-solid Tagging selection exceeds unresolved feature count",
+                )
+            })?;
         if unresolved.features != 0 {
             losses.push(InventorLossCode::FeatureOperationGraphOpen.note(format!(
                 "{} typed Inventor feature record(s) have an operation graph that is not closed: each is retained as a native record, has no history placement, has a chamfer edge group that is unresolved, or is typed with a native profile or section selection.",
