@@ -684,13 +684,24 @@ fn surface_extent(
     }
 }
 
+/// Slot 23 of a solid extrusion. Index 0 is the single boundary patch in
+/// slot 1. A nonzero slot 23 names that same patch.
+pub(super) fn boundary_patch_is_single_or_repeated(slots: &[crate::pmdc::PmDcReference]) -> bool {
+    let (Some(repeated), Some(profile)) = (slots.get(23), slots.get(1)) else {
+        return false;
+    };
+    repeated.index() == 0 || repeated == profile
+}
+
 pub(super) fn native_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<super::maps::ProfileRead> {
     let slots = source.properties.references();
-    if label.class_id() != super::sheet_cut::CLASS_ID && slots.get(23)? != slots.get(1)? {
+    if label.class_id() != super::sheet_cut::CLASS_ID
+        && !boundary_patch_is_single_or_repeated(slots)
+    {
         return None;
     }
     let [participant] = label.participants.references() else {

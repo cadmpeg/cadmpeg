@@ -3895,7 +3895,7 @@ fn project_extrusion(
 ) -> Option<Result<FeatureResult, CodecError>> {
     let cut = label.class_id() == sheet_cut::CLASS_ID;
     let compact_cut = cut && source.properties.references().len() == 20;
-    if !cut && source.properties.references().get(23)? != source.properties.references().get(1)? {
+    if !cut && !extrusion::boundary_patch_is_single_or_repeated(source.properties.references()) {
         return None;
     }
     let boundary = BoundaryProfile::new(source, label, 1, index);
