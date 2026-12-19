@@ -713,6 +713,39 @@ fn a_region_query_that_lists_one_whole_loop_edge_selects_the_face_inside_the_loo
     }
 }
 
+// The plate with a hole and two curves that touch nothing: a partial arc and a line, both inside
+// the face. Isolated curves do not partition the face, so the whole-loop-edge query still names
+// the plate with its hole.
+#[test]
+fn isolated_curves_inside_the_face_of_a_whole_loop_edge_query_do_not_refuse_it() {
+    let bytes = changed(|response| {
+        let face = plate_face(response, &json!("bottom"), 1);
+        let entities = response["features"][0]["entities"].as_array_mut().unwrap();
+        entities.push(
+            json!({"btType":"BTMSketchCurveSegment-155","entityId":"free-arc",
+            "startParam":0.0,"endParam":1.5 * std::f64::consts::PI,
+            "geometry":{"btType":"BTCurveGeometryCircle-115",
+            "xCenter":0.0075,"yCenter":0.0075,"radius":0.001,"xDir":1.0}}),
+        );
+        entities.push(
+            json!({"btType":"BTMSketchCurveSegment-155","entityId":"free-line",
+            "startParam":0.0,"endParam":0.002,"geometry":{"btType":"BTCurveGeometryLine-117",
+            "pntX":0.001,"pntY":0.0085,"dirX":1.0,"dirY":0.0}}),
+        );
+        replace_query(selected(response), &face);
+    });
+    let result = review::decode(&bytes);
+    let pad = review::design_operation(result.ir(), "raised-plate");
+    let region = &pad["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+    assert_eq!(region["holes"].as_array().unwrap().len(), 1, "{pad}");
+    assert!(
+        has_loss(&result, OnshapeLossCode::RegionBoundaryInferred),
+        "{:?}",
+        result.report().losses
+    );
+    review::validate(result);
+}
+
 // Two queries of one selection: the first names the plate face by its ids, the second stores no
 // id.
 #[test]

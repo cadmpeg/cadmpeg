@@ -659,7 +659,7 @@ fn loop_face(
         .map(|(ring, _)| ring)
         .collect();
     for divider in &topology.open {
-        if !divider_clear(divider, outer, &hole_rings, budget)? {
+        if !divider_clear(divider, topology, outer, &hole_rings, budget)? {
             return Err("the sketch region has an unresolved open divider".into());
         }
     }
@@ -682,14 +682,19 @@ fn loop_face(
     }))
 }
 
-/// Whether an open line stays out of the face between `outer` and its `holes`: it meets the
-/// outer ring only at its own ends and lies outside it, or it lies inside a hole.
+/// Whether an open curve stays out of the face between `outer` and its `holes`: it touches no
+/// other sketch curve, or it is a line that meets the outer ring only at its own ends and lies
+/// outside it, or lies inside a hole.
 fn divider_clear(
     divider: &Edge,
+    topology: &Loops,
     outer: &Ring,
     holes: &[&Ring],
     budget: &mut Budget,
 ) -> Mapping<bool> {
+    if isolated(divider, topology, budget)? {
+        return Ok(true);
+    }
     if text(&divider.geometry, "kind")? != "line" {
         return Ok(false);
     }
