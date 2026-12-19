@@ -374,7 +374,9 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMProtrusionFunction" | "JMCutoutFunction" => OperationFamily::Extrude,
         "JMRevolvedProtrusionFunction" => OperationFamily::Revolve,
         "JMMultiSweepProtrusionFunction" => OperationFamily::Sweep,
+        "JMHelixProtrusionFunction" => OperationFamily::HelicalSweep,
         "JMLoftedProtrusionFunction" => OperationFamily::Loft,
+        "JMScaleBodyFunction" => OperationFamily::TransformBodies,
         "JMHoleFunction" => OperationFamily::Hole,
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
@@ -822,6 +824,7 @@ pub(crate) fn project<'a>(
     snapshot: &DocStreams<'_, 'a>,
     cluster: View<'a>,
     definition: &ProductDefinitionId,
+    body_keys: &BTreeMap<u32, cadmpeg_ir::ids::BodyId>,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -988,11 +991,13 @@ pub(crate) fn project<'a>(
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
+    crate::helix::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
+    crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
     crate::sketches::name_untyped_profiles(&listed, ir);
     let pending = ir
