@@ -821,7 +821,10 @@ fn frame_segment_records<'a>(
                                 match frame_bulk_records(bulk.expanded, tables, registry.version_major, token) {
                                     Ok((mut records, trailer)) => {
                                         streams.add([trailer]);
-                                        if segment.kind == SegmentKind::PmDc {
+                                        if matches!(
+                                            segment.kind,
+                                            SegmentKind::PmDc | SegmentKind::PmBRep
+                                        ) {
                                             remove_class_offsets(ctx, &mut records, registry.version_major)?;
                                         }
                                         RecordFrameState::Framed(records)
@@ -1384,7 +1387,7 @@ mod tests {
     #[test]
     fn class_offset_profile_carriers_reach_their_own_reader() {
         let payload = vec![0x35; 48];
-        for major in [10, 13] {
+        for major in [10, 12, 13] {
             let records = [
                 (crate::kernel::KERNEL_RECORD_TYPE_ID, payload.clone()),
                 ([0x39; 16], vec![0x27; 24]),
@@ -1422,6 +1425,70 @@ mod tests {
             assert_eq!(table.records[0].payload.window(), payload);
             assert_eq!(table.unread.len(), 1);
             assert_eq!(table.unread[0].ordinal, 1);
+        }
+    }
+
+    #[test]
+    fn class_offset_brep_kernel_links_reach_their_own_reader() {
+        const KERNEL_LINK: [u8; 16] = [
+            0x21, 0x75, 0x0f, 0xcc, 0xd1, 0x11, 0x27, 0x80, 0xe3, 0x86, 0x19, 0x96, 0x22, 0x59,
+            0x01, 0x7a,
+        ];
+        // A kernel-entity link of 23 bytes, and the same record with its
+        // class-offset word at offset 6.
+        let mut plain = Vec::new();
+        plain.extend_from_slice(&1u32.to_le_bytes());
+        plain.extend_from_slice(&2u16.to_le_bytes());
+        plain.extend_from_slice(&3u32.to_le_bytes());
+        plain.push(0);
+        plain.extend_from_slice(&0x8000_0001u32.to_le_bytes());
+        plain.extend_from_slice(&4u32.to_le_bytes());
+        plain.extend_from_slice(&24u32.to_le_bytes());
+        let mut marked = Vec::new();
+        marked.extend_from_slice(&plain[..6]);
+        marked.extend_from_slice(&6u32.to_le_bytes());
+        marked.extend_from_slice(&plain[6..]);
+        for major in [10, 12, 13] {
+            let bytes =
+                crate::test_support::test_fixtures::primary_envelope_fixture_with_brep_records(
+                    &crate::test_support::test_fixtures::acis_sphere_kernel_stream(21_800),
+                    &[([0x39; 16], vec![0x27; 24])],
+                    vec![(KERNEL_LINK, marked.clone())],
+                    major,
+                );
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                    .expect("fixture context");
+            let snapshot = CompoundSnapshot::new(&ctx, root).expect("compound fixture");
+            let inventory = RseInventory::build(
+                &ctx,
+                &snapshot,
+                &mut crate::container::streams::Streams::default(),
+            )
+            .expect("RSe fixture");
+            let segment = inventory
+                .segments
+                .iter()
+                .find(|segment| segment.kind == SegmentKind::PmBRep)
+                .expect("B-rep segment");
+            let super::SegmentBulkState::Framed(bulk) = &segment.bulk else {
+                panic!("framed bulk")
+            };
+            let super::RecordFrameState::Framed(table) = &bulk.records else {
+                panic!("framed records")
+            };
+            // The carrier keeps its stored bytes; the kernel-entity link
+            // reads through its derived payload.
+            assert_eq!(table.records.len(), 2, "major {major}");
+            assert_eq!(
+                table.records[0].type_id,
+                crate::kernel::KERNEL_RECORD_TYPE_ID,
+                "major {major}"
+            );
+            assert_eq!(table.records[1].payload.window(), plain.as_slice());
+            assert_eq!(table.records[1].stored().window(), marked.as_slice());
+            assert!(table.unread.is_empty(), "major {major}");
         }
     }
 

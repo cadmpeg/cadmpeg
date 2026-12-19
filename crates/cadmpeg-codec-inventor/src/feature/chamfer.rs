@@ -75,7 +75,7 @@ pub(crate) fn operands<'a>(
     angle: impl Fn(usize) -> Option<Angle>,
 ) -> Result<Operands<'a>, NativeReason> {
     let slots = source.properties.references();
-    // Segment major versions 10 and 13 store no slot-11 result collection.
+    // Segment major versions 10, 12, and 13 store no slot-11 result collection.
     let minimum = if crate::pmdc::class_offsets::stores_class_offsets(source.save_version_major()) {
         11
     } else {

@@ -100,11 +100,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ### KE-04. Carrier schemas between 29 and 38
 
-**Question.** Which header and footer layout do kernel-carrier records of carrier schemas 30 through 37 use?
+**Question.** Which header and footer layout do kernel-carrier records of carrier schemas 30 through 37 use? Which of the two u32 values that the segment-major-12 and segment-major-13 carrier heads store at offsets 10 and 18 is the carrier schema?
 
-**Known.** Carrier schema 29 uses the 22-byte header and the 16-byte footer that states the kernel end. Carrier schema 38 and later use the 14-byte header and the flagged 17-byte or 18-byte footer. `parse_carrier` reads every schema other than 29 with the 14-byte header. A carrier without an ASM or ACIS signature at the selected header end is malformed.
+**Known.** Carrier schema 29 uses the 22-byte header and the 16-byte footer that states the kernel end. Carrier schema 38 and later use the 14-byte header and the flagged 17-byte or 18-byte footer. `parse_carrier` reads every schema other than 29 with the 14-byte header. A carrier without an ASM or ACIS signature at the selected header end is malformed. The active carriers of segment major versions 12 and 13 store a 22-byte head: `header_state:u32`, `header_kind:u16`, a u32 at offset 6 that equals 6, a u32 at offset 10, a u32 at offset 14 that equals 14, and a u32 at offset 18, after which the kernel bytes follow. Version-12 carriers store 29 at offset 10 and 24 at offset 18. Version-13 part carriers store 93 at offset 10 and 30 at offset 18; version-13 assembly carriers store 29 at offset 10 and 30 at offset 18. Every one of these carriers ends with the 16-byte footer that states the kernel end. `parse_carrier` reads the u32 at offset 10 as the schema, so version-13 part carriers select the 14-byte header and fail the signature check, while version-12 carriers and version-13 assembly carriers select the schema-29 layout and read.
 
-**Need.** A carrier of each intermediate schema requires its exact header and footer layout before its geometry transfers.
+**Need.** A carrier of each intermediate schema requires its exact header and footer layout before its geometry transfers. The carrier head of segment major versions 12 and 13 requires a rule that states which stored u32 is the schema and why version-13 part carriers store 93 at offset 10, before their geometry can transfer.
 
 ### KE-05. Untagged naming block in save-format 21100 kernels
 
@@ -280,11 +280,11 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 ### DE-05. Model-root and parameter-table fields
 
-**Question.** What do the model-root flags, the model-root values other than values 3 and 9, the model-root `scale` and `terminal_value`, the parameter-table member list, and the parameter-table suffix encode?
+**Question.** What do the model-root flags, the model-root values other than values 3 and 9, the model-root `scale` and `terminal_value`, the further u32 that the segment-major-12 model root stores after `terminal_value`, the parameter-table member list, and the parameter-table suffix encode?
 
-**Known.** Value 3 references the root's parameter table and value 9 is null or repeats it. Value 12 is 1 in document model roots and 7 in flat-pattern model roots. The member list and the name map contain every parameter of the table and also other records. The suffix is retained by length.
+**Known.** Value 3 references the root's parameter table and value 9 is null or repeats it. In segment major versions 10 and 12, value 4 references the root's parameter table and value 9 is null or repeats it. Value 12 is 1 in document model roots and 7 in flat-pattern model roots. The segment-major-12 model root stores 11 values, four 16-byte identifiers, and four values between its member list and its segment name, then the segment name, the scale, the terminal value, and one further u32 that selects a record of its segment. The member list and the name map contain every parameter of the table and also other records. The suffix is retained by length.
 
-**Need.** The model graph, the flat-pattern definition operands, and the table membership rule must be exact before the flat-pattern model can transfer more than its parameter scope.
+**Need.** The model graph, the flat-pattern definition operands, and the table membership rule must be exact before the flat-pattern model can transfer more than its parameter scope. The further u32 of the segment-major-12 model root requires the role of the record it selects.
 
 ### DE-06. Profile-selection controls and geometry
 
@@ -300,9 +300,9 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Question.** What do content-header stamps encode, and what roles do the scalar pair and the operand references of a state-2 point have?
 
-**Known.** PmDc record decode admits segment major versions 15 through 31. Segments of segment major versions 11, 12, and 14 and of versions above 31 have no record grammar, and their records stay stored bytes. A stamp is −1 or a nonnegative value; nonnegative stamps include values whose hundreds equal the segment major version. A state-2 point has two finite scalars and two entity references. The point position gives its solved coordinates.
+**Known.** PmDc record decode admits segment major versions 10, 12, 13, and 15 through 31. Segment major versions 10, 12, and 13 read through the class-offset word removal of section 12. The table rows that version-12 segments store are admitted for version 12; the inch base unit, hole placement, split Boolean, and symmetric, equal-distance, and horizontal-distance constraint rows remain version 10 only, for lack of version-12 evidence. The version-12 model root stores four values after its identifiers and one further u32 after its terminal value (DE-05). Segments of segment major versions 11 and 14 and of versions above 31 have no record grammar, and their records stay stored bytes. Version-11 documents declare database schema 29 and metadata stream version 6, which the decoder does not read (RS-06), so their segments do not frame. A stamp is −1 or a nonnegative value; nonnegative stamps include values whose hundreds equal the segment major version. A state-2 point has two finite scalars and two entity references. The point position gives its solved coordinates.
 
-**Need.** A stamp requires an exact referent before it can affect transfer. The scalar and operand roles require exact semantics before this association can define a neutral relation.
+**Need.** A stamp requires an exact referent before it can affect transfer. The scalar and operand roles require exact semantics before this association can define a neutral relation. The rows that remain version 10 only require version-12 segments that store them. Version 11 requires the schema-29 registry and metadata version 6 grammars (RS-06). Version 14 requires documents that store it.
 
 ### DE-08. Sheet-metal construction controls
 

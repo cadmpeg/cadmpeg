@@ -511,6 +511,7 @@ pub(crate) fn project_inventory_fixture(
             brep_segment: "PmBRepSegment".into(),
             scale: cadmpeg_ir::scalar::FiniteReal::ZERO,
             terminal_value: 0,
+            trailing_value: None,
         },
         crate::record_identity::RecordTypeId::from_bytes(crate::design::scope::MODEL_ROOT_TYPE),
         source.identity.segment_token.clone(),

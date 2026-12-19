@@ -805,6 +805,7 @@ impl Fixture {
                 brep_segment: "Model".to_owned(),
                 scale: FiniteReal::ONE,
                 terminal_value: 0,
+                trailing_value: None,
             },
             RecordTypeId::from_bytes(crate::design::scope::MODEL_ROOT_TYPE),
             segment(),

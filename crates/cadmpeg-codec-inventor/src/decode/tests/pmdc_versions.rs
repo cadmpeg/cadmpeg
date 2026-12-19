@@ -82,7 +82,7 @@ fn segment_major_versions_25_through_27_read_the_two_stamp_header() {
 
 #[test]
 fn a_pmdc_segment_version_without_a_grammar_reports_its_unread_records() {
-    for version in [11, 12, 14] {
+    for version in [11, 14] {
         let decoded = decode_at(version, &[-1, -1]);
         assert!(parameter_names(&decoded).is_empty(), "version {version}");
         let unread = version_unread_losses(&decoded);

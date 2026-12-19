@@ -2044,7 +2044,7 @@ mod tests {
         let (ctx, source) =
             DecodeContext::from_root_bytes(&parameter, &arena, &DecodePolicy::default())
                 .expect("parameter view");
-        for version in [10, 13] {
+        for version in [10, 12, 13] {
             let parsed = parse_parameter(&ctx, source, version).expect("older parameter parses");
             assert_eq!(parsed.name, "d0");
             assert_eq!(parsed.name_value, 0);
@@ -2063,7 +2063,7 @@ mod tests {
         let (_, source) =
             DecodeContext::from_root_bytes(&literal, &arena, &DecodePolicy::default())
                 .expect("literal view");
-        for version in [10, 13] {
+        for version in [10, 12, 13] {
             let parsed = parse_value_expression(source, version).expect("older literal parses");
             assert!(matches!(
                 parsed.kind,
