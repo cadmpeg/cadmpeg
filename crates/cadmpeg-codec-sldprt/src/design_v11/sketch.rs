@@ -1063,6 +1063,14 @@ fn timeline_sketch<'a>(feature: &Feature, records: &Records<'a>) -> TimelineSket
             let Some(node) = records.node(&feature.id) else {
                 return TimelineSketch::Unread("the sketch feature has no decoded record");
             };
+            // A sketch feature whose points lie in model space is read as a
+            // spatial sketch.
+            if let Some(record) = node
+                .spatial_sketch()
+                .and_then(|id| records.spatial(id)?.record)
+            {
+                return TimelineSketch::Spatial(record);
+            }
             node
         }
         FeatureOperation::Native { .. } => {

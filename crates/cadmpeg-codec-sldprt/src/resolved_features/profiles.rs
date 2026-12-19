@@ -1981,6 +1981,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         &mut plane_bindings,
     );
     let node_positions = NodePositions::new(nodes);
+    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         let classes = cached_context
             .exact
@@ -2108,13 +2109,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
             .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
         {
             let Some((start, feature)) = (|| {
-                let start = names.of(feature).map(|name| name.offset).or_else(|| {
-                    markers_by_feature
-                        .get(feature.id.as_str())?
-                        .iter()
-                        .map(|marker| marker.offset())
-                        .min()
-                })?;
+                let start = names
+                    .of_flat_sketch(feature, &flat_sketches)
+                    .map(|name| name.offset)
+                    .or_else(|| {
+                        markers_by_feature
+                            .get(feature.id.as_str())?
+                            .iter()
+                            .map(|marker| marker.offset())
+                            .min()
+                    })?;
                 Some((start, feature))
             })() else {
                 continue;

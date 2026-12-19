@@ -72,6 +72,7 @@ pub(crate) fn bind_scalar_operands_beside(
     represented_sketches.extend(represented_sketch_features(histories, beside));
     let metadata_ids = history_metadata_ids(histories);
     let features_by_id = crate::records::HistoryFeatures::new(histories);
+    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         for entity in &mut lane.sketch_entities {
             entity.feature_ref = None;
@@ -83,7 +84,12 @@ pub(crate) fn bind_scalar_operands_beside(
             .flat_map(|history| &history.features)
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
             .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
-            .filter_map(|feature| Some((names.of(feature)?.offset, feature.id.as_str())))
+            .filter_map(|feature| {
+                Some((
+                    names.of_flat_sketch(feature, &flat_sketches)?.offset,
+                    feature.id.as_str(),
+                ))
+            })
             .collect::<Vec<_>>();
         starts.sort_unstable_by_key(|left| left.0);
         if histories
