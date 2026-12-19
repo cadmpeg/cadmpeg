@@ -196,9 +196,9 @@ impl<'a> RseRecordFrame<'a> {
 pub(crate) struct RseRecordTable<'a> {
     /// The records that the record grammars read.
     pub(crate) records: Vec<RseRecordFrame<'a>>,
-    /// The `PmDc` records of a segment major version with class-offset words
-    /// that have no class-offset layout. They keep their stored bytes and their
-    /// identity, and no record grammar reads them.
+    /// The `PmDc` and `PmBRep` records of a segment major version with
+    /// class-offset words that have no class-offset layout. They keep their
+    /// stored bytes and their identity, and no record grammar reads them.
     pub(crate) unread: Vec<RseRecordFrame<'a>>,
     pub(crate) stream_trailer: View<'a>,
 }

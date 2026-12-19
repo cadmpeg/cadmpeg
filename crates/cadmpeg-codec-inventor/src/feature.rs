@@ -758,11 +758,13 @@ pub(crate) fn inventory(
         let Some(version) = segment.registry.map(|join| join.version_major) else {
             continue;
         };
-        // The class-offset words of segment major versions 10 and 13 are
-        // removed from `PmDc` records only; other segments of those versions
-        // keep their stored bytes and are not read.
+        // The record framing removes the class-offset words of `PmDc` and
+        // `PmBRep` records of the versions that store them. The records of
+        // the other segment kinds of those versions keep their stored bytes
+        // and are not read.
         if !crate::pmdc::record_version_supported(version)
             || (segment.kind != SegmentKind::PmDc
+                && segment.kind != SegmentKind::PmBRep
                 && crate::pmdc::class_offsets::stores_class_offsets(version))
         {
             continue;
@@ -5022,7 +5024,7 @@ fn project_thicken(
 
 /// The result slots of one feature class: the object collection of segment
 /// major versions from 15, and the body reference that segment major versions
-/// 10 and 13 store in its place.
+/// 10, 12, and 13 store in its place.
 #[derive(Clone, Copy)]
 struct ResultSlots {
     collection: usize,
@@ -5052,7 +5054,7 @@ impl ResultSlots {
     };
 }
 
-/// The result of `source`. In segment major versions 10 and 13 the property
+/// The result of `source`. In segment major versions 10, 12, and 13 the property
 /// vector ends before the result collection, and the body-reference slot
 /// selects the one surface body that the feature changes.
 fn versioned_result(
@@ -6377,7 +6379,7 @@ pub(crate) mod tests {
 
     /// The generated extrusion as a feature record of segment major version
     /// `version` with `slot_count` property slots. From version 15 slot 26 is
-    /// the result collection; in versions 10 and 13 slot 14 is the body
+    /// the result collection; in versions 10, 12, and 13 slot 14 is the body
     /// reference.
     fn generated_extrusion_at(
         version: u8,
@@ -6624,21 +6626,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn segment_major_13_extrusion_reads_its_body_reference_as_the_result() {
-        let (projected, _) = generated_extrusion_at(13, 26, &[4], DecodePolicy::service())
-            .expect("extrusion candidate")
-            .expect("extrusion projection");
-        assert!(matches!(
-            projected,
-            super::operation::Operation::Extrude { .. }
-        ));
-        let (projected, _) = generated_extrusion_at(10, 25, &[4], DecodePolicy::service())
-            .expect("extrusion candidate")
-            .expect("extrusion projection");
-        assert!(matches!(
-            projected,
-            super::operation::Operation::Extrude { .. }
-        ));
+    fn class_offset_major_extrusions_read_their_body_reference_as_the_result() {
+        for (version, slot_count) in [(10, 25), (12, 25), (13, 26)] {
+            let (projected, _) =
+                generated_extrusion_at(version, slot_count, &[4], DecodePolicy::service())
+                    .expect("extrusion candidate")
+                    .expect("extrusion projection");
+            assert!(
+                matches!(projected, super::operation::Operation::Extrude { .. }),
+                "version {version}"
+            );
+        }
         // A vector long enough to hold a result collection is not the
         // body-reference form.
         assert!(generated_extrusion_at(13, 27, &[4], DecodePolicy::service()).is_none());

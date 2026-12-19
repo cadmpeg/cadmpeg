@@ -41,6 +41,7 @@ fn model_root(ordinal: u32, segment_name: &str) -> PmDcModelRoot {
             brep_segment: segment_name.to_owned(),
             scale: cadmpeg_ir::scalar::FiniteReal::ZERO,
             terminal_value: 0,
+            trailing_value: None,
         },
         RecordTypeId::from_bytes(crate::design::scope::MODEL_ROOT_TYPE),
         token(),

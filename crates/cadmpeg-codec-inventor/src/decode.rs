@@ -1276,7 +1276,7 @@ fn decode_container<'a>(
             .sum::<usize>();
         if unread_pmdc_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
-                "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
+                "Retained {unread_pmdc_records} record(s) of PmDc and PmBRep segments of major versions 10, 12, and 13 whose type has no class-offset layout; their stored bytes are not read."
             )));
         }
         let (past_table, unpaged) = container
@@ -1311,7 +1311,7 @@ fn decode_container<'a>(
         }
         if unparsed_derived_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
-                "Retained {unparsed_derived_records} PmDc record(s) of segment major versions 10 and 13 that do not parse without their class-offset words; their stored bytes are not read."
+                "Retained {unparsed_derived_records} record(s) of PmDc and PmBRep segments of major versions 10, 12, and 13 that do not parse without their class-offset words; their stored bytes are not read."
             )));
         }
         for segment in &container.rse.segments {

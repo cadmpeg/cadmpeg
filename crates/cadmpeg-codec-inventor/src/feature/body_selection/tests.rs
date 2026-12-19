@@ -214,6 +214,7 @@ pub(crate) fn root() -> crate::design::scope::PmDcModelRoot {
             brep_segment: "model".into(),
             scale: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite"),
             terminal_value: 0,
+            trailing_value: None,
         },
         crate::record_identity::RecordTypeId::from_bytes([0; 16]),
         cadmpeg_ir::identity_key!("dc"),

@@ -589,7 +589,7 @@ Parameter ownership requires exactly one document model root in the segment, exa
 
 ## 12. Sketches
 
-PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 31. Segment major version 24 uses the content header of version 23 and the sketch point tail of version 25. Segment major versions 26 and 27 use the content header and record forms of version 25. In segment major versions 10 and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. A PmDc segment of any other segment major version has no record grammar. The decoder keeps its records as stored bytes and reports `rse.pmdc-version-unread` with the segment token and the version. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
+PmDc records follow the grammar of this section and sections 11, 13, and 14 in segment major versions 15 through 31. Segment major version 24 uses the content header of version 23 and the sketch point tail of version 25. Segment major versions 26 and 27 use the content header and record forms of version 25. In segment major versions 10, 12, and 13, the record types in the class-offset table below follow the segment-major-15 grammar after their class-offset words are removed. A PmDc segment of any other segment major version has no record grammar. The decoder keeps its records as stored bytes and reports `rse.pmdc-version-unread` with the segment token and the version. In segment major versions 15 through 22, PmDc content records start with this 22-byte header:
 
 ```text
 header_value u32
@@ -614,66 +614,69 @@ source_index u32
 
 Records whose body starts with a state value store no stamps: planar sketches, sketch constraints, features, pattern features, and end-of-features records. A stamp is −1 or a nonnegative value. Model roots and parameter tables, which have no context and source fields, store `flags_extension` after `flags` from version 28.
 
-In PmDc segment major versions 10 and 13, each class layer of a record stores one u32 class-offset word. The value of a class-offset word is its own byte offset in the record payload. The words of a record type occupy fixed positions. A position counts from the payload start, or it is a distance from the payload end to the start of the word. A record without its class-offset words has the segment-major-15 layout of its type. The reference rule of section 4 for segment major versions 15 and below applies.
+In PmDc and PmBRep segment major versions 10, 12, and 13, each class layer of a record stores one u32 class-offset word. The value of a class-offset word is its own byte offset in the record payload. The words of a record type occupy fixed positions. A position counts from the payload start, or it is a distance from the payload end to the start of the word. A record without its class-offset words has the segment-major-15 layout of its type. The reference rule of section 4 for segment major versions 15 and below applies.
 
 | Record type | Versions | Word offsets from the start | Distances from the end |
 |---|---|---|---|
-| `914d8790d011f8d10008cabc0663dc09` feature | 10, 13 | 6, 18, 30, 38, 42 | 8 |
-| `2ba4482bd2115864600074b79b49ebb0` feature label | 10, 13 | 6, 18, 34 | |
-| `24fd418fd211ac6e00082aab32a3dc09` end of features | 10, 13 | 6, 18, 30, 38, 42 | |
-| `28be9a72d111440900084eba32a3dc09`, `297d6392d1113cb9000831bd0663dc09`, `117ccd43d2119658a00021803603c8c9`, `3200aa7dd2112b836000f3a89dccefb0`, `7339fdce7a4e4011bee343897908ba92`, `4a374949d211001d00083bab1b14dc09` enumerations | 10, 13 | 6, 18, 30, 34, 38, 46 | |
-| `2788f278c54dd7be4313b3986039b52e` fillet form | 13 | 6, 18, 30, 34, 38, 46 | |
-| `474d8790d011f8d10008cabc0663dc09` body reference | 10, 13 | 6, 18, 30, 34 | |
-| `42df52ced011d0d20008ccbc0663dc09` work plane | 10, 13 | 6, 18, 30, 34, 38, 46, 58, 62 | |
-| `896cf08ed1113c0460007cb801f31bb0` work axis | 10, 13 | 6, 18, 30, 34, 38, 46, 58, 70 | |
-| `3edf52ced011d0d20008ccbc0663dc09` work point | 10, 13 | 6, 18, 30, 34, 38, 46, 58 | |
-| `1641d6aad211db2c00083eab1b14dc09` fillet edge set | 10, 13 | 6, 18, 30, 34, 38 | |
-| `dae9481bd211dc2c00083eab1b14dc09`, `82695c37d111516b0008a1ba32a3dc09`, `ccb59f50d1114f6b0008a1ba32a3dc09` fillet edge sets, edge item, face item | 10, 13 | 6, 18, 30, 34, 38 | |
-| `21750fccd1112780e38619962259017a` kernel-entity link | 10, 13 | 6 | |
-| `bc204162d2119b0b60006ab760fec3b0`, `f679a7f8d2118f09c0005a9a2378d04f`, `f0cd305cd2113f0d60006ab760fec3b0`, `f6cd305cd2113f0d60006ab760fec3b0` base units | 10, 13 | 6, 10, 30, 34 | |
-| `23009d5fd2118e09c0005a9a2378d04f` dimensionless base unit | 10 | 6, 10, 30, 34 | |
-| `22009d5fd2118e09c0005a9a2378d04f` unitless base unit | 10 | 6, 10, 30 | |
-| `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 10, 13 | 6, 10 | |
+| `914d8790d011f8d10008cabc0663dc09` feature | 10, 12, 13 | 6, 18, 30, 38, 42 | 8 |
+| `2ba4482bd2115864600074b79b49ebb0` feature label | 10, 12, 13 | 6, 18, 34 | |
+| `24fd418fd211ac6e00082aab32a3dc09` end of features | 10, 12, 13 | 6, 18, 30, 38, 42 | |
+| `28be9a72d111440900084eba32a3dc09`, `297d6392d1113cb9000831bd0663dc09`, `117ccd43d2119658a00021803603c8c9`, `3200aa7dd2112b836000f3a89dccefb0`, `7339fdce7a4e4011bee343897908ba92`, `4a374949d211001d00083bab1b14dc09` enumerations | 10, 12, 13 | 6, 18, 30, 34, 38, 46 | |
+| `2788f278c54dd7be4313b3986039b52e` fillet form | 12, 13 | 6, 18, 30, 34, 38, 46 | |
+| `474d8790d011f8d10008cabc0663dc09` body reference | 10, 12, 13 | 6, 18, 30, 34 | |
+| `42df52ced011d0d20008ccbc0663dc09` work plane | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 58, 62 | |
+| `896cf08ed1113c0460007cb801f31bb0` work axis | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 58, 70 | |
+| `3edf52ced011d0d20008ccbc0663dc09` work point | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 58 | |
+| `1641d6aad211db2c00083eab1b14dc09` fillet edge set | 10, 12, 13 | 6, 18, 30, 34, 38 | |
+| `dae9481bd211dc2c00083eab1b14dc09`, `82695c37d111516b0008a1ba32a3dc09`, `ccb59f50d1114f6b0008a1ba32a3dc09` fillet edge sets, edge item, face item | 10, 12, 13 | 6, 18, 30, 34, 38 | |
+| `21750fccd1112780e38619962259017a` kernel-entity link | 10, 12, 13 | 6 | |
+| `bc204162d2119b0b60006ab760fec3b0`, `f0cd305cd2113f0d60006ab760fec3b0`, `f6cd305cd2113f0d60006ab760fec3b0` base units | 10, 12, 13 | 6, 10, 30, 34 | |
+| `f679a7f8d2118f09c0005a9a2378d04f` inch base unit | 10, 13 | 6, 10, 30, 34 | |
+| `23009d5fd2118e09c0005a9a2378d04f` dimensionless base unit | 10, 12 | 6, 10, 30, 34 | |
+| `22009d5fd2118e09c0005a9a2378d04f` unitless base unit | 10, 12 | 6, 10, 30 | |
+| `fd79a7f8d2118f09c0005a9a2378d04f` unit definition | 10, 12, 13 | 6, 10 | |
 | `164d8790d011f8d10008cabc0663dc09` model root | 13 | 6, 18 | 106, 94, 74, 50 |
 | `164d8790d011f8d10008cabc0663dc09` model root | 10 | 6, 18 | 170, 162, 142, 50 |
-| `114d8790d011f8d10008cabc0663dc09` planar sketch | 10, 13 | 6, 18, 30, 38, 42, 46 | 20 |
-| `184d8790d011f8d10008cabc0663dc09` sketch transform | 10, 13 | 6, 18, 30, 34 | |
-| `35df52ced011d0d20008ccbc0663dc09` planar point | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | |
-| `3adf52ced011d0d20008ccbc0663dc09` planar line | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | 36 |
-| `3bdf52ced011d0d20008ccbc0663dc09` planar circle | 10, 13 | 6, 18, 30, 34, 38, 46, 54 | 17 |
-| `154d8790d011f8d10008cabc0663dc09` entity-style link | 10, 13 | 6, 18, 34 | |
-| `3b2477a4d1118f96000826bd0663dc09` profile selection | 10, 13 | 6, 18, 30, 34, 42 | 4 |
-| `514d8790d011f8d10008cabc0663dc09` edge collection | 10, 13 | 6, 18, 30, 34, 38 | |
-| `b1226593d2115359a00021803603c8c9` hole center-point selection | 10, 13 | 6, 18, 30, 34, 38 | |
+| `164d8790d011f8d10008cabc0663dc09` model root | 12 | 6, 18 | 170, 162, 142, 54 |
+| `114d8790d011f8d10008cabc0663dc09` planar sketch | 10, 12, 13 | 6, 18, 30, 38, 42, 46 | 20 |
+| `184d8790d011f8d10008cabc0663dc09` sketch transform | 10, 12, 13 | 6, 18, 30, 34 | |
+| `35df52ced011d0d20008ccbc0663dc09` planar point | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 54 | |
+| `3adf52ced011d0d20008ccbc0663dc09` planar line | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 54 | 36 |
+| `3bdf52ced011d0d20008ccbc0663dc09` planar circle | 10, 12, 13 | 6, 18, 30, 34, 38, 46, 54 | 17 |
+| `154d8790d011f8d10008cabc0663dc09` entity-style link | 10, 12, 13 | 6, 18, 34 | |
+| `3b2477a4d1118f96000826bd0663dc09` profile selection | 10, 12, 13 | 6, 18, 30, 34, 42 | 4 |
+| `514d8790d011f8d10008cabc0663dc09` edge collection | 10, 12, 13 | 6, 18, 30, 34, 38 | |
+| `b1226593d2115359a00021803603c8c9` hole center-point selection | 10, 12, 13 | 6, 18, 30, 34, 38 | |
 | `2c9256724d4d6d709427fd964d84df16` hole placement | 10 | 6, 18, 30, 34 | |
-| `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 13 | 6, 18 | |
-| `264d8790d011f8d10008cabc0663dc09` parameter | 10, 13 | 6, 18, 30, 34, 38 | 32 |
-| `284d8790d011f8d10008cabc0663dc09` Boolean | 10, 13 | 6, 18, 30, 34, 38 | |
+| `634d8790d011f8d10008cabc0663dc09` parameter table | 10, 12, 13 | 6, 18 | |
+| `264d8790d011f8d10008cabc0663dc09` parameter | 10, 12, 13 | 6, 18, 30, 34, 38 | 32 |
+| `284d8790d011f8d10008cabc0663dc09` Boolean | 10, 12, 13 | 6, 18, 30, 34, 38 | |
 | `9f8f2a40d21120e66000aaabc8433cb0` Boolean | 10 | 6, 18, 30, 34, 38 | 4 |
-| `91739422d11107cf000835bd0663dc09` boundary patch | 10, 13 | 6, 18, 30, 34, 38 | |
-| `71f23ed8d2115094a00049803603c8c9` feature dimensions | 10, 13 | 6, 18, 30, 34 | |
-| `b1377779d2116794a00049803603c8c9` feature parameter dimension | 10, 13 | 6 | |
-| `40df52ced011d0d20008ccbc0663dc09` direction | 10, 13 | 6, 18, 30, 34, 38, 46 | 28 |
-| `dfd51dbbd1116e72000817bd0663dc09` RDx variable | 10, 13 | 6, 18, 30, 34, 38 | 12 |
-| `047aa7f8d2118f09c0005a9a2378d04f` value expression | 10, 13 | 6, 14 | |
-| `057aa7f8d2118f09c0005a9a2378d04f` parameter-reference expression | 10 | 6, 14 | |
-| `0c7aa7f8d2118f09c0005a9a2378d04f` unary-minus expression | 10 | 6, 14, 22 | |
-| `087aa7f8d2118f09c0005a9a2378d04f`, `097aa7f8d2118f09c0005a9a2378d04f` multiplication and division expressions | 10 | 6, 14, 22, 30 | |
-| `384853529f445255e1e1dab410eb06c4` polygon | 10 | 6, 18, 30, 34, 38, 46, 54 | |
-| `944d8790d011f8d10008cabc0663dc09`, `954d8790d011f8d10008cabc0663dc09`, `964d8790d011f8d10008cabc0663dc09`, `974d8790d011f8d10008cabc0663dc09`, `984d8790d011f8d10008cabc0663dc09`, `994d8790d011f8d10008cabc0663dc09` coincident, parallel, perpendicular, tangent, horizontal, and vertical constraints | 10, 13 | 6, 18, 30, 38, 46, 50 | |
-| `008c10e1d11102e680006db1e13554c7`, `d07d2c44d11189e680006fb1e13554c7`, `00b71b67d11168e0800066b1e13554c7`, `e096df74d11169e0800066b1e13554c7`, `bf70e821d011d0d20008ccbc0663dc09`, `100a0d59d111cae680006fb1e13554c7` circle-center, equal-radius, radius, diameter, midpoint, and angle constraints | 10, 13 | 6, 18, 30, 38, 46, 50 | |
-| `b07b170fd11196e680006fb1e13554c7`, `107cdd0dd1119ce680006fb1e13554c7`, `e0c281c6d11110e680006eb1e13554c7`, `bc144b4ed211fea4600010b38932edb0`, `1f89dbfbd84778b6b0967285c7ec8bb9` fix, symmetric, equal-length, equal-distance, and polygon-relation constraints | 10 | 6, 18, 30, 38, 46, 50 | |
+| `91739422d11107cf000835bd0663dc09` boundary patch | 10, 12, 13 | 6, 18, 30, 34, 38 | |
+| `71f23ed8d2115094a00049803603c8c9` feature dimensions | 10, 12, 13 | 6, 18, 30, 34 | |
+| `b1377779d2116794a00049803603c8c9` feature parameter dimension | 10, 12, 13 | 6 | |
+| `40df52ced011d0d20008ccbc0663dc09` direction | 10, 12, 13 | 6, 18, 30, 34, 38, 46 | 28 |
+| `dfd51dbbd1116e72000817bd0663dc09` RDx variable | 10, 12, 13 | 6, 18, 30, 34, 38 | 12 |
+| `047aa7f8d2118f09c0005a9a2378d04f` value expression | 10, 12, 13 | 6, 14 | |
+| `057aa7f8d2118f09c0005a9a2378d04f` parameter-reference expression | 10, 12 | 6, 14 | |
+| `0c7aa7f8d2118f09c0005a9a2378d04f` unary-minus expression | 10, 12 | 6, 14, 22 | |
+| `087aa7f8d2118f09c0005a9a2378d04f`, `097aa7f8d2118f09c0005a9a2378d04f` multiplication and division expressions | 10, 12 | 6, 14, 22, 30 | |
+| `384853529f445255e1e1dab410eb06c4` polygon | 10, 12 | 6, 18, 30, 34, 38, 46, 54 | |
+| `944d8790d011f8d10008cabc0663dc09`, `954d8790d011f8d10008cabc0663dc09`, `964d8790d011f8d10008cabc0663dc09`, `974d8790d011f8d10008cabc0663dc09`, `984d8790d011f8d10008cabc0663dc09`, `994d8790d011f8d10008cabc0663dc09` coincident, parallel, perpendicular, tangent, horizontal, and vertical constraints | 10, 12, 13 | 6, 18, 30, 38, 46, 50 | |
+| `008c10e1d11102e680006db1e13554c7`, `d07d2c44d11189e680006fb1e13554c7`, `00b71b67d11168e0800066b1e13554c7`, `e096df74d11169e0800066b1e13554c7`, `bf70e821d011d0d20008ccbc0663dc09`, `100a0d59d111cae680006fb1e13554c7` circle-center, equal-radius, radius, diameter, midpoint, and angle constraints | 10, 12, 13 | 6, 18, 30, 38, 46, 50 | |
+| `b07b170fd11196e680006fb1e13554c7`, `e0c281c6d11110e680006eb1e13554c7`, `1f89dbfbd84778b6b0967285c7ec8bb9` fix, equal-length, and polygon-relation constraints | 10, 12 | 6, 18, 30, 38, 46, 50 | |
+| `107cdd0dd1119ce680006fb1e13554c7`, `bc144b4ed211fea4600010b38932edb0` symmetric and equal-distance constraints | 10 | 6, 18, 30, 38, 46, 50 | |
 | `00c0ac00d1115fe0800066b1e13554c7` horizontal-distance constraint | 10 | 6, 18, 30, 38, 46, 50 | 24 |
-| `40ff8336d1115fe0800066b1e13554c7` vertical-distance constraint | 10, 13 | 6, 18, 30, 38, 46, 50 | 24 |
-| `58850511d211e39560000cb38932edb0` distance dimension | 10, 13 | 6, 18, 30, 38, 46, 50 | 36 |
+| `40ff8336d1115fe0800066b1e13554c7` vertical-distance constraint | 10, 12, 13 | 6, 18, 30, 38, 46, 50 | 24 |
+| `58850511d211e39560000cb38932edb0` distance dimension | 10, 12, 13 | 6, 18, 30, 38, 46, 50 | 36 |
 
 In a content record, the first two class-offset words follow `header_id` and `flags`. In a parameter and an RDx variable, the word at the distance from the end follows `name`. In a direction, it precedes the vector. In a planar sketch, one word precedes `state`, three words follow it, and the word at distance 20 precedes the transform reference. In a planar point, line, or circle, three words precede `entity_flags`, one word precedes the sketch reference, and one word follows it. In a line, the word at distance 36 precedes the carrier vectors; in a circle, the word at distance 17 precedes the center reference. In a profile selection, the word at offset 42 precedes the value byte, and the word at distance 4 follows it. In a `9f8f2a40d21120e66000aaabc8433cb0` Boolean, the word at offset 38 precedes the value byte, and the word at distance 4 follows it. In a feature parameter dimension, the word follows `header_id`. In a base unit, the words at offsets 6 and 10 follow `header_id`, and the words at offsets 30 and 34 follow `factor`; a unitless base unit stores only the word at offset 30 after `factor`. In a sketch constraint, one word precedes `state`, one precedes the group reference, and two precede the parameter reference. In a horizontal-distance or vertical-distance constraint, the word at distance 24 precedes the parameter reference of the distance. In a distance dimension, the word at distance 36 follows the second of the six values. In an entity-style link, the words follow `header_id`, `values`, and `next_reference`. In an expression, the words follow `header_id`, `unit_reference`, and each operand reference of a unary or binary expression.
 
 Some fields of the segment-major-15 layout are not present in these versions. A parameter has no `name_value` field; its name value is 0. An RDx variable has no name value; its two u32 values after `name` are the nominal value and the model value, and its name value is 0. A value expression has no `value_state` field; its state is 0. A Boolean of type `284d8790d011f8d10008cabc0663dc09` or `9f8f2a40d21120e66000aaabc8433cb0` stores no name and no name value: the value byte follows the content header, and the Boolean has an empty name and name value 0. In segment major version 10, a fillet edge set stores the edge-collection, radius, and selection-mode references and no continuity reference. In segment major version 10, a planar sketch stores `count_value` as a u16, and an entity-style link stores `value` and `associative_id` as u16 values. A planar sketch of these versions stores no trailing type-2 list. An extent enumeration stores type value 10. In segment major version 10, a hole-form enumeration stores type value 2. The enumeration values have the segment-major-15 meanings.
 
-In segment major version 10, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then five u32 values. The segment name, the scale, and the terminal value follow as in the segment-major-15 layout. Value 4 is the parameter-table reference, and value 9 is null or repeats it.
+In segment major version 10, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then five u32 values. The segment name, the scale, and the terminal value follow as in the segment-major-15 layout. Value 4 is the parameter-table reference, and value 9 is null or repeats it. In segment major version 12, the model root stores 11 u32 values after its member list, then four 16-byte identifiers, then four u32 values. The segment name, the scale, and the terminal value follow, then one further u32 whose role is not established (DE-05). Value 4 is the parameter-table reference, and value 9 is null or repeats it.
 
-In these versions, a reference counts the stored records of its segment (section 4). A PmDc record of a type or version that the table does not list, or whose listed positions do not hold their own offsets, has no grammar in this specification. Its stored bytes are retained, and a reference to it selects no typed record. A PmBRep record of these versions is not read by the PmDc grammar. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major version 10. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
+In these versions, a reference counts the stored records of its segment (section 4). A PmDc record of a type or version that the table does not list, or whose listed positions do not hold their own offsets, has no grammar in this specification. Its stored bytes are retained, and a reference to it selects no typed record. A PmBRep record of these versions is read through the same word removal; of its types, only the `21750fccd1112780e38619962259017a` kernel-entity link has a table row, and its other records keep their stored bytes. In a feature record, the three words after the content header surround `state`, and the word at distance 8 precedes the final u32 value. An extrusion property vector has 26 slots in segment major version 13 and 25 slots in segment major versions 10 and 12. Slots 0 through 23 have the roles of the segment-major-15 extrusion slots, and slot 14 selects a `474d8790d011f8d10008cabc0663dc09` body-reference record.
 
 In these versions a feature property vector stores no result object collection, and the vector ends before the result slot of section 13. The slot that is null in later versions selects a `474d8790d011f8d10008cabc0663dc09` body-reference record instead. That record is the result of the feature. Every feature of a part selects the same body-reference record.
 
@@ -892,7 +895,7 @@ Types `1990e1b8d311467bc000e39545df724f` and `1790e1b8d311467bc000e39545df724f` 
 
 Type `3200aa7dd2112b836000f3a89dccefb0` stores the chamfer form. It adds the same `type_value:i16` and `value:u16` fields, followed by a zero u32 terminal value.
 
-The part-operation, hole-form, fillet-form, and chamfer-form records use type values 5, 3, 2, and 2 respectively. Extent records use type value 11 from segment major version 15 through 21 and type value 12 from segment major version 22. Section 12 gives the type values of segment major versions 10 and 13. The face-motion mode uses type value 2.
+The part-operation, hole-form, fillet-form, and chamfer-form records use type values 5, 3, 2, and 2 respectively. Extent records use type value 11 from segment major version 15 through 21 and type value 12 from segment major version 22. Section 12 gives the type values of segment major versions 10, 12, and 13. The face-motion mode uses type value 2.
 
 Type `284d8790d011f8d10008cabc0663dc09` adds a counted UTF-16LE name, `name_value:u32`, and a Boolean byte. The Boolean byte is 0 or 1. Types `91739422d11107cf000835bd0663dc09`, `71f23ed8d2115094a00049803603c8c9`, `ae70680ed14a1e86d76248b03c2a96e1`, and `dae9481bd211dc2c00083eab1b14dc09` add one type-2 reference list. They identify a boundary patch, feature dimensions, an object collection, and constant-radius fillet edge sets respectively.
 
