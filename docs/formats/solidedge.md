@@ -1976,6 +1976,43 @@ Model document text occurs in `CLSID_JModelOccurrence`. A text match does
 not establish a persistent view-to-model reference. The decoder keeps
 `drawing.view-model-unread` until the reference chain is established.
 
+The `JPrefPersist` property `JDV_ThirdAngleProjectionOnOff` stores the
+projection-angle preference. Its record starts with a `u32` name byte count,
+a UTF-16LE name and zero padding to that count. The name includes its
+terminator. The following value suffix has this layout:
+
+| Offset | Field |
+|---:|---|
+| 0 | `u32` property identifier |
+| 4 | `u32` property flag |
+| 8 | `u32` value type, `6` for the projection preference |
+| 12 | `u32` value, `0` for first angle and `1` for third angle |
+
+The decoder applies the document preference to working sheets and charges
+`drawing.view-projection-assumed`. A conflicting or invalid preference leaves
+the sheet projection unstated and charges `drawing.view-projection-unread`.
+
+A `CLSID_JDraftTypedRelation` connects a model occurrence to a view through
+class-qualified object references. Its body has this layout:
+
+| Offset | Field |
+|---:|---|
+| 0 | 16 unresolved bytes |
+| 16 | `u32` source object reference |
+| 20 | `u32` target object reference |
+| 24 | 4 unresolved bytes |
+
+A source of class `CLSID_JModelOccurrence` and a target of class
+`CLSID_JDrawingView3d` bind that view to the model occurrence. Repeated
+relations to the same occurrence name one model. Distinct model occurrences
+for one view leave its model binding unresolved.
+
+The `CLSID_JModelOccurrence` body starts with 16 bytes followed by a `u32`
+`JSite` reference at offset 16. The site stream `JSite<ID>/\x01Ole` stores
+the referenced document moniker with the grammar in §9.3. The drawing view
+shows the external product definition for this site. The decoder preserves
+a model binding whose moniker is unread and charges
+`drawing.view-model-unread` for the absent document path.
 ### 14.5 Drawing dimensions
 
 `CLSID_JDim` stores a little-endian u16 type selector at body offset 0.
@@ -1985,6 +2022,18 @@ four-byte shorter prefix.
 
 The dimension numeric base is 156 plus 38 times the u32 reference count
 at body offset 136. Subtract four from both fixed offsets for radius.
+The shortened linear prefix stores the reference count at body offset 116,
+the member reference at 120, and the reference entries from 136. Each entry
+has the same 38-byte size. Its numeric base is 136 plus 38 times the count.
+The decoder selects this prefix when the current prefix count exceeds the
+remaining reference capacity and the shortened prefix has a nonzero bounded
+count and a positive finite measured value. This selection charges
+`drawing.dimension-assumed`. The shortened prefix text-offset locations
+remain unresolved. Its second definition point is an f64 pair at numeric
+base plus 101 and 109. The first definition point uses the anchor pair.
+The decoder retains the second point as native options
+`dimension-end-x` and `dimension-end-y`, in sheet metres.
+
 The measured f64 is at the numeric base. Lengths use metres; angles use
 radians. The secondary f64 is at base plus 89 for linear and angular
 records, and base plus 65 for radius and diameter records. Linear secondary
@@ -2076,9 +2125,9 @@ up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
 Each primary record ends with its u32 model identifier.
-A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
-scalar, length, one flag byte and a model identifier. Its end is start plus
-direction times length. The line has a fixed length. A secondary counted
+A line record has kind `0x67`, origin coordinates, unit direction, start and
+end parameters, one flag byte and a model identifier. Its endpoints are the
+origin plus the unit direction times each parameter. The unsegmented line record has a fixed length. A secondary counted
 sequence follows the primary sequence. Each secondary entry has a curve
 record and two selector bytes. These bytes can resemble extra line scalars
 when the count and entry boundaries are ignored. Secondary line flag 2
@@ -2086,12 +2135,13 @@ selects hidden geometry. The model identifier can name a face for a silhouette.
 
 Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
 radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
-selects a complete curve. Form 6 stores a segment count, one display byte per
-segment, the internal parameter boundaries, and a model identifier. Parameters
-start at zero and end at one turn. Display byte zero selects a drawn segment.
+selects a complete curve. Full conic parameters start at zero and end at one
+turn.
 Kind `0x74` stores the same conic fields, a flag, start and end parameters,
-a flag and a model identifier. Increasing parameters select counterclockwise
-travel. The intermediate parameter selects the circular arc sweep.
+a flag and a model identifier. The conic-header flag selects clockwise
+travel for zero and counterclockwise travel for one. An end parameter across
+the zero-angle boundary is unwrapped in that direction. The intermediate
+parameter selects the circular arc sweep.
 
 Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
 a knot count and expanded double knots. The tail stores an auxiliary double,
@@ -2112,6 +2162,74 @@ The decoder charges an ownership assumption for the direct route. An unknown
 kind ends the readable sequence because its record length is unresolved.
 The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.
+
+The final curve selector precedes the model identifier. Selector 6 replaces
+the identifier with a segment count, display bytes, internal parameter
+boundaries and the identifier. The count is at least two. Display byte zero
+selects a drawn interval. A line uses its
+stored start and end parameters. An arc uses its angular limits. A spline
+uses its active knot interval. Each interval retains its display state. For lines, arcs and splines,
+selector 4 retains the complete curve with an assumed undrawn state under
+`drawing.curve-assumed`.
+Spline intervals use knot insertion at both boundaries and retain their
+polynomial geometry.
+
+An extended prefix ends with a four-byte all-ones sentinel before the curve
+count. When the fixed count cannot fit the remaining bytes, the decoder uses
+the first following sentinel as the assumed count boundary and charges
+`drawing.curve-assumed`. The prefix contents remain unresolved.
+
+When display segments are unread and the base curve record is readable,
+the decoder retains that geometry and record boundary. This fallback charges
+`drawing.curve-segments-unread`.
+
+### 14.7 Drawing annotation text
+
+Offsets in this section are object offsets.
+
+A `CLSID_JTextBox` object is a text box.
+Two `f64` at object offsets 8 and 16 are the x and y of the text box
+in the frame of its sheet, in metres.
+The `u32` at offset 24 is the count of UTF-16LE code units
+of the text, which starts at offset 28 with no terminal NUL. Let `E` be the
+end of the text. The `f64` at `E + 5` and `E + 13` are the width and the
+height of the box in metres.
+
+A `CLSID_JBalloon` object is a balloon.
+The `u16` at offset 65 is its count of UTF-16LE code units
+in the form that has one; the text starts at offset 67, and the count
+includes a terminal NUL. No field that names this form is known. The decoder
+applies offsets 65 and 67 to every balloon and reads a text only when the
+counted units end at a NUL and hold no other NUL. It charges
+`drawing.annotation-assumed` for the form. A balloon whose units do not end
+in this way is not stated, and `drawing.balloon-unread` counts it.
+
+A working sheet names its text boxes and balloons in its reference sequence
+(section 14.2). The decoder states each of them as a note or a balloon on that
+sheet, with the position of a text box. `drawing.annotation-assumed` marks the
+reading of the text and the position. The rotation, text height and leader are
+not read, nor is the position of a balloon.
+
+Text boxes and balloons that reach no working sheet are not stated.
+`drawing.note-unread` and `drawing.balloon-unread` count them, and also report
+a text that does not read.
+
+A background wrapper stores its sheet reference at object offset 8.
+A working sheet can name a `CLSID_JBackgroundSheetWrapper` in its initial
+reference sequence. Its target must be a `JSheet Object`. The decoder adds
+the target sheet's annotation references to those of the working sheet.
+The wrapper prefix supplies no numeric transform. The decoder assumes that
+the background preserves the working sheet frame and charges
+`drawing.annotation-assumed`. An annotation of a background sheet is stated
+once on each working sheet that shows the background. An annotation that more
+than one working sheet lists directly stays counted and is not placed. A layer
+membership list states no sheet ownership.
+
+Property text remains unread as a displayed string. A property expression
+must not be substituted for its evaluated display value. Balloon positions
+and leader endpoints remain unresolved; a pair of finite numbers alone does
+not establish a sheet point.
+
 
 ## 15. Sheet metal
 

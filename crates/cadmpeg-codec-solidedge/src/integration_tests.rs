@@ -1313,6 +1313,8 @@ fn empty_display_stream_reports_unread_state() {
     ));
 }
 
+mod drawings;
+
 mod torus_sheet;
 
 #[test]

@@ -17,11 +17,15 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingSheetDimensionsUnread,
     DrawingContentUnread,
     DrawingCurveUnread,
+    DrawingCurveSegmentsUnread,
     DrawingCurveEdgeUnread,
     DrawingCurveAssumed,
     DrawingCurveOwnerUnread,
     DrawingCurveOwnerAssumed,
 
+    DrawingNoteUnread,
+    DrawingBalloonUnread,
+    DrawingAnnotationAssumed,
     DrawingMemberListUnread,
     DrawingDimensionUnread,
     DrawingDimensionAssumed,
@@ -36,6 +40,7 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingViewXDirectionUnread,
     DrawingViewDerivationUnread,
     DrawingViewProjectionUnread,
+    DrawingViewProjectionAssumed,
     DrawingViewModelUnread,
     DrawingViewOwnerUnread,
     DrawingViewScaleUnread,
@@ -158,6 +163,16 @@ pub(crate) enum SolidEdgeLossCode {
 impl SolidEdgeLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = match self {
+            Self::DrawingNoteUnread => {
+                ("drawing.note-unread", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::DrawingBalloonUnread => (
+                "drawing.balloon-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingAnnotationAssumed => {
+                ("drawing.annotation-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::DrawingDimensionUnread => (
                 "drawing.dimension-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -227,6 +242,10 @@ impl SolidEdgeLossCode {
                 "drawing.view-derivation-unread",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::DrawingViewProjectionAssumed => (
+                "drawing.view-projection-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::DrawingViewProjectionUnread => (
                 "drawing.view-projection-unread",
                 LossTaxonomy::DecodeDiagnostic,
@@ -245,6 +264,10 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::DecodeDiagnostic,
             ),
             Self::DrawingCurveUnread => ("drawing.curve-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveSegmentsUnread => (
+                "drawing.curve-segments-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::DrawingCurveEdgeUnread => {
                 ("drawing.curve-edge-unread", LossTaxonomy::DecodeDiagnostic)
             }
