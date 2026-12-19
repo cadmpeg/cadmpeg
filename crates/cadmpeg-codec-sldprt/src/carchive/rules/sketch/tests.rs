@@ -89,6 +89,41 @@ fn a_named_plane_record_follows_a_reference_plane() {
 }
 
 #[test]
+fn a_named_plane_record_can_follow_a_null_pointer_or_a_converted_entity() {
+    use crate::carchive::reader::Ptr;
+    let object = |class: &str| Ptr::Obj {
+        class: class.into(),
+        value: V::None,
+    };
+    assert!(super::bare_plane_owner(&Ptr::Null));
+    assert!(super::bare_plane_owner(&object("sgExtEnt_c")));
+    assert!(!super::bare_plane_owner(&object("moCompRefPlane_c")));
+}
+
+/// A converted face's handle tail: twelve zero bytes, sixteen further bytes and the three i32
+/// `-12345`.
+fn extent_face_tail() -> Vec<u8> {
+    let mut bytes = vec![0; 12];
+    bytes.push(0x6f);
+    bytes.resize(28, 0);
+    bytes.extend_from_slice(&M12345);
+    bytes
+}
+
+#[test]
+fn a_converted_face_tail_starts_two_bytes_before_the_face_end() {
+    let bytes = extent_face_tail();
+    with_reader(&bytes, |r| {
+        assert!(super::extent_face_tail_at(r, 2));
+        assert!(!super::extent_face_tail_at(r, 0));
+        assert!(!super::extent_face_tail_at(r, 3));
+    });
+    let mut bytes = extent_face_tail();
+    bytes[4] = 1;
+    with_reader(&bytes, |r| assert!(!super::extent_face_tail_at(r, 2)));
+}
+
+#[test]
 fn a_named_plane_record_follows_a_null_pointer() {
     let mut bytes = plane_record_head(0x100);
     bytes[0] = 5;
