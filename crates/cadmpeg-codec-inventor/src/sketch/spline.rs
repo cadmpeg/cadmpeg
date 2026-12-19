@@ -596,6 +596,10 @@ pub(super) fn native_reason(
 /// are centimetres and the projection multiplies them by ten, so `1e-6` cm
 /// is `1e-5` mm.
 const EPS_SPLINE_POINT_ON_CURVE_MM: f64 = 1.0e-5;
+/// Fraction of the knot-domain width used as the finite-difference step.
+const SPLINE_POINT_DIFFERENCE_FRACTION: f64 = 1.0e-6;
+/// Smallest finite-difference step on the spline parameter.
+const SPLINE_POINT_DIFFERENCE_FLOOR: f64 = 1.0e-9;
 
 /// Whether `point` lies on the polynomial spline `curve` within the kernel
 /// linear tolerance. A rational curve has no answer here.
@@ -729,7 +733,7 @@ fn refine_distance(
         let at = polynomial_at(degree, knots, points, lo)?;
         return Some((at.u - target.u).hypot(at.v - target.v));
     }
-    let step = (width * 1.0e-6).max(1.0e-9);
+    let step = (width * SPLINE_POINT_DIFFERENCE_FRACTION).max(SPLINE_POINT_DIFFERENCE_FLOOR);
     let mut t = seed;
     let mut best = None;
     for _ in 0..10 {
