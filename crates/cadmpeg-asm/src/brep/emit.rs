@@ -4912,14 +4912,14 @@ pub(super) fn emit_coedges_dense(
                             ))
                         })?;
                     let extension = match save_format_major {
-                        Some(major) if major > 219 => {
-                            tolerant_coedge_extension(r, 13, ExtensionTail::LongZero)
-                        }
-                        Some(218..=219) => tolerant_coedge_extension(
+                        Some(218..=224) => tolerant_coedge_extension(
                             r,
                             parameter_start + 2,
                             ExtensionTail::RecordEnd,
                         ),
+                        Some(major) if major > 224 => {
+                            tolerant_coedge_extension(r, 13, ExtensionTail::LongZero)
+                        }
                         Some(214 | 216..=217) => match view.chunk(pos, r, parameter_start + 2) {
                             Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
                                 target: (*target >= 0).then_some(*target),

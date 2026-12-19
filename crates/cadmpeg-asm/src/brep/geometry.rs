@@ -292,9 +292,9 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
 /// How the extension fields of a tolerant coedge end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ExtensionTail {
-    /// A LONG zero terminates the extension fields (save format 220 and later).
+    /// A LONG zero terminates the extension fields (save format 225 and later).
     LongZero,
-    /// The record boundary ends the extension fields (save formats 218 and 219).
+    /// The record boundary ends the extension fields (save formats 218 to 224).
     RecordEnd,
 }
 

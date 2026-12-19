@@ -126,17 +126,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which extension fields follow the parameter interval of a `tcoedge` record in kernel streams of save formats 21300 and 21500?
 
-**Known.** `asm.md` §5.2 settles the extension fields of save formats 21400 through 21900 except 21500: save formats 21400, 21600, and 21700 end the record after the parameters and one nullable reference, and save formats 21800 and 21900 store a nullable reference and a LONG selector whose fields end at the record boundary. The `coedge` records of save formats 21300 and 21400 carry no reserved integer, so a `tcoedge` record of those save formats places its parameters at chunks 10 and 11. The extension fields of save formats 21300 and 21500 are unverified; the decoder reads no extension fields at save formats 21300 and 21500, keeps the parameter interval, and reports the unread extension fields with a loss.
+**Known.** `asm.md` §5.2 settles the extension fields of save formats 21400 to 22400 except 21500, and of save format 22500 and later. Save formats 21400, 21600, and 21700 end the record after the parameters and one nullable reference. Save formats 21800 to 22400 store a nullable reference and a LONG selector whose fields end at the record boundary. Save format 22500 and later ends those fields with a terminating LONG zero. The `coedge` records of save formats 21300 and 21400 carry no reserved integer, so a `tcoedge` record of those save formats places its parameters at chunks 10 and 11. The extension fields of save formats 21300 and 21500 are unverified; the decoder reads no extension fields at save formats 21300 and 21500, keeps the parameter interval, and reports the unread extension fields with a loss.
 
 **Need.** A part of save format 21300 or 21500 whose stored solid holds a tolerant coedge. Its record bytes settle whether the record ends after the parameters, after one reference, or after a selector, and the decoder then reads those fields.
-
-### KE-08. Terminating tail of tolerant-coedge extension fields above save format 21900
-
-**Question.** Does a `tcoedge` record of a kernel stream above save format 21900 end its extension fields with a terminating LONG zero, or at the record boundary?
-
-**Known.** `asm.md` §5.2 states that save format 22000 and later append a terminating LONG zero to the extension fields. Stored part-carrier streams of save formats 22100 and 22400 end the extension fields at the record boundary instead: a selector-zero record ends after the selector LONG, and a selector-one record ends with `FALSE, FALSE` after the matching `SUBTYPE_CLOSE`, both in the form `asm.md` §5.2 states for save formats 21800 and 21900. The terminating LONG zero above save format 21900 is unverified. The decoder reads the extension fields only when the stored tail matches the form stated for the stream's save format; otherwise it keeps the parameter interval and reports the unread tail with a loss.
-
-**Need.** A stored solid whose tolerant coedge carries the terminating LONG zero above save format 21900, or the tail rule of the writing product, settles which form each save format writes; the decoder then reads the extension fields of that form.
 
 ## 3. Product structure
 
