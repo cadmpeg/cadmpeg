@@ -44,52 +44,91 @@ fn archive(records: Vec<Record>) -> HashMap<i64, Record> {
         .collect()
 }
 
-#[test]
-fn attributes_hold_the_edge_pairs_of_qualifier_zero() {
-    let archive = archive(vec![
+fn edge_owner(index: usize) -> Record {
+    record(index, "edge", vec![Token::Ref(-1)])
+}
+
+fn vertex_owner(index: usize) -> Record {
+    record(index, "vertex", vec![Token::Ref(-1)])
+}
+
+/// The archive of the state tests: matched attributes on the edge owners 11
+/// and 12 and on the vertex owner 13, and the owner records themselves.
+fn owner_archive() -> HashMap<i64, Record> {
+    archive(vec![
         attribute(4, 11, 9, 29, 0),
         attribute(5, 12, 9, 29, 0),
         attribute(6, 11, 9, 30, 1),
-        record(7, "edge", vec![Token::Ref(-1)]),
-    ]);
-    let attributes = attributes(&archive, 44);
-    assert_eq!(attributes.len(), 2);
-    assert_eq!(attributes[0].pair, (9, 29));
-    assert_eq!(attributes[0].owner, 11);
-    assert_eq!(attributes[0].slot, 4);
-    assert_eq!(attributes[1].owner, 12);
-    assert_eq!(named_slots(&attributes), vec![4, 5, 11, 12]);
-}
-
-/// The state before a treatment: revision 0 of slots 4 and 11, revision 1 of
-/// slot 5, and revision 0 of slot 12. The state after it keeps slots 4, 5, and
-/// 11 and stores slot 12 at revision 3.
-fn states() -> (BTreeMap<i64, i64>, BTreeMap<i64, Option<i64>>) {
-    let before = BTreeMap::from([(4, 0), (5, 1), (11, 0), (12, 0)]);
-    let after = BTreeMap::from([(4, Some(0)), (5, Some(1)), (11, Some(0)), (12, Some(3))]);
-    (before, after)
+        attribute(7, 13, 9, 29, 1),
+        edge_owner(11),
+        edge_owner(12),
+        vertex_owner(13),
+    ])
 }
 
 #[test]
-fn pieces_are_the_edges_that_the_step_after_the_state_removes_or_changes() {
-    let archive = archive(vec![attribute(4, 11, 9, 29, 0), attribute(5, 12, 9, 29, 0)]);
+fn attributes_hold_every_matched_attribute_with_its_qualifier() {
+    let archive = owner_archive();
     let attributes = attributes(&archive, 44);
-    let (before, after) = states();
-    assert_eq!(pieces(&attributes, (9, 29), &before, &after), vec![12]);
-    assert!(pieces(&attributes, (9, 30), &before, &after).is_empty());
-    let unchanged = BTreeMap::from([(11, Some(0)), (12, Some(0))]);
-    assert!(pieces(&attributes, (9, 29), &before, &unchanged).is_empty());
-    let gone = BTreeMap::from([(11, None), (12, None)]);
-    assert_eq!(pieces(&attributes, (9, 29), &before, &gone), vec![11, 12]);
+    assert_eq!(attributes.len(), 4);
+    assert_eq!(attributes[0].pair, (9, 29));
+    assert_eq!(attributes[0].owner, 11);
+    assert_eq!(attributes[0].slot, 4);
+    assert_eq!(attributes[0].qualifier, 0);
+    assert_eq!(attributes[2].pair, (9, 29));
+    assert_eq!(attributes[2].owner, 13);
+    assert_eq!(attributes[2].qualifier, 1);
+    assert_eq!(attributes[3].pair, (9, 30));
+    assert_eq!(attributes[3].owner, 11);
+    assert_eq!(attributes[3].qualifier, 1);
+    assert_eq!(named_slots(&attributes), vec![4, 5, 6, 7, 11, 12, 13]);
+}
+
+type StateRevisions = BTreeMap<i64, i64>;
+type LaterRevisions = BTreeMap<i64, Option<i64>>;
+
+/// The state before a treatment and two states after it: one that removes the
+/// owners 11 and 12, and one that keeps every owner at its revision.
+fn states() -> (StateRevisions, LaterRevisions, LaterRevisions) {
+    let before = BTreeMap::from([(4, 0), (5, 1), (6, 2), (7, 3), (11, 4), (12, 5), (13, 6)]);
+    let removed = BTreeMap::from([(11, None), (12, None), (13, Some(6))]);
+    let kept = BTreeMap::from([(11, Some(4)), (12, Some(5)), (13, Some(6))]);
+    (before, removed, kept)
+}
+
+#[test]
+fn pieces_are_the_edge_owners_that_the_step_after_the_state_removes_or_changes() {
+    let archive = owner_archive();
+    let attributes = attributes(&archive, 44);
+    let (before, removed, kept) = states();
+    // The pair (9, 29) names the edge owners 11 and 12 and the vertex owner
+    // 13; only the edge owners become pieces, and only when the step removes
+    // them.
+    assert_eq!(
+        pieces(&attributes, (9, 29), &archive, &before, &removed),
+        vec![(11, false), (12, false)]
+    );
+    assert!(pieces(&attributes, (9, 29), &archive, &before, &kept).is_empty());
+    // The pair (9, 30) names the edge owner 11 through an attribute whose
+    // qualifier is not zero; the piece carries that assumption.
+    assert_eq!(
+        pieces(&attributes, (9, 30), &archive, &before, &removed),
+        vec![(11, true)]
+    );
+    assert!(pieces(&attributes, (9, 30), &archive, &before, &kept).is_empty());
 }
 
 #[test]
 fn a_pair_whose_attribute_is_not_live_in_the_state_has_no_piece() {
-    let archive = archive(vec![attribute(4, 11, 9, 29, 0)]);
+    let archive = owner_archive();
     let attributes = attributes(&archive, 44);
-    let (_, after) = states();
-    let before = BTreeMap::from([(4, 0), (11, 0)]);
-    assert!(pieces(&attributes, (9, 29), &before, &after).is_empty());
+    let (_, removed, _) = states();
+    // The attribute at slot 4 is not live in this state.
+    let before = BTreeMap::from([(5, 1), (6, 2), (7, 3), (11, 4), (12, 5), (13, 6)]);
+    assert_eq!(
+        pieces(&attributes, (9, 29), &archive, &before, &removed),
+        vec![(12, false)]
+    );
 }
 
 fn edge(index: usize, refs: &[i64]) -> Record {
