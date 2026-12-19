@@ -1721,9 +1721,9 @@ fn decode_container<'a>(
             )));
         }
         if unresolved.display_conflicts != (0, 0) {
-            let (parameters, literals) = unresolved.display_conflicts;
+            let (parameters, _) = unresolved.display_conflicts;
             losses.push(InventorLossCode::ParameterDisplayUnitConflict.note(format!(
-                "Transferred {parameters} Inventor parameter(s) and {literals} expression literal(s) in the document's stated display unit against a unit record that states a different display unit; the document's unit is assumed."
+                "Transferred {parameters} Inventor parameter(s) in the document's stated display unit against a unit record that states a different display unit."
             )));
         }
         losses.extend(crate::sketch::graph_loss(
@@ -1790,7 +1790,7 @@ fn decode_container<'a>(
             &sketch_inventory.constraints,
         ));
         losses.extend(crate::sketch::spline::point_relation_loss(
-            &sketch_inventory.constraints,
+            unresolved.native_spline_points,
         ));
         // A property set whose stream does not read is given up; an issue
         // of a set that reads keeps the set.
@@ -2498,8 +2498,9 @@ struct UnresolvedDesign {
     /// Parameters and expression literals rendered in a display unit no
     /// settled document statement gives, as (parameters, literal uses).
     display_assumed: (usize, usize),
-    /// Parameters and expression literals rendered in the document's stated
-    /// display unit against a unit record that states another.
+    /// Parameters rendered in the document unit against a unit record that
+    /// states another display unit, as (parameters, literal uses). Expression
+    /// literals are not counted.
     display_conflicts: (usize, usize),
     sketches: usize,
     sketch_entities: usize,
@@ -2526,6 +2527,9 @@ struct UnresolvedDesign {
     assembly_face_constraints: usize,
     /// State-2 sketch points whose paired operands stay native.
     paired_associations: usize,
+    /// Spline-point relations whose spline did not resolve, or whose point
+    /// does not lie on the resolved polynomial curve.
+    native_spline_points: usize,
     extrusion_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     revolve_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     edge_treatment_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -2641,6 +2645,7 @@ fn project_design(
             assembly_face_entities: sketches.assembly_face_entities,
             assembly_face_constraints: sketches.assembly_face_constraints,
             paired_associations: sketches.unprojected_paired,
+            native_spline_points: sketches.native_spline_points,
             extrusion_losses: features.extrusion_losses,
             revolve_losses: features.revolve_losses,
             edge_treatment_losses: features.edge_treatment_losses,

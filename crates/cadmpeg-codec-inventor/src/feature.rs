@@ -2082,6 +2082,10 @@ const EXTRUSION_CLASS_ID: ClassId = ClassId(NativeBytes::new([
 const SURFACE_EXTRUSION_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xf0, 0xa4, 0x97, 0xe5, 0xd4, 0x11, 0xd8, 0x84, 0x10, 0x00, 0xfa, 0xa5, 0xbb, 0xa6, 0x47, 0xb5,
 ]));
+/// Feature-label class of a rectangular pattern.
+const RECTANGULAR_PATTERN_CLASS_ID: ClassId = ClassId(NativeBytes::new([
+    0xda, 0xc2, 0x7a, 0x76, 0xd2, 0x11, 0x0d, 0x2e, 0x60, 0x00, 0x2a, 0xab, 0x01, 0xf3, 0x1b, 0xb0,
+]));
 const FILLET_CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0xdc, 0x15, 0xf7, 0xf1, 0xd1, 0x11, 0x42, 0x05, 0x00, 0x08, 0x30, 0xb0, 0x05, 0x24, 0xdc, 0x09,
 ]));
@@ -2768,6 +2772,14 @@ pub(crate) fn project(
             continue;
         }
         let mut label = label_of(feature.identity.record_ordinal);
+        // A generated instance of a rectangular surface-extrusion pattern is
+        // not a browser node. The pattern states the operation.
+        if history.placement(feature.identity.record_ordinal).is_none()
+            && surface_extrusion_occurrence(feature, label, inventory, &label_of, &index)
+        {
+            neutral += 1;
+            continue;
+        }
         if label.is_some_and(|label| native_kind(Some(label.class_id())) == "BendPart") {
             match bend_part::options(feature, &index)? {
                 Ok(options) => {
@@ -3895,7 +3907,7 @@ fn project_extrusion(
 ) -> Option<Result<FeatureResult, CodecError>> {
     let cut = label.class_id() == sheet_cut::CLASS_ID;
     let compact_cut = cut && source.properties.references().len() == 20;
-    if !cut && source.properties.references().get(23)? != source.properties.references().get(1)? {
+    if !cut && !extrusion::boundary_patch_is_single_or_repeated(source.properties.references()) {
         return None;
     }
     let boundary = BoundaryProfile::new(source, label, 1, index);
@@ -3976,6 +3988,110 @@ const SURFACE_EXTRUSION_NULL_SLOTS: [usize; 4] = [8, 9, 12, 26];
 /// Slots that hold the start face of a from-to surface extrusion. Every other
 /// extent leaves them null.
 const SURFACE_EXTRUSION_START_FACE_SLOTS: [usize; 2] = [10, 17];
+
+/// Content-header flags of a generated surface-extrusion instance.
+/// `0x6604` is `0x6200` with the suppression bit and one further bit set.
+/// Those extra bits have no separate reading.
+const SURFACE_EXTRUSION_OCCURRENCE_FLAGS: [u32; 2] = [0x0000_6200, 0x0000_6604];
+
+/// A generated instance of a rectangular pattern of a surface extrusion.
+///
+/// The pattern label lists the record, slot 1 names a seed's source index,
+/// and slot 2 names the pattern's source index. The record is not itself a
+/// history feature. A browser-placed copy and a mirror-owned copy do not match.
+fn surface_extrusion_occurrence<'a>(
+    feature: &PmDcFeature,
+    label: Option<&PmDcFeatureLabel>,
+    inventory: &FeatureInventory,
+    label_of: &impl Fn(u32) -> Option<&'a PmDcFeatureLabel>,
+    index: &ProjectionIndex<'_>,
+) -> bool {
+    let Some(label) = label else {
+        return false;
+    };
+    let references = feature.properties.references();
+    if label.class_id() != SURFACE_EXTRUSION_CLASS_ID
+        || !label.participants.references().is_empty()
+        || feature.value != 0
+        || !matches!(feature.outline_value, 3 | 4 | 9)
+        || !SURFACE_EXTRUSION_OCCURRENCE_FLAGS.contains(&feature.header.flags)
+        || feature.properties.marker() != 2
+        || !matches!(
+            feature.properties.metadata(),
+            Some(&crate::pmdc::PmDcListMetadata::U32([4, second]))
+                if second == 0 || second == 16
+        )
+        || references.len() != 4
+        || references
+            .iter()
+            .any(|reference| !reference.qualified() || reference.index() == 0)
+    {
+        return false;
+    }
+    let mut words = [0_u32; 3];
+    for (slot, word) in words.iter_mut().enumerate() {
+        let Some(PmDcFeaturePropertyKind::RdxVariable {
+            name_value: 0,
+            nominal_value,
+            model_value,
+            ..
+        }) = slot_property(feature, slot, index).map(|property| &property.kind)
+        else {
+            return false;
+        };
+        if nominal_value != model_value {
+            return false;
+        }
+        *word = *nominal_value;
+    }
+    let Some(PmDcFeaturePropertyKind::SurfaceBody { body }) =
+        slot_property(feature, 3, index).map(|property| &property.kind)
+    else {
+        return false;
+    };
+    if body.qualified() || body.index() == 0 {
+        return false;
+    }
+    let [_, seed_index, owner_index] = words;
+    let token = feature.identity.segment_token.as_str();
+    inventory.pattern_features.iter().any(|pattern| {
+        pattern.identity.segment_token.as_str() == token
+            && pattern.header.source_index == owner_index
+            && pattern.header.source_index != 0
+            && label_of(pattern.identity.record_ordinal).is_some_and(|pattern_label| {
+                pattern_label.class_id() == RECTANGULAR_PATTERN_CLASS_ID
+                    && pattern_label
+                        .participants
+                        .references()
+                        .iter()
+                        .any(|reference| {
+                            reference.record_ordinal() == Some(feature.identity.record_ordinal)
+                        })
+            })
+            && pattern.participants.references().iter().any(|reference| {
+                reference.record_ordinal().is_some_and(|ordinal| {
+                    record_source_index(inventory, token, ordinal) == Some(seed_index)
+                })
+            })
+    })
+}
+
+/// Source index of a feature or pattern-feature record in `token`.
+fn record_source_index(inventory: &FeatureInventory, token: &str, ordinal: u32) -> Option<u32> {
+    if let Some(record) = inventory.features.iter().find(|record| {
+        record.identity.segment_token.as_str() == token && record.identity.record_ordinal == ordinal
+    }) {
+        return Some(record.header.source_index);
+    }
+    inventory
+        .pattern_features
+        .iter()
+        .find(|record| {
+            record.identity.segment_token.as_str() == token
+                && record.identity.record_ordinal == ordinal
+        })
+        .map(|record| record.header.source_index)
+}
 
 /// The profile of a surface extrusion: the native selection of the boundary
 /// patch, or the native patch record when no neutral sketch exists.

@@ -21,6 +21,9 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
+use cadmpeg_ir::scalar::FiniteReal;
+
+use crate::compact_matrix::CompactMatrix;
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::records::RseRecordTable;
 use crate::rse::{
@@ -100,6 +103,10 @@ pub(crate) const COPY_CIRCLE_TYPE: [u8; 16] = [
 pub(crate) const COPY_CYLINDER_TYPE: [u8; 16] = [
     0x9e, 0xda, 0x16, 0x41, 0xd1, 0x11, 0x97, 0xbf, 0x60, 0x00, 0xb2, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ];
+/// A frame geometry copy: a compact matrix at the copy data offset.
+pub(crate) const COPY_FRAME_TYPE: [u8; 16] = [
+    0x23, 0x9b, 0xce, 0x55, 0x0b, 0x4e, 0x7d, 0x04, 0x6d, 0x6d, 0x94, 0x95, 0xb2, 0x04, 0x88, 0x22,
+];
 
 /// Flag bit: the constraint is suppressed.
 pub(crate) const SUPPRESSED_FLAG: u32 = 0x0000_0100;
@@ -111,6 +118,8 @@ pub(crate) const TURNED_SECOND_FLAG: u32 = 0x0080_0000;
 pub(crate) const OPPOSED_OR_UNDIRECTED_FLAG: u32 = 0x0100_0000;
 /// Flag bit: an angle stores an explicit reference vector as its third side.
 pub(crate) const EXPLICIT_REFERENCE_FLAG: u32 = 0x0200_0000;
+/// Bit of the node option bits: a joint's frame z axes are opposed.
+pub(crate) const JOINT_OPPOSED_BIT: u32 = 0x0000_0200;
 
 /// The kind byte of a mate.
 pub(crate) const KIND_MATE: u8 = 1;
@@ -120,6 +129,12 @@ pub(crate) const KIND_FLUSH: u8 = 2;
 pub(crate) const KIND_ANGLE: u8 = 3;
 /// The kind byte of an insert.
 pub(crate) const KIND_INSERT: u8 = 5;
+/// The kind byte of a rotational joint.
+pub(crate) const KIND_ROTATIONAL: u8 = 14;
+/// The kind byte of a rigid joint.
+pub(crate) const KIND_RIGID: u8 = 16;
+/// The kind byte of a cylindrical joint.
+pub(crate) const KIND_CYLINDRICAL: u8 = 18;
 
 /// The role low byte of a length parameter.
 pub(crate) const ROLE_LENGTH: u16 = 3;
@@ -274,6 +289,10 @@ pub(crate) struct ConstraintSide<'a> {
     /// The occurrence path of the copy, from its context record; empty when
     /// the copy stores no context reference (the assembly's own geometry).
     pub(crate) path: Vec<u32>,
+    /// One compact matrix per path step after the first, in path order.
+    /// `None` when the context stores no tail the reader accepts. A one-step
+    /// path does not use these matrices.
+    pub(crate) levels: Option<Vec<CompactMatrix>>,
     pub(crate) geometry: GeometryCopy,
     /// The bytes after the copy reference, retained.
     pub(crate) suffix: View<'a>,
@@ -309,6 +328,13 @@ pub(crate) enum GeometryCopy {
         radius: f64,
         point: [f64; 3],
         axis: [f64; 3],
+    },
+    /// A right-handed frame: origin and the x, y, and z axes.
+    Frame {
+        origin: [f64; 3],
+        x_axis: [f64; 3],
+        y_axis: [f64; 3],
+        z_axis: [f64; 3],
     },
     /// A copy whose type the reader does not decode.
     Unread,
@@ -623,6 +649,12 @@ fn finite(value: f64, field: &'static str) -> Result<f64, CodecError> {
             "Inventor {field} is not finite"
         )))
     }
+}
+
+/// Reads a little-endian u16 at `offset` of the payload `view`.
+fn u16_at(view: View<'_>, offset: usize, field: &'static str) -> Result<u16, CodecError> {
+    let mut child = child_at(view, offset, 2, field)?;
+    crate::reader::u16(&mut child, field)
 }
 
 /// Reads a little-endian u32 at `offset` of the payload `view`.
@@ -942,18 +974,18 @@ fn parse_side<'a>(
         epoch.copy_context_offset,
         "geometry copy context",
     )?;
-    let path = match resolve_typed(
+    let (path, levels) = match resolve_typed(
         segment,
         context_reference,
         CONTEXT_TYPE,
         "geometry copy context",
     )? {
-        None => Vec::new(),
+        None => (Vec::new(), None),
         Some(context_ordinal) => {
             let context = segment.by_ordinal.get(&context_ordinal).ok_or_else(|| {
                 CodecError::malformed("Inventor geometry copy context selects no record")
             })?;
-            read_context_path(ctx, context.payload)?
+            read_context(ctx, context.payload)?
         }
     };
     let geometry = parse_copy(copy_record.type_id, copy_payload, epoch)?;
@@ -969,6 +1001,7 @@ fn parse_side<'a>(
         copy_type_id: copy_record.type_id,
         copy_payload,
         path,
+        levels,
         geometry,
         suffix,
     })
@@ -981,6 +1014,15 @@ pub(crate) fn read_context_path(
     ctx: &DecodeContext<'_>,
     payload: View<'_>,
 ) -> Result<Vec<u32>, CodecError> {
+    Ok(read_context(ctx, payload)?.0)
+}
+
+/// The occurrence path of a context record and, when the tail matches, the
+/// level matrices that place each step after the first.
+fn read_context(
+    ctx: &DecodeContext<'_>,
+    payload: View<'_>,
+) -> Result<(Vec<u32>, Option<Vec<CompactMatrix>>), CodecError> {
     let bytes = payload.window();
     let needle = b"D\x00C\x00x\x00";
     let end = bytes
@@ -1009,7 +1051,8 @@ pub(crate) fn read_context_path(
             "Inventor context path count {count} exceeds {MAX_TEXT_UNITS}"
         )));
     }
-    let mut text_view = child_at(payload, at + needle.len() + 4, 2 * count, "context path")?;
+    let text_at = at + needle.len() + 4;
+    let mut text_view = child_at(payload, text_at, 2 * count, "context path")?;
     let text = crate::reader::utf16_text(
         ctx,
         &mut text_view,
@@ -1028,7 +1071,112 @@ pub(crate) fn read_context_path(
             path.push(id);
         }
     }
-    Ok(path)
+    let levels = context_levels(payload, text_at + 2 * count, path.len());
+    Ok((path, levels))
+}
+
+/// The level matrices of a context tail, or `None` when the tail is absent
+/// or does not match. A one-step path that stores a single identity matrix
+/// yields an empty list: that matrix is not a placement.
+fn context_levels(payload: View<'_>, tail_at: usize, steps: usize) -> Option<Vec<CompactMatrix>> {
+    let tail_len = payload.window().len().checked_sub(tail_at)?;
+    if tail_len < 22 {
+        return None;
+    }
+    if u16_at(payload, tail_at, "context tail version").ok()? != 1 {
+        return None;
+    }
+    if u32_at(payload, tail_at.checked_add(10)?, "context tail word").ok()? != 0 {
+        return None;
+    }
+    let list_at = tail_at.checked_add(14)?;
+    if u16_at(payload, list_at, "context tail list marker").ok()? != 2
+        || u16_at(
+            payload,
+            list_at.checked_add(2)?,
+            "context tail list signature",
+        )
+        .ok()?
+            != 0x3000
+    {
+        return None;
+    }
+    let list_count =
+        usize::try_from(u32_at(payload, list_at.checked_add(4)?, "context tail list count").ok()?)
+            .ok()?;
+    if list_count > MAX_LIST_REFERENCES {
+        return None;
+    }
+    let mut cursor: usize = 22;
+    if list_count != 0 {
+        cursor = cursor.checked_add(8)?;
+    }
+    let mut matrices = Vec::with_capacity(list_count);
+    for _ in 0..list_count {
+        let (matrix, next) = read_compact_matrix(payload, tail_at.checked_add(cursor)?)?;
+        matrices.push(matrix);
+        cursor = next.checked_sub(tail_at)?;
+    }
+    let trailer_at = tail_at.checked_add(cursor)?;
+    if trailer_at.checked_add(1)? != payload.window().len() {
+        return None;
+    }
+    let mut trailer = child_at(payload, trailer_at, 1, "context tail trailer").ok()?;
+    if !matches!(
+        crate::reader::u8(&mut trailer, "context tail trailer").ok(),
+        Some(0 | 1)
+    ) {
+        return None;
+    }
+    // An empty path has no later step. That is not a matrix count.
+    let expected = steps.checked_sub(1)?;
+    if list_count == expected {
+        return Some(matrices);
+    }
+    if steps == 1 && matrices.len() == 1 && is_identity(&matrices[0]) {
+        return Some(Vec::new());
+    }
+    None
+}
+
+/// A compact matrix at `offset`, and the offset of the byte after it.
+fn read_compact_matrix(payload: View<'_>, offset: usize) -> Option<(CompactMatrix, usize)> {
+    let value_mask = u16_at(payload, offset, "compact matrix value mask").ok()?;
+    let zero_mask = u16_at(payload, offset.checked_add(2)?, "compact matrix zero mask").ok()?;
+    let explicit = (0..16)
+        .filter(|index| {
+            let bit = 1u16 << index;
+            value_mask & bit == 0 && zero_mask & bit == 0
+        })
+        .count();
+    let cursor = offset.checked_add(4)?;
+    let end = cursor.checked_add(explicit.checked_mul(8)?)?;
+    if end > payload.window().len() {
+        return None;
+    }
+    let mut next = 0;
+    let matrix = CompactMatrix::try_new(value_mask, zero_mask, |_index| {
+        let start = cursor + next;
+        next += 8;
+        let value = f64_at(payload, start, "compact matrix cell")?;
+        FiniteReal::new(value)
+            .ok_or_else(|| CodecError::malformed("Inventor compact matrix cell is not finite"))
+    })
+    .ok()?;
+    if matrix.rows()[3] != [0.0, 0.0, 0.0, 1.0] {
+        return None;
+    }
+    Some((matrix, end))
+}
+
+fn is_identity(matrix: &CompactMatrix) -> bool {
+    matrix.rows()
+        == [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
 }
 
 /// Parses a parameter holder record and the parameter record it binds.
@@ -1225,6 +1373,21 @@ fn parse_copy(
             point: triple(len - 120, "cylinder point")?,
             axis: triple(len - 96, "cylinder axis")?,
         })
+    } else if type_id == COPY_FRAME_TYPE {
+        // A frame that does not fill the record, or whose matrix is not a
+        // placement, stays unread. The node itself still parses.
+        match read_compact_matrix(payload, data_offset) {
+            Some((matrix, end)) if end == len => {
+                let rows = matrix.rows();
+                Ok(GeometryCopy::Frame {
+                    origin: [rows[0][3], rows[1][3], rows[2][3]],
+                    x_axis: [rows[0][0], rows[1][0], rows[2][0]],
+                    y_axis: [rows[0][1], rows[1][1], rows[2][1]],
+                    z_axis: [rows[0][2], rows[1][2], rows[2][2]],
+                })
+            }
+            _ => Ok(GeometryCopy::Unread),
+        }
     } else {
         Ok(GeometryCopy::Unread)
     }
@@ -1602,5 +1765,80 @@ mod tests {
             payload: View::over_retained(&bytes),
         };
         assert!(parse_node_header(&segment, record, epoch).is_err());
+    }
+
+    fn push_context_tail(bytes: &mut Vec<u8>, matrices: &[(u16, u16, &[f64])], trailer: u8) {
+        push_u16(bytes, 1);
+        push_u32(bytes, 0);
+        push_u32(bytes, 0);
+        push_u32(bytes, 0);
+        push_u16(bytes, 2);
+        push_u16(bytes, 0x3000);
+        push_u32(bytes, u32::try_from(matrices.len()).expect("matrix count"));
+        if !matrices.is_empty() {
+            push_u32(bytes, 1);
+            push_u32(bytes, 0x1000_0000);
+        }
+        for (ones, zeros, explicit) in matrices {
+            push_u16(bytes, *ones);
+            push_u16(bytes, *zeros);
+            for value in *explicit {
+                push_f64(bytes, *value);
+            }
+        }
+        bytes.push(trailer);
+    }
+
+    #[test]
+    fn a_context_tail_stores_one_matrix_per_later_step() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut bytes = context("1:9");
+        // A 1 cm translation on x. Cell (0, 3) is explicit; the diagonal is 1.
+        push_context_tail(&mut bytes, &[(0x8421, 0x7bd6, &[1.0])], 1);
+        let (path, levels) = read_context(&ctx, View::over_retained(&bytes)).expect("context path");
+        assert_eq!(path, [1, 9]);
+        let levels = levels.expect("level matrix");
+        assert_eq!(levels.len(), 1);
+        assert_eq!(levels[0].rows()[0][3], 1.0);
+        // A tail the reader does not accept keeps the path and no matrices.
+        let bare = context("4");
+        let (path, levels) = read_context(&ctx, View::over_retained(&bare)).expect("bare context");
+        assert_eq!(path, [4]);
+        assert!(levels.is_none());
+        // One identity matrix on a one-step path is not a placement.
+        let mut identity = context("4");
+        push_context_tail(&mut identity, &[(0x8421, 0x7bde, &[])], 0);
+        let (path, levels) =
+            read_context(&ctx, View::over_retained(&identity)).expect("identity tail");
+        assert_eq!(path, [4]);
+        assert_eq!(levels.expect("ignored identity").len(), 0);
+    }
+
+    #[test]
+    fn a_frame_copy_is_the_matrix_at_the_copy_data_offset() {
+        let epoch = Epoch::of(Some(29)).expect("epoch");
+        let mut bytes = vec![0u8; epoch.copy_data_offset()];
+        push_u16(&mut bytes, 0x8421);
+        push_u16(&mut bytes, 0x7bde);
+        let GeometryCopy::Frame {
+            origin,
+            x_axis,
+            y_axis,
+            z_axis,
+        } = parse_copy(COPY_FRAME_TYPE, View::over_retained(&bytes), epoch).expect("frame")
+        else {
+            panic!("frame copy expected")
+        };
+        assert_eq!(origin, [0.0, 0.0, 0.0]);
+        assert_eq!(x_axis, [1.0, 0.0, 0.0]);
+        assert_eq!(y_axis, [0.0, 1.0, 0.0]);
+        assert_eq!(z_axis, [0.0, 0.0, 1.0]);
+        bytes.push(0);
+        assert!(matches!(
+            parse_copy(COPY_FRAME_TYPE, View::over_retained(&bytes), epoch).expect("unread"),
+            GeometryCopy::Unread
+        ));
     }
 }

@@ -614,6 +614,17 @@ impl AssemblyConstraintRecord {
                 point: *point,
                 axis: *axis,
             },
+            GeometryCopy::Frame {
+                origin,
+                x_axis,
+                y_axis,
+                z_axis,
+            } => AssemblyConstraintGeometryRecord::Frame {
+                origin: *origin,
+                x_axis: *x_axis,
+                y_axis: *y_axis,
+                z_axis: *z_axis,
+            },
             GeometryCopy::Unread => AssemblyConstraintGeometryRecord::Unread,
         }
     }
@@ -671,6 +682,13 @@ pub(crate) enum AssemblyConstraintGeometryRecord {
         radius: f64,
         point: [f64; 3],
         axis: [f64; 3],
+    },
+    /// A right-handed frame: origin and the x, y, and z axes.
+    Frame {
+        origin: [f64; 3],
+        x_axis: [f64; 3],
+        y_axis: [f64; 3],
+        z_axis: [f64; 3],
     },
     /// A copy whose type the reader does not decode.
     Unread,
