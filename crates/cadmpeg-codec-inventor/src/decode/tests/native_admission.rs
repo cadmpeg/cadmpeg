@@ -931,6 +931,7 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
             suffix: source,
         }],
         levels_of_detail: vec![],
+        reference_trailer_count: 0,
         references: vec![InventorExternalReference {
             path: "part.ipt".into(),
             library_id: 0,

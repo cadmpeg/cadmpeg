@@ -393,6 +393,51 @@ pub(super) fn stored_regions(
     Some(regions.collect())
 }
 
+/// The faces of the arrangement of `curves` that the stored profile `loops`
+/// bound, each as a region of the pieces of curves its rings run. Unlike
+/// [`stored_regions`], the loops can run parts of curves that other curves
+/// cut. `None` where the loops bound no face.
+pub(super) fn bounded_regions(
+    sketch: &SketchId,
+    loops: &[Vec<SketchEntityId>],
+    curves: &Curves<'_>,
+) -> Option<Vec<SketchRegion>> {
+    let stored = loops.iter().flatten().collect::<HashSet<_>>();
+    let arrangement = arrange(sketch, curves, |entity| stored.contains(entity)).ok()?;
+    let faces = faces(&arrangement).ok()?;
+    let drawn = stored
+        .iter()
+        .filter(|entity| curves.contains_key(**entity))
+        .map(|entity| PickTarget::SketchEntity((*entity).clone()));
+    let bounded = taken(&arrangement, drawn)?
+        .into_iter()
+        .flatten()
+        .collect::<BTreeSet<_>>();
+    if bounded.is_empty() {
+        return None;
+    }
+    let uses = |ring: &Vec<FaceUse>| {
+        ring.iter()
+            .map(|usage| BoundaryUse {
+                entity: usage.entity.clone(),
+                fragment: usage.fragment,
+                reversed: Some(usage.reversed),
+            })
+            .collect::<Vec<_>>()
+    };
+    let regions = bounded
+        .into_iter()
+        .map(|face| {
+            let face = faces.get(face)?;
+            Some(SketchRegion {
+                outer: uses(&face.outer),
+                holes: face.holes.iter().map(uses).collect(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(regions)
+}
+
 /// The curves of `state_zero`, where a curve of `live` closes in the whole
 /// sketch and closes nothing without them, and where the sketch holds more
 /// curves than the check compares; empty elsewhere.

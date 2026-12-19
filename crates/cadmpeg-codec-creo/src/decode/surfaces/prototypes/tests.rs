@@ -751,3 +751,115 @@ fn in_range_section_extent_states_its_declared_end() {
     let error = super::frame_bound(&section, usize::MAX).expect_err("overrun bound is refused");
     assert!(error.to_string().contains("VisibGeom"));
 }
+
+/// A legacy ASCII part whose one spline carrier states an `n` by `n`
+/// interpolation grid with unit-spaced parameters.
+fn legacy_spline_grid_part(n: u32) -> Vec<u8> {
+    let real_array = |values: &[f64]| {
+        values
+            .iter()
+            .map(|value| format!("{:016X}", value.to_bits()))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let count = usize::try_from(n * n).expect("grid size");
+    let parameters: Vec<f64> = (0..n).map(f64::from).collect();
+    let points: Vec<f64> = (0..n)
+        .flat_map(|i| (0..n).flat_map(move |j| [f64::from(i), f64::from(j), 0.0]))
+        .collect();
+    let u_tangents: Vec<f64> = (0..count).flat_map(|_| [1.0, 0.0, 0.0]).collect();
+    let v_tangents: Vec<f64> = (0..count).flat_map(|_| [0.0, 1.0, 0.0]).collect();
+    let mixed = vec![0.0; count * 3];
+    format!(
+        r"#UGC:2 PART 1
+#-END_OF_UGC_HEADER
+#P_OBJECT 6
+@Sld_VisGeom 1 0
+@active_geom 2 0
+@srf_array 3 0
+@geom_type 4 1
+@geom_id 5 1
+@feat_id 6 1
+@boundary_type 7 1
+@next_geom_ptr 8 1
+@orient 9 1
+@srf_prim_ptr(splsrf) 10 0
+@tan_cond 11 1
+@i_points 12 2
+@u_params 13 2
+@v_params 14 2
+@u_tangts 15 2
+@v_tangts 16 2
+@uv_deriv 17 2
+@principal_sys_units 18 10
+0 18 millimeter Newton Second (mmNs)
+0 1 ->
+1 2 ->
+2 3 [1]
+3 3 ->
+4 4 40
+4 5 42
+4 6 7
+4 7 0
+4 8 0
+4 9 1
+4 10 ->
+5 11 [2]
+0 0
+5 12 [{count}][3]
+${}
+5 13 [{n}]
+${}
+5 14 [{n}]
+${}
+5 15 [{count}][3]
+${}
+5 16 [{count}][3]
+${}
+5 17 [{count}][3]
+${}
+#END_OF_P_OBJECT
+#Pro/ENGINEER  TM  Version H-01-21
+",
+        real_array(&points),
+        real_array(&parameters),
+        real_array(&parameters),
+        real_array(&u_tangents),
+        real_array(&v_tangents),
+        real_array(&mixed),
+    )
+    .into_bytes()
+}
+
+#[test]
+fn legacy_spline_carrier_above_the_interpolation_cap_stays_native_and_charges_its_code() {
+    let admitted = CreoCodec
+        .decode(
+            &mut Cursor::new(legacy_spline_grid_part(2)),
+            &DecodeOptions::default(),
+        )
+        .expect("small grid decodes");
+    assert!(admitted.ir().geometry.surfaces.iter().any(|surface| {
+        surface.id.as_str() == "creo:visibgeom:surface#42"
+            && matches!(
+                surface.geometry.solved(),
+                Some(SolvedSurfaceGeometry::Nurbs(_))
+            )
+    }));
+
+    let result = CreoCodec
+        .decode(
+            &mut Cursor::new(legacy_spline_grid_part(81)),
+            &DecodeOptions::default(),
+        )
+        .expect("large grid decodes");
+    let kind = crate::loss::CreoLossCode::LegacySurfaceCarrierUnresolved.kind();
+    let charged: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == kind)
+        .collect();
+    assert_eq!(charged.len(), 1);
+    assert!(charged[0].message.contains("42"));
+}

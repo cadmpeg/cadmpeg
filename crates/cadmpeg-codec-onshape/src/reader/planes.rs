@@ -21,6 +21,10 @@ pub(super) fn map(
     if let Some(reason) = unsupported(feature)? {
         return Err(Refusal::form(reason));
     }
+    if features::value(feature, "cplaneType") == Some("CURVE_POINT") {
+        staged.plane = helix_plane(feature, inputs, history).ok().flatten();
+        return Ok(Operation::StoredGeometry);
+    }
     if features::value(feature, "cplaneType") != Some("OFFSET") {
         return Ok(Operation::StoredGeometry);
     }
@@ -56,6 +60,106 @@ pub(super) fn map(
     Ok(Operation::OffsetPlane)
 }
 
+/// The plane perpendicular to the curve of an earlier helix at its end vertex, which a sketch
+/// on the plane stores. The stored sketch frame must contain the computed end point and
+/// stand normal to the computed tangent, so the helix frame is proven before the plane is
+/// stated.
+fn helix_plane(
+    feature: &Value,
+    inputs: &topology::Inputs<'_>,
+    history: &History,
+) -> Reading<Option<OffsetPlane>> {
+    let mut native: Option<String> = None;
+    for query in features::queries(feature, "entities")? {
+        for leaf in super::query::resolved_leaves(query)? {
+            if leaf.get("entityType").and_then(Value::as_str) == Some("VERTEX")
+                && leaf.get("dummyParameter").and_then(Value::as_f64) != Some(1.0)
+            {
+                return Ok(None);
+            }
+            let operations = leaf.get("operationId").and_then(Value::as_array);
+            let Some([operation]) = operations.map(Vec::as_slice) else {
+                return Ok(None);
+            };
+            let Some(helix) = operation
+                .as_str()
+                .and_then(|id| id.strip_suffix(".opHelix"))
+            else {
+                return Ok(None);
+            };
+            if native.get_or_insert_with(|| helix.to_owned()) != helix {
+                return Ok(None);
+            }
+        }
+    }
+    let Some((ordinal, helix)) = native.and_then(|native| inputs.feature_record(&native)) else {
+        return Ok(None);
+    };
+    let own = super::text(feature, "featureId")?;
+    if super::suppression(helix)? || features::value(helix, "axisType").is_some() {
+        return Ok(None);
+    }
+    for key in [
+        "endRadToggle",
+        "roundUpPitch",
+        "roundUpTurns",
+        "oppositeOrigin",
+    ] {
+        if features::enabled(helix, key)? {
+            return Ok(None);
+        }
+    }
+    let right = match features::value(helix, "handedness") {
+        Some("CW") => true,
+        Some("CCW") => false,
+        _ => return Ok(None),
+    };
+    if features::value(helix, "helixType") != Some("TURNS") {
+        return Ok(None);
+    }
+    if let Ok(angle) = features::parameter(helix, "startAngle") {
+        if features::quantity(angle, true, history)? != 0.0 {
+            return Ok(None);
+        }
+    }
+    let turns = features::parameter(helix, "revolutions")?;
+    let turns = turns
+        .get("expression")
+        .and_then(Value::as_str)
+        .and_then(|text| {
+            super::expression::evaluate(text, super::expression::Dimension::Scalar, history).ok()
+        })
+        .map(|evaluated| evaluated.value)
+        .or_else(|| super::expression::stored(turns, super::expression::Dimension::Scalar))
+        .ok_or("the helix revolutions have no value")?;
+    let face = super::helix::on_face(
+        helix,
+        ordinal,
+        inputs,
+        features::enabled(helix, "oppositeDirection")?,
+    )?;
+    let (end, tangent) = face.end(turns, right)?;
+    let Some(stored) = inputs.plane_sketch_attachment(own)? else {
+        return Ok(None);
+    };
+    let frame = sketch::SketchFrame::from_json(&sketch::stored_attachment(&stored)?)?;
+    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    if 1.0 - dot(frame.normal, tangent).abs() > HELIX_TANGENT_TOLERANCE
+        || dot(topology::sub(frame.origin, end), frame.normal).abs() > HELIX_PLANE_TOLERANCE_MM
+    {
+        return Ok(None);
+    }
+    Ok(Some(OffsetPlane {
+        support: frame,
+        distance: Length::new(0.0).ok_or("the plane distance is not finite")?,
+        axis_assumed: true,
+    }))
+}
+
+/// The stored curve of a helix is a fitted spline, so its end tangent differs from the
+/// analytic tangent by the fitting error. The bound is on one minus the absolute cosine.
+const HELIX_TANGENT_TOLERANCE: f64 = 1e-6;
+const HELIX_PLANE_TOLERANCE_MM: f64 = 1e-3;
 const SUPPORT_NORMAL_TOLERANCE: f64 = 1e-9;
 const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
 
@@ -87,6 +191,8 @@ fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value
 }
 
 /// The assumption a face-supported offset plane states about its in-plane axis.
+pub(super) const HELIX_END_AXIS_ASSUMED: &str = "the in-plane axis of a plane at a helix end is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
+
 pub(super) const FACE_AXIS_ASSUMED: &str = "the in-plane axis of an offset plane on a planar face is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";

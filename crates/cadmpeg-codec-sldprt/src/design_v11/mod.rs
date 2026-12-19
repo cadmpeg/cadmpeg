@@ -812,6 +812,22 @@ pub(crate) fn project(
                 given_up: given_up_configurations,
             };
             let mut states = states::configuration_states(ctx, ir, &scope, &names, losses)?;
+            let caps = states::between::Caps {
+                sketches: &sketches.records,
+                entities: &sketches.entities,
+                producers: timeline
+                    .features
+                    .iter()
+                    .filter_map(|feature| {
+                        let native = feature.native_ref.as_ref()?.as_str();
+                        let record = histories
+                            .iter()
+                            .flat_map(|history| &history.features)
+                            .find(|record| record.id == native)?;
+                        Some((feature.id.clone(), record.source_value()?))
+                    })
+                    .collect(),
+            };
             let mut between = match (&sources, joins) {
                 (Some(sources), Some(joins)) => states::between::states(
                     ctx,
@@ -822,6 +838,7 @@ pub(crate) fn project(
                         at: &at,
                         names: &table,
                         evaluations: &mut states.evaluations,
+                        caps: Some(&caps),
                     },
                     &names,
                     sources,
@@ -842,6 +859,17 @@ pub(crate) fn project(
                     .find(|feature| feature.id == resolved.feature);
                 if let Some(feature) = feature {
                     feature.definition.operation = resolved.operation;
+                }
+            }
+            for regions in between.regions.drain(..) {
+                let feature = timeline
+                    .features
+                    .iter_mut()
+                    .find(|feature| feature.id == regions.feature);
+                if let Some(cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude)) =
+                    feature.map(|feature| &mut feature.definition.operation)
+                {
+                    extrude.profile = regions.picks;
                 }
             }
             let makers = {
@@ -927,6 +955,10 @@ pub(crate) fn project(
             states::between::Between::default(),
         )
     };
+    losses.extend(typed::extrude_profiles_differ(
+        &typed.extrude_profiles_differ,
+        &timeline.features,
+    ));
     if let Some(flat) = sheet_metal::flat_timeline(&timeline) {
         containers.push(flat);
     }

@@ -2255,7 +2255,7 @@ Offsets begin immediately after the `moConstraintCoincLineAtAnglePlaneRefplaneDa
 
 Spec §2 · layout: byte offsets · size: 81 B
 
-Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
+Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moConstraintCoincLineParallelPlaneRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
@@ -4664,10 +4664,10 @@ Parsed by:
 | 87 | 24 | `translation` | `f64[3]` | little | spec | Metres; the sketch origin is -M * t. |
 | 111 | 8 | `scale` | `f64` | little | spec | follow the homogeneous scale `1` |
 | 119 | 3 | `second_marker` | `bytes[3]` | little | spec | the frame is followed by `00 01 00` and a second frame before the trailer |
-| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1` · value `1` |
+| 122 | 1 | `second_flag` | `u8` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1` · value `1` |
 | 123 | 72 | `second_basis` | `f64[9]` | little | spec | The identity or a half turn about one axis of the first frame. |
-| 195 | 24 | `second_translation` | `f64[3]` | little | spec | Zero. |
-| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1` |
+| 195 | 24 | `second_translation` | `f64[3]` | little | spec | Metres; the third component is zero. |
+| 219 | 8 | `second_scale` | `f64` | little | spec | in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1` |
 | 227 | 1 | `trailer_reserved` | `u8` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 | 228 | 4 | `trailer_kind` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |
 | 232 | 4 | `trailer_sentinel` | `u32` | little | spec | One zero byte, the trailer-kind word `4` or `3` and the trailer-sentinel word follow the second frame |

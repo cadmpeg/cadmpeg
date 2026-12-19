@@ -1105,6 +1105,18 @@ pub(crate) fn variable_table(count: u32, records: &[(u32, f64)]) -> Vec<u8> {
     bytes
 }
 
+/// A feature of `count` readable profiles whose profile-side slot stores
+/// `profile_side`.
+pub(crate) fn multi_profile_extent_with_side(
+    function: &str,
+    count: usize,
+    duplicate: bool,
+    depth: Slot,
+    profile_side: Slot,
+) -> Vec<u8> {
+    multi_profile_extent_document(function, count, duplicate, None, profile_side, depth)
+}
+
 /// The class names of [`dressup_document`], by form.
 pub(crate) const DRESSUP_CLASSES: [&str; 20] = [
     "ReferencePlaneObject",
@@ -1295,7 +1307,8 @@ use profiles::{put_reals, put_words};
 
 mod patterns;
 pub(crate) use patterns::{
-    mirror_document, mirror_document_listing, pattern_document, MirrorSpec, PatternSpec,
+    fast_mirror_document, mirror_document, mirror_document_listing, pattern_document, MirrorSpec,
+    PatternSpec,
 };
 
 mod assembly;
@@ -1312,6 +1325,9 @@ pub(crate) use assembly::{
 
 mod flange;
 pub(crate) use flange::{flange_document, FlangeSpec};
+
+mod kinds;
+pub(crate) use kinds::{bends_proxy, kind_document, BendSpec, EdgeSpec, Operand};
 
 mod helix;
 pub(crate) use helix::{helix_document, HelixSpec};

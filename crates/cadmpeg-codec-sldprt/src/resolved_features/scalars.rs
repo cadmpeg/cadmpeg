@@ -504,14 +504,32 @@ pub(super) fn operand_kind(tag: [u8; 2]) -> Option<FeatureInputOperandKind> {
 pub(crate) struct FeatureObjectNames<'a> {
     by_source: HashMap<u32, Option<&'a FeatureInputName>>,
     by_value: HashMap<&'a str, Option<&'a FeatureInputName>>,
+    /// The last name of each source identifier that several names of one
+    /// value share.
+    last_repeat: HashMap<u32, &'a FeatureInputName>,
 }
 
 impl<'a> FeatureObjectNames<'a> {
     pub(crate) fn new(names: &'a [FeatureInputName]) -> Self {
         let mut by_source = HashMap::new();
         let mut by_value = HashMap::<&str, Option<&FeatureInputName>>::new();
+        let mut repeats = HashMap::<u32, Option<&FeatureInputName>>::new();
         for name in names {
             if let Some(source) = name.object_id.and_then(ObjectId::value) {
+                repeats
+                    .entry(source)
+                    .and_modify(|kept| {
+                        *kept = kept
+                            .filter(|earlier| earlier.value == name.value)
+                            .map(|earlier| {
+                                if name.offset > earlier.offset {
+                                    name
+                                } else {
+                                    earlier
+                                }
+                            });
+                    })
+                    .or_insert(Some(name));
                 by_source
                     .entry(source)
                     .and_modify(|value| *value = None)
@@ -522,10 +540,39 @@ impl<'a> FeatureObjectNames<'a> {
                 .and_modify(|value| *value = None)
                 .or_insert(Some(name));
         }
+        let last_repeat = repeats
+            .into_iter()
+            .filter(|(source, _)| matches!(by_source.get(source), Some(None)))
+            .filter_map(|(source, last)| Some((source, last?)))
+            .collect();
         Self {
             by_source,
             by_value,
+            last_repeat,
         }
+    }
+
+    /// The last name of the source identifier of `feature` when several names
+    /// of the same value state it, which [`Self::of`] leaves unresolved. The
+    /// source writes a flat pattern's sketches again with each later state of
+    /// the pattern, so the last name belongs to the latest state.
+    /// [`Self::of`], else, for a flat-pattern sketch feature of `flat`,
+    /// [`Self::last_repeat`].
+    pub(crate) fn of_flat_sketch(
+        &self,
+        feature: &crate::records::Feature,
+        flat: &std::collections::HashSet<&str>,
+    ) -> Option<&'a FeatureInputName> {
+        self.of(feature).or_else(|| {
+            flat.contains(feature.id.as_str())
+                .then(|| self.last_repeat(feature))
+                .flatten()
+        })
+    }
+
+    fn last_repeat(&self, feature: &crate::records::Feature) -> Option<&'a FeatureInputName> {
+        let found = self.last_repeat.get(&feature.source_value()?)?;
+        (found.value == feature.name).then_some(*found)
     }
 
     pub(super) fn get(&self, source: Option<u32>, name: &str) -> Option<&'a FeatureInputName> {

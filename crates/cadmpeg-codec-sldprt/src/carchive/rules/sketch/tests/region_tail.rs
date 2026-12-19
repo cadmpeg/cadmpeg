@@ -137,3 +137,32 @@ fn a_sketch_tail_body_above_the_expansion_allowance_is_not_read_again() {
     assert!(matches!(&outcome, Err(Stop::Refused(_))), "{outcome:?}");
     assert!(assumptions.is_empty(), "{assumptions:?}");
 }
+
+/// Whether a sketch tail at the start of `bytes`, after its marker, ends as one that a
+/// relation's dimension holds, with `owner` open.
+fn relation_sketch_end(bytes: &[u8], owner: &str) -> bool {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, bytes);
+    reader.open.push((owner.into(), 0));
+    super::super::relation_sketch_ends(&reader)
+}
+
+#[test]
+fn a_relation_dimension_sketch_ends_with_eight_zero_bytes_and_no_body() {
+    let mut bytes = vec![0; 8];
+    put_u32(&mut bytes, 0x5f5);
+    assert!(relation_sketch_end(&bytes, "moRelDimension_c"));
+    assert!(!relation_sketch_end(&bytes, "moProfileFeature_c"));
+}
+
+#[test]
+fn a_relation_dimension_sketch_with_a_body_does_not_end_early() {
+    let mut bytes = vec![0];
+    put_u32(&mut bytes, 5);
+    bytes.push(0);
+    put_u32(&mut bytes, 0);
+    bytes.extend_from_slice(&[0; 8]);
+    assert!(!relation_sketch_end(&bytes, "moRelDimension_c"));
+}

@@ -211,7 +211,7 @@ fn exact_input_edges_are_converted_from_metres_at_the_feature_rollback() {
 
 #[test]
 fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
-    for failure in ["ELLIPSE", "midPoint", "direction"] {
+    for failure in ["BSPLINE", "midPoint", "direction"] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
             if path.ends_with("bodydetails/2.json") {
                 let line = value["bodies"][0]["edges"][0].clone();
@@ -223,7 +223,7 @@ fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
                 let mut unsampled = line.clone();
                 unsampled["id"] = json!("unsampled-edge");
                 match failure {
-                    "ELLIPSE" => unsampled["curve"]["type"] = json!("ELLIPSE"),
+                    "BSPLINE" => unsampled["curve"]["type"] = json!("BSPLINE"),
                     "midPoint" => {
                         unsampled["geometry"]
                             .as_object_mut()
@@ -267,7 +267,7 @@ fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
         );
         assert!(losses[0].detail.contains("unsampled-edge"));
         let reason = match failure {
-            "ELLIPSE" => "ELLIPSE input edges are not supported yet",
+            "BSPLINE" => "BSPLINE input edges have no tangent rule",
             "midPoint" => "edge midpoint is missing",
             _ => "line direction is missing",
         };
@@ -448,7 +448,7 @@ fn up_to_face_uses_analytic_boundaries_of_that_feature_input() {
     assert_eq!(
         design["value"]["span"]["end"],
         json!({"kind":"to_geometry","value":{"extend":{"kind":"literal","value":true},"target":{"at":{"kind":"input"},"picks":{"kind":"named","value":[
-            {"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}}}]}}}})
+            {"target":{"kind":"native","value":{"within":{"kind":"feature","value":"onshape:model:feature#Plate"}}},"native":{"codec":"onshape","value":{"kind":"text","value":"top"}},"witness":{"curves":[],"point":{"x":0.0,"y":0.0,"z":2.0},"direction":{"x":0.0,"y":0.0,"z":1.0}}}]}}}})
     );
 
     let curved = changed(&bytes, |path, value| {

@@ -452,8 +452,7 @@
                                         "feature": "alibre:step:feature#185",
                                         "kind": "face",
                                         "role": {
-                                          "kind": "other",
-                                          "value": "alibre:FF"
+                                          "kind": "start"
                                         }
                                       }
                                     },
@@ -631,8 +630,7 @@
                 "feature": "alibre:step:feature#185",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:BF"
+                  "kind": "end"
                 }
               }
             },
@@ -684,8 +682,7 @@
                 "feature": "alibre:step:feature#185",
                 "kind": "face",
                 "role": {
-                  "kind": "other",
-                  "value": "alibre:FF"
+                  "kind": "start"
                 }
               }
             },
@@ -6889,7 +6886,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "f7b25984637a983601e07b36dcbcdb5aebce4a8d7174e194a25e2e29a5f92b6f",
+    "content_digest": "6206e2c3c3732b6c382edcea86c35b0e48a677f4a06566ef57586c42f11788bc",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
     "retained_records": {

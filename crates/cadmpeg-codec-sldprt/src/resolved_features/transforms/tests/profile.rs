@@ -39,6 +39,189 @@ const EPS_FIT: f64 = 1.0e-8;
 const EPS_ARC_CONNECT: f64 = 1.0e-8;
 
 #[test]
+fn a_sketch_without_a_plane_record_after_a_plane_object_lies_on_that_plane() {
+    const LANE: &str = "sldprt:feature-input:resolved-features#1";
+    let native_feature = |id: &str, source: u32, name: &str, xml_tag: &str| NativeFeature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: xml_tag.into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(source),
+        ordinal: source,
+        name: name.into(),
+        kind: String::new(),
+        input_class: None,
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let histories = vec![FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            native_feature("front-native", 2, "Front Plane", "Feature"),
+            native_feature("plane-native", 5, "Plane1", "Feature"),
+            native_feature("sketch-native", 7, "Sketch1", "Sketch"),
+        ],
+    }];
+    let node = |id: &str, native_ref: &str, role| Node {
+        id: FeatureId::mint(id).expect("identity grammar"),
+        name: None,
+        suppressed: false,
+        native_ref: native_ref.into(),
+        role,
+        references: Vec::new(),
+        repeats: None,
+    };
+    let lifted = cadmpeg_ir::units::OrthogonalPlaneFrame::new(
+        Point3::new(0.0, 0.0, 24.6),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .unwrap();
+    let mut features = vec![
+        node(
+            "synthetic:test:id#front",
+            "front-native",
+            Role::Plane(Plane::Principal(
+                crate::classification::PrincipalPlane::Front,
+            )),
+        ),
+        node(
+            "synthetic:test:id#plane",
+            "plane-native",
+            Role::Plane(Plane::Placed {
+                frame: lifted,
+                constructed: false,
+            }),
+        ),
+        node(
+            "synthetic:test:id#sketch",
+            "sketch-native",
+            Role::Sketch(None),
+        ),
+    ];
+    // The plane object holds the Front reference that it is parallel to.
+    let mut payload = vec![0; 100];
+    payload.extend_from_slice(b"moCompRefPlane_c");
+    payload.extend([0; 12]);
+    payload.extend(2u32.to_le_bytes());
+    payload.extend(0x6554_f1b8_u32.to_le_bytes());
+    payload.extend([0, 0, 3, 0]);
+    payload.extend([0; 27]);
+    payload.extend(1.0f64.to_le_bytes());
+    payload.extend([
+        0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0xf9, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+        0x65,
+    ]);
+    payload.resize(600, 0);
+    let name = |ordinal, offset, value: &str, object| FeatureInputName {
+        id: format!("name-{ordinal}"),
+        parent: LANE.into(),
+        ordinal,
+        offset,
+        value: value.into(),
+        object_id: ObjectId::from_value(object),
+    };
+    let lane_marker = |id: &str, ordinal, offset, coordinates_m: [f64; 2]| {
+        let mut marker = crate::records::SketchInputEntity::new(
+            String::from(id),
+            String::from(LANE),
+            ordinal,
+            offset,
+            SketchInputKind::Point,
+        );
+        marker.feature_ref = Some("sketch-native".into());
+        marker.coordinates_m = cadmpeg_ir::units::FiniteVector::new(coordinates_m);
+        marker
+    };
+    let side = |id: &str, ordinal, offset, first: &str, second: &str| {
+        let mut line = lane_marker(id, ordinal, offset, [0.0, 0.0]);
+        line.reclassify(SketchInputKind::LineOrCircle);
+        line.links = crate::records::SketchInputLinks::new(
+            0,
+            vec![
+                SketchInputLink {
+                    local_id: 10,
+                    entity_ref: first.into(),
+                },
+                SketchInputLink {
+                    local_id: 11,
+                    entity_ref: second.into(),
+                },
+            ],
+        );
+        line
+    };
+    let lanes = vec![FeatureInputLane {
+        id: LANE.into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: vec![name(0, 0, "Plane1", 5), name(1, 300, "Sketch1", 7)],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: vec![
+            lane_marker("corner-0", 0, 400, [0.010, 0.011]),
+            lane_marker("corner-1", 1, 401, [0.020, 0.010]),
+            lane_marker("corner-2", 2, 402, [0.015, 0.020]),
+            side("side-0", 3, 403, "corner-0", "corner-1"),
+            side("side-1", 4, 404, "corner-1", "corner-2"),
+            side("side-2", 5, 405, "corner-2", "corner-0"),
+        ],
+    }];
+    let mut sketches = Vec::new();
+    let mut entities = Vec::new();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("marker profile fixture fits service policy");
+    let bindings = project_marker_backed_sketches(
+        &ctx,
+        &mut features,
+        &mut sketches,
+        MarkerSketchEntities {
+            projected: &mut entities,
+            held: &mut HeldMarkerGeometry::default(),
+            texts: &mut Vec::new(),
+        },
+        crate::resolved_features::profiles::MarkerSources {
+            histories: &histories,
+            lanes: &lanes,
+            solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
+        },
+        &mut Vec::new(),
+    )
+    .expect("marker profile projection fits service policy");
+
+    let [sketch] = sketches.as_slice() else {
+        panic!("one sketch: {sketches:?}");
+    };
+    let (origin, normal, _) = sketch.resolved_placement().expect("the sketch is placed");
+    assert_eq!(origin.get(), Point3::new(0.0, 0.0, 24.6));
+    assert_eq!(normal.get(), Vector3::new(0.0, 0.0, 1.0));
+    assert!(
+        bindings.note(&sketches).is_none(),
+        "the plane object's read frame is a stored binding, not an assumed one"
+    );
+}
+
+#[test]
 fn doubled_point_distance_constrains_the_owned_profile_line() {
     let mut corner = marker("corner", Some([0.005, 0.005]));
     corner = corner.with_test_identity(Some(4), corner.local_id());

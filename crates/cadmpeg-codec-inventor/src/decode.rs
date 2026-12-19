@@ -1676,6 +1676,17 @@ fn decode_container<'a>(
         // component instances, hold the occurrence table of an assembly.
         let occurrence_table =
             matches!(container.ufrx, UfrxState::Parsed(_)) || !component_instances.is_empty();
+        // An external-reference trailer is read in every document kind, so its loss is too.
+        if let UfrxState::Parsed(document) = &container.ufrx {
+            if document.reference_trailer_count != 0 {
+                losses.push(
+                    InventorLossCode::AssemblyReferenceTrailerUnattributed.note(format!(
+                        "Read {} external-reference trailer(s) without neutral semantics.",
+                        document.reference_trailer_count
+                    )),
+                );
+            }
+        }
         if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
             let component_references = external_references.len() + database_references.len();
             if component_references != 0 {

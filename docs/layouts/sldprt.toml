@@ -9305,7 +9305,7 @@ section = "2"
 anchor = "The 81-byte frame has byte `0` at `+48`"
 size = 81
 endianness = "little"
-note = "Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object."
+note = "Offsets begin immediately after the `moDefaultRefPlnData_c`, `moConstraintPrllPlnTanOneCylinderRefplaneData_c`, `moConstraintCoincLineParallelPlaneRefplaneData_c`, `moFaceRefPlnData_c`, or `moPerLinePtRefPlnData_c` class name, or after the class token of a `moFaceRefPlnData_c` object."
 
 [[record.field]]
 name = "origin"
@@ -16496,7 +16496,7 @@ name = "second_flag"
 offset = 122
 type = "u8"
 source = "spec"
-anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1`"
 value = 1
 
 [[record.field]]
@@ -16504,7 +16504,7 @@ name = "second_basis"
 offset = 123
 type = "f64[9]"
 source = "spec"
-anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1`"
 note = "The identity or a half turn about one axis of the first frame."
 
 [[record.field]]
@@ -16512,15 +16512,15 @@ name = "second_translation"
 offset = 195
 type = "f64[3]"
 source = "spec"
-anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
-note = "Zero."
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1`"
+note = "Metres; the third component is zero."
 
 [[record.field]]
 name = "second_scale"
 offset = 219
 type = "f64"
 source = "spec"
-anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a zero translation and f64 `1`"
+anchor = "in `compact_component_plane_second_rotation` it is the flag byte `1`, a row-major rotation, a translation in metres whose third component is zero and f64 `1`"
 
 [[record.field]]
 name = "trailer_reserved"

@@ -651,6 +651,7 @@ pub(super) fn validate_dependencies(
             Operation::Hole => key == "scope" || key == hole_profile,
             Operation::StoredGeometry
             | Operation::Variable
+            | Operation::Helix
             | Operation::Cut
             | Operation::Native => false,
         };
@@ -670,6 +671,7 @@ pub(super) fn validate_dependencies(
                         push_unique(&mut identities.operation_ids, full);
                         let native = full
                             .strip_suffix(".wireOp")
+                            .or_else(|| full.strip_suffix(".opHelix"))
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
@@ -780,8 +782,14 @@ pub(super) fn validate_dependencies(
                 if leaf_ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
                 }
+                let face_axis = matches!((operation, key), (Operation::Revolve, "axis"));
                 for selected in leaf_ids {
-                    let producer = inputs.producer(ordinal, selected, kind)?;
+                    let producer = match inputs.producer(ordinal, selected, kind) {
+                        Err(reason) if face_axis => inputs
+                            .producer(ordinal, selected, topology::OperandKind::Face)
+                            .map_err(|_| reason)?,
+                        found => found?,
+                    };
                     superseded += explicit
                         .iter()
                         .filter(|named| {
@@ -814,6 +822,9 @@ pub(super) fn validate_dependencies(
                 }
             } else {
                 producers = explicit;
+                if producers.is_empty() && !leaf_ids.is_empty() {
+                    producers = same_id_producers(parameter, &leaf_ids)?;
+                }
                 for producer in &producers {
                     dependencies
                         .entry(key.to_owned())
@@ -852,6 +863,36 @@ pub(super) fn validate_dependencies(
         producers: dependencies,
         identities,
     })
+}
+
+/// The producers that the other queries of `parameter` name for the same deterministic ids. An id
+/// names one entity, so a query that this reader cannot state shares the producer of a stated
+/// query with the same ids.
+fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
+    let mut producers = Vec::new();
+    for source in rows(parameter, "queries")? {
+        let Ok(stored) = rows(source, "deterministicIds") else {
+            continue;
+        };
+        let stored: Vec<_> = stored.iter().filter_map(Value::as_str).collect();
+        if stored != ids {
+            continue;
+        }
+        let Ok(leaves) = super::query::resolved_leaves(&region_query(source)) else {
+            continue;
+        };
+        for leaf in &leaves {
+            let Ok(operations) = rows(leaf, "operationId") else {
+                continue;
+            };
+            for full in operations.iter().filter_map(Value::as_str) {
+                if let Some((native, _)) = full.rsplit_once('.') {
+                    push_unique(&mut producers, native);
+                }
+            }
+        }
+    }
+    Ok(producers)
 }
 
 /// Refuse a negative revolve angle.
@@ -1136,6 +1177,7 @@ pub(super) fn map(
             Ok(Operation::Extrude { end })
         }
         "sweep" => super::sweep::map(feature, inputs),
+        "helix" => Ok(Operation::Helix),
         "revolve" => {
             if value(feature, "bodyType") != Some("SOLID") {
                 return Err("non-solid revolves are not supported yet".into());
@@ -1188,7 +1230,7 @@ pub(super) fn map(
         }
         kind @ ("fillet" | "chamfer") => {
             if kind == "fillet"
-                && (value(feature, "crossSection") != Some("CIRCULAR")
+                && (!circular_section(feature)
                     || value(feature, "filletType").is_some_and(|s| s != "EDGE"))
             {
                 return Err("only circular constant-radius edge fillets are supported yet".into());
@@ -1628,3 +1670,12 @@ pub(super) fn pitch_mm(source: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the fillet `feature` has the circular cross section: stated, or
+/// absent on a constant-radius fillet, where the enumeration defaults to it.
+pub(super) fn circular_section(feature: &Value) -> bool {
+    match value(feature, "crossSection") {
+        Some(section) => section == "CIRCULAR",
+        None => enabled(feature, "isVariable") == Ok(false),
+    }
+}

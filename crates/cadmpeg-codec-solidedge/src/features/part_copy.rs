@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Part-copy features (`docs/formats/solidedge.md` §6.5), projected as stored
+//! Part-copy features (`docs/formats/solidedge.md` §6.6), projected as stored
 //! bodies that link to an external document.
 
 use std::collections::BTreeMap;

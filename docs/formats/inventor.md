@@ -150,7 +150,7 @@ A schema or instance member that does not read gives up its own `protein-member`
 
 Schemas before 15 store level-of-detail records at the same position, after the u32 LOD count. Each record contains a u8 prefix, counted UTF-16LE name, two-u16 state pair, u32 member count, the members, and a zero-byte record terminator. A member contains a counted UTF-16LE occurrence key, a u8 kind, and a zero-byte member trailer. Kind 1 has no payload. Kind 2 inserts a two-u16 state pair and a counted UTF-16LE level-of-detail name of the referenced subassembly before the trailer. Other kinds are not implemented. The member keys are the decimal form of the occurrence key described below.
 
-The external-reference table contains counted UTF-16LE paths and names, state groups, 16-byte document and database identifiers, a u32 reference identifier, u32 occurrence count, u32 version, and u32 flags. Section-version entry 4 values of 2 or later add a zero-byte table terminator. Persisted paths remain unresolved. The codec does not open them.
+The external-reference table contains counted UTF-16LE paths and names, state groups, 16-byte document and database identifiers, a u32 reference identifier, u32 occurrence count, u32 version, and u32 flags. A record whose flags have bit `0x20` set ends in a counted UTF-16LE name and a u32. Section-version entry 4 values of 2 or later add a zero-byte table terminator. Persisted paths remain unresolved. The codec does not open them.
 
 The embedded-reference table follows the external-reference table. It starts with a u32 record count. Each record contains a u32 value, u64 FILETIME, u32 value, an additional u32 value when section-version entry 15 is 7 or later, another u32 value, counted UTF-16LE path, i32 library identifier, counted UTF-16LE library name, u16 state, counted UTF-16LE display name, and eight state bytes. Section-version entry 15 values of 6 or later add a zero-byte table terminator.
 
@@ -335,7 +335,7 @@ The version words of the earlier placement form, 6 after the header identifier a
 
 In segment major version 10, the state-record suffix starts with `state_value u32` and `placement_key u32`. The remaining suffix bytes are retained. The `placement_key` equals the `suffix u32` of the occurrence placement. One state record with that key selects the placement. Flag bit `0x02000000` of the selected state record marks its component instance as grounded. Repeated state keys or placement keys select no grounding.
 
-A `UFRxDoc` occurrence joins the `AmDc` and `AmGraphics` records through `occurrence_id`. It joins its external prototype through `reference_id`: the one external reference with the same `reference_id` is the prototype. Copies of one file keep its document identifier, so the document identifier alone does not select a copy. When the occurrence stores a first-section document identifier, the prototype must store the same document identifier. Otherwise, and when no reference or several references have the `reference_id`, the occurrence is unresolved. The external-reference occurrence count equals the number of joined `UFRxDoc` occurrences. Each occurrence in the current document is a root placement. A referenced assembly remains an unresolved external prototype; its internal occurrences are not inserted into the current document.
+A `UFRxDoc` occurrence joins the `AmDc` and `AmGraphics` records through `occurrence_id`. It joins its external prototype through `reference_id`: the one external reference with the same `reference_id` is the prototype. Copies of one file keep its document identifier, so the document identifier alone does not select a copy. When the occurrence stores a first-section document identifier, the prototype must store the same document identifier. Otherwise, and when no reference or several references have the `reference_id`, the occurrence is unresolved. The external-reference occurrence count equals the number of joined `UFRxDoc` occurrences, except for a suppressed reference (state bit `0x2000`) that no occurrence joins: it can keep a nonzero count, and the count is not checked for it (open item AS-01). Each occurrence in the current document is a root placement. A referenced assembly remains an unresolved external prototype; its internal occurrences are not inserted into the current document.
 
 Inventor placement translations use centimetres. Neutral occurrence translations use millimetres, so the first three elements in matrix column 3 are multiplied by 10. The remaining matrix coefficients are unchanged. External-reference state bit `0x2000` marks its occurrence as suppressed. The reader states suppression separately from visibility. A suppressed occurrence without a graphics placement has no neutral transform. An occurrence that the active design-view representation hides has `visible = false`. A grounded occurrence states `grounded = true` in its design record, whether or not it has a placement. An active occurrence without a finite affine graphics placement is not transferred and produces an assembly-placement loss. The reader gives up each occurrence that it does not transfer once, by its occurrence id. An occurrence id that another `UFRxDoc` occurrence transfers is not given up. A later occurrence that repeats the id of an earlier one is counted in the loss `assembly.placement-not-transferred`, because the earlier occurrence transfers that id. An occurrence whose graphics placement records are all given up is dropped with the first of them.
 
@@ -1413,7 +1413,7 @@ One flange control form has the following values and reference relations. Direct
 | Bend property count | 11 with the 17-property plate; 9 with the 15-property plate |
 | Bend slot 5 | Null in the 11-property form; same reference as plate slot 6 in the 9-property form |
 | Bend slot 6 | Feature-dimension reference list |
-| Bend slot 8 | Scalar 6, state 1 in the 11-property form; scalar 0 without a state in the 9-property form |
+| Bend slot 8 | Scalar 6, state 1 in the 11-property form; scalar 0 without a state in the 9-property form. In save-version major 20, the 11-property form stores scalar 0 without a state |
 | Bend slot 10 | Boolean true in the 11-property form |
 | Bend slots 0, 2, 3, 4, 7 | Same references as plate slots 7, 3, 4, 10, 11 respectively |
 | Bend slot 9 | Same reference as plate slot 15 in the 11-property form |
@@ -1481,9 +1481,11 @@ The slot-3 parameter is a length parameter, or a parameter with a dimensionless 
 The contour attachment control contains the attachment control fields followed by these fields, then ends:
 
 ```text
-extension u32
+extension u32   absent in some documents
 value u8
 ```
+
+When the record has one byte left after `second_option`, `extension` is absent and that byte is `value`. A contour flange whose attachment control has no extension keeps the same attachment checks except the extension relation, which has no record to test. The type check of its references then covers the 11 references of the plain attachment form.
 
 In the standalone form, `thickness` is the sheet thickness and `radius` is the inside bend radius. The first direction is the same reference as plate slot 1. The second direction references a stored direction record; the contour flange does not consume its vector. `control`, `first_option`, and `second_option` are Boolean false. `first_mode` is enumeration `(9, 1)` and `second_mode` is enumeration `(9, 4)`. `states` is `[1, 1, 1]` and `value` is 0. `extension` references a state-10 attachment-state record whose `attachment` is the contour attachment control and whose other references repeat the thickness, radius, relief width, minimum remnant, and option references. The relief and transition satisfy the relief and transition relations of the flange control form, including equality with the document-style forms.
 
