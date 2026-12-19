@@ -42,6 +42,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "edgeRadiusObject_c" => |r| feature::edgeradius(r),
         "edgeParamsObject_c" => |r| feature::edgeparams(r),
         "faceRadiusObject_c" => |r| feature::faceradius(r),
+        "featRadiusObject_c" => |r| feature::loopradius(r),
         "gcCurvatureObject_c" => |r| config::curvature(r),
         "gcXhatch_c" => |r| config::xhatch(r),
         "mbBodyImportIDMaps_c" => |r| feature::idmaps(r),
@@ -239,7 +240,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatSurfaceBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatureDimHandle_c" => |r| feature::dimension::featdimhandle(r),
         "moRefDimHandle_c" => |r| feature::dimension::refdimhandle(r),
-        "moRefDim2E_c" => |r| either(r, feature::dimension::refdim2e, refdim::refdim),
+        "moRefDim2E_c" | "moRefDim1E_c" => {
+            |r| either(r, feature::dimension::refdim2e, refdim::refdim)
+        }
         "moFilletSurfIdRep_c" => |r| idrep::rep(r),
         "moFixedRefPlnData_c" => |r| feature::ref_plane::refplndata(r),
         "moFlatPattern_c" => |r| sheetmetal::flatpattern(r),
@@ -446,6 +449,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moRefPointFtrFolder_c" => |r| feature::ftrfolder(r, "moFtrFolder_c"),
         "moRefPoint_c" => |r| feature::refpoint(r),
         "moRefPointData_c" => |r| feature::refpointdata(r),
+        "moOnePtRefPointData_c" => |r| feature::onepointref(r),
         "moAlongCurveRefPointData_c" => |r| feature::alongcurvepoint(r),
         "moCenterEdgeRefPointData_c" => |r| feature::edgecentrepoint(r),
         "moRefPlnData_c" => |r| feature::ref_plane::plndata(r),
@@ -597,7 +601,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "sgPGMProfileData_c" => |r| sketch::pgmprofile(r),
         "sgPntLineDist" => |r| sketch::pntpntdist(r),
         "sgPntPntDist" => |r| sketch::pntpntdist(r),
-        "sgPoint3DPlaneDist" => |r| sketch::pntpntdist(r),
+        "sgPoint3DPlaneDist" | "sgLine3DPlaneDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorzDist" => |r| sketch::pntpntdist(r),
         "sgPntPntVerDist" => |r| sketch::pntpntdist(r),
@@ -667,7 +671,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
     let snapshot = r.snapshot();
     match first(r) {
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(snapshot);
             second(r)

@@ -501,3 +501,26 @@ fn emboss_counted_validator_refuses_inconsistent_offsets_counts_and_order() {
         assert!(json::from_value::<DesignParameterScope>(changed).is_err());
     }
 }
+
+#[test]
+fn localized_emboss_scope_validates_with_canonical_english_parameter_kinds() {
+    let mut localized = scope();
+    localized.source_kind = Some("Prägen".to_owned());
+    let parameters = vec![
+        parameter(60, "Depth", -0.125, "mm"),
+        parameter(63, "Horizontal Distance", 0.0, "mm"),
+        parameter(66, "Vertical Distance", 0.0, "mm"),
+        parameter(69, "Rotation Angle", 0.0, "deg"),
+    ];
+    let owners = vec![
+        owner(60, -0.125),
+        owner(63, 0.0),
+        owner(66, 0.0),
+        owner(69, 0.0),
+    ];
+    let groups = vec![
+        group(41, 0, 44, DesignOperandRole::PROFILE),
+        group(48, 2, 51, DesignOperandRole::ROLE_0X10),
+    ];
+    assert!(links_hold(&localized, &parameters, &owners, &groups));
+}

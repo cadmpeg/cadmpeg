@@ -27,27 +27,67 @@ pub(super) fn map(
     let source = json!({"parameters":[{
         "parameterId":"sketchPlane", "queries":features::queries(feature,"entities")?
     }]});
-    let frame = sketch::frame(
-        &source,
-        &|face| {
-            inputs.load(ordinal, feature)?.face_frame(face)?;
-            Err(Refusal::form(FACE_ORIENTATION_UNPROVEN))
-        },
-        &|native| Ok(history.plane(native)?.json()),
-    )?;
     let distance = features::quantity(features::parameter(feature, "offset")?, false, history)?;
     let distance = if features::enabled(feature, "oppositeDirection")? {
         -distance
     } else {
         distance
     };
+    let native = super::text(feature, "featureId")?;
+    let face_supported = std::cell::Cell::new(false);
+    let frame = sketch::frame(
+        &source,
+        &|face| {
+            let support = inputs.load(ordinal, feature)?.face_frame(face)?;
+            let stored = inputs
+                .plane_sketch_attachment(native)?
+                .ok_or_else(|| Refusal::form(FACE_ORIENTATION_UNPROVEN))?;
+            face_supported.set(true);
+            face_support(&support, &stored, distance)
+        },
+        &|native| Ok(history.plane(native)?.json()),
+    )?;
     let plane = OffsetPlane {
         support: sketch::SketchFrame::from_json(&frame)?,
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
+        axis_assumed: face_supported.get(),
     };
     staged.plane = Some(plane);
     Ok(Operation::OffsetPlane)
 }
+
+const SUPPORT_NORMAL_TOLERANCE: f64 = 1e-9;
+const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
+
+/// The support frame of an offset plane on a planar face. The stored normal of a sketch on
+/// the offset plane is the support normal when the plane lies at the signed offset along it
+/// from the face. The sketch's stored x axis can be rotated in the plane, so it is only the
+/// assumed in-plane axis of the support.
+fn face_support(support: &Value, stored: &Value, distance: f64) -> Reading<Value> {
+    let unproven = || Refusal::form(FACE_ORIENTATION_UNPROVEN);
+    let frame = sketch::stored_attachment(stored)?;
+    let read = |row: &Value, key: &str| {
+        topology::vector(row.get(key).ok_or("an attachment datum is missing")?, 1.0)
+    };
+    let (origin, normal) = (read(&frame, "origin")?, read(&frame, "normal")?);
+    let (face_origin, face_normal) = (read(support, "origin")?, read(support, "normal")?);
+    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    if (dot(normal, face_normal).abs() - 1.0).abs() > SUPPORT_NORMAL_TOLERANCE {
+        return Err(unproven());
+    }
+    let along = dot(topology::sub(origin, face_origin), normal);
+    if (along - distance).abs() > SUPPORT_OFFSET_TOLERANCE_MM {
+        return Err(unproven());
+    }
+    Ok(json!({
+        "origin": topology::point(face_origin),
+        "normal": topology::point(normal),
+        "u_axis": frame.get("u_axis").ok_or("the stored sketch x axis is missing")?,
+    }))
+}
+
+/// The assumption a face-supported offset plane states about its in-plane axis.
+pub(super) const FACE_AXIS_ASSUMED: &str = "the in-plane axis of an offset plane on a planar face is taken from the stored x axis of a sketch on the plane (ONSHAPE-009)";
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";
 

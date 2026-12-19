@@ -14,7 +14,7 @@ use cadmpeg_ir::unknown::part::GivenUpPart;
 
 use crate::brep::attrib::NativeIdentity;
 use crate::brep::site::Brep;
-use crate::brep::xt_host::decode_written_with_solves;
+use crate::brep::xt_host::{decode_written_with_solves, WrittenDecode};
 use crate::container::Section;
 use crate::loss::SldprtLossCode;
 use cadmpeg_parasolid::deltas::replay::Written;
@@ -32,6 +32,14 @@ pub(crate) struct DecodedState {
     pub(crate) losses: Vec<LossNote>,
 }
 
+/// Result of decoding one written state transmit.
+pub(crate) enum WrittenState {
+    /// Written transmit reframed cleanly.
+    State(Result<Box<DecodedState>, String>),
+    /// Written transmit failed reframing.
+    Reframe,
+}
+
 /// Decode a written state transmit, dropping `written` as soon as the XT
 /// driver finishes parsing it so the raw transmit bytes do not stay resident
 /// during boundary completion.
@@ -41,13 +49,16 @@ pub(crate) fn decode_written_state(
     qualifier: Option<&str>,
     written: Written,
     solves: &ReplaySolves,
-) -> Result<Result<DecodedState, String>, CodecError> {
+) -> Result<WrittenState, CodecError> {
     let _active_state = solves.begin_state();
     let brep = match decode_written_with_solves(ctx, written, section.source_stream(), solves)? {
-        Ok(brep) => brep,
-        Err(reason) => return Ok(Err(reason)),
+        WrittenDecode::Decoded(Ok(brep)) => *brep,
+        WrittenDecode::Decoded(Err(reason)) => return Ok(WrittenState::State(Err(reason))),
+        WrittenDecode::Reframe => return Ok(WrittenState::Reframe),
     };
-    finish_decoded_state(ctx, section, qualifier, brep)
+    Ok(WrittenState::State(
+        finish_decoded_state(ctx, section, qualifier, brep)?.map(Box::new),
+    ))
 }
 
 fn finish_decoded_state(

@@ -40,7 +40,29 @@
 
 **Known.** A `CLSID_JMGroup` object has a different layout from a `CLSID_JMPart` object after its frame. A `CLSID_JMPart` object stores its function name at the position in §4.2. The profile positions for the nine functions in §5.3 are settled. Extruded and revolved features store their parameters in the slots of §6.1. Swept and lofted features store their first profile at the §5.3 position. The profile object stores its own frame and a plane identifier. The plane class and equality of its origin, `A` and `B` with the profile frame are unverified.
 
-**Need.** Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
+**Need.** Save a fast mirror with only the seed changed, then with only the plane changed. Compare group slots 106 and 337 and the function slot at name end + 68. Confirm that these operands state one mirror of the seed. Save mirror and pattern documents with one parameter changed. Save features with functions outside §5.3 with only the profile changed. Save documents of each other feature kind that differ in one parameter. Compare the feature operands. Save a profile on a moved or rotated plane and compare the profile frame with the referenced plane record.
+
+A protrusion or cutout of extent kind `72` names a `CLSID_JMKeyPointExtent` object
+at name-end + 184. The object names a vertex topology proxy at offset 200
+and a reference plane at offset 228; its finite depth is at offset 280 and
+its direction is at offset 288. The decoder reads the vertex position and
+keeps a point limit with a native proxy pick (§6.2). Need the persistent
+reference from that proxy to the upstream vertex under parameter edits
+and feature suppression, and the role of the plane reference.
+Extent kind `15` uses a start reference plane at +268 and an end reference
+plane at +296, or zero at +296 and an end-face topology proxy at +240.
+The side slot holds `1` or `2`. The end reference plane
+can be tilted. The decoder charges `feature.limit-planes-assumed` (§6.2).
+Need the persistent reference from the end-face proxy to its upstream face
+under parameter edits and feature suppression.
+Hole extent kind `14` uses the §6.2 next-face reading with
+`feature.hole-extent-assumed`. Other unlisted kinds require their limiting
+operands. To locate them, save a base part with one finite hole and copies
+that change only its extent to next face, between two faces, and to a key
+point. Repeat for one protrusion and one cutout. For each limiting selection,
+save one further copy that changes only the selected face or point. Supply
+STEP exports and verify the selections after reopen. Keep all other feature
+parameters fixed.
 
 ### DR-1097. Body role values and the position of body records
 
@@ -54,11 +76,13 @@
 
 ### DR-1259. Navigator final state word
 
-**Question.** How does the final word encode saved feature state?
+**Question.** How does the final word encode saved feature state, and what does
+the optional 32-byte tail store?
 
 **Known.** The final word follows the counted navigator entry pairs. The proposed reading uses a baseline of non-folder item count plus one, adds following items for suppression, subtracts recompute failures, and retains increments after unsuppression. Its relation to rollback and repeated saves needs confirmation.
 
-**Need.** Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
+**Need.** Establish the fields of the optional tail with controlled saves.
+Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
 
 ### DR-1258. Type declaration relation word
 
@@ -72,19 +96,19 @@
 
 **Question.** Where does a thin wall with several open faces store the faces after the first?
 
-**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens. An 827-byte proxy selects the open faces of a thin wall.
 
 **Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
 
 **Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
 
-### DR-1022. Tapped hole thread data
+### DR-1261. Topology proxy creating feature
 
-**Question.** At which offset does a tapped hole's `CLSID_JMHolePropData` object store its thread diameters and designation?
+**Question.** Does the `CLSID_JMPart` feature identifier in a topology proxy name the feature that created the selected edge?
 
-**Known.** A tapped hole's property data holds two `f64` diameters in millimetres, then a `u32` character count and the UTF-16LE thread designation. The block's offset varies with the object length. A tapped M6 hole with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm, and its solid removes about 200 mm³ more than a 5 mm bore with that counterbore.
+**Known.** The geometry records of straight-edge, planar-face, vertex and circular-edge proxies are in §7.6. A 559-byte proxy selects one straight edge. It holds `16`, `0x80000000` and the identifier of a `CLSID_JMPart` feature at object offset 360. In every read proxy that feature is the only feature before the selecting feature, so whether it is the feature that created the edge is not established. A byte at object offset 70 differs between edges of one feature. An 827-byte proxy selects the reference face of a chamfer.
 
-**Need.** Tapped holes of two thread sizes, with and without a counterbore.
+**Need.** A chamfer on an edge that a cut created.
 
 ### DR-1025. Round set kinds
 
@@ -102,21 +126,25 @@
 
 **Need.** One cutout through all material to both sides, saved with each of the side options that the Solid Edge user interface gives.
 
-### DR-1023. Swept, lofted and thin-wall operands
+### DR-1027. Tapped hole with counterbore
 
-**Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
+**Question.** What does a hole of type `3` that has a counterbore remove, and which field stores the thread depth method?
 
-**Known.** Swept and lofted features store their first profile at the §5.3 position. Extruded, revolved, hole, round, chamfer, pattern and mirror features store their parameters as §6 to §8 state.
+**Known.** A hole of type `3` stores the counterbore dimensions and numeric thread depth at the §7.2 offsets. A selected thread with a counterbore removes more material than the tap drill bore with that counterbore. The hole-property object can remain byte-identical when the requested thread depth method changes. The property object has no changed `u32` that directly stores the requested method. A persisted method that distinguishes identical property objects must reside outside that object, in the feature record, a referenced object, or another stream. Its location and encoding remain unresolved.
 
-**Need.** Documents of each of these feature kinds that differ in one parameter.
+**Need.** Reopen a selected-thread hole with a counterbore and a copy with another counterbore depth. Compare their removed volumes with the bore, counterbore and drill-tip dimensions held fixed except for the counterbore depth. For the method, save copies of one document with two distinct methods selected in the user interface and the same numeric thread depth. Verify both methods after reopen. Compare the hole function record, its referenced objects and the other changed streams when the property objects match. Use a second independent pair to confirm the field.
 
-### DR-1024. Circular pattern sense and mirrors of several seeds
+**Note.** The automation method selector uses a shared feature-property enum. Successful setters and save events alone do not establish that a method survives reopen.
 
-**Question.** Which sense does a circular pattern turn about its axis, and where does a mirror of more than one seed store its plane?
+### DR-1028. Lofted feature operands
 
-**Known.** Every read circular pattern fills a full turn. Every read mirror has one seed and stores its plane at object offset 329 (§8.2).
+**Question.** Where does a lofted feature store its centreline and its ruled option?
 
-**Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
+**Known.** A lofted feature stores its sections, guide curves and closed option at the §5.3 positions. The slot 112 + 20·`n` bytes after the end of the function name names a `Double Value Object` of value `1`, and the slots 168 + 20·`n` and 196 + 20·`n` name no object, in an open loft, a closed loft and a guided loft.
+
+**Need.** A loft with a centreline, and a ruled loft, each with a copy that changes the option.
+
+**Note.** The Solid Edge automation interface has no argument or member for a ruled loft or a centreline, so a copy cannot be saved from it.
 
 ### DR-1098. Relation pick objects
 
@@ -132,9 +160,9 @@
 
 **Question.** Which field states axial normal sense, and which dimension field states driving or driven status?
 
-**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions.
+**Known.** The axial flags include `0x80003000`. Bit `0x8` locks rotation. Placement relation state `0x80000200` states suppression. Planar flag bit `0x4` states a free offset. Angular operand direction bytes are `2` and `3` for original and reversed directions. The placed directions of the two axis picks of a solved axial relation (§9.7) are aligned or opposed. In the 52-byte axial form, the `u32` at offset 36 holds `0x3000`, `0x80003000` or `0x80003008`. With bit `0x80000000` clear, the two axes can be parallel and not coincident. No flag bit of the relation gives the solved sense. No bit at one position in the axis picks with byte `23` at offset 22 gives it.
 
-**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save axial relations with opposed and aligned axes and read the solved axes. Compare the dimension and operand records.
+**Need.** Save a dimension with each constraint state, reopen it, and read its constraint state. Save one axial relation with aligned axes and again with opposed axes, with no other change, in the 52-byte and 64-byte forms. Compare the relation objects, the pick objects and the other objects that change.
 
 ### DR-1065. Further relation layouts and controls
 
@@ -145,6 +173,17 @@
 **Need.** The stored values of the gear mode byte for each mode, the flag bit of the gear sense, and the ratio reference slot whose value object changes. The stored state values of rigid sets and coordinate-system relations. For rigid sets and coordinate-system relations, paired saves with one changed non-state control and unchanged operands. For centre planes, repeat each placement-order and target-order change with assembly-plane targets and with a second independent face pair; compare the relation and linked pick and occurrence records. Repeat the face-to-assembly-plane target change with a second independent pair. Change one pick at a time to establish the association between reference slots and pick slots; name the pick identifiers of the `CLSID_JMembassy` objects that a pick replacement changes. The bit of byte 33 that a range limit sets and its value without a range. The field that links a point relation to its `CLSID_JDim` object. The layout of the 486-byte `CLSID_JDim` form: the value `p` of §7.1, whether bytes 426 through 433 are one `f64` limit, and the place of the other limit. A point connect pair with a changed lower limit and a pair that changes the key point of the second operand. Valid cam and path relations with a changed operand.
 
 **Note.** The automation interface rejects the cam and path operand combinations used for these controls. It accepts rotary/linear and linear/linear gear relations on straight edges. A coordinate-origin point target saves with missing geometry; plane and axis targets solve. The interface has no separate fixed, parallel, perpendicular or distance creation methods.
+
+### DR-1280. Old collection entry controls
+
+**Question.** What do the old collection control and entry controls select?
+
+**Known.** Collection form 1 stores a four-byte control after the count and
+entries with an identifier and a control word. Entry controls take values 0 and 1.
+Collection form 3 stores a byte bitmap and five-byte entries with a zero mark.
+
+**Need.** Save an assembly with one relation enabled, then suppressed. Compare
+the collection controls and the relation state.
 
 ### DR-1198. Older references collection layout
 
@@ -179,3 +218,175 @@ with each sheet active. Compare all changed bytes and resolve candidate
 references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
+
+### DR-1100. Associative assembly mirror seed and reversal
+
+**Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
+
+**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 4 links to `CLSID_JAssemblyCopyReference`; the word at relative offset 8 links to its `JAsmRefPlane` (§9.16). The plane link changes with the selected plane.
+
+**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+
+### DR-1101. Declaration link word
+
+**Question.** What does the `u16` at offset 22 of a type table declaration state?
+
+**Known.** The declaration word at offset 22 is `0x000E` for `ReferencePlaneObject` and `JAsmRefPlane` in an assembly with user reference planes, including an assembly without a layout or mirror. It stays constant when plane count or distance changes. Both declarations carry `0xFFFF` with only base planes. The GUIDs and both text fields stay constant. The class rule (§3.3) does not use the declaration word.
+
+**Need.** Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields. Determine whether the word identifies a compact record or another table.
+
+### DR-1034. Flange constants and options
+
+**Question.** Which controls set the remaining flange constants, the zero dimension and the edge-proxy header extension?
+
+**Known.** For a full-edge flange, the `Double Value Object` at offset 352 after the function name holds `57`. The objects at offsets 552, 580, 608, 636, 664 and 720 hold `175`, `0.00254`, `0`, `0.001`, `44` and `44`. The dimension side, relief-extension kind, corner-relief kind and option mask are defined in §15.3. The zero-valued `CLSID_JDim` after the relief fields and the selector for the 8-byte header extension of a 563-byte edge proxy remain unresolved.
+
+**Need.** A flange with an active offset and a changed offset value; a flange of each alternate Flange-command kind; and an edge selection with a changed proxy header extension. Compare the remaining constants and zero dimension against equal-construction controls.
+
+**Note.** The automation interface requires additional selections for alternate flange kinds. The attempted legacy creation route fails before saving.
+
+### DR-1056. Base contour flange corner relief
+
+**Question.** Which slot of §15.5 states the corner relief of a base contour flange?
+
+**Known.** The slots from offset 292 on hold relief and corner codes, among them 57, 44, 76, 5, 79 and 80, and are the same in every stored base contour flange.
+
+**Need.** A base contour flange with a different corner relief. The interface that creates a base contour flange has no relief argument.
+
+### DR-1102. Member record fields and activation in larger families
+
+**Question.** What do the two words after the occurrence identifier of a replacement entry, the class identifiers of the two blocks, the bytes after the second list before the state word, and the last 3 bytes of a second-list entry state (§9.13)? What selects a later active member when the first record lacks state bit 1 and all later records have state 3? What do the other state bits state? What does a member storage state when it holds an occurrence object that the record of its member does not list, or omits one that the record lists?
+
+**Known.** A member storage can omit the object of an occurrence that its record excludes, and a storage can also keep the object and the placement of an excluded occurrence. A storage can hold an occurrence object that the second list of its record does not name. The decoder transfers the occurrences that both list and reports the others. After the exclusion list a count precedes replacement triples and two zero words. Each block starts with `u32` `1` and ends with `u32` `0`. The last 3 bytes of an occurrence entry are zero. The state of each record after the first can be 3 with different members active. State 5 accompanies variable-length data after the occurrence list. `FamilyInfo` and the member table header can retain the first member name across activation changes.
+
+**Need.** Two independent saves with component replacement in different members to check the replacement triples and resolve the two remaining words. Save a family with `FamilyInfo` naming a member other than the first. Vary member population and update controls separately, and compare the trailing data and state bits. Exclude an occurrence in one member, add an occurrence while another member is active, and compare the references of each member storage with the lists of its record after each save. Read the active member both before closing and after reopening.
+
+**Conflict.** Activation before save and activation after reopen can differ while `FamilyInfo` retains the first name. The first record's bit 1 alone does not select a unique member in a larger family.
+
+### DR-1260. Drawing view frame and document reference
+
+**Question.** Which fields store the rotation angle, principal-view code,
+view-specific projection controls and model occurrence placement?
+
+**Known.** The view table prefix stores the model-axis direction and X
+direction. The X vector specifies rotation in the view plane.
+The drawing view prefix stores two byte-counted UTF-16LE strings, sheet
+position and scale. Kind pairs 5/7 and 4/6 select detail and section
+derivations. Parent references, detail circles and section planes remain
+unresolved. The document preference names first or third angle. A typed
+relation binds a model occurrence to a view through class-qualified
+references at body offsets 16 and 20. The occurrence names its document
+site at body offset 16. View-specific projection overrides and the model
+occurrence placement remain unresolved.
+
+**Need.** Save views with separate changes to rotation angle, principal
+view, projection angle and model occurrence placement. Compare the drawing
+view, document preference, view table and relation fields to identify each
+selector and the scope of the projection preference.
+
+### DR-1254. Dimension display and attachment
+
+**Question.** Which fields select the angular display sector, aligned direction, display override, the text anchor in sheet coordinates and graphic members other than edges?
+
+**Known.** The shortened linear prefix has a nonzero reference count at body offset 116, a member reference at 120 and 38-byte entries from 136. The numeric base follows the entries. Its measured value and first definition point use numeric offsets 0 and 16/24; the second definition point uses 101/109. Its text-offset fields and the omitted prefix region remain unresolved. `CLSID_JDim` stores a type selector, a counted reference region and a measured f64. Linear and angular records have a secondary f64 at numeric base plus 89; radial records have one at base plus 65. Diameter secondary values store radius. The measured angle can differ from the displayed supplementary angle. Radius and diameter anchors store the centre; angular anchors store one line endpoint. The diameter definition points, the remaining angular line endpoints and the radius circumference point have no settled field mapping. Absolute text centres remain unresolved for all three kinds. An edge broker identifier selects a primary decoded curve when it has one match in the owning view's directly referenced curve table. Repeated identifiers and segmented conics keep a native identifier target. Aligned display text can round the measured distance. The owning view, the attached model edges, the text offset and the sheet frame of key points are settled in section 14.5. The text offset is an f32 pair at body offset 63 and 67. A translation along x changes offset 63 and sets bit 3 of body byte 5. No translation along y was compared. The radius prefix is four bytes shorter; the shift position is between offset 31 and offset 132, so the radius text offset position is unresolved. No f32 or f64 in the body equals the text centre or the dimension-line position. Every member association in the compared records targets a `CLSID_EdgeBroker` with one model identifier. A diameter and a radius record on the same circle name the same member association.
+
+**Need.** Keep the definition points fixed and move only the text in separate sheet x and y translations. Compare the dimension body, referenced coordinate systems and text-style records. Test a text anchor derived from the definition points, dimension-line distance, text offset and style metrics against the exported text midpoint. Save linear dimensions with separate nonzero x and y text offsets in both prefix forms. Compare the shortened prefix and the current prefix to locate the omitted region and each text-offset field. Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. Move only the text along the sheet y axis by a known distance and compare offsets 63 and 67. Repeat the x and y moves on a radius dimension and read each f32 in the prefix. Attach dimensions to a view vertex, a silhouette line and a sketch line drawn on the sheet. Read the member association target class and, for an edge broker, the identifier count and identifiers. Compare a repeated primary edge identifier with its picked segment to select one decoded curve.
+
+**Note.** In the compared radius and diameter records on one circle, radius bytes 31 to 131 and diameter bytes 31 to 135 are zero, so every shift position in that range aligns the two prefixes. For the radius shift, give both records nonzero text offsets, compare the 152-byte radius prefix with the 156-byte diameter prefix byte by byte, and report the first offset after which the radius bytes equal the diameter bytes four positions later.
+
+### DR-1255. Drawing curve selectors and table ownership
+
+**Question.** Which selectors store weights, closed spline forms, secondary
+curve styles, whole-curve display state and indirect view ownership?
+
+**Known.** Primary tables store lines, full and segmented conics, circular arcs
+and polynomial splines. A secondary counted list stores silhouette curves,
+model face identifiers and trailing selectors. Hidden secondary lines have
+a distinct flag. Direct class-qualified view references select candidate owners.
+Auxiliary words, secondary selectors and indirect ownership remain unresolved. Selector 6 stores display bytes and interval limits; further clipping within a displayed line interval remains unresolved.
+The final selector is the whole-curve display candidate: `drawing_curve_line.flag`,
+`drawing_arc.flag`, `drawing_curve_circle.flag2` and
+`drawing_spline_tail.flag3` in the layout table. The candidate comparison has
+258 matched curves and 21 unmatched curves:
+
+| Final selector | Matched | Unmatched |
+|---|---:|---:|
+| 1 | 223 | 0 |
+| 2 | 23 | 0 |
+| 3 | 5 | 0 |
+| 4 | 0 | 20 |
+| 6 | 7 | 1 |
+
+The 16 curves under investigation comprise 12 lines and four splines with
+selector 4. The other four selector-4 curves are lines. The unmatched
+selector-6 curve is a displayed line interval. For the spline candidates,
+`drawing_spline_tail.flag` is 0, `polynomial` is 1, `flag2` is 1 and
+`closed` is 0 in all four unmatched and all 20 matched splines. These fields
+do not separate the two groups. Selector 4 separates the unmatched whole
+curves, but the hidden-edge and suppressed-display meanings remain unresolved.
+The decoder retains its assumed undrawn state until a controlled display
+change establishes the selector meaning.
+
+**Need.** Keep geometry fixed and change hidden-edge display, whole-curve
+suppression, line style and width separately. Compare the final selector
+with the display controls independently of the curve geometry. Add an occluder across the middle of a line and compare
+the interval limits, display bytes and later visibility records. Read the complete primary and secondary sequences, their
+selector bytes, and the referenced style objects across all clusters. Change
+only spline closure, then rational weights, and compare pole, knot and tail
+fields. Use separate views with repeated geometry to compare ownership routes.
+
+### DR-1272. View-table prefix boundaries
+
+**Question.** Which prefix fields select the start of the counted curve sequence?
+
+**Known.** The view-table layout has an unresolved region after the two orientation vectors and before the curve count. An extended prefix ends with an all-ones sentinel. The decoder uses this sentinel as an assumed boundary when the fixed count cannot fit the remaining bytes. The curve grammar includes lines, conics, arcs and polynomial splines. The secondary sequence adds two selector bytes to each curve record.
+
+**Need.** Keep the model and view orientation fixed. Change the view display mode and model reference separately. Compare the prefix fields and the boundaries of both curve sequences.
+
+### DR-1283. Extrusion profile combination rule
+
+**Question.** How does a protrusion or cutout combine consecutive profiles and the loops within each profile?
+
+**Known.** A protrusion or cutout stores profile identifiers at name-end + 72 + 20·`k` for `k` from zero through `n` − 1. The run ends at the first identifier that does not name a profile object. The extent-kind, side, profile-side and depth references move by 20·(`n` − 1) from their single-profile positions. The decoder reads the run as one combined region set and charges `feature.profile-combination-assumed`. CADIR v11 states the profiles as distinct sketch picks in one extrusion operation. A profile of the run that does not read is left out, with the feature members unstated and `feature.extent-unread`. A repeated profile or an unresolved required slot leaves the operation unresolved with `feature.extent-unread`.
+
+**Need.** Save one feature with one closed profile, then with two disconnected closed profiles. Save separate copies with only the depth changed and with only one profile changed. Save one sketch with two loops. Reopen each save, compare the profile references and shifted parameter slots, and compare the native and STEP regions to establish the combination and loop rules.
+
+### DR-3806. Reference-plane parent constraints
+
+**Question.** Which constraints does the reference-plane construction selector apply to its parents?
+
+**Known.** Section 8.2 states the resolved point and normal, the construction selector reference and three parent identifiers. The decoder states a datum at its stored position. It keeps the selector and parent identifiers as native options and charges `feature.plane-construction-assumed`: the plane does not follow its parents.
+
+**Need.** Save offset, angled, coincident and tangent planes, with a second unchanged save of each baseline. Change one parent or one construction parameter per save. Change each parent in turn. Reopen and rebuild each variant. Compare the selector, parent identifiers and resolved placement to establish the parent constraint and its response to edits.
+
+### DR-3808. Construction offset direction and face membership
+
+**Question.** Which fields select offset direction, face membership and output closure?
+
+**Known.** Section 12.1 states the counted offset function and its source, topology proxy and distance slots. The reader checks operand classes. It assumes a copy offset along surface normals and charges `feature.construction-offset-assumed`.
+
+**Need.** Save a base part with one construction offset and an unchanged second save. Save one variant per change: reverse direction, select a different face, change distance, enable closure, and use a construction surface as the source. Reopen and rebuild each variant. Compare the function slots and proxy payloads.
+
+### DR-3809. Revolve sense for a profile across the axis
+
+**Question.** Which operand selects rotation direction when the profile has points on both sides of the axis?
+
+**Known.** An exact full turn sweeps the same points in either direction. The decoder reads it with `feature.revolve-sense-assumed` (§6.2). A partial turn stays unresolved. Consecutive extrusion profiles shift the extent slots by 20 bytes per added profile (§6.1); the block displaced by 20 bytes is covered by that rule.
+
+**Need.** Save a base full-turn revolve with a profile across the axis. Save one copy with only its angle changed to a partial turn and another with only its side changed. Save STEP exports for each state. Compare the direction operand and swept points.
+
+### DR-3810. Mirror seed objects outside the feature list
+
+**Question.** Which relation identifies a listed feature or body for a mirror seed outside the feature list?
+
+**Known.** Mirror seed slots can name `CLSID_JMPart`, `JDocStore` or `NameServer` objects. An unlisted part can reference more than one part. These links do not establish a unique feature result. The decoder keeps such a mirror unresolved and names the seed class in its loss. It does not search arbitrary links for a substitute seed.
+
+**Need.** Save a base document with two listed protrusions. Save a mirror of only the first feature, then a copy with only its seed changed to the second feature. Save a separate copy with only the seed selection changed to the body. Repeat with fast mirror. Compare the seed class, direct links and feature-list membership after each edit.
+
+### DR-3811. Empty profile-side selection with several profiles
+
+**Question.** Does a null profile-side slot always mean no profile-side selection?
+
+**Known.** The side and extent operands remain present when the profile-side slot is null. The profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
+
+**Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.

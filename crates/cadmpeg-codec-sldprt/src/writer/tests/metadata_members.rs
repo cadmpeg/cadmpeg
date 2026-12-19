@@ -190,6 +190,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
     let generated = crate::writer::resolved_feature_payload(
         lane,
         &native.feature_histories,
+        &[],
         &renames,
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -600,6 +601,7 @@ fn legacy_marker_metadata_edits_preserve_the_complete_marker_bytes() {
                 lane,
                 &native.feature_histories,
                 &[],
+                &[],
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear
             )
@@ -667,6 +669,7 @@ fn marker_replay_requires_reparsed_membership_identity_and_values() {
             crate::writer::resolved_feature_payload(
                 &changed,
                 &native.feature_histories,
+                &[],
                 &[],
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear

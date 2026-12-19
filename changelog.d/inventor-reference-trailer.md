@@ -1,0 +1,1 @@
+Inventor assemblies whose external-reference records carry a flagged trailer keep their `UFRxDoc` readable and place their parts. The decoder reports `inventor/assembly.reference-trailer-unattributed`.

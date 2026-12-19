@@ -337,14 +337,19 @@ fn read<'a>(
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => {
+                let default_section = source.peek_tag("crossSection").is_none();
                 return dressup::fillet(source, context)
                     .map(|(operation, filled)| {
                         (
                             operation,
-                            filled.then_some((
-                                OnshapeLossCode::FilletEndRadiusAssumed,
-                                dressup::FILLET_END,
-                            )),
+                            if filled {
+                                Some((OnshapeLossCode::FilletEndRadiusAssumed, dressup::FILLET_END))
+                            } else {
+                                default_section.then_some((
+                                    OnshapeLossCode::FilletCrossSectionAssumed,
+                                    dressup::FILLET_SECTION,
+                                ))
+                            },
                         )
                     })
                     .map_err(|refusal| unresolved(source, refusal));
@@ -362,7 +367,19 @@ fn read<'a>(
                     })
                     .map_err(|refusal| unresolved(source, refusal));
             }
-            Some("hole") => Some(dressup::hole(source, context)),
+            Some("hole") => {
+                return dressup::hole(source, context)
+                    .map(|(operation, defaulted)| {
+                        (
+                            operation,
+                            defaulted.then_some((
+                                OnshapeLossCode::HoleDefaultAssumed,
+                                dressup::HOLE_DEFAULTS,
+                            )),
+                        )
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
             Some("helix") => Some(helix::standalone(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("loft") => Some(loft(source, context)),
@@ -394,7 +411,15 @@ fn read<'a>(
     }
     match &source.read {
         Read::Plane(plane) => offset_plane(*plane, source)
-            .map(|datum| (FeatureOperation::Datum(Box::new(datum)), None))
+            .map(|datum| {
+                (
+                    FeatureOperation::Datum(Box::new(datum)),
+                    plane.axis_assumed.then_some((
+                        OnshapeLossCode::PlaneAxisAssumed,
+                        crate::reader::planes::FACE_AXIS_ASSUMED,
+                    )),
+                )
+            })
             .map_err(|refusal| unresolved(source, refusal)),
         Read::Variable => Err(Fallback {
             operation: native(source, source.unread()),
@@ -1073,7 +1098,9 @@ fn axis_construction(axis: &Axis) -> Reading<Construction<kinds::Axis>> {
 
 /// An offset input on the resolved support plane (§6.2).
 fn offset_plane(
-    OffsetPlane { support, distance }: OffsetPlane,
+    OffsetPlane {
+        support, distance, ..
+    }: OffsetPlane,
     source: &Source<'_>,
 ) -> Reading<Datum> {
     let axis = |axis: [f64; 3]| {

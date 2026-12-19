@@ -641,3 +641,44 @@ fn a_record_type_resolves_by_its_paged_index() -> TestResult {
     assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 0));
     Ok(())
 }
+
+fn reference(
+    reference_id: u32,
+    state: u16,
+) -> TestResult<crate::native::ufrx::ExternalReferenceRecord> {
+    Ok(json::from_value(cadmpeg_core::json!({
+        "id": format!("inventor:ufrx:external-reference#{reference_id}"),
+        "ordinal": reference_id,
+        "path": "part.ipt",
+        "library_id": 0,
+        "library_name": "",
+        "display_name": "",
+        "state_groups": [],
+        "state": [state, 0],
+        "database_id": "0".repeat(32),
+        "reference_id": reference_id,
+        "occurrence_count": 1,
+        "version": 0,
+        "flags": 0
+    }))?)
+}
+
+#[test]
+fn a_suppressed_reference_without_a_joined_occurrence_has_no_checked_count() -> TestResult {
+    let joined = std::collections::HashMap::from([(1_u32, 1_u64)]);
+    let suppressed = crate::assembly::SUPPRESSED_REFERENCE_STATE;
+
+    assert_eq!(
+        super::checked_declared_count(&reference(2, suppressed)?, &joined),
+        None
+    );
+    assert_eq!(
+        super::checked_declared_count(&reference(1, suppressed)?, &joined),
+        Some(1)
+    );
+    assert_eq!(
+        super::checked_declared_count(&reference(2, 0)?, &joined),
+        Some(1)
+    );
+    Ok(())
+}
