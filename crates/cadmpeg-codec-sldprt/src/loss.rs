@@ -973,6 +973,10 @@ pub(crate) enum SldprtLossCode {
     /// Circular patterns whose stored copies contradict the axis that their
     /// objects state: the axis keeps its reference and no value.
     DesignPatternAxisContradicted,
+    /// Circular patterns whose stored copies contradict the axis that their
+    /// objects state and place a parallel axis: the axis runs through the
+    /// centre about which the copies stand.
+    DesignPatternAxisFromCopies,
     /// Planar surfaces whose interval stores no edge selection: their two
     /// defining component paths supply the boundary, which no stored result
     /// tests.
@@ -1480,6 +1484,7 @@ impl SldprtLossCode {
             Self::DesignPatternSeedsPartlyNamed => "design.pattern-seeds-partly-named",
             Self::DesignPatternSeedsFromCopyFaces => "design.pattern-seeds-from-copy-faces",
             Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
+            Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
             Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
             Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1827,6 +1832,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
@@ -2034,6 +2040,7 @@ impl SldprtLossCode {
             | Self::DesignPatternSeedsPartlyNamed
             | Self::DesignPatternSeedsFromCopyFaces
             | Self::DesignPatternAxisContradicted
+            | Self::DesignPatternAxisFromCopies
             | Self::DesignPlanarBoundaryDefiningPaths
             | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -2749,6 +2756,7 @@ mod tests {
                 "design.pattern-seeds-partly-named",
                 "design.pattern-seeds-from-copy-faces",
                 "design.pattern-axis-contradicted",
+                "design.pattern-axis-from-copies",
                 "design.planar-boundary-defining-paths",
                 "design.scale-center-assumed",
                 "design.extrude-sketch-empty",

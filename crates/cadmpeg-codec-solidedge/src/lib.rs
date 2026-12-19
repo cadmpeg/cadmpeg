@@ -21,6 +21,7 @@ mod dimension;
 mod drawing;
 mod dressup;
 mod extents;
+mod family;
 mod features;
 mod geometry;
 mod intersection;
@@ -77,3 +78,5 @@ impl CodecBackend for SolidEdgeCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+
+mod scale;
