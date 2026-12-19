@@ -1492,16 +1492,18 @@ fn verify_explicit_angle(
     Ok(())
 }
 
-/// The signed angle from `from` to `to` about `about`, in radians.
+/// The signed angle from `from` to `to` about `about`, in radians, measured
+/// between the two directions projected into the plane normal to `about`. A
+/// direction within the sense tolerance of the axis has no angle about it.
 fn signed_angle(from: [f64; 3], to: [f64; 3], about: [f64; 3]) -> Option<f64> {
-    let (Some(from_norm), Some(to_norm), Some(about_norm)) =
-        (placed_norm(from), placed_norm(to), placed_norm(about))
-    else {
-        return None;
+    let about = scale(about, 1.0 / placed_norm(about)?);
+    let projected = |vector: [f64; 3]| -> Option<[f64; 3]> {
+        let unit = scale(vector, 1.0 / placed_norm(vector)?);
+        let across = sub(unit, scale(about, dot(unit, about)));
+        let length = placed_norm(across)?;
+        (length > SENSE_TOLERANCE).then(|| scale(across, 1.0 / length))
     };
-    let from = scale(from, 1.0 / from_norm);
-    let to = scale(to, 1.0 / to_norm);
-    let about = scale(about, 1.0 / about_norm);
+    let (from, to) = (projected(from)?, projected(to)?);
     let angle = dot(cross(from, to), about).atan2(dot(from, to));
     angle.is_finite().then_some(angle)
 }
@@ -1901,6 +1903,17 @@ mod tests {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, View};
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
+
+    #[test]
+    fn an_explicit_angle_is_measured_across_its_reference_axis() {
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let quarter = std::f64::consts::FRAC_PI_2;
+        let held = signed_angle([half, 0.0, half], [0.0, half, half], [0.0, 0.0, 1.0])
+            .expect("both directions leave the axis");
+        assert!((held - quarter).abs() < 1e-12, "{held}");
+        assert!(signed_angle([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]).is_none());
+        assert!(signed_angle([0.0, 0.0, 1.0], [0.0, 0.0, -1.0], [0.0, 0.0, 1.0]).is_none());
+    }
 
     /// The root assembly with two placed occurrences of one embedded part.
     fn assembly_ir() -> CadIr {
