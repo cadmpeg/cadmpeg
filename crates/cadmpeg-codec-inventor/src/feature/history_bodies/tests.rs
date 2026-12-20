@@ -37,6 +37,7 @@ fn record(kind: &str, native: &str, before: Option<u32>, key: Option<i64>) -> Fe
         }),
         state_before: before,
         body_key: key,
+        result_key: None,
         binding: Binding::Bound,
     }
 }
@@ -80,6 +81,37 @@ fn unbound_features_and_a_split_at_the_oldest_state_are_not_requested() {
     let mut outcome = Outcome::default();
     assert!(wants(&[unbound, keyless, oldest], &mut outcome).is_empty());
     assert_eq!(outcome.requested, 0);
+}
+
+#[test]
+fn a_stated_result_key_marks_the_sole_body_request_as_stated() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    let mut stated = record("extrude", "stated", Some(0), None);
+    stated.result_key = Some(9);
+    let records = [stated, record("extrude", "assumed", Some(0), None)];
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9],
+    });
+    index.states.push(IndexedState {
+        state_id: 1,
+        body_keys: vec![9],
+    });
+    let mut requested = Vec::new();
+    let mut outcome = Outcome::default();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    let found = requested
+        .iter()
+        .map(|want| (want.record, want.role, want.key, want.stated))
+        .collect::<Vec<_>>();
+    // Both features hold the sole body of their state; only the feature whose
+    // own record states the key marks the request as stated.
+    assert_eq!(
+        found,
+        [(0, Role::Result, 9, true), (1, Role::Result, 9, false)]
+    );
+    assert_eq!(outcome.requested, 2);
 }
 
 #[test]
@@ -198,6 +230,129 @@ fn an_edge_that_joins_one_coedge_is_not_closed() {
     let other = geometry.coedges[1].edge.clone();
     assert_ne!(geometry.coedges[0].edge, other);
     geometry.coedges[0].edge = other;
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+/// Move the second coedge of the first edge to a new free edge, so the first
+/// coedge is alone on its edge, and return the first coedge's index.
+fn alone_on_first_edge(geometry: &mut cadmpeg_ir::document::Topology) -> usize {
+    let edge = geometry.edges[0].id.clone();
+    let members = geometry
+        .coedges
+        .iter()
+        .enumerate()
+        .filter(|(_, coedge)| coedge.edge == edge)
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    assert_eq!(members.len(), 2);
+    let free: cadmpeg_ir::ids::EdgeId = "inventor:brep:entity#free".try_into().expect("identity");
+    geometry.coedges[members[1]].edge = free.clone();
+    geometry.edges.push(cadmpeg_ir::topology::Edge {
+        id: free,
+        carrier: EdgeCarrier::Free,
+        ends: None,
+        tolerance: None,
+    });
+    members[0]
+}
+
+/// Collapse the first edge to one point at its start vertex.
+fn collapse_first_edge(geometry: &mut cadmpeg_ir::document::Topology) {
+    let start = geometry.edges[0].ends.as_ref().expect("ends").start.clone();
+    geometry.edges[0].ends = Some(cadmpeg_ir::topology::EdgeEnds {
+        start: start.clone(),
+        end: start,
+    });
+}
+
+/// Put a solved carrier on the first edge.
+fn carrier_on_first_edge(
+    geometry: &mut cadmpeg_ir::document::Topology,
+    name: &str,
+    solved: cadmpeg_ir::geometry::SolvedCurveGeometry,
+    range: Option<[f64; 2]>,
+) {
+    let owned = format!("inventor:brep:entity#{name}");
+    let id = owned.as_str().try_into().expect("curve id");
+    geometry.curves.push(cadmpeg_ir::geometry::Curve {
+        id,
+        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(solved),
+        parameter_range: None,
+        source_object: None,
+    });
+    let curve = geometry.curves.last().expect("curve").id.clone();
+    geometry.edges[0].carrier = EdgeCarrier::new(Some(curve), range).expect("carrier");
+}
+
+#[test]
+fn a_point_loop_on_an_edge_collapsed_to_a_point_is_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    collapse_first_edge(&mut geometry);
+    carrier_on_first_edge(
+        &mut geometry,
+        "point",
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Degenerate(
+            cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(
+                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+            )
+            .expect("point"),
+        ),
+        None,
+    );
+    assert!(matches!(measure_cube(&geometry), Ok(Some(_))));
+}
+
+#[test]
+fn a_self_partnered_coedge_on_a_full_circle_edge_is_not_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    collapse_first_edge(&mut geometry);
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+    )
+    .expect("circle");
+    carrier_on_first_edge(
+        &mut geometry,
+        "circle",
+        cadmpeg_ir::geometry::SolvedCurveGeometry::Circle(circle),
+        Some([-std::f64::consts::PI, std::f64::consts::PI]),
+    );
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_self_partnered_coedge_on_a_same_vertex_line_is_not_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    collapse_first_edge(&mut geometry);
+    assert!(geometry.edges[0].curve().is_some());
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_self_partnered_coedge_on_an_edge_that_is_not_collapsed_is_not_closed() {
+    let mut geometry = cube();
+    let first = alone_on_first_edge(&mut geometry);
+    let id = geometry.coedges[first].id.clone();
+    geometry.coedges[first].radial_next = id;
+    assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
+}
+
+#[test]
+fn a_collapsed_edge_whose_coedge_is_not_its_own_partner_is_not_closed() {
+    let mut geometry = cube();
+    alone_on_first_edge(&mut geometry);
+    collapse_first_edge(&mut geometry);
     assert_eq!(measure_cube(&geometry), Err(Unbuilt::NotClosed(Open::Edge)));
 }
 
@@ -401,6 +556,7 @@ fn a_second_named_body_gives_up_only_the_feature_that_cannot_keep_it() {
         records: records.to_vec(),
         unread: None,
         bodies: built,
+        step_effects: BTreeMap::new(),
     });
     assert!(notes
         .iter()
@@ -517,6 +673,7 @@ fn the_losses_name_each_count() {
             },
             ..Built::default()
         },
+        step_effects: BTreeMap::new(),
     });
     let codes = notes
         .iter()
@@ -561,6 +718,7 @@ fn each_given_up_body_is_charged_by_its_id() {
             },
             ..Built::default()
         },
+        step_effects: BTreeMap::new(),
     });
     let charges = notes
         .iter()
@@ -614,4 +772,46 @@ fn naming_bound_result_requires_one_live_body() {
     index.states[0].body_keys.clear();
     result_requests(&records, &index, &mut requested, &mut outcome);
     assert!(requested.is_empty());
+}
+
+#[test]
+fn stored_result_key_selects_a_body_in_a_multiple_body_state() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    let mut records = vec![record("extrude", "result", None, None)];
+    records[0].body_key = Some(10);
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9, 10],
+    });
+    let mut requested = Vec::new();
+    let mut outcome = Outcome::default();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].key, 10);
+    assert_eq!(requested[0].role, Role::LinkedResult);
+    requested.clear();
+    records[0].body_key = Some(11);
+    index.states[0].body_keys = vec![9];
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].key, 9);
+    assert_eq!(requested[0].role, Role::Result);
+    assert!(requested[0].result_key_absent);
+}
+
+#[test]
+fn absent_stored_result_key_selects_no_body_in_a_multiple_body_state() {
+    use crate::feature::history_states::{IndexedState, StateIndex};
+    let records = vec![record("extrude", "result", None, Some(11))];
+    let mut index = StateIndex::default();
+    index.states.push(IndexedState {
+        state_id: 0,
+        body_keys: vec![9, 10],
+    });
+    let mut requested = Vec::new();
+    let mut outcome = Outcome::default();
+    result_requests(&records, &index, &mut requested, &mut outcome);
+    assert!(requested.is_empty());
+    assert_eq!(outcome.requested, 0);
 }

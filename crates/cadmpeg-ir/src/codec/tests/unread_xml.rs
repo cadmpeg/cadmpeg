@@ -5,7 +5,7 @@
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::loss::DecodeLossCode;
-use super::super::{DecodeResult, FormatId};
+use super::super::DecodeResult;
 use super::decoded;
 use crate::examples::unit_cube;
 use crate::report::strictness::Strictness;
@@ -28,7 +28,7 @@ fn unread_doctype_parts_are_charged_once_as_decode_losses() {
         DecodeResult::from_decoded(
             &ctx,
             decoded(unit_cube().expect("valid unit cube fixture")),
-            FormatId::new("test"),
+            crate::format_id!("test"),
             &Strictness::default(),
         )
         .expect("decode result")

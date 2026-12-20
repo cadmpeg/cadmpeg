@@ -130,6 +130,8 @@ To run the Python and shell scripts under `scripts/` on Windows:
 
 Before writing most of a fix, check open pull requests and issues for the same feature or files. If a claim already exists, build on it or pick another issue; otherwise claim the fix by opening a draft pull request titled with the target feature or by commenting on the issue. If two claims overlap, the lower pull request number takes precedence, and the other closes with a link or folds its extra cases into the first.
 
+A new open item takes its ID from the claiming pull request: `DR-3340` for the first item of pull request 3340 in a document, then `DR-3340A`, `DR-3340B`. Items that exist keep their IDs. `scripts/preflight.py` fails a new item with another number when it finds the pull request through `CADMPEG_PR` or `gh pr view`.
+
 ## Pull request checklist
 
 - Complete the [pull request template](.github/PULL_REQUEST_TEMPLATE.md), including the DCO sign-off (and provenance declaration for decoder or spec changes).

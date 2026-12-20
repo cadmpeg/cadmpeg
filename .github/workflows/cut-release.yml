@@ -15,11 +15,13 @@
 #   3. Lands the same bump on main's tip, retrying if main moves. This never
 #      holds up the release.
 #
-# The run takes minutes. Dispatching it again with the same version resumes:
-# an existing tag is kept, a failed Release run gets its failed jobs re-run,
-# and a bump missing from main is landed. Retry release re-runs build legs
-# that fail, so most runner losses need nothing at all. A version number is
-# spent only on a release whose code is wrong.
+# The run takes minutes. Finish release (finish-release.yml) then sees the
+# release through: it re-runs failed jobs and restarts stalled runs until the
+# release is out, and opens an issue assigned to you if it needs a person.
+# Dispatching Cut release again with the same version resumes at once: an
+# existing tag is kept, a failed Release run gets its failed jobs re-run, and
+# a bump missing from main is landed. A version number is spent only on a
+# release whose code is wrong.
 #
 # Pull requests that change the release machinery run this workflow as a dry
 # run: it plans the next release and builds the bump commit, and pushes

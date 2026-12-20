@@ -50,7 +50,7 @@ fn inputs(ir: &mut CadIr) -> &mut Vec<crate::design::ids::OperationId> {
     match &mut ir.process.operations[0].kind {
         OperationKind::Modifier { inputs, .. } => inputs,
         OperationKind::Machining { .. } => {
-            unreachable!("the fixture's first operation is a modifier")
+            panic!("the fixture's first operation is a modifier")
         }
     }
 }
@@ -86,7 +86,7 @@ fn every_operation_on_a_modifier_input_cycle_is_reported() {
         let mut operation = modifier.clone();
         operation.id = id("operation", key);
         let OperationKind::Modifier { inputs, .. } = &mut operation.kind else {
-            unreachable!("the fixture's first operation is a modifier")
+            panic!("the fixture's first operation is a modifier")
         };
         *inputs = targets
             .iter()

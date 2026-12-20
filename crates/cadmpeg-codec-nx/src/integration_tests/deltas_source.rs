@@ -184,7 +184,7 @@ fn coherent_schema_edits_preserving_declaration_digest_fail_source_comparison() 
                     field_definition["n_elements"] = json!(1);
                     field_definition["transmit"] = json!(false);
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         structurally_valid(&ir);
@@ -493,7 +493,7 @@ fn metadata_values_digests_identity_and_complete_record_sets_are_authenticated()
                         record["inflated_offset"].as_u64().unwrap()
                     ));
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         if change != "identity" {

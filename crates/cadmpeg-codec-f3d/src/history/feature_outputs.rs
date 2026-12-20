@@ -145,7 +145,7 @@ pub(crate) fn bind_source_outputs(
     {
         by_history.entry(history).or_default().insert(state);
     }
-    let active = histories
+    let mut active = histories
         .iter_mut()
         .enumerate()
         .filter_map(|(index, history)| {
@@ -156,6 +156,14 @@ pub(crate) fn bind_source_outputs(
             ))
         })
         .collect::<Vec<_>>();
+    active.sort_by_key(|(index, history, _)| {
+        let len = history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .states()
+            .len();
+        (std::cmp::Reverse(len), *index)
+    });
     let state_outputs = crate::scoped::ordered(active.len(), |i| {
         let (history_index, history, output_states) = &active[i];
         let history_index = *history_index;
@@ -296,7 +304,7 @@ pub(crate) fn bind_source_outputs(
                     if !binding.history_only {
                         return None;
                     }
-                    let selected = crate::brep::resolve_body_selector(
+                    let selected = crate::brep::resolve_map_selector(
                         body_keys.iter().filter(|key| {
                             crate::ids::same_native_occurrence(
                                 key.source_namespace.as_str(),
@@ -304,6 +312,7 @@ pub(crate) fn bind_source_outputs(
                             ) && key.source_brep.as_deref() == Some(binding.blob_name())
                         }),
                         binding.asm_body_key,
+                        binding.selector_ordinal,
                     )
                     .ok()??;
                     let slot = super::body_closures::stable_ref(selected.as_str())?;

@@ -37,7 +37,7 @@ struct PlannedDocuments {
 }
 
 impl EncoderBackend for PlannedDocuments {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = cadmpeg_ir::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;

@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use super::{settle, widen};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use crate::codec::loss::DecodeLossCode;
-use crate::codec::{DecodeBody, DecodeResult, Decoded, FormatId};
+use crate::codec::{DecodeBody, DecodeResult, Decoded};
 use crate::document::Topology;
 use crate::examples::unit_cube;
 use crate::geometry::pcurve::{
@@ -69,7 +69,7 @@ fn a_vertex_off_the_ends_of_its_edges_states_its_largest_distance_marked_derived
     let result = DecodeResult::from_decoded(
         &ctx,
         decoded,
-        FormatId::new("test"),
+        crate::format_id!("test"),
         &crate::report::strictness::Strictness::default(),
     )
     .unwrap();
@@ -586,7 +586,7 @@ fn a_base_vertex_copied_into_a_delta_is_annotated_as_the_base_record_with_a_deri
     let other = format!("{first} {}", vertex_id(&ir, 1));
     assert!(!annotations.provenance.contains_key(other.as_str()));
     let [chained, base] = &ir.design.evaluations[..2] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_close(
         delta_vertex_tolerance(&chained.content.as_ref().unwrap().delta, 0),
@@ -721,7 +721,7 @@ fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
     let key = format!("{holder} {}", vertex_id(&ir, 0));
     let ir = assert_widened_in_deltas(ir, &[key]);
     let [chained, base] = &ir.design.evaluations[..2] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(chained
         .content

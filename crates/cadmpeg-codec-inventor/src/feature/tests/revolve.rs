@@ -841,7 +841,7 @@ fn revolve_axis_controls_require_the_complete_default_pattern() {
                     "references" => json::to_value(reference_list(&[4])).expect("list JSON"),
                     "marker" => cadmpeg_core::json!(true),
                     "state" => cadmpeg_core::json!(2),
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 };
                 properties[3] = json::from_value(json).expect("axis");
             })

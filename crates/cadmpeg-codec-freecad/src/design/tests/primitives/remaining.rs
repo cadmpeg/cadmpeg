@@ -60,10 +60,10 @@ fn transfers_remaining_partdesign_analytic_primitives() {
         ));
     }
     let Operation::Primitive(ellipsoid) = &feature("Ellipsoid").definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let PrimitiveShape::Ellipsoid { radii, .. } = &ellipsoid.shape else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(radii[0], radii[1]);
     for (owner, name, expected) in [

@@ -900,7 +900,7 @@ mod tests {
         id: cadmpeg_core::dialect_id!("iges:5.3-fixed-ascii"),
         aliases: &[],
     }];
-    const IGES_CATALOG: TargetCatalog = TargetCatalog::new(IGES_TARGETS, Some(0));
+    const IGES_CATALOG: TargetCatalog = cadmpeg_core::target_catalog!(IGES_TARGETS, Some(0));
 
     fn report_value(refusal: &ConversionRefusal) -> serde_json::Value {
         json::to_value(refusal.report()).expect("serialize refusal report")
@@ -909,7 +909,7 @@ mod tests {
     fn classify(failure: DecodeFailure) -> ApplicationError {
         ApplicationError::from_decode_failure(
             &PathBuf::from("part.step"),
-            cadmpeg_ir::codec::FormatId::new("step"),
+            cadmpeg_ir::format_id!("step"),
             failure,
         )
     }

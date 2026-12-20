@@ -1052,6 +1052,10 @@ impl Serialize for ErasedValue<'_> {
 /// Serializes an erased value via `serde_json::json!` using a single
 /// monomorphization (`ErasedValue`) inside `cadmpeg-core`.
 #[doc(hidden)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "single monomorphized serde_json::json! adapter behind cadmpeg_core::json!"
+)]
 pub fn json_value_from_erased(value: &dyn ErasedSerialize) -> serde_json::Value {
     crate::__serde_json::json!(ErasedValue(value))
 }

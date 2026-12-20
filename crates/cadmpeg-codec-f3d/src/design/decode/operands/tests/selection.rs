@@ -563,7 +563,7 @@ fn extrude_operand_identity_walks_shared_wrapper_grammar_to_a_fixed_leaf() {
                 invalid.types[1].entities =
                     crate::records::identity::ReferenceRun::unlocated(vec![999]);
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let registry =
             super::super::tracking_registration::Registry::new(std::sync::Arc::new(invalid));

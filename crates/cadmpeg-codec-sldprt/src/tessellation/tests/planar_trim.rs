@@ -6,10 +6,10 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 const EPS_AREA_SUM: f64 = 1e-10;
 
 #[test]
-fn sole_surface_owner_respects_its_planar_trim() {
+fn sole_surface_owner_keeps_a_cache_outside_its_boundary() {
     let mut ir = super::model_with_body();
     let face = super::add_square_face(&mut ir, "bounded", 0.);
-    super::set_shell_faces(&mut ir, &[face]);
+    super::set_shell_faces(&mut ir, std::slice::from_ref(&face));
     ir.model.tessellations.push(
         cadmpeg_ir::tessellation::Tessellation::new(
             cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#outside")
@@ -27,8 +27,47 @@ fn sole_surface_owner_respects_its_planar_trim() {
         .unwrap(),
     );
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    assert_eq!(
+        super::super::assign_unique_surface_owners(
+            &ctx,
+            &mut ir,
+            &std::collections::HashSet::default(),
+            &mut Vec::new()
+        )
+        .unwrap(),
+        vec![
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#outside")
+                .unwrap()
+        ]
+    );
+    assert_eq!(ir.model.tessellations[0].of.faces(), vec![face]);
+    assert!(ir.model.tessellations[0].of.body().is_some());
+}
+
+#[test]
+fn boundary_relation_excludes_every_coincident_candidate() {
+    let mut ir = super::model_with_body();
+    let first = super::add_square_face(&mut ir, "first", -4.);
+    let second = super::add_square_face(&mut ir, "second", 2.);
+    super::set_shell_faces(&mut ir, &[first, second]);
+    ir.model.tessellations.push(
+        cadmpeg_ir::tessellation::Tessellation::new(
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#between")
+                .unwrap(),
+            cadmpeg_ir::tessellation::TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(6., -0.5, 0.),
+                    Point3::new(7., -0.5, 0.),
+                    Point3::new(6., 0.5, 0.),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .unwrap(),
+    );
     assert!(super::super::assign_unique_surface_owners(
-        &ctx,
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut ir,
         &std::collections::HashSet::default(),
         &mut Vec::new()
@@ -37,6 +76,46 @@ fn sole_surface_owner_respects_its_planar_trim() {
     .is_empty());
     assert!(ir.model.tessellations[0].of.faces().is_empty());
     assert!(ir.model.tessellations[0].of.body().is_none());
+}
+
+#[test]
+fn a_stored_face_tolerance_extends_no_boundary() {
+    let mut ir = super::model_with_body();
+    let first = super::add_square_face(&mut ir, "first", -4.);
+    let second = super::add_square_face(&mut ir, "second", 2.);
+    super::set_shell_faces(&mut ir, &[first, second.clone()]);
+    ir.geometry
+        .faces
+        .iter_mut()
+        .find(|face| face.id == second)
+        .expect("the second test face exists")
+        .tolerance =
+        Some(cadmpeg_ir::scalar::PositiveLength::new(4.0).expect("a positive stated tolerance"));
+    ir.model.tessellations.push(
+        cadmpeg_ir::tessellation::Tessellation::new(
+            cadmpeg_ir::tessellation::TessellationId::mint("synthetic:test:tessellation#coarse")
+                .unwrap(),
+            cadmpeg_ir::tessellation::TessellationMesh::List {
+                vertices: vec![
+                    Point3::new(6., -0.5, 0.),
+                    Point3::new(7., -0.5, 0.),
+                    Point3::new(6., 0.5, 0.),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .unwrap(),
+    );
+    assert!(super::super::assign_unique_surface_owners(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &mut ir,
+        &std::collections::HashSet::default(),
+        &mut Vec::new()
+    )
+    .unwrap()
+    .is_empty());
+    assert!(ir.model.tessellations[0].of.faces().is_empty());
 }
 
 #[test]

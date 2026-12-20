@@ -315,12 +315,33 @@ pub(crate) struct HeadBodies<'a> {
     /// The keys of `keys` whose consumed bodies no timeline item consumes,
     /// which the states keep.
     pub(crate) unconsumed: &'a BTreeSet<u64>,
+    /// The keys are zero-based body ordinals of the head's blob.
+    pub(crate) ordinal_keys: bool,
 }
 
 impl HeadBodies<'_> {
     /// The states keep bodies of the head that its records omit.
     pub(crate) fn projected(&self) -> bool {
         self.unnamed || !self.unconsumed.is_empty()
+    }
+
+    /// The head body that each key selects among `body_keys`, or why a key
+    /// selects no single body.
+    pub(crate) fn key_bodies<'b>(
+        &self,
+        body_keys: &'b [cadmpeg_asm::brep::records::BodyNativeKey],
+    ) -> Result<BTreeMap<u64, &'b BodyId>, String> {
+        let mut bodies = BTreeMap::new();
+        for key in self.keys {
+            match crate::brep::resolve_map_selector(body_keys.iter(), *key, self.ordinal_keys) {
+                Ok(Some(body)) => {
+                    bodies.insert(*key, body);
+                }
+                Ok(None) => {}
+                Err(error) => return Err(format!("its head does not select key {key}: {error}")),
+            }
+        }
+        Ok(bodies)
     }
 }
 
@@ -400,6 +421,11 @@ impl StateReader {
             patch: std::cell::RefCell::default(),
             prior: std::cell::RefCell::default(),
             sequence: std::cell::Cell::new(0),
+            unit_workers: if max_workers > 1 {
+                (max_workers / 2).max(1)
+            } else {
+                1
+            },
             #[cfg(test)]
             last: std::cell::RefCell::default(),
             #[cfg(test)]
@@ -418,12 +444,8 @@ impl StateReader {
                     };
                     (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
                 });
-        let min_parallel_wants = if active_records.is_some_and(|n| (512..=20_000).contains(&n)) {
-            4
-        } else {
-            8
-        };
-        if wave_width > 1 && wanted.len() >= min_parallel_wants {
+        let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
+        if wave_width > 1 && min_parallel_wants.is_some_and(|min| wanted.len() >= min) {
             return self.read_parallel(
                 ctx,
                 &ParallelInput {
@@ -626,7 +648,12 @@ impl StateReader {
             tolerances: &'a Tolerances,
         }
         impl DecoderFactory<'_> {
-            fn make<'b>(&'b self, budget: &'b WorkBudget, seq: u64) -> StateDecoder<'b> {
+            fn make<'b>(
+                &'b self,
+                budget: &'b WorkBudget,
+                seq: u64,
+                unit_workers: usize,
+            ) -> StateDecoder<'b> {
                 StateDecoder {
                     blob: self.blob,
                     prefix: self.prefix,
@@ -639,6 +666,7 @@ impl StateReader {
                     patch: std::cell::RefCell::default(),
                     prior: std::cell::RefCell::default(),
                     sequence: std::cell::Cell::new(seq),
+                    unit_workers: unit_workers.max(1),
                     #[cfg(test)]
                     last: std::cell::RefCell::default(),
                     #[cfg(test)]
@@ -661,10 +689,11 @@ impl StateReader {
             tolerances: &self.tolerances,
         };
 
-        let head_decoder = factory.make(&self.work, 0);
+        let head_unit_workers = (workers / 2).max(1);
+        let head_decoder = factory.make(&self.work, 0, head_unit_workers);
         let wave_width = workers.max(2);
-        let seg_min = if active_count <= 20_000 { 2 } else { 6 };
-        let seg_size = (wanted.len() / (2 * wave_width)).clamp(seg_min, 16);
+        let seg_min = 16;
+        let seg_size = wanted.len().div_ceil(wave_width).max(seg_min);
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
         let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
         for want in wanted {
@@ -818,7 +847,7 @@ impl StateReader {
                                   commit_stopped: &mut Option<String>,
                                   unread: &mut Option<String>|
          -> Result<(), CodecError> {
-            let serial_decoder = factory.make(&self.work, seg.first_seq);
+            let serial_decoder = factory.make(&self.work, seg.first_seq, head_unit_workers);
             let mut versions = seg.start_versions.clone();
             for item in &seg.items {
                 if sink.done() {
@@ -873,7 +902,7 @@ impl StateReader {
                            compactor: Option<&dyn StepCompactor>|
          -> Option<SegmentOutput> {
             let noop_budget = WorkBudget::new(usize::MAX);
-            let local_decoder = factory.make(&noop_budget, seg.first_seq);
+            let local_decoder = factory.make(&noop_budget, seg.first_seq, 1);
             let mut versions = seg.start_versions.clone();
             let mut outcomes: Vec<SegmentItemOutcome> = Vec::with_capacity(seg.items.len());
             let mut seg_stopped: Option<String> = None;
@@ -1251,7 +1280,7 @@ impl StateReader {
         }
 
         if fell_back_to_serial && !sink.done() && !stop_emitting && !walker_exhausted {
-            let tail_decoder = factory.make(&self.work, next_seq);
+            let tail_decoder = factory.make(&self.work, next_seq, head_unit_workers);
             while !sink.done() {
                 let Some(index) = walker.next_step() else {
                     break;
@@ -1433,6 +1462,8 @@ struct StateDecoder<'a> {
     prior: std::cell::RefCell<Option<StateRecords>>,
     /// The sequence number of the next records.
     sequence: std::cell::Cell<u64>,
+    /// Maximum nested unit workers for cold or unsplit state decodes.
+    unit_workers: usize,
     /// The records of the last decoded state.
     #[cfg(test)]
     last: std::cell::RefCell<Option<Topology>>,
@@ -1478,16 +1509,13 @@ impl StateDecoder<'_> {
             .map(|body| self.qualified(body))
             .collect::<Result<BTreeSet<_>, _>>()?;
         let mut keyed = BTreeMap::new();
-        for key in held.keys {
-            match crate::brep::resolve_body_selector(asm.body_native_keys.iter(), *key) {
-                Ok(Some(body)) => {
-                    keyed.insert(*key, self.qualified(body)?);
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    return Ok(Err(format!("its head does not select key {key}: {error}")))
+        match held.key_bodies(&asm.body_native_keys) {
+            Ok(bodies) => {
+                for (key, body) in bodies {
+                    keyed.insert(key, self.qualified(body)?);
                 }
             }
+            Err(reason) => return Ok(Err(reason)),
         }
         let selected = keyed.values().collect::<BTreeSet<_>>();
         let unnamed = bodies
@@ -1658,7 +1686,7 @@ impl StateDecoder<'_> {
         let units = &mut patch.get_or_insert_with(patch::Patch::default).units;
         let arena = DecodeArena::new();
         let decoded = ctx.try_transaction(&arena, |attempt| {
-            units.decode_delta(
+            units.decode_delta_with_workers(
                 attempt,
                 table,
                 delta,
@@ -1669,6 +1697,7 @@ impl StateDecoder<'_> {
                     stream: self.blob.stream,
                     format: crate::ids::ID_FORMAT,
                 },
+                self.unit_workers,
             )
         });
         if let Ok(Decoded { graph, origins }) = decoded {

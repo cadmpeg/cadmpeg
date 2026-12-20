@@ -100,7 +100,7 @@ impl Carrier {
                     bytes.extend_from_slice(&7u32.to_le_bytes());
                     continue;
                 }
-                Input::Null => unreachable!("written above"),
+                Input::Null => panic!("written above"),
             }
             bytes.extend_from_slice(&[0, 0]);
         }

@@ -1457,6 +1457,9 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 asm_histories_mut,
                 geometry.primary_brep,
             );
+            for history in asm_histories_mut.iter_mut() {
+                history.release_record_archive();
+            }
             Ok((
                 scope_histories,
                 edge_groups,
@@ -1532,9 +1535,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.asm_histories,
     );
     design.body_history_tails = body_tails;
-    for history in &mut design.asm_histories {
-        history.release_record_archive();
-    }
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
     losses.extend(shell_losses);
     let unprofiled_at = losses.len();
@@ -2616,7 +2616,7 @@ fn extend_related_design_records(
                             scan,
                             scopes,
                             groups,
-                            headers,
+                            (headers, &prereqs.design_types),
                             recipes,
                             &mut edge_losses,
                         )?;
@@ -2672,7 +2672,7 @@ fn extend_related_design_records(
             scan,
             &design.design_parameter_scopes,
             &design.design_construction_operand_groups,
-            &design.design_record_headers,
+            (&design.design_record_headers, &prereqs.design_types),
             &prereqs.construction_recipes,
             &mut profile_losses,
         )?;

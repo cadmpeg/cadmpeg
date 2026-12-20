@@ -835,9 +835,14 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map_err(CodecError::malformed)?;
         if shape.kind() == TextShapeKind::Shell {
             let mut face_uses = Vec::new();
-            face_uses.extend(shape.children.iter().filter(|child| {
-                self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Face
-            }));
+            for child in shape
+                .children
+                .iter()
+                .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Face)
+            {
+                self.note_zero_area_face(child, transform)?;
+                face_uses.push(child);
+            }
             let components = self.face_components(ctx, &face_uses, transform)?;
             let mut shell_ids = Vec::new();
             for (component_index, component) in components.iter().enumerate() {
@@ -891,6 +896,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     orientation: TextOrientation::Forward,
                     location: 0.into(),
                 };
+                self.note_zero_area_face(&shape_use, transform)?;
                 if let Some(face) = self.append_face(
                     ir,
                     &shell_id,
@@ -1766,6 +1772,96 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             }
         }
         Ok(id)
+    }
+
+    /// Charge the loss for a face that encloses no (u, v) area.
+    fn note_zero_area_face(
+        &mut self,
+        face_use: &TextShapeUse,
+        parent: Located,
+    ) -> Result<(), CodecError> {
+        let face_transform = self.compose(parent, self.location(face_use.location)?)?;
+        let face = self.shape(face_use.shape)?;
+        let TextTShapeGeometry::Face {
+            surface: Some(surface),
+            location,
+            ..
+        } = face.geometry
+        else {
+            return Ok(());
+        };
+        let surface_transform = self.compose(face_transform, self.location(location)?)?;
+        if self.encloses_no_area(face, face_transform, surface, surface_transform)? {
+            self.losses.push(FreecadLossCode::TopologyZeroAreaSeamFace.note(format!(
+                "payload {} face shape {} runs each boundary wire out and back along one seam edge on one parameter-space curve, so it encloses no (u, v) area: the face is kept as stored",
+                self.payload.id, face_use.shape,
+            )));
+        }
+        Ok(())
+    }
+
+    /// Whether each boundary wire of a face uses one edge forward and reversed,
+    /// and both uses read the same parameter-space curve on the face surface.
+    fn encloses_no_area(
+        &self,
+        face: &TextTShape,
+        face_transform: Located,
+        surface: crate::brep::TableRef<TextSurface>,
+        surface_transform: Located,
+    ) -> Result<bool, CodecError> {
+        let mut wires = 0_usize;
+        for wire_use in face
+            .children
+            .iter()
+            .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Wire)
+        {
+            if !is_boundary(wire_use.orientation) {
+                continue;
+            }
+            let wire_transform = self.compose(face_transform, self.location(wire_use.location)?)?;
+            let uses = self
+                .shape(wire_use.shape)?
+                .children
+                .iter()
+                .filter(|child| {
+                    self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Edge
+                        && is_boundary(child.orientation)
+                })
+                .collect::<Vec<_>>();
+            let [first, second] = uses.as_slice() else {
+                return Ok(false);
+            };
+            if first.shape != second.shape
+                || first.location != second.location
+                || is_reversed(first.orientation) == is_reversed(second.orientation)
+            {
+                return Ok(false);
+            }
+            let TextTShapeGeometry::Edge {
+                representations, ..
+            } = &self.tables.tshapes[first.shape - 1].geometry
+            else {
+                return Ok(false);
+            };
+            let edge_transform = self.compose(wire_transform, self.location(first.location)?)?;
+            let PcurveSelection::Selected(_, TextEdgeRepresentation::PcurvePair { curves, .. }) =
+                select_pcurve_representation(
+                    representations,
+                    &self.tables,
+                    &self.locations,
+                    edge_transform,
+                    surface.index(),
+                    surface_transform,
+                )?
+            else {
+                return Ok(false);
+            };
+            if self.tables.curve2ds[curves[0] - 1] != self.tables.curve2ds[curves[1] - 1] {
+                return Ok(false);
+            }
+            wires += 1;
+        }
+        Ok(wires > 0)
     }
 
     fn face_pcurve(
