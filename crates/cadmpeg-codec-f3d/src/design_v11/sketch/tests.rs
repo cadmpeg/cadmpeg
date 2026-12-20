@@ -1001,3 +1001,36 @@ fn decoded_construction_keeps_false_distinct_from_absent() {
     assert_eq!(incidence.construction(Some("curve:absent")), None);
     assert_eq!(incidence.construction(None), None);
 }
+
+#[test]
+fn unscoped_spatial_sketch_owner_keeps_its_source_record() {
+    let mut model = model();
+    model.planar.clear();
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    let native = format!("{STREAM}:sketch#20");
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: Some("Path".to_owned()),
+        visible: Some(true),
+        profiles: Vec::new(),
+        native_ref: Some(native.clone()),
+    }];
+    let outside = super::outside(&model, &[], &BTreeSet::new(), &BTreeSet::new());
+    let owners = outside.values().flatten().collect::<Vec<_>>();
+    let [owner] = owners.as_slice() else {
+        panic!("one spatial owner");
+    };
+    assert_eq!(
+        owner.definition.operation,
+        FeatureOperation::SpatialSketch(sketch)
+    );
+    assert_eq!(
+        owner
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(native.as_str())
+    );
+    assert_eq!(owner.name.as_deref(), Some("Path"));
+    assert_eq!(owner.suppressed, None);
+}
