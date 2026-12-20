@@ -1179,6 +1179,9 @@ pub(crate) fn bind_selection_history(
             selection.historical_face_candidates = candidates;
         }
     }
+    for history in histories {
+        history.clear_topologies();
+    }
 }
 
 /// Resolve persistent circular-pattern axis identities in the feature input topology.

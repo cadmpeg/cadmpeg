@@ -1834,7 +1834,7 @@ fn counted_two_chart_prefers_complete_angular_production_when_both_complete() {
     };
     assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
     let expected = f64::from_be_bytes([
-        0x3f, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5], 0x00,
+        0x3f, 0xc1, tail[0], tail[1], tail[2], tail[3], tail[4], tail[5],
     ]);
     assert_eq!(record.samples.len(), 2);
     assert_eq!(record.samples[0][0], [std::f64::consts::PI, expected]);
@@ -1905,8 +1905,5 @@ fn angular_legacy_compatibility_requires_identical_slots() {
         legacy_compatible_ids
     };
     assert_eq!(decode(&[0x11, 0x18, 0x18, 0x18]).len(), 1);
-    let mut differing = vec![0x11, 0x4f];
-    differing.extend_from_slice(&[0x47, 0xae, 0x14, 0x7a, 0xe1, 0x48]);
-    differing.extend_from_slice(&[0x18, 0x18]);
-    assert!(decode(&differing).is_empty());
+    assert!(decode(&[0x14, 0x18, 0x18, 0x18]).is_empty());
 }

@@ -320,9 +320,10 @@ sense; format 5, a feature of a design with components lists its
 `participants`; format 6, the XZ origin plane has the normal +Y, and an older
 reference keeps the frame with the x axis along +X and the y axis along +Z;
 format 28, a two-sided extrude follows its `direction`; format 40, the seeds
-of a pattern or mirror and a construction plane reference are feature ids; and
+of a pattern or mirror and a construction plane reference are feature ids;
 format 51, the second distance of a two-sided extrude stays on its own side
-unless `second_follows_first` is set.
+unless `second_follows_first` is set; and format 52, an `extrude` with
+`through_all` true and no `to` target sets `through_all_by_direction` to true.
 
 A two-sided extrude has the sides `first` (against the normal for a negative
 `direction`) and `second` of `distance2`. A distance keeps its side whatever
@@ -343,9 +344,9 @@ of value are not stated, and each is noted in the source fidelity:
 
 A default that the migration of an earlier format supplies is an inference
 of the migration, not a value of the document. Its records carry no
-note; the migrated XZ frame, `participants`, format-3 look defaults, and
-unapplied stored-name upgrade steps are tracked in
-[`solidcraft-open-items.md`](solidcraft-open-items.md) (SC-08).
+note; the migrated XZ frame, `participants`, format-3 look defaults,
+format-52 `through_all_by_direction`, and unapplied stored-name upgrade steps
+are tracked in [`solidcraft-open-items.md`](solidcraft-open-items.md) (SC-08).
 
 ### 3.12 Plastic features
 

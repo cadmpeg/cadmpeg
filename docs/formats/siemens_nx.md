@@ -2430,8 +2430,8 @@ floating-point values, character and Unicode lanes as strings, point/vector/dire
 lanes as three-component vectors, and axis lanes as six-component vectors retaining
 their serialized vector pair. A uniquely assigned field is
 named by its exact class name and resolved declared field name. Without a resolved
-field-name list, it is named by the zero-based declared field ordinal and declared
-field code. `SDL/TYSA_DENSITY` field zero is `density` and field one is `units`.
+field-name list, it is named `field{i}` using its zero-based declared field
+ordinal. `SDL/TYSA_DENSITY` field zero is `density` and field one is `units`.
 
 When a value resolves without a unique declared-field assignment, its neutral
 source-attribute name retains the exact class name when available, followed by

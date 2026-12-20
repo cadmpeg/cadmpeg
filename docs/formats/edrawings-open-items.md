@@ -69,14 +69,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 ### EDR-07. Attribute masks
 **Question.** What do the bits of the mask words of the `H` and `R` records mean, and how many extra bytes does each bit add? What do the other forms of the `V` record hold?
 
-**Known.** `edrawings.md` §3.4 and §3.11 give the lists and the forms that were seen. The reader refuses any other list or form. The `R` record with mask `0x00100000` holds 16 bytes and a run of the pairs `ff 01` or of the bytes `ff` of unknown meaning. The `R` list `0x80010000 0x80000000 0x00000002` has one extra byte of unknown meaning. The `H` records with masks `0x0002` and `0x0004` and the `V` record with the bytes `40 00` have unknown meaning.
+**Known.** `edrawings.md` §3.4 and §3.11 give the admitted lists and forms: five `H` mask lists, seven `R` mask lists, the `R` run form `0x00100000`, three fixed `V` templates plus the `40 00 74` texture definition for `19.10`, and two fixed `V` templates (including `ff 00 ff ff 00 00 03 00`) plus `40 00` for `18.00` and `19.00`. The reader refuses any other list or form. The `R` record with mask `0x00100000` holds 16 bytes and a run of the pairs `ff 01` or of the bytes `ff` of unknown meaning. The `R` list `0x80010000 0x80000000 0x00000002` has one extra byte of unknown meaning. The `H` records with masks `0x0002` and `0x0004` and the `V` record with the bytes `40 00` have unknown meaning.
 
 **Need.** The decoder gives up the `eModel` member of a file with another list with `record.undecoded`. We must know the rule to read such a file.
 
 ### EDR-08. Exact geometry and annotations
 **Question.** Does any file carry exact surfaces, curves, edges, 2D drawing content, or annotations in the model stream?
 
-**Known.** The two samples hold display meshes only. The 2D segments are empty. The decoder rebuilds planar faces and reports `edrawings/geometry.reconstructed-from-mesh`.
+**Known.** The model bodies hold display meshes only. The decoder rebuilds planar faces and reports `edrawings/geometry.reconstructed-from-mesh`. Hole marker segments (`star`, `plus`, `axisNN`) occur in the 2D branch of SolidWorks streams (`edrawings.md` §3.9.1, §3.12); geometry and image side objects are parsed and reported as `edrawings/annotation.not-transferred`.
 
 **Need.** We must transfer exact geometry when a file holds it. Surface fitting on the meshes is a different work item.
 
@@ -95,7 +95,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Need.** We must know whether the version or the writer selects the rules. The decoder can give up the `eModel` member of a file in the other combination, or read it with wrong rules.
 
 ### EDR-11. Header length and trailer code
-**Question.** Why does the closing bracket of the header block stand L + 7 bytes after the opcode in `edrawings:hsf-18-00` and L + 6 in `edrawings:hsf-19-10`? What does the code `be 2c` of the trailer mean, against `be 33`?
+**Question.** Why does the closing bracket of the header block stand L + 7 bytes after the opcode in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`, and L + 6 in `edrawings:hsf-19-10`? What do the trailer codes `be 2c` (`18.00`) and `be 2d` (`19.00`) mean, against `be 33` (`19.10`)?
 
 **Known.** `edrawings.md` §3.11 gives the end offset. The reader skips the content between the length and the bracket and does not check the trailer code.
 
@@ -156,3 +156,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Known.** Every object of the stream belongs to a library body, so the decoder loses no shell. A library body is one body of the source: in a stream whose source also exists as an exchange file with a surface model, the open shells of the model and the sheet bodies correspond one to one, and the faces and the open edges have the same counts. Seen: sheet bodies that hold one face; two sheet bodies of one part whose boundary circles have the same centre and radius (the halves of a lens); flat pads of two coincident faces without thickness; bodies whose display mesh lacks one planar face (the boundary is one planar circle and no other body of the part closes it); one body whose triangulation has long fans of triangles with collinear vertices that the repair joins into more than two triangles at an edge. The decoder keeps every one of them a sheet. Display meshes of bodies that measure a few tens of micrometres have edges shorter than the weld distance of 1 micrometre; the first build welds them into degenerate triangles, and only the second build of a body that is not a solid uses a finer weld.
 
 **Need.** We must know whether the source of a body with a missing planar face has the face. We must know whether a viewer joins the sheet bodies of one part that share their boundary. We must know a rule that keeps the geometry of micrometre-sized bodies without a separate weld per body.
+
+### EDR-4065. Unmapped node user options and `configname` text slot
+
+**Question.** What do the `mbd_comp_name`, `showbits0`, `componentdescription`, and `defaulttransmission` user-option fields and the `configname` text slot of an instance node control?
+
+**Known.** `edrawings.md` §3.9.2 and §3.12 document these fields on tree nodes in `edrawings:hsf-18-00` and `edrawings:hsf-19-00`. The scene builder reads only `name`, `defaultvisibility`, and `defaultcolor` from node user options and ignores all other keys and the `configname` slot.
+
+**Need.** Save assemblies with a changed component description, a changed transparency/transmission, a non-default configuration name, and changed `showbits0` or MBD component-name settings, one change per save. Compare the node user-option records and `configname` text slots.

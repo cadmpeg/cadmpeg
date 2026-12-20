@@ -431,20 +431,7 @@ impl StateReader {
             #[cfg(test)]
             shadow: std::cell::Cell::new(None),
         };
-        let active_records = usize::try_from(active_count).ok();
-        let mem_budget: usize = 576 << 20;
-        let wave_width =
-            active_records
-                .and_then(|n| n.checked_mul(4096))
-                .map_or(1, |est_worker_bytes| {
-                    let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
-                        max_workers.min(8)
-                    } else {
-                        max_workers
-                    };
-                    (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
-                });
-        let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
+        let (wave_width, min_parallel_wants) = parallel_wave_plan(active_count, max_workers);
         if wave_width > 1 && min_parallel_wants.is_some_and(|min| wanted.len() >= min) {
             return self.read_parallel(
                 ctx,
@@ -2011,5 +1998,41 @@ impl Ambiguous {
     /// The first ambiguous slot, with the state that updates it twice.
     fn first(&self) -> Option<(i64, i64)> {
         self.0.iter().next().map(|(slot, by)| (*slot, *by))
+    }
+}
+
+fn parallel_wave_plan(active_count: i64, max_workers: usize) -> (usize, Option<usize>) {
+    let active_records = usize::try_from(active_count).ok();
+    let mem_budget: usize = 576 << 20;
+    let wave_width =
+        active_records
+            .and_then(|n| n.checked_mul(4096))
+            .map_or(1, |est_worker_bytes| {
+                let wave_cap = if active_records.is_some_and(|n| n > 10_000) {
+                    max_workers.min(8)
+                } else {
+                    max_workers
+                };
+                (mem_budget / est_worker_bytes.max(8 << 20)).min(wave_cap)
+            });
+    let min_parallel_wants = wave_width.checked_mul(4).map(|count| count.max(24));
+    (wave_width, min_parallel_wants)
+}
+
+#[cfg(test)]
+mod wave_plan_tests {
+    use super::parallel_wave_plan;
+
+    #[test]
+    fn large_active_histories_respect_memory_budget() {
+        let (w200, _) = parallel_wave_plan(200_000, 16);
+        assert_eq!(w200, 0);
+
+        let (w50, min50) = parallel_wave_plan(50_000, 16);
+        assert_eq!(w50, 2);
+        assert_eq!(min50, Some(24));
+
+        let (w1, _) = parallel_wave_plan(10_000, 1);
+        assert_eq!(w1, 1);
     }
 }

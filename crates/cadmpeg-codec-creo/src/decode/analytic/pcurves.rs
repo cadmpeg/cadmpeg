@@ -45,6 +45,8 @@ macro_rules! require_some {
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
+const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
+const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
 const PCURVE_MISMATCH_SAMPLE_LIMIT: usize = 4;
 const PCURVE_CARRIER_PARALLEL_EPS_SQUARED: f64 = 1e-18;
 const PCURVE_CARRIER_SAMPLE_PARAMETERS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
@@ -1440,6 +1442,102 @@ fn signed_reference_frame(mut frame: OrthonormalFrame3, sign: f64) -> Orthonorma
     frame
 }
 
+fn sampled_planar_circle_carrier(
+    geometry: &SurfaceGeometry,
+    samples: &crate::curve::TwoChartPcurveSamples,
+    face_index: usize,
+) -> Option<CurveGeometry> {
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = geometry else {
+        return None;
+    };
+    let points: Vec<[f64; 2]> = samples
+        .samples
+        .iter()
+        .map(|sample| sample[face_index])
+        .collect();
+    if points.len() < 4 || points.iter().flatten().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let first = points[0];
+    let second = *points.iter().max_by(|left, right| {
+        let distance = |point: &[f64; 2]| {
+            let dx = point[0] - first[0];
+            let dy = point[1] - first[1];
+            dx * dx + dy * dy
+        };
+        distance(left).total_cmp(&distance(right))
+    })?;
+    let span = (second[0] - first[0]).hypot(second[1] - first[1]);
+    if span <= EPS_NEAR_ZERO {
+        return None;
+    }
+    let third = points
+        .iter()
+        .copied()
+        .max_by(|left, right| {
+            let area = |point: &[f64; 2]| {
+                ((second[0] - first[0]) * (point[1] - first[1])
+                    - (second[1] - first[1]) * (point[0] - first[0]))
+                    .abs()
+            };
+            area(left).total_cmp(&area(right))
+        })
+        .filter(|point| {
+            ((second[0] - first[0]) * (point[1] - first[1])
+                - (second[1] - first[1]) * (point[0] - first[0]))
+                .abs()
+                > EPS_NEAR_ZERO * span * span
+        })?;
+    let determinant = 2.0
+        * (first[0] * (second[1] - third[1])
+            + second[0] * (third[1] - first[1])
+            + third[0] * (first[1] - second[1]));
+    if determinant.abs() <= EPS_NEAR_ZERO {
+        return None;
+    }
+    let first_norm = first[0] * first[0] + first[1] * first[1];
+    let second_norm = second[0] * second[0] + second[1] * second[1];
+    let third_norm = third[0] * third[0] + third[1] * third[1];
+    let center_u = (first_norm * (second[1] - third[1])
+        + second_norm * (third[1] - first[1])
+        + third_norm * (first[1] - second[1]))
+        / determinant;
+    let center_v = (first_norm * (third[0] - second[0])
+        + second_norm * (first[0] - third[0])
+        + third_norm * (second[0] - first[0]))
+        / determinant;
+    let radius = (first[0] - center_u).hypot(first[1] - center_v);
+    if !center_u.is_finite()
+        || !center_v.is_finite()
+        || !radius.is_finite()
+        || radius <= EPS_NEAR_ZERO
+        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
+    {
+        return None;
+    }
+    // curve_contains_points scales its circle tolerance with the radius, so
+    // gate every sample on the absolute on-curve residual here.
+    if points.iter().any(|point| {
+        ((point[0] - center_u).hypot(point[1] - center_v) - radius).abs()
+            > EPS_SAMPLED_PLANAR_CIRCLE
+    }) {
+        return None;
+    }
+    let origin = plane.origin().get();
+    let axis = *plane.frame().axis().as_raw();
+    let reference = *plane.frame().reference().as_raw();
+    let transverse = axis.cross(reference);
+    let center = finite_model_point([
+        origin.x + reference.x * center_u + transverse.x * center_v,
+        origin.y + reference.y * center_u + transverse.y * center_v,
+        origin.z + reference.z * center_u + transverse.z * center_v,
+    ])?;
+    let radius = PositiveLength::new(radius)?;
+    Some(CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        cadmpeg_ir::geometry::analytic::CircleCurve::new(center, *plane.frame(), radius),
+    )))
+}
+
 pub(in crate::decode) fn linear_pcurve_carrier(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     surface: &SurfaceGeometry,
@@ -1878,7 +1976,15 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                     }
                 }
             }
-            if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
+            let carrier = if let Some((samples, face_index)) = sampled {
+                match sampled_planar_circle_carrier(geometry, samples, face_index) {
+                    Some(carrier) => Some(carrier),
+                    None => linear_pcurve_carrier(ctx, geometry, endpoints)?,
+                }
+            } else {
+                linear_pcurve_carrier(ctx, geometry, endpoints)?
+            };
+            if let Some(carrier) = carrier {
                 if let Some((samples, face_index)) = sampled {
                     let agreement = sampled_pcurve_carrier_matches(
                         ctx, geometry, &carrier, samples, face_index,
@@ -3057,6 +3163,55 @@ mod tests {
         .expect("admit the agreeing sampled line");
         assert_eq!(transferred.len(), 1);
         assert!(losses.is_empty());
+    }
+
+    #[test]
+    fn sampled_planar_circle_carrier_requires_four_or_more_points() {
+        let plane = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .expect("plane fixture"),
+        ));
+        let mut record = crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [10, 11],
+            samples: [0.0, 0.25, 0.5, 0.75, 1.0]
+                .into_iter()
+                .map(|fraction| {
+                    let angle = std::f64::consts::PI * fraction;
+                    [[2.0 * angle.cos(), 2.0 * angle.sin()], [0.0, 0.0]]
+                })
+                .collect(),
+            offset: 0,
+        };
+        let carrier = super::sampled_planar_circle_carrier(&plane, &record, 0)
+            .expect("planar circle carrier");
+        assert!(matches!(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))
+                if (circle.radius().get() - 2.0).abs() < 1.0e-12
+        ));
+        record.samples.truncate(3);
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
+        record.samples = [[0.0, 0.0], [1.0, 0.0], [2.0, 1.0e-5], [3.0, 0.0]]
+            .map(|uv| [uv, [0.0, 0.0]])
+            .to_vec();
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
+        record.samples = [0.0, 0.25, 0.5, 0.75, 1.0]
+            .into_iter()
+            .map(|fraction| {
+                let angle = std::f64::consts::PI * fraction;
+                let mut uv = [10.0 * angle.cos(), 10.0 * angle.sin()];
+                if fraction == 0.5 {
+                    uv[1] += 1.0e-4;
+                }
+                [uv, [0.0, 0.0]]
+            })
+            .collect();
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
     }
 
     #[test]
