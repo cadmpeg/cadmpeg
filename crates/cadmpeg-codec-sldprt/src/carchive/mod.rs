@@ -962,7 +962,8 @@ fn read_base_body(
                 rules::feature::base_body::basebody_head_fields(&mut r)?,
             )
         } else {
-            rules::feature::base_body::basebody_head(&mut r)?
+            let (name, head) = rules::feature::base_body::basebody_head(&mut r)?;
+            (name, head.unwrap_or_default())
         };
         if name.as_deref() != Some(expected_name)
             || [("h", "1"), ("f", "0"), ("t", "0"), ("g", "0"), ("x", "0")]

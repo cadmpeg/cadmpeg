@@ -578,3 +578,15 @@ fn a_base_body_whose_block_reaches_the_stream_end_has_no_head_or_tail() {
     assert!(body.properties.is_empty());
     assert!(!body.tail_unread);
 }
+
+#[test]
+fn a_base_body_whose_stream_ends_after_its_head_stops_with_an_unread_tail() {
+    let bytes = base_body_stream_with_parts(false, &[], false);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    let walk = walk_with_known(&bytes, &known, 17000);
+    assert!(matches!(walk.status, Status::Stop(_)));
+    assert_eq!(walk.base_bodies.len(), 1);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.name, "Base");
+    assert!(body.tail_unread);
+}
