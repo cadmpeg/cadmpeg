@@ -154,6 +154,8 @@ pub(crate) enum CatiaLossCode {
     TopologyPlanarBoundaryBounded,
     /// E5 carriers decoded, but the reference graph did not close.
     TopologyE5GraphUnclosed,
+    /// Two class-`0x01` bodies share the longest face roster (E5-12).
+    TopologyE5StageTie,
     /// Complete B5 topology transfers under an inferred face-orientation and body-kind gauge.
     TopologyB5GaugeSubstituted,
     /// Object-stream graph exceeded the bounded work slice.
@@ -349,6 +351,7 @@ impl CatiaLossCode {
             Self::TopologyGraphNotBuilt => "topology.graph-not-built",
             Self::TopologySheetComponentsInferred => "topology.sheet-components-inferred",
             Self::TopologyE5GraphUnclosed => "topology.e5-graph-unclosed",
+            Self::TopologyE5StageTie => "topology.e5-stage-tie",
             Self::TopologyB5GaugeSubstituted => "topology.b5-gauge-substituted",
             Self::TopologyObjectStreamWorkSliceExhausted => {
                 "topology.object-stream-work-slice-exhausted"
@@ -499,6 +502,7 @@ impl CatiaLossCode {
             | Self::TopologyFbbRowsWithheld
             | Self::TopologyGraphNotBuilt
             | Self::TopologyE5GraphUnclosed
+            | Self::TopologyE5StageTie
             | Self::TopologyB5GaugeSubstituted
             | Self::TopologyObjectStreamWorkSliceExhausted
             | Self::TopologyB5GraphUnclosed
@@ -645,6 +649,7 @@ mod tests {
                 "topology.standard-search-bounded",
                 "topology.planar-boundary-bounded",
                 "topology.e5-graph-unclosed",
+                "topology.e5-stage-tie",
                 "topology.b5-gauge-substituted",
                 "topology.object-stream-work-slice-exhausted",
                 "topology.b5-graph-unclosed",

@@ -16,11 +16,11 @@ const EPS_PARAMETER_ENDPOINT: f64 = 1.0e-9;
 /// Resolved graph of an E5 `0D 03` record stream: bodies, faces, edges, and
 /// the geometry records they reference. Produced by [`parse_topology`], which
 /// walks every class-tagged record, resolves cross-record references, and
-/// returns `None` if the walk cannot be closed ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
+/// returns `None` if the walk cannot be closed or two class-`0x01` bodies
+/// share the longest face roster ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct E5Topology {
-    /// Class-`0x01` body records with their resolved face rosters and
-    /// orientation-sign relations. A transferred graph requires body roots.
+    /// The class-`0x01` result body: the unique longest face roster.
     pub(super) bodies: Vec<E5Body>,
     /// Class-`0x00` advanced-face records, each resolved to its surface and
     /// loops.
@@ -392,6 +392,13 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
         if by_id.len() != records.len() {
             return None;
         }
+        let stage_bodies = parse_bodies(&records, &by_id)?;
+        let result_body = select_result_body(stage_bodies)?;
+        let result_faces: HashSet<u32> = result_body
+            .faces
+            .iter()
+            .map(|face| face.record_id)
+            .collect();
 
         let mut edges = BTreeMap::new();
         let mut pcurves = BTreeMap::new();
@@ -439,6 +446,10 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
                     loops.insert(record.id, value);
                 }
                 0x00 => {
+                    // Only the result body's face roster enters the graph.
+                    if !result_faces.contains(&record.id) {
+                        continue;
+                    }
                     let value = parse_face(record)?;
                     raw_faces.push(value);
                 }
@@ -452,7 +463,7 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
             return None;
         }
 
-        let bodies = parse_bodies(&records, &by_id)?;
+        let bodies = vec![result_body];
         let mut root_orientation = HashMap::new();
         for body in &bodies {
             for face in &body.faces {
@@ -1108,6 +1119,39 @@ fn resolve_absolute_orientation(faces: &mut [E5Face]) -> bool {
     true
 }
 
+/// True when two class-`0x01` bodies share the longest face-roster length.
+pub(crate) fn e5_stage_tie(bytes: &[u8]) -> bool {
+    let admitted: Vec<_> = records(bytes).collect();
+    let mut by_id = HashMap::new();
+    for record in &admitted {
+        if by_id.insert(record.id, record).is_some() {
+            return false;
+        }
+    }
+    parse_bodies(&admitted, &by_id).is_some_and(|bodies| longest_roster_is_tied(&bodies))
+}
+
+fn longest_roster_is_tied(bodies: &[E5Body]) -> bool {
+    let Some(max_faces) = bodies.iter().map(|body| body.faces.len()).max() else {
+        return false;
+    };
+    bodies
+        .iter()
+        .filter(|body| body.faces.len() == max_faces)
+        .nth(1)
+        .is_some()
+}
+
+fn select_result_body(bodies: Vec<E5Body>) -> Option<E5Body> {
+    if longest_roster_is_tied(&bodies) {
+        return None;
+    }
+    let max_faces = bodies.iter().map(|body| body.faces.len()).max()?;
+    bodies
+        .into_iter()
+        .find(|body| body.faces.len() == max_faces)
+}
+
 fn parse_bodies(records: &[Record<'_>], by_id: &HashMap<u32, &Record<'_>>) -> Option<Vec<E5Body>> {
     let mut bodies = Vec::new();
     for record in records.iter().filter(|record| record.class == 0x01) {
@@ -1473,10 +1517,10 @@ fn solve_loop_chain(edge_ids: &[u32], edges: &BTreeMap<u32, E5Edge>) -> Option<V
 mod tests {
     use super::super::support::{E5CurveSupport, E5CurveSupportKind};
     use super::{
-        curve_support_reference_closes, parse_body_root, parse_jet_pcurve, parse_nurbs_pcurve,
-        parse_pcurve, parse_topology, records, resolve_absolute_orientation, solve_loop_chain,
-        E5BoundEntry, E5Bounds, E5Edge, E5Face, E5Loop, E5LoopMember, E5Pcurve, E5PcurveJetSite,
-        E5Topology, Record, Sign,
+        curve_support_reference_closes, e5_stage_tie, parse_body_root, parse_jet_pcurve,
+        parse_nurbs_pcurve, parse_pcurve, parse_topology, records, resolve_absolute_orientation,
+        solve_loop_chain, E5BoundEntry, E5Bounds, E5Edge, E5Face, E5Loop, E5LoopMember, E5Pcurve,
+        E5PcurveJetSite, E5Topology, Record, Sign,
     };
     use crate::families::e5::tests::e5_loop_members;
     use crate::test_support::test_b5::{finite, finite_lane, finite_pair};
@@ -1510,88 +1554,160 @@ mod tests {
         }
     }
 
-    #[test]
-    fn topology_accepts_a_valid_43_byte_loop_payload() {
-        e5_test_context!(ctx);
-        let mut bytes = Vec::new();
-        for vertex in [10, 11, 12] {
-            append_e5_record(&mut bytes, 0xfe, vertex, &[]);
+    #[derive(Clone, Copy)]
+    struct ClosedFace {
+        face: u8,
+        loop_id: u8,
+        surface: u16,
+        vertex0: u8,
+        edge0: u8,
+        pcurve0: u8,
+        support0: u8,
+        bound: u8,
+    }
+
+    const ONE_FACE: ClosedFace = ClosedFace {
+        face: 60,
+        loop_id: 40,
+        surface: 258,
+        vertex0: 10,
+        edge0: 110,
+        pcurve0: 100,
+        support0: 200,
+        bound: 0,
+    };
+
+    fn append_mode3_support(bytes: &mut Vec<u8>, id: u32, left: u8, right: u8) {
+        let mut payload = vec![0x82, 0x08, left, 0x08, right, 0x81, 0, 0];
+        payload.extend_from_slice(&0.0_f64.to_le_bytes());
+        payload.extend_from_slice(&1.0_f64.to_le_bytes());
+        payload[6] = 3;
+        for value in [0.0_f64, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0] {
+            payload.extend_from_slice(&value.to_le_bytes());
         }
-        for (edge, start, end) in [(110, 10, 11), (111, 11, 12), (112, 12, 10)] {
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        append_e5_record(bytes, 0xc1, id, &payload);
+    }
+
+    fn append_closed_face(bytes: &mut Vec<u8>, face: ClosedFace) {
+        for offset in 0u8..3 {
+            append_e5_record(bytes, 0xfe, u32::from(face.vertex0 + offset), &[]);
+        }
+        let vertices = [
+            face.vertex0,
+            face.vertex0 + 1,
+            face.vertex0 + 2,
+            face.vertex0,
+        ];
+        for offset in 0u8..3 {
             append_e5_record(
-                &mut bytes,
+                bytes,
                 0xff,
-                edge,
-                &[0x85, 0x08, 200, 0x08, start, 0x08, end, 0x80, 0x80, 0x21],
+                u32::from(face.edge0 + offset),
+                &[
+                    0x85,
+                    0x08,
+                    face.support0,
+                    0x08,
+                    vertices[usize::from(offset)],
+                    0x08,
+                    vertices[usize::from(offset) + 1],
+                    0x80 + face.bound,
+                    0x80 + face.bound,
+                    0x21,
+                ],
             );
         }
-        for pcurve in [100, 101, 102] {
-            let mut payload = vec![0x81, 0x18, 0x02, 0x01];
+        let surface = face.surface.to_le_bytes();
+        for offset in 0u8..3 {
+            let mut payload = vec![0x81, 0x18, surface[0], surface[1]];
             for value in [0.0_f64, 0.0, 1.0, 0.0, 0.0, 1.0] {
                 payload.extend_from_slice(&value.to_le_bytes());
             }
-            append_e5_record(&mut bytes, 0x96, pcurve, &payload);
+            append_e5_record(bytes, 0x96, u32::from(face.pcurve0 + offset), &payload);
         }
-        let mut wrapper_payload = vec![0x82, 0x08, 100, 0x08, 102, 0x81, 0, 0];
-        wrapper_payload.extend_from_slice(&0.0_f64.to_le_bytes());
-        wrapper_payload.extend_from_slice(&1.0_f64.to_le_bytes());
-        wrapper_payload[6] = 3;
-        for value in [0.0_f64, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0] {
-            wrapper_payload.extend_from_slice(&value.to_le_bytes());
-        }
-        wrapper_payload.extend_from_slice(&0_u32.to_le_bytes());
-        append_e5_record(&mut bytes, 0xc1, 201, &wrapper_payload);
-        let mut support_payload = vec![0x82, 0x08, 201, 0x08, 101, 0x81, 0, 0];
-        support_payload.extend_from_slice(&0.0_f64.to_le_bytes());
-        support_payload.extend_from_slice(&1.0_f64.to_le_bytes());
-        support_payload[6] = 3;
-        for value in [0.0_f64, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0] {
-            support_payload.extend_from_slice(&value.to_le_bytes());
-        }
-        support_payload.extend_from_slice(&0_u32.to_le_bytes());
-        append_e5_record(&mut bytes, 0xc1, 200, &support_payload);
-
+        append_mode3_support(
+            bytes,
+            u32::from(face.support0) + 1,
+            face.pcurve0,
+            face.pcurve0 + 2,
+        );
+        append_mode3_support(
+            bytes,
+            u32::from(face.support0),
+            face.support0 + 1,
+            face.pcurve0 + 1,
+        );
         let mut bound_payload = vec![0x83];
-        for pcurve in [100_u16, 101, 102] {
-            bound_payload.extend_from_slice(&[0x18]);
-            bound_payload.extend_from_slice(&pcurve.to_le_bytes());
+        for offset in 0u8..3 {
+            bound_payload.push(0x18);
+            bound_payload.extend_from_slice(&u16::from(face.pcurve0 + offset).to_le_bytes());
         }
         bound_payload.push(0x83);
         for parameter in [0.0_f64, 0.5, 1.0] {
             bound_payload.extend_from_slice(&parameter.to_le_bytes());
             bound_payload.extend_from_slice(&1_u32.to_le_bytes());
         }
-        append_e5_record(&mut bytes, 0x0e, 0, &bound_payload);
-
+        append_e5_record(bytes, 0x0e, u32::from(face.bound), &bound_payload);
         let mut loop_payload = vec![0x87];
-        for reference in [100, 110, 101, 111, 102, 112] {
-            loop_payload.extend_from_slice(&[0x08, reference]);
+        for offset in 0u8..3 {
+            loop_payload.extend_from_slice(&[
+                0x08,
+                face.pcurve0 + offset,
+                0x08,
+                face.edge0 + offset,
+            ]);
         }
-        loop_payload.extend_from_slice(&[0x18, 0x02, 0x01, 0x83]);
+        loop_payload.extend_from_slice(&[0x18, surface[0], surface[1], 0x83]);
         for sign in [1_i16, 1, -1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0] {
             loop_payload.extend_from_slice(&sign.to_le_bytes());
         }
         assert_eq!(loop_payload.len(), 43);
-        append_e5_record(&mut bytes, 0x09, 40, &loop_payload);
-        append_e5_record(&mut bytes, 0xc8, 258, &[]);
+        append_e5_record(bytes, 0x09, u32::from(face.loop_id), &loop_payload);
+        append_e5_record(bytes, 0xc8, u32::from(face.surface), &[]);
         append_e5_record(
-            &mut bytes,
+            bytes,
             0x00,
-            60,
-            &[0x82, 0x18, 0x02, 0x01, 0x08, 40, 0x01, 0x00],
+            u32::from(face.face),
+            &[
+                0x82,
+                0x18,
+                surface[0],
+                surface[1],
+                0x08,
+                face.loop_id,
+                0x01,
+                0x00,
+            ],
         );
+    }
 
+    fn append_compact_root(bytes: &mut Vec<u8>, root_id: u8, body_id: u32, face_ids: &[u8]) {
+        let count = u8::try_from(face_ids.len()).expect("fixture roster fits");
+        let mut payload = vec![0x80 + count];
+        for face in face_ids {
+            payload.push(0x80 + face);
+        }
+        payload.push(0x80 + count);
+        payload.extend_from_slice(&1_i16.to_le_bytes());
+        for _ in face_ids {
+            payload.extend_from_slice(&(-1_i16).to_le_bytes());
+        }
+        payload.extend_from_slice(&(-1_i16).to_le_bytes());
+        append_e5_record(bytes, 0x08, u32::from(root_id), &payload);
+        append_e5_record(bytes, 0x01, body_id, &[0x81, 0x80 + root_id]);
+    }
+
+    #[test]
+    fn topology_accepts_a_valid_43_byte_loop_payload() {
+        e5_test_context!(ctx);
+        let mut bytes = Vec::new();
+        append_closed_face(&mut bytes, ONE_FACE);
         assert!(
             parse_topology(&bytes).is_none(),
             "a face-local relation supplies no absolute body traversal without its root"
         );
-        append_e5_record(
-            &mut bytes,
-            0x08,
-            70,
-            &[0x81, 0xbc, 0x81, 1, 0, 255, 255, 255, 255],
-        );
-        append_e5_record(&mut bytes, 0x01, 71, &[0x81, 0xc6]);
+        append_compact_root(&mut bytes, 70, 71, &[60]);
 
         let topology = parse_topology(&bytes).expect("closed E5 topology");
         assert_eq!(topology.faces[0].surface, 258);
@@ -1629,6 +1745,46 @@ mod tests {
             unknown[root + offset..root + offset + 2].copy_from_slice(&sign.to_le_bytes());
             assert!(parse_topology(&unknown).is_none());
         }
+    }
+
+    #[test]
+    fn result_body_is_the_unique_longest_face_roster() {
+        let mut bytes = Vec::new();
+        append_closed_face(&mut bytes, ONE_FACE);
+        append_closed_face(
+            &mut bytes,
+            ClosedFace {
+                face: 61,
+                loop_id: 41,
+                surface: 259,
+                vertex0: 20,
+                edge0: 120,
+                pcurve0: 103,
+                support0: 202,
+                bound: 1,
+            },
+        );
+        append_e5_record(&mut bytes, 0x00, 62, &[0x00]);
+        append_compact_root(&mut bytes, 70, 71, &[60]);
+        append_compact_root(&mut bytes, 72, 73, &[60, 61]);
+        let topology = parse_topology(&bytes).expect("longest roster");
+        assert_eq!(topology.bodies.len(), 1);
+        assert_eq!(topology.bodies[0].record_id, 73);
+        let mut face_ids: Vec<_> = topology.faces.iter().map(|face| face.record_id).collect();
+        face_ids.sort_unstable();
+        assert_eq!(face_ids, [60, 61]);
+        assert!(!e5_stage_tie(&bytes));
+    }
+
+    #[test]
+    fn equal_longest_rosters_select_no_result_body() {
+        let mut bytes = Vec::new();
+        append_closed_face(&mut bytes, ONE_FACE);
+        append_e5_record(&mut bytes, 0x00, 61, &[0x00]);
+        append_compact_root(&mut bytes, 70, 71, &[60]);
+        append_compact_root(&mut bytes, 72, 73, &[61]);
+        assert!(parse_topology(&bytes).is_none());
+        assert!(e5_stage_tie(&bytes));
     }
 
     #[test]

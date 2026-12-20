@@ -325,6 +325,11 @@ refusal,
         }
         let mut losses = Vec::new();
         if !topology_transferred {
+            if topology.is_none() && crate::families::e5::graph::e5_stage_tie(stream) {
+                losses.push(CatiaLossCode::TopologyE5StageTie.note(
+                    "two class-0x01 bodies share the longest face roster".to_string(),
+                ));
+            }
             let (face_records, cause) = match topology.as_ref() {
                 Some(topology) => (
                     topology
