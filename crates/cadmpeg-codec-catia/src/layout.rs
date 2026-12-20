@@ -17,9 +17,11 @@ pub(crate) mod token {
 /// Spec §3.1. Record length 64 B.
 ///
 /// ```text
-/// `directory_offset + directory_length == file_size`. The parser reads only the magic and the two directory words; the fill and flag regions are never read.
+/// `directory_offset + directory_length == file_size`. The parser reads the magic, the directory words, and the fill. Matching fill selects an outer body that starts at byte 64. `hdr_flags` are not read.
 /// ```
 pub(crate) mod outer_header {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 64;
     /// Stated value of `magic` (`bytes[8]`). Spec §3.1.
     pub(crate) const MAGIC_VALUE: [u8; 8] = *b"V5_CFV2\0";
     /// Offset of `directory_offset` (`u32`, big-endian). Spec §3.1.
@@ -35,7 +37,7 @@ pub(crate) mod outer_header {
 /// Spec §3.2. Record length 16 B.
 ///
 /// ```text
-/// `inner` is the first `V5_CFV2\0` after outer byte 8. `diroff = inner + A`.
+/// Sixteen-byte nested header. An owned store may use the 32-byte form in §3.2; this record is also the fallback header. `diroff = inner + A`.
 /// ```
 pub(crate) mod inner_header {
     /// Record length in bytes. Spec §3.2.
@@ -44,6 +46,18 @@ pub(crate) mod inner_header {
     pub(crate) const DIRECTORY_OFFSET_DELTA: usize = 8;
     /// Offset of `directory_length` (`u32`, big-endian). Spec §3.2.
     pub(crate) const DIRECTORY_LENGTH: usize = 12;
+}
+
+/// Byte offsets for the `catalog_entry0_discriminator` record.
+///
+/// Spec §3.2. Record length 174 B.
+///
+/// ```text
+/// Prefix of a stream-directory catalog. The entry-0 discriminator names a nested stream store, a CGRHEADER store, or an embedded document.
+/// ```
+pub(crate) mod catalog_entry0_discriminator {
+    /// Offset of `entry0` (`bytes[9]`). Spec §3.2.
+    pub(crate) const ENTRY0: usize = 165;
 }
 
 /// Byte offsets for the `stream_descriptor_header` record.

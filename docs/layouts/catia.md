@@ -32,7 +32,7 @@ the big-endian lane say so per field.
 
 Spec §3.1 · layout: byte offsets · size: 64 B
 
-`directory_offset + directory_length == file_size`. The parser reads only the magic and the two directory words; the fill and flag regions are never read.
+`directory_offset + directory_length == file_size`. The parser reads the magic, the directory words, and the fill. Matching fill selects an outer body that starts at byte 64. `hdr_flags` are not read.
 
 Parsed by:
 - `crates/cadmpeg-codec-catia/src/container.rs`
@@ -50,13 +50,35 @@ Parsed by:
 
 Spec §3.2 · layout: byte offsets · size: 16 B
 
-`inner` is the first `V5_CFV2\0` after outer byte 8. `diroff = inner + A`.
+Sixteen-byte nested header. An owned store may use the 32-byte form in §3.2; this record is also the fallback header. `diroff = inner + A`.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `magic` | `bytes[8]` | little | spec | inner = first "V5_CFV2\0" after outer byte 8 |
 | 8 | 4 | `directory_offset_delta` | `u32` | big | spec | A = u32be(inner + 8) # directory offset-delta |
 | 12 | 4 | `directory_length` | `u32` | big | spec | B = u32be(inner + 12) # directory length |
+
+## `catalog_entry0_discriminator`
+
+Spec §3.2 · layout: byte offsets · size: 174 B
+
+Prefix of a stream-directory catalog. The entry-0 discriminator names a nested stream store, a CGRHEADER store, or an embedded document.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 165 | 9 | `entry0` | `bytes[9]` | little | spec | the byte `01`, a big-endian u32, and a big-endian zero |
+
+Unstated regions:
+
+- `0..165` (165 B): Catalog bytes before the entry-0 discriminator are not fixed fields of this prefix.
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/container.rs` — A catalog magic may start at most this many bytes before the declared catalog offset.
+- `crates/cadmpeg-codec-catia/src/container.rs` — A header-less catalog omits this registration tail when that length parses.
 
 ## `stream_descriptor_header`
 
