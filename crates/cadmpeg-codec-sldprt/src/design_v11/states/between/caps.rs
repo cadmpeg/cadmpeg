@@ -138,6 +138,8 @@ impl Caps<'_> {
 /// of the sketch that shares a curve with them is not bounded by them alone.
 /// A curve whose side face a later feature took, or that the extrusion
 /// merged into another face, leaves its chain open, and no loops are stated.
+/// A side face whose curve the identity records do not join leaves the side
+/// curves incomplete, and no loops are stated.
 fn side_loops(
     sketch: &SketchId,
     state: &HeldState,
@@ -168,9 +170,7 @@ fn side_loops(
             };
             if (code == FROM_SKETCH_ENTITY || code == FROM_SKETCH_ENTITY_3INT) && source == producer
             {
-                if let Some(generator) = generators.get(&(source, local)) {
-                    sides.insert(generator);
-                }
+                sides.insert(generators.get(&(source, local))?);
             }
         }
     }

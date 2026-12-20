@@ -3942,6 +3942,9 @@ those chains is not bounded by them alone, the decoder picks the regions that
 the chains bound. A region that cuts or adds no material makes no side face,
 whether or not the extrusion takes it, so a region that shares no curve with the
 chains shows nothing, and the decoder then keeps the pick of the whole sketch.
+Where a side face of the extrusion names a local identifier that the identity
+records do not join to one curve of the sketch, the side curves are incomplete,
+and the decoder keeps the pick of the whole sketch.
 
 A single-face component selection that supplies only the source and local
 identity selects a face only when that pair has one distinct current target.
