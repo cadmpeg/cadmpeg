@@ -43,9 +43,10 @@ pub(crate) enum F3dLossCode {
     CamToolUnitUnread,
     /// A counted display override candidate fails its local grammar.
     SceneOverrideRefused,
-    /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
-    /// form, or its two copies differ; the document states no up axis.
+    /// Neither `AssetSettings` direction pair is a recognised up-axis form.
     SettingsUpAxisUnrecognized,
+    /// A recognised direction pair supplies the axis when the pairs differ.
+    SettingsUpAxisCopyAssumed,
     /// Record 0 is present in a design stream but closes no `AssetSettings`
     /// form and holds no agreeing stored pairs at the offsets of the 494-byte
     /// form, or holds another key; the document states no up axis.
@@ -292,6 +293,9 @@ pub(crate) enum F3dLossCode {
     /// Projected Design assembly joints assumed active because no suppression
     /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
+    /// Rigid-group members whose stored pose disagrees with the frame that the
+    /// other members share, placed in the shared frame.
+    AssemblyRigidGroupMajorityAssumed,
     /// Projected Design assembly joints whose motion record stores a
     /// suppression, a lock, or a light bulb that is off, which the assembly
     /// joint does not state.
@@ -1123,6 +1127,7 @@ pub(crate) enum F3dLossCode {
     FeatureShellGroupRolesAssumed,
     /// A compact, marked, or counted `Shell` prefix stores an offset-21 Boolean whose Shell option is unresolved.
     FeatureShellPrefixFlagAssumed,
+    FeatureShellSlotOrderAssumed,
     /// `SurfaceTrim` group members without a decoded operand record project by group role.
     FeatureTrimMemberTypeAssumed,
     /// An Extrude bounded-face operand drops fallback faces that one recipe operand contradicts.
@@ -1445,6 +1450,7 @@ impl F3dLossCode {
             Self::CamToolUnitAssumed => "cam.tool-unit-assumed",
             Self::CamToolUnitUnread => "cam.tool-unit-unread",
             Self::SceneOverrideRefused => "scene.override-refused",
+            Self::SettingsUpAxisCopyAssumed => "settings.up-axis-copy-assumed",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
             Self::SceneVisibilityNative => "scene.visibility-native",
@@ -1605,6 +1611,7 @@ impl F3dLossCode {
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
+            Self::AssemblyRigidGroupMajorityAssumed => "assembly.rigid-group-majority-assumed",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
@@ -2224,6 +2231,7 @@ impl F3dLossCode {
             Self::FeatureShellTableMembersAssumed => "feature.shell-table-members-assumed",
             Self::FeatureShellRemovedFacesAssumed => "feature.shell-removed-faces-assumed",
             Self::FeatureShellGroupRolesAssumed => "feature.shell-group-roles-assumed",
+            Self::FeatureShellSlotOrderAssumed => "feature.shell-slot-order-assumed",
             Self::FeatureShellPrefixFlagAssumed => "feature.shell-prefix-flag-assumed",
             Self::FeatureTrimMemberTypeAssumed => "feature.trim-member-type-assumed",
             Self::FeatureExtrudeTargetDisputed => "feature.extrude-target-disputed",
@@ -2408,6 +2416,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => Severity::Warning,
             Self::CamToolUnitAssumed => Severity::Warning,
             Self::CamToolUnitUnread => Severity::Warning,
+            Self::SettingsUpAxisCopyAssumed => Severity::Warning,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
@@ -2604,6 +2613,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -2984,6 +2994,7 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
+            | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -3097,6 +3108,7 @@ impl F3dLossCode {
             Self::CamParameterUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
             Self::CamToolUnitAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamToolUnitUnread => LossTaxonomy::ObjectRecordsUntransferred,
+            Self::SettingsUpAxisCopyAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
@@ -3618,6 +3630,7 @@ impl F3dLossCode {
             | Self::FeatureShellTableMembersAssumed
             | Self::FeatureShellRemovedFacesAssumed
             | Self::FeatureShellGroupRolesAssumed
+            | Self::FeatureShellSlotOrderAssumed
             | Self::FeatureShellPrefixFlagAssumed
             | Self::FeatureTrimMemberTypeAssumed
             | Self::FeatureFaceOperandFallbackReplacedByRecipeEdge
@@ -3633,6 +3646,7 @@ impl F3dLossCode {
             | Self::AssemblyJointAngularLimitsNative
             | Self::AssemblyJointRestUnprojected
             | Self::AssemblyDesignJointUnprojected
+            | Self::AssemblyRigidGroupMajorityAssumed
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
@@ -3876,6 +3890,7 @@ mod tests {
                 "cam.tool-unit-unread",
                 "scene.override-refused",
                 "settings.up-axis-unrecognized",
+                "settings.up-axis-copy-assumed",
                 "settings.up-axis-record-unreadable",
                 "scene.visibility-native",
                 "settings.up-axis-record-zero-assumed",
@@ -4000,6 +4015,7 @@ mod tests {
                 "assembly.joint-rest-unprojected",
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
+                "assembly.rigid-group-majority-assumed",
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
@@ -4414,6 +4430,7 @@ mod tests {
                 "feature.shell-removed-faces-assumed",
                 "feature.shell-group-roles-assumed",
                 "feature.shell-prefix-flag-assumed",
+                "feature.shell-slot-order-assumed",
                 "feature.trim-member-type-assumed",
                 "feature.face-operand-fallback-contradicted",
                 "feature.face-operand-fallback-replaced-by-recipe-edge",
