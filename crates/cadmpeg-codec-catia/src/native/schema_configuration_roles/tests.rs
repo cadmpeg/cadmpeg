@@ -254,7 +254,7 @@ fn schema_field_roles_require_unique_same_graph_paired_records() {
                     .expect("entity")
                     .object_record = wrong;
             }
-            _ => unreachable!("named control"),
+            _ => panic!("named control"),
         }
         crate::test_support::with_service_context(|ctx| {
             bind(
@@ -296,7 +296,7 @@ fn schema_field_roles_roundtrip_and_reject_forged_derived_metadata() {
             "incidence-offset" => link.field_roles[0].incidences[0].selector_payload_offset += 1,
             "target-object" => link.field_roles[0].target_object.push_str(":wrong"),
             "omit-roles" => link.field_roles.clear(),
-            _ => unreachable!("named control"),
+            _ => panic!("named control"),
         }
         let mut namespace = cadmpeg_ir::NativeNamespace::default();
         changed

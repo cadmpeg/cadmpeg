@@ -5,7 +5,7 @@ use cadmpeg_asm::sab::Record;
 
 /// Maximum delta-state count for which `AsmHistory` keeps materialized state
 /// topologies cached across sequential oldest-first history passes.
-pub(crate) const KEEP_MATERIALIZED_MAX_STATES: usize = 256;
+pub(crate) const KEEP_MATERIALIZED_MAX_STATES: usize = 16;
 
 pub(crate) struct HistoricalRecordArchive(pub(crate) Vec<Option<Record>>);
 
@@ -15,11 +15,6 @@ impl HistoricalRecordArchive {
     }
     pub(crate) fn get(&self, revision: i64) -> Option<&Record> {
         self.0.get(usize::try_from(revision).ok()?)?.as_ref()
-    }
-
-    pub(crate) fn take(&mut self, revision: i64) -> Option<Record> {
-        let index = usize::try_from(revision).ok()?;
-        self.0.get_mut(index)?.take()
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (i64, &Record)> {

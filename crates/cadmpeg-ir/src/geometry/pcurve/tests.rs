@@ -603,7 +603,7 @@ fn isotropic_conics_scale_lengths_and_carry_their_admitted_axes() {
                 );
                 assert_eq!([curve.x_axis().get(), curve.y_axis().get()], axes);
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
 }

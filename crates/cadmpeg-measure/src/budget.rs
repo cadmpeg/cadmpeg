@@ -21,7 +21,7 @@ use cadmpeg_ir::eval::{EvaluationFailure, PcurvePointTangent};
 use cadmpeg_ir::units::FinitePoint2;
 
 use crate::canonical::placement::Placement;
-use crate::canonical::surface::canal::{CanalColumn, FootGrid};
+use crate::canonical::surface::canal::{CanalColumn, CanalFrame, FootGrid};
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::FastMap;
@@ -363,6 +363,7 @@ pub(crate) struct Memo {
 #[derive(Clone, Copy, PartialEq)]
 enum MemoKey {
     Reused(Reusable),
+    Frame((usize, Placement), u64),
     Column((usize, Placement), u64),
     Grid((usize, Placement), usize),
 }
@@ -370,7 +371,14 @@ enum MemoKey {
 /// A value an item slice kept, with the work it charged.
 enum Insert {
     Reused(Reusable, Kept, usize),
-    Column((usize, Placement), f64, Box<CanalColumn>, usize),
+    Frame((usize, Placement), f64, CanalFrame, usize),
+    Column(
+        (usize, Placement),
+        f64,
+        Box<CanalColumn>,
+        usize,
+        Option<usize>,
+    ),
     Grid((usize, Placement), usize, FootGrid, usize),
 }
 
@@ -378,7 +386,9 @@ impl Insert {
     fn canal(&self) -> Option<(usize, Placement)> {
         match self {
             Self::Reused(..) => None,
-            Self::Column(canal, ..) | Self::Grid(canal, ..) => Some(*canal),
+            Self::Frame(canal, ..) | Self::Column(canal, ..) | Self::Grid(canal, ..) => {
+                Some(*canal)
+            }
         }
     }
 }
@@ -420,20 +430,56 @@ pub(crate) struct Record {
     diverged: bool,
 }
 
+/// Cached canal frame or full column at one spine parameter.
+#[derive(Clone, Copy)]
+enum CanalEntry {
+    Frame {
+        frame: CanalFrame,
+        units: usize,
+    },
+    Column {
+        column: CanalColumn,
+        total_units: usize,
+        frame_units: Option<usize>,
+    },
+}
+
 /// The canal columns an item slice keeps: each canal by its blend and body
 /// placement, each column by its canal and the bits of its spine parameter,
 /// and each support foot grid by its canal and support.
 #[derive(Default)]
 struct ReusedColumns {
     canals: Vec<(usize, Placement)>,
-    columns: FastMap<(usize, u64), (CanalColumn, usize)>,
+    columns: FastMap<(usize, u64), CanalEntry>,
     grids: FastMap<(usize, usize), (FootGrid, usize)>,
 }
 
 impl ReusedColumns {
     fn column(&self, canal: (usize, Placement), t: u64) -> Option<(CanalColumn, usize)> {
         let canal = self.canals.iter().position(|known| *known == canal)?;
-        self.columns.get(&(canal, t)).copied()
+        match self.columns.get(&(canal, t)).copied()? {
+            CanalEntry::Column {
+                column,
+                total_units,
+                ..
+            } => Some((column, total_units)),
+            CanalEntry::Frame { .. } => None,
+        }
+    }
+
+    fn frame(&self, canal: (usize, Placement), t: u64) -> Option<(CanalFrame, usize)> {
+        let canal = self.canals.iter().position(|known| *known == canal)?;
+        match self.columns.get(&(canal, t)).copied()? {
+            CanalEntry::Frame { frame, units } => Some((frame, units)),
+            CanalEntry::Column {
+                column,
+                frame_units: Some(units),
+                ..
+            } => Some((column.centre(), units)),
+            CanalEntry::Column {
+                frame_units: None, ..
+            } => None,
+        }
     }
 
     fn grid(&self, canal: (usize, Placement), support: usize) -> Option<(FootGrid, usize)> {
@@ -444,6 +490,7 @@ impl ReusedColumns {
     fn holds(&self, key: MemoKey) -> bool {
         match key {
             MemoKey::Reused(_) => false,
+            MemoKey::Frame(canal, t) => self.frame(canal, t).is_some(),
             MemoKey::Column(canal, t) => self.column(canal, t).is_some(),
             MemoKey::Grid(canal, support) => self.grid(canal, support).is_some(),
         }
@@ -544,7 +591,8 @@ impl ItemBudget<'_> {
         }
         reused.len() + count(|insert| matches!(insert, Insert::Reused(..)))
             <= MAX_REUSED_EVALUATIONS
-            && columns.columns.len() + count(|insert| matches!(insert, Insert::Column(..)))
+            && columns.columns.len()
+                + count(|insert| matches!(insert, Insert::Column(..) | Insert::Frame(..)))
                 <= MAX_REUSED_CANAL_COLUMNS
             && columns.canals.len() + canals.len() <= MAX_REUSED_CANALS
     }
@@ -559,8 +607,11 @@ impl ItemBudget<'_> {
                 Insert::Reused(call, value, units) => {
                     self.write().reused.insert(call, (value, units));
                 }
-                Insert::Column(canal, t, column, units) => {
-                    self.keep_canal_column(canal, t, *column, units);
+                Insert::Frame(canal, t, frame, units) => {
+                    self.keep_canal_frame(canal, t, frame, units);
+                }
+                Insert::Column(canal, t, column, units, frame_units) => {
+                    self.keep_canal_column(canal, t, *column, units, frame_units);
                 }
                 Insert::Grid(canal, support, grid, units) => {
                     self.keep_foot_grid(canal, support, grid, units);
@@ -650,6 +701,66 @@ impl ItemBudget<'_> {
         result
     }
 
+    /// The section frame of the canal of blend `blend` under `placement` at
+    /// spine parameter `t` that this slice kept, charging the work it
+    /// charged.
+    pub(crate) fn known_canal_frame(
+        &self,
+        ctx: &DecodeContext<'_>,
+        canal: (usize, Placement),
+        t: f64,
+    ) -> Option<CanalFrame> {
+        let own = self.read().columns.frame(canal, t.to_bits());
+        let (frame, units) = own.or_else(|| {
+            let ahead = self.ahead.as_ref()?;
+            let known = ahead.memo.columns.frame(canal, t.to_bits());
+            if known.is_none() {
+                ahead.miss(MemoKey::Frame(canal, t.to_bits()));
+            }
+            known
+        })?;
+        self.repay(ctx, units).then_some(frame)
+    }
+
+    /// Keep `frame`, the section frame of the canal of `canal` at spine
+    /// parameter `t`, whose computation charged `units`.
+    pub(crate) fn keep_canal_frame(
+        &self,
+        canal: (usize, Placement),
+        t: f64,
+        frame: CanalFrame,
+        units: usize,
+    ) {
+        let mut memo = self.write();
+        let reused = &mut memo.columns;
+        let position = reused.canal(canal);
+        let mut kept = position.is_some();
+        if let Some(canal_idx) = position {
+            let key = (canal_idx, t.to_bits());
+            match reused.columns.get_mut(&key) {
+                Some(CanalEntry::Column { frame_units, .. }) => {
+                    if frame_units.is_none() {
+                        *frame_units = Some(units);
+                    }
+                }
+                Some(CanalEntry::Frame { .. }) => {}
+                None => {
+                    if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+                        reused.columns.clear();
+                        self.clears.set(self.clears.get() + 1);
+                        kept = false;
+                    }
+                    reused
+                        .columns
+                        .insert(key, CanalEntry::Frame { frame, units });
+                }
+            }
+        }
+        if let Some(ahead) = &self.ahead {
+            ahead.keep(Insert::Frame(canal, t, frame, units), kept);
+        }
+    }
+
     /// The column of the canal of blend `blend` under `placement` at spine
     /// parameter `t` that this slice kept, charging the work it charged.
     /// `None`, charging nothing, when the slice kept no such column or
@@ -682,22 +793,39 @@ impl ItemBudget<'_> {
         t: f64,
         column: CanalColumn,
         units: usize,
+        frame_units: Option<usize>,
     ) {
         let mut memo = self.write();
         let reused = &mut memo.columns;
         let position = reused.canal((blend, placement));
         let mut kept = position.is_some();
         if let Some(canal) = position {
-            if reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS {
+            let key = (canal, t.to_bits());
+            let existing_frame_units = match reused.columns.get(&key) {
+                Some(CanalEntry::Frame { units, .. }) => Some(*units),
+                Some(CanalEntry::Column { frame_units, .. }) => *frame_units,
+                None => None,
+            };
+            let merged_frame_units = frame_units.or(existing_frame_units);
+            if !reused.columns.contains_key(&key)
+                && reused.columns.len() >= MAX_REUSED_CANAL_COLUMNS
+            {
                 reused.columns.clear();
                 self.clears.set(self.clears.get() + 1);
                 kept = false;
             }
-            reused.columns.insert((canal, t.to_bits()), (column, units));
+            reused.columns.insert(
+                key,
+                CanalEntry::Column {
+                    column,
+                    total_units: units,
+                    frame_units: merged_frame_units,
+                },
+            );
         }
         if let Some(ahead) = &self.ahead {
             ahead.keep(
-                Insert::Column((blend, placement), t, Box::new(column), units),
+                Insert::Column((blend, placement), t, Box::new(column), units, frame_units),
                 kept,
             );
         }

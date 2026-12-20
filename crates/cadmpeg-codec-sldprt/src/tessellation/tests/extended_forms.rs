@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::class;
 use crate::container::{Block, BlockName, PayloadFamily, Section};
 use crate::tessellation::{section_display_faces, DisplayFace};
+use crate::test_support::tessellation::class_with_sources;
 use crate::test_support::tessellation::descriptor;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -55,7 +55,7 @@ fn varying() -> [[f32; 3]; 3] {
 
 fn decode(records: &[Vec<u8>]) -> Vec<DisplayFace> {
     let mut payload = Vec::new();
-    class(&mut payload, "uoTempFaceTessData_c", &[]);
+    class_with_sources(&mut payload, "uoTempFaceTessData_c", &[]);
     for record in records {
         payload.extend(record);
     }

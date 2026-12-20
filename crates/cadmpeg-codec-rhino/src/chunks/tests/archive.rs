@@ -508,7 +508,7 @@ fn complete_simple_geometry_archive_preserves_coordinates_knots_and_compound_ord
         let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
             &curve.geometry
         else {
-            unreachable!("a composite curve");
+            panic!("a composite curve");
         };
         segments
             .iter()

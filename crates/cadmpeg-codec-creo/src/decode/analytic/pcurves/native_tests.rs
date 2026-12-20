@@ -446,7 +446,7 @@ fn boundary_nurbs_endpoint_witnesses_use_the_intrinsic_domain() {
     );
 
     let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(mut periodic)) = geometry else {
-        unreachable!("test geometry is NURBS");
+        panic!("test geometry is NURBS");
     };
     {
         let replacement = true;

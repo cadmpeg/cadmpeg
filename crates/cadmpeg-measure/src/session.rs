@@ -42,7 +42,10 @@ use crate::select::Selection;
 use crate::surface::SurfaceInput;
 use crate::value::{Quantity, Scalar, Unavailable, Unit};
 use crate::witness::WitnessInput;
-use cut::{measure_witness_neighbourhood, measured_until, BodyReads, Every, FaceCut};
+use cut::{
+    measure_witness_neighbourhood, measured_until, measured_until_weighted, BodyReads, Every,
+    FaceCut, MeasureRun,
+};
 
 /// The document a measurement pass reads.
 #[derive(Clone, Copy)]
@@ -1115,12 +1118,15 @@ impl<'ir> Measurer<'ir> {
                     cut.witnessed(),
                     &mut faces,
                     |missing| {
-                        let measured = measured_until(
-                            ctx,
-                            pass,
-                            ItemKind::Face,
-                            workers,
+                        let measured = measured_until_weighted(
+                            MeasureRun {
+                                ctx,
+                                pass,
+                                kind: ItemKind::Face,
+                                workers,
+                            },
                             missing,
+                            |&(_, face)| face_weight(owners, face),
                             |ctx, slice, item| {
                                 measure_face(cut.needs_flux(item.1), ctx, slice, item)
                             },
@@ -1141,12 +1147,12 @@ impl<'ir> Measurer<'ir> {
                             .is_some_and(|body| crate::face::can_open_shell(owners, face, body))
                     })
                     .collect();
-                let measured = measured_in_order(
+                let measured = measured_faces_in_order(
                     ctx,
                     pass,
-                    ItemKind::Face,
                     workers,
                     &remaining,
+                    |&(_, face)| face_weight(owners, face),
                     |ctx, slice, item| measure_face(false, ctx, slice, item),
                 )?;
                 for (&(id, _), (result, _)) in remaining.iter().zip(measured) {
@@ -1159,12 +1165,12 @@ impl<'ir> Measurer<'ir> {
                 .into_iter()
                 .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
                 .collect();
-        let measured_faces = measured_in_order(
+        let measured_faces = measured_faces_in_order(
             ctx,
             pass,
-            ItemKind::Face,
             workers,
             &needed_faces,
+            |&(_, face)| face_weight(owners, face),
             |ctx, slice, item| measure_face(true, ctx, slice, item),
         )?;
         for (&(face_id, _), (result, _)) in needed_faces.iter().zip(measured_faces) {
@@ -1789,6 +1795,86 @@ fn measured_in_order<'i, I: Sync, T: Send>(
     measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
 ) -> Result<Vec<(T, bool)>, ResourceLimit> {
     measured_until(ctx, pass, kind, workers, items, measure, Every)
+}
+
+/// [`measured_in_order`] for faces, prioritizing heavier carriers within
+/// guaranteed-safe prefix waves.
+pub(super) fn measured_faces_in_order<'i, I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    pass: &PassAllowance,
+    workers: usize,
+    items: &'i [I],
+    weigh: impl Fn(&I) -> u64,
+    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
+) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    measured_until_weighted(
+        MeasureRun {
+            ctx,
+            pass,
+            kind: ItemKind::Face,
+            workers,
+        },
+        items,
+        weigh,
+        measure,
+        Every,
+    )
+}
+
+/// O(1) carrier-cost weight for ordering faces within guaranteed-safe waves.
+pub(super) fn face_weight(owners: &Owners<'_>, face: &Face) -> u64 {
+    try_face_weight(owners, face).unwrap_or(1)
+}
+
+fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let mut loop_coedge_count = 0_u64;
+    for id in face.loops.stated() {
+        if let Some(face_loop) = owners.loop_(id.as_str()) {
+            let count = u64::try_from(face_loop.coedges().len()).ok()?;
+            loop_coedge_count = loop_coedge_count.checked_add(count)?;
+        }
+    }
+    let Some(surface) = owners.surface(face.surface.as_str()) else {
+        return Some(1);
+    };
+    match &surface.geometry {
+        SurfaceGeometry::Procedural { construction, .. } => {
+            let is_canal = owners
+                .procedural_surface(construction.as_str())
+                .is_some_and(|procedural| {
+                    matches!(
+                        procedural.definition(),
+                        ProceduralSurfaceDefinition::Blend(blend) if blend.native().is_none()
+                    )
+                });
+            let base = if is_canal { 1_000_000_u64 } else { 500_000_u64 };
+            base.checked_add(loop_coedge_count)
+        }
+        SurfaceGeometry::Solved(solved) => {
+            let mut solved: &SolvedSurfaceGeometry = solved;
+            let mut depth = 0_usize;
+            while let SolvedSurfaceGeometry::Transformed(placed) = solved {
+                depth += 1;
+                if depth > 64 {
+                    return Some(1);
+                }
+                solved = placed.basis();
+            }
+            match solved {
+                SolvedSurfaceGeometry::Nurbs(nurbs) => {
+                    let poles = u64::try_from(nurbs.u_count())
+                        .ok()?
+                        .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
+                    10_000_u64
+                        .checked_add(poles)?
+                        .checked_add(loop_coedge_count)
+                }
+                _ => Some(1),
+            }
+        }
+    }
 }
 
 /// The sum of one member quantity over the bodies that have it.

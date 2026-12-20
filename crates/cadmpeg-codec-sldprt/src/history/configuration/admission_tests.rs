@@ -161,8 +161,9 @@ fn run_design(policy: &DecodePolicy) -> Result<(), CodecError> {
             histories: &histories,
             lanes: &[feature_input_lane("lane", Some("0"))],
             pmi_dimensions: &[],
-            length_unit: None,
+            part: crate::history::configuration::PartStatement::default(),
             nodes: &[],
+            walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
         },
     )?;
     let configuration = &configurations[0];
@@ -317,8 +318,9 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         histories: &histories,
         lanes: &lanes,
         pmi_dimensions: &[],
-        length_unit: None,
+        part: crate::history::configuration::PartStatement::default(),
         nodes: &[],
+        walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
     };
 
     let uncapped = super::project_configuration_design_states_within(

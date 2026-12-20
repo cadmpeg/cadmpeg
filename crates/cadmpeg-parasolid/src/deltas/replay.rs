@@ -902,6 +902,7 @@ impl<'r> Replay<'_, 'r> {
         let mut out = Vec::with_capacity(self.last_written_len.get().max(self.frame.header.len()));
         out.extend_from_slice(self.frame.header);
         let mut written = BTreeMap::<u16, &SchemaPlan>::new();
+        let mut seen_kinds: Vec<Option<&SchemaPlan>> = Vec::new();
         let mut expected = Vec::with_capacity(self.state.nodes.len());
         let mut write = |kind: u16,
                          xmt: u32,
@@ -911,15 +912,18 @@ impl<'r> Replay<'_, 'r> {
                          layout: &Arc<OnceLock<FieldLayout>>|
          -> Result<(), TransmitError> {
             out.extend(kind.to_be_bytes());
-            match written.get(&kind) {
-                Some(first) if !std::ptr::eq(*first, plan) && *first != plan => {
+            let slot = usize::from(kind);
+            if let Some(first) = seen_kinds.get(slot).copied().flatten() {
+                if !std::ptr::eq(first, plan) && first != plan {
                     return Err(TransmitError::SchemaMismatch { kind });
                 }
-                Some(_) => {}
-                None => {
-                    written.insert(kind, plan);
-                    out.extend_from_slice(declaration.ok_or(TransmitError::Reframe)?);
+            } else {
+                written.insert(kind, plan);
+                if slot >= seen_kinds.len() {
+                    seen_kinds.resize(slot + 1, None);
                 }
+                seen_kinds[slot] = Some(plan);
+                out.extend_from_slice(declaration.ok_or(TransmitError::Reframe)?);
             }
             out.extend_from_slice(encoding.ok_or(TransmitError::Reframe)?);
             expected.push(WrittenNode {
@@ -1046,6 +1050,7 @@ impl Written {
     }
 }
 
+#[cfg(test)]
 pub(crate) mod dependencies;
 
 #[cfg(test)]

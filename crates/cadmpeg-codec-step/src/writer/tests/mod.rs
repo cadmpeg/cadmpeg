@@ -21,6 +21,7 @@ mod styles;
 mod surface_sets;
 mod targets;
 mod unwritable;
+mod zero_area_faces;
 
 mod offsets;
 mod ownership;

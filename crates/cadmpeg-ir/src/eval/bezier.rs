@@ -20,6 +20,79 @@ impl HomogeneousBezierSplit {
     }
 }
 
+pub(super) fn split_homogeneous_bezier_into(
+    controls: &[[f64; 4]],
+    parameter: f64,
+    left_out: &mut [[f64; 4]],
+    right_out: &mut [[f64; 4]],
+) -> Option<()> {
+    const STACK_CONTROLS: usize = 16;
+
+    if !parameter.is_finite() || !(0.0..=1.0).contains(&parameter) {
+        return None;
+    }
+    let count = controls.len();
+    let (&first, input_rest) = controls.split_first()?;
+    if left_out.len() < count || right_out.len() < count {
+        return None;
+    }
+    if count <= STACK_CONTROLS {
+        let mut rest = [[0.0; 4]; STACK_CONTROLS];
+        let mut next = [[0.0; 4]; STACK_CONTROLS];
+        rest[..input_rest.len()].copy_from_slice(input_rest);
+        split_homogeneous_bezier_bufs(
+            first,
+            &mut rest[..input_rest.len()],
+            &mut next[..input_rest.len()],
+            parameter,
+            &mut left_out[..count],
+            &mut right_out[..count],
+        );
+    } else {
+        let mut rest = input_rest.to_vec();
+        let mut next = vec![[0.0; 4]; rest.len()];
+        split_homogeneous_bezier_bufs(
+            first,
+            &mut rest,
+            &mut next,
+            parameter,
+            &mut left_out[..count],
+            &mut right_out[..count],
+        );
+    }
+    Some(())
+}
+
+fn split_homogeneous_bezier_bufs<'a>(
+    mut first: [f64; 4],
+    mut rest: &'a mut [[f64; 4]],
+    mut next: &'a mut [[f64; 4]],
+    parameter: f64,
+    left_out: &mut [[f64; 4]],
+    right_out: &mut [[f64; 4]],
+) {
+    let blend = |left: [f64; 4], right: [f64; 4]| -> [f64; 4] {
+        std::array::from_fn(|axis| (1.0 - parameter) * left[axis] + parameter * right[axis])
+    };
+    let count = left_out.len();
+    let mut remaining = rest.len();
+    let mut level = 0;
+    while remaining > 0 {
+        let second = rest[0];
+        left_out[level] = first;
+        right_out[count - 1 - level] = rest[remaining - 1];
+        first = blend(first, second);
+        for index in 0..remaining - 1 {
+            next[index] = blend(rest[index], rest[index + 1]);
+        }
+        std::mem::swap(&mut rest, &mut next);
+        remaining -= 1;
+        level += 1;
+    }
+    left_out[count - 1] = first;
+    right_out[0] = first;
+}
+
 pub(super) fn split_homogeneous_bezier(
     controls: &[[f64; 4]],
     parameter: f64,

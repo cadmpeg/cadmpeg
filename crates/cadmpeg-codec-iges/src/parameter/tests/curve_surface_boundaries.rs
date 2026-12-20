@@ -354,7 +354,7 @@ fn type106_entity_table_boundary_uses_interpretation_width() {
             1 => 4 + tuple_count * 2,
             2 => 3 + tuple_count * 3,
             3 => 3 + tuple_count * 6,
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         };
         let association = directory_target(1, 402);
         let mut copious = directory_target(3, 106);

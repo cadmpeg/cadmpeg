@@ -65,6 +65,25 @@ impl BodyOperand {
         }
     }
 
+    /// A body operand whose members one record groups under its own identity.
+    pub(crate) fn grouped(native: String, names: Vec<String>) -> Self {
+        Self {
+            decision: BodyDecision::Set {
+                names: names.clone(),
+            },
+            form: BodyForm::Local { native, names },
+        }
+    }
+
+    /// The record's own names of the operand's members, with the grouping
+    /// record.
+    pub(crate) fn grouped_names(&self) -> Option<(&str, &[String])> {
+        match &self.form {
+            BodyForm::Local { native, names } => Some((native.as_str(), names.as_slice())),
+            _ => None,
+        }
+    }
+
     /// The native name of an unread, named, or local operand.
     pub(crate) fn native_name(&self) -> Option<&str> {
         match &self.decision {

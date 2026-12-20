@@ -605,9 +605,11 @@ pub(crate) fn seed_feature_id(
                 super::RECTANGULAR_PATTERN_FEATURE_TYPE
             }
         }
-        super::history::HistoryNodeKind::Sketch | super::history::HistoryNodeKind::WorkPlane => {
-            return None
-        }
+        super::history::HistoryNodeKind::Sketch
+        | super::history::HistoryNodeKind::WorkPlane
+        | super::history::HistoryNodeKind::WorkAxis
+        | super::history::HistoryNodeKind::WorkPoint
+        | super::history::HistoryNodeKind::WorkFrame => return None,
     };
     if seed.type_id != crate::record_identity::RecordTypeId::from_bytes(seed_type) {
         return None;

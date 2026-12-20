@@ -23,6 +23,7 @@ use crate::parse::{Exchange, RawRecord, Value};
 
 use super::decode_text;
 use super::geometry::GeometryData;
+use super::header::application_context;
 use super::topology::TopologyData;
 use super::StageOutcome;
 
@@ -643,6 +644,11 @@ pub(super) fn decode(
         "SHAPE_REPRESENTATION_RELATIONSHIP",
         "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION",
     ]) {
+        if record.partial("APPLICATION_CONTEXT").is_some()
+            && application_context(exchange, record).is_none()
+        {
+            continue;
+        }
         if [
             "APPLICATION_CONTEXT",
             "PRODUCT_CONTEXT",
