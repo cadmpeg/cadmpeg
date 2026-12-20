@@ -54,7 +54,7 @@ use crate::decode::analytic::vertices::{
 use super::{fc05_cap_pair_model_frame, fc05_model_frame, NativeSurfaceNamespaces};
 
 mod cone_generator;
-mod cylinder_intersection;
+pub(in crate::decode) mod cylinder_intersection;
 mod regions;
 
 const EPS_PARAMETER_AGREE: f64 = 1.0e-9;
