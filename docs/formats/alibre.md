@@ -111,7 +111,7 @@ Evidence for 33.0. Each of the 28 parts in `corpus/alibre` (`P01a`, `P03a`, `P04
 - A part with a STEP twin (`*.stp` of the same stem) has the face count, edge count, surface histogram, volume, and box of its twin (`step_twins.rs`). Twins exist for 23 of the 28 parts; `asm_box`, `asm_cylinder`, `P01a`, `P03a`, and `P16a` have none.
 - `box`, `asm_box`, `P01a`, `cylinder`, and `asm_cylinder` have the volume and area that their design values give by arithmetic.
 
-The four skinned side faces of `loft` are ruled surfaces between their two sections (§2.5), and its STEP twin agrees on every count and on the volume. One part keeps a surface record verbatim, and the decode reports it: the one surface-to-surface blend face of `varfillet_revolve`. The twin of `varfillet_revolve` agrees on the face count and the edge count only, because the blend carrier is not decoded and the volume of the part is unavailable. A save of that part whose blend record is decoded would settle its geometry. `P03a` and `P16a` have no twin and rest on framing and closed shells; `asm_box` and `asm_cylinder` have the shape and the arithmetic of `box` and `cylinder`.
+The four skinned side faces of `loft` are ruled surfaces between their two sections (§2.5), and its STEP twin agrees on every count and on the volume. The one surface-to-surface blend face of `varfillet_revolve` is a blend of its two supports with a linear radius law ([`asm.md`](asm.md) §6.3), and its STEP twin agrees on every count and on the volume. No part keeps a surface record verbatim. `P03a` and `P16a` have no twin and rest on framing and closed shells; `asm_box` and `asm_cylinder` have the shape and the arithmetic of `box` and `cylinder`.
 
 What would settle each save format that stays unverified: a part saved by Alibre at that format, committed with its STEP export, whose record stream frames to the terminator, closes every shell, and agrees with the export. A format that no corpus file declares has no such evidence, and the decoder reads it with the nearest verified grammar.
 
@@ -430,6 +430,7 @@ A decode reports these losses, each with the code `alibre/<code>`:
 
 | Code | Meaning |
 | --- | --- |
+| `geometry.procedural-surface-fields-unprojected` | A revision-0 blend construction decodes without its native integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans. One loss counts these constructions. |
 | `assembly.member-unavailable` | No component extension opens through the companion source, the source is absent or refuses access, or the stored file name is not a bare name. |
 | `assembly.member-document-mismatch` | The file beside the assembly is a different document than the inclusion references. |
 | `assembly.member-undecoded` | A component file is available and does not decode. |
