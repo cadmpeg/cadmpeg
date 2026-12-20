@@ -1917,6 +1917,7 @@
               "alibre:m0@brep:entity#19"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#20"
@@ -1929,6 +1930,7 @@
               "alibre:m0@brep:entity#30"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#31"
@@ -1941,6 +1943,7 @@
               "alibre:m0@brep:entity#42"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#51"
@@ -1953,6 +1956,7 @@
               "alibre:m0@brep:entity#7"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#8"
@@ -1965,6 +1969,7 @@
               "alibre:m0@brep:entity#78"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#79"
@@ -1977,6 +1982,7 @@
               "alibre:m0@brep:entity#12"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#13"
@@ -2335,7 +2341,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -5383,7 +5389,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "6a3fea08f2fff65a6bf1aaf6d978239ba9488224de045ad71da47302d36d8b36",
+    "content_digest": "3e1f3b97ecbe859d2122412d6cf9037f12f132a8dcb9822b3304fa1d6cc3a8d0",
     "decode_digest": "34601f42a19306748725d7278e18dc454480617f3852fd4fbf61bee6afe08bd4",
     "file_digests": {},
     "retained_records": {},
