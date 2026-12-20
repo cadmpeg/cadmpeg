@@ -252,6 +252,33 @@ pub(crate) fn probe_document_bounds(
     Ok(measured)
 }
 
+/// Measures every record and outside value of `ir` past a bound of §2.5 and
+/// refuses non-finite floats or serialization errors, without writing JSON.
+pub(crate) fn probe_canonical_bounds(
+    ir: &CadIr,
+) -> Result<crate::bounds::Measured, CanonicalJsonError> {
+    let admission = finite_json::admission::CanonicalAdmission::unlimited();
+    let (walked, measured) = crate::bounds::probe::probe(
+        admission,
+        crate::bounds::probe::Floats::Refused,
+        &|serializer| ir.serialize_pretty_erased(serializer, admission),
+    );
+    walked?;
+    Ok(measured)
+}
+
+/// Streams the canonical JSON of `ir` directly to `writer` without buffering
+/// the document in memory.
+pub(crate) fn write_canonical_json_stream(
+    ir: &CadIr,
+    writer: &mut dyn std::io::Write,
+) -> Result<(), CanonicalJsonError> {
+    let admission = finite_json::admission::CanonicalAdmission::unlimited();
+    finite_json::write_canonical_json_erased(admission, writer, &|serializer| {
+        ir.serialize_pretty_erased(serializer, admission)
+    })
+}
+
 /// Measures every record and outside value of `ir` past a bound of §2.5 in a
 /// single unlimited-depth pass without computing a SHA-256 digest.
 pub(crate) fn measure_document_bounds(
@@ -1485,7 +1512,7 @@ mod tests {
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
             "data": "AQID"
         }) else {
-            unreachable!("object fixture")
+            panic!("object fixture")
         };
         let raw_source = pinned_document_with_unknown(source_fields);
         assert!(document_local_sha256(

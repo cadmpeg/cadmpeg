@@ -593,7 +593,7 @@ macro_rules! topology_arenas {
         }
 
         /// Calls `visit` with the id of every record of `topology`.
-        pub(crate) fn topology_ids(topology: &Topology, mut visit: impl FnMut(&Identity)) {
+        pub(crate) fn topology_ids<'a>(topology: &'a Topology, mut visit: impl FnMut(&'a Identity)) {
             $(for record in &topology.$field {
                 visit(record.id.as_ref());
             })*

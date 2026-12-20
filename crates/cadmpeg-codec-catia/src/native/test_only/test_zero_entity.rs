@@ -243,7 +243,7 @@ pub(super) fn validate_zero_entity_support_runs(
                                 0x9f => (3, 16, &[4, 2, 2, 2, 2, 2, 2, 4], false),
                                 0xd6 => (2, 5, &[3, 2, 3], false),
                                 0xe8 => (3, 7, &[4, 1, 1, 1, 4], false),
-                                _ => unreachable!(),
+                                _ => panic!("unexpected branch"),
                             };
                             let knots = nurbs.knots();
                             nurbs.degree() == expected_degree

@@ -1081,7 +1081,7 @@ fn generated_source_less_writes_translational_extrusion_definition() {
                 directrix.clone()
             }
         }
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     source_less
         .geometry
@@ -1225,13 +1225,13 @@ fn generated_source_less_writes_revision_gated_extrusion_definition() {
     // survives the same round trip.
     source_less.geometry.procedural_surfaces[0].edit_definition(|definition| {
         let ProceduralSurfaceDefinition::Extrusion(definition_payload_0) = definition else {
-            unreachable!("revision-gated extrusion")
+            panic!("revision-gated extrusion")
         };
         let mut revision_form = definition_payload_0
             .revision_form()
             .map(cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm::to_raw);
         let Some(form) = &mut revision_form else {
-            unreachable!("revision-gated extrusion")
+            panic!("revision-gated extrusion")
         };
         form.flags = vec![false];
         *definition_payload_0 =
@@ -1608,7 +1608,7 @@ fn generated_source_less_writes_rolling_ball_blend_definition() {
 
             spine.clone().expect("rolling-ball spine")
         }
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     let support_geometries = [
         cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -1675,7 +1675,7 @@ fn generated_source_less_writes_rolling_ball_blend_definition() {
         definition_payload,
     ) = actual.definition()
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let supports = definition_payload.supports();
     let spine = definition_payload.spine();

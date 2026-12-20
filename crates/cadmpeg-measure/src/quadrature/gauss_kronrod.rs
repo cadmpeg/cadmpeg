@@ -260,8 +260,18 @@ fn rule_gk7_values<const N: usize>(a: f64, b: f64, values: &[[f64; N]; NODES_GK7
     Panel { a, b, value, error }
 }
 
+/// Value and `|K7 - G3|` error estimate of one 7-point Gauss–Kronrod panel.
+pub(crate) fn gk7_panel_value_error<const N: usize>(
+    a: f64,
+    b: f64,
+    values: &[[f64; N]; NODES_GK7],
+) -> ([f64; N], [f64; N]) {
+    let panel = rule_gk7_values(a, b, values);
+    (panel.value, panel.error)
+}
+
 /// Neumaier-compensated sum in iteration order.
-fn compensated(values: impl Iterator<Item = f64>) -> f64 {
+pub(crate) fn compensated(values: impl Iterator<Item = f64>) -> f64 {
     let mut sum = 0.0_f64;
     let mut compensation = 0.0_f64;
     for value in values {

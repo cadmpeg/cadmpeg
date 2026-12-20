@@ -212,7 +212,7 @@ fn wire_rejects_fields_that_disagree_with_retained_bytes() {
             "roster_control" => invalid[field] = cadmpeg_core::json!(1),
             "value" => invalid["members"][0][field] = cadmpeg_core::json!(1),
             "orientation_bit" => invalid["members"][0][field] = cadmpeg_core::json!(false),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(json::from_value::<CatiaConsolidatedClass61Record>(invalid).is_err());
     }

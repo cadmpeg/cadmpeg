@@ -1072,6 +1072,26 @@ impl Projection<'_> {
                 NativeOption::Text(Dimension::Literal(guid)),
             );
         }
+        let annotations = self
+            .history
+            .dimension_annotations
+            .iter()
+            .filter(|annotation| annotation.parameter == at)
+            .map(|annotation| {
+                let mut values = vec![NativeOption::Frame(frame_value(&annotation.plane)?)];
+                for point in annotation.points {
+                    values.push(NativeOption::Point(point3([point[0], point[1], 0.0])?));
+                }
+                Ok(NativeOption::List(values))
+            })
+            .collect::<Result<Vec<_>, CodecError>>()?;
+        let mut native_options = NativeOptions::new();
+        if !annotations.is_empty() {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("alibre:dimension-placements"),
+                NativeOption::List(annotations),
+            );
+        }
         Ok(DesignParameter {
             id: self.parameters[at].clone(),
             scope: self.scope.clone(),
@@ -1089,7 +1109,7 @@ impl Projection<'_> {
             tolerance: None,
             decimals: None,
             comment: None,
-            native_options: BTreeMap::new(),
+            native_options,
             source_settings,
             native_ref: None,
         })
@@ -1186,9 +1206,9 @@ pub(crate) fn project(
     }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
         if history.length_unit.is_some() {
-            "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
+            "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
         } else {
-            "document profile, measurement format, font, hatch, configuration, and version records are not mapped"
+            "document profile pairs other than subType, measurement format, font, hatch, configuration, and version records are not mapped"
         },
     ));
     let mut projection = Projection {
@@ -1418,6 +1438,16 @@ pub(crate) fn project(
         }
     }
     losses.append(&mut notes);
+    if let Some(kind) = history.document_kind() {
+        if let Some(root) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|candidate| candidate.id == *definition)
+        {
+            root.kind.get_or_insert(kind);
+        }
+    }
     ir.design.spatial_sketches.extend(spatial_sketches);
     ir.design.spatial_sketch_entities.extend(spatial_entities);
     ir.design.sketches.extend(sketches);

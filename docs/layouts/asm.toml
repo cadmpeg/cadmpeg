@@ -272,7 +272,7 @@ anchor = "`27..31` | little-endian u32 flags; bit 0 is set iff the stream carrie
 
 [[record]]
 name = "acisheader_binaryfile4"
-dialects = ["acis:save-format-217", "acis:save-format-218", "acis:save-format-binary-other"]
+dialects = ["acis:save-format-217", "acis:save-format-218", "acis:save-format-33", "acis:save-format-binary-other"]
 kind = "byte"
 section = "1"
 anchor = "ACIS 217 and 218 binary streams use this 31-byte fixed prefix"

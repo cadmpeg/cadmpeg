@@ -882,7 +882,7 @@ fn generated_vertex_blends_decode_all_boundary_variants() {
                 | VertexBlendBoundaryGeometry::Plane {
                     curve, parameters, ..
                 } => (curve.clone(), *parameters),
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             });
 
         let expected = construction.clone();
@@ -1177,7 +1177,7 @@ fn generated_f3d_rewrites_nurbs_surface_control_grid() {
         panic!("procedural carrier with a solved cache")
     };
     let SolvedSurfaceGeometry::Nurbs(mut nurbs) = cache.clone() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let target = nurbs.v_count();
     nurbs
@@ -1307,7 +1307,7 @@ fn generated_f3d_rewrites_rational_nurbs_surface_weights() {
         panic!("procedural carrier with a solved cache")
     };
     let SolvedSurfaceGeometry::Nurbs(mut nurbs) = cache.clone() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let mut weight_rows = nurbs.pole_grid().weights();
     if let Some(rows) = &mut weight_rows {

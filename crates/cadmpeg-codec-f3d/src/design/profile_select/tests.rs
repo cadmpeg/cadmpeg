@@ -620,7 +620,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let mut noncoincident_entities = spatial_entities.to_vec();
     let SpatialSketchGeometry::Circle { center, .. } = &mut noncoincident_entities[2].geometry
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *center = cadmpeg_ir::units::FinitePoint3::new(Point3 {
         x: 0.1,

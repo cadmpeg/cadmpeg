@@ -449,7 +449,7 @@ fn face_with_hole_stays_native_with_ambiguity_loss() {
         outer: match &topo.faces[1].loops {
             FaceLoops::Classified { outer, .. } => outer.clone(),
             FaceLoops::Unspecified { loops } => loops[0].clone(),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         },
         inner: vec![inner_loop],
     };

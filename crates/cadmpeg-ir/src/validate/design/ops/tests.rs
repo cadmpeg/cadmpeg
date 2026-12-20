@@ -255,7 +255,7 @@ fn a_merged_name_has_a_kind_only_where_its_members_share_one() {
             .zip(1..)
             .map(|(kind, index)| match entity(kind, index).target {
                 PickTarget::Entity(name) => name,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             })
             .collect();
         pick(PickTarget::Entity(TopoName::Merged {
@@ -1965,7 +1965,7 @@ fn a_tapped_series_stage_states_no_standard() {
     let mut operation = hole(None, true);
     if let FeatureOperation::Hole(hole) = &mut operation {
         let FeatureOperation::Hole(tapped) = self::hole(None, false) else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         hole.series[0].hole = StageHole::Stated {
             shape: Box::new(tapped.shape),

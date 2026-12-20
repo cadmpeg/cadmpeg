@@ -611,7 +611,7 @@ mod tests {
         }
         assert!(state_scope(&native, &graph, &history, 1).is_none());
         let ScopeHistoryBinding::Bound(bindings) = &mut graph.binding else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         bindings.insert(
             native.design_parameter_scopes[1].id.clone(),

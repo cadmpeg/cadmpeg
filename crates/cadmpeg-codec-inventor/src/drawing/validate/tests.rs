@@ -159,7 +159,7 @@ fn drawing_refusal_records_require_unique_identity_scope_and_detail() -> TestRes
             "id" => invalid.id.push('x'),
             "scope" => invalid.scope.clear(),
             "detail" => invalid.detail.clear(),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         inputs.push(vec![invalid]);
     }

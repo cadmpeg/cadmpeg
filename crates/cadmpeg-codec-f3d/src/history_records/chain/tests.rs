@@ -281,7 +281,7 @@ fn expected_versions(state_id: i64) -> BTreeMap<i64, i64> {
         1 => vec![(0, 0), (1, 1), (2, 2), (10, 10), (20, 20)],
         2 => vec![(0, 0), (2, 2), (3, 3), (10, 10), (20, 20)],
         3 => vec![(0, 0), (2, 22), (3, 33), (10, 110), (20, 120)],
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     }
     .into_iter()
     .collect()
@@ -296,7 +296,7 @@ fn expected_topology(state_id: i64, scope: AsmTopologyScope) -> Option<AsmHistor
         1 => topology(&[1, 2], false),
         2 => topology(&[2, 3], false),
         3 => topology(&[2, 3], true),
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     if scope == AsmTopologyScope::Retained {
         expected.surface_radii.clear();

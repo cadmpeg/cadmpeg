@@ -485,7 +485,7 @@ fn face(sample: &AsmHistoricalFaceSample) -> DesignInputEntity {
         HistoricalFaceSurface::Cone(value) => InlineSurface::Cone(*value),
         HistoricalFaceSurface::Sphere(value) => InlineSurface::Sphere(*value),
         HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
-        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.clone()),
+        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
     };
     DesignInputEntity {
         entity: DesignGroupEntity::Face,

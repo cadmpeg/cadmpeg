@@ -86,7 +86,7 @@ fn the_destination_names_the_root_output_of_an_encode_that_names_none() {
 struct PerFileEncoder;
 
 impl EncoderBackend for PerFileEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -365,7 +365,7 @@ struct HeldRecordsEncoder {
 }
 
 impl EncoderBackend for HeldRecordsEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -518,7 +518,7 @@ fn an_output_that_cannot_be_written_leaves_the_others_written() {
 struct PlannedDocuments(std::sync::Mutex<Vec<CadIr>>);
 
 impl EncoderBackend for PlannedDocuments {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -578,7 +578,7 @@ struct LoweringPerFile {
 }
 
 impl EncoderBackend for LoweringPerFile {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
@@ -940,14 +940,14 @@ fn an_output_holds_no_carrier_that_only_a_dropped_record_reached() {
 struct PerFileCatalogEncoder;
 
 impl EncoderBackend for PerFileCatalogEncoder {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
+    const TARGET: Catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, Some(1));
 
     fn plan_resolved(
         &self,
@@ -1373,7 +1373,7 @@ fn a_member_whose_factory_is_in_no_output_is_held_whole() {
 struct EditedEncoder;
 
 impl EncoderBackend for EditedEncoder {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;

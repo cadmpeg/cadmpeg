@@ -541,22 +541,76 @@ pub fn refine_intersection_charts(
         .iter()
         .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
         .collect();
-    let mut edges: HashMap<_, Vec<_>> = HashMap::default();
-    for edge in &brep.edges {
-        if let Some(curve) = edge.curve() {
-            edges.entry(curve).or_default().push(edge);
+    let kept = if refined.is_empty() {
+        Vec::new()
+    } else {
+        let proc_by_id: HashMap<_, _> = brep
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .map(|(slot, procedural)| (&procedural.id, slot))
+            .collect();
+        let has_support_pcurves = refined.iter().any(|(index, _)| {
+            support_pcurve_context(&brep.curves[*index], &brep.procedural_curves, &proc_by_id)
+                .is_some()
+        });
+        let mut kept = Vec::with_capacity(refined.len());
+        if has_support_pcurves {
+            let mut check_ir = cadmpeg_ir::CadIr::empty();
+            check_ir.geometry.surfaces = std::mem::take(&mut brep.surfaces);
+            check_ir.geometry.procedural_surfaces = std::mem::take(&mut brep.procedural_surfaces);
+            check_ir.geometry.edges = std::mem::take(&mut brep.edges);
+            check_ir.geometry.coedges = std::mem::take(&mut brep.coedges);
+            let result = (|| -> Result<(), CodecError> {
+                let mut edges: HashMap<_, Vec<_>> = HashMap::default();
+                for edge in &check_ir.geometry.edges {
+                    if let Some(curve) = edge.curve() {
+                        edges.entry(curve).or_default().push(edge);
+                    }
+                }
+                let index = cadmpeg_ir::index::ModelIndex::new_model_only(&check_ir);
+                for (curve_slot, solved) in refined {
+                    let curve = &brep.curves[curve_slot];
+                    let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
+                    if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
+                        && keeps_support_pcurves(
+                            ctx,
+                            &index,
+                            curve,
+                            &brep.procedural_curves,
+                            &proc_by_id,
+                            &solved,
+                        )?
+                    {
+                        kept.push((curve_slot, solved));
+                    }
+                }
+                Ok(())
+            })();
+            brep.surfaces = check_ir.geometry.surfaces;
+            brep.procedural_surfaces = check_ir.geometry.procedural_surfaces;
+            brep.edges = check_ir.geometry.edges;
+            brep.coedges = check_ir.geometry.coedges;
+            result?;
+        } else {
+            let mut edges: HashMap<_, Vec<_>> = HashMap::default();
+            for edge in &brep.edges {
+                if let Some(curve) = edge.curve() {
+                    edges.entry(curve).or_default().push(edge);
+                }
+            }
+            for (curve_slot, solved) in refined {
+                let curve = &brep.curves[curve_slot];
+                let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
+                if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)? {
+                    kept.push((curve_slot, solved));
+                }
+            }
         }
-    }
-    let mut kept = Vec::with_capacity(refined.len());
-    for (index, solved) in refined {
-        let curve = &brep.curves[index];
-        let carried = edges.get(&curve.id).map_or(&[][..], Vec::as_slice);
-        if keeps_vertices(ctx, &curve.geometry, &solved.curve, carried, &vertices)?
-            && keeps_support_pcurves(ctx, brep, index, &solved)?
-        {
-            kept.push((index, solved));
-        }
-    }
+        kept
+    };
+    drop(vertices);
+    drop(points);
     let mut tolerances = HashMap::default();
     let mut out = Vec::with_capacity(kept.len());
     for (index, solved) in kept {
@@ -582,64 +636,74 @@ pub fn refine_intersection_charts(
     Ok(out)
 }
 
+fn support_pcurve_context<'a>(
+    curve: &cadmpeg_ir::geometry::Curve,
+    procedural_curves: &'a [cadmpeg_ir::geometry::ProceduralCurve],
+    proc_by_id: &HashMap<&cadmpeg_ir::ids::ProceduralCurveId, usize>,
+) -> Option<(
+    &'a cadmpeg_ir::geometry::ProceduralCurve,
+    &'a cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+)> {
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    let construction = curve.geometry.procedural_construction()?;
+    let &proc_slot = proc_by_id.get(construction)?;
+    let procedural = &procedural_curves[proc_slot];
+    let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
+        return None;
+    };
+    context
+        .sides()
+        .iter()
+        .any(|side| side.pcurve.is_some())
+        .then_some((procedural, context))
+}
+
 /// Whether every support pcurve whose ends meet the stored chart within its
 /// tolerance still meets the refined chart within the refined tolerance.
 fn keeps_support_pcurves(
     ctx: &DecodeContext<'_>,
-    brep: &ProjectedBrep,
-    slot: usize,
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    curve: &cadmpeg_ir::geometry::Curve,
+    procedural_curves: &[cadmpeg_ir::geometry::ProceduralCurve],
+    proc_by_id: &HashMap<&cadmpeg_ir::ids::ProceduralCurveId, usize>,
     refined: &super::super::chart_refine::RefinedChart,
 ) -> Result<bool, CodecError> {
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
-    let curve = &brep.curves[slot];
-    let Some(procedural) = brep
-        .procedural_curves
-        .iter()
-        .find(|procedural| curve.geometry.procedural_construction() == Some(&procedural.id))
+    let Some((procedural, context)) = support_pcurve_context(curve, procedural_curves, proc_by_id)
     else {
         return Ok(true);
     };
-    let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
-        return Ok(true);
-    };
-    if context.sides().iter().all(|side| side.pcurve.is_none()) {
-        return Ok(true);
-    }
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.surfaces.clone_from(&brep.surfaces);
-    ir.geometry
-        .procedural_surfaces
-        .clone_from(&brep.procedural_surfaces);
-    ir.geometry.edges.clone_from(&brep.edges);
-    ir.geometry.coedges.clone_from(&brep.coedges);
-    ir.geometry.curves.push(curve.clone());
-    let failures = |ir: &cadmpeg_ir::CadIr, tolerance| {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let stored_failures =
         cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
             ctx,
-            &index,
-            &ir.geometry.curves[0],
+            index,
+            curve,
             context,
-            Some(tolerance),
-        )
+            Some(
+                procedural
+                    .cache_fit_tolerance()
+                    .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+            ),
+        )?;
+    let refined_curve = cadmpeg_ir::geometry::Curve {
+        id: curve.id.clone(),
+        source_object: curve.source_object.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone())),
+        parameter_range: curve.parameter_range,
     };
-    let stored_failures = failures(
-        &ir,
-        procedural
-            .cache_fit_tolerance()
-            .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-    )?;
-    ir.geometry.curves[0].geometry =
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone()));
-    let refined_failures = failures(
-        &ir,
-        refined
-            .chord_error_mm
-            .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
-    )?;
+    let refined_failures =
+        cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+            ctx,
+            index,
+            &refined_curve,
+            context,
+            Some(
+                refined
+                    .chord_error_mm
+                    .max(super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM),
+            ),
+        )?;
     Ok(refined_failures
         .iter()
         .all(|side| stored_failures.contains(side)))

@@ -15,12 +15,12 @@ pub struct IdFormat {
 }
 
 impl IdFormat {
-    /// Admit a format literal that is a codec id. In a constant, text of
-    /// another form fails compilation.
+    /// Parse a format literal that is a codec id, returning `None` otherwise.
     #[must_use]
-    pub const fn from_literal(value: &'static str) -> Self {
-        Self {
-            format: FormatId::new(value),
+    pub const fn parse_static(value: &'static str) -> Option<Self> {
+        match FormatId::parse_static(value) {
+            Some(format) => Some(Self { format }),
+            None => None,
         }
     }
 
@@ -68,7 +68,11 @@ impl std::fmt::Display for IdFormat {
 #[macro_export]
 macro_rules! asm_format {
     ($value:literal) => {{
-        const STATIC_FORMAT: $crate::ids::IdFormat = $crate::ids::IdFormat::from_literal($value);
+        const STATIC_FORMAT: $crate::ids::IdFormat =
+            match $crate::ids::IdFormat::parse_static($value) {
+                Some(format) => format,
+                None => panic!("an ASM format id is a codec id"),
+            };
         STATIC_FORMAT
     }};
 }

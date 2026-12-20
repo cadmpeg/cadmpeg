@@ -2225,10 +2225,7 @@ impl<'p, 'e> PayloadJobs<'p, 'e> {
                 }
             };
             let Some(&entry) = entries_by_name.get(name.as_str()) else {
-                jobs.stop = Some(CodecError::malformed(format_args!(
-                    "missing exact-shape entry {name}"
-                )));
-                break;
+                continue;
             };
             if parse(property) {
                 jobs.jobs.push(PayloadJob {

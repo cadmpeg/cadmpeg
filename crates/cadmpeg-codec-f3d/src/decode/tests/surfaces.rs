@@ -563,7 +563,7 @@ fn generated_revolution_spline_surfaces_decode_and_write_source_less() {
         let ProceduralSurfaceDefinition::Revolution(definition_payload) =
             &round_trip.ir().geometry.procedural_surfaces[0].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let directrix = definition_payload.directrix();
         assert!(matches!(

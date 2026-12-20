@@ -70,14 +70,15 @@ manifest order, including entries without `fetched`. A fetched prefix contains
 `features.json`, final `bodydetails.json` and `export.step`.
 
 A configuration is a map from parameter ID to value string. Its stored string
-is base64 of URL-encoded `id=value` pairs joined by `;`. Omission, the empty
-string and `default` select the empty map. Map equality ignores pair order
+is padded or unpadded base64 of URL-encoded `id=value` pairs joined by `;`.
+Omission, the empty string and `default` select the empty map. Map equality ignores pair order
 and compares value strings directly, with no unit conversion.
 
 An assembly instance or `parts` record binds to a fetched entry when its
 `documentId`, `elementId` and configuration map equal the entry's values.
 Its `documentVersion` equals the entry's `versionId`; when the entry has no
 version, its `documentMicroversion` equals the entry's `microversionId`.
+When both records state a microversion, these values must also match.
 The record's `partId` selects a final body under that prefix. External member
 admission uses the bounds in section 5. A missing member charges
 `external.member-missing`, and an identity mismatch charges
@@ -147,7 +148,10 @@ The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
 `featureCreations` maps feature identities to final entity identities from the
 created-by query. A snapshot without `featureCreations` uses the earlier table
 name `createdBy` for the same map. `variables` maps variable names to values. `sketchPlanes`
-maps feature identities to owner sketch planes, with origin, normal and x axis.
+maps feature identities to owner sketch planes, with origin, normal and x axis
+in metres. A row that carries `sketchMatrix` instead states the plane as the
+sketch attachment matrix of the legacy sketches response, and reads by the same
+rule.
 The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology
 when the input rollback response is absent, created-by identities for producer
@@ -1478,3 +1482,43 @@ feature in the history.
 A `booleanScope` whose `queries` value is not a list stays native and charges
 `onshape/history.scope-malformed`. The reader does not select a default body
 scope for it.
+
+### Part Studio rollback evaluations
+
+For each captured rollback index before a decoded feature, the reader adds a
+`design.evaluations` state after the last earlier feature that can change the
+state, or at the timeline start when no such feature precedes it. A rollback
+index whose position an earlier index already gave, or whose position is a
+current state of the Part Studio, adds no state. A rollback response stores
+each state in full. The first state has an empty base. Each later state has the
+state before it as its base, as `docs/cadir-v11.md` states for a format that
+stores each state in full. Onshape gives each body, face, edge, and vertex a
+persistent id, and a record keeps that id in every state. A record whose id and
+content the base holds is shared and not stored again. The delta stores each
+new or changed record, lists each record of the base that the state does not
+hold in `removed`, and sets the owner of each new body. An empty response gives
+a stored state that holds no bodies. Evaluation ids use the Part Studio path and
+rollback index.
+
+Body records use a general region and shell to retain face and edge ownership.
+Each stored vertex keeps its point in millimetres, and an edge keeps the end
+vertices that its record lists. An edge on an open carrier that lists no end
+vertices is left out of the state. Face boundaries are partial. The reader reports
+`onshape/history.evaluation-boundary-partial` once per decode, with the subject
+`Part Studio rollback states`, when a state holds a body. Plane and
+cylinder surfaces and line and circle curves retain their analytic carriers in
+millimetres. Three readings are assumed. Each one charges its loss once per
+decode, with the subject `Part Studio rollback states`, when a state uses it:
+
+- A face takes the reversed sense where its `orientation` is `false`, and the
+  forward sense otherwise. The relation of `orientation` to the surface normal
+  is open in ONSHAPE-040. Loss: `onshape/history.evaluation-face-sense-assumed`.
+- A plane stores no in-plane axis, and a cylinder or circle stores no reference
+  direction. The reader takes the axis crossed with the x axis, or with the y
+  axis where the absolute x component of the axis is 0.9 or more. Loss:
+  `onshape/history.evaluation-reference-direction-assumed`.
+- A cylinder takes its stored `axis` as the cylinder axis, as a sampled
+  cylinder does. Loss: `onshape/history.evaluation-cylinder-axis-assumed`.
+
+An unreadable state reports
+`onshape/history.evaluation-unresolved`. The existing response row limits apply.

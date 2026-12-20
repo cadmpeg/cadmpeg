@@ -1827,15 +1827,25 @@ pub(super) fn face_weight(owners: &Owners<'_>, face: &Face) -> u64 {
 }
 
 fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
+    use cadmpeg_ir::geometry::nurbs::NurbsPoleGrid;
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     let mut loop_coedge_count = 0_u64;
+    let mut inverted_coedge_count = 0_u64;
     for id in face.loops.stated() {
         if let Some(face_loop) = owners.loop_(id.as_str()) {
-            let count = u64::try_from(face_loop.coedges().len()).ok()?;
-            loop_coedge_count = loop_coedge_count.checked_add(count)?;
+            for coedge_id in face_loop.coedges() {
+                loop_coedge_count = loop_coedge_count.checked_add(1)?;
+                if owners
+                    .coedge(coedge_id.as_str())
+                    .is_some_and(|coedge| coedge.pcurves.is_empty())
+                {
+                    inverted_coedge_count = inverted_coedge_count.checked_add(1)?;
+                }
+            }
         }
     }
+    let inv_factor = 1_u64.checked_add(inverted_coedge_count.checked_mul(4)?)?;
     let Some(surface) = owners.surface(face.surface.as_str()) else {
         return Some(1);
     };
@@ -1850,7 +1860,7 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
                     )
                 });
             let base = if is_canal { 1_000_000_u64 } else { 500_000_u64 };
-            base.checked_add(loop_coedge_count)
+            base.checked_add(loop_coedge_count)?.checked_mul(inv_factor)
         }
         SurfaceGeometry::Solved(solved) => {
             let mut solved: &SolvedSurfaceGeometry = solved;
@@ -1867,9 +1877,15 @@ fn try_face_weight(owners: &Owners<'_>, face: &Face) -> Option<u64> {
                     let poles = u64::try_from(nurbs.u_count())
                         .ok()?
                         .checked_mul(u64::try_from(nurbs.v_count()).ok()?)?;
-                    10_000_u64
+                    let base = 10_000_u64
                         .checked_add(poles)?
-                        .checked_add(loop_coedge_count)
+                        .checked_add(loop_coedge_count)?;
+                    let carrier = if matches!(nurbs.pole_grid(), NurbsPoleGrid::Rational { .. }) {
+                        base.checked_mul(8)?
+                    } else {
+                        base
+                    };
+                    carrier.checked_mul(inv_factor)
                 }
                 _ => Some(1),
             }
@@ -2055,5 +2071,37 @@ mod tests {
             let face = owners.face(id.as_str()).unwrap();
             assert_eq!(super::inverted_boundary_poles(&owners, face), 0);
         }
+    }
+
+    #[test]
+    fn face_weight_prioritizes_rational_and_inverted_nurbs_faces() {
+        let mut builder = Builder::new();
+        let poly_surf = builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            &[
+                vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 2.0, 0.0], 1.0)],
+                vec![([2.0, 0.0, 0.0], 1.0), ([2.0, 2.0, 0.0], 1.0)],
+            ],
+        );
+        let rat_surf = builder.nurbs(
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            (1, vec![0.0, 0.0, 1.0, 1.0]),
+            &[
+                vec![([0.0, 0.0, 0.0], 1.0), ([0.0, 2.0, 0.0], 2.0)],
+                vec![([2.0, 0.0, 0.0], 1.0), ([2.0, 2.0, 0.0], 1.0)],
+            ],
+        );
+        let inv_ring = ring(&mut builder, 0.0);
+        let poly_whole = builder.face(&poly_surf, Sense::Forward, &[], false);
+        let rat_whole = builder.face(&rat_surf, Sense::Forward, &[], false);
+        let rat_inv = builder.face(&rat_surf, Sense::Forward, &[inv_ring], false);
+        let ir = builder.finish(BodyKind::Sheet);
+        let owners = Owners::new(&ir);
+        let w_poly = super::face_weight(&owners, owners.face(poly_whole.as_str()).unwrap());
+        let w_rat = super::face_weight(&owners, owners.face(rat_whole.as_str()).unwrap());
+        let w_inv = super::face_weight(&owners, owners.face(rat_inv.as_str()).unwrap());
+        assert_eq!(w_rat, w_poly * 8);
+        assert!(w_inv > w_rat);
     }
 }

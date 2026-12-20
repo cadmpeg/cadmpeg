@@ -1130,7 +1130,7 @@ fn class_1d_pcurve_decodes_a_sphere_great_circle_plane() {
     let mut rounded_surface_bounds = sphere;
     let rounded_lower = f64::from_bits(0.25_f64.to_bits() + 1);
     let B5Surface::Sphere { azimuth_range, .. } = &mut rounded_surface_bounds else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *azimuth_range = crate::test_support::test_b5::increasing([rounded_lower, 1.5]);
     assert!(parse_sphere_great_circle_pcurve(&record, &rounded_surface_bounds).is_some());

@@ -188,37 +188,32 @@ fn given_up_entries(
 }
 
 #[test]
-fn unrelated_missing_attachments_recover_but_shape_sidecars_remain_required() {
-    for (type_name, payload, required) in [
-        ("App::PropertyFile", "<File name=\"notes.txt\"/>", false),
-        (
-            "Part::PropertyPartShape",
-            "<Part file=\"shape.brp\"/>",
-            true,
-        ),
+fn missing_attachments_and_shape_sidecars_recover_with_a_named_loss() {
+    // A missing exact-shape `.brp` no longer stops the read: like any other missing
+    // attachment it is named as an unresolved side entry and the rest of the document decodes.
+    for (type_name, payload) in [
+        ("App::PropertyFile", "<File name=\"notes.txt\"/>"),
+        ("Part::PropertyPartShape", "<Part file=\"shape.brp\"/>"),
     ] {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1"><Properties Count="1"><Property name="Payload" type="{type_name}">{payload}</Property></Properties><Objects Count="0"/><ObjectData Count="0"/></Document>"#
         );
-        let result = FcstdCodec.decode(
-            &mut Cursor::new(archive(&document)),
-            &DecodeOptions::default(),
-        );
-        if required {
-            assert!(result.is_err());
-        } else {
-            let decoded = result.expect("missing unrelated attachment");
-            assert!(decoded.report().losses.iter().any(|loss| loss.code
-                == crate::loss::FreecadLossCode::PersistenceSideEntryUnresolved
-                    .note(String::new())
-                    .code));
-            assert!(crate::validate_native(
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-                decoded.ir()
+        let decoded = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive(&document)),
+                &DecodeOptions::default(),
             )
-            .expect("validation")
-            .is_empty());
-        }
+            .expect("missing attachment");
+        assert!(decoded.report().losses.iter().any(|loss| loss.code
+            == crate::loss::FreecadLossCode::PersistenceSideEntryUnresolved
+                .note(String::new())
+                .code));
+        assert!(crate::validate_native(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            decoded.ir()
+        )
+        .expect("validation")
+        .is_empty());
     }
 }
 
