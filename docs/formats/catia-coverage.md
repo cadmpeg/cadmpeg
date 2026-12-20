@@ -142,7 +142,14 @@ current levels require those matrices and representative fixtures.
   code. Exact `1200` name fields followed by `17C4` evaluation fields bind
   evaluated scalar, string, and integer names without resolving either role
   selector. Consecutive field-bound roles retain the intervening schema-field
-  code and exact payload.
+  code and exact payload. A literal role whose immediate payload is
+  `E6 <finite f64le> FE` or `E7 FE` transfers a document-scoped parameter
+  from a run the outer-container rule admits. When the modeling container
+  is unresolved, a run bound to `CATPrtCont` or `CATProdCont` admits it
+  too. The payload has no unit. A final
+  role segment `Diameter`, `CBDiameter`, or `Radius` is a length in
+  millimetres; every other literal role is a dimensionless real. `E7 FE`
+  is an unset value of that quantity.
   Inclusive-length UTF-8 string packets and inline or wide signed-integer
   packets transfer as typed parameters when their descriptors resolve to the
   matching type. Their packet opcodes supply intrinsic `String` and `Integer`

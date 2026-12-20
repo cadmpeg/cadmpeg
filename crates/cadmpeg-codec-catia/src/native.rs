@@ -7396,6 +7396,23 @@ pub(crate) struct CatiaLegacyIntegerValue {
     pub(crate) value: i32,
 }
 
+/// One literal-role evaluation stored as `E6 <f64le> FE` or `E7 FE`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CatiaLegacyInlineValue {
+    /// Offset of the `E6` or `E7` opcode.
+    pub(crate) byte_offset: u64,
+    /// Stored containing identity.
+    pub(crate) entity_id: u32,
+    /// Literal role name.
+    pub(crate) name: String,
+    /// Offset of the binding role.
+    pub(crate) role_byte_offset: u64,
+    /// Stored schema field code.
+    pub(crate) field_code: u16,
+    /// Stored evaluation.
+    pub(crate) evaluation: CatiaLegacyScalarEvaluation,
+}
+
 /// A monotonically identified pre-`7C05` run and its terminating catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaLegacyEntityRun {
@@ -7446,6 +7463,9 @@ pub(crate) struct CatiaLegacyEntityRun {
     /// Complete signed-integer packets.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) integer_values: Vec<CatiaLegacyIntegerValue>,
+    /// Literal-role scalars stored as `E6 <f64le> FE` or `E7 FE`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) inline_values: Vec<CatiaLegacyInlineValue>,
 }
 
 /// One zero-entity face-local surface-support occurrence.
@@ -8366,6 +8386,25 @@ fn legacy_entity_runs(bytes: &[u8]) -> Vec<CatiaLegacyEntityRun> {
                 value: value.value,
             })
             .collect::<Vec<_>>();
+        let inline_values = run
+            .inline_values
+            .into_iter()
+            .map(|value| CatiaLegacyInlineValue {
+                byte_offset: u64_from_index(value.offset),
+                entity_id: value.entity_id,
+                name: value.name,
+                role_byte_offset: u64_from_index(value.role_offset),
+                field_code: value.field_code,
+                evaluation: match value.evaluation {
+                    legacy_entity::LegacyScalarEvaluation::Value(bits) => {
+                        CatiaLegacyScalarEvaluation::Value { bits }
+                    }
+                    legacy_entity::LegacyScalarEvaluation::Unset => {
+                        CatiaLegacyScalarEvaluation::Unset
+                    }
+                },
+            })
+            .collect::<Vec<_>>();
         let row = CatiaLegacyEntityRun {
             id,
             byte_offset: u64_from_index(byte_offset),
@@ -8418,6 +8457,7 @@ fn legacy_entity_runs(bytes: &[u8]) -> Vec<CatiaLegacyEntityRun> {
             scalar_values,
             string_values,
             integer_values,
+            inline_values,
         };
         converted.push(row);
     }

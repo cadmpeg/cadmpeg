@@ -10,6 +10,7 @@ use crate::container;
 
 const CATALOG_OPEN: &[u8] = b"\xde\x04\xfe\xfe\x12CATCatalogManager";
 const SCHEMA_PROGRAM_PREFIX: &[u8] = b"\xfe\xfe\xfe";
+const SCHEMA_PROGRAM_FOOTER_BODY: &[u8] = b"\x11\x00\x00\x00DASSAULT-SYSTEMES\x05\x00\x00\x00CATIA";
 const SCHEMA_PROGRAM_FOOTER: &[u8] = b"\x4e\x11\x00\x00\x00DASSAULT-SYSTEMES\x05\x00\x00\x00CATIA";
 #[cfg(test)]
 pub(crate) const SCHEMA_PROGRAM_OFFSET_FROM_CATALOG: usize =
@@ -114,6 +115,23 @@ pub(crate) struct LegacySchemaField {
     pub(crate) field_code: u16,
     /// Exact bytes after the opener and before the boundary role.
     pub(crate) payload: Vec<u8>,
+}
+
+/// One literal-role scalar stored immediately after its schema-field opener.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LegacyInlineValue {
+    /// Offset of the `E6` or `E7` opcode.
+    pub(crate) offset: usize,
+    /// Stored identity whose interval contains the value.
+    pub(crate) entity_id: u32,
+    /// Literal role name.
+    pub(crate) name: String,
+    /// Offset of the binding role.
+    pub(crate) role_offset: usize,
+    /// Stored schema field code.
+    pub(crate) field_code: u16,
+    /// Stored evaluation.
+    pub(crate) evaluation: LegacyScalarEvaluation,
 }
 
 /// One typed parameter clause in a legacy relation signature.
@@ -422,6 +440,8 @@ pub(crate) struct LegacyEntityRun {
     pub(crate) string_values: Vec<LegacyStringValue>,
     /// Complete signed-integer packets.
     pub(crate) integer_values: Vec<LegacyIntegerValue>,
+    /// Literal-role scalars stored as `E6 <f64le> FE` or `E7 FE`.
+    pub(crate) inline_values: Vec<LegacyInlineValue>,
 }
 
 impl LegacyEntityRun {
@@ -455,7 +475,7 @@ fn parse_run_before(
     catalog_offset: usize,
     directory_offset: Option<usize>,
 ) -> Option<LegacyEntityRun> {
-    let mut identities = data[..catalog_offset]
+    let identities = data[..catalog_offset]
         .windows(6)
         .enumerate()
         .filter_map(|(offset, bytes)| {
@@ -477,6 +497,7 @@ fn parse_run_before(
             })
         })
         .collect::<Vec<_>>();
+    let mut identities = admissible_identities(identities, catalog_offset);
     let suffix_start = identities
         .windows(2)
         .rposition(|pair| pair[0].entity_id >= pair[1].entity_id)
@@ -488,6 +509,7 @@ fn parse_run_before(
     }
     let mut role_selectors = Vec::new();
     let mut text_fields = Vec::new();
+    let mut inline_values = Vec::new();
     for (index, identity) in identities.iter().enumerate() {
         let start = identity.offset + 6;
         let end = identities
@@ -496,9 +518,10 @@ fn parse_run_before(
         let mut interval_roles = parse_role_selectors(data, start, end, identity.entity_id);
         let mut interval_fields =
             parse_text_fields(data, start, end, identity.entity_id, &interval_roles);
+        let mut interval_values = parse_inline_values(data, &interval_roles, end);
 
         text_fields.append(&mut interval_fields);
-
+        inline_values.append(&mut interval_values);
         role_selectors.append(&mut interval_roles);
     }
     let relations = parse_relations(&text_fields, &identities);
@@ -546,6 +569,7 @@ fn parse_run_before(
         scalar_values,
         string_values,
         integer_values,
+        inline_values,
     })
 }
 
@@ -563,14 +587,7 @@ fn parse_schema_program(
         let search_end = memchr::memmem::find(&data[offset..], CATALOG_OPEN)
             .and_then(|relative| offset.checked_add(relative))
             .unwrap_or(data.len());
-        let footer_offset =
-            memchr::memmem::find_iter(&data[offset..search_end], SCHEMA_PROGRAM_FOOTER).find_map(
-                |relative| {
-                    let footer_offset = offset.checked_add(relative)?;
-                    (footer_offset > offset && data.get(footer_offset - 1) == Some(&0xfe))
-                        .then_some(footer_offset)
-                },
-            );
+        let footer_offset = schema_program_footer(data, offset, search_end);
         let (boundary_offset, boundary) = if let Some(footer_offset) = footer_offset {
             (footer_offset, LegacySchemaProgramBoundary::VendorFooter)
         } else {
@@ -601,6 +618,45 @@ fn parse_schema_program(
         identifiers: parse_schema_identifiers(&bytes, offset),
         bytes,
     })
+}
+
+/// Six-byte productions that end at or before the catalog and do not start inside an earlier production.
+fn admissible_identities(
+    identities: Vec<LegacyEntityIdentity>,
+    catalog_offset: usize,
+) -> Vec<LegacyEntityIdentity> {
+    let mut kept = Vec::new();
+    let mut next_offset = 0usize;
+    for identity in identities {
+        let Some(production_end) = identity.offset.checked_add(6) else {
+            continue;
+        };
+        if production_end > catalog_offset || identity.offset < next_offset {
+            continue;
+        }
+        next_offset = production_end;
+        kept.push(identity);
+    }
+    kept
+}
+
+/// First `4D` or `4E` footer body preceded by the terminal `FE`.
+fn schema_program_footer(data: &[u8], offset: usize, search_end: usize) -> Option<usize> {
+    let mut from = offset;
+    while from < search_end {
+        let relative = memchr::memmem::find(&data[from..search_end], SCHEMA_PROGRAM_FOOTER_BODY)?;
+        let body = from.checked_add(relative)?;
+        let tag = body.checked_sub(1)?;
+        let tag_byte = data.get(tag).copied();
+        if tag > offset
+            && data.get(tag - 1) == Some(&0xfe)
+            && (tag_byte == Some(0x4d) || tag_byte == Some(SCHEMA_PROGRAM_FOOTER[0]))
+        {
+            return Some(tag);
+        }
+        from = body.checked_add(1)?;
+    }
+    None
 }
 
 pub(crate) fn parse_schema_identifiers(
@@ -1270,6 +1326,71 @@ impl LegacyRoleSelector {
                 LegacyRoleSelectorEncoding::Paged => 2,
             })
     }
+}
+
+/// `E6 <finite f64le> FE` or `E7 FE` immediately after a literal role's field opener.
+fn parse_inline_values(
+    data: &[u8],
+    roles: &[LegacyRoleSelector],
+    interval_end: usize,
+) -> Vec<LegacyInlineValue> {
+    let mut values = Vec::new();
+    for (index, role) in roles.iter().enumerate() {
+        let Some(name) = role.name.literal() else {
+            continue;
+        };
+        let Some(field_code) = role.field_code else {
+            continue;
+        };
+        let Some(opener) = role.end_offset() else {
+            continue;
+        };
+        let Some(payload) = opener.checked_add(4) else {
+            continue;
+        };
+        let bound = roles
+            .get(index + 1)
+            .map_or(interval_end, |next| next.offset)
+            .min(interval_end);
+        if payload > bound
+            || data.get(opener) != Some(&0xe8)
+            || data.get(opener + 3) != Some(&0x01)
+            || View::u16_le_at(data, opener + 1) != Some(field_code)
+        {
+            continue;
+        }
+        let scalar_end = payload.checked_add(10);
+        let evaluation = if scalar_end.is_some_and(|end| {
+            end <= bound
+                && data.get(payload) == Some(&0xe6)
+                && data.get(payload + 9) == Some(&0xfe)
+                && (end == bound || data.get(end) != Some(&0xe6))
+        }) {
+            let Some(bits) = View::u64_le_at(data, payload + 1) else {
+                continue;
+            };
+            if !f64::from_bits(bits).is_finite() {
+                continue;
+            }
+            LegacyScalarEvaluation::Value(bits)
+        } else if payload.checked_add(2).is_some_and(|end| end <= bound)
+            && data.get(payload) == Some(&0xe7)
+            && data.get(payload + 1) == Some(&0xfe)
+        {
+            LegacyScalarEvaluation::Unset
+        } else {
+            continue;
+        };
+        values.push(LegacyInlineValue {
+            offset: payload,
+            entity_id: role.entity_id,
+            name: name.to_owned(),
+            role_offset: role.offset,
+            field_code,
+            evaluation,
+        });
+    }
+    values
 }
 
 fn parse_schema_fields(

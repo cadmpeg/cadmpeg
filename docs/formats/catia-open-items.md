@@ -26,7 +26,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A CATIA-authored compact program and an independent behavior check must establish its record boundaries and operations before semantic transfer.
 
-**Note.** The exact legacy catalog opener is known only from constructed fixtures. A plain `CATCatalogManager` string does not establish that production. Constructed `Foo` fixtures test opaque retention and identifier detection only.
+**Note.** The catalog opener and the footer tags `4E` and `4D` occur in stored files. The program span is the bytes after `FE FE FE` through the byte before the first complete footer. A plain `CATCatalogManager` string does not establish the opener. Internal record boundaries and operations inside the span are unresolved. Constructed `Foo` fixtures test opaque retention and identifier detection only.
 
 ### DI-02. Unresolved schema-role selectors
 
@@ -36,7 +36,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A real legacy specimen and a schema-local role mapping must identify the selected role before assigning field semantics.
 
-**Note.** The required legacy catalog opener, and with it the legacy role-selector production, is known only from constructed fixtures. The selector bytes in constructed framing tests remain unnamed; their following field codes do not supply a role mapping.
+**Note.** Literal role names occur in stored files and bind the following schema field. An unresolved selector byte has no role mapping. The selector bytes in constructed framing tests stay unnamed; their following field codes do not supply a role mapping.
 
 ### DI-04. Opaque inline values and head-slot namespaces
 
