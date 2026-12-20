@@ -322,7 +322,7 @@ fn b2_owner_chart_stream_with_encoding(carrier_class: u8, width_coded: bool) -> 
         0x28 => 0x05,
         0x2b => 0x09,
         0x32 => 0x11,
-        _ => unreachable!("carrier class checked above"),
+        _ => panic!("carrier class checked above"),
     };
     let mut bridge = vec![
         0xb2, 0x03, 0x37, 0, 0x05, 0x85, 0x05, 0x04, 100, 0x03, 0x04, 101, 0x07,
@@ -365,13 +365,13 @@ fn b2_owner_chart_stream_with_encoding(carrier_class: u8, width_coded: bool) -> 
                 vec![596.25, 10.0],
             ],
         ),
-        _ => unreachable!("carrier class checked above"),
+        _ => panic!("carrier class checked above"),
     };
     let controls = match carrier_class {
         0x28 => [0x01, 0x01, 0x02, 0x02],
         0x2b => [0x02, 0x02, 0x01, 0x01],
         0x32 => [0x16, 0x06, 0x15, 0x05],
-        _ => unreachable!("carrier class checked above"),
+        _ => panic!("carrier class checked above"),
     };
     for ((prefix, control), values) in [0x05, 0x09, 0x0d, 0x11]
         .into_iter()

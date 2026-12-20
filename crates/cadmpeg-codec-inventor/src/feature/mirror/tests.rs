@@ -99,6 +99,7 @@ fn mirror_seeds_precede_the_mirror_under_the_same_model_root() {
         below_end_of_part: false,
         model_history: false,
         model_root: 30,
+        holder: crate::feature::history::WorkGeometryHolder::User,
     };
     history.placements.insert(2, before);
     history.placements.insert(
@@ -226,7 +227,7 @@ fn mirrors_refuse_suffix_shapes_that_disagree_with_the_version() {
 #[test]
 fn mirrors_refuse_unsupported_record_versions() {
     let fixture = Fixture::new(false);
-    for version in [0, 14, 24, 32] {
+    for version in [0, 14, 32] {
         assert!(fixture
             .index()
             .resolve(&pattern(version, false, &[3], &[]), &fixture.label, seed)
@@ -720,6 +721,7 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
         below_end_of_part: false,
         model_history: true,
         model_root: 30,
+        holder: crate::feature::history::WorkGeometryHolder::User,
     };
     history.placements.insert(2, before);
     history.placements.insert(

@@ -41,7 +41,8 @@ impl EncoderBackend for StepCodec {
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
+    const TARGET: Catalog =
+        cadmpeg_ir::write_catalog!(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
 
     /// Synthesis-only encoder. Every emitted schema stamps object-identifier
     /// arcs, so an off-catalog STEP source is written as the catalog default.
@@ -56,7 +57,7 @@ impl EncoderBackend for StepCodec {
 }
 
 impl CodecBackend for StepCodec {
-    const FORMAT: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

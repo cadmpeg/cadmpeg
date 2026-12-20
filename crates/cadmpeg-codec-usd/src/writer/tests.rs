@@ -218,20 +218,20 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
         .unwrap()
         .clone();
     let FeatureOperation::Joint(joint) = &mut feature.definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let JointConnector::Frame(frame) = &mut joint.connectors[1] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let Some(InputReference::Picks(selection)) = &mut frame.inputs[0].reference else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let Picks::Named(members) = &mut selection.picks else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let mut picks = members.as_slice().to_vec();
     let Some(PickContext::Occurrence(path)) = &mut picks[0].context else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     path.0.last_mut().unwrap().occurrence = StepRef::Occurrence(id);
     *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();

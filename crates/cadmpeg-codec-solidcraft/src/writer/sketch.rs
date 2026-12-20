@@ -2705,7 +2705,7 @@ mod tests {
         assert_eq!(kind["center"], "origin");
         assert_eq!(kind["count"], 4);
         let SketchRelation::Pattern(pattern) = &mut ir.design.sketch_constraints[0].relation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         pattern.instances[0].suppressed = Some(true);
         refused(&ir);
@@ -2760,7 +2760,7 @@ mod tests {
             circle([0.0, 0.0], 1.0),
         ]);
         let SketchRelation::Offset(offset) = &mut ir.design.sketch_constraints[0].relation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         offset.distance = Dimension::Literal(Length::new(1.0e9).unwrap());
         refused(&ir);

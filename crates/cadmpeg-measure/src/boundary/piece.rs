@@ -11,6 +11,7 @@ use cadmpeg_ir::topology::Coedge;
 use cadmpeg_ir::units::FiniteVector3;
 
 use super::pcurve::Span;
+use crate::canonical::column::PcurveSpanPower;
 use crate::canonical::curve::CurveChart;
 use crate::canonical::surface::{Chart, Partials};
 use crate::context::Eval;
@@ -126,6 +127,8 @@ pub(crate) struct Piece<'ir> {
     /// Cached unshifted samples keyed by `t.to_bits()` for inverted NURBS /
     /// extrusion curve pieces shared across area and flux quadratures.
     sample_cache: Mutex<FastMap<u64, Sample>>,
+    /// Cached power-basis span coefficients for a NURBS pcurve piece.
+    pcurve_power: Mutex<Option<PcurveSpanPower>>,
 }
 
 /// Unshifted samples a piece keeps.
@@ -148,6 +151,12 @@ impl Clone for Piece<'_> {
             held: self.held,
             knot_crossings: self.knot_crossings.clone(),
             sample_cache: Mutex::new(self.samples().clone()),
+            pcurve_power: Mutex::new(
+                *self
+                    .pcurve_power
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+            ),
         }
     }
 }
@@ -199,6 +208,7 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            pcurve_power: Mutex::new(None),
         }
     }
 
@@ -226,6 +236,7 @@ impl<'ir> Piece<'ir> {
             held: [None, None],
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            pcurve_power: Mutex::new(None),
         }
     }
 
@@ -405,6 +416,7 @@ impl<'ir> Piece<'ir> {
             held,
             knot_crossings: [OnceLock::new(), OnceLock::new()],
             sample_cache: Mutex::new(fast_map()),
+            pcurve_power: Mutex::new(None),
         })))
     }
 
@@ -563,7 +575,12 @@ impl<'ir> Piece<'ir> {
                 swept: 0.0,
             }),
             Source::Pcurve { span, .. } => {
-                let (uv, duv) = span.uv_duv(eval, t)?;
+                let mut cache = self
+                    .pcurve_power
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let (uv, duv) = span.uv_duv_cached(eval, t, &mut cache)?;
+                drop(cache);
                 let uv = self.pcurve_uv(uv, t);
                 Ok(Sample {
                     uv: [uv[0] + self.shift[0], uv[1] + self.shift[1]],
@@ -704,7 +721,13 @@ impl<'ir> Piece<'ir> {
         match &self.source {
             Source::Segment { from, to, .. } => Ok(self.segment_uv(*from, *to, t)),
             Source::Pcurve { span, .. } => {
-                let uv = self.pcurve_uv(span.uv(eval, t)?, t);
+                let mut cache = self
+                    .pcurve_power
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let uv = span.uv_cached(eval, t, &mut cache)?;
+                drop(cache);
+                let uv = self.pcurve_uv(uv, t);
                 Ok([uv[0] + self.shift[0], uv[1] + self.shift[1]])
             }
             Source::Curve(curve) => {

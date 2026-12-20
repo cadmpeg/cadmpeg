@@ -424,6 +424,19 @@ fn visual_tail_at(r: &Reader<'_>, at: usize, v: u32) -> Res<bool> {
     Ok(v < VISUAL_TAIL_SINCE || super::feature::objat(r, q + VISUAL_TAIL_BYTES))
 }
 
+/// The end of an extended visual-properties block at `at` that stops after
+/// its five `CString` values and four bytes, where the next object follows.
+fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
+    let mut q = at;
+    for _ in 0..5 {
+        let Some(end) = cstring_end(r, q)? else {
+            return Ok(None);
+        };
+        q = end;
+    }
+    Ok(super::feature::objat(r, q + 4).then_some(q + 4))
+}
+
 /// A visual-properties tail: a `CString`, u32 values, two `CString` values
 /// and 20 bytes.
 fn visual_tail(r: &mut Reader<'_>, second_word: bool) -> Res<()> {
@@ -503,6 +516,13 @@ pub(crate) fn visual_body(r: &mut Reader<'_>) -> Res<V> {
     r.skip(20);
     if v >= VISUAL_TAIL_SINCE && r.u32()? != 0 {
         r.skip(192);
+        if let Some(end) = short_visual_tail_end(r, r.p)? {
+            r.p = end;
+            return Ok(V::map([
+                ("colour", V::from(colour)),
+                ("material", V::from(material)),
+            ]));
+        }
         for _ in 0..5 {
             r.cstring()?;
         }
@@ -756,7 +776,7 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
                 && r.pf64(at + UNIT_VALUE_AT).is_ok_and(|v| {
                     v == 0.0 || (UNIT_VALUE_MIN..=UNIT_VALUE_MAX).contains(&v.abs())
                 }))
-                || class.ends_with("Parameter_c")
+                || (class.ends_with("Parameter_c") && parameter_header_at(r, at + 2))
         });
         if declared || unit {
             let saved = r.snapshot();
@@ -777,6 +797,35 @@ pub(crate) fn relmgr(r: &mut Reader<'_>) -> Res<V> {
         stored_part_tail(r)?;
     }
     Ok(V::from(objects))
+}
+
+/// Whether a parameter object's scalar header starts at `body`: six zero
+/// bytes and the bytes `00 40`, then the null object identifier `ff ff ff ff`.
+/// A `moNodeName_c` object written in place can come before the header; if
+/// not, zero or two zero bytes come before it.
+fn parameter_header_at(r: &Reader<'_>, body: usize) -> bool {
+    let header_at =
+        |at: usize| r.zeros(at, 6) && r.eq(at + 6, &[0, 0x40]) && r.eq(at + 8, &[0xff; 4]);
+    match in_place_name_end(r, body) {
+        Some(end) => header_at(end),
+        None => [0, 2].into_iter().any(|lead| header_at(body + lead)),
+    }
+}
+
+/// The end of a `moNodeName_c` object written in place at `at`: its class
+/// tag or class declaration, then its `CString`.
+fn in_place_name_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let name = if r
+        .tagged_class_at(at)
+        .is_some_and(|class| &**class == "moNodeName_c")
+    {
+        at + if r.pu16(at).ok()? == 0x7fff { 6 } else { 2 }
+    } else if r.pu16(at).ok()? == u16::MAX && declared_class(r, at) == Some("moNodeName_c") {
+        at + 6 + "moNodeName_c".len()
+    } else {
+        return None;
+    };
+    cstring_end(r, name).ok().flatten()
 }
 
 /// The most zero bytes after a stored form-tool part before its configuration name.
@@ -1073,6 +1122,13 @@ pub(crate) fn threadrefmgr(r: &mut Reader<'_>) -> Res<V> {
     } else {
         (r.u32()?, r.u32()?)
     };
+    if isclass(r, r.p + 4, &["moDervPartCTRefEntHolder_c"])? {
+        // A derived part's holders of its source threads' entities: a u32 count and the holders.
+        let holders = r.u32()?;
+        for _ in 0..holders {
+            r.ptr(Some(&["moDervPartCTRefEntHolder_c"]))?;
+        }
+    }
     if b != 0 || n != 0 {
         let Some(end) = r.find(EXPLODED_VIEW_DECLARATION, r.p, r.len()) else {
             return Err(bad(format!("thread reference manager: {b} {n} records")));
@@ -1080,6 +1136,26 @@ pub(crate) fn threadrefmgr(r: &mut Reader<'_>) -> Res<V> {
         r.p = end;
     }
     Ok(V::from(n))
+}
+
+/// The zero bytes after the identity hops of a `moDervPartCTRefEntHolder_c`.
+const THREAD_HOLDER_ZEROS: usize = 8;
+
+/// `moDervPartCTRefEntHolder_c`: a u32, the identity hops of a source thread entity
+/// (`moDerivedSurfIdRep_c` objects), eight zero bytes and two u32.
+pub(crate) fn thread_holder(r: &mut Reader<'_>) -> Res<V> {
+    let entity = r.u32()?;
+    let mut hops = Vec::new();
+    while isclass(r, r.p, &["moDerivedSurfIdRep_c"])? {
+        hops.push(V::from(r.ptr(None)?));
+    }
+    r.expect_zeros(THREAD_HOLDER_ZEROS, "thread holder zero bytes")?;
+    let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
+    Ok(V::map([
+        ("entity", V::from(entity)),
+        ("hops", V::List(hops)),
+        ("words", V::List(words)),
+    ]))
 }
 
 /// The bytes of a `moAssemblyTimings_c` body.
@@ -1326,6 +1402,8 @@ const FAVORITE_ITEMS: u16 = 4096;
 
 /// `moFavoriteFolder_c`: the folder, then u32 `0` and u32 `1`, or u32 `1`
 /// alone before an object, or nothing when the next object starts at once.
+/// A compound-file part's folder writes a u16 count, zero included, and that
+/// many item objects.
 pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     let n = feature(r, "moFavoriteFolder_c")?;
     if objat(r, r.p) {
@@ -1336,7 +1414,10 @@ pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
         return Ok(n);
     }
     let k = r.pu16(r.p)?;
-    if (1..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
+    let fewest = u16::from(
+        super::feature::ver_or(r, 99999) >= super::feature::FIRST_BLOCK_CONTAINER_VERSION,
+    );
+    if (fewest..=FAVORITE_ITEMS).contains(&k) && objat(r, r.p + 2) {
         // A u16 count and that many item objects, as in a history folder.
         r.skip(2);
         for _ in 0..k {

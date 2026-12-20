@@ -547,3 +547,67 @@ fn stream_units_additive_trace_refusal_matches_serial_refusal_site() {
     assert!(delta_res.0.is_some());
     assert_eq!(delta_res, full_res);
 }
+
+#[test]
+fn decode_delta_with_workers_matches_serial_across_full_and_delta() {
+    use super::{Source, StreamUnits};
+    use crate::brep::carriers::StreamCarriers;
+    use crate::nurbs::toks::SubtypeTable;
+    use crate::sab::{Record, Token};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let mut records = Vec::new();
+    for slot in 0..640_usize {
+        records.push(Record {
+            index: slot,
+            name: "string_attrib-name_attrib-gen-attrib".into(),
+            tokens: vec![Token::Str("name".into()), Token::Str(format!("e{slot}"))].into(),
+            offset: slot,
+            len: 1,
+        });
+    }
+    let mut updated = records.clone();
+    updated[17].tokens = vec![Token::Str("name".into()), Token::Str("updated".into())].into();
+    updated[17].offset = 9000;
+
+    let table = SubtypeTable::from_records(&records);
+    let carriers = StreamCarriers::new(&table);
+    let source = Source {
+        bytes: &[0; 512],
+        header: None,
+        carriers: &carriers,
+        stream: "stream",
+        format: crate::asm_format!("f3d"),
+    };
+
+    let run = |max_workers: usize| {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(source.bytes, &arena, &DecodePolicy::service()).unwrap();
+        let mut units = StreamUnits::new();
+        let full = units
+            .decode_delta_with_workers(&ctx, &records, TableDelta::Full, source, max_workers)
+            .unwrap();
+        units.keep(full.graph);
+        let usage_after_full = ctx.usage();
+        let delta = units
+            .decode_delta_with_workers(
+                &ctx,
+                &updated,
+                TableDelta::Changed { slots: &[17] },
+                source,
+                max_workers,
+            )
+            .unwrap();
+        (
+            delta.graph.attributes.len(),
+            format!("{:?}", delta.origins),
+            usage_after_full,
+            ctx.usage(),
+        )
+    };
+
+    let serial = run(1);
+    let parallel = run(4);
+    assert_eq!(parallel, serial);
+}

@@ -44,8 +44,7 @@ pub fn record_frames(bytes: &[u8]) -> Result<Vec<RecordFrame>, CodecError> {
             "Protein page stream is shorter than its header and one page".into(),
         ));
     }
-    if View::u32_le_at(bytes, instance_stream_header::DECLARED_SIZE)
-        .map(cadmpeg_core::decode::index_from_u32)
+    if View::u16_le_at(bytes, instance_stream_header::DECLARED_SIZE).map(usize::from)
         != Some(PAGE_SIZE)
     {
         return Err(CodecError::Malformed(

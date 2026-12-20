@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One unreadable part of a document costs that part (spec §3.3).
 
-use crate::test_support::container::{make_block, sldprt_with_body};
+use crate::test_support::container::{
+    cfb_sector_mut, compound_with_stream, make_block, sldprt_with_body,
+};
 use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
 use crate::SldprtCodec;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::record_unreadable_kind;
-use cadmpeg_test_support::bytes::{put_u16, put_u32};
+use cadmpeg_test_support::bytes::put_u32;
 use cadmpeg_test_support::EditableDecodeResult;
 use std::io::Cursor;
 
-const SECTOR: usize = 512;
 const PARTITION: &str = "Config-0-Partition";
 
 fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
@@ -38,11 +39,6 @@ fn names_a_stub(decoded: &EditableDecodeResult, loss: &LossNote) -> bool {
         .any(|stub| loss.message.contains(&format!(" record={}: ", stub.id())))
 }
 
-fn sector_mut(file: &mut [u8], sector: usize) -> &mut [u8] {
-    let start = (sector + 1) * SECTOR;
-    &mut file[start..start + SECTOR]
-}
-
 /// The shared CFB fixture with a second regular stream, `Config-0-Partition`,
 /// in sectors 10 to 17: a ZLB-wrapped Parasolid partition holding one body.
 fn compound_with_partition() -> Vec<u8> {
@@ -53,7 +49,6 @@ fn compound_with_partition() -> Vec<u8> {
 /// The shared CFB fixture with a second regular stream `name` in sectors 10
 /// to 17: `partition` in one ZLB-wrapped member.
 fn compound_with_wrapped(name: &str, partition: &[u8]) -> Vec<u8> {
-    let mut file = cadmpeg_test_support::compound::compound_fixture();
     let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut encoder, partition).unwrap();
     let member = encoder.finish().unwrap();
@@ -62,28 +57,7 @@ fn compound_with_wrapped(name: &str, partition: &[u8]) -> Vec<u8> {
     wrapper.extend(u32::try_from(member.len()).unwrap().to_le_bytes());
     wrapper.extend(&member);
     wrapper.extend([0; 8]);
-    assert!(wrapper.len() <= 8 * SECTOR);
-    wrapper.resize(8 * SECTOR, 0);
-    file.extend(&wrapper);
-    let fat = sector_mut(&mut file, 9);
-    for sector in 10..17 {
-        put_u32(fat, sector * 4, u32::try_from(sector + 1).unwrap());
-    }
-    put_u32(fat, 17 * 4, 0xffff_fffe);
-    let directory = sector_mut(&mut file, 0);
-    put_u32(directory, 128 + 72, 2);
-    let entry = &mut directory[2 * 128..3 * 128];
-    let units = name.encode_utf16().collect::<Vec<_>>();
-    for (index, unit) in units.iter().enumerate() {
-        put_u16(entry, index * 2, *unit);
-    }
-    put_u16(entry, 64, u16::try_from((units.len() + 1) * 2).unwrap());
-    entry[66] = 2;
-    entry[67] = 0;
-    entry[68..80].fill(0xff);
-    put_u32(entry, 116, 10);
-    entry[120..128].copy_from_slice(&4096_u64.to_le_bytes());
-    file
+    compound_with_stream(name, &wrapper)
 }
 
 #[test]
@@ -93,7 +67,7 @@ fn a_cfb_stream_whose_chain_cannot_be_followed_costs_that_stream() {
     assert!(unreadable(&baseline).is_empty());
 
     let mut file = compound_with_partition();
-    put_u32(sector_mut(&mut file, 9), 4, 1);
+    put_u32(cfb_sector_mut(&mut file, 9), 4, 1);
     let decoded = decode(file);
     assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
     let [loss] = unreadable(&decoded)[..] else {
@@ -131,7 +105,7 @@ fn a_cfb_stream_whose_chain_cannot_be_followed_costs_that_stream() {
 #[test]
 fn an_unread_partition_stream_is_not_reported_as_absent() {
     let mut file = compound_with_partition();
-    put_u32(sector_mut(&mut file, 9), 10 * 4, 10);
+    put_u32(cfb_sector_mut(&mut file, 9), 10 * 4, 10);
     let decoded = decode(file);
     assert!(decoded.ir().geometry.faces.is_empty());
     let [loss] = unreadable(&decoded)[..] else {
@@ -152,7 +126,7 @@ fn an_unread_partition_stream_is_not_reported_as_absent() {
 #[test]
 fn an_unterminated_cfb_stream_chain_is_read_and_reported() {
     let mut file = compound_with_partition();
-    put_u32(sector_mut(&mut file, 9), 17 * 4, 0xdead_beef);
+    put_u32(cfb_sector_mut(&mut file, 9), 17 * 4, 0xdead_beef);
     let decoded = decode(file.clone());
     assert_eq!(
         decoded.ir().geometry,

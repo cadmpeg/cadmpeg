@@ -28,6 +28,16 @@ pub(super) const BLEND_NAME: [u8; 16] = [
 pub(super) const EDGE_NAME: [u8; 16] = [
     0xa6, 0xe0, 0x32, 0xbf, 0xd1, 0x11, 0x46, 0x4a, 0x00, 0x08, 0x88, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
+/// Type of an edge name record that names an edge by the sketch entity that
+/// made it.
+pub(super) const EDGE_SKETCH_NAME: [u8; 16] = [
+    0x1c, 0x28, 0xb4, 0x9b, 0x02, 0x48, 0x2c, 0xa8, 0x27, 0x8b, 0x50, 0x98, 0xfe, 0xd7, 0x2e, 0xa8,
+];
+/// Type of the second edge name record form that names an edge by the sketch
+/// entity that made it, with the same layout as `EDGE_SKETCH_NAME`.
+pub(super) const EDGE_SKETCH_NAME_ALT: [u8; 16] = [
+    0x18, 0x0d, 0x36, 0xf4, 0xd1, 0x11, 0x42, 0x4a, 0x00, 0x08, 0x88, 0xba, 0x32, 0xa3, 0xdc, 0x09,
+];
 /// `word_a` of a generated name record.
 const GENERATED_FORM: u32 = 5;
 /// `word_a` of an edge name record.
@@ -269,12 +279,9 @@ fn name_prefix(cursor: &mut Cursor<'_>, form: u32) -> Result<(), CodecError> {
     Ok(())
 }
 
-pub(super) fn generated_name(
-    family: NameFamily,
-    payload: View<'_>,
-) -> Result<GeneratedName, CodecError> {
-    let mut cursor = Cursor::new(payload);
-    name_prefix(&mut cursor, GENERATED_FORM)?;
+/// The `(source, value)` pairs of a kind-2 list, with its two metadata words
+/// when the list is nonempty.
+fn pair_list(cursor: &mut Cursor<'_>) -> Result<Vec<(i64, i64)>, CodecError> {
     if [
         cursor.u16("name list marker")?,
         cursor.u16("name list signature")?,
@@ -283,15 +290,27 @@ pub(super) fn generated_name(
         return Err(CodecError::malformed("Inventor name list marker differs"));
     }
     let count = cursor.u32("name pair count")?;
-    if count == 0 {
-        return Err(CodecError::malformed("Inventor name has no pairs"));
+    if count != 0 {
+        cursor.u32_array::<2>("name list metadata")?;
     }
-    cursor.u32_array::<2>("name list metadata")?;
     let mut pairs = Vec::new();
     for _ in 0..count {
         let source = cursor.u32("name source")?;
         let value = cursor.i32("name value")?;
         pairs.push((i64::from(source), i64::from(value)));
+    }
+    Ok(pairs)
+}
+
+pub(super) fn generated_name(
+    family: NameFamily,
+    payload: View<'_>,
+) -> Result<GeneratedName, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    name_prefix(&mut cursor, GENERATED_FORM)?;
+    let pairs = pair_list(&mut cursor)?;
+    if pairs.is_empty() {
+        return Err(CodecError::malformed("Inventor name has no pairs"));
     }
     if pairs.last().map(|pair| pair.1) != Some(-1) {
         return Err(CodecError::malformed(
@@ -305,26 +324,101 @@ pub(super) fn generated_name(
     })
 }
 
-/// The two face names of an edge name in the empty-list form, or `None` for
-/// another form.
+/// The two face names of an edge name record, or `None` for a record whose
+/// face count is not two.
+///
+/// After the common prefix the record stores two `(context, key)` pairs, a
+/// flag byte, the maker pairs, a count of near entries of `(context, key,
+/// role)`, and the faces the edge ran between.
 pub(super) fn edge_name(payload: View<'_>) -> Result<Option<[u32; 2]>, CodecError> {
     let mut cursor = Cursor::new(payload);
     name_prefix(&mut cursor, EDGE_FORM)?;
-    cursor.u32_array::<4>("edge-name base")?;
+    cursor.u32_array::<4>("edge-name leading pairs")?;
     cursor.u8("edge-name flag")?;
-    let list = crate::pmdc::reference_list(&mut cursor, 2, "edge-name list")?;
-    if !list.references().is_empty() {
-        return Ok(None);
+    pair_list(&mut cursor)?;
+    let near = usize::try_from(cursor.u32("edge-name near count")?)
+        .map_err(|_| CodecError::malformed("Inventor edge-name near count is too large"))?;
+    if near > cursor.remaining() / 9 {
+        return Err(CodecError::malformed(
+            "Inventor edge-name near count exceeds the record",
+        ));
     }
-    cursor.u32("edge-name control")?;
+    for _ in 0..near {
+        cursor.reference("edge-name near context")?;
+        cursor.u32("edge-name near key")?;
+        cursor.u8("edge-name near role")?;
+    }
     if cursor.u32("edge-name face count")? != 2 {
         return Ok(None);
     }
     let mut faces = [0; 2];
     for face in &mut faces {
-        cursor.reference("edge-name context")?;
-        *face = cursor.u32("edge-name face")?;
+        cursor.reference("edge-name face context")?;
+        *face = cursor.u32("edge-name face key")?;
     }
     cursor.finish("edge name")?;
     Ok(Some(faces))
+}
+
+/// The makers, sketch entity, and kind of an edge name record that names an
+/// edge by the sketch entity that made it.
+///
+/// After the common prefix the record stores two `(context, key)` pairs, a
+/// flag byte, the maker pairs, a count of near entries of `(context, key,
+/// role)`, a second pair list, a `(context, word)` pair, a zero word, the
+/// sketch entity, and the kind. The bytes that follow the kind are retained
+/// unread.
+pub(super) struct EdgeSketchName {
+    pub(super) makers: Vec<(i64, i64)>,
+    pub(super) entity: u32,
+    pub(super) kind: u32,
+}
+
+impl EdgeSketchName {
+    /// The generated name that matches the stored attributes of the named
+    /// edge: the maker pairs, with the entity and kind as the associative
+    /// identifier and role.
+    pub(super) fn generated(&self) -> GeneratedName {
+        let mut tail = Vec::with_capacity(16);
+        tail.extend_from_slice(&0u32.to_le_bytes());
+        tail.extend_from_slice(&0u32.to_le_bytes());
+        tail.extend_from_slice(&self.entity.to_le_bytes());
+        tail.extend_from_slice(&self.kind.to_le_bytes());
+        GeneratedName {
+            family: NameFamily::Generated,
+            pairs: self.makers.clone(),
+            tail,
+        }
+    }
+}
+
+pub(super) fn edge_sketch_name(payload: View<'_>) -> Result<EdgeSketchName, CodecError> {
+    let mut cursor = Cursor::new(payload);
+    name_prefix(&mut cursor, EDGE_FORM)?;
+    cursor.u32_array::<4>("edge-sketch-name leading pairs")?;
+    cursor.u8("edge-sketch-name flag")?;
+    let makers = pair_list(&mut cursor)?;
+    let near = usize::try_from(cursor.u32("edge-sketch-name near count")?)
+        .map_err(|_| CodecError::malformed("Inventor edge-sketch-name near count is too large"))?;
+    if near > cursor.remaining() / 9 {
+        return Err(CodecError::malformed(
+            "Inventor edge-sketch-name near count exceeds the record",
+        ));
+    }
+    for _ in 0..near {
+        cursor.reference("edge-sketch-name near context")?;
+        cursor.u32("edge-sketch-name near key")?;
+        cursor.u8("edge-sketch-name near role")?;
+    }
+    pair_list(&mut cursor)?;
+    cursor.reference("edge-sketch-name context")?;
+    cursor.u32("edge-sketch-name word")?;
+    cursor.u32("edge-sketch-name zero word")?;
+    let entity = cursor.u32("edge-sketch-name entity")?;
+    let kind = cursor.u32("edge-sketch-name kind")?;
+    Ok(EdgeSketchName {
+        makers,
+        entity,
+        kind,
+    })
 }

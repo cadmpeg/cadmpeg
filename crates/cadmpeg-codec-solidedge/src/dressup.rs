@@ -39,15 +39,20 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::construction;
 use crate::extents::{
     dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
-    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, MM_PER_M, PART_CLASS,
-    SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
+    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
+    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{hole_2d, hole_prop_data, hole_thread};
+use crate::layout::{
+    chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, edge_selection, vertex_point};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
+
+/// The side value of a hole that is read as [`SIDE_AGAINST`] by assumption.
+const SIDE_ASSUMED_AGAINST: f64 = 3.0;
 
 /// The class of the hole parameters.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
@@ -55,10 +60,10 @@ const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
 const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// Bytes from the end of a function name to each hole slot (§7.2).
-const HOLE_PROP_AFTER_NAME: usize = 96;
-const HOLE_COUNTERBORE_DEPTH_AFTER_NAME: usize = 124;
-const HOLE_SINK_ANGLE_AFTER_NAME: usize = 152;
-const HOLE_DEPTH_AFTER_NAME: usize = 264;
+const HOLE_PROP_AFTER_NAME: usize = hole_slots::PROPERTIES;
+const HOLE_COUNTERBORE_DEPTH_AFTER_NAME: usize = hole_slots::COUNTERBORE_DEPTH;
+const HOLE_SINK_ANGLE_AFTER_NAME: usize = hole_slots::SINK_ANGLE;
+const HOLE_DEPTH_AFTER_NAME: usize = hole_slots::DEPTH;
 
 /// Bytes from the end of a function name to the slots of a round (§7.3).
 const ROUND_PROXY_AFTER_NAME: usize = 72;
@@ -75,23 +80,23 @@ const ROUND_VERTICES_PER_SET: usize = 60;
 const SECTION_GAP: usize = 12;
 
 /// Bytes from the end of a function name to each chamfer slot (§7.4).
-const CHAMFER_TYPE_AFTER_NAME: usize = 68;
+const CHAMFER_TYPE_AFTER_NAME: usize = chamfer_slots::KIND;
 /// The face on which the first setback lies (§7.4).
-const CHAMFER_REFERENCE_AFTER_NAME: usize = 96;
-const CHAMFER_EDGES_AFTER_NAME: usize = 128;
-const CHAMFER_FIRST_AFTER_NAME: usize = 156;
-const CHAMFER_SECOND_AFTER_NAME: usize = 184;
+const CHAMFER_REFERENCE_AFTER_NAME: usize = chamfer_slots::REFERENCE;
+const CHAMFER_EDGES_AFTER_NAME: usize = chamfer_slots::EDGES;
+const CHAMFER_FIRST_AFTER_NAME: usize = chamfer_slots::FIRST;
+const CHAMFER_SECOND_AFTER_NAME: usize = chamfer_slots::SECOND;
 
 /// Bytes from the end of a function name to each thin-wall slot (§7.5).
-const THINWALL_TYPE_AFTER_NAME: usize = 68;
-const THINWALL_THICKNESS_AFTER_NAME: usize = 96;
-const THINWALL_FACES_AFTER_NAME: usize = 124;
+const THINWALL_TYPE_AFTER_NAME: usize = thin_wall_slots::KIND;
+const THINWALL_THICKNESS_AFTER_NAME: usize = thin_wall_slots::THICKNESS;
+const THINWALL_FACES_AFTER_NAME: usize = thin_wall_slots::FACES;
 /// The thin-wall type that hollows the body inward (§7.5).
 const THINWALL_INWARD: f64 = 4.0;
 
 /// Object offset of the first UTF-16 code unit of the thread designation,
 /// after its length word (§7.2).
-const DESIGNATION_AT: usize = 1073;
+const DESIGNATION_AT: usize = hole_thread::LEN;
 /// Bytes of one UTF-16 code unit.
 const UNIT_BYTES: usize = 2;
 /// The printable ASCII code units of a thread designation.
@@ -375,8 +380,12 @@ fn variable_size(
 }
 
 /// The frame of the sketch `owner` owns.
-fn frame_of(ir: &CadIr, owner: &FeatureId) -> Option<FrameValue> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
+/// The frame of the sketch that the hole's profile slot names, owned by the
+/// hole or standalone (§5).
+fn frame_of(ir: &CadIr, owner: &FeatureId, object: &Object<'_>, end: usize) -> Option<FrameValue> {
+    let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT).ok()?;
+    let id = crate::sketches::stated_sketch(ir, owner, profile, "hole").ok()?;
+    let sketch = ir.design.sketches.iter().find(|s| s.id == id)?;
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
     };
@@ -420,15 +429,15 @@ fn positions(
 }
 
 /// The drilling direction of the side value: along the profile normal for
-/// side 2, against it for side 1.
+/// side 2, against it for side 1 or the assumed side 3.
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
     let normal = Vector3::from(frame.z_axis);
     let sign = if is(side, SIDE_ALONG) {
         1.0
-    } else if is(side, SIDE_AGAINST) {
+    } else if is(side, SIDE_AGAINST) || is(side, SIDE_ASSUMED_AGAINST) {
         -1.0
     } else {
-        return Err(format!("the side value {side} is not 1 or 2"));
+        return Err(format!("the side value {side} is not 1, 2 or 3"));
     };
     let resolved = UnitVector3::normalized(Vector3::new(
         sign * normal.x,
@@ -551,8 +560,10 @@ fn hole(
             Length::new(depth * MM_PER_M)
                 .ok_or_else(|| "the hole depth is not finite".to_owned())?,
         ))
+    } else if is(kind, KIND_THROUGH_NEXT) {
+        Limit::Next
     } else {
-        return Err(format!("the extent kind {kind} is not 13 or 16"));
+        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
     };
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
@@ -826,7 +837,7 @@ pub(crate) fn project(
         };
         let id = feature_id(entry.object);
         let read = match function.as_str() {
-            "JMHoleFunction" => frame_of(ir, &id)
+            "JMHoleFunction" => frame_of(ir, &id, &object, end)
                 .ok_or_else(|| "its profile is not a stated sketch".to_owned())
                 .and_then(|frame| hole(cluster, types, &object, end, &frame)),
             "JMRoundFunction" => round(cluster, types, &object, end),
@@ -835,8 +846,31 @@ pub(crate) fn project(
         };
         match read {
             Ok(read) => {
+                if matches!(&read.operation, FeatureOperation::Hole(_))
+                    && double_slot(cluster, types, &object, end, SIDE_AFTER_NAME_HOLE, "side")
+                        .is_ok_and(|side| is(side, SIDE_ASSUMED_AGAINST))
+                {
+                    losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
+                        "feature object {:#x}: hole side 3 is assumed to drill against the profile normal",
+                        entry.object
+                    )));
+                }
+                let next_face = match &read.operation {
+                    FeatureOperation::Hole(hole) => matches!(hole.extent, Some(Limit::Next)),
+                    _ => false,
+                };
+                if next_face {
+                    losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
+                        "feature object {:#x}: hole extent kind 14 is assumed to end at the next \
+                         face",
+                        entry.object
+                    )));
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = read.operation;
+                    if read.thread_unread {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                     selections += usize::from(read.selection_unread);
                     threads += usize::from(read.thread_unread);
                     depths += usize::from(read.thread_depth_assumed);

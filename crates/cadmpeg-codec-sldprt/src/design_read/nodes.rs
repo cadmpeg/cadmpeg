@@ -39,10 +39,6 @@ pub(crate) struct Node {
     /// The id of the record.
     pub(crate) native_ref: String,
     pub(crate) role: Role,
-    /// The principal plane that the component record of the node's profile
-    /// names, where the marker pairs of its sketch are coordinates in that
-    /// plane's frame.
-    pub(crate) component: Option<PrincipalPlane>,
     /// The features that the record's reference properties name.
     pub(crate) references: Vec<FeatureId>,
     /// The sketch feature that binds a sketch, which a sketch feature that
@@ -214,7 +210,6 @@ pub(crate) fn read(
                 suppressed: feature.suppressed,
                 native_ref: feature.id.clone(),
                 role,
-                component: None,
                 references,
                 repeats: None,
             });

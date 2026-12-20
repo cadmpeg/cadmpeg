@@ -1419,6 +1419,9 @@ impl WireWalk for JointConnector {
             Self::Axis(v0) => {
                 v0.walk_wire(owner, out);
             }
+            Self::Direction(v0) => {
+                v0.walk_wire(owner, out);
+            }
             Self::Point(v0) => {
                 v0.walk_wire(owner, out);
             }

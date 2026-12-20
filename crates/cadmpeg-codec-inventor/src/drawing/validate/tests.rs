@@ -38,6 +38,7 @@ fn section(records: &[MetadataReference]) -> Result<MetaSectionRecord, std::num:
         discriminator: u32::try_from(records.len())?,
         payload_len: cadmpeg_core::decode::u64_from_index(bytes.len()),
         payload_sha256: cadmpeg_ir::hash::sha256_hex(&bytes),
+        type_indexes: Vec::new(),
     })
 }
 
@@ -158,7 +159,7 @@ fn drawing_refusal_records_require_unique_identity_scope_and_detail() -> TestRes
             "id" => invalid.id.push('x'),
             "scope" => invalid.scope.clear(),
             "detail" => invalid.detail.clear(),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         inputs.push(vec![invalid]);
     }

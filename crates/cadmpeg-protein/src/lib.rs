@@ -884,7 +884,7 @@ fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
 #[cfg(test)]
 mod tests {
 
-    use std::io::{Cursor, Write};
+    use std::io::{Cursor, Read, Write};
 
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
@@ -1808,6 +1808,23 @@ mod tests {
         assert_eq!(frames[0].bytes(), [RECORD_MARKER, &record].concat());
     }
 
+    #[test]
+    fn a_nonzero_high_page_size_word_still_frames_the_stream() {
+        let mut record = Vec::new();
+        for value in ["S", "guid", "base", "library"] {
+            push_lp(&mut record, value);
+        }
+        let mut stream = paged_stream(&[&record]);
+        stream[2..4].copy_from_slice(&0x4559_u16.to_le_bytes());
+        let frames =
+            framing::record_frames(&stream).expect("the high header word does not gate framing");
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].bytes(), [RECORD_MARKER, &record].concat());
+
+        stream[0..2].copy_from_slice(&0x0087_u16.to_le_bytes());
+        assert!(framing::record_frames(&stream).is_err());
+    }
+
     /// Lay records out as `InstanceProperties.bin` does: a 16-byte stream header,
     /// then a marker page, continuation pages, and a terminal page per record.
     fn paged_stream(records: &[&[u8]]) -> Vec<u8> {
@@ -1914,9 +1931,16 @@ mod tests {
         ]);
         mark_entry_method_unsupported(&mut protein, "payload.bin");
 
-        // The control: the patched member really is one `by_index` refuses.
+        // The control: the name resolves, and reading the patched member refuses.
+        // Since zip 9.2, `by_name` succeeds for an unsupported method and the
+        // decompressor is what returns the error.
         let mut archive = zip::ZipArchive::new(Cursor::new(protein.as_slice())).expect("archive");
-        assert!(archive.by_name("payload.bin").is_err());
+        let mut member = archive
+            .by_name("payload.bin")
+            .expect("the name is readable without decoding the member");
+        let mut body = Vec::new();
+        assert!(member.read_to_end(&mut body).is_err());
+        drop(member);
         drop(archive);
 
         assert!(super::has_schemas(&protein));

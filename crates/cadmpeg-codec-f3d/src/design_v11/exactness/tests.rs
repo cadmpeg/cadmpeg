@@ -170,6 +170,7 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
         owner: FeatureId::mint("f3d:model:feature#owner").unwrap(),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
