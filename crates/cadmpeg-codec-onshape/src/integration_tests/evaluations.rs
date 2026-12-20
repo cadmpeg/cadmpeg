@@ -131,6 +131,51 @@ fn later_rollback_state_shares_unchanged_records_with_its_base() {
 }
 
 #[test]
+fn rollback_records_carry_their_onshape_ids_as_native_names() {
+    let result = decode(&bundle_of(
+        "hole-forms",
+        &[
+            json!([]),
+            json!([]),
+            body(0.002),
+            body(0.002),
+            body(0.002),
+            body(0.004),
+        ],
+    ));
+    let states = &result.ir().design.evaluations;
+    let names = |i: usize| &states[i].content.as_ref().unwrap().delta.names;
+    let natives: std::collections::BTreeSet<(String, String)> = names(1)
+        .iter()
+        .map(|(entity, entry)| {
+            let entity = json::to_value(entity).unwrap();
+            let entry = json::to_value(entry.as_ref().unwrap()).unwrap();
+            assert_eq!(entry["native"]["codec"], "onshape");
+            (
+                entity["kind"].as_str().unwrap().to_owned(),
+                entry["native"]["value"]["value"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let expected: std::collections::BTreeSet<(String, String)> = [
+        ("body", "plate"),
+        ("face", "entry"),
+        ("edge", "side"),
+        ("vertex", "a"),
+        ("vertex", "b"),
+    ]
+    .into_iter()
+    .map(|(kind, native)| (kind.to_owned(), native.to_owned()))
+    .collect();
+    assert_eq!(natives, expected);
+    assert!(names(2).is_empty());
+    assert!(names(3).is_empty());
+}
+
+#[test]
 fn rollback_carriers_report_each_assumption_once() {
     let mut state = body(0.002);
     state[0]["faces"]
