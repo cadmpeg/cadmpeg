@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use cadmpeg_codec_sldprt::SldprtCodec;
+use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use clap::Args;
 
@@ -25,12 +26,11 @@ pub(crate) fn run(args: &ScrubArgs) -> anyhow::Result<ExitCode> {
     let (output, report) = cadmpeg_codec_sldprt::scrub::scrub(&source)?;
     let before = SldprtCodec.decode(&mut Cursor::new(&source), &DecodeOptions::default())?;
     let after = SldprtCodec.decode(&mut Cursor::new(&output), &DecodeOptions::default())?;
-    let geometry_equal =
-        serde_json::to_value(&before.ir().geometry)? == serde_json::to_value(&after.ir().geometry)?;
-    let history_equal =
-        serde_json::to_value(&before.ir().design)? == serde_json::to_value(&after.ir().design)?;
-    let audit = serde_json::json!({
-        "scrub": report,
+    let geometry_equal = to_value(&before.ir().geometry)? == to_value(&after.ir().geometry)?;
+    let history_equal = to_value(&before.ir().design)? == to_value(&after.ir().design)?;
+    let scrub = to_value(&report)?;
+    let audit = cadmpeg_core::json!({
+        "scrub": scrub,
         "round_trip": {
             "compared": 1,
             "geometry_equal": geometry_equal,
