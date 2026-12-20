@@ -740,12 +740,13 @@ pub(super) fn try_decode_freeform_surfaces(
         let owned_patch_complete =
             owned_patch_outcome.complete_exact && census_face_object_ids.is_empty();
         refusal.extend(scoped_carrier_refusals.unscoped);
-        let scope_a5_refusals = owned_patch_outcome.selection_resolved || owned_patch_complete;
-        for (pos, notes) in scoped_carrier_refusals.by_a5_offset {
-            if !scope_a5_refusals || owned_patch_outcome.referenced_tensors.contains(&pos) {
-                refusal.extend(notes);
-            }
-        }
+        extend_scoped_a5_refusals(
+            refusal,
+            scoped_carrier_refusals.by_a5_offset,
+            owned_patch_outcome.selection_resolved || owned_patch_complete,
+            owned_patch_complete,
+            &owned_patch_outcome.referenced_tensors,
+        );
         if owned_patch_complete {
             let referenced_surfaces = ir
                 .geometry
@@ -1429,6 +1430,30 @@ fn attach_standalone_wires(
 struct ScopedCarrierRefusals {
     unscoped: Vec<cadmpeg_ir::report::loss::LossNote>,
     by_a5_offset: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
+}
+
+fn surface_lane_charge_survives_scope(note: &cadmpeg_ir::report::loss::LossNote) -> bool {
+    note.code == CatiaLossCode::GeometrySurfaceWeightGridInferred.kind()
+        || note.code == CatiaLossCode::GeometryNurbsDegree4InteriorInferred.kind()
+}
+
+/// A resolved sheet selection drops A5 notes whose tensor it does not name.
+/// An unmarked weight grid and a degree-4 interior stay attached to a sheet
+/// that remains in the model. A complete patch prunes that sheet and its notes.
+fn extend_scoped_a5_refusals(
+    refusal: &mut crate::nurbs::LaneRefusals,
+    notes_by_offset: BTreeMap<usize, Vec<cadmpeg_ir::report::loss::LossNote>>,
+    scope_unreferenced: bool,
+    patch_complete: bool,
+    referenced_tensors: &std::collections::BTreeSet<usize>,
+) {
+    for (pos, notes) in notes_by_offset {
+        if !scope_unreferenced || referenced_tensors.contains(&pos) {
+            refusal.extend(notes);
+        } else if !patch_complete {
+            refusal.extend(notes.into_iter().filter(surface_lane_charge_survives_scope));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -5949,16 +5974,60 @@ mod tests {
         assert!(outcome.referenced_tensors.contains(&selected_a5_phys));
         assert!(!outcome.referenced_tensors.contains(&excluded_a5_phys));
 
+        let excluded = scoped
+            .by_a5_offset
+            .get_mut(&excluded_a5_phys)
+            .expect("excluded sheet notes");
+        excluded.push(
+            crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred
+                .note("unmarked weight grid on the excluded sheet"),
+        );
+        excluded.push(
+            crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred
+                .note("degree-4 interior on the excluded sheet"),
+        );
+        let parked = scoped.by_a5_offset.clone();
+
         let mut scoped_notes = crate::nurbs::LaneRefusals::new();
-        for (pos, notes) in scoped.by_a5_offset {
-            if !outcome.selection_resolved || outcome.referenced_tensors.contains(&pos) {
-                scoped_notes.extend(notes);
-            }
-        }
+        super::extend_scoped_a5_refusals(
+            &mut scoped_notes,
+            scoped.by_a5_offset,
+            outcome.selection_resolved,
+            false,
+            &outcome.referenced_tensors,
+        );
         let retained = scoped_notes.take_notes();
-        assert_eq!(retained.len(), 1);
         assert_eq!(
-            retained[0].code,
+            retained
+                .iter()
+                .filter(|note| {
+                    note.code
+                        == crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred
+                            .kind()
+                })
+                .count(),
+            1
+        );
+        assert!(retained.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred.kind()
+        }));
+        assert!(retained.iter().any(|note| {
+            note.code == crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred.kind()
+        }));
+        assert_eq!(retained.len(), 3);
+
+        let mut completed = crate::nurbs::LaneRefusals::new();
+        super::extend_scoped_a5_refusals(
+            &mut completed,
+            parked,
+            true,
+            true,
+            &outcome.referenced_tensors,
+        );
+        let completed_notes = completed.take_notes();
+        assert_eq!(completed_notes.len(), 1);
+        assert_eq!(
+            completed_notes[0].code,
             crate::loss::CatiaLossCode::GeometrySurfaceParametersNotTransferred.kind()
         );
     }
