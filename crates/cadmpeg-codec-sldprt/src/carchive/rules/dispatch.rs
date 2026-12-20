@@ -583,6 +583,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "modifSplineList_c" => |r| sketch::oblist(r),
         "sgAnglDim" => |r| sketch::pntpntdist(r),
         "sg3DPlaneHandle" => |r| sketch::handle(r),
+        "sg3DCylinderHandle" => |r| sketch::handle(r),
+        "mo3DCylinderBackedUpData_c" => |r| sketch::cylinderbackup(r),
         "sg3DParametricSurfaceHandle" => |r| sketch::handle(r),
         "sgArcHandle" => |r| sketch::handle(r),
         "sgArcLenDim" => |r| sketch::pntpntdist(r),

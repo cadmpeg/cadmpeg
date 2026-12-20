@@ -1657,3 +1657,24 @@ fn a_handle_tail_context_component_with_a_named_pointer_is_not_a_point() {
         assert_eq!(reader.p, end);
     }
 }
+
+#[test]
+fn a_cylinder_record_follows_a_backed_up_cylinder() {
+    let mut bytes = Vec::new();
+    put_f64s(&mut bytes, &[-0.0, -0.0, -1.0, 0.0, 0.0, 0.02, 0.01]);
+    put_u32(&mut bytes, 0);
+    with_reader(&bytes, |r| {
+        assert!(!super::cylinder_record_at(r, 0));
+        r.st.sk.set_cylinder_3d(true);
+        assert!(super::cylinder_record_at(r, 0));
+        r.st.sk.set_cylinder_3d(false);
+        assert!(super::cylinderbackup(r).is_ok());
+        assert_eq!(r.p, 56);
+        assert!(r.st.sk.cylinder_3d());
+    });
+    bytes[56] = 1;
+    with_reader(&bytes, |r| {
+        r.st.sk.set_cylinder_3d(true);
+        assert!(!super::cylinder_record_at(r, 0));
+    });
+}

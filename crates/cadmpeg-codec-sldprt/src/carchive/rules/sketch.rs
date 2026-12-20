@@ -340,6 +340,7 @@ impl SketchState {
     const PLANE_3D: u8 = 1 << 0;
     const REF_PLANE: u8 = 1 << 1;
     const END_DIRECTION: u8 = 1 << 2;
+    const CYLINDER_3D: u8 = 1 << 3;
 
     /// The flag for a cut list's body list, whose entries each end with a
     /// body trailer.
@@ -429,6 +430,19 @@ impl SketchState {
     }
 
     /// Sets the flag for a `mo3DPlaneBackedUpData_c` object.
+    /// Whether the last backed-up geometry read was a cylinder (`mo3DCylinderBackedUpData_c`).
+    pub(crate) fn cylinder_3d(self) -> bool {
+        self.1 & Self::CYLINDER_3D != 0
+    }
+
+    pub(crate) fn set_cylinder_3d(&mut self, value: bool) {
+        if value {
+            self.1 |= Self::CYLINDER_3D;
+        } else {
+            self.1 &= !Self::CYLINDER_3D;
+        }
+    }
+
     pub(crate) fn set_plane_3d(&mut self, value: bool) {
         if value {
             self.1 |= Self::PLANE_3D;
@@ -705,6 +719,24 @@ fn bare_plane_owner(ext: &Ptr) -> bool {
     ext.is_null() || ext.obj_class() == Some("sgExtEnt_c")
 }
 
+/// The f64 values of a backed-up cylinder.
+const CYLINDER_VALUES: usize = 7;
+
+/// Whether a cylinder face's record body stands at `at` after a pointer that held a
+/// `mo3DCylinderBackedUpData_c`: seven finite f64 and u32 `0`.
+fn cylinder_record_at(r: &Reader<'_>, at: usize) -> bool {
+    r.st.sk.cylinder_3d()
+        && (0..CYLINDER_VALUES).all(|i| r.pf64(at + 8 * i).is_ok_and(f64::is_finite))
+        && r.zeros(at + 8 * CYLINDER_VALUES, 4)
+}
+
+/// `mo3DCylinderBackedUpData_c`: a cylinder as seven f64.
+pub(crate) fn cylinderbackup(r: &mut Reader<'_>) -> Res<V> {
+    let values = f64s(r, CYLINDER_VALUES)?;
+    r.st.sk.set_cylinder_3d(true);
+    Ok(values)
+}
+
 /// `rhead`: the 64 bytes every sketch record starts with.
 fn rhead(r: &mut Reader<'_>) -> Res<V> {
     if !isattr(r, r.p) {
@@ -723,6 +755,7 @@ fn rhead(r: &mut Reader<'_>) -> Res<V> {
     r.skip(4);
     r.st.sk.set_plane_3d(false);
     r.st.sk.set_ref_plane(false);
+    r.st.sk.set_cylinder_3d(false);
     let ext = r.ptr(None)?;
     if plane_record_at(r, r.p, bare_plane_owner(&ext)) {
         r.skip(PLANE_RECORD_NAME_AT);
@@ -798,6 +831,13 @@ const DIRECTED_ZEROS: usize = 8;
 pub(crate) fn line(reader: &mut Reader<'_>) -> Res<V> {
     let mut value = rhead(reader)?;
     if value.get("plane3d").truthy() {
+        return Ok(value);
+    }
+    if cylinder_record_at(reader, reader.p) {
+        // A record of a cylinder face: the cylinder's seven f64 and u32 `0`.
+        let cylinder = f64s(reader, CYLINDER_VALUES)?;
+        reader.skip(4);
+        value.set("cylinder", cylinder);
         return Ok(value);
     }
     if reader.p >= FACE_RECORD_ZEROS
@@ -1361,7 +1401,7 @@ pub(crate) fn list_trailer(reader: &Reader<'_>, lines: &[V]) -> Res<usize> {
         &BODY_LIST_TRAILERS
     } else if spline(&["plain"]) {
         &PLAIN_LIST_TRAILERS
-    } else if has("face") {
+    } else if has("face") || has("cylinder") {
         &[FACE_LIST_TRAILER]
     } else if last.is_some_and(|v| v.get("plane3d").truthy()) {
         &PLANE_3D_LIST_TRAILERS
@@ -1744,7 +1784,7 @@ const TEXT_RECORD_GAP: usize = 18;
 /// The largest u16 after u16 `0` in the twelve bytes before a sketch's next line record.
 const LINE_LEAD_WORD_MAX: u8 = 4;
 /// The most bytes of small values before a sketch's next line record.
-const LINE_PREFIX_REACH: usize = 40;
+const LINE_PREFIX_REACH: usize = 48;
 /// The fewest bytes of small words that can precede a list's first record.
 const FIRST_RECORD_PREFIX: usize = 16;
 
