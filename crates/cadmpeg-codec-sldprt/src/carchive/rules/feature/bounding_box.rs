@@ -1,8 +1,8 @@
 //! The bounding-box feature object (`moBBoxCenterData_c`).
 
 use super::{
-    bad, bbox_bodies, inplace_pmark_at, isclass, objat, ptrs, short_or_long_ref, zrun_object,
-    zrun_to, Reader, Res, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK, SPLIT_ITEMS, V,
+    bad, bbox_bodies, inplace_pmark_at, isclass, list, objat, ptrs, short_or_long_ref, u32s,
+    zrun_object, zrun_to, Reader, Res, FFFEFF, LONG_REF_EXTRA, LONG_REF_MARK, SPLIT_ITEMS, V,
 };
 
 /// The most identifiers a body selector in a bounding box's body list holds.
@@ -12,10 +12,25 @@ const BODY_SELECTOR_TAIL: usize = 12;
 /// The most identifiers that can follow a bounding box's body list.
 const BODY_LIST_IDS: u32 = 4096;
 
+/// The words after a bounding box's body list identifiers.
+const BODY_LIST_WORDS: usize = 4;
+
+/// Where a bounding box's body list identifiers starting at `at` end: a u32 count, that many
+/// u32 identifiers and four u32 words, then the next object or the stream's end.
+fn body_list_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let count = r.pu32(at).ok().filter(|&count| count <= BODY_LIST_IDS)?;
+    let end = at + 4 + 4 * usize::try_from(count).ok()? + 4 * BODY_LIST_WORDS;
+    (end == r.len() || objat(r, end)).then_some(end)
+}
+
 /// The length of the body selector at the reader's position after a body of a bounding box's
 /// body list: a u32 count *n*, *n* u32 identifiers, a u32 word and eight zero bytes, then the
-/// next body, or after the `last` body the u32 count of the list's identifiers.
+/// next body, or after the `last` body the list's identifiers. After the last body, the list's
+/// identifiers without a selector take precedence.
 pub(super) fn body_selector_len(r: &Reader<'_>, last: bool) -> Option<usize> {
+    if last && body_list_end(r, r.p).is_some() {
+        return None;
+    }
     let n = r
         .pu32(r.p)
         .ok()
@@ -25,8 +40,17 @@ pub(super) fn body_selector_len(r: &Reader<'_>, last: bool) -> Option<usize> {
     let next = r.p + len;
     (r.zeros(r.p + 4 + ids + 4, BODY_SELECTOR_TAIL - 4)
         && (isclass(r, next, &["moCompSolidBody_c"]).unwrap_or(false)
-            || (last && r.pu32(next).is_ok_and(|count| count <= BODY_LIST_IDS))))
+            || (last && body_list_end(r, next).is_some())))
     .then_some(len)
+}
+
+/// Reads the body selector that [`body_selector_len`] finds: its identifiers and its word.
+pub(super) fn body_selector(r: &mut Reader<'_>) -> Res<V> {
+    let n = r.u32()?;
+    let ids = u32s(r, n)?;
+    let word = r.u32()?;
+    r.expect_zeros(BODY_SELECTOR_TAIL - 4, "body selector zero bytes")?;
+    Ok(V::map([("ids", list(ids)), ("word", V::from(word))]))
 }
 
 /// The bytes of a bounding box's longest zero and flag tail before the next

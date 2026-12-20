@@ -133,12 +133,16 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("bbox body count"));
     }
     let mut bodies = Vec::new();
+    let mut selectors = Vec::new();
     for index in 0..count {
         bodies.push(r.ptr(Some(&["moCompSolidBody_c"]))?);
-        if let Some(len) = bounding_box::body_selector_len(r, index + 1 == count) {
-            // The body's selector after it.
-            r.skip(len);
-        }
+        selectors.push(
+            if bounding_box::body_selector_len(r, index + 1 == count).is_some() {
+                bounding_box::body_selector(r)?
+            } else {
+                V::None
+            },
+        );
     }
     let count = r.u32()?;
     if count > 4096 {
@@ -148,6 +152,7 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
     let words = u32s(r, 4)?;
     Ok(V::map([
         ("bodies", V::from(bodies)),
+        ("selectors", V::List(selectors)),
         ("ids", list(ids)),
         ("words", list(words)),
     ]))
