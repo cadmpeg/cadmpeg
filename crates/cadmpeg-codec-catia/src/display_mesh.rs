@@ -506,7 +506,10 @@ fn counted_candidates(bytes: &[u8]) -> (Vec<Vec<[f32; 3]>>, bool) {
             break;
         };
         let token = start + relative;
-        start = token.saturating_add(1);
+        let Some(next) = token.checked_add(1) else {
+            break;
+        };
+        start = next;
         match counted_table(bytes, token) {
             Some(CountedTable::Rows { coordinates, end }) => found.push(CountedCandidate {
                 rows: coordinates
