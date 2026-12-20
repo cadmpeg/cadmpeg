@@ -149,3 +149,48 @@ fn the_files_own_storage_name_is_not_a_prototype_path() {
     assert!(stem_only.path.is_none());
     assert_eq!(stem_only.document_id.unwrap().as_str(), "Plate");
 }
+
+#[test]
+fn undotted_names_with_constraint_stems_are_instances() {
+    let (_, instances) = names(&[
+        "ASMPRODUCT",
+        "Asm",
+        "Bracket",
+        "_DescriptionInst",
+        "Bracket",
+        "_InstanceName",
+        "Fixation",
+        "AnglePlate",
+        "_InstanceName",
+        "AnglePlate",
+        "Offset:1",
+    ]);
+    assert_eq!(
+        instances,
+        vec![
+            ("Fixation".to_owned(), "Bracket".to_owned()),
+            ("AnglePlate".to_owned(), "AnglePlate".to_owned()),
+            ("Offset:1".to_owned(), "Offset".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn a_dotted_description_name_leaves_the_next_instance_unconsumed() {
+    let (_, instances) = names(&[
+        "ASMPRODUCT",
+        "Asm",
+        "Plate",
+        "_DescriptionInst",
+        "Plate.4",
+        "_InstanceName",
+        "Sibling.1",
+    ]);
+    assert_eq!(
+        instances,
+        vec![
+            ("Plate.4".to_owned(), "Plate".to_owned()),
+            ("Sibling.1".to_owned(), "Sibling".to_owned()),
+        ]
+    );
+}

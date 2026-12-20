@@ -803,6 +803,7 @@ fn admit_inline_values(
         let parameter_id = id.clone();
         let parameter_name = value.name.clone();
         let native_ref = run.id.clone();
+        let unitless = parameter_type == FormulaParameterType::Real && stored.is_some();
         let candidate = FormulaParameterCandidate {
             literal: false,
             literal_value: None,
@@ -829,7 +830,7 @@ fn admit_inline_values(
             candidate,
         );
         transfer.parameters += 1;
-        transfer.inline_unitless += usize::from(parameter_type == FormulaParameterType::Real);
+        transfer.inline_unitless += usize::from(unitless);
     }
     Ok(())
 }

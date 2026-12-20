@@ -403,6 +403,19 @@ fn e5_plane_parser_reads_terminal_bounds_after_extended_transform_lane() {
 }
 
 #[test]
+fn e5_plane_parser_reads_short_masked_planes() {
+    for scalar_count in [2, 3] {
+        let planes = crate::families::e5::records::e5_planes(
+            &e5_plane_stream_with_transform_scalars(scalar_count),
+        );
+        assert_eq!(planes.len(), 1, "payload {} bytes", 58 + 8 * scalar_count);
+        assert_eq!(coordinates(planes[0].origin), [1.0, 2.0, 3.0]);
+        assert_eq!(planes[0].u_range, [-4.0, 7.0]);
+        assert_eq!(planes[0].v_range, [-2.0, 9.0]);
+    }
+}
+
+#[test]
 fn e5_plane_parser_reads_unmasked_121_byte_axes() {
     let mut payload = vec![0x80];
     for value in [

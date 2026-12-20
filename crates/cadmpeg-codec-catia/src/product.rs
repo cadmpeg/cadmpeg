@@ -303,11 +303,14 @@ fn pair(items: &[Item]) -> (Option<String>, Vec<Instance>) {
         if index >= 2 && item_text(&items[index - 2]) == Some("_DescriptionInst") {
             let part_number = description_part_number(items, index);
             let name = description_name(items, index);
+            let follower_named = item_text(&items[index - 1])
+                .is_some_and(|entry| !colon_shape(entry) && !dot_shape(entry))
+                && items.get(index + 1).and_then(stated_name).is_some();
             if let Some(name) = name.filter(|name| !is_constraint(name)) {
                 push_instance(&mut instances, name, part_number);
             }
             consumed[index - 1] = true;
-            if index + 1 < items.len() {
+            if follower_named {
                 consumed[index + 1] = true;
             }
         } else if index > 0 && index + 1 < items.len() {
@@ -556,6 +559,9 @@ fn is_class(text: &str) -> bool {
 }
 
 fn is_constraint(name: &str) -> bool {
+    if !dot_shape(name) {
+        return false;
+    }
     let prefix = name
         .split_once('.')
         .map_or(name, |(prefix, _)| prefix)

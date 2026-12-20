@@ -426,6 +426,11 @@ fn decode_transfers_literal_role_inline_values() {
         ),
         4
     );
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.starts_with("2 legacy inline role value(s)")));
     assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());

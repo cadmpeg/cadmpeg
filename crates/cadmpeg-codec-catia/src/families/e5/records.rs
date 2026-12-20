@@ -294,7 +294,7 @@ pub(super) fn e5_planes(data: &[u8]) -> Vec<E5Plane> {
     for record in e5_records(data) {
         let pos = record.pos;
         let unmasked = record.size == 121;
-        let masked_span = record.size >= 90 && (record.size - 90) % 8 == 0;
+        let masked_span = (74..=122).contains(&record.size) && (record.size - 74) % 8 == 0;
         if record.class != 0xc8 || (!unmasked && !masked_span) {
             continue;
         }
