@@ -3208,7 +3208,9 @@ orbit.
 Every available face chart is evaluated at every sample. When both face
 surfaces are available, corresponding model-space points must agree. In the legacy production, a missing face surface leaves a complete path
 in the available face chart; that path supplies one-sided, non-authoritative
-endpoint evidence. Two agreeing
+endpoint evidence. An angular-selected frame whose legacy production decodes
+identical scalar slots retains that one-sided endpoint evidence when angular
+chart admission fails; its model constraints remain withheld. Two agreeing
 complete paths supply authoritative endpoint evidence. A nonperiodic spline
 sample marginally outside its stored parameter interval is evaluated with the
 polynomial of the adjacent boundary knot span. It is not clamped or rejected.
