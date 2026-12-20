@@ -308,26 +308,42 @@ fn resolve_program(
         sketch, &selected, tolerance, work, ctx, true
     )?);
     let mut selection = None;
-    for face in selected_faces
-        .iter()
-        .filter(|face| face.ring.has_curves(&members))
-    {
-        if !face.ring.matches_members(&members)
+    for face in &selected_faces {
+        let has_coincident = face.ring.shared_fragments() != 0;
+        let exact_match = face.ring.has_curves(&members) && face.ring.matches_members(&members);
+        let matched = exact_match
+            || (has_coincident && face.ring.matches_counted_coincident_members(&members));
+        if !matched
             || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
             || face.excluded_island != ExcludedIsland::Absent
         {
             continue;
         }
-        let Some(reading) = incidence::validate(
-            &selected,
-            program,
-            &face.ring.boundary,
-            tolerance,
-            work,
-            ctx,
-            assume_twin_circles,
-        )?
-        else {
+        let mut reading = if exact_match {
+            incidence::validate(
+                &selected,
+                program,
+                &face.ring.boundary,
+                tolerance,
+                work,
+                ctx,
+                assume_twin_circles,
+            )?
+        } else {
+            None
+        };
+        if reading.is_none() && has_coincident {
+            if super::counted_incidence::ring_holds_without_circle_seams(
+                &face.ring, program, &selected, tolerance, work, ctx,
+            )? {
+                reading = Some(incidence::PieceReading::Stored);
+            } else if assume_twin_circles {
+                reading = incidence::validate_twin_circle_coincident(
+                    &face.ring, &selected, program, tolerance, work, ctx,
+                )?;
+            }
+        }
+        let Some(reading) = reading else {
             continue;
         };
         if selection.replace((face, reading)).is_some() {
@@ -343,15 +359,16 @@ fn resolve_program(
         if !bounds_meet(face.bounds, selection.bounds, tolerance) {
             continue;
         }
-        if face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
-            || face.excluded_island != ExcludedIsland::Absent
-        {
+        if face.excluded_island != ExcludedIsland::Absent {
             return Ok(None);
         }
         let Some(inside) = interior_side(face, selection, tolerance, work) else {
             return Ok(None);
         };
         if inside {
+            if face.holes.as_ref().is_none_or(|holes| !holes.is_empty()) {
+                return Ok(None);
+            }
             regions.push(geometric!(
                 crate::design::profiles::SketchProfileRegion::trimmed(
                     face.ring.boundary.clone(),

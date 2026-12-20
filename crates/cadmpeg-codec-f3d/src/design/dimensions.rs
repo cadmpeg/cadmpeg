@@ -31,7 +31,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
@@ -247,9 +247,9 @@ fn retain_planar_dimension_constraints(
     for constraint in constraints {
         let mut keep = true;
         for placement in placements {
-            if crate::ids::neutral_sketch_id(placement) == constraint.sketch {
-                keep =
-                    !spatial_sketch_ids.contains(&crate::ids::neutral_spatial_sketch_id(placement));
+            if crate::record_ids::neutral_sketch_id(placement) == constraint.sketch {
+                keep = !spatial_sketch_ids
+                    .contains(&crate::record_ids::neutral_spatial_sketch_id(placement));
                 break;
             }
         }
@@ -289,12 +289,15 @@ fn project_all_dimension_constraints(
             continue;
         };
         if let Ok(suffix) = u32::try_from(placement.entity_id.suffix()) {
-            sketches.insert((scope, suffix), crate::ids::neutral_sketch_id(placement));
+            sketches.insert(
+                (scope, suffix),
+                crate::record_ids::neutral_sketch_id(placement),
+            );
         }
         if let Some(scope_record_index) = placement.scope_record_index {
             sketches_by_scope.insert(
                 (scope, scope_record_index),
-                crate::ids::neutral_sketch_id(placement),
+                crate::record_ids::neutral_sketch_id(placement),
             );
         }
     }
@@ -372,7 +375,10 @@ fn project_all_dimension_constraints(
     let parameter_for = |scope: &str, companion_record_index: u32| {
         let record_index = *parameter_by_companion.get(&(scope, companion_record_index))?;
         let parameter = *parameters.get(&(scope, record_index))?;
-        Some((parameter, crate::ids::neutral_parameter_id(parameter)))
+        Some((
+            parameter,
+            crate::record_ids::neutral_parameter_id(parameter),
+        ))
     };
     let owner_presentation_definition =
         |scope: &str,
@@ -508,9 +514,13 @@ fn project_all_dimension_constraints(
                 );
             }
             let copied = parameter.clone();
-            if let Some(definition) =
-                directional_point_dimension(&entities, evaluated_mm, copied, linear_tolerance)
-            {
+            if let Some(definition) = directional_point_dimension(
+                &entities,
+                evaluated_mm,
+                copied,
+                linear_tolerance,
+                kind_mask,
+            ) {
                 return Some(definition);
             }
             if point_line_separation(entities[0], entities[1], evaluated_mm, linear_tolerance)
@@ -662,6 +672,7 @@ fn project_all_dimension_constraints(
                 parameter.evaluated_value().get() * 10.0,
                 copied,
                 linear_tolerance,
+                None,
             ) {
                 return Some(definition);
             }
@@ -791,6 +802,7 @@ fn project_all_dimension_constraints(
     }
 
     let mut group_constraints = Vec::new();
+    let mut offset_group_companions = HashSet::new();
     for group in groups {
         let projected = (|| {
             let scope = native_stream(&group.id)?;
@@ -851,6 +863,17 @@ fn project_all_dimension_constraints(
             ))
         })();
         if let Some(result) = projected {
+            if let (Some(scope), Definition::Offset { pairs, .. }) =
+                (native_stream(&group.id), &result.definition)
+            {
+                // The IR offset states one side for all of its pairs.
+                if pairs
+                    .windows(2)
+                    .all(|pair| pair[0].source_reversed == pair[1].source_reversed)
+                {
+                    offset_group_companions.insert((scope, group.companion_record_index));
+                }
+            }
             group_constraints.push(result);
         }
     }
@@ -933,6 +956,8 @@ fn project_all_dimension_constraints(
                         curves,
                         &projected,
                         linear_tolerance,
+                        offset_group_companions
+                            .contains(&(scope, frame.governing_companion_record_index)),
                     )
                 })
                 .or_else(|| {
@@ -1771,6 +1796,7 @@ fn explicit_linear_dimension_definition(
         expected,
         parameter_id.clone(),
         linear_tolerance,
+        None,
     ) {
         return Some(definition);
     }
@@ -2538,6 +2564,7 @@ pub(crate) fn constraint_parameters(
         | Definition::Concentric { .. }
         | Definition::Coradial { .. }
         | Definition::Collinear { .. }
+        | Definition::Fixed { .. }
         | Definition::Symmetric { .. }
         | Definition::Horizontal { .. }
         | Definition::Vertical { .. }
@@ -2561,7 +2588,10 @@ pub(crate) fn bind_offset_dimension_parameters(
     let mut parameter_values = HashMap::new();
     for parameter in parameters {
         if let Some(value) = design_length(parameter) {
-            parameter_values.insert(crate::ids::neutral_parameter_id(parameter), value.get());
+            parameter_values.insert(
+                crate::record_ids::neutral_parameter_id(parameter),
+                value.get(),
+            );
         }
     }
     let mut bindings = Vec::new();
@@ -2666,12 +2696,13 @@ pub(crate) fn project_spatial_dimension_constraints(
 
     let mut spatial_by_planar_id = HashMap::new();
     for placement in placements {
-        let spatial_id = crate::ids::neutral_spatial_sketch_id(placement);
+        let spatial_id = crate::record_ids::neutral_spatial_sketch_id(placement);
         if spatial_sketches
             .iter()
             .any(|sketch| sketch.id == spatial_id)
         {
-            spatial_by_planar_id.insert(crate::ids::neutral_sketch_id(placement), spatial_id);
+            spatial_by_planar_id
+                .insert(crate::record_ids::neutral_sketch_id(placement), spatial_id);
         }
     }
     let mut spatial_by_scope = HashMap::new();
@@ -2681,7 +2712,9 @@ pub(crate) fn project_spatial_dimension_constraints(
         else {
             continue;
         };
-        if let Some(sketch) = spatial_by_planar_id.get(&crate::ids::neutral_sketch_id(placement)) {
+        if let Some(sketch) =
+            spatial_by_planar_id.get(&crate::record_ids::neutral_sketch_id(placement))
+        {
             let sketch = sketch.clone();
             spatial_by_scope.insert((scope, scope_record_index), sketch);
         }
@@ -2718,11 +2751,14 @@ pub(crate) fn project_spatial_dimension_constraints(
     for parameter in parameters {
         if let Some(length) = design_length(parameter) {
             parameter_lengths.insert(
-                crate::ids::neutral_parameter_id(parameter),
+                crate::record_ids::neutral_parameter_id(parameter),
                 length.get().abs(),
             );
         }
-        parameters_by_id.insert(crate::ids::neutral_parameter_id(parameter), parameter);
+        parameters_by_id.insert(
+            crate::record_ids::neutral_parameter_id(parameter),
+            parameter,
+        );
     }
     let source_constraints = project_all_dimension_constraints(inputs, &[], linear_tolerance);
     let mut parameter_constraint_counts = HashMap::new();
@@ -2831,6 +2867,27 @@ pub(crate) fn project_spatial_dimension_constraints(
                             None
                         }
                     });
+                    let radial = parameter.as_ref().and_then(|parameter| {
+                        let expected = *parameter_lengths.get(parameter)?;
+                        let scope = native_stream(constraint.native_ref.as_deref()?)?;
+                        let mut measured = operands.iter().filter_map(|operand| {
+                            operand_field(operand)
+                                .is_some_and(|field| field == "locus")
+                                .then(|| spatial_by_record.get(&(scope, operand.object_index?)))
+                                .flatten()
+                                .copied()
+                        });
+                        let entity = measured.next()?;
+                        if measured.next().is_some() || entity.sketch != sketch {
+                            return None;
+                        }
+                        spatial_radial_dimension_definition(
+                            entity,
+                            native_kind.as_str(),
+                            expected,
+                            parameter,
+                        )
+                    });
                     let owner_scoped = (|| -> Option<SpatialSketchConstraintDefinition> {
                         if operands.len() != 1
                             || operands[0].native_kind != "dimension_companion"
@@ -2880,14 +2937,17 @@ pub(crate) fn project_spatial_dimension_constraints(
                                 )
                             })
                     })();
-                    symmetry.or(offset).or(distance).or(owner_scoped).unwrap_or(
-                        SpatialSketchConstraintDefinition::Native {
+                    symmetry
+                        .or(offset)
+                        .or(distance)
+                        .or(radial)
+                        .or(owner_scoped)
+                        .unwrap_or(SpatialSketchConstraintDefinition::Native {
                             native_kind,
                             native_state,
                             parameter,
                             operands,
-                        },
-                    )
+                        })
                 }
                 _ => return None,
             };
@@ -2915,6 +2975,7 @@ pub(crate) fn project_spatial_dimension_constraints(
                 | SpatialSketchConstraintDefinition::PointDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::PointLineDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::LineLength { parameter, .. }
+                | SpatialSketchConstraintDefinition::Radial { parameter, .. }
                 | SpatialSketchConstraintDefinition::RepeatedLineLength { parameter, .. }
                 | SpatialSketchConstraintDefinition::ParallelLineDistance { parameter, .. }
                 | SpatialSketchConstraintDefinition::RepeatedParallelLineDistance {
@@ -3519,6 +3580,40 @@ fn spatial_curve(geometry: &crate::design::sketches::SpatialSketchGeometry) -> b
     )
 }
 
+/// The radius or diameter dimension of a spatial circle or arc whose measure
+/// is `expected` millimetres.
+fn spatial_radial_dimension_definition(
+    entity: &crate::design::sketches::SpatialSketchEntity,
+    source_kind: &str,
+    expected: f64,
+    parameter: &cadmpeg_ir::design::ids::ParameterId,
+) -> Option<SpatialSketchConstraintDefinition> {
+    let radius = match &entity.geometry {
+        SpatialSketchGeometry::Circle { radius, .. }
+        | SpatialSketchGeometry::Arc { radius, .. } => radius.get(),
+        _ => return None,
+    };
+    let (measure, measured) = if source_kind.starts_with("Radius Dimension")
+        || source_kind.starts_with("Radial Dimension")
+    {
+        (RadialMeasure::Radius, radius)
+    } else if source_kind.starts_with("Diameter Dimension") {
+        (RadialMeasure::Diameter, 2.0 * radius)
+    } else {
+        return None;
+    };
+    let scale = 1.0 + measured.max(expected.abs());
+    (measured.is_finite()
+        && expected.is_finite()
+        && (measured - expected.abs()).abs()
+            <= EPS_DIMENSIONS_SPATIAL_POINT_DISTANCE_MATCHES_E9 * scale)
+        .then(|| SpatialSketchConstraintDefinition::Radial {
+            entity: entity.id().clone(),
+            measure,
+            parameter: parameter.clone(),
+        })
+}
+
 fn spatial_point_distance_matches(
     first: &crate::design::sketches::SpatialSketchGeometry,
     second: &crate::design::sketches::SpatialSketchGeometry,
@@ -3875,7 +3970,11 @@ fn annotation_ellipse_radius_definition(
 ///
 /// Fusion stores this form without a generic sketch-relation record. The
 /// explicit form returns both curves; the single-source form returns the
-/// source and requires a unique generated result. In both forms, the source
+/// source and requires a unique generated result. A frame with one curve
+/// operand of role `1`, `2`, or `6` and no null locus is read as the
+/// single-source form when no locus group of its parameter projects as an
+/// offset, no length, chord, or radius of the source equals the parameter,
+/// and every candidate result is projected. In all forms, the source
 /// curve has a null secondary identity, the generated result has a non-null
 /// secondary identity, and the annotation's evaluated parameter selects the
 /// parallel or concentric offset. Requiring all three facts avoids assigning
@@ -3887,6 +3986,7 @@ fn annotation_offset_dimension_definition(
     curves: &[SketchCurveIdentity],
     projected: &HashMap<(&str, u32), &crate::design::sketches::SketchEntity>,
     linear_tolerance: f64,
+    governed_by_offset_group: bool,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use cadmpeg_ir::scalar::Length;
 
@@ -3924,6 +4024,14 @@ fn annotation_offset_dimension_definition(
         .iter()
         .filter(|operand| operand.geometry_record_index.is_none())
         .count();
+    let one_operand = match frame.operands() {
+        [operand] => {
+            operand.geometry_record_index.is_some()
+                && ONE_OPERAND_OFFSET_ROLES.contains(&operand.role)
+                && !governed_by_offset_group
+        }
+        _ => false,
+    };
 
     let explicit_pair = match non_null_indices.as_slice() {
         [first_index, second_index]
@@ -3949,7 +4057,9 @@ fn annotation_offset_dimension_definition(
         pair
     } else {
         match non_null_indices.as_slice() {
-            [source_record_index] if frame.operands().len() == 2 && null_locus_count == 1 => {
+            [source_record_index]
+                if (frame.operands().len() == 2 && null_locus_count == 1) || one_operand =>
+            {
                 let source_curve = curve_for_index(*source_record_index)?;
                 (source_curve.secondary_id == 0).then_some((*source_record_index, None))?
             }
@@ -3960,6 +4070,17 @@ fn annotation_offset_dimension_definition(
     let source = projected.get(&(scope, source_record_index))?;
     let expected = parameter.evaluated_value().get() * 10.0;
     if !expected.is_finite() {
+        return None;
+    }
+    if one_operand
+        && curve_measures(&source.geometry).into_iter().any(|measure| {
+            (measure - expected.abs()).abs()
+                <= linear_tolerance.max(
+                    EPS_DIMENSIONS_ANNOTATION_OFFSET_DIMENSION_DEFINITION_E9
+                        * (1.0 + measure.max(expected.abs())),
+                )
+        })
+    {
         return None;
     }
 
@@ -3978,14 +4099,22 @@ fn annotation_offset_dimension_definition(
             && (distance.abs() - expected.abs()).abs() <= tolerance)
             .then_some((result, distance))?
     } else {
+        let is_candidate = |curve: &SketchCurveIdentity| {
+            native_stream(&curve.id) == Some(scope)
+                && curve.record_index != source_record_index
+                && curve.owner_reference == Some(frame.owner_reference)
+                && curve.secondary_id != 0
+        };
+        if one_operand
+            && curves.iter().any(|curve| {
+                is_candidate(curve) && !projected.contains_key(&(scope, curve.record_index))
+            })
+        {
+            return None;
+        }
         let mut matches = curves
             .iter()
-            .filter(|curve| {
-                native_stream(&curve.id) == Some(scope)
-                    && curve.record_index != source_record_index
-                    && curve.owner_reference == Some(frame.owner_reference)
-                    && curve.secondary_id != 0
-            })
+            .filter(|curve| is_candidate(curve))
             .filter_map(|curve| {
                 let result = projected.get(&(scope, curve.record_index))?;
                 let distance = sketch_curve_offset(&source.geometry, &result.geometry)?;
@@ -4016,6 +4145,35 @@ fn annotation_offset_dimension_definition(
             negated: parameter_factor.is_sign_negative(),
         }),
     })
+}
+
+const ONE_OPERAND_OFFSET_ROLES: [u32; 3] = [1, 2, 6];
+
+/// Length, chord, and radius values of a line, circle, or arc.
+fn curve_measures(geometry: &SketchGeometry) -> Vec<f64> {
+    use std::f64::consts::TAU;
+
+    match geometry {
+        SketchGeometry::Curve(PlanarCurve::Line { start, end }) => {
+            vec![(end.u - start.u).hypot(end.v - start.v)]
+        }
+        SketchGeometry::Curve(PlanarCurve::Circle { radius, .. }) => {
+            vec![radius.get(), TAU * radius.get()]
+        }
+        SketchGeometry::Curve(PlanarCurve::Arc {
+            radius, start, end, ..
+        }) => {
+            let radius = radius.get();
+            let sweep = (end.get() - start.get()).rem_euclid(TAU);
+            vec![
+                radius,
+                2.0 * radius * (sweep / 2.0).sin().abs(),
+                radius * sweep,
+                radius * (TAU - sweep),
+            ]
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Resolve a radial locus group from its selected circular entity or from a
@@ -4223,7 +4381,8 @@ pub(crate) fn bind_dimension_loci(
     input: DimensionLocusInputs<'_>,
     points: &mut [SketchPoint],
     curves: &mut [SketchCurveIdentity],
-) -> Result<(), CodecError> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
     let DimensionLocusInputs {
         placements,
         owners,
@@ -4252,6 +4411,7 @@ pub(crate) fn bind_dimension_loci(
         }
     }
     let mut bindings = HashMap::<&str, HashMap<u32, u32>>::new();
+    let mut conflicts = HashSet::<(&str, u32)>::new();
     for pair in pairs {
         let Some(scope) = native_stream(&pair.id) else {
             continue;
@@ -4265,8 +4425,20 @@ pub(crate) fn bind_dimension_loci(
         let Some(owner) = placements_by_scope.get(&(scope, parameter_scope)).copied() else {
             continue;
         };
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[0].geometry_index(), owner)?;
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[1].geometry_index(), owner)?;
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[0].geometry_index(),
+            owner,
+        );
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[1].geometry_index(),
+            owner,
+        );
     }
     for group in groups {
         let Some(scope) = native_stream(&group.id) else {
@@ -4275,10 +4447,11 @@ pub(crate) fn bind_dimension_loci(
         for locus in &group.loci {
             insert_dimension_binding(
                 &mut bindings,
+                &mut conflicts,
                 scope,
                 locus.geometry_record_index,
                 group.owner_reference,
-            )?;
+            );
         }
     }
     for frame in annotation_frames {
@@ -4290,7 +4463,13 @@ pub(crate) fn bind_dimension_loci(
             .iter()
             .filter_map(|operand| operand.geometry_record_index.map(std::num::NonZeroU32::get))
         {
-            insert_dimension_binding(&mut bindings, scope, record_index, frame.owner_reference)?;
+            insert_dimension_binding(
+                &mut bindings,
+                &mut conflicts,
+                scope,
+                record_index,
+                frame.owner_reference,
+            );
         }
     }
     for pair in null_pairs {
@@ -4306,12 +4485,22 @@ pub(crate) fn bind_dimension_loci(
         let Some(owner) = placements_by_scope.get(&(scope, parameter_scope)).copied() else {
             continue;
         };
-        insert_dimension_binding(&mut bindings, scope, pair.loci()[1].geometry_index(), owner)?;
+        insert_dimension_binding(
+            &mut bindings,
+            &mut conflicts,
+            scope,
+            pair.loci()[1].geometry_index(),
+            owner,
+        );
     }
     for point in points {
         let Some(scope) = native_stream(&point.id) else {
             continue;
         };
+        if conflicts.contains(&(scope, point.record_index)) {
+            point.owner_reference = None;
+            continue;
+        }
         let Some(owner) = bindings
             .get(scope)
             .and_then(|records| records.get(&point.record_index))
@@ -4324,16 +4513,18 @@ pub(crate) fn bind_dimension_loci(
             .replace(owner)
             .is_some_and(|existing| existing != owner)
         {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Fusion sketch point {} has conflicting relation and dimension owners",
-                point.record_index
-            )));
+            point.owner_reference = None;
+            conflicts.insert((scope, point.record_index));
         }
     }
     for curve in curves {
         let Some(scope) = native_stream(&curve.id) else {
             continue;
         };
+        if conflicts.contains(&(scope, curve.record_index)) {
+            curve.owner_reference = None;
+            continue;
+        }
         let Some(owner) = bindings
             .get(scope)
             .and_then(|records| records.get(&curve.record_index))
@@ -4346,36 +4537,37 @@ pub(crate) fn bind_dimension_loci(
             .replace(owner)
             .is_some_and(|existing| existing != owner)
         {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "Fusion sketch curve {} has conflicting relation and dimension owners",
-                curve.record_index
-            )));
+            curve.owner_reference = None;
+            conflicts.insert((scope, curve.record_index));
         }
     }
-    Ok(())
+    let mut conflicts = conflicts.into_iter().collect::<Vec<_>>();
+    conflicts.sort_unstable();
+    for (scope, record_index) in conflicts {
+        losses.push(crate::loss::F3dLossCode::SketchOwnerConflict.note(format!(
+            "Sketch record {record_index} in {scope} retains its geometry with an unresolved owner because multiple sketches claim it"
+        )));
+    }
 }
 
 fn insert_dimension_binding<'a>(
     bindings: &mut HashMap<&'a str, HashMap<u32, u32>>,
+    conflicts: &mut HashSet<(&'a str, u32)>,
     scope: &'a str,
     record_index: u32,
     owner: u32,
-) -> Result<(), CodecError> {
-    if !bindings.contains_key(scope) {
-        bindings.insert(scope, HashMap::new());
+) {
+    if conflicts.contains(&(scope, record_index)) {
+        return;
     }
-    let records = bindings
-        .get_mut(scope)
-        .ok_or_else(|| CodecError::malformed("dimension binding scope missing after insertion"))?;
+    let records = bindings.entry(scope).or_default();
     if records
         .insert(record_index, owner)
         .is_some_and(|existing| existing != owner)
     {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "Fusion dimensional geometry record {record_index} belongs to multiple sketches"
-        )));
+        records.remove(&record_index);
+        conflicts.insert((scope, record_index));
     }
-    Ok(())
 }
 
 pub(super) fn exact_atomic_constraint(
@@ -4842,11 +5034,15 @@ fn oriented_annotation_point_dimension(
     }
 }
 
+/// The horizontal or vertical distance between two points that measures
+/// `evaluated_mm`. Where both directions measure it, the kind mask of the frame
+/// selects one.
 fn directional_point_dimension(
     entities: &[&crate::design::sketches::SketchEntity],
     evaluated_mm: f64,
     parameter: cadmpeg_ir::design::ids::ParameterId,
     linear_tolerance: f64,
+    kind_mask: Option<u64>,
 ) -> Option<crate::design::sketches::SketchConstraintDefinition> {
     use crate::design::sketches::SketchConstraintDefinition as Definition;
 
@@ -4871,6 +5067,11 @@ fn directional_point_dimension(
         evaluated_mm,
         linear_tolerance,
     );
+    let (horizontal, vertical) = match (horizontal, vertical, kind_mask) {
+        (true, true, Some(HORIZONTAL_KIND)) => (true, false),
+        (true, true, Some(VERTICAL_KIND)) => (false, true),
+        measured => (measured.0, measured.1),
+    };
     match (horizontal, vertical) {
         (true, false) => Some(Definition::HorizontalDistance {
             first: first_locus,
@@ -4962,6 +5163,7 @@ fn recipe_linear_dimension_candidates(
                 evaluated_mm,
                 parameter.clone(),
                 0.0,
+                None,
             ) {
                 candidates.push(definition);
             }
@@ -5541,6 +5743,11 @@ fn circular_entity_contains_point(
 const LINEAR_DIAMETER_KIND: u64 = 0x2_0000_0000;
 const ELLIPSE_MAJOR_RADIUS_KIND: u64 = 0x100_0000;
 const ELLIPSE_MINOR_RADIUS_KIND: u64 = 0x200_0000;
+
+/// The kind masks of a horizontal and a vertical linear dimension (f3d.md
+/// §3.1, Sketch dimensions).
+const HORIZONTAL_KIND: u64 = 0x40_0000;
+const VERTICAL_KIND: u64 = 0x80_0000;
 
 const EPS_CIRCULAR_TANGENCY: f64 = 1.0e-9;
 const EPS_CIRCULAR_TANGENCY_LENGTH: f64 = 1.0e-12;

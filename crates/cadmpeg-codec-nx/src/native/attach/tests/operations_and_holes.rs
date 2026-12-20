@@ -740,7 +740,7 @@ fn nx_mainstream_operation_labels_project_typed_unresolved_definitions() {
             source: BodyOperand::Unread,
         }
     );
-    assert_eq!(labeled("SKIN"), Definition::Loft);
+    assert_eq!(labeled("SKIN"), native());
     assert_eq!(labeled("Studio Surface"), Definition::FreeformSurface);
     assert_eq!(labeled("POINT"), Definition::Datum(DatumKind::Point));
     assert_eq!(labeled("DRAFT"), Definition::Draft);
@@ -858,7 +858,7 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
                     0 => origin.x = coordinate,
                     1 => origin.y = coordinate,
                     2 => origin.z = coordinate,
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 }
                 *surface =
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, *normal, *u_axis)
@@ -943,7 +943,7 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
             &mut intermediate_surface.geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let origin = plane_surface.origin();
         let normal = plane_surface.frame().axis().as_raw();

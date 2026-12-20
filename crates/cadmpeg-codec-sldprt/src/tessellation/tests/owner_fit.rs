@@ -255,3 +255,99 @@ fn owner_rows_count_tables_that_already_have_an_owner() {
     assert_eq!(open_only, Some(4));
     assert_eq!(tessellation_owner_rows(&ir), Some(8));
 }
+
+#[test]
+fn tessellation_owner_parallel_matches_serial() {
+    let build_ir = || {
+        let mut ir = super::model_with_body();
+        let mut faces = Vec::new();
+        for i in 0..72_usize {
+            let x = f64::from(u32::try_from(i).unwrap()) * 4.0;
+            faces.push(super::add_square_face(&mut ir, &format!("f{i}"), x));
+            ir.model.tessellations.push(
+                cadmpeg_ir::tessellation::Tessellation::new(
+                    cadmpeg_ir::tessellation::TessellationId::mint(format!(
+                        "synthetic:test:tessellation#m{i}"
+                    ))
+                    .unwrap(),
+                    cadmpeg_ir::tessellation::TessellationMesh::List {
+                        vertices: vec![
+                            Point3::new(x + 0.5, 0.0, 0.0),
+                            Point3::new(x + 1.0, 0.0, 0.0),
+                            Point3::new(x + 0.5, 0.5, 0.0),
+                        ],
+                        triangles: vec![[0, 1, 2]],
+                    },
+                    Vec::new(),
+                )
+                .unwrap(),
+            );
+        }
+        super::set_shell_faces(&mut ir, &faces);
+        ir
+    };
+
+    let ctx_serial = cadmpeg_core::decode::test_support::service_decode_context();
+    let ctx_parallel = cadmpeg_core::decode::test_support::service_decode_context();
+    let stored = std::collections::HashSet::default();
+    let mut serial_ir = build_ir();
+    let mut parallel_ir = build_ir();
+    let mut serial_losses = Vec::new();
+    let mut parallel_losses = Vec::new();
+
+    let serial_assigned = crate::tessellation::assign_unique_surface_owners_with_workers(
+        &ctx_serial,
+        &mut serial_ir,
+        &stored,
+        &mut serial_losses,
+        1_000_000_000,
+        1,
+    )
+    .unwrap();
+    let parallel_assigned = crate::tessellation::assign_unique_surface_owners_with_workers(
+        &ctx_parallel,
+        &mut parallel_ir,
+        &stored,
+        &mut parallel_losses,
+        1_000_000_000,
+        8,
+    )
+    .unwrap();
+    assert_eq!(serial_assigned.len(), 72);
+    assert_eq!(serial_assigned, parallel_assigned);
+    assert_eq!(serial_losses, parallel_losses);
+    assert_eq!(
+        serial_ir.model.tessellations,
+        parallel_ir.model.tessellations
+    );
+
+    // Tight work cap: parallel fallback must match serial refusal/capped counts.
+    let mut serial_capped_ir = build_ir();
+    let mut parallel_capped_ir = build_ir();
+    let mut serial_capped_losses = Vec::new();
+    let mut parallel_capped_losses = Vec::new();
+    let s_cap = crate::tessellation::assign_unique_surface_owners_with_workers(
+        &ctx_serial,
+        &mut serial_capped_ir,
+        &stored,
+        &mut serial_capped_losses,
+        500,
+        1,
+    )
+    .unwrap();
+    let p_cap = crate::tessellation::assign_unique_surface_owners_with_workers(
+        &ctx_parallel,
+        &mut parallel_capped_ir,
+        &stored,
+        &mut parallel_capped_losses,
+        500,
+        8,
+    )
+    .unwrap();
+    assert_eq!(s_cap, p_cap);
+    assert_eq!(serial_capped_losses, parallel_capped_losses);
+    assert_eq!(
+        serial_capped_ir.model.tessellations,
+        parallel_capped_ir.model.tessellations
+    );
+}

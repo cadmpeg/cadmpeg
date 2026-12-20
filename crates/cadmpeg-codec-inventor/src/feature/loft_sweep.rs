@@ -9,7 +9,8 @@ use super::{
     PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
 };
 use crate::pmdc::{
-    content_header, type_id_string, Cursor, PmDcListMetadata, PmDcReference, PmDcReferenceList,
+    content_header, reference_list, type_id_string, Cursor, PmDcListMetadata, PmDcReference,
+    PmDcReferenceList,
 };
 
 pub(crate) mod controls;
@@ -47,7 +48,7 @@ pub(crate) fn retained_control_losses(
     }
     if lofts != 0 {
         losses.push(crate::loss::InventorLossCode::FeatureLoftControlsUnresolved.note(format!(
-            "Retained {lofts} native Inventor loft feature(s): the section conditions, operands, controls, or complete per-feature result topology do not close the neutral loft construction."
+            "Construction operands remain native for {lofts} Inventor loft feature(s): the section conditions, operands, controls, or complete per-feature result topology do not close the neutral loft construction."
         )));
     }
     if surface_lofts != 0 {
@@ -58,37 +59,59 @@ pub(crate) fn retained_control_losses(
     losses
 }
 
-/// The loss for sweeps whose path stays a native reference: the selected
-/// wire needs a complete directed sketch curve or input body edge join.
+/// A selection of a refused loft or sweep that the profile joins resolved.
+/// The design projection keys these reads by the id of the selection record
+/// that states them, and emits a read where the join holds.
+#[derive(Clone)]
+pub(crate) enum ResolvedSelection {
+    /// The sketch profile that the selection's keyed wire bounds.
+    Profile(super::maps::ProfileRead),
+    /// The path that the selection's keyed wire runs along: whole sketch
+    /// curves, or the stored straight wire edges.
+    Path(super::operation::PathRead),
+}
+
+/// The losses for sweeps whose path joins no sketch curve: the selected wire
+/// needs a complete directed sketch curve or input body edge join. A wire of
+/// straight edges keeps its stored edges as witnessed picks; any other wire
+/// stays a native reference.
 pub(crate) fn native_path_losses<'a>(
     operations: impl IntoIterator<Item = &'a super::operation::Operation>,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use super::operation::{Operation, PathRead};
 
-    let native_paths = operations
-        .into_iter()
-        .filter(|operation| {
-            matches!(
-                operation,
-                Operation::Sweep {
-                    path: PathRead::Native(_),
-                    ..
-                }
-            )
-        })
-        .count();
-    if native_paths == 0 {
-        return Vec::new();
+    let (mut native_paths, mut wire_paths) = (0_usize, 0_usize);
+    for operation in operations {
+        match operation {
+            Operation::Sweep {
+                path: PathRead::Native(_),
+                ..
+            } => native_paths += 1,
+            Operation::Sweep {
+                path: PathRead::Wire { .. },
+                ..
+            } => wire_paths += 1,
+            _ => {}
+        }
     }
-    vec![crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
-        "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
-    ))]
+    let mut losses = Vec::new();
+    if native_paths != 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+            "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
+        )));
+    }
+    if wire_paths != 0 {
+        losses.push(crate::loss::InventorLossCode::FeatureSweepPathWireAssumed.note(format!(
+            "Retained {wire_paths} Inventor sweep path(s) as stored straight wire edges with their end points and midpoints: the chain order and travel direction run from the stored first edge, and the tangents are the chord directions (DE-06)."
+        )));
+    }
+    losses
 }
 
 pub(super) const SECTION_LIST_TYPE: [u8; 16] = [
     0x50, 0x9e, 0x2f, 0x31, 0xd1, 0x11, 0x03, 0x44, 0x00, 0x08, 0x81, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
-pub(super) const SECTION_TYPE: [u8; 16] = [
+pub(crate) const SECTION_TYPE: [u8; 16] = [
     0xe8, 0x50, 0x31, 0x4b, 0xd1, 0x11, 0xd6, 0x41, 0x00, 0x08, 0x80, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
 /// The participant record of a surface-loft label that lists the edge items
@@ -96,10 +119,10 @@ pub(super) const SECTION_TYPE: [u8; 16] = [
 pub(super) const FACE_LOOP_PARTICIPANT_TYPE: [u8; 16] = [
     0x7c, 0xa8, 0x82, 0xb3, 0xf4, 0x45, 0xb9, 0xff, 0xfe, 0x4a, 0x74, 0x86, 0x10, 0x48, 0x13, 0xa4,
 ];
-pub(super) const SECTION_CONDITION_TYPE: [u8; 16] = [
+pub(crate) const SECTION_CONDITION_TYPE: [u8; 16] = [
     0x6c, 0x1c, 0x6c, 0x3c, 0x9a, 0x43, 0xe3, 0x94, 0x73, 0x18, 0xe2, 0xbb, 0xd0, 0xc3, 0x9f, 0xf8,
 ];
-pub(super) const LOFT_MODE_TYPE: [u8; 16] = [
+pub(crate) const LOFT_MODE_TYPE: [u8; 16] = [
     0x02, 0xe2, 0xe3, 0xe0, 0xd1, 0x11, 0x48, 0x09, 0x00, 0x08, 0x4e, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
 pub(super) const SWEEP_MODE_TYPE: [u8; 16] = [
@@ -110,6 +133,16 @@ pub(super) const SWEEP_ORIENTATION_TYPE: [u8; 16] = [
 ];
 pub(super) const SWEEP_SCALING_TYPE: [u8; 16] = [
     0xe2, 0x11, 0xb0, 0x5c, 0x3e, 0x46, 0x58, 0x3e, 0x92, 0x8a, 0x0c, 0xbf, 0x3a, 0x08, 0x58, 0x34,
+];
+/// The slot-8 operand of a loft that maps points by hand: a list of
+/// mapped-point records.
+pub(crate) const POINT_MAP_TYPE: [u8; 16] = [
+    0xf0, 0xfc, 0xb1, 0x04, 0xd6, 0x11, 0xef, 0x62, 0xd3, 0x97, 0x3a, 0xad, 0x7f, 0x7b, 0xbf, 0x66,
+];
+/// One mapped point of a loft point map: a sketch curve reference and an
+/// endpoint selector.
+pub(crate) const MAPPED_POINT_TYPE: [u8; 16] = [
+    0xc0, 0x8e, 0xf7, 0xcd, 0xd6, 0x11, 0x68, 0x89, 0xbe, 0xf1, 0x47, 0xad, 0x7f, 0x45, 0x82, 0x82,
 ];
 
 pub(super) fn parse_sections(
@@ -196,6 +229,46 @@ pub(super) fn parse_section(
             source_value,
             option,
         },
+    ))
+}
+
+/// Parses the slot-8 operand of a loft that maps points by hand: a
+/// type-2 reference list of mapped-point records.
+pub(super) fn parse_point_map(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let items = reference_list(&mut cursor, 2, "loft mapped-point list")?;
+    cursor.finish("loft mapped-point list")?;
+    Ok(property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::MappedPoints,
+            items,
+        },
+    ))
+}
+
+/// Parses one mapped point: a reference to a sketch curve record and an
+/// endpoint selector, 0 for the curve start and 1 for the curve end.
+pub(super) fn parse_mapped_point(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let curve = cursor.reference("loft mapped-point curve")?;
+    let endpoint = cursor.f64("loft mapped-point endpoint")?;
+    cursor.finish("loft mapped point")?;
+    Ok(property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::MappedPoint { curve, endpoint },
     ))
 }
 

@@ -223,7 +223,9 @@ fn pick_fits(index: &DesignIndex<'_>, relation: &Relation, pick: &Picked) -> boo
                 sketch_entity_kind(&entity.definition, spatial_point)
                     .is_none_or(|kind| target_kind_fits(relation, kind))
             }),
-        PickTarget::SketchRegion { .. } => target_kind_fits(relation, TargetKind::Surface),
+        PickTarget::SketchRegion { .. } | PickTarget::SketchLoopRegion { .. } => {
+            target_kind_fits(relation, TargetKind::Surface)
+        }
         PickTarget::Datum { feature, part } => match part {
             Some(DatumPart::Point(_)) => target_kind_fits(relation, TargetKind::Point),
             Some(DatumPart::Principal(entity)) => {
@@ -326,7 +328,9 @@ fn may_be_point(index: &DesignIndex<'_>, pick: &Picked) -> bool {
         | PickTarget::ContainerResult(_)
         | PickTarget::Publication(_)
         | PickTarget::TemplateInput { .. } => true,
-        PickTarget::SketchRegion { .. } | PickTarget::Component => false,
+        PickTarget::SketchRegion { .. }
+        | PickTarget::SketchLoopRegion { .. }
+        | PickTarget::Component => false,
     };
     target
         && resolved_admits(pick, |entity| {
@@ -377,7 +381,9 @@ pub(super) fn may_be_straight_edge(index: &DesignIndex<'_>, pick: &Picked) -> bo
         | PickTarget::ContainerResult(_)
         | PickTarget::Publication(_)
         | PickTarget::TemplateInput { .. } => true,
-        PickTarget::SketchRegion { .. } | PickTarget::Component => false,
+        PickTarget::SketchRegion { .. }
+        | PickTarget::SketchLoopRegion { .. }
+        | PickTarget::Component => false,
     };
     target
         && resolved_admits(pick, |entity| {

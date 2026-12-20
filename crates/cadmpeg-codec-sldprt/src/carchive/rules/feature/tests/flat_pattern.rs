@@ -1,8 +1,7 @@
 use super::with_reader;
 use crate::carchive::reader::{Reader, Stop, V};
-use crate::carchive::rules::feature::{
-    flat_tail_block, flat_tail_id, perbodysm, template_flat_block_end,
-};
+use crate::carchive::rules::feature::{flat_tail_block, flat_tail_id, template_flat_block_end};
+use crate::carchive::rules::sheetmetal::perbodysm;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 use std::sync::Arc;

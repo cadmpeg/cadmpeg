@@ -75,37 +75,15 @@ impl InputDescriptor {
         }
     }
 
-    pub(crate) fn scan_compound_match(
-        &self,
-        entries: &[cadmpeg_container::compound::scan::ScanCompoundEntry],
-        budget: &cadmpeg_core::scan::ScanBudget<'_>,
-    ) -> Result<bool, cadmpeg_core::scan::StopReason> {
-        if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(probe) = native.compound_scan_probe {
-                return probe(entries, budget);
-            }
-        }
-        Ok(false)
-    }
-
     pub(crate) fn scan(
         &self,
         input: View<'_>,
         budget: &cadmpeg_core::scan::ScanBudget<'_>,
     ) -> cadmpeg_core::scan::DesignScan {
         if let InputKind::Native { native, .. } = &self.kind {
-            if let Some(scan) = native.scanner {
-                return scan(input, budget);
-            }
+            return native.scan_with_budget(input, budget);
         }
-        let mut scan = cadmpeg_core::scan::DesignScan::new(Some(self.format_id().as_str()));
-        scan.finish(
-            budget,
-            Err(cadmpeg_core::scan::StopReason::Unsupported(
-                "reader has no design scan".into(),
-            )),
-        );
-        scan
+        crate::scan::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -263,6 +241,7 @@ impl InputCatalog {
                             feature = "step",
                             feature = "iges",
                             feature = "sat",
+                            feature = "xt",
                             feature = "pvz",
                             feature = "edrawings",
                             feature = "alibre",
@@ -569,7 +548,7 @@ mod tests {
     #[test]
     fn one_codecs_detection_error_leaves_the_other_codecs_judging() {
         use cadmpeg_core::CodecError;
-        use cadmpeg_ir::codec::{Confidence, FormatId};
+        use cadmpeg_ir::codec::Confidence;
 
         let catalog = InputCatalog::with_builtins();
         let ranked = catalog
@@ -584,7 +563,7 @@ mod tests {
                 .iter()
                 .map(|(codec, confidence)| (codec.id(), *confidence))
                 .collect::<Vec<_>>(),
-            [(FormatId::new("f3d"), Confidence::High)]
+            [(cadmpeg_ir::format_id!("f3d"), Confidence::High)]
         );
     }
 
@@ -627,7 +606,7 @@ mod tests {
             .descriptors()
             .find(|descriptor| descriptor.format_id().as_str() == "solidedge")
             .expect("Solid Edge descriptor exists");
-        assert_eq!(descriptor.extensions(), ["par", "psm", "asm"]);
+        assert_eq!(descriptor.extensions(), ["par", "psm", "asm", "dft"]);
         assert!(descriptor.codec().is_some());
         assert!(crate::Format::from_name("solidedge")
             .expect("registry loads")
@@ -652,8 +631,6 @@ mod tests {
     #[cfg(feature = "inventor")]
     #[test]
     fn inventor_is_registered_as_a_read_only_family_codec() {
-        use cadmpeg_ir::codec::FormatId;
-
         let catalog = InputCatalog::with_builtins();
         let descriptor = catalog
             .descriptors()
@@ -661,7 +638,7 @@ mod tests {
             .expect("Inventor descriptor exists");
         assert_eq!(descriptor.extensions(), ["ipt", "iam"]);
         assert!(descriptor.codec().is_some());
-        assert_eq!(descriptor.format_id(), FormatId::new("inventor"));
+        assert_eq!(descriptor.format_id(), cadmpeg_ir::format_id!("inventor"));
     }
 
     #[cfg(feature = "iges")]
@@ -792,7 +769,6 @@ synthetic",
         #[cfg(feature = "step")]
         {
             use super::Selection;
-            use cadmpeg_ir::codec::FormatId;
 
             let ResolvedSource::Native { codec, selection } = resolve(
                 &catalog,
@@ -806,7 +782,7 @@ synthetic",
             .unwrap() else {
                 panic!("forced step must resolve to native");
             };
-            assert_eq!(codec.id(), FormatId::new("step"));
+            assert_eq!(codec.id(), cadmpeg_ir::format_id!("step"));
             assert_eq!(selection, Selection::Forced);
         }
     }
@@ -815,7 +791,6 @@ synthetic",
     #[test]
     fn forced_descriptor_absent_from_catalog_returns_an_error() {
         use super::ResolveSourceError;
-        use cadmpeg_ir::codec::FormatId;
 
         let catalog = InputCatalog {
             descriptors: Vec::new(),
@@ -824,7 +799,7 @@ synthetic",
             .expect("embedded registry loads")
             .expect("step is registered");
         assert!(matches!(resolve(&catalog, b"", Some(forced)),
-            Err(ResolveSourceError::Unregistered(id)) if id == FormatId::new("step")));
+            Err(ResolveSourceError::Unregistered(id)) if id == cadmpeg_ir::format_id!("step")));
     }
 
     #[test]

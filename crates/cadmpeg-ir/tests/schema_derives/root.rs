@@ -150,6 +150,13 @@ fn the_native_export_payload_schema_requires_its_target() {
         .as_array()
         .expect("the native arm has required fields");
     assert!(required.iter().any(|field| field == "target"), "{schema:#}");
+    let report_required = schema["required"]
+        .as_array()
+        .expect("export report schema has required fields");
+    assert!(
+        !report_required.iter().any(|field| field == "lowering"),
+        "{schema:#}"
+    );
 }
 
 #[test]

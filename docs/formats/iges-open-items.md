@@ -105,21 +105,21 @@ from a conformant file.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
-### DIS-01. Unprojected display data
+### BNA-01. Conflicting body and face names
 
-**Question.** Which display data has no neutral projection, and what disposition applies to it?
+**Question.** Which name applies when one body owner or one Type 510 face has conflicting valid Type 406 Form 15 names?
 
-**Known.** The decoder charges `iges/presentation.display-data-not-projected` for an invalid Type 116 display symbol pointer, for incomplete or non-finite Type 125 flash shape parameters, and for a Type 125 Form 0 record with no defining entity pointer (`geometry.rs:1812,1918,1926`).
-
-**Need.** Producer display data variants must establish the projection for each valid form and the disposition for each defect.
-
-### BNA-01. Conflicting body names
-
-**Question.** Which name applies when one body owner has conflicting valid Type 406 Form 15 names?
-
-**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed (`presentation.rs:665`). `iges.md` states that Form 15 attaches one name.
+**Known.** The decoder charges `iges/presentation.body-name-ambiguous` and leaves the body unnamed, and charges `iges/presentation.face-name-ambiguous` and leaves the face unnamed. One function reads the names of both. `iges.md` states that Form 15 attaches one name.
 
 **Need.** A file with conflicting valid names must establish the correct selection rule.
+
+### VSU-01. Drawing unit of an unplaced view
+
+**Question.** Which drawing unit applies to the scale of a Type 410 view that no Type 404 drawing places?
+
+**Known.** IGES 5.3 §4.96 states the view scale as a drawing-unit length over a model-unit length, and takes the drawing unit from the Form 17 property of the drawing that places the view. No section states a drawing unit for a view that no drawing places. The decoder reads the scale with the model unit as its drawing unit and charges `iges/presentation.view-scale-unit-assumed` (`entities/drawing.rs`, `view_scale`).
+
+**Need.** A file with an unplaced view and a known receiving-system reading must establish the drawing unit.
 
 ## 7. Write path
 
@@ -151,7 +151,7 @@ from a conformant file.
 
 **Question.** Which native arenas does the semantic writer regenerate, and which does it omit?
 
-**Known.** The semantic writer declares the native arenas it regenerates; the export wrapper charges `export:native.records-omitted` with the record ids of every other arena. A record that failed typing is a given-up part: the wrapper does not charge its `unknowns` stub, and the writer declares its cards dropped as cards of no typed entity. The writer declares each native entity record after it emits the file. A surface entity is regenerated when the file holds the neutral surface projected from it; the writer declares it dropped when it withholds that surface, as it withholds an analytic surface (Types 192 to 198) on no face and a support surface with no written owner. A Type 123 direction is regenerated, in its `directions` record and its entity, when a written analytic surface (Types 190 to 198) names it as an axis or reference direction, and dropped otherwise. A curve entity, Type 106 included except Forms 1 to 3, is regenerated when the file holds a neutral curve projected from it. It is dropped when the writer withholds each such curve, as it withholds a support curve with no written owner. A Type 106 form with no neutral curve, such as a witness line, a centerline or a section line, is dropped in its entity and its `copious_data` record. A Type 116 point is regenerated when the file holds its neutral point or a written analytic surface names it as its location, and Type 106 Forms 1 to 3 when the file holds a neutral point of their tuples. Otherwise each is dropped: the location of withheld analytic surfaces, a point whose neutral point the writer withholds, as it withholds a support point with no written owner, and a point with no neutral point. A Type 124 transformation is regenerated when an entity the writer keeps names it, directly or through another kept transformation, and dropped in its entity and its `transformations` record otherwise. A model with no neutral faces gets no trimmed surface, B-rep shell or solid, so the writer declares its native topology entities (Types 141 to 144, 186 and 502 to 514), `manifold_solids` and `boundary_vertex_sewing` dropped. A Directory or Parameter card in `cards` takes the disposition of the entity that holds it, and a card of no typed entity is dropped. The writer writes its own Start text, so the Start section cards are dropped, and it regenerates the Global and Terminate sections. The wrapper lists each dropped record by id.
+**Known.** The semantic writer declares the native arenas it regenerates; the export wrapper charges `export:native.records-omitted` with the record count of every other arena (CADIR §3.2). A record that failed typing is a given-up part: the wrapper does not charge its `unknowns` stub, and the writer declares its cards dropped as cards of no typed entity. The writer declares each native entity record after it emits the file. A surface entity is regenerated when the file holds the neutral surface projected from it; the writer declares it dropped when it withholds that surface, as it withholds an analytic surface (Types 192 to 198) on no face and a support surface with no written owner. A Type 123 direction is regenerated, in its `directions` record and its entity, when a written analytic surface (Types 190 to 198) names it as an axis or reference direction, and dropped otherwise. A curve entity, Type 106 included except Forms 1 to 3, is regenerated when the file holds a neutral curve projected from it. It is dropped when the writer withholds each such curve, as it withholds a support curve with no written owner. A Type 106 form with no neutral curve, such as a witness line, a centerline or a section line, is dropped in its entity and its `copious_data` record. A Type 116 point is regenerated when the file holds its neutral point or a written analytic surface names it as its location, and Type 106 Forms 1 to 3 when the file holds a neutral point of their tuples. Otherwise each is dropped: the location of withheld analytic surfaces, a point whose neutral point the writer withholds, as it withholds a support point with no written owner, and a point with no neutral point. A Type 124 transformation is regenerated when an entity the writer keeps names it, directly or through another kept transformation, and dropped in its entity and its `transformations` record otherwise. A model with no neutral faces gets no trimmed surface, B-rep shell or solid, so the writer declares its native topology entities (Types 141 to 144, 186 and 502 to 514), `manifold_solids` and `boundary_vertex_sewing` dropped. A Directory or Parameter card in `cards` takes the disposition of the entity that holds it, and a card of no typed entity is dropped. The writer writes its own Start text, so the Start section cards are dropped, and it regenerates the Global and Terminate sections. The wrapper lists by id each record it drops from an arena that the writer regenerates.
 
 **Need.** A complete arena inventory must establish the regenerated set and the omitted set.
 
@@ -171,6 +171,14 @@ from a conformant file.
 
 **Need.** Body presentation variants must establish the encoding for each case or the refusal condition.
 
+### NUR-02. Type 128 closure flags that the boundary controls do not decide
+
+**Question.** What closure flag must the writer state for a Type 128 entity whose boundary curves the decoder's control comparison cannot decide?
+
+**Known.** The writer states `PROP1` and `PROP2` with the decoder rule `surface_boundary_is_closed` (`entities/surfaces.rs`). That rule gives no decision where it cannot form exact homogeneous Bezier controls of both boundary curves over the same spans: for example, where a normalized boundary control has no finite nonzero homogeneous form, where the boundary extraction runs out of evaluation work, or where the stated range or resolution is not usable. The writer then evaluates the two boundary curves at both ends and the midpoint of the other range. It states the surface open if the two points of one sample lie farther apart than the Global minimum resolution, and closed if the points of each sample lie within it (`writer.spline-claim-sampled`). Where no sample parts and a sample has no evaluated finite point, the writer states the periodic flag of that direction (`writer.spline-claim-assumed`). Three meeting samples do not prove that the boundaries coincide (`undecided_closure`, `writer.rs`).
+
+**Need.** An exact comparison that admits these controls, or a decision that the flag of such a surface is informational, must replace the sampled rule.
+
 ### ENC-01. Encode golden target coverage
 
 **Question.** What pins writer output for targets other than IGES 5.3?
@@ -178,3 +186,11 @@ from a conformant file.
 **Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:81-90`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
+
+### FLS-01. Flash target plane
+
+**Question.** Which placement of a Type 125 Form 0 target counts as lying in the flash definition plane?
+
+**Known.** IGES 5.3 §4.22 states that the defining entity is a closed area in the definition space of the flash. `iges.md` states the closure test per target type. The decoder does not compare the target's Z values or its Directory transformation with the `ZT=0` plane of the reference point.
+
+**Need.** A statement of the plane test, with the tolerance, must establish whether a closed target outside `ZT=0` charges `iges/presentation.display-data-not-projected`.

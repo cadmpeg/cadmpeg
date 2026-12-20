@@ -339,7 +339,7 @@ features = 7
 design_errors = 0
 
 ["timeline_group_suppressed.f3d"]
-features = 7
+features = 6
 design_errors = 0
 
 ["timeline_marker_after_occurrence.f3d"]

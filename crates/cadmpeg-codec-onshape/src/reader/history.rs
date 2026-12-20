@@ -15,6 +15,8 @@ use super::{id, Mapping};
 pub(super) struct OffsetPlane {
     pub(super) support: SketchFrame,
     pub(super) distance: Length,
+    /// The in-plane axis is taken from a sketch on the plane, not from the support.
+    pub(super) axis_assumed: bool,
 }
 
 /// The bodies a feature makes, by the identities of the stored states.
@@ -39,7 +41,7 @@ impl History {
     pub(super) fn variables(&self) -> impl Iterator<Item = &Parameter> {
         self.parameters
             .iter()
-            .filter(|parameter| parameter.owner.is_none())
+            .filter(|parameter| parameter.is_active_variable())
     }
 
     /// Leaves every variable in force without a read binding.

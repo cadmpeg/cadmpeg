@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::HashMap;
 use super::{
     bounded_pcurve_range, close_radial_rings, edge_endpoint_uses, is_identity,
     normalize_occt_curve_range, normalize_pcurve_parameter_range, occurrence_label,
@@ -21,7 +22,6 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{Codec, DecodeOptions};
-use std::collections::HashMap;
 use std::io::Cursor;
 
 const EPS_RANGE_PAD: f64 = 1.0e-11;
@@ -1062,9 +1062,7 @@ Co 1001000 +2 0 *
         Some(0.25)
     );
     let namespace = result.ir().native.namespace("fcstd").expect("native");
-    let census = namespace
-        .arena_as::<crate::native::CarrierCensusRecord>("carrier_census")
-        .expect("carrier census");
+    let census = crate::test_support::carrier_census(result.ir());
     assert_eq!(census.len(), 1);
     assert_eq!(census[0].topology_version, 1);
     assert_eq!(census[0].curves_2d["line"], 3);
@@ -1174,6 +1172,55 @@ So 1001000 +2 0 *
         "{:#?}",
         validation.findings
     );
+}
+
+#[test]
+pub(crate) fn keeps_a_seam_face_whose_two_pcurves_coincide_with_a_loss() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 0 1
+1 0 0 0 1
+Curves 1
+1 1 0 0 0 0 1
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 2
+2 0 0 0 0 0 1 1 0 0 0 1 0 1
+1 0 0 5 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 1 0 0 0 0 1001000 *
+Ve 0.001 1 0 1 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 3 1 2 C0 1 0 0 1 0 1001000 +9 0 -8 0 *
+Wi 1001000 +7 0 -7 0 *
+Fa 0 0.001 1 0 1001000 +6 0 *
+Fa 0 0.001 2 0 1001000 *
+Sh 1001000 +5 0 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let bytes = archive_entries(&[("Document.xml", document.as_bytes()), ("Shape.brp", brep)]);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("zero-area seam face");
+    assert_eq!(result.ir().geometry.faces.len(), 2);
+    assert_eq!(result.ir().geometry.coedges.len(), 2);
+    let code = crate::loss::FreecadLossCode::TopologyZeroAreaSeamFace
+        .note("")
+        .code;
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == code)
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("face shape 5 "));
 }
 
 #[test]

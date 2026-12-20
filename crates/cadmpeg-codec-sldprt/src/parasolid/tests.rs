@@ -262,7 +262,10 @@ fn parasolid_stream_header_is_parsed() {
     let f = synthetic_sldprt();
     let scan = crate::test_support::container::scan(&f);
     let site = container::select_active_parasolid_site(&scan).expect("active parasolid");
-    assert_eq!(site.header.schema.value(), "SCH_SW_33103_11000");
+    assert_eq!(
+        site.header.schema.value(),
+        crate::test_support::parasolid::BODY_SCHEMA
+    );
     assert!(site.header.description.contains("partition"));
     let container::Section::Block(block) = site.section else {
         panic!("synthetic native block selected as compound stream");
@@ -495,10 +498,10 @@ fn parasolid_does_not_split_at_an_unframed_interior_signature() {
 fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     let description = b"boundary_polyline mesh";
     let schema = b"SCH_3201255_32001_13006";
-    let mut stream = b"PS\0\0".to_vec();
-    stream.extend(u16::try_from(description.len()).unwrap().to_be_bytes());
+    let mut stream = b"PS".to_vec();
+    stream.extend(u32::try_from(description.len()).unwrap().to_be_bytes());
     stream.extend(description);
-    stream.push(u8::try_from(schema.len()).unwrap());
+    stream.extend(u32::try_from(schema.len()).unwrap().to_be_bytes());
     stream.extend(schema);
     stream.extend([0xff, 0xff, 0xff, 0xff, 0x00, 0x22]);
     stream.extend(6u32.to_be_bytes());
@@ -515,7 +518,7 @@ fn unframed_finite_xyz_pattern_does_not_supply_construction_controls() {
     )
     .unwrap();
     assert!(
-        crate::parasolid::control_vertices::control_vertices(&ctx, &stream, &header)
+        crate::parasolid::control_vertices::construction_curve(&ctx, &stream, &header)
             .unwrap()
             .is_none()
     );
@@ -561,7 +564,7 @@ fn stream_header_states_no_stream_for_truncated_framing() {
         );
     }
     let mut overrun = valid.clone();
-    overrun[4..6].copy_from_slice(&u16::MAX.to_be_bytes());
+    overrun[2..6].copy_from_slice(&u32::MAX.to_be_bytes());
     assert!(crate::parasolid::stream_header(&overrun).unwrap().is_none());
     let schema_at = valid
         .windows(4)
@@ -614,4 +617,58 @@ fn an_empty_wrapper_holds_no_stream_and_no_unread_member() {
     let extracted = crate::parasolid::extract_streams_with_offsets(&payload, &ctx).unwrap();
     assert!(extracted.streams.is_empty());
     assert!(extracted.unread.is_empty(), "{:?}", extracted.unread);
+}
+
+#[test]
+fn mesh_file_stream_pairs_with_preceding_body_stream() {
+    let partition = parasolid_payload(
+        ": TRANSMIT FILE (partition) node sequence",
+        "SCH_SW_33103_11000",
+    );
+    let mesh_file = parasolid_payload(": MESH FILE created by modeller", "SCH_SW_33103_11000");
+    let next_partition = parasolid_payload(
+        ": TRANSMIT FILE (partition) node sequence",
+        "SCH_SW_33103_11000",
+    );
+    let next_mesh = parasolid_payload(": MESH FILE created by second", "SCH_SW_33103_11000");
+
+    let mut payload = partition.clone();
+    let mesh_at = payload.len();
+    payload.extend_from_slice(&mesh_file);
+    let next_at = payload.len();
+    payload.extend_from_slice(&next_partition);
+    let next_mesh_at = payload.len();
+    payload.extend_from_slice(&next_mesh);
+
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(&payload, &arena, &DecodePolicy::service()).unwrap();
+    let streams = crate::parasolid::extract_streams_with_offsets(&payload, &ctx)
+        .unwrap()
+        .streams;
+    assert_eq!(streams.len(), 4);
+    assert!(crate::parasolid::is_body_stream(&streams[0].header));
+    assert!(!crate::parasolid::is_mesh_file_stream(&streams[0].header));
+    assert!(!crate::parasolid::is_body_stream(&streams[1].header));
+    assert!(crate::parasolid::is_mesh_file_stream(&streams[1].header));
+
+    assert_eq!(
+        crate::parasolid::following_mesh_file(&streams, streams[0].offset),
+        Some(streams[1].payload.as_slice())
+    );
+    assert_eq!(
+        crate::parasolid::following_mesh_file(&streams, next_at),
+        Some(streams[3].payload.as_slice())
+    );
+    assert!(next_mesh_at > next_at && mesh_at > 0);
+
+    // Stopping at the next body stream prevents pairing past a stream without its own mesh file.
+    let no_mesh_slice = [&streams[0], &streams[2], &streams[3]]
+        .into_iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        crate::parasolid::following_mesh_file(&no_mesh_slice, streams[0].offset),
+        None
+    );
 }

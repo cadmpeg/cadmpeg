@@ -25,7 +25,7 @@ use crate::history::insert_only_active_record_count;
 use crate::history::materialize_record_table;
 use crate::history::profile_face_groups::profile_face_group_cardinality_candidates;
 use crate::history::selection::bind_edge_identity_history;
-use crate::history::selection::bind_hole_selection_history;
+use crate::history::selection::bind_selection_history;
 use crate::history::selection::complete_compact_edge_treatment_deletions;
 use crate::history::selection::entity_selection_face_candidates;
 use crate::history::selection::per_history_identities;
@@ -252,6 +252,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         primary_identity_offset: 0,
         secondary: None,
         historical_face_candidates: Vec::new(),
+        placement_face_slot: None,
         next_record_index: 104,
         next_byte_offset: 0,
     };
@@ -272,6 +273,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
             offset: 0,
         }],
         face_selection: Some(face_selection),
+        plane_selection: None,
         locations: Vec::new(),
     };
     let mut scope = crate::records::feature::scope::DesignParameterScope::empty(
@@ -283,7 +285,7 @@ fn hole_face_selection_history_binds_the_unique_persistent_face() {
         slot.point = Some(construction);
     }
 
-    bind_hole_selection_history(std::slice::from_mut(&mut scope), &[history]);
+    bind_selection_history(&mut [], std::slice::from_mut(&mut scope), &[history]);
 
     assert_eq!(
         scope
@@ -1272,7 +1274,7 @@ fn qualified_history_marker_remains_an_archived_record() {
         HashMap::from([(2, framed)]),
     )
     .expect("qualified history marker is an archived record");
-    let record = archive.get(&2).expect("marker revision is retained");
+    let record = archive.get(2).expect("marker revision is retained");
     assert_eq!(record.name, "body");
     assert_eq!(record.index, 1);
     assert!(record.tokens.contains(&cadmpeg_asm::sab::Token::Ref(1)));
@@ -1311,7 +1313,7 @@ fn reverse_history_builds_complete_entity_version_maps() {
                             (Some(old), Some(new)) => AsmEntityChangeKind::Update { old, new },
                             (None, Some(new)) => AsmEntityChangeKind::Insert { new },
                             (Some(old), None) => AsmEntityChangeKind::Delete { old },
-                            (None, None) => unreachable!(),
+                            (None, None) => panic!("unexpected branch"),
                         },
                     }],
                 }],
@@ -1532,6 +1534,141 @@ fn grouped_face_reference_selects_one_changed_topology_face() {
         grouped_reference_face_candidate(&trailing, &topology, &HashSet::from([10])),
         None
     );
+}
+
+#[test]
+fn edge_identity_history_ignores_nested_record_and_group_identity_collisions() {
+    use crate::history_records::{AsmDeltaState, AsmHistoricalTopology};
+    use crate::records::{
+        feature::scope::DesignParameterScope,
+        topology::{
+            construction::DesignConstructionOperandIdentity,
+            edge_identity::DesignEdgeIdentityOperand,
+        },
+    };
+    use cadmpeg_core::serde_erase::json as json_wire;
+
+    let scope: DesignParameterScope = json_wire::from_value(cadmpeg_core::json!({
+        "id": "f3d:test:scope",
+        "byte_offset": 0,
+        "class_tag": "300",
+        "record_index": 1,
+        "frame_length": 200,
+        "kind": "Fillet",
+        "kind_offset": 32,
+        "feature_ordinal": 1,
+        "feature_ordinal_offset": 128,
+        "history_state_id": 8,
+        "history_state_id_offset": 24,
+        "previous_history_state_id": 7,
+        "previous_history_state_id_offset": 158,
+        "reference_count_offset": 9,
+        "reference_members": [2],
+        "reference_member_offsets": [14],
+        "paired_class_tag": "261",
+        "paired_byte_offset": 200
+    }))
+    .unwrap();
+    let operand = |record_index: u32, local_id: u64| {
+        json_wire::from_value::<DesignEdgeIdentityOperand>(cadmpeg_core::json!({
+            "id": format!("f3d:test:identity#{record_index}"),
+            "scope_record_index": 1,
+            "group_record_index": 2,
+            "group_member_ordinal": 0,
+            "record_index": record_index,
+            "byte_offset": 0,
+            "class_tag": "277",
+            "compact_layout": true,
+            "local_id": local_id,
+            "local_id_offset": 23,
+            "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+            "asset_id_offset": 41,
+            "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+            "context_id_offset": 117
+        }))
+        .unwrap()
+    };
+    let group_identity: DesignConstructionOperandIdentity =
+        json_wire::from_value(cadmpeg_core::json!({
+            "id": "f3d:test:group-identity#50",
+            "group_record_index": 2,
+            "wrapper_record_indices": [50],
+            "wrapper_byte_offsets": [500],
+            "wrapper_class_tags": ["287"],
+            "following_record_index": 51,
+            "following_byte_offset": 524,
+            "following_class_tag": "378",
+            "persistent_identity": {
+                "local_id": 19,
+                "local_id_offset": 545,
+                "asset_id": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                "asset_id_offset": 557,
+                "context_id": "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e",
+                "context_id_offset": 633,
+                "tail_slot_present": false,
+                "tail_slot_offset": 709,
+                "next_record_index": 52,
+                "next_byte_offset": 724
+            }
+        }))
+        .unwrap();
+    let state = |state_id, edges, next_ref| {
+        (
+            AsmDeltaState {
+                id: format!("history:state#{state_id}"),
+                parent: "history".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(AsmHistoricalTopology {
+                edges,
+                ..AsmHistoricalTopology::default()
+            }),
+            Vec::new(),
+        )
+    };
+    // Current state still holds surviving edge 25 while deleting edge 19.
+    let history = crate::test_support::history::history(
+        "history".into(),
+        0,
+        None,
+        false,
+        vec![
+            state(8, vec![25], Some(7)),
+            state(7, vec![13, 19, 25], None),
+        ],
+    );
+    let mut operands = vec![
+        // Nested record index `10 + 3 == 13` must not collide with ASM edge 13.
+        operand(10, 13),
+        // Non-nested local_id matching surviving edge 25 (not deleted in transition) stays None.
+        operand(100, 25),
+        // Non-nested local_id matching deleted edge 19 resolves cleanly.
+        operand(200, 19),
+    ];
+    bind_edge_identity_history(
+        &mut operands,
+        &[group_identity],
+        &[scope],
+        crate::history::binding_histories::BindingHistories::Shared(std::slice::from_ref(&history)),
+        &HashMap::from([("f3d:test:scope".into(), history.id.clone())]),
+        &HashSet::new(),
+    );
+    assert!(operands[0].historical.is_none());
+    assert_eq!(operands[0].resolved_edge_slot, None);
+    assert!(operands[1].historical.is_some());
+    assert_eq!(operands[1].resolved_edge_slot, None);
+    assert_eq!(operands[2].resolved_edge_slot, Some(19));
 }
 
 mod extrude_profile;

@@ -50,7 +50,7 @@ fn reverse(ir: &mut CadIr) {
 /// the profile normal.
 fn travel(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(matches!(
         extrude.direction,

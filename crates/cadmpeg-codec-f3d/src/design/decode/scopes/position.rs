@@ -1,9 +1,9 @@
 use super::assembly_operand_paths::{exact_position_operand_path, StreamTypes};
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::{
     captured_position_matrix as matrix, captured_position_prefix as prefix,
     captured_position_row as row, captured_position_suffix as suffix, captured_position_v4 as v4,
 };
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::position::{DesignCapturedPosition, DesignCapturedPositions};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;

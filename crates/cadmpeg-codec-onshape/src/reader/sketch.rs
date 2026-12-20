@@ -69,6 +69,7 @@ pub(super) fn frame(
         .get("queryString")
         .and_then(Value::as_str)
         .is_some_and(|s| s.contains("qCompressed("))
+        || compressed::is_plain_dummy(query)
     {
         let resolved = compressed::resolved(query)?;
         if resolved.get("queryType").and_then(Value::as_str) == Some("CAP_FACE") {
@@ -111,6 +112,12 @@ pub(super) fn frame(
         .filter(|native| deterministic.is_none() || datum(native).is_ok())
     {
         feature_id.to_owned()
+    } else if let Some(plane) = query
+        .get("queryString")
+        .and_then(Value::as_str)
+        .and_then(dummy_plane_operation)
+    {
+        plane
     } else if deterministic.is_some() {
         return face_frame();
     } else {
@@ -148,6 +155,49 @@ pub(super) fn frame(
     } else {
         Ok(support)
     }
+}
+
+/// The plane feature named by `dummyQuery(id+"<feature>.planeOp",EntityType.FACE)`.
+pub(super) fn dummy_plane_operation(query: &str) -> Option<String> {
+    let compact = query
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>();
+    let body = compact
+        .trim_end_matches(';')
+        .strip_prefix("query=")
+        .unwrap_or(&compact)
+        .strip_prefix("dummyQuery(id+\"")?
+        .strip_suffix("\",EntityType.FACE)")?;
+    let feature = body.strip_suffix(".planeOp")?;
+    (!feature.is_empty() && !feature.contains('"')).then(|| feature.to_owned())
+}
+
+/// The plane feature that a sketch's `sketchPlane` query names, when it names one.
+pub(super) fn plane_feature(sketch: &Value) -> Option<String> {
+    let [query] = queries(sketch, "sketchPlane").ok()? else {
+        return None;
+    };
+    let text = query.get("queryString").and_then(Value::as_str);
+    if text.is_some_and(|s| s.contains("qCompressed(")) {
+        let resolved = compressed::resolved(query).ok()?;
+        let [operation] = rows(&resolved, "operationId").ok()? else {
+            return None;
+        };
+        return operation
+            .as_str()?
+            .strip_suffix(".planeOp")
+            .map(str::to_owned);
+    }
+    query
+        .get("featureId")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| text.and_then(dummy_plane_operation))
+}
+
+pub(super) fn stored_attachment(plane: &Value) -> Mapping<Value> {
+    stored_frame(&json!({"plane": plane}))
 }
 
 pub(super) fn built_in_frame(feature: &Value) -> bool {
@@ -228,6 +278,13 @@ fn point(u: f64, v: f64) -> Point2 {
     Point2 { u, v }
 }
 
+fn text_field<'a>(entity: &'a Value, key: &str) -> Mapping<&'a str> {
+    if entity.get(key).is_some() {
+        return text(entity, key);
+    }
+    text(parameter(entity, key)?, "value")
+}
+
 pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
     if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchPoint-158") {
         return Ok(SolvedGeometry::Point {
@@ -235,6 +292,62 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 coordinate(entity, "x")? * 1000.0,
                 coordinate(entity, "y")? * 1000.0,
             ),
+        });
+    }
+    if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchTextEntity-1761") {
+        use cadmpeg_core::text::NonBlankString;
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::ops::sketch::TextContent;
+        use cadmpeg_ir::scalar::{Angle, Length};
+        let content =
+            NonBlankString::new(text_field(entity, "text")?).ok_or("the sketch text is blank")?;
+        let font = (entity.get("fontName").is_some() || parameter(entity, "fontName").is_ok())
+            .then(|| {
+                NonBlankString::new(text_field(entity, "fontName")?)
+                    .ok_or_else(|| "the sketch font is blank".to_owned())
+            })
+            .transpose()?;
+        let height = entity
+            .get("ascent")
+            .map(|_| {
+                Length::new(number(entity, "ascent")? * 1000.0)
+                    .map(Dimension::Literal)
+                    .ok_or_else(|| "the sketch text height is invalid".to_owned())
+            })
+            .transpose()?;
+        let angle = if entity.get("baselineDirectionX").is_some()
+            || entity.get("baselineDirectionY").is_some()
+        {
+            let x = coordinate(entity, "baselineDirectionX")?;
+            let y = coordinate(entity, "baselineDirectionY")?;
+            if x == 0.0 && y == 0.0 {
+                return Err("the sketch text baseline has no direction".into());
+            }
+            Some(Dimension::Literal(
+                Angle::new(y.atan2(x)).ok_or("the sketch text angle is invalid")?,
+            ))
+        } else {
+            None
+        };
+        return Ok(SolvedGeometry::Text {
+            anchor: point(
+                coordinate(entity, "baselineStartX")? * 1000.0,
+                coordinate(entity, "baselineStartY")? * 1000.0,
+            ),
+            content: TextContent {
+                content,
+                font,
+                height,
+                angle,
+                width_factor: None,
+                horizontal: None,
+                vertical: None,
+                horizontal_box: None,
+                vertical_box: None,
+                tracking: None,
+                oblique: None,
+                filled: None,
+            },
         });
     }
     let geometry = entity
@@ -517,6 +630,67 @@ pub(super) fn map(
                 record::native_geometry(&reason)
             }
         };
+        if matches!(geometry, SolvedGeometry::Text { .. }) {
+            report.push_coded(native, crate::loss::OnshapeLossCode::SketchTextAssumed,
+                "sketch text uses metres for ascent, ascent as cap height, the baseline vector as the text direction, and fontName as the font");
+            for key in ["parameters", "controlBoxIds"] {
+                if entity.get(key).is_some_and(|value| {
+                    !value.is_null() && value.as_array().is_none_or(|rows| !rows.is_empty())
+                }) {
+                    report.push_coded(
+                        native,
+                        crate::loss::OnshapeLossCode::DesignParameterUnprojected,
+                        format!(
+                            "sketch text {native_entity} field {key} has no projected design field"
+                        ),
+                    );
+                }
+            }
+        }
+        if matches!(geometry, SolvedGeometry::Text { .. })
+            && optional_rows(feature, "constraints")?
+                .iter()
+                .any(|constraint| {
+                    optional_rows(constraint, "parameters").is_ok_and(|parameters| {
+                        parameters.iter().any(|parameter| {
+                            parameter.get("value").and_then(Value::as_str)
+                                == Some(format!("{native_entity}.sketch_text.baseline").as_str())
+                        })
+                    })
+                })
+        {
+            let x = coordinate(entity, "baselineStartX")?;
+            let y = coordinate(entity, "baselineStartY")?;
+            let dx = coordinate(entity, "baselineDirectionX")?;
+            let dy = coordinate(entity, "baselineDirectionY")?;
+            if dx != 0.0 || dy != 0.0 {
+                let baseline = format!("{native_entity}.sketch_text.baseline");
+                let baseline_id = record::mint_entity(native, &baseline)?;
+                if loci
+                    .insert(
+                        baseline,
+                        Locus {
+                            kind: LocusKind::Entity,
+                            entity: baseline_id.clone(),
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err("sketch entity ids repeat".into());
+                }
+                report.push_coded(native, crate::loss::OnshapeLossCode::SketchTextBaselineUnlinked,
+                    format!("text {native_entity} baseline keeps its solved line; the link from text direction and anchor to baseline geometry is severed"));
+                entities.push(SolvedEntity {
+                    id: baseline_id,
+                    construction: true,
+                    endpoint_refs: Vec::new(),
+                    geometry: SolvedGeometry::Line {
+                        start: point(x * 1000.0, y * 1000.0),
+                        end: point((x + dx) * 1000.0, (y + dy) * 1000.0),
+                    },
+                });
+            }
+        }
         entities.push(SolvedEntity {
             id: entity_id,
             construction: super::boolean_field(entity, "isConstruction")?,

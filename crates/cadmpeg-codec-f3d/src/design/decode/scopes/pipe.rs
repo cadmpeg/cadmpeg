@@ -7,11 +7,11 @@ use crate::container::ContainerScan;
 use crate::design::decode::meta::{
     metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::design_segment;
 use crate::layout::fixed_pipe_operation_prefix as compact;
 use crate::layout::legacy_pipe_operation_prefix as legacy;
 use crate::layout::pipe_section_frame as section_frame;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::decal::DesignRecordHeader;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::path_features::pipe::{self, PipeIndex};

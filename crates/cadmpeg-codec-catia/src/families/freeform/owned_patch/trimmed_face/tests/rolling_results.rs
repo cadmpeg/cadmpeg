@@ -218,3 +218,50 @@ fn cached_extended_rolling_results_report_replaced_positive_lower_limit() {
     })
     .expect("cached extended support remains available");
 }
+
+fn nested_offset_stream(inner_radius: f64) -> Vec<u8> {
+    let mut bytes = jet(1.0, 0.0);
+    bytes.extend(jet(inner_radius, 0.0));
+    bytes.extend(jet(1.5, 0.0));
+    construction(&mut bytes, 13, 1.0);
+    for distance in [-0.25_f64, 0.25] {
+        let mut p = vec![13, 5];
+        p.extend(distance.to_le_bytes());
+        p.push(0x19);
+        for value in [0.0_f64, 1.0, 0.0, 2.0] {
+            p.extend(value.to_le_bytes());
+        }
+        frame(&mut bytes, 0x30, &p);
+    }
+    bytes
+}
+
+#[test]
+fn nested_rolling_offsets_corroborate_each_result_radius() {
+    let bytes = nested_offset_stream(1.25);
+    with_carrier(&bytes, 5, false, |carrier, notes| {
+        assert!(notes.iter().any(|note| note.code
+            == crate::loss::CatiaLossCode::GeometryRollingOffsetReadingInferred.kind()));
+        let r = 1.5 * std::f64::consts::FRAC_1_SQRT_2;
+        for u in [0.0, 0.5, 1.0] {
+            let point = carrier
+                .evaluate(carrier.point([u, 1.0]))
+                .expect("result point");
+            assert!(point.distance(Point3::new(r, r, u)) < 1e-10);
+        }
+    })
+    .expect("corroborated per-layer radius");
+}
+
+#[test]
+fn nested_rolling_offsets_reject_uncorroborated_results_and_support_cycles() {
+    assert!(with_carrier(&nested_offset_stream(1.4), 5, false, |_, _| ()).is_none());
+    let mut wrong = nested_offset_stream(1.25);
+    let records = consolidated_records(&wrong);
+    wrong[records[1].range().expect("inner result").start + 2] = 0x31;
+    assert!(with_carrier(&wrong, 5, false, |_, _| ()).is_none());
+    let mut cycle = nested_offset_stream(1.25);
+    let records = consolidated_records(&cycle);
+    cycle[records[4].payload().expect("inner offset").start + 1] = 1;
+    assert!(with_carrier(&cycle, 5, false, |_, _| ()).is_none());
+}

@@ -66,6 +66,7 @@ const EXPECTED_FORMATS: &[&str] = &[
     "inventor",
     "ironcad",
     "nx",
+    "parasolid",
     "protein",
     "rhino",
     "sldprt",

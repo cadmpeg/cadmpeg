@@ -242,7 +242,7 @@ fn decoded_extrude(decoded: &CadIr) -> &cadmpeg_ir::design::feature::Feature {
 /// Resolve the end of the decoded one-sided span through its design parameter.
 fn decoded_depth(decoded: &CadIr) -> f64 {
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let Some(Span::Between { start, end }) = &extrude.span else {
         panic!("one-sided span: {:?}", extrude.span)
@@ -282,7 +282,7 @@ fn the_extrude_replaces_the_base_feature() {
         report.losses
     );
     let FeatureOperation::Extrude(extrude) = &decoded_extrude(&decoded).definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(
         matches!(extrude.profile.picks, Picks::Named(_)),
@@ -962,6 +962,7 @@ fn a_symmetric_extrude_is_written_in_the_base_feature() {
     let span = Span::Symmetric {
         amount: Some(Dimension::Parameter(parameter_id("d1"))),
         measure: Some(SymmetricMeasure::Total),
+        limit: None,
     };
     let (report, decoded) = write(&sketch_and_extrude(span, false));
     assert_eq!(kinds(&decoded), ["sketch", "base"]);
@@ -1059,6 +1060,7 @@ fn whole(sketch: &SketchId) -> Selection<Ordered> {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .expect("one pick"),
         ),
@@ -1130,7 +1132,8 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
         mirrored: sketch.mirrored,
     };
     let arrangement = Arrangement::new(&entities, sketch.sketch)?;
-    Ok(profile(&planned, &arrangement, &whole(sketch.sketch))?.loops)
+    let regions = arrangement.taken(&whole(sketch.sketch))?;
+    Ok(profile(&planned, &arrangement, &regions)?.loops)
 }
 
 /// The one loop of `sketch`'s profile.

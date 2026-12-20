@@ -21,7 +21,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::ops::sketch::{
-    Contact, DefiningRole, EntityDefinition, Operand, Planar, PlanarCurve, Sketch,
+    Contact, DefiningRole, EntityDefinition, EntityForm, Operand, Planar, PlanarCurve, Sketch,
     SketchConstraint, SketchEntity, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::regions::Arrangements;
@@ -858,6 +858,18 @@ impl Frame {
     }
 }
 
+/// The curve that the writer stores for `entity`: its free curve, or the
+/// solved curve of a derivation.
+fn written_curve(entity: &SketchEntity<Planar>) -> Option<&PlanarCurve> {
+    match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { form, solved } if matches!(**form, EntityForm::Derived(_)) => {
+            solved.as_ref()
+        }
+        EntityDefinition::Defined { .. } => None,
+    }
+}
+
 /// The omitted content of one sketch, by reason.
 #[derive(Default)]
 struct Notes {
@@ -964,28 +976,33 @@ impl<'a> PlannedSketch<'a> {
         let origin = frame.origin[0].hypot(frame.origin[1]) <= tolerance;
         let mut written = HashMap::<&SketchEntityId, Entity>::new();
         for entity in &entities {
-            if let EntityDefinition::Free(PlanarCurve::Point(point)) = &entity.definition {
+            if let Some(PlanarCurve::Point(point)) = written_curve(entity) {
                 let point = point.get();
                 written.insert(&entity.id, Entity::Point(planned.points.len()));
                 planned.points.push(frame.point(point.u, point.v));
             }
         }
         for entity in &entities {
-            match &entity.definition {
-                EntityDefinition::Free(PlanarCurve::Point(_)) => {}
-                EntityDefinition::Free(curve) => {
-                    match planned.curve(curve, &entity.id, &entities, &written, frame) {
-                        Ok(geometry) => {
-                            written.insert(&entity.id, Entity::Curve(planned.curves.len()));
-                            planned.curves.push(PlannedCurve {
-                                geometry,
-                                construction: entity.construction == Some(true),
-                            });
-                        }
-                        Err(reason) => notes.omit(entity.id.to_string(), reason),
+            let curve = written_curve(entity);
+            if curve.is_some() && matches!(entity.definition, EntityDefinition::Defined { .. }) {
+                notes.omit(
+                    format!("{}'s derivation", entity.id),
+                    "the writer stores no derivation record, so it writes the solved curve of a derived entity as free geometry",
+                );
+            }
+            match curve {
+                Some(PlanarCurve::Point(_)) => {}
+                Some(curve) => match planned.curve(curve, &entity.id, &entities, &written, frame) {
+                    Ok(geometry) => {
+                        written.insert(&entity.id, Entity::Curve(planned.curves.len()));
+                        planned.curves.push(PlannedCurve {
+                            geometry,
+                            construction: entity.construction == Some(true),
+                        });
                     }
-                }
-                EntityDefinition::Defined { .. } => {
+                    Err(reason) => notes.omit(entity.id.to_string(), reason),
+                },
+                None => {
                     notes.omit(
                         entity.id.to_string(),
                         "Fusion stores no defining form of a sketch entity",
@@ -1337,7 +1354,7 @@ fn relations<'a>(
         | SketchRelation::Length { .. } => {
             return dimensions::candidate(constraint, &member, geometry).map(Written::Dimension)
         }
-        SketchRelation::Fixed { .. } => Err("Fusion stores no fix relation"),
+        SketchRelation::Fixed { .. } => Err("the writer writes no fixed sketch entity"),
         SketchRelation::EqualDistance { .. }
         | SketchRelation::Offset(_)
         | SketchRelation::Pattern(_)

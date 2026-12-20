@@ -251,7 +251,7 @@ mod tests {
         let reason = refusal_of(&other_marker).expect("marker 3 is refused");
         assert!(reason.contains("marker 3, 10 slot(s)"));
 
-        for version in [10, 13] {
+        for version in [10, 12, 13] {
             let old = test_feature_at(version, 100, 10, &[(1, 10), (8, 11)]);
             let reason = refusal_of(&old).expect("a version before 14 is refused");
             assert!(reason.contains(&format!("segment major version {version};")));

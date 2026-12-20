@@ -42,12 +42,12 @@ pub struct FormatId(cadmpeg_core::text::StaticCodecId);
 
 impl FormatId {
     /// Builds the format id for a registry namespace word, which is a codec
-    /// id (§2.2). In a constant, text of another form fails compilation.
+    /// id (§2.2), returning `None` for any other text.
     #[must_use]
-    pub const fn new(namespace: &'static str) -> Self {
+    pub const fn parse_static(namespace: &'static str) -> Option<Self> {
         match cadmpeg_core::text::StaticCodecId::new(namespace) {
-            Some(id) => Self(id),
-            None => panic!("a format id is a codec id"),
+            Some(id) => Some(Self(id)),
+            None => None,
         }
     }
 
@@ -55,6 +55,12 @@ impl FormatId {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         self.0.as_str()
+    }
+
+    /// The namespace used to select native records for this format.
+    #[must_use]
+    pub const fn static_codec_id(self) -> cadmpeg_core::text::StaticCodecId {
+        self.0
     }
 
     /// The registry namespace word as a codec id.
@@ -68,6 +74,23 @@ impl fmt::Display for FormatId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.pad(self.0.as_str())
     }
+}
+
+/// Build a checked [`FormatId`] from a constant.
+///
+/// ```compile_fail
+/// let _ = cadmpeg_ir::format_id!("Step");
+/// ```
+#[macro_export]
+macro_rules! format_id {
+    ($id:expr) => {{
+        const STATIC_FORMAT_ID: $crate::codec::FormatId =
+            match $crate::codec::FormatId::parse_static($id) {
+                Some(id) => id,
+                None => panic!("a format id is a codec id"),
+            };
+        STATIC_FORMAT_ID
+    }};
 }
 
 /// How confident a codec is that it can handle a given byte prefix.
@@ -355,7 +378,7 @@ impl DecodeResult {
             };
             return Err(DecodeFailure::StrictRejected { rejection });
         }
-        crate::one_zero::OneZero::one_zero(&mut result.ir);
+        crate::one_zero::one_zero_ir(&mut result.ir);
         Ok(result)
     }
 
@@ -894,7 +917,7 @@ mod sealed {
 ///
 /// struct Rogue;
 /// impl CodecBackend for Rogue {
-///     const FORMAT: FormatId = FormatId::new("rogue");
+///     const FORMAT: FormatId = cadmpeg_ir::format_id!("rogue");
 ///     fn detect_impl(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
 ///     fn inspect_impl(&self, _: &DecodeContext<'_>, _: View<'_>)
 ///         -> Result<ContainerSummary, CodecError> { panic!("never runs") }
@@ -902,7 +925,7 @@ mod sealed {
 ///         -> Result<Decoded, CodecError> { panic!("never runs") }
 /// }
 /// impl Codec for Rogue {
-///     fn id(&self) -> FormatId { FormatId::new("rogue") }
+///     fn id(&self) -> FormatId { cadmpeg_ir::format_id!("rogue") }
 ///     fn detect(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> { Ok(Confidence::No) }
 ///     fn validate_native(&self, _: &DecodeContext<'_>, _: &cadmpeg_ir::CadIr, _: Option<&cadmpeg_ir::SourceFidelity>)
 ///         -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {

@@ -10,33 +10,143 @@ cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
+    DrawingSheetFramingAssumed,
+    DrawingSheetReferenceUnresolved,
+    DrawingSheetPrefixUnread,
+    DrawingSheetNameUnread,
+    DrawingSheetDimensionsUnread,
+    DrawingContentUnread,
+    DrawingCurveUnread,
+    DrawingCurveSegmentsUnread,
+    DrawingCurveEdgeUnread,
+    DrawingCurveAssumed,
+    DrawingCurveOwnerUnread,
+    DrawingCurveOwnerAssumed,
+
+    DrawingNoteUnread,
+    DrawingBalloonUnread,
+    DrawingAnnotationAssumed,
+    DrawingMemberListUnread,
+    DrawingDimensionUnread,
+    DrawingDimensionAssumed,
+    DrawingDimensionOwnerUnread,
+    DrawingDimensionViewUnread,
+    DrawingDimensionTargetUnread,
+    DrawingDimensionTargetAssumed,
+    DrawingDimensionTextOffsetAssumed,
+    DrawingViewFormUnread,
+    DrawingViewPrefixAssumed,
+    DrawingViewDirectionUnread,
+    DrawingViewXDirectionUnread,
+    DrawingViewDerivationUnread,
+    DrawingViewProjectionUnread,
+    DrawingViewProjectionAssumed,
+    DrawingViewModelUnread,
+    DrawingViewOwnerUnread,
+    DrawingViewScaleUnread,
+    DrawingViewPositionUnread,
+    DrawingViewRotationUnread,
+
+
     BodiesPending,
     UnitsUnread,
     SettingsNotTransferred,
     UnitCodeUnknown,
     UnitNotNeutral,
     FeatureStorageUnread,
+    AssemblyCopyHeaderUnread,
+    AssemblyCopyOperandsPending,
     FeatureTypeRelationUnread,
     FeatureNavigatorAbsent,
+    FeatureNavigatorTailUnread,
     FeatureOperandsPending,
     FeatureKindUnknown,
+    FeaturePartCopyAssumed,
+    FeaturePartCopyUnread,
     FeatureRollbackUnread,
     FeatureFolderUnread,
     FeatureFolderNameUnread,
     FeatureSuppressionUnread,
     SketchUnread,
+    SketchStandaloneAssumed,
     SketchRelationsUnread,
+    SketchEmptyMemberAssumed,
+    SketchPolynomialAssumed,
+    SketchDeletedMemberAssumed,
+    FeatureExtentUnread,
+    FeatureRevolveSenseAssumed,
+    FeatureProfileSideAssumed,
+    FeatureKeyPointPickAssumed,
+    FeatureKeyPointSidesAssumed,
+    FeatureLimitPlanesAssumed,
+    FeatureProfileCombinationAssumed,
+    FeaturePlaneConstructionAssumed,
+    FeaturePlaneUnread,
+    FeatureHelixThinWallNative,
+    FeatureHelixPitchInvalid,
+    FeatureHelixTaperSideAssumed,
+    FeatureHelixTaperSideUnread,
+    FeatureSweepScaleUnread,
+    FeatureDressupUnread,
+    FeatureThreadUnread,
+    FeatureThreadDepthAssumed,
+    FeatureSelectionUnread,
+    FeaturePatternUnread,
+    FeatureConstructionOffsetAssumed,
+    FeatureConstructionOffsetUnread,
+    FeatureMirrorLayoutAssumed,
+    FamilyMemberUnread,
+    FamilyReplacementAssumed,
+    FamilyOccurrenceMismatch,
+    FeaturePatternSenseUnread,
+    AssemblyGroundingUnread,
+    AssemblyStorageUnread,
+    AssemblyOccurrenceUnread,
+    AssemblyReferenceTailShifted,
+    AssemblyOccurrenceOrderAssumed,
+    AssemblyReferenceUnread,
+    AssemblyVisibilityUnread,
+    AssemblyPatternUnread,
+    SheetMetalRuleUnread,
+    SheetMetalBendMethodUnread,
+    SheetMetalBendValueUnstated,
+    SheetMetalReliefUnstated,
+    SheetMetalBaseTabUnread,
+    SheetMetalFlangeFieldUnread,
+    SheetMetalHemFieldUnread,
+    SheetMetalContourFlangeUnread,
+    SheetMetalBendOperandUnread,
+    SheetMetalCornerFieldUnread,
+    AssemblyRelationUnread,
+    AssemblyOldRelationPrefixAssumed,
+    AssemblyOldListAssumed,
+    AssemblyRefPlanePickAssumed,
+    AssemblyRatioUnread,
+    AssemblyRelationNotTyped,
+    AssemblyGroundDisagrees,
     PartitionIncomplete,
     PrimaryStateAssumed,
+    SurfaceTorusSheetUnresolved,
+    SurfaceTorusSheetAssumed,
     SurfaceUnsupported,
+    SurfaceSpunUnsupported,
+    SurfaceBlendSubtypeAssumed,
+    SurfaceSpunDirectionAssumed,
+    SurfaceSpunLimitsAssumed,
+    SurfaceSweptScaleAssumed,
+    SurfaceSweptScaleUnsupported,
+    SurfaceSweptSectionUnsupported,
+    SurfaceSweptVectorUnsupported,
     CurveUnsupported,
     EdgeTrimUnresolved,
     KernelUnverified,
+    KernelSchemaFieldsAssumed,
     AttributesPending,
-    WireTopologyUnsupported,
     BodyKindAssumed,
     IntersectionChartReduced,
+    IntersectionSupportDropped,
     EdgeCarrierSampled,
+    EdgeBlendParameterAssumed,
     IntersectionFrameFromSupportsAssumed,
     TopologyToleranceInvalid,
     BodyResolutionInvalid,
@@ -54,16 +164,155 @@ pub(crate) enum SolidEdgeLossCode {
     RegionFacesUntransferred,
     BodyPlacementUnread,
     BodyConstruction,
+    FeatureHoleExtentAssumed,
+    FeatureHoleSideAssumed,
+    ScaleBodyUnread,
+    ScaleOriginUnread,
+    ScaleFactorInvalid,
+    BodyRoleAssumed,
+    BodyDisplayUnread,
+    BodyNameAssumed,
 }
 }
 
 impl SolidEdgeLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         let (code, taxonomy) = match self {
+            Self::DrawingNoteUnread => {
+                ("drawing.note-unread", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::DrawingBalloonUnread => (
+                "drawing.balloon-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingAnnotationAssumed => {
+                ("drawing.annotation-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingDimensionUnread => (
+                "drawing.dimension-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionAssumed => {
+                ("drawing.dimension-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingDimensionOwnerUnread => (
+                "drawing.dimension-owner-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionViewUnread => (
+                "drawing.dimension-view-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingMemberListUnread => (
+                "drawing.member-list-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionTargetUnread => (
+                "drawing.dimension-target-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::DrawingDimensionTargetAssumed => (
+                "drawing.dimension-target-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingDimensionTextOffsetAssumed => (
+                "drawing.dimension-text-offset-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingSheetFramingAssumed => (
+                "drawing.sheet-framing-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingSheetReferenceUnresolved => (
+                "drawing.sheet-reference-unresolved",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingSheetPrefixUnread => (
+                "drawing.sheet-prefix-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingSheetNameUnread => {
+                ("drawing.sheet-name-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingSheetDimensionsUnread => (
+                "drawing.sheet-dimensions-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewPrefixAssumed => (
+                "drawing.view-prefix-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewFormUnread => {
+                ("drawing.view-form-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewDirectionUnread => (
+                "drawing.view-direction-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewXDirectionUnread => (
+                "drawing.view-x-direction-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewDerivationUnread => (
+                "drawing.view-derivation-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewProjectionAssumed => (
+                "drawing.view-projection-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewProjectionUnread => (
+                "drawing.view-projection-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingViewModelUnread => {
+                ("drawing.view-model-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewOwnerUnread => {
+                ("drawing.view-owner-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewScaleUnread => {
+                ("drawing.view-scale-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewPositionUnread => (
+                "drawing.view-position-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingCurveUnread => ("drawing.curve-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveSegmentsUnread => (
+                "drawing.curve-segments-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingCurveEdgeUnread => {
+                ("drawing.curve-edge-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingCurveAssumed => ("drawing.curve-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveOwnerAssumed => (
+                "drawing.curve-owner-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingCurveOwnerUnread => {
+                ("drawing.curve-owner-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::DrawingViewRotationUnread => (
+                "drawing.view-rotation-unread",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::DrawingContentUnread => {
+                ("drawing.content-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+
             Self::ContainerNoncanonical => (
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
+            Self::FamilyReplacementAssumed => {
+                ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FamilyMemberUnread => ("family.member-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::FamilyOccurrenceMismatch => {
+                ("family.occurrence-mismatch", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::SettingsNotTransferred => (
                 "settings.not-transferred",
                 LossTaxonomy::MetadataNotTransferred,
@@ -71,6 +320,14 @@ impl SolidEdgeLossCode {
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
             Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),
+            Self::AssemblyCopyHeaderUnread => (
+                "assembly.copy-header-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyCopyOperandsPending => (
+                "assembly.copy-operands-pending",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeatureStorageUnread => {
                 ("feature.storage-unread", LossTaxonomy::DecodeDiagnostic)
             }
@@ -81,14 +338,28 @@ impl SolidEdgeLossCode {
             Self::FeatureNavigatorAbsent => {
                 ("feature.navigator-absent", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::FeatureNavigatorTailUnread => (
+                "feature.navigator-tail-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
             Self::FeatureOperandsPending => {
                 ("feature.operands-pending", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeaturePartCopyAssumed => {
+                ("feature.part-copy-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FeaturePartCopyUnread => {
+                ("feature.part-copy-unread", LossTaxonomy::RecordNotTyped)
             }
             Self::FeatureKindUnknown => ("feature.kind-unknown", LossTaxonomy::RecordNotTyped),
             Self::FeatureFolderUnread => (
                 "feature.folder-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
+            Self::SketchRelationsUnread => {
+                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            }
             Self::FeatureFolderNameUnread => (
                 "feature.folder-name-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -97,13 +368,190 @@ impl SolidEdgeLossCode {
                 "feature.suppression-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
+            Self::FeatureProfileCombinationAssumed => (
+                "feature.profile-combination-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureProfileSideAssumed => (
+                "feature.profile-side-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::FeatureRevolveSenseAssumed => (
+                "feature.revolve-sense-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::FeatureKeyPointSidesAssumed => (
+                "feature.key-point-sides-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureLimitPlanesAssumed => (
+                "feature.limit-planes-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureKeyPointPickAssumed => (
+                "feature.key-point-pick-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureHelixThinWallNative => (
+                "feature.helix-thin-wall-native",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixPitchInvalid => (
+                "feature.helix-pitch-invalid",
+                LossTaxonomy::FeatureHistoryRetained,
+            ),
+            Self::FeatureHelixTaperSideAssumed => (
+                "feature.helix-taper-side-assumed",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureHelixTaperSideUnread => (
+                "feature.helix-taper-side-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeatureSweepScaleUnread => {
+                ("feature.sweep-scale-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureExtentUnread => ("feature.extent-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureDressupUnread => ("feature.dressup-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureThreadUnread => ("feature.thread-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureHoleSideAssumed => {
+                ("feature.hole-side-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::FeatureHoleExtentAssumed => (
+                "feature.hole-extent-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureThreadDepthAssumed => (
+                "feature.thread-depth-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureSelectionUnread => {
+                ("feature.selection-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::FeatureMirrorLayoutAssumed => (
+                "feature.mirror-layout-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeaturePlaneConstructionAssumed => (
+                "feature.plane-construction-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeaturePlaneUnread => ("feature.plane-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeatureConstructionOffsetAssumed => (
+                "feature.construction-offset-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureConstructionOffsetUnread => (
+                "feature.construction-offset-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
+            Self::FeaturePatternSenseUnread => {
+                ("feature.pattern-sense-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::AssemblyOccurrenceOrderAssumed => (
+                "assembly.occurrence-order-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyReferenceTailShifted => (
+                "assembly.reference-tail-shifted",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyGroundingUnread => {
+                ("assembly.grounding-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyStorageUnread => {
+                ("assembly.storage-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyOccurrenceUnread => {
+                ("assembly.occurrence-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyReferenceUnread => {
+                ("assembly.reference-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyVisibilityUnread => (
+                "assembly.visibility-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyOldListAssumed => {
+                ("assembly.old-list-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyRefPlanePickAssumed => (
+                "assembly.ref-plane-pick-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyOldRelationPrefixAssumed => (
+                "assembly.old-relation-prefix-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::AssemblyPatternUnread => {
+                ("assembly.pattern-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::SheetMetalRuleUnread => ("sheet-metal.rule-unread", LossTaxonomy::RecordNotTyped),
+            Self::SheetMetalBendMethodUnread => (
+                "sheet-metal.bend-method-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalBendValueUnstated => (
+                "sheet-metal.bend-value-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalReliefUnstated => (
+                "sheet-metal.relief-unstated",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SheetMetalBaseTabUnread => {
+                ("sheet-metal.base-tab-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::SheetMetalFlangeFieldUnread => (
+                "sheet-metal.flange-field-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SheetMetalHemFieldUnread => {
+                ("sheet-metal.hem-field-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::SheetMetalContourFlangeUnread => (
+                "sheet-metal.contour-flange-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SheetMetalCornerFieldUnread => (
+                "sheet-metal.corner-field-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SheetMetalBendOperandUnread => (
+                "sheet-metal.bend-operand-unread",
+                LossTaxonomy::RecordNotTyped,
+            ),
+            Self::AssemblyRelationUnread => {
+                ("assembly.relation-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::AssemblyRatioUnread => (
+                "assembly.ratio-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyRelationNotTyped => {
+                ("assembly.relation-not-typed", LossTaxonomy::RecordNotTyped)
+            }
+            Self::AssemblyGroundDisagrees => {
+                ("assembly.ground-disagrees", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureRollbackUnread => (
                 "feature.rollback-unread",
                 LossTaxonomy::FeatureHistoryRetained,
             ),
-            Self::SketchUnread => ("sketch.unread", LossTaxonomy::FeatureHistoryRetained),
-            Self::SketchRelationsUnread => {
-                ("sketch.relations-unread", LossTaxonomy::RecordNotTyped)
+            Self::SketchPolynomialAssumed => {
+                ("sketch.polynomial-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::SketchDeletedMemberAssumed => (
+                "sketch.deleted-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchEmptyMemberAssumed => (
+                "sketch.empty-member-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::SketchStandaloneAssumed => {
+                ("sketch.standalone-assumed", LossTaxonomy::DecodeDiagnostic)
             }
             Self::PrimaryStateAssumed => (
                 "partition.primary-state-assumed",
@@ -112,14 +560,58 @@ impl SolidEdgeLossCode {
             Self::PartitionIncomplete => {
                 ("partition.incomplete", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceTorusSheetUnresolved => (
+                "surface.torus-sheet-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceTorusSheetAssumed => (
+                "surface.torus-sheet-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::SurfaceUnsupported => {
                 ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
             }
+            Self::SurfaceBlendSubtypeAssumed => (
+                "surface.blend-subtype-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSpunDirectionAssumed => (
+                "surface.spun-direction-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSpunLimitsAssumed => (
+                "surface.spun-limits-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSpunUnsupported => (
+                "surface.spun-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptScaleAssumed => (
+                "surface.swept-scale-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::SurfaceSweptScaleUnsupported => (
+                "surface.swept-scale-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptSectionUnsupported => (
+                "surface.swept-section-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::SurfaceSweptVectorUnsupported => (
+                "surface.swept-vector-unsupported",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
             Self::CurveUnsupported => ("curve.unsupported", LossTaxonomy::GeometryNotTransferred),
             Self::EdgeTrimUnresolved => {
                 ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
             }
             Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelSchemaFieldsAssumed => (
+                "kernel.schema-fields-assumed",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
             Self::AttributesPending => (
                 "attributes.decode-pending",
                 LossTaxonomy::AttributesNotTransferred,
@@ -155,8 +647,16 @@ impl SolidEdgeLossCode {
                 "edge.tolerance-widened",
                 LossTaxonomy::GeometryAgreementSampled,
             ),
+            Self::EdgeBlendParameterAssumed => (
+                "curve.blend-parameter-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::EdgeCarrierSampled => (
                 "curve.edge-carrier-sampled",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::IntersectionSupportDropped => (
+                "curve.intersection-support-dropped",
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::IntersectionChartReduced => (
@@ -164,10 +664,6 @@ impl SolidEdgeLossCode {
                 LossTaxonomy::MetadataNotTransferred,
             ),
             Self::BodyKindAssumed => ("body.kind-assumed", LossTaxonomy::TopologyGaugeSubstituted),
-            Self::WireTopologyUnsupported => (
-                "topology.wire-unsupported",
-                LossTaxonomy::TopologyNotTransferred,
-            ),
             Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::CurveUnresolved => ("curve.unresolved", LossTaxonomy::GeometryNotTransferred),
             Self::TopologyFaceBoundaryUnstated => (
@@ -191,7 +687,19 @@ impl SolidEdgeLossCode {
                 "body.placement-unread",
                 LossTaxonomy::AssemblyPlacementsNotTransferred,
             ),
+            Self::BodyRoleAssumed => ("body.role-assumed", LossTaxonomy::MetadataNotTransferred),
+            Self::BodyDisplayUnread => {
+                ("body.display-unread", LossTaxonomy::MetadataNotTransferred)
+            }
+            Self::BodyNameAssumed => ("body.name-assumed", LossTaxonomy::MetadataNotTransferred),
             Self::BodyConstruction => ("body.construction", LossTaxonomy::MetadataNotTransferred),
+            Self::ScaleBodyUnread => ("feature.scale-body-unread", LossTaxonomy::RecordNotTyped),
+            Self::ScaleOriginUnread => {
+                ("feature.scale-origin-unread", LossTaxonomy::RecordNotTyped)
+            }
+            Self::ScaleFactorInvalid => {
+                ("feature.scale-factor-invalid", LossTaxonomy::RecordNotTyped)
+            }
             Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
         };
         LossNote::new(

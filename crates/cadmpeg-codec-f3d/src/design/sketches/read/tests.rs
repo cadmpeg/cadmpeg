@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::BTreeSet;
+
+use cadmpeg_ir::math::{Point3, Vector3};
+
+use super::{read, Sources};
+use crate::design::sketches::SketchConstraintDefinition;
+use crate::loss::F3dLossCode;
+use crate::records::references::DesignClassTag;
+use crate::records::sketch_geometry::{SketchCurveGeometry, SketchCurveIdentity};
+use crate::records::sketch_placement::{
+    DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement,
+};
+
+fn placement(scope: &str) -> DesignSketchPlacement {
+    DesignSketchPlacement {
+        display_name: None,
+        frame: DesignSketchFrame::new(0, DesignSketchFrameForm::ScopeCompact).unwrap(),
+        id: format!("{scope}:placement#0"),
+        scope_record_index: None,
+        entity_id: "Sketch_42".to_owned().try_into().unwrap(),
+        visibility: None,
+        class_tag: DesignClassTag::try_from("256".to_owned()).unwrap(),
+        record_index: 1,
+        paired_class_tag: DesignClassTag::try_from("257".to_owned()).unwrap(),
+    }
+}
+
+fn line(scope: &str, record_index: u32, owner: u32, fixed: bool) -> SketchCurveIdentity {
+    SketchCurveIdentity {
+        id: format!("{scope}:curve#{record_index}"),
+        record_index,
+        owner_reference: Some(owner),
+        geometry_group: None,
+        class_tag: DesignClassTag::try_from("375".to_owned()).unwrap(),
+        byte_offset: 0,
+        geometry_offset: 0,
+        entity_genesis: None,
+        primary_id: std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
+        secondary_id: 0,
+        geometry: Some(
+            SketchCurveGeometry::line(
+                Point3::new(0.0, f64::from(record_index), 0.0),
+                Point3::new(10.0, f64::from(record_index), 0.0),
+                Vector3::new(1.0, 0.0, 0.0).unit().unwrap(),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .unwrap(),
+        ),
+        planar_z_noise: None,
+        tail_marker: Some(0),
+        construction: Some(false),
+        fixed: Some(fixed),
+    }
+}
+
+fn read_curves(
+    placements: &[DesignSketchPlacement],
+    curves: &[SketchCurveIdentity],
+) -> (super::Sketches, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let foot_origin = BTreeSet::new();
+    let sources = Sources {
+        features: &[],
+        placements,
+        foot_origin: &foot_origin,
+        points: &[],
+        curves,
+        texts: &[],
+        surfaces: &[],
+        relations: &[],
+        parameters: &[],
+        owners: &[],
+        companions: &[],
+        pairs: &[],
+        null_pairs: &[],
+        groups: &[],
+        annotation_frames: &[],
+        presentation_frames: &[],
+        recipe_records: &[],
+        linear_tolerance: 1.0e-6,
+    };
+    let mut losses = Vec::new();
+    let sketches = crate::test_support::with_decode_context(|ctx| read(ctx, &sources, &mut losses))
+        .expect("sketches read");
+    (sketches, losses)
+}
+
+#[test]
+fn a_fixed_line_states_a_fixed_relation_of_its_entity() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let curves = [line(&scope, 10, 42, true), line(&scope, 11, 42, false)];
+    let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
+    let fixed = format!("{scope}:curve#10");
+    let entity = sketches
+        .entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some(fixed.as_str()))
+        .expect("fixed line entity");
+    let stated = sketches
+        .constraints
+        .iter()
+        .filter_map(|constraint| match &constraint.definition {
+            SketchConstraintDefinition::Fixed { entity } => {
+                Some((entity, constraint.native_ref.as_deref()))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(stated, [(entity.id(), Some(fixed.as_str()))]);
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::SketchFixedLineUnprojected.kind()));
+    let assumed = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::SketchFixedLineAssumed.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(assumed.len(), 1, "{losses:?}");
+    assert!(assumed[0]
+        .message
+        .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
+}
+
+#[test]
+fn a_fixed_line_without_a_planar_entity_keeps_its_unprojected_loss() {
+    let scope = crate::ids::native_scope("FusionAssetName[Active]/Design1/BulkStream.dat");
+    let curves = [line(&scope, 10, 43, true)];
+    let (sketches, losses) = read_curves(&[placement(&scope)], &curves);
+    assert!(sketches.constraints.is_empty());
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::SketchFixedLineAssumed.kind()));
+    let unprojected = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::SketchFixedLineUnprojected.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(unprojected.len(), 1);
+    assert!(unprojected[0]
+        .message
+        .starts_with(&format!("1 planar sketch line(s) in {scope} store")));
+}

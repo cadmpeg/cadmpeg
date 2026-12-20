@@ -413,7 +413,7 @@ fn pipe_source_requires_both_point_links_and_the_single_input() {
             1 => fixture.bulk[paired - 10..paired - 6].copy_from_slice(&410_u32.to_le_bytes()),
             2 => fixture.bulk[paired - 15..paired - 11].copy_from_slice(&u32::MAX.to_le_bytes()),
             3 => fixture.bulk[start + 42..start + 50].copy_from_slice(&f64::NAN.to_le_bytes()),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let native = fixture.decode(&ctx).unwrap();
         assert!(
@@ -470,7 +470,7 @@ fn pipe_point_input_count_rejects_an_unbounded_run() {
     )
     .unwrap();
     fixture.bulk[paired - 15..paired - 11].copy_from_slice(&u32::MAX.to_le_bytes());
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&fixture.bulk);
+    let records = crate::metastream::IndexedRecordOffsets::build(&fixture.bulk);
     let types = std::collections::HashMap::from([(500_u64, (super::pipe::POINT_GUID, 3_u32))]);
     assert!(super::exact_point_data_construction(
         &fixture.bulk,

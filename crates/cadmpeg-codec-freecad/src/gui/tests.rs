@@ -66,7 +66,11 @@ fn assert_untransferred_primitive_size_reports_loss(style: super::PrimitiveStyle
     let mut losses = Vec::new();
     super::transfer_primitive_appearance(
         &ir,
-        &super::TopologyIndex::new(&ir),
+        &super::GuiLookups {
+            shapes: super::ShapeIndex::new(&[], &[], &[]),
+            topology: super::TopologyIndex::new(&ir),
+            unbound: std::collections::HashMap::new(),
+        },
         &mut plan,
         &mut losses,
         super::PrimitiveAppearanceSource {
@@ -166,7 +170,11 @@ fn negative_primitive_sizes_keep_native_values_and_report_neutral_losses() {
     ] {
         super::transfer_primitive_appearance(
             &ir,
-            &super::TopologyIndex::new(&ir),
+            &super::GuiLookups {
+                shapes: super::ShapeIndex::new(&[], &[], &[]),
+                topology: super::TopologyIndex::new(&ir),
+                unbound: std::collections::HashMap::new(),
+            },
             &mut plan,
             &mut losses,
             super::PrimitiveAppearanceSource {

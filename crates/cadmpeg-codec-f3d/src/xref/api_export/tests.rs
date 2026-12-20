@@ -337,3 +337,113 @@ fn a_reference_prefix_form_outside_one_and_two_is_refused() {
         assert!(parse(ctx, View::over_retained(&bytes)).is_err());
     });
 }
+
+#[test]
+fn unknown_string_property_keeps_reference_and_identity() {
+    let mut bytes = api_reference_extension(&[(
+        "11111111-2222-4333-8444-555555555555",
+        "Target",
+        "target.f3d",
+    )]);
+    let prefix: Vec<u8> = [2u32, 4, 1, 0, 6]
+        .iter()
+        .flat_map(|value| value.to_le_bytes())
+        .collect();
+    let at = bytes
+        .windows(prefix.len())
+        .position(|w| w == prefix)
+        .unwrap()
+        + 16;
+    bytes[at..at + 4].copy_from_slice(&7u32.to_le_bytes());
+    crate::test_support::lp_utf16(&mut bytes, "SyntheticExtension");
+    crate::test_support::lp_utf16(&mut bytes, "opaque");
+    crate::test_support::with_decode_context(|ctx| {
+        let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+        assert_eq!(table.references.len(), 1);
+        assert_eq!(table.references[0].relative_path.as_str(), "target.f3d");
+        assert_eq!(
+            table.documents["target.f3d"]
+                .document_id
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "urn:adsk.wipprod:dm.lineage:Target"
+        );
+        assert_eq!(
+            table.documents["target.f3d"]
+                .version
+                .as_ref()
+                .unwrap()
+                .as_str(),
+            "urn:adsk.wipprod:fs.file:vf.Target?version=7"
+        );
+        assert_eq!(table.identity_losses.len(), 1);
+        assert_eq!(
+            table.identity_losses[0].code.local_code(),
+            "xref.property-uninterpreted"
+        );
+    });
+}
+
+#[test]
+fn cross_form_properties_keep_reference_and_charge_loss() {
+    for (form, key, value) in [
+        (
+            1u32,
+            "linkedAssetGUID",
+            "11111111-2222-4333-8444-555555555555",
+        ),
+        (1, "linkedAssetGUID", "invalid-guid"),
+        (2, "Internal_IndirectLinkType", "true"),
+        (2, "Internal_IndirectLinkType", "invalid-flag"),
+        (2, "CreateCloudLink", "false"),
+        (2, "CreateCloudLink", "invalid-flag"),
+    ] {
+        let rows = [(
+            "11111111-2222-4333-8444-555555555555",
+            "Target",
+            "target.f3d",
+        )];
+        let mut bytes = if form == 1 {
+            api_indirect_reference_extension(&rows, false)
+        } else {
+            let mut bytes = api_reference_extension(&rows);
+            without_classification(&mut bytes, 5);
+            bytes
+        };
+        let count = if form == 1 { 6u32 } else { 5u32 };
+        let prefix: Vec<u8> = [form, 4, 1, 0, count]
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        let at = bytes
+            .windows(prefix.len())
+            .position(|w| w == prefix)
+            .unwrap()
+            + 16;
+        bytes[at..at + 4].copy_from_slice(&(count + 1).to_le_bytes());
+        crate::test_support::lp_utf16(&mut bytes, key);
+        crate::test_support::lp_utf16(&mut bytes, value);
+        crate::test_support::with_decode_context(|ctx| {
+            let table = parse(ctx, View::over_retained(&bytes)).unwrap();
+            assert_eq!(table.references.len(), 1);
+            assert_eq!(table.references[0].relative_path.as_str(), "target.f3d");
+            assert_eq!(table.references[0].neutron_role.as_str(), rows[0].0);
+            let identity = &table.documents["target.f3d"];
+            assert_eq!(
+                identity.document_id.as_ref().unwrap().as_str(),
+                "urn:adsk.wipprod:dm.lineage:Target"
+            );
+            assert_eq!(
+                identity.version.as_ref().unwrap().as_str(),
+                "urn:adsk.wipprod:fs.file:vf.Target?version=7"
+            );
+            assert_eq!(table.identity_losses.len(), 1, "{form}: {key}={value}");
+            assert_eq!(
+                table.identity_losses[0].code.local_code(),
+                "xref.property-uninterpreted"
+            );
+            assert!(table.identity_losses[0].message.contains(key));
+        });
+    }
+}

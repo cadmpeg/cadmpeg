@@ -302,6 +302,7 @@ fn a_history_that_cannot_be_regenerated_writes_its_source_member() {
         let features = &mut native.feature_histories[0].features;
         features[1].name = "Edited".into();
         features[1].source_id = features[0].source_id;
+        features[1].xml_tag = features[0].xml_tag.clone();
     });
     let refused = charged(
         &written.losses,

@@ -30,6 +30,7 @@ fn pick(target: PickTarget, native: Option<NonBlankString>) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 

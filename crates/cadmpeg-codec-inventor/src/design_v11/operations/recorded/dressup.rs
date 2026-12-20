@@ -9,7 +9,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
-use cadmpeg_ir::design::options::Thickness;
+use cadmpeg_ir::design::options::{Boolean, SheetOutput, Solidify, Thickness};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
@@ -82,6 +82,19 @@ pub(super) fn chamfer(
             Some(new::ChamferSize::Distances {
                 first: Some(Dimension::Literal(*first)),
                 second: Some(Dimension::Literal(*second)),
+            }),
+            Some(selections::selection(vec![selections::source_pick(
+                support.selector,
+            )])?),
+        ),
+        ChamferSize::DistanceAngle {
+            distance,
+            angle,
+            support,
+        } => (
+            Some(new::ChamferSize::DistanceAngle {
+                distance: Some(Dimension::Literal(*distance)),
+                angle: Some(Dimension::Literal(*angle)),
             }),
             Some(selections::selection(vec![selections::source_pick(
                 support.selector,
@@ -162,23 +175,62 @@ pub(super) fn shell(
     })))
 }
 
-pub(super) fn thicken(faces: &FaceRead, thickness: PositiveLength) -> Projected<FeatureOperation> {
+pub(super) fn thicken(
+    faces: &FaceRead,
+    thickness: PositiveLength,
+    controls: Option<(u16, u16)>,
+) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Thicken(Box::new(new::Thicken {
         faces: selections::faces(faces)?,
-        thickness: Some(wall(thickness)),
-        boolean: None,
+        thickness: Some(match controls.map(|c| c.0) {
+            Some(2) => Thickness::Symmetric(Dimension::Literal(thickness)),
+            Some(side) => Thickness::OneSide {
+                value: Some(Dimension::Literal(thickness)),
+                side: Some(if side == 1 {
+                    cadmpeg_ir::design::options::WallSide::Inside
+                } else {
+                    cadmpeg_ir::design::options::WallSide::Outside
+                }),
+            },
+            None => wall(thickness),
+        }),
+        boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
+            cadmpeg_ir::design::options::Boolean::NewBody
+        } else {
+            cadmpeg_ir::design::options::Boolean::Apply {
+                op: if controls.is_some_and(|c| c.1 == 2) {
+                    cadmpeg_ir::design::options::BooleanOp::Cut
+                } else {
+                    cadmpeg_ir::design::options::BooleanOp::Join
+                },
+                targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                    cadmpeg_ir::design::selection::Anchor::Input,
+                )),
+            }
+        }),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
 }
 
-pub(super) fn offset(faces: &FaceRead, distance: Length) -> Projected<FeatureOperation> {
+pub(super) fn offset(
+    faces: &FaceRead,
+    distance: Length,
+    unread_controls: bool,
+) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Offset(Box::new(new::Offset {
         sets: vec![new::OffsetSet {
             faces: selections::faces(faces)?,
             distance: Some(Dimension::Literal(distance)),
         }],
-        result: new::OffsetResult::Move {},
+        result: if unread_controls {
+            new::OffsetResult::Copy(SheetOutput {
+                solid: Some(Solidify::Sheet),
+                boolean: Some(Boolean::NewBody),
+            })
+        } else {
+            new::OffsetResult::Move {}
+        },
         join: None,
         face_meeting: None,
         native_options: BTreeMap::default(),
@@ -236,7 +288,21 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
             }),
         },
         standard: None,
-        thread: None,
+        thread: hole.thread.as_ref().map(|fields| new::ThreadSpec {
+            standard: fields.standard.as_ref().map(|standard| new::StandardSize {
+                standard: standard.clone(),
+                kind: None,
+                size: fields.designation.clone().map(Dimension::Literal),
+                class: fields.class.clone(),
+            }),
+            major_diameter: None,
+            minor_diameter: fields.minor_diameter.map(Dimension::Literal),
+            pitch_diameter: None,
+            pitch: fields.pitch.map(Dimension::Literal),
+            hand: None,
+            length: None,
+            modeled: None,
+        }),
         targets: Some(cadmpeg_ir::design::options::Targets::unread(
             cadmpeg_ir::design::selection::Anchor::Input,
         )),
@@ -320,4 +386,33 @@ pub(super) fn thread(
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offset_surface_copy_and_legacy_move() {
+        let distance = Length::new(4.0).unwrap();
+        for (unread_controls, expected) in [
+            (
+                true,
+                new::OffsetResult::Copy(SheetOutput {
+                    solid: Some(Solidify::Sheet),
+                    boolean: Some(Boolean::NewBody),
+                }),
+            ),
+            (false, new::OffsetResult::Move {}),
+        ] {
+            let FeatureOperation::Offset(value) =
+                offset(&FaceRead::Empty, distance, unread_controls).unwrap()
+            else {
+                panic!("expected Offset");
+            };
+            assert_eq!(value.result, expected);
+            assert_eq!(value.sets.len(), 1);
+            assert_eq!(value.sets[0].distance, Some(Dimension::Literal(distance)));
+        }
+    }
 }

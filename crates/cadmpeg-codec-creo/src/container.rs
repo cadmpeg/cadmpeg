@@ -3317,6 +3317,8 @@ pub(crate) fn scan_bytes<'a>(
         &feature_entity_tables,
         &claimed_definition_owners,
     );
+    let replay_definitions =
+        feature::definitions::bind_definition_owners(replay_definitions, &feature_geometry_tables);
     append_feature_definitions(&mut feature_definitions, replay_definitions);
     feature_definitions
         .as_mut_slice()

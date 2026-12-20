@@ -64,25 +64,18 @@ mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
-mod framing;
-mod geometry;
-mod grouping;
 mod inspect;
-mod intersection;
 mod jt;
 mod jt_topology;
 /// Byte-offset constants generated from `docs/layouts/nx.toml`.
 mod layout;
 mod loss;
 mod native;
-mod nurbs;
 mod om;
 mod om_tokens;
 mod parasolid;
 mod payload_text;
 mod scan_notes;
-mod topology;
-mod vec3_at;
 
 const RETAINED_PARASOLID_STREAM_ID_PREFIX: &str = "nx:container:parasolid#";
 
@@ -99,7 +92,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct NxCodec;
 
 impl CodecBackend for NxCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,

@@ -41,6 +41,21 @@ fn appearance_assignment_loss_retains_exact_text() {
 }
 
 #[test]
+fn assumed_face_target_retains_exact_text() {
+    let assumed = crate::appearance::AssumedFaceTarget {
+        owner_class: "moCompFace_c".to_owned(),
+        identity: "37:1482044371".to_owned(),
+        source_offset: 4096,
+        packed_hex: "00ede9e4".to_owned(),
+    };
+    let expected = "assumed appearance target: owner_class=moCompFace_c identity=37:1482044371 reason=the face it names stores no colour source_offset=4096 packed_hex=00ede9e4";
+    assert_eq!(
+        super::super::assumed_face_target_message(&assumed),
+        expected
+    );
+}
+
+#[test]
 fn conflicting_display_reference_retains_exact_text() {
     let candidates = [
         crate::brep::feature_source::FeatureSourceId::try_from(300).unwrap(),
@@ -63,7 +78,6 @@ fn only_sketch_owned_relation_records_without_constraints_are_counted() {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Sketch(Some(SketchId::mint("synthetic:test:id#sketch").unwrap())),
-        component: None,
         references: Vec::new(),
         repeats: None,
     });
@@ -355,6 +369,39 @@ fn direct_feature_input_operations_require_unique_history_bindings() {
     lane.names[0].offset += 1;
     native.feature_input_lanes = vec![lane];
     assert_eq!(unbound_feature_input_operation_objects(&native), 0);
+
+    let origin = "moOriginProfileFeature_c";
+    native.feature_histories.clear();
+    native.feature_input_lanes = vec![FeatureInputLane {
+        id: "origin-lane".into(),
+        configuration: None,
+        native_payload: Vec::new().into(),
+        classes: vec![FeatureInputClass {
+            id: "origin-class".into(),
+            parent: "origin-lane".into(),
+            ordinal: 0,
+            offset: 10,
+            name: origin.into(),
+        }],
+        names: vec![FeatureInputName {
+            id: "origin-name".into(),
+            parent: "origin-lane".into(),
+            ordinal: 0,
+            offset: 10 + 6 + cadmpeg_core::decode::u64_from_index(origin.len()),
+            object_id: ObjectId::from_value(42),
+            value: "Origin".into(),
+        }],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    }];
+    assert_eq!(unbound_feature_input_operation_objects(&native), 0);
 }
 
 #[test]
@@ -368,7 +415,6 @@ fn native_dimension_subtypes_are_reported() {
         suppressed: false,
         native_ref: "feature".into(),
         role: Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     });
@@ -423,6 +469,7 @@ fn geometry_report_surfaces_ambiguous_pcurve_loss() {
         solidworks: crate::container::SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     };
     let mut decoded = Brep::default();
     decoded.stats.ambiguous_pcurve_parameters = 2;
@@ -454,6 +501,7 @@ fn geometry_report_aggregates_surface_solver_caps_across_partitions() {
         solidworks: crate::container::SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     };
     let mut decoded = Brep::default();
     decoded.stats.surface_solver_capped.push("coedge#1");

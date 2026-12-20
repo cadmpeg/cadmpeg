@@ -3,7 +3,6 @@
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::layout::{
     derived_instance_count_prefix as count_prefix, derived_instance_guid_trailer as guid_trailer,
     derived_instance_matrix as matrix_layout, derived_instance_prefix as prefix_layout,
@@ -12,6 +11,7 @@ use crate::layout::{
     derived_instance_source_entry_prefix as entry_layout,
     derived_instance_suffix_prefix as suffix_layout, indexed_design_record_header as header_layout,
 };
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignDerivedInstanceAuxiliaryPair, DesignDerivedInstanceCarrier,
     DesignDerivedInstanceConstruction, DesignDerivedInstancePlacement,
@@ -426,23 +426,23 @@ fn relation_frame(
     })
 }
 
+/// The plain relation of a creation step, with whether its carrier reference
+/// is followed by the flagged separator `01 00 00` of the 58-byte form.
 pub(in crate::design::decode) fn group_relation(
     ctx: &DecodeContext<'_>,
     frame: &[u8],
     group_record_index: u32,
     group_type: &str,
-) -> Result<Option<DesignDerivedInstanceRelation>, CodecError> {
+) -> Result<Option<(DesignDerivedInstanceRelation, bool)>, CodecError> {
     match relation_frame(ctx, frame, group_record_index, group_type) {
         Ok(relation)
             if relation.carrier_reference.type_guid.is_none()
                 && relation.middle_reference.type_guid.is_none()
-                && relation.scope_reference.type_guid.is_none()
-                && frame.get(
-                    prefix_layout::REFERENCE_MARKER + reference_layout::LEN
-                        ..prefix_layout::REFERENCE_MARKER + reference_layout::LEN + 2,
-                ) == Some(&[0; 2]) =>
+                && relation.scope_reference.type_guid.is_none() =>
         {
-            Ok(Some(relation))
+            let flagged =
+                frame.get(prefix_layout::REFERENCE_MARKER + reference_layout::LEN) == Some(&1);
+            Ok(Some((relation, flagged)))
         }
         Ok(_) => Ok(None),
         Err(ReadError::Form) => Ok(None),

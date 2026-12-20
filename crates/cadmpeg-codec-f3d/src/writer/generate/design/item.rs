@@ -12,8 +12,9 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
 use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
-use cadmpeg_ir::design::options::ProfileRef;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, BooleanOp, LoopNesting, ProfileRef, SolidOutput,
+};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
@@ -485,6 +486,7 @@ impl<'a, 'p> Rows<'a, 'p> {
     pub(super) fn profiled(
         &self,
         selection: &ProfileRef,
+        nesting: Option<LoopNesting>,
     ) -> Result<Profiled<'a, 'p>, &'static str> {
         let target = self.target;
         let body = if self.rolled_back {
@@ -502,7 +504,14 @@ impl<'a, 'p> Rows<'a, 'p> {
             .sketches
             .arrangements
             .get(&target.design.sketch_entities, planned.sketch)?;
-        let region = profile(planned, &arrangement, selection)?;
+        let definition = target
+            .design
+            .sketches
+            .iter()
+            .find(|definition| &definition.id == planned.sketch)
+            .ok_or(SKETCH_NOT_WRITTEN)?;
+        let regions = arrangement.taken_as_alternate(selection, definition, nesting)?;
+        let region = profile(planned, &arrangement, &regions)?;
         if planned.mirrored {
             return Err("its sketch is written mirrored on its origin plane");
         }
@@ -652,7 +661,9 @@ fn picked_sketch<'a>(target: &'a CadIr, selection: &'a ProfileRef) -> Option<&'a
         return None;
     };
     let sketch_of = |target_pick: &'a PickTarget| match target_pick {
-        PickTarget::Sketch(sketch) | PickTarget::SketchRegion { sketch, .. } => Some(sketch),
+        PickTarget::Sketch(sketch)
+        | PickTarget::SketchRegion { sketch, .. }
+        | PickTarget::SketchLoopRegion { sketch, .. } => Some(sketch),
         PickTarget::SketchEntity(id) => target
             .design
             .sketch_entities

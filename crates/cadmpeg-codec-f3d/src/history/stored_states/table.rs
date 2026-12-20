@@ -3,84 +3,176 @@
 //! the table of the last decoded state by the slots that the boards of the
 //! states walked since then change.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
-use cadmpeg_asm::sab::{Record, Token};
+use cadmpeg_asm::brep::units::TableDelta;
+use cadmpeg_asm::sab::{Record, Token, TokenSlice};
 
-use crate::history::binding::FastMap;
-use crate::history::HistoricalRecordArchive;
-use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
+use crate::history_records::archive::HistoricalRecordArchive;
+use crate::history_records::fast_map::FastMap;
+use cadmpeg_asm::history::{DeltaStateView, SlotVersions};
+
+pub(super) trait VersionMap {
+    fn len(&self) -> usize;
+    fn is_empty(&self) -> bool;
+    fn contains_slot(&self, slot: i64) -> bool;
+    fn get_revision(&self, slot: i64) -> Option<i64>;
+    fn sorted_slots(&self) -> Vec<i64>;
+}
+
+impl VersionMap for FastMap<i64, i64> {
+    fn len(&self) -> usize {
+        Self::len(self)
+    }
+
+    fn is_empty(&self) -> bool {
+        Self::is_empty(self)
+    }
+
+    fn contains_slot(&self, slot: i64) -> bool {
+        self.contains_key(&slot)
+    }
+
+    fn get_revision(&self, slot: i64) -> Option<i64> {
+        self.get(&slot).copied()
+    }
+
+    fn sorted_slots(&self) -> Vec<i64> {
+        let mut slots = self.keys().copied().collect::<Vec<_>>();
+        slots.sort_unstable();
+        slots
+    }
+}
+
+impl VersionMap for SlotVersions {
+    fn len(&self) -> usize {
+        Self::len(self)
+    }
+
+    fn is_empty(&self) -> bool {
+        Self::is_empty(self)
+    }
+
+    fn contains_slot(&self, slot: i64) -> bool {
+        self.contains_key(slot)
+    }
+
+    fn get_revision(&self, slot: i64) -> Option<i64> {
+        self.get(slot)
+    }
+
+    fn sorted_slots(&self) -> Vec<i64> {
+        let mut slots = self.keys().collect::<Vec<_>>();
+        if self.has_overflow() {
+            slots.sort_unstable();
+        }
+        slots
+    }
+}
 
 /// The record table of the last state a read decoded, in slot order, and
 /// what makes it incomplete.
 #[derive(Default)]
-pub(super) struct RecordTable {
+#[cfg_attr(test, derive(Clone))]
+pub(super) struct RecordTable<'a> {
     /// The records of the slots whose revision the archive holds as a record
     /// of that slot, in slot order.
-    records: Vec<Record>,
+    records: Vec<&'a Record>,
     /// The slots of the table whose revision the archive does not hold, or
     /// holds as a record of another slot.
     unread: BTreeSet<i64>,
     /// The references of `records` to each slot.
-    referrers: HashMap<i64, usize>,
+    referrers: FastMap<i64, usize>,
     /// The references of `records` to slots the table does not hold.
     dangling: usize,
     /// The slots that the boards of the states walked since the table was
     /// last patched change, or `None` before the first table.
     changed: Option<BTreeSet<i64>>,
+    /// The slots changed since the last complete table returned by
+    /// `records_and_changes`, or `None` before the first complete table.
+    unreported: Option<BTreeSet<i64>>,
+    /// Reusable sorted buffer of changed slots for [`TableDelta::Changed`].
+    delta_buf: Vec<i64>,
+    /// Reusable record buffer for patching `records` in place.
+    scratch: Vec<&'a Record>,
 }
 
-impl RecordTable {
+impl<'a> RecordTable<'a> {
     /// Takes the changes of `state`, the state the walk undid last.
-    pub(super) fn undo(&mut self, state: &AsmDeltaState) {
+    pub(super) fn undo(&mut self, state: &DeltaStateView<'_>) {
         let Some(changed) = &mut self.changed else {
             return;
         };
-        for change in state
-            .bulletin_boards
-            .iter()
-            .flat_map(|board| &board.changes)
-        {
-            changed.insert(match change.kind {
-                AsmEntityChangeKind::Insert { new } | AsmEntityChangeKind::Update { new, .. } => {
-                    new
-                }
-                AsmEntityChangeKind::Delete { old } => old,
-            });
-        }
+        changed.extend(
+            state
+                .changes
+                .iter()
+                .filter_map(|change| change.new_ref().or_else(|| change.old_ref())),
+        );
     }
 
     /// The records of the table `versions` maps each slot to the revision
     /// of, in slot order, or `None` where the table is empty, the archive
     /// does not hold a slot's revision as a record of that slot, or a record
     /// refers to a slot the table does not hold.
-    pub(super) fn records(
+    #[cfg(test)]
+    pub(super) fn records<V: VersionMap>(
         &mut self,
-        versions: &FastMap<i64, i64>,
-        archive: &HistoricalRecordArchive,
-    ) -> Option<&[Record]> {
+        versions: &V,
+        archive: &'a HistoricalRecordArchive,
+    ) -> Option<&[&'a Record]> {
+        self.records_and_changes(versions, archive)
+            .map(|(records, _)| records)
+    }
+
+    /// The records of the table `versions` maps each slot to, along with the
+    /// delta since the last complete table returned by this method.
+    pub(super) fn records_and_changes<V: VersionMap>(
+        &mut self,
+        versions: &V,
+        archive: &'a HistoricalRecordArchive,
+    ) -> Option<(&[&'a Record], TableDelta<'_>)> {
         match self.changed.replace(BTreeSet::new()) {
             None => {
-                let mut slots = versions.keys().copied().collect::<Vec<_>>();
-                slots.sort_unstable();
+                self.referrers.reserve(versions.len());
+                let slots = versions.sorted_slots();
                 self.patch(&slots, versions, archive);
             }
             Some(changed) => {
                 let slots = changed.into_iter().collect::<Vec<_>>();
+                if let Some(unreported) = &mut self.unreported {
+                    unreported.extend(slots.iter().copied());
+                }
                 self.patch(&slots, versions, archive);
             }
         }
-        (!versions.is_empty() && self.unread.is_empty() && self.dangling == 0)
-            .then_some(self.records.as_slice())
+        if versions.is_empty() || !self.unread.is_empty() || self.dangling != 0 {
+            return None;
+        }
+        let delta = match &mut self.unreported {
+            None => {
+                self.unreported = Some(BTreeSet::new());
+                TableDelta::Full
+            }
+            Some(unreported) => {
+                self.delta_buf.clear();
+                self.delta_buf.extend(unreported.iter().copied());
+                unreported.clear();
+                TableDelta::Changed {
+                    slots: &self.delta_buf,
+                }
+            }
+        };
+        Some((self.records.as_slice(), delta))
     }
 
     /// Sets each of the sorted `slots` to the record of its revision in
     /// `versions`, where each other slot of the table keeps its revision.
-    fn patch(
+    fn patch<V: VersionMap>(
         &mut self,
         slots: &[i64],
-        versions: &FastMap<i64, i64>,
-        archive: &HistoricalRecordArchive,
+        versions: &V,
+        archive: &'a HistoricalRecordArchive,
     ) {
         let held = slots
             .iter()
@@ -99,7 +191,7 @@ impl RecordTable {
         // A slot outside `slots` holds the same revision before and after.
         let live_before = |target: i64| match slots.binary_search(&target) {
             Ok(at) => was_live[at],
-            Err(_) => versions.contains_key(&target),
+            Err(_) => versions.contains_slot(target),
         };
         for position in held.iter().filter_map(|held| held.ok()) {
             for target in references(&self.records[position].tokens) {
@@ -111,7 +203,7 @@ impl RecordTable {
         }
         for (slot, was_live) in slots.iter().zip(&was_live) {
             let referrers = self.referrers.get(slot).copied().unwrap_or(0);
-            match (*was_live, versions.contains_key(slot)) {
+            match (*was_live, versions.contains_slot(*slot)) {
                 (true, false) => self.dangling += referrers,
                 (false, true) => self.dangling -= referrers,
                 _ => {}
@@ -121,7 +213,7 @@ impl RecordTable {
         let mut placed = Vec::new();
         for (slot, held) in slots.iter().zip(held) {
             self.unread.remove(slot);
-            let record = versions.get(slot).map(|revision| {
+            let record = versions.get_revision(*slot).map(|revision| {
                 archive
                     .get(revision)
                     .filter(|record| i64::try_from(record.index).ok() == Some(*slot))
@@ -129,20 +221,20 @@ impl RecordTable {
             if let Some(Some(record)) = record {
                 for target in references(&record.tokens) {
                     *self.referrers.entry(target).or_default() += 1;
-                    if !versions.contains_key(&target) {
+                    if !versions.contains_slot(target) {
                         self.dangling += 1;
                     }
                 }
             }
             match (held, record) {
-                (Ok(position), Some(Some(record))) => self.records[position] = record.clone(),
+                (Ok(position), Some(Some(record))) => self.records[position] = record,
                 (Ok(position), other) => {
                     removed.push(position);
                     if matches!(other, Some(None)) {
                         self.unread.insert(*slot);
                     }
                 }
-                (Err(_), Some(Some(record))) => placed.push(record.clone()),
+                (Err(_), Some(Some(record))) => placed.push(record),
                 (Err(_), Some(None)) => {
                     self.unread.insert(*slot);
                 }
@@ -152,36 +244,57 @@ impl RecordTable {
         if removed.is_empty() && placed.is_empty() {
             return;
         }
-        let mut removed = removed.into_iter().peekable();
-        let held = std::mem::take(&mut self.records)
-            .into_iter()
-            .enumerate()
-            .filter(|(position, _)| removed.next_if_eq(position).is_none())
-            .map(|(_, record)| record);
-        self.records = merge(held, placed);
+        let old_records = std::mem::take(&mut self.records);
+        let cap = old_records.len() - removed.len() + placed.len();
+        self.scratch.clear();
+        if self.scratch.capacity() < cap {
+            self.scratch.reserve(cap - self.scratch.capacity());
+        }
+        let mut old_idx = 0_usize;
+        let mut rem_idx = 0_usize;
+        for record in placed {
+            while old_idx < old_records.len() {
+                let rem_pos = removed.get(rem_idx).copied().unwrap_or(old_records.len());
+                let span = &old_records[old_idx..rem_pos];
+                let keep = span.partition_point(|existing| existing.index < record.index);
+                self.scratch.extend_from_slice(&span[..keep]);
+                old_idx += keep;
+                if old_idx == rem_pos && rem_idx < removed.len() {
+                    old_idx += 1;
+                    rem_idx += 1;
+                    continue;
+                }
+                break;
+            }
+            self.scratch.push(record);
+        }
+        while old_idx < old_records.len() {
+            let rem_pos = removed.get(rem_idx).copied().unwrap_or(old_records.len());
+            self.scratch
+                .extend_from_slice(&old_records[old_idx..rem_pos]);
+            old_idx = rem_pos;
+            if rem_idx < removed.len() {
+                old_idx += 1;
+                rem_idx += 1;
+            }
+        }
+        self.records = std::mem::take(&mut self.scratch);
+        self.scratch = old_records;
+        self.scratch.clear();
     }
 }
 
 /// The slots that `tokens` refer to.
-fn references(tokens: &[Token]) -> impl Iterator<Item = i64> + '_ {
-    tokens.iter().filter_map(|token| match *token {
+fn references(tokens: &TokenSlice) -> impl Iterator<Item = i64> + '_ {
+    let slice = if tokens.has_ref() {
+        tokens.as_slice()
+    } else {
+        &[]
+    };
+    slice.iter().filter_map(|token| match *token {
         Token::Ref(target) if target >= 0 => Some(target),
         _ => None,
     })
-}
-
-/// The records of `held` and `placed`, each in slot order, in slot order.
-fn merge(held: impl Iterator<Item = Record>, placed: Vec<Record>) -> Vec<Record> {
-    let mut out = Vec::with_capacity(placed.len());
-    let mut held = held.peekable();
-    for record in placed {
-        while let Some(next) = held.next_if(|next| next.index < record.index) {
-            out.push(next);
-        }
-        out.push(record);
-    }
-    out.extend(held);
-    out
 }
 
 /// What identifies a record of a table: its slot, its bytes, and its

@@ -562,7 +562,7 @@ fn canonical_native_root_and_transparent_wrappers_use_session_depth() {
             1 => canon.serialize_seq(Some(0)).map(|_| ()),
             2 => canon.serialize_some(&7).map(|_| ()),
             3 => canon.serialize_newtype_struct("Wrapped", &7).map(|_| ()),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         };
         let super::CanonError::Resource(error) = result.err().unwrap() else {
             panic!("frame admission must refuse");

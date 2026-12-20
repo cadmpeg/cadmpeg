@@ -9,6 +9,7 @@ use super::outputs::CommaList;
 use crate::container::ContainerScan;
 use crate::decode::operation::Edges;
 use crate::feature::rows::agreed_feature_affected_ids;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
@@ -90,38 +91,78 @@ pub(in super::super) fn feature_edge_selection(
             seen.insert(*id);
         }
     }
-    if unique
-        && edges.iter().all(|edge| {
+    let present = edges
+        .iter()
+        .filter(|edge| {
             ir.geometry
                 .edges
                 .iter()
-                .any(|candidate| candidate.id == *edge)
+                .any(|candidate| candidate.id == **edge)
         })
-    {
-        Ok(Some(Edges::Current {
+        .count();
+    if unique && present == edges.len() {
+        return Ok(Some(Edges::Current {
             entities: edges,
             native,
-        }))
-    } else if edges.iter().any(|edge| {
-        ir.geometry
-            .edges
-            .iter()
-            .any(|candidate| candidate.id == *edge)
-    }) {
-        // A typed generated selection names one result namespace. A roster
-        // that mixes current B-rep edges with absent edges has no neutral
-        // mixed identity, so retain the exact native selection.
-        Ok(Some(Edges::Native(native)))
-    } else if let Some(edges) = generated_curve_edge_refs(
-        ids,
-        &scan.curves.topology_rows,
-        &model_feature_ids(scan)?,
-        &feature_result_edge_ids_by_feature(&scan.curves.topology_rows),
-    )? {
-        Ok(Some(Edges::generated(edges, native)))
-    } else {
-        Ok(Some(Edges::Native(native)))
+        }));
     }
+    // A roster that mixes edges of the transferred body with edges absent
+    // from it, or that has no edge in it, names each member by the unique
+    // curve row that generates it, whether the edge survives or not.
+    Ok(Some(
+        match generated_curve_edge_refs(
+            ids,
+            &scan.curves.topology_rows,
+            &model_feature_ids(scan)?,
+            &feature_result_edge_ids_by_feature(&scan.curves.topology_rows),
+        )? {
+            Some(edges) => Edges::generated(edges, native),
+            None if unique && present > 0 => match NonBlankString::new(native.clone()) {
+                Some(native) => Edges::Partial {
+                    ids: ids.to_vec(),
+                    native,
+                },
+                None => Edges::Native(native),
+            },
+            None => Edges::Native(native),
+        },
+    ))
+}
+
+/// Resolve a feature's affected surfaces as faces in their producers' results.
+pub(in super::super) fn feature_face_selection(
+    scan: &ContainerScan,
+    feature_id: u32,
+) -> Result<crate::decode::operation::Faces, CodecError> {
+    use super::knit::{feature_result_surface_ids_by_feature, generated_surface_face_refs};
+    use crate::decode::operation::Faces;
+    let Some(ids) = agreed_feature_geometry_ids(
+        &scan.features.affected_ids,
+        &scan.features.replay_affected_ids,
+        feature_id,
+    ) else {
+        return Ok(Faces::Unread);
+    };
+    let native = edge_selection_native("creo:allfeatur:geoms_affected", feature_id, ids);
+    let unique = ids.iter().collect::<BTreeSet<_>>().len() == ids.len();
+    let preceding = ids.iter().all(|id| {
+        crate::surface::unique_surface_row(&scan.surfaces.rows, *id)
+            .is_some_and(|row| row.feature_id != feature_id)
+    });
+    if unique && preceding && !ids.is_empty() {
+        if let Some(faces) = generated_surface_face_refs(
+            ids,
+            &scan.surfaces.rows,
+            &feature_result_surface_ids_by_feature(
+                &scan.features.entity_tables,
+                &scan.surfaces.rows,
+            ),
+            &model_feature_ids(scan)?,
+        )? {
+            return Ok(Faces::generated(faces, native));
+        }
+    }
+    Ok(Faces::Native(native))
 }
 
 pub(in super::super) fn generated_curve_edge_refs(

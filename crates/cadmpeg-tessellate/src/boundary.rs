@@ -14,12 +14,13 @@ use cadmpeg_ir::eval::{finite_or_refusal, model_curve_point_by_id, nurbs_curve_p
 use cadmpeg_ir::geometry::{PlacedCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use crate::count::{ceil_count, exceeds_limit};
 use crate::face::Refusal;
-use crate::plane::{distance, dot, length, mid3, sub, Uv};
+use crate::plane::{distance, dot, mid3, sub, Uv};
 use crate::surface::Carrier;
 
 /// Seed segments of a curve of a kind with no seeding rule.
@@ -71,11 +72,14 @@ const TURN_LENGTH_RATIO: f64 = 1e-6;
 /// The samples of one edge, from its start vertex to its end vertex.
 #[derive(Debug)]
 pub(crate) struct EdgeSamples {
-    /// Curve parameters, increasing; empty for an edge with no curve.
+    /// Curve parameters, increasing; empty for a degenerate edge.
     pub(crate) params: Vec<f64>,
     pub(crate) points: Vec<Point3>,
-    /// The edge has no curve: its samples are its two vertices.
+    /// The edge has no curve, or is closed on one vertex on a curve of one
+    /// point at that vertex and states no parameter range: its samples are
+    /// its two vertices.
     pub(crate) degenerate: bool,
+    pub(crate) refinement_exhausted: bool,
 }
 
 /// The samples of an edge, or why it has none.
@@ -88,6 +92,14 @@ pub(crate) struct EdgeCache {
 }
 
 impl EdgeCache {
+    pub(crate) fn overlaps(&self, other: &Self) -> bool {
+        other.edges.keys().any(|key| self.edges.contains_key(key))
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.edges.extend(other.edges);
+    }
+
     pub(crate) fn get(&self, edge: &EdgeId) -> Option<&Sampled> {
         self.edges.get(edge.as_str())
     }
@@ -111,6 +123,39 @@ fn resource(limit: impl std::fmt::Debug) -> Refusal {
     Refusal::new(format!(
         "an evaluation exceeded a resource limit: {limit:?}"
     ))
+}
+
+fn circle_radius(geometry: &SolvedCurveGeometry) -> Option<f64> {
+    match geometry {
+        SolvedCurveGeometry::Circle(c) => Some(c.radius().get()),
+        SolvedCurveGeometry::Transformed(p) if p.transform().is_proper_rigid() => {
+            circle_radius(p.basis())
+        }
+        _ => None,
+    }
+}
+
+/// The segments of a circular arc of `span` radians: the eighth-turn seeds
+/// of any other curve, halved until each segment meets the limits. Arcs
+/// whose seams lie a quarter turn apart then put their vertices in the
+/// same directions, so the rings of a narrow annulus nest and a strip
+/// between holes keeps a ring vertex for its seam.
+fn circle_segments(radius: f64, span: f64, chord: f64, angle: f64) -> Option<usize> {
+    let slack = 1.0 + crate::count::SPLIT_RATIO;
+    let sag_step = 2.0
+        * (1.0 - chord * slack / radius)
+            .clamp(-1.0, 1.0)
+            .portable_acos();
+    let step = sag_step.min(angle * slack).min(std::f64::consts::PI);
+    let needed = span.abs() / step;
+    let mut count = ceil_count(span.abs() / (TAU / 8.0))?.clamp(1, MAX_SEEDS);
+    while f64_from_index(count)? < needed {
+        count = count.checked_mul(2)?;
+        if count >= MAX_EDGE_SAMPLES {
+            return None;
+        }
+    }
+    Some(count.max(2))
 }
 
 /// The solved form of a curve, looking through placements.
@@ -280,12 +325,26 @@ impl Sampler<'_, '_> {
                     self.vertex_point(&ends.end)?,
                 ],
                 degenerate: true,
+                refinement_exhausted: false,
             },
             (None, None) => {
                 return Err(Refusal::new(format!(
                     "the edge {} has neither a curve nor a vertex",
                     edge.id
                 )));
+            }
+            (Some(curve), Some(ends))
+                if ends.start == ends.end
+                    && edge.param_range().is_none()
+                    && self.is_point_at(curve, edge, &ends.start)? =>
+            {
+                let vertex = self.vertex_point(&ends.start)?;
+                EdgeSamples {
+                    params: Vec::new(),
+                    points: vec![vertex, vertex],
+                    degenerate: true,
+                    refinement_exhausted: false,
+                }
             }
             (Some(curve), Some(ends)) => self.sample(
                 edge,
@@ -305,6 +364,42 @@ impl Sampler<'_, '_> {
             }
         };
         Ok(Arc::new(samples))
+    }
+
+    /// Whether `curve` is a degenerate curve, one point, that lies at
+    /// `vertex` within the largest of the tolerances of `edge` and `vertex`
+    /// and the chord tolerance.
+    fn is_point_at(
+        &self,
+        curve: &CurveId,
+        edge: &Edge,
+        vertex: &cadmpeg_ir::ids::VertexId,
+    ) -> Result<bool, Refusal> {
+        let degenerate = matches!(
+            self.index
+                .curves(curve.as_str(), StandardIndex)
+                .and_then(|curve| curve.geometry.solved())
+                .map(basis),
+            Some(SolvedCurveGeometry::Degenerate(_))
+        );
+        if !degenerate {
+            return Ok(false);
+        }
+        let Some(point) = self.curve_point(curve, 0.0)? else {
+            return Ok(false);
+        };
+        let at = self.vertex_point(vertex)?;
+        let reach = [
+            edge.tolerance.map(|tolerance| tolerance.magnitude().get()),
+            self.index
+                .vertices(vertex.as_str(), StandardIndex)
+                .and_then(|vertex| vertex.tolerance)
+                .map(|tolerance| tolerance.magnitude().get()),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(self.chord, f64::max);
+        Ok(distance(point, at) <= reach)
     }
 
     fn sample(
@@ -327,6 +422,51 @@ impl Sampler<'_, '_> {
             .index
             .curves(curve.as_str(), StandardIndex)
             .and_then(|curve| curve.geometry.solved());
+        if let Some(radius) = geometry.and_then(circle_radius) {
+            let count = circle_segments(radius, span, self.chord, self.angle).ok_or_else(|| {
+                Refusal::new(format!("the edge {} needs too many samples", edge.id))
+            })?;
+            let n =
+                f64_from_index(count).ok_or_else(|| Refusal::new("too many circle segments"))?;
+            let mut params = Vec::with_capacity(count + 1);
+            let mut points = Vec::with_capacity(count + 1);
+            params.push(low);
+            points.push(start);
+            let mut exhausted = false;
+            for k in 1..=count {
+                let to = if k == count {
+                    high
+                } else {
+                    low + span * f64_from_index(k).unwrap_or_default() / n
+                };
+                let b = if k == count { end } else { point(to)? };
+                if k == 1 || k == count {
+                    let last = params.len() - 1;
+                    self.bisect(
+                        &point,
+                        (params[last], points[last]),
+                        (to, b),
+                        0,
+                        (&mut params, &mut points, &mut exhausted),
+                    )?;
+                } else {
+                    params.push(to);
+                    points.push(b);
+                }
+            }
+            if params.len() > MAX_EDGE_SAMPLES {
+                return Err(Refusal::new(format!(
+                    "the edge {} needs too many samples",
+                    edge.id
+                )));
+            }
+            return Ok(EdgeSamples {
+                params,
+                points,
+                degenerate: false,
+                refinement_exhausted: exhausted,
+            });
+        }
         let seeds = match geometry.map(basis) {
             Some(SolvedCurveGeometry::Line(_)) => 1,
             Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
@@ -348,12 +488,19 @@ impl Sampler<'_, '_> {
         let seeds_f = f64_from_index(seeds).ok_or_else(|| Refusal::new("too many edge seeds"))?;
         let mut params = vec![low];
         let mut points = vec![start];
+        let mut exhausted = false;
         for seed in 0..seeds {
             let from = low + span * f64_from_index(seed).unwrap_or_default() / seeds_f;
             let to = low + span * f64_from_index(seed + 1).unwrap_or_default() / seeds_f;
             let a = if seed == 0 { start } else { point(from)? };
             let b = if seed + 1 == seeds { end } else { point(to)? };
-            self.bisect(&point, (from, a), (to, b), 0, &mut params, &mut points)?;
+            self.bisect(
+                &point,
+                (from, a),
+                (to, b),
+                0,
+                (&mut params, &mut points, &mut exhausted),
+            )?;
             if params.len() > MAX_EDGE_SAMPLES {
                 return Err(Refusal::new(format!(
                     "the edge {} needs too many samples",
@@ -371,6 +518,7 @@ impl Sampler<'_, '_> {
             params,
             points,
             degenerate: false,
+            refinement_exhausted: exhausted,
         })
     }
 
@@ -381,8 +529,7 @@ impl Sampler<'_, '_> {
         a: (f64, Point3),
         b: (f64, Point3),
         depth: u32,
-        params: &mut Vec<f64>,
-        points: &mut Vec<Point3>,
+        output: (&mut Vec<f64>, &mut Vec<Point3>, &mut bool),
     ) -> Result<(), Refusal> {
         let middle = f64::midpoint(a.0, b.0);
         let on = point(middle)?;
@@ -392,18 +539,33 @@ impl Sampler<'_, '_> {
         // ends.
         let (first, second) = (sub(on, a.1), sub(b.1, on));
         let floor = TURN_LENGTH_RATIO * self.chord;
-        let turn = if length(first) > floor && length(second) > floor {
-            2.0 * crate::plane::angle(first, second)
+        let (a2, b2) = (dot(first, first), dot(second, second));
+        let half = self.angle * (1.0 + crate::count::SPLIT_RATIO) / 2.0;
+        let turned = if a2 > floor * floor && b2 > floor * floor && half < std::f64::consts::PI {
+            let cosine = half.portable_cos();
+            let product = dot(first, second);
+            if cosine >= 0.0 {
+                product < 0.0 || product * product < cosine * cosine * a2 * b2
+            } else {
+                product < 0.0 && product * product > cosine * cosine * a2 * b2
+            }
         } else {
-            0.0
+            false
         };
-        if depth < MAX_DEPTH && (exceeds_limit(sag, self.chord) || exceeds_limit(turn, self.angle))
-        {
-            self.bisect(point, a, (middle, on), depth + 1, params, points)?;
-            self.bisect(point, (middle, on), b, depth + 1, params, points)?;
+        let exceeds = exceeds_limit(sag, self.chord) || turned;
+        if depth < MAX_DEPTH && exceeds {
+            self.bisect(
+                point,
+                a,
+                (middle, on),
+                depth + 1,
+                (&mut *output.0, &mut *output.1, &mut *output.2),
+            )?;
+            self.bisect(point, (middle, on), b, depth + 1, output)?;
         } else {
-            params.push(b.0);
-            points.push(b.1);
+            *output.2 |= exceeds;
+            output.0.push(b.0);
+            output.1.push(b.1);
         }
         Ok(())
     }
@@ -420,6 +582,7 @@ pub(crate) struct Traced<'ir> {
     pub(crate) degenerate: bool,
     /// The trace comes from the coedge's pcurve.
     pub(crate) from_pcurve: bool,
+    pub(crate) refinement_exhausted: bool,
 }
 
 /// A loop in the parameter plane.
@@ -475,6 +638,7 @@ pub(crate) fn trace<'ir>(
             params,
             degenerate: samples.degenerate,
             from_pcurve,
+            refinement_exhausted: samples.refinement_exhausted,
         });
     }
     // The loop's first sample has no seed and can land on another turn of
@@ -483,11 +647,13 @@ pub(crate) fn trace<'ir>(
     let end = traced.last().and_then(|last| last.uv.last()).copied();
     if let (true, Some(end), Some(first)) = (traced.len() > 1, end, traced.first()) {
         if !first.from_pcurve && !first.degenerate {
-            let again = invert_lane(carrier, &first.points, Some(end), &first.coedge.edge)?;
-            if widest_gap(carrier, &again, &first.points)?
-                < RESEED_GAIN * widest_gap(carrier, &first.uv, &first.points)?
-            {
-                traced[0].uv = again;
+            const RESEED_GAP: f64 = 1e-6;
+            let gap = widest_gap(carrier, &first.uv, &first.points)?;
+            if gap > RESEED_GAP * carrier.size.max(1.0) {
+                let again = invert_lane(carrier, &first.points, Some(end), &first.coedge.edge)?;
+                if widest_gap(carrier, &again, &first.points)? < RESEED_GAIN * gap {
+                    traced[0].uv = again;
+                }
             }
         }
     }
@@ -846,6 +1012,10 @@ fn settle(carrier: &Carrier<'_, '_>, traced: &mut [Traced<'_>]) -> Result<(), Re
     // Singular axes per sample.
     let mut singular: Vec<Vec<[bool; 2]>> = Vec::new();
     for coedge in traced.iter() {
+        if !carrier.has_singularities() {
+            singular.push(vec![[false; 2]; coedge.uv.len()]);
+            continue;
+        }
         let mut lane = Vec::new();
         for uv in &coedge.uv {
             lane.push([carrier.singular(*uv, 0)?, carrier.singular(*uv, 1)?]);

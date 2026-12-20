@@ -8,9 +8,6 @@ use super::operand_candidates::sketch_profile_text_picks;
 use crate::bytes::{lp_ascii_filtered_view, lp_utf16_bounded, take_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
-use crate::design::decode::sketch::{
-    indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
-};
 use crate::design::decode::text::{design_record_id, relaxed_guid_end};
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
@@ -27,6 +24,9 @@ use crate::layout::{
     typed_reference_profile_lost_record as lost_record,
     typed_reference_profile_selection_prefix as typed_selection,
     typed_reference_profile_status_record as typed_status,
+};
+use crate::metastream::{
+    indexed_record_header_at, next_indexed_record_offset, IndexedRecordOffsets,
 };
 use crate::records::decal::DesignRecordHeader;
 use crate::records::entity_header::DesignEntityHeader;
@@ -610,7 +610,7 @@ pub(super) fn parse_sketch_profile_region_members(
             bytes,
             cursor.checked_add(region_member::ZERO_WORD_AFTER_SECONDARY)?,
         )?;
-        if kind != 3
+        if !crate::records::topology::sketch_profile::valid_member_kind(kind)
             || incidence_words[0] != 0
             || zero_after_secondary != 0
             || !matches!(incidence_words[3], 0 | 1)
@@ -619,6 +619,7 @@ pub(super) fn parse_sketch_profile_region_members(
             return None;
         }
         members.push(DesignSketchProfileRegionMember {
+            kind,
             kind_offset: u64::try_from(kind_offset).ok()?,
             curve_primary_id,
             curve_primary_id_offset: u64::try_from(

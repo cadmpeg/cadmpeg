@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The read of the sketches of a document from its stored records.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -15,6 +15,7 @@ use crate::design::dimensions::DimensionConstraintInputs;
 use crate::design::features::Feature;
 use crate::design::sketch_project::SketchProjectInputs;
 use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
+use crate::ids::native_stream;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
     DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,
@@ -122,6 +123,23 @@ pub(crate) fn read(
         },
     )?;
     losses.extend(spatial.losses);
+    let mut assumed = BTreeMap::<&str, usize>::new();
+    for sketch in planar.iter().filter(|sketch| sketch.origin.is_none()) {
+        *assumed
+            .entry(
+                sketch
+                    .native_ref
+                    .as_deref()
+                    .and_then(native_stream)
+                    .unwrap_or(crate::ids::DEFAULT_STREAM),
+            )
+            .or_default() += 1;
+    }
+    for (stream, count) in assumed {
+        losses.push(crate::loss::F3dLossCode::SketchOriginAssumed.note(format!(
+            "{count} planar sketch(es) in {stream} store a 329-byte or older scope placement frame whose translation is neither the foot of the design origin nor the origin of a `WorkPlane` placement with the same normal; each takes the stored translation as the point that its coordinates start from and states no origin kind."
+        )));
+    }
     let mut out = Sketches {
         planar,
         entities,
@@ -137,6 +155,53 @@ pub(crate) fn read(
         &mut out.spatial,
     ));
     constraints(ctx, sources, &mut out)?;
+    let fixed = crate::design::constraints::spatial_fixed_point_constraints(
+        sources.points,
+        sources.relations,
+        &out.spatial_entities,
+        &out.spatial_constraints,
+    );
+    out.spatial_constraints.extend(fixed);
+    out.spatial_constraints.sort_by(|a, b| a.id.cmp(&b.id));
+    losses.extend(crate::design::constraints::fixed_point_losses(
+        sources.points,
+        &out.entities,
+        &out.spatial_constraints,
+    ));
+    let stated = out
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Fixed { .. }
+            )
+        })
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect::<BTreeSet<_>>();
+    let mut fixed = BTreeMap::<&str, [usize; 2]>::new();
+    for curve in sources
+        .curves
+        .iter()
+        .filter(|curve| curve.fixed == Some(true))
+    {
+        let counts = fixed
+            .entry(native_stream(&curve.id).unwrap_or(crate::ids::DEFAULT_STREAM))
+            .or_default();
+        counts[usize::from(!stated.contains(curve.id.as_str()))] += 1;
+    }
+    for (stream, [projected, unprojected]) in fixed {
+        if projected != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLineAssumed.note(format!(
+                "{projected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, which f3d.md §3.1 gives for a fixed line; each is read as a fixed line and states a Fixed relation."
+            )));
+        }
+        if unprojected != 0 {
+            losses.push(crate::loss::F3dLossCode::SketchFixedLineUnprojected.note(format!(
+                "{unprojected} planar sketch line(s) in {stream} store a unit auxiliary normal and `1` in the third pad byte after two point references, as a fixed line does, but project to no planar sketch entity; the reader emits no Fixed relation for them."
+            )));
+        }
+    }
     Ok(out)
 }
 
@@ -200,3 +265,6 @@ fn constraints(
     out.spatial_constraints = spatial;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

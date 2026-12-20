@@ -15,6 +15,8 @@ use cadmpeg_ir::Exactness;
 use crate::container::{ContainerScan, Section};
 use crate::loss::SldprtLossCode;
 
+use super::default_properties::xml::scalar_value;
+
 const ATTRIBUTE_PREFIX: &str = "sldprt:metadata:configuration_property#";
 const FMTID: &str = "D5CDD505-2E9C-101B-9397-08002B2CF9AE";
 const ROOT_NAMESPACE: &str = "http://www.solidworks.com/config-properties";
@@ -126,12 +128,12 @@ pub(super) fn append(
     Ok(())
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Property<'a> {
     pid: u32,
     name: &'a str,
     kind: &'static str,
-    value: Option<&'a str>,
+    value: Option<AttributeValue>,
     supported: bool,
 }
 
@@ -147,7 +149,11 @@ fn property<'a>(node: roxmltree::Node<'a, '_>) -> Result<Property<'a>, CodecErro
         name: node.attribute("name").unwrap_or_default(),
         ..Property::default()
     };
-    if row.pid < 2 || node.attribute("IsEquation") != Some("False") {
+    if row.pid < 2
+        || node
+            .attribute("IsEquation")
+            .is_some_and(|value| value != "False")
+    {
         return Ok(row);
     }
     let mut values = node
@@ -158,7 +164,7 @@ fn property<'a>(node: roxmltree::Node<'a, '_>) -> Result<Property<'a>, CodecErro
         return Ok(row);
     };
     if values.next().is_some()
-        || value.attributes().len() != 0
+        || !xml_space_only(value)
         || value.children().any(|child| !child.is_text())
         || node
             .children()
@@ -184,7 +190,9 @@ fn property<'a>(node: roxmltree::Node<'a, '_>) -> Result<Property<'a>, CodecErro
             } else {
                 "lpwstr"
             };
-            row.value = Some(value.text().unwrap_or_default());
+            row.value = Some(AttributeValue::String(
+                value.text().unwrap_or_default().to_owned(),
+            ));
         }
         "empty" | "null" if value.text().is_none_or(str::is_empty) => {
             row.kind = if value.tag_name().name() == "empty" {
@@ -193,10 +201,29 @@ fn property<'a>(node: roxmltree::Node<'a, '_>) -> Result<Property<'a>, CodecErro
                 "null"
             };
         }
+        stored @ ("i2" | "i4" | "bool") => {
+            let Some((scalar, kind)) =
+                scalar_value(stored, value.text().unwrap_or_default().to_owned())
+            else {
+                return Ok(row);
+            };
+            row.kind = kind;
+            row.value = Some(scalar);
+        }
         _ => return Ok(row),
     }
     row.supported = true;
     Ok(row)
+}
+
+/// Whether the value child carries only an `xml:space` declaration, which
+/// keeps its text exact.
+fn xml_space_only(value: roxmltree::Node<'_, '_>) -> bool {
+    value.attributes().all(|attribute| {
+        attribute.name() == "space"
+            && attribute.namespace() == Some("http://www.w3.org/XML/1998/namespace")
+            && matches!(attribute.value(), "preserve" | "default")
+    })
 }
 
 fn decimal_digits(mut value: usize) -> usize {
@@ -397,13 +424,11 @@ fn project_compound_owner(
             continue;
         }
         match &value.value {
-            Some(AttributeValue::String(text))
-                if matches!(value.source_type, "lpstr" | "lpwstr") =>
-            {
-                row.value = Some(text);
+            None if matches!(value.source_type, "empty" | "null") => row.supported = true,
+            Some(scalar) if value.source_type != "unsupported" => {
+                row.value = Some(scalar.clone());
                 row.supported = true;
             }
-            None if matches!(value.source_type, "empty" | "null") => row.supported = true,
             _ => {}
         }
     }
@@ -437,12 +462,17 @@ fn project_rows(
             CodecError::malformed("configuration-property carrier has no member name")
         })?;
         let count = 6 + usize::from(row.value.is_some());
+        let retained = match &row.value {
+            Some(AttributeValue::String(text)) => text.len(),
+            Some(_) => size_of::<AttributeValue>(),
+            None => 0,
+        };
         let bytes = [
             member.len(),
             FMTID.len(),
             row.name.len(),
             row.kind.len(),
-            row.value.map_or(0, str::len),
+            retained,
             ATTRIBUTE_NAME.len(),
             ATTRIBUTE_PREFIX.len()
                 + decimal_digits(owner.ordinal())
@@ -480,7 +510,7 @@ fn project_rows(
             AttributeValue::String(row.kind.to_owned()),
         ]);
         if let Some(value) = row.value {
-            values.push(AttributeValue::String(value.to_owned()));
+            values.push(value);
         }
         out.push(SourceAttribute {
             id,

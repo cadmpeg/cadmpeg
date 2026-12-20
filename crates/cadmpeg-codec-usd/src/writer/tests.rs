@@ -218,24 +218,55 @@ fn grounded_joint(id: cadmpeg_ir::ids::OccurrenceId) -> cadmpeg_ir::design::feat
         .unwrap()
         .clone();
     let FeatureOperation::Joint(joint) = &mut feature.definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let JointConnector::Frame(frame) = &mut joint.connectors[1] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let Some(InputReference::Picks(selection)) = &mut frame.inputs[0].reference else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let Picks::Named(members) = &mut selection.picks else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let mut picks = members.as_slice().to_vec();
     let Some(PickContext::Occurrence(path)) = &mut picks[0].context else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     path.0.last_mut().unwrap().occurrence = StepRef::Occurrence(id);
     *members = cadmpeg_ir::design::selection::Members::new(picks).unwrap();
     feature
+}
+
+#[test]
+fn the_usd_demand_keeps_joint_output_without_history_or_native_records() {
+    use cadmpeg_core::decode::{DecodeDepth, NativeDemand, Product};
+    use cadmpeg_ir::codec::write::EncoderBackend;
+
+    let demand = crate::UsdCodec::DEMAND;
+    assert_eq!(demand.depth(), DecodeDepth::Design);
+    assert_eq!(demand.native(), NativeDemand::None);
+    assert!(!demand.wants(Product::ModelingHistory));
+    assert!(!demand.wants(Product::StoredStates));
+
+    let source = decode(include_str!("../../tests/golden/fixtures/physics_arm.usda"));
+    let (full, _) = encode(source.ir());
+    assert!(full.contains("PhysicsRevoluteJoint"));
+    let mut partial = source.ir().clone();
+    partial.native = cadmpeg_ir::native::Native::default();
+    partial.omitted_mut().insert(Product::ModelingHistory);
+    partial.omitted_mut().insert(Product::StoredStates);
+    let (written, report) = encode(&partial);
+    assert_eq!(written, full);
+    assert_eq!(
+        report
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "product.omitted"
+                && loss.severity == cadmpeg_ir::report::Severity::Warning)
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -683,7 +714,7 @@ fn native_records_are_charged_by_id_and_given_up_stubs_are_not() {
         omitted,
         [
             "the USD write omits 2 native record(s) of `sat` arena `entities` which the USD \
-             writer does not write: sat:test:entity#0, sat:test:entity#1"
+             writer does not write"
         ],
         "{:?}",
         report.losses

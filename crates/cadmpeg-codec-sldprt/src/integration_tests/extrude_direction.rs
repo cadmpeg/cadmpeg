@@ -12,8 +12,9 @@ use crate::test_support::container::{
     add_solidworks_version, make_block, native_envelope_fixture, sldprt_with_body,
 };
 use crate::test_support::history::resolved_feature_classes_with_ids;
-use crate::test_support::parasolid::owned_triangle;
+use crate::test_support::parasolid::{owned_triangle, triangle_sheet};
 use crate::SldprtCodec;
+use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 fn extrusion(native: bool, direction: Option<&str>) -> Vec<u8> {
     let direction = direction
@@ -22,7 +23,8 @@ fn extrusion(native: bool, direction: Option<&str>) -> Vec<u8> {
     let keywords = format!(
         "<Keywords><Extrusion Name=\"Extrude\" Type=\"BossExtrude\" id=\"31\" EndCondition=\"Blind\"{direction}><Dimension Name=\"Depth\">10mm</Dimension></Extrusion></Keywords>"
     );
-    let mut source = sldprt_with_body(&owned_triangle(0, 700, 0.0));
+    let mut source =
+        sldprt_with_body(&triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body());
     source.extend(make_block(
         0x42,
         "swXmlContents/KeyWords",
@@ -86,9 +88,10 @@ fn uncontradicted_travel_preserves_native_and_mirrored_controls() {
 /// facing `-z` and an end cap at `z = side` facing `side`.
 fn cap_part(side: f64, operation: &str, attributes: &str) -> Vec<u8> {
     use crate::test_support::history::sldprt_with_nested_sketch_profile;
-    let mut body = cap(0, 700, 0.0, 1.0);
-    body.extend(cap(200, 701, side, side));
-    let mut source = sldprt_with_nested_sketch_profile(&body);
+    let mut nodes = XtNodes::new();
+    cap(&mut nodes, 0, 0.0, 1.0);
+    cap(&mut nodes, 200, side, side);
+    let mut source = sldprt_with_nested_sketch_profile(&nodes.stream_body());
     let keywords = format!(
         r#"<Keywords><Sketch Name="Sketch1" Type="Sketch" id="1"/><Extrusion Name="Extrude" Type="BossExtrude" id="31" Profile="1" Operation="{operation}" EndCondition="Blind"{attributes}><Dimension Name="Depth">1m</Dimension></Extrusion></Keywords>"#
     );
@@ -186,8 +189,9 @@ fn caps_along_the_normal_override_a_decoded_reversal() {
     }
 }
 
-/// A cut leaves its reversal flag unread. A stored solid contradicting the
-/// default direction leaves the direction unread, without a reversal loss.
+/// A cut whose record states its reversal only by a `Reverse` attribute has
+/// no end-spec flag: it travels along the normal, and a stored solid that
+/// contradicts that leaves the direction unread, without a reversal loss.
 #[test]
 fn a_cut_keeps_the_normal_under_the_reversal_flag() {
     for side in [-1.0, 1.0] {
@@ -208,60 +212,94 @@ fn a_cut_keeps_the_normal_under_the_reversal_flag() {
     }
 }
 
-fn cap(base: u16, owner: u16, z: f64, normal: f64) -> Vec<u8> {
-    use crate::test_support::parasolid::{
-        bridge_owned, coedge, edge_use_with_canonical, line_carrier, loop_head, plane_carrier,
-        typed_single_face_ownership, vertex_use, world_point,
+/// The committed cuts on the front plane travel as their flag states: the
+/// default cut against the profile normal, the flipped cut along it, and the
+/// two-direction cut takes its first depth against it. No witness overrules
+/// another.
+#[test]
+fn committed_cuts_travel_by_their_flag() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/sldprt/");
+    for (part, reversed) in [
+        ("cut_blind_default", true),
+        ("cut_blind_flip", false),
+        ("cut_two_dir_unequal", true),
+    ] {
+        let decoded = decode(std::fs::read(format!("{root}{part}.SLDPRT")).unwrap());
+        let feature = design_feature(decoded.ir(), "Cut-Extrude1");
+        let DesignOperation::Extrude(extrude) = &feature.definition.operation else {
+            panic!("extrusion");
+        };
+        assert_eq!(extrude.direction, Some(normal(reversed)), "{part}");
+        assert!(
+            !has(
+                &losses(&decoded),
+                SldprtLossCode::FeatureExtrudeReversalContradicted
+            ),
+            "{part}"
+        );
+    }
+}
+
+/// An edit that clears the reversal of a cut is dropped: the written part
+/// keeps the stored flag, face, and travel, and reads the cut back reversed.
+#[test]
+fn a_cleared_cut_reversal_is_dropped_and_reads_back_reversed() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/sldprt/");
+    let decoded = decode(std::fs::read(format!("{root}cut_blind_default.SLDPRT")).unwrap());
+    assert_eq!(cut_direction(decoded.ir()), Some(normal(true)));
+    let (bytes, losses) = edit_and_write(decoded, |ir| {
+        let feature = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|feature| feature.name.as_deref() == Some("Cut-Extrude1"))
+            .expect("the cut");
+        let DesignOperation::Extrude(extrude) = &mut feature.definition.operation else {
+            panic!("a design extrusion");
+        };
+        extrude.direction = Some(DesignDirection::ProfileNormal { reversed: None });
+    })
+    .expect("the part writes");
+    let dropped: Vec<_> = losses
+        .iter()
+        .filter(|(kind, _)| crate::test_support::is_edit_dropped(kind))
+        .collect();
+    assert!(
+        dropped
+            .iter()
+            .any(|(_, message)| message.contains("definition.operation.value.direction")),
+        "{losses:?}"
+    );
+    assert_eq!(cut_direction(decode(bytes).ir()), Some(normal(true)));
+}
+
+fn cut_direction(ir: &cadmpeg_ir::CadIr) -> Option<DesignDirection> {
+    let DesignOperation::Extrude(extrude) =
+        &design_feature(ir, "Cut-Extrude1").definition.operation
+    else {
+        panic!("extrusion");
     };
-    let points = [[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]];
-    let mut body = plane_carrier(
+    extrude.direction.clone()
+}
+
+/// A one-face solid on the plane `base + 100` at `z` with normal `(0, 0,
+/// normal)`, by [`owned_triangle_on`] with corners `(0,0,z)`, `(1,0,z)`, and
+/// `(0,1,z)`.
+///
+/// [`owned_triangle_on`]: crate::test_support::parasolid::owned_triangle_on
+fn cap(nodes: &mut XtNodes, base: u16, z: f64, normal: f64) {
+    crate::test_support::parasolid::owned_triangle_on(
+        nodes,
+        base,
+        [[0.0, 0.0, z], [1.0, 0.0, z], [0.0, 1.0, z]],
+        base + 100,
+    );
+    nodes.plane(
         base + 100,
         [0.0, 0.0, z],
         [0.0, 0.0, normal],
         [1.0, 0.0, 0.0],
     );
-    body.extend(bridge_owned(base + 10, base + 20, base + 100, owner));
-    body.extend(loop_head(base + 20, base + 30, base + 10));
-    for index in 0_u16..3 {
-        let next = (index + 1) % 3;
-        let start = points[usize::from(index)];
-        let end = points[usize::from(next)];
-        let direction = Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2])
-            .unit()
-            .expect("unit cap edge");
-        body.extend(line_carrier(
-            base + 90 + index,
-            start,
-            [direction.x, direction.y, direction.z],
-        ));
-        body.extend(coedge(
-            base + 30 + index,
-            base + 20,
-            base + 30 + next,
-            base + 50 + index,
-            0,
-            base + 40 + index,
-            false,
-        ));
-        body.extend(edge_use_with_canonical(
-            base + 40 + index,
-            0,
-            base + 90 + index,
-            owner,
-        ));
-        body.extend(vertex_use(base + 50 + index, base + 60 + index));
-        body.extend(world_point(base + 60 + index, start));
-    }
-    typed_single_face_ownership(
-        &mut body,
-        owner,
-        base + 70,
-        base + 80,
-        base + 10,
-        base + 100,
-        1,
-    );
-    body
 }
 
 /// A part whose join `Extrude` (id 31) states no reversal in Keywords and
@@ -289,8 +327,10 @@ fn flagged_part(caps: Option<f64>, alternate: Option<u8>, round: bool) -> (Vec<u
     use crate::test_support::parasolid::{parasolid_with_body, triangle_body};
     let (mut source, mut payload, keywords) = match caps {
         Some(side) => {
-            let mut body = cap(0, 700, 0.0, 1.0);
-            body.extend(cap(200, 701, side, side));
+            let mut nodes = XtNodes::new();
+            cap(&mut nodes, 0, 0.0, 1.0);
+            cap(&mut nodes, 200, side, side);
+            let body = nodes.stream_body();
             let mut payload = resolved_features_payload(&[0, 1, 1, 1]);
             payload.extend(parasolid_with_body(
                 "feature input sketch",
@@ -304,7 +344,7 @@ fn flagged_part(caps: Option<f64>, alternate: Option<u8>, round: bool) -> (Vec<u
             )
         }
         None => (
-            sldprt_with_body(&owned_triangle(0, 700, 0.0)),
+            sldprt_with_body(&triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body()),
             Vec::new(),
             r#"<Keywords><Extrusion Name="Extrude" Type="BossExtrude" id="31" Operation="Join" EndCondition="Blind"><Dimension Name="Depth">10mm</Dimension></Extrusion></Keywords>"#,
         ),

@@ -450,6 +450,8 @@ Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suff
 
 `srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3.
 
+Curve-row linkage links (§4.1) have a separate link lane. In addition to the two compact-integer tiers above, a `<compact-link>` accepts the packed `c0..df XX YY` form (3 bytes, value `((head - 0xc0) << 16) | (XX << 8) | YY`), the extended `ea XX YY ZZ` form (4 bytes), and the extended `eb XX YY ZZ WW` form (5 bytes). These extended forms are valid only in that linkage lane and are not generic compact integers. The linkage check uses only the extent of each link; the value bytes of the `ea` and `eb` forms are opaque linkage identifiers (GS-39). A linkage `<count>` after `f8` is a compact integer from the first table.
+
 In `segtab`, `order_table`, and `ent_tab`, bytes `c0..ff` are single-byte null sentinels. `f6` does not begin a two-byte compact integer in those lanes.
 
 ### 2.2 Structural tokens
@@ -756,7 +758,8 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 `srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
-after the prefix are bytes one through seven.
+after the prefix are bytes one through seven. Prefix `2d` stores the positive
+full-width form with implicit first IEEE-754 byte `40`.
 Within `5b` through `a3`, prefixes not assigned a generic named-scalar form
 store a positive DICT scalar in seven bytes. The first two IEEE-754 bytes equal
 the big-endian integer `3f75 + prefix`; the six bytes after the prefix are
@@ -816,9 +819,10 @@ A named `envlp f9 02 02` body stores the parameter-space box
 `[u0, v0, u1, v1]`, with `u0 <= u1` and `v0 <= v1`. Its four slots use the
 member-frame slot lane of §9.1, including the `e4`, `e5`, and `e6` repeats of
 the preceding slot. The lane adds the angular literals `11` positive pi, `12`
-positive pi/2, and `13` positive 2*pi. The form `<n> <K> <b...>`, with `n` in
-`00..02` and `K` one of these angular literals, is the angle with its last
-`n + 1` IEEE-754 bytes replaced by the `n + 1` bytes `b...`.
+positive pi/2, `13` positive 2*pi, `14` positive 3*pi/2, `15` negative pi,
+and `16` negative pi/2. The form `<n> <K> <b...>`, with `n` in `00..02` and
+`K` one of these angular literals, is the angle with its last `n + 1`
+IEEE-754 bytes replaced by the `n + 1` bytes `b...`.
 count-prefixed compact-integer array is typed as such only when exactly the
 declared number of compact integers consumes the entire bounded field body;
 trailing bytes make the field opaque.
@@ -1176,16 +1180,20 @@ suffix do not contribute carrier geometry.
 A bounded rotation-matrix cylinder stores four parameter bounds in the order
 `u0`, `v0`, `u1`, `v1`, followed by two XYZ envelope corners. Both parameter
 intervals have increasing finite bounds. The ten scalars use the signed
-first-coordinate lane and the compact rotation scalar forms in §4.1.
-`18` is zero, and `e4`, `e5`, and `e6` repeat the preceding scalar one, two,
-and three times. Repetition carries across the four parameter bounds and
-across the six corner coordinates; each group must be complete.
+first-coordinate lane and the compact rotation scalar forms in §4.1. They also
+admit the surface-row tiny-magnitude literals of §2.3. `18` is zero, and `e4`,
+`e5`, and `e6` repeat the preceding scalar one, two, and three times.
+Repetition carries across the four parameter bounds and across the six corner
+coordinates; each group must be complete.
 
 In the bounded cylinder-rotation stream, `19 <tail7>` reconstructs IEEE-754
-bytes `3c <tail7>`, and `32 <tail7>` reconstructs `bc <tail7>`. Each literal
+bytes `3c <tail7>`, `32 <tail7>` reconstructs `bc <tail7>`, and
+`41 <tail7>` reconstructs `bf <tail7>`. Each literal
 occupies one finite scalar slot and supplies the value used by following
 repeats. A bounded named cylinder placement pairs either literal with its
-complete ten-slot envelope. A named ten-slot envelope ends at its following
+complete ten-slot envelope. The inline rotation matrix and origin slots use the
+same literals; positional envelope scalars keep the signed first-coordinate
+lane, where `41 <tail7>` is positive. A named ten-slot envelope ends at its following
 `e0 00 srf_prim_ptr(cylinder) 00` named-prototype marker.
 
 An `e3` closes a positional envelope. Twelve finite scalar slots follow in
@@ -1194,10 +1202,13 @@ coordinates. The matrix columns are the radial reference, transverse
 direction, and signed axis. The direction and origin slots share the compact
 scalar stream; repetition carries across their boundary. The finite stored
 components of the transverse direction can differ from exact orthogonality
-by floating-point roundoff. One positive radius
-and `e3` complete the body. In this radius slot, `2d <tail7>` reconstructs
-IEEE-754 bytes `40 <tail7>`. A second radius slot may repeat the same value
-before the closing `e3`.
+by floating-point roundoff. One positive radius completes the body; it is followed by an optional
+terminal `e1`, an optional `f7 <canonical-reference>` linkage field, and `e3`.
+In this radius slot, `2d <tail7>` reconstructs IEEE-754 bytes `40 <tail7>`. The
+inline surface-suffix scalar lane runs first, with `0e` for one half and the
+other suffix scalar forms; the frame-slot scalar lane of §9.1 supplies only
+literals that lane declines. A second radius slot may repeat the same value
+before the terminal marker.
 
 An active-datum first cylinder stores the envelope before its named cylinder
 prototype. The unique prototype between that row header and the next row
@@ -1784,6 +1795,29 @@ Frame slots using cache-indexed scalar forms resolve against the scalar cache of
 the containing geometry section; the resolved values remain part of the
 surface parameter record.
 
+A `geom_type = 2a` positional body takes one of two forms after any leading
+surface envelope and its `e3` close:
+
+1. **Linear extrusion (`tab_cyl` / directrix frame):** A sweep-direction frame
+   followed by `00 0c 9a` and the six-scalar directrix frame, closed by an
+   optional `f7` entity reference and `e3`.
+2. **Positional `ruled_srf` replay:** A twelve-slot `local_sys` transform
+   followed by a finite scalar `height` (with optional `e3` separator) and two
+   `arc_z` curve records (`curve_1` and `curve_2`), with optional `e3`
+   separators after the first curve and at the record boundary.
+
+Each `arc_z` record stores compact or referenced `id`, compact `type = 15` (`0f`),
+`gen_info` (`e2` with optional `f7` entity reference and subindex), signed `flip`
+(`01` or `f6`, optionally prefixed by `f1`), `center` (3 scalars), positive
+`radius` (1 scalar), `end1` (3 scalars), `end2` (3 scalars), strictly increasing
+parameter bounds `t0` and `t1`, and unit normal `z_vec` (3 direction slots or
+scalars), with optional `f8 03` vector prefixes. In local curve space, both
+endpoints lie on the circle of the stored radius about `center`, perpendicular
+to `z_vec`, and rotate from `end1` to `end2` around `+z_vec` by angle `t1 - t0`.
+When `flip` is negative (`f6`), curve traversal starts at `end2` around
+`-z_vec`. Placing both rails into `local_sys` defines a ruled surface between
+the two circular rails.
+
 A repeated `tab_cyl` cubic-curve replay has this structure:
 
 ```text
@@ -2015,18 +2049,16 @@ coordinates followed by `21`. Its split form stores two coordinates, `3a`, a
 six-byte body-local control payload, and two more coordinates at the bounded
 body end. The control payload does not occupy a coordinate slot.
 
-A placement-complete direct torus replay continues after `21` with the control
-bytes `b1 48 0a e3`, a twelve-slot local system, and two terminal radius
-scalars. Local-system support slots 0 through 8 use the first-coordinate lane;
-in slot 6, `28 b1 b2 b3 b4 b5 b6 b7` stores the negative IEEE-754 image `bf b1
-b2 b3 b4 b5 b6 b7`. Origin slots 9 through 11 use the positional row lane.
-Slots 0 through 2 and 6 through 8 are equal-scale orthogonal support
-directions; their normalized cross product is the torus axis. The origin is
-the torus center. The first terminal scalar is a positive major radius. The
-second is a nonzero signed minor radius; its magnitude is the analytic minor
-radius. The five-coordinate envelope independently satisfies the two-radius
-equation below. The local system and both radius scalars consume the remainder
-of the bounded body.
+A placement-complete positional type-26 row begins with an envelope ending in
+`e3`, followed by a twelve-slot local system and two terminal radius slots.
+Every local-system slot uses the first-coordinate lane before the positional row
+lane, with `41 <tail7>` reconstructing `bf <tail7>`. Slots 0 through 2 and 6
+through 8 are equal-scale orthogonal support directions; their normalized cross
+product is the frame axis. The origin is the surface center. The two terminal
+radius slots use the type-26 radius-slot lane (`0d` for `0.25`). Nonnegative
+`radius1` and positive `radius2` define a torus when `radius1 > 0`, and a sphere
+of radius `radius2` when `radius1 = 0`. The local system and both radius slots
+consume the remainder of the bounded body.
 
 A bounded type-24 rotation carrier starts with ten stateful scalars:
 `u0, v0, u1, v1, x0, y0, z0, x1, y1, z1`. The first four scalars are
@@ -2238,7 +2270,19 @@ With `R(v) = P(v) - C(v)`, the carrier equation is
 A straight-edge fillet uses a cylinder carrier.
 
 The direct `fillet_srf` form has the three spline fields and `par_v_0` and
-`par_v_1`. A complete placed carrier requires all three evaluable splines,
+`par_v_1`. In a positional type-41 (`0x29`) row, the 10-scalar envelope and its
+closing `0xe3` precede an inline spline sequence in the order contact spline
+(`pnt_spline`), centre spline (`ctr_spline`), and unit-tangent spline
+(`tan_spline`), followed by `par_v_0`, `par_v_1`, `offset_type` (`0x00`), and
+a closing `0xe3`. Each spline carries its `<id> <type> 0xe2 <flip> <tan_cond>`
+header, an optional `0xfc <n>` point-count override (inheriting `n` from the
+preceding `fillet_srf` instance when omitted), `3*n` control points, endpoint
+or per-point tangent vectors (`3*2` for `tan_cond` in `{0, 3}`, or `3*n` for
+`tan_cond == 4`), optional `0xf7 <ref>` / `0xf8 <n>`, and `n` shared station
+parameters. Scalar tokens inside `fillet_srf` streams use the full `0x00..=0xdf`,
+`0xe4..=0xe7` repeat-run, and `0xea`/`0xec`/`0xed`/`0xee` encoding with
+DICT prefix `0xa4` mapped to IEEE high bytes `0xbfc0`.
+A complete placed carrier requires all three evaluable splines,
 their parameter domain, and a unique instance chart. The axis tangent has
 unit length and is perpendicular to the radius vector over the domain.
 The `shrsrf_data` field identifies a separate serialization form; its name
@@ -2304,7 +2348,9 @@ Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
 extent. Explicit scalars use the signed first-coordinate lane, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice at every
-slot. The leading-compact and structural-prefix terminal nine-slot frames retain the
+slot. When that lane does not consume the ten slots, the angular-stream scalar
+production of §4.1.1 supplies them, including constant-replacement heads and
+counted `e7` repeats. The leading-compact and structural-prefix terminal nine-slot frames retain the
 surface-row literal grammar and its compact positive-half literal. Their
 structural prefixes are not scalar values. In the two corner triples of the
 structural-prefix terminal frame, the eight-byte world-coordinate forms take
@@ -2341,26 +2387,34 @@ positive `2d`, negative `46`, and the positive DICT exponent lattice.
 The repeat tokens keep their repeat meaning in the origin slots; `18` is an
 explicit zero there.
 
-The stateful plane scalar lane, which the compact rotation origin, the
-stateful standard envelope, and the support-frame origins share, also defines
-these tiny-magnitude literals. A three-byte form `<prefix> XX YY`
-reconstructs a double from `(byte0, XX, fill...)`.
+The surface-row frame lane and the stateful plane scalar lane share these
+tiny-magnitude literals. A three-byte form `<prefix> XX YY` reconstructs a
+double from `(byte0, XX, fill...)`.
 
 | Prefix | `byte0` | Fill                  |
 | ------ | ------- | --------------------- |
 | `1a`   | `3C`    | `YY` repeated 6 times |
 | `1b`   | `3C`    | `YY 00 00 00 00 00`   |
+| `1f`   | `3D`    | `YY` repeated 6 times |
 | `20`   | `3D`    | `YY 00 00 00 00 00`   |
 | `33`   | `BC`    | `YY` repeated 6 times |
 | `34`   | `BC`    | `YY 00 00 00 00 00`   |
+| `38`   | `BD`    | `YY` repeated 6 times |
 | `39`   | `BD`    | `YY 00 00 00 00 00`   |
 
+In the surface-row frame lane, `37 <tail7>` reconstructs `3c <tail7>`, and
+`36 <tail6>` reconstructs `bc <tail6> 00`. In the stateful plane lane,
 `3c <tail7>` reconstructs `be <tail7>`. `00 04 <low>` reconstructs
 `3f ef ff ff ff ff ff <low>`, as in the angular stream (§4.1.1).
 
 An angular-stream plane rotation stores nine row-major direction slots and
-three origin slots through the angular stream defined in §4.1.1. At least one
-direction literal uses `00` or a scalar opener in `19..df`. A direction
+three origin slots through the angular stream defined in §4.1.1. In the nine
+direction slots, `41 <tail7>` reconstructs `bf <tail7>`, and its repeated
+slots form a sign group. The direction signs are resolved to a right-handed
+frame; when an axis-column plane admits several right-handed sign assignments,
+the one closest to the positive `3f` reading is kept, and the envelope witness
+otherwise selects among the assignments. At least one direction literal uses
+`00` or a scalar opener in `19..df`. A direction
 repeat ends within the nine direction slots. Origin repeats inherit the
 preceding direction or origin scalar. A rotation without an envelope witness
 has one matrix column that agrees component by component with a signed model-X
@@ -2874,10 +2928,13 @@ are references, not curve parameters.
 
 After `e3`, a row can carry array-item linkage before its row terminator. The
 linkage consists, in order, of an optional `f7 <compact-link>`, an optional
-`f8 <count> <count compact-links>`, and zero through four terminal compact
-links. A final row can then carry `e1 e0 00` or
-`e1 f5 05 f6 e0 00` before the next namespace boundary. Array-item linkage
-does not extend the parameter body.
+`f8 <count> <count compact-links>` where `<count>` is a standard §2.1 compact
+integer, and zero through four terminal compact links. A `<compact-link>` is a
+§2.1 compact integer, the packed `c0..df XX YY` form (3 bytes), the extended
+`ea XX YY ZZ` form (4 bytes), or the extended `eb XX YY ZZ WW` form (5 bytes);
+only its extent bounds the linkage and its value is not interpreted here. A
+final row can then carry `e1 e0 00` or `e1 f5 05 f6 e0 00` before the next
+namespace boundary. Array-item linkage does not extend the parameter body.
 
 A suffix candidate is a sequence of four canonical topology reference
 identifiers followed by two generic compact reference-geometry values that
@@ -3055,8 +3112,16 @@ use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 
 The scalar stream uses the direct eight-slot pcurve literals and bounded
 repeats, including `12` positive pi/2 and `e7 <count>`. The first scalar is
-a literal. In complete direct, replay, and counted pcurve bodies, explicit
-`2d` is positive and explicit `46` is negative in both chart-coordinate slots.
+a literal. A counted body also reads constant-replacement heads `00..=02`
+with selector `04` (largest double below one), `0e`, `0f`, `10`, `11..=16`
+(angular literals), or `18` (zero) and `n + 1` low-byte replacements, and
+the grouped lattice prefixes `19..=4a` of §9.1 (forms 0, 1, 2, and 4 as listed;
+form 3 as the four-byte `lead x y z 00 00 00 00` image). Prefix
+`a4 <tail6>` maps to the IEEE high bytes `bf c0`. In complete direct, replay,
+and counted pcurve bodies, explicit `2d` is positive and explicit `46` is
+negative in both chart-coordinate slots. A counted body may be followed by the
+seven-byte enclosing-row trailer `c0 xx yy c0 zz ww c0`; the `4N` scalar frame
+ends before that trailer and the trailer supplies no scalar slot.
 The other explicit coordinates use the signed first-coordinate lane, except
 that in the legacy two-chart production a second-coordinate
 `4f <tail6>`, `50 <tail6>`, or `57 <tail6>` reconstructs `3f c1 <tail6>`,
@@ -3091,9 +3156,10 @@ replaces the literal's low IEEE byte with `low`; the literal is an angle or one
 of `04`, `0e`, `0f`, `10`, and `18`. For this replacement, `04` has IEEE image
 `3f ef ff ff ff ff ff ff`. The replacement supplies the value used by following
 repeats. A two-row counted or count-bound replay body that completes the floating
-eight-slot endpoint production uses that production. Other frames that complete
-the legacy two-chart production use that production. The angular alternative requires complete scalar consumption, the
-exact declared sample extent, and an additional angle literal. These conditions
+eight-slot endpoint production uses that production. A frame with an
+additional angle literal uses the angular production when it consumes the
+complete scalar body with the exact declared sample extent; other frames that
+complete the legacy two-chart production use that production. These conditions
 select the scalar production for every sample in the frame.
 
 A curve with raw type `01` and owner class `911` Hole defines an axial
@@ -3341,13 +3407,16 @@ In an ND layout, faces whose surface rows have a null owner are outside material
 body boundaries. The remaining surface-row owners give the body grouping when
 the selected count does not equal the admitted component count or a component
 has no admitted face or solved edge. A component is owned by a body when each
-of its remaining faces has one visible row and every such row names that body.
-A component is unowned when none of its faces has a visible row; it is not a
-body, and its references remain native. Owned components that name one body
-form that body.
-The grouping requires at least one owning body, no more owning bodies than the
-selected count, and an admitted face or solved edge in each body. A component
-that is neither owned nor unowned leaves body ownership unresolved.
+of its admitted faces that is not an active-datum surface has one visible row
+and every such row names that body; active-datum faces have no visible row and
+do not constrain the owner. A component whose admitted faces name only quilt or
+null owners remains native and its admitted face identifiers are reported as
+unowned. A component is unowned when none of its faces has a visible row; it is
+not a body, and its references remain native. A component that mixes body-owned
+and non-body-owned visible rows, or whose admitted face misses a visible row,
+leaves body ownership unresolved. Owned components that name one body form that
+body. The grouping requires at least one owning body, no more owning bodies
+than the selected count, and an admitted face or solved edge in each body.
 
 ND layouts share `var_arr`, `segtab`, `order_table`, `ent_tab`, and `vert_tab`, joined by `ext_id`.
 
@@ -4486,6 +4555,12 @@ reciprocal unique join have no owner. They remain section definitions and
 retain their complete bounded body. Replay order does not define feature
 identity.
 
+A section definition, labelled or replayed, that the joins above leave without
+an owner and whose placement record states a sketch-plane identifier is owned
+by the feature whose `dtm_id_tab` datum table lists that identifier. When no
+feature's table lists it, or the tables of more than one feature list it, the
+definition keeps no owner.
+
 An unowned instantiated saved section joins the unique unclaimed feature whose
 nonempty class-200 source-entity identifier set exactly equals the section's
 uniquely keyed `ent_tab.ext_id` set, provided that feature selects exactly one
@@ -4582,6 +4657,24 @@ An agreed `edgs_affected` identifier selects the B-rep edge with the same
 When that global edge is absent, the unique `crv_array` topology row with the
 same identifier selects the feature-local edge in the regenerated result of
 the row's `feat_id` feature.
+A roster can hold edges that the transferred body has beside edges that it does
+not have. Each member then selects the feature-local edge of its unique
+`crv_array` topology row, present in the body or not, and the roster is one
+generated edge selection. The selection requires that every identifier occurs
+once in the roster and in the topology rows, that each row's `feat_id` is a
+model feature, and that the rows of that feature list the identifier. Without
+that proof, a roster whose identifiers occur once and that has at least one edge
+in the body is a partial edge selection: it keeps its source order, names each
+member through its unique topology row when that row's `feat_id` feature
+precedes the selecting feature, whether or not the body holds the edge, and
+leaves each other member as a native pick of its identifier. A roster that has a
+repeated identifier, or no edge in the body, stays a native selection. A
+member with no topology row has no join to a model edge.
+A picked edge with a decoded carrier holds
+that carrier in `Picked.witness.curves`. A picked face of the transferred body
+holds its decoded carrier in `Picked.witness.surface`. Carrier geometry alone
+does not establish input-state trim limits, points, or endpoints.
+The roster lists affected edges and is not proven to contain the edge that a round or chamfer replaces (DE-53). The decoder reads the roster as the selection and does not replace it with an edge chosen by face adjacency.
 The bodies containing those selected edges are the feature's modified outputs.
 In the legacy ASCII feature graph, the unique Sld_Features root owns direct
 first_feat_ptr and next_feat_ptr feature nodes. A feature node has one scalar
@@ -4632,12 +4725,17 @@ equal to a round feature id states a design radius of that round. The legacy
 constant-radius rule applies to the set of these elements.
 `dim_type` `9` is the distance of a chamfer. A chamfer feature whose
 `dim_array` elements are exactly one element with `dim_type` 9, a positive
-`value`, and that feature's `feat_id` states its setback in that `value`. A
-chamfer with another `dim_type` among its elements, with more than one element,
-or with a non-positive or unreadable `value` states no setback. The generated
-cone measurement of an equal-distance chamfer takes precedence over this
-dimension. The decoder reads the single distance element as the setback on
-both faces and charges `feature.chamfer-distance-assumed`.
+`value`, and that feature's `feat_id` states one chamfer distance in that
+`value`. Whether that distance is the setback depends on the chamfer's
+dimension scheme, which the decoder does not read (DE-40). The decoder reads
+the single distance as the setback on both faces and charges
+`feature.chamfer-distance-assumed`. A chamfer with another `dim_type` among its
+elements, with more than one element, or with a non-positive or unreadable
+`value` states no distance the decoder reads. The distance `value` is in the
+model length unit, like the round radius, and scales to millimetres with the
+rest of the feature's lengths. The generated cone measurement of an
+equal-distance chamfer takes precedence over this dimension; the decoder does
+not compare the two.
 The complete visible crv_array rows whose feat_id equals the round feature id
 are its result-edge identities only when every crv_id is unique. An absent or
 ambiguous row set does not select edges.
@@ -5020,6 +5118,33 @@ non-surface entities; they do not create source section entity groups.
 When a feature owns multiple table-class-29 tables, exactly one table must have
 the simple-drilled recipe. Zero or multiple matching tables do not select it.
 
+A hole is read from its carriers when all of the following hold. The feature
+has the simple-drilled recipe and no complete dimension tuple. It has no
+compact or solved simple-hole geometry and is not a counterbore. Every surface
+in the recipe table has a solved cylinder or cone carrier. The feature owns
+exactly two cylinder rows and exactly two cone rows, each id appearing once.
+The two cylinders have equal radius and one axis line. The two cones have
+stored radius zero, ratio one, equal half angles strictly between zero and a
+right angle, axes parallel to the cylinder axis, and one shared apex that lies
+on the cylinder axis line.
+
+Each cylinder has type-0 circular boundaries on planes whose normal is the
+circle axis and which contain the circle center; each such circle has the
+cylinder radius to within `1e-9`. Both cylinders must give exactly one plane
+with the same plane row, the same center, and parallel axes. Several edges of
+one cylinder on one plane are accepted only when their circle centers are
+equal. The circle on that plane, whose center lies on the cylinder axis line
+and whose axis is parallel to it, gives the entry position and placement face.
+Each cylinder also has exactly one type-0 edge to a cone row, counted across
+both cones. The circle of that edge has the cylinder radius, and the circles
+of the two cylinders share one center on the cylinder axis; this circle shared
+with the cones gives the shoulder. The direction runs from the entry center to
+the shoulder center, and the distance between them is the depth to the
+shoulder. The apex lies beyond the shoulder center on that direction at
+`radius / tan(half_angle)`. The bore diameter is twice the cylinder radius and
+the included drill-point angle is twice the cone half angle. Any other
+combination supplies no hole.
+
 An instantiated class-911 positional definition inherits schema identifier
 `911` from its preceding `feat_defs_911` template. Its complete four-row
 dimension table assigns external ID `0` to the bore radius, ID `1` to the
@@ -5093,10 +5218,19 @@ reference direction with the dimension-assigned bore radius. When both patches
 of the counterbore cylinder have the same complete carrier, that carrier
 supplies the hole's unoriented axis placement. This carrier derivation does not
 assign an axial trim, entry position, or hole direction.
-When both patches of each cylinder pair have one type-0 circular
-boundary on the same axis-normal plane, the two equal counterbore-radius circles
-define the counterbore entry and the two equal bore-radius circles define the
-bore exit. The counterbore circle center is the entry position. The normalized
+When both patches of each cylinder pair have type-0 circular boundaries on
+axis-normal planes, a cylinder with one such circle gives that circle. A
+cylinder with two such circles meets the shoulder plane in one of them. Both
+cylinders have one circle each, or both have two; a mix supplies none. The
+shoulder plane is the one plane on which both cylinders have a circle. The
+shoulder circles of the two cylinders coincide, and the distance from the other
+counterbore circle to that center equals the dimension-assigned counterbore
+depth. Each of these two comparisons holds to within `1e-9` times the largest
+of one, the absolute coordinates involved, and the counterbore depth. The two
+equal counterbore-radius circles off the shoulder plane define the counterbore
+entry and the two equal bore-radius circles off the shoulder plane define the
+bore exit. A cylinder with another number of circles supplies no entry or exit.
+The counterbore circle center is the entry position. The normalized
 vector from the counterbore center to the bore center is the hole direction,
 and the center distance is the full blind span. The circles must have their
 dimension-assigned radii, their axes must be parallel to the span, and the
@@ -5216,10 +5350,11 @@ complete section-location `local_sys`, its local z axis and origin define the
 section-plane equation. A placement-record frame or a frame of another owner
 does not define the section location, and it is not a substitute when the
 section-location frame is absent or incomplete. A zero-length local
-z axis does not define a plane. Perpendicular nonzero local-x and local-z axes
-also define the section's in-plane reference equation through the stored
-origin. This complete local frame supplies section orientation when the
-section's referenced plane entities do not reduce to one orientation plane.
+z axis does not define a plane. Three stored right-handed orthonormal axes and
+a finite origin define the complete section-to-model frame. This frame takes
+precedence over plane-reference reconstruction and already includes placement
+flips. A rank-two local system supplies an in-plane reference equation through
+its origin when its local-x and local-z axes are nonzero and perpendicular.
 
 A class-923 feature with exactly one owned plane row defines that datum plane
 when the row's neutral carrier has a resolved model-space origin, normal, and
@@ -5235,6 +5370,21 @@ nonzero and perpendicular. The local z axis is the datum normal, the local x
 axis is its in-plane reference direction, and the stored origin is the datum
 origin. Incomplete sibling `local_sys` fields do not compete with the complete
 frame.
+A class-923 feature that no rule above places instead uses its owned plane row
+of the `NovisGeom` namespace. The feature owns exactly one `NovisGeom` plane row
+whose identifier is unique in that namespace. A complete counted `srf_array`
+frame bounds the prototype's owning row.
+The prototype lies within that row's span, before the next row or frame end.
+A binding requires a complete counted frame and exactly one prototype in the row. The complete plane
+`local_sys` of the bound prototype supplies the datum origin, normal, and
+in-plane reference direction by the same rule as a visible first-instance
+plane row; a local system that this rule does not admit states no plane. A
+`NovisGeom` plane row without a prototype states only two scalar slots and no
+frame; the feature then states no plane. A `parent_table` of the feature, with
+its `creo:parents` option, names the parent features. It does not state how the plane depends on
+them, so the picks of the datum input stay unread.
+A class-923 feature that states no plane by these rules carries the loss
+`feature.datum-plane-unplaced`.
 
 For a linear section sweep, generated plane carriers parallel to the section normal bound the sweep axially. Their signed offsets are measured from the section origin along the section normal. The extreme nonzero offset on one side defines a blind extrusion from offset zero to that offset; its sign determines the sweep direction. Extreme offsets on opposite sides define a two-sided extrusion. Equal magnitudes select the symmetric form with total length equal to the sum of the magnitudes. Interior axis-normal planes do not shorten the sweep. When no complete section transform or ordered cap equations are available, a rectilinear plane-family carrier chart uses the uniquely owned `gsec3d_ptr` record with a resolved sketch-plane identifier. Its start-cap `orient` reversal is the parity of set `plane_flip` and set section `flip`; each field independently negates the sketch normal. `flip_flag` and the feature Boolean operation do not select cap polarity. Without that section flag witness, the direction and extent remain unresolved. The section-definition identifier is the profile reference; it denotes a neutral sketch profile only when the sketch contains a resolved profile chain. The first resolved section sweep in feature-definition order forms the base body. Feature-definition order is increasing absolute byte offset of the bounded definition record, not current operation-state order. A material feature enters this resolved sweep order only when exactly one section transform joins exactly one bounded definition; a duplicate or missing join cannot select the base body. A later sweep requires its Boolean operation before it can be committed as an independent body. A section-sweep definition is solid when its evaluated closed-profile topology produces a solid body. An absent evaluated body does not define a nonsolid sweep.
 One or more uniquely decoded positional cylinder frames joined from section arcs
@@ -5720,6 +5870,47 @@ coordinates and fixes the model-space profile placement.
 
 Parallel plane references and set flip fields do not use this transform case.
 
+### Shell operations
+
+Root feature-definition class `928` selects a shell operation. The feature's
+unique owned dimension of kind `209` stores the positive wall thickness in
+the principal model length unit. The `geoms_affected` surface identifiers
+select the removed faces. Each surface joins its generating feature through
+its surface row and that feature's result-surface roster. Repeated or
+unresolved identifiers retain the native selection. A missing, repeated,
+non-positive, or unread wall dimension leaves thickness unread.
+
+A shell class-210 result surface can link directly to its preceding surface.
+When every such link joins unique planar surfaces with opposite face senses,
+the carrier frame and stored face sense define each preceding outward
+normal. The signed separation along these outward normals gives the wall
+side: negative selects inside and positive selects outside. All magnitudes
+agree with the wall dimension. A missing, conflicting, or nonplanar link
+leaves direction unread.
+
+### Flat sheet wall form
+
+A class-`942` feature row with `feat_type_ptr.form` equal to `1024` defines a
+flat sheet wall. All current rows for the feature must agree on this class
+and form. The owner-bound section supplies the wall profile through the same
+unique definition and section-transform join used by section sweeps.
+The unique owner-bound `dim_array` dimension of type `9` stores the signed
+wall thickness; its absolute value is the thickness in model length units.
+Repeated thickness dimensions must agree in signed value. An unread, zero,
+or conflicting value leaves thickness unread. Other owners and dimension
+types do not supply wall thickness. The signed value is retained separately
+from the positive IR thickness, and the material side remains unread (DE-46).
+
+### Flange wall form
+
+A class-`952` feature row with `feat_type_ptr.form` equal to `0` defines a
+flange wall. All rows for the feature must agree on the class and form.
+The owner-bound type-`10` dimension is read as the bend sweep in degrees and
+reports `creo/feature.flange-angle-assumed`. Repeated values must agree; an
+unread or conflicting value leaves the angle unread. The attachment, height,
+radius, relief, height datum, and direction remain unread and report
+`creo/feature.flange-operands-unresolved` (DE-49).
+
 ## 7. DEPDB layout
 
 `Sld_Xsections.xsec_geom.crv_array` rows store one-sided section contours with six-reference `[0, P, 0, N, S, 0]` tails. They do not encode final-solid loops or trim topology. Reconstruct the final B-rep by evaluating the profile and its `protextrude` or `protrevolve` operation. Embedded `1f 9d 10` streams use Unix-compress LZW with header flag `10` and block mode `0`; they contain display, XML, color, and shader data.
@@ -5962,6 +6153,27 @@ surface-reference row with the selected `plane_id`. Rows from another
 model-item namespace do not participate in that selection. A duplicate or
 missing eligible row leaves the reference-derived section placement unresolved.
 
+An owner-less positional section definition can instead begin its placement
+record `07 NONAME 00`; the flip, null prefix, sketch-plane, plane-flip, and
+reference-row fields that follow have the layout above. Such a definition
+stores its section-location frame without the `local_sys` label: an `f7` class
+reference, the compact rotation body of the labelled field, and `e1 e3 e1 e3`.
+The frame is read only when exactly one class reference followed by a body that
+decodes completely as a compact rotation with an origin lies between the
+`NONAME` header and the close, and it is read as the labelled section-location
+frame. A bounded positional definition beginning `e3 S2D<digits> 00` also admits
+this unique complete frame when the placement header is absent. The search
+then starts at the definition boundary. A labelled section-location frame
+supplies the section location in preference to the unlabelled form.
+
+A frame read from a definition that stores no `07 S2D<N> 00` or `07 NONAME 00`
+placement record states no sketch plane, plane flip or reference row. It is
+not a model-space section transform: the frame is not proven to lie in model
+coordinates (`DE-55`), and a positional definition with no owner feature
+supplies no owner transform. The decoder states no section transform for such a definition
+and does not take a plane from a neighbouring definition of the same class
+identifier, an `S2D` name or a definition order.
+
 A linear section frame is also complete when at least two distinct solved arc
 centers bind through same-feature class-200 entries to complete positional
 cylinders. The cylinders have one directed axis, each cylinder origin is the
@@ -6161,6 +6373,13 @@ first positional replay-row separator or the following entity label, whichever
 comes first. Positional saved arc bodies begin at the row identifier and end
 before the row-closing `e3`. These bodies preserve the exact stored fields
 independently of decoded geometry.
+A named saved line stores `id`, `end1`, and `end2`. Each endpoint is a
+three-scalar array. Its `f1 f7 <ref> e3` close follows the `end2` scalars and
+precedes positional line rows; `id` and `end1` precede that close. The named
+record ends at the next `entity(` label, so fields of a following named
+record, such as an `entity(conic)`, never belong to it.
+The named endpoints and the positional endpoints use the same section space.
+
 The line prototype can close with `f1 e3`; positional line rows follow that
 close. In saved-section three-scalar coordinate fields and in saved-line and
 positional saved-arc coordinate rows, `e4` and `e5` after a slot repeat that
@@ -7132,15 +7351,17 @@ field `e0 00 members\0`. The table places each component of the assembly. One
 
 ```text
 e0 00 members\0 f1 f8 <count> f7 <element> fb e3
-<row 1> f1 f7 <element> <terminator>
+<row 1> [f1 f7 <element>] <terminator>
 <row 2> <terminator>
 ...
 <row count> f4
 ```
 
 `count` and `element` are compact integers. `count` is the number of rows.
-The first row repeats `element` after its values. The terminator `e3` follows
-each row except the last. The terminator `f4` follows the last row.
+The first row may repeat `element` after its values; a following row may carry
+the same repeat. Saved assemblies often omit it. Where the repeat is present,
+it names `element`. The terminator `e3` follows each row except the last. The
+terminator `f4` follows the last row.
 
 The first row stores its fields as named records in this order:
 
@@ -7150,20 +7371,22 @@ The first row stores its fields as named records in this order:
 | `type`        | `e0 01 type\0`        | One byte. `01` is an assembly, `02` a part.   |
 | `name`        | `e0 0a name\0`        | NUL-terminated UTF-8 child model name.        |
 | `family_name` | `e0 0a family_name\0` | NUL-terminated UTF-8 family name.             |
-| `tha_ref`     | `e0 00 tha_ref\0`     | `e1`, the null value.                         |
+| `tha_ref`     | `e0 00 tha_ref\0`     | `e1`, the null value. Saved assemblies omit the field. |
 | `e1`          | `e0 02 e1\0`          | `f8 03`, then three frame slots.              |
 | `e2`          | `e0 02 e2\0`          | `f8 03`, then three frame slots.              |
 | `e3`          | `e0 02 e3\0`          | `f8 03`, then three frame slots.              |
 | `origin`      | `e0 02 origin\0`      | `f8 03`, then three frame slots.              |
 
-The decoder reads only the null `tha_ref` value.
+The decoder reads only the null `tha_ref` value, when the field is present.
 
 Each following row stores the same values in the same order without the
 named-record headers and without the `f8 03` array openers:
 
 ```text
-<id> <type> <name>\0 <family_name>\0 e1 <twelve frame slots>
+<id> <type> <name>\0 <family_name>\0 [e1] <twelve frame slots>
 ```
+
+The `e1` null reference may be omitted, as saved assemblies do.
 
 When `family_name` equals `name`, the row references the child model file
 `<name>.asm` for type `01` or `<name>.prt` for type `02`.

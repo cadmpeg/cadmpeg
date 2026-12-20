@@ -112,6 +112,7 @@ fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveId
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     }
 }
 
@@ -250,7 +251,7 @@ fn select_through(
         .unwrap();
     let placements = [placement()];
     let mut sketch = xy_sketch();
-    sketch.id = crate::ids::neutral_sketch_id(&placements[0]);
+    sketch.id = crate::record_ids::neutral_sketch_id(&placements[0]);
     let source_entities = divided_rectangle();
     let mut curves = source_entities
         .iter()

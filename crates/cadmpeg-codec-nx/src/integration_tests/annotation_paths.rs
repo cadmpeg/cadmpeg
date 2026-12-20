@@ -78,3 +78,43 @@ fn a_part_with_geometry_restates_the_marks_of_its_design_records() {
         (Exactness::ByteExact, derived.to_vec())
     );
 }
+
+/// The shared XT decode keeps the provenance that the NX host notes for a
+/// record its design layer states later: each arrangement keeps the
+/// container offset of its `Arrangement` element, and the indexed expression
+/// keeps its `Number` record.
+#[test]
+fn a_design_record_keeps_the_provenance_the_host_notes() {
+    let bytes = prt_with_arrangements();
+    let arrangements = super::decode(bytes.clone());
+    let provenance = &arrangements.source_fidelity().annotations.provenance;
+    for (arrangement, element) in [
+        (
+            "nx:arrangements:arrangement#0",
+            br#"<Arrangement Default="YES""#.as_slice(),
+        ),
+        (
+            "nx:arrangements:arrangement#1",
+            br#"<Arrangement Default="NO""#.as_slice(),
+        ),
+    ] {
+        let offset = bytes
+            .windows(element.len())
+            .position(|window| window == element)
+            .expect("arrangement element");
+        let note = provenance.get(arrangement).expect(arrangement);
+        assert_eq!(note.stream(), "nx:container", "{arrangement}");
+        assert_eq!(note.offset, u64::try_from(offset).ok(), "{arrangement}");
+        assert_eq!(note.tag.as_deref(), Some("Arrangement"), "{arrangement}");
+    }
+    let expressions = super::decode(prt_with_indexed_om_section());
+    let note = expressions
+        .source_fidelity()
+        .annotations
+        .provenance
+        .get("nx:om-entry-0:parameter#173")
+        .expect("indexed expression");
+    assert_eq!(note.stream(), "nx:container");
+    assert!(note.offset.is_some());
+    assert_eq!(note.tag.as_deref(), Some("Number"));
+}

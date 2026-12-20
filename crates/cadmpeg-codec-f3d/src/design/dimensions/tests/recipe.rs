@@ -4,7 +4,7 @@ use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
 use crate::ids::neutral_parameter_id_parts;
-use crate::ids::neutral_sketch_id;
+use crate::record_ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionLocus;
 use crate::records::dimensions::DesignDimensionLocusGroup;
 use crate::records::dimensions::DesignDimensionRecipeRecord;
@@ -291,6 +291,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     };
     let annotation_point_entity = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#radial-extension-point").unwrap(),
@@ -389,6 +390,7 @@ fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     });
     let mut entities_with_refs = entities.clone();
     for (entity, curve) in entities_with_refs.iter_mut().zip(&curves) {

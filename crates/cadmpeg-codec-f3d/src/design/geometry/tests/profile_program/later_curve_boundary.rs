@@ -22,6 +22,7 @@ fn selected(
     let unnamed = super::super::super::UnnamedBoundaryCurves {
         later: ids(later),
         ignored: ids(ignored),
+        mirror_axis: None,
     };
     crate::test_support::with_decode_context(|ctx| {
         super::super::super::arrangement_regions_holding_named_curves(
@@ -215,4 +216,76 @@ fn a_neighbour_bounded_by_an_unlisted_curve_defines_no_selection() {
         ],
     );
     assert!(selected(&sketch, &entities, &[&[0, 1, 2, 3]], &[4], &[]).is_none());
+}
+
+#[test]
+fn unequal_faces_about_the_revolve_axis_leave_the_selection_native() {
+    let (sketch, _) = divided_circle(false);
+    let entities = lines(
+        &sketch,
+        &[
+            ("shared", (0.0, 0.0), (2.0, 0.0)),
+            ("up-right", (2.0, 0.0), (2.0, 2.0)),
+            ("up-top", (2.0, 2.0), (0.0, 2.0)),
+            ("up-left", (0.0, 2.0), (0.0, 0.0)),
+            ("down-right", (2.0, 0.0), (2.0, -1.0)),
+            ("down-bottom", (2.0, -1.0), (0.0, -1.0)),
+            ("down-left", (0.0, -1.0), (0.0, 0.0)),
+        ],
+    );
+    let ids = |indices: &[usize]| {
+        indices
+            .iter()
+            .map(|index| entities[*index].id().clone())
+            .collect()
+    };
+    let unnamed = super::super::super::UnnamedBoundaryCurves {
+        later: ids(&[1, 2, 3, 4, 5, 6]),
+        ignored: HashSet::new(),
+        mirror_axis: Some(super::super::super::MirrorAxis {
+            origin: Point2::new(0.0, 0.0),
+            direction: Point2::new(1.0, 0.0),
+            tolerance: PROFILE_PROGRAM_TOLERANCE,
+        }),
+    };
+    let regions = crate::test_support::with_decode_context(|ctx| {
+        super::super::super::arrangement_regions_holding_named_curves(
+            &sketch,
+            &entities,
+            &[ids(&[0])],
+            &unnamed,
+            PROFILE_PROGRAM_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap();
+    assert!(regions.is_none());
+}
+
+#[test]
+fn mirrored_boundaries_match_independent_of_start_and_orientation() {
+    let axis = super::super::super::MirrorAxis {
+        origin: Point2::new(0.0, 0.0),
+        direction: Point2::new(1.0, 0.0),
+        tolerance: PROFILE_PROGRAM_TOLERANCE,
+    };
+    let left = [
+        Point2::new(0.0, 0.0),
+        Point2::new(2.0, 0.0),
+        Point2::new(2.0, 2.0),
+        Point2::new(0.0, 2.0),
+    ];
+    let right = [
+        Point2::new(2.0, -2.0),
+        Point2::new(2.0, 0.0),
+        Point2::new(0.0, 0.0),
+        Point2::new(0.0, -2.0),
+    ];
+    assert!(axis.mirrors(&left, &right));
+    let mut near = right;
+    near[0].v += PROFILE_PROGRAM_TOLERANCE * 0.5;
+    assert!(axis.mirrors(&left, &near));
+    near[0].v += PROFILE_PROGRAM_TOLERANCE * 2.0;
+    assert!(!axis.mirrors(&left, &near));
 }

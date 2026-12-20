@@ -97,7 +97,7 @@ Parsed by:
 
 Spec §13.4 · layout: byte offsets · size: 32 B
 
-Offsets start after the state content header in segment major versions 19, 23, 25, and 31.
+Offsets start after the state content header in segment major versions 18 through 31.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/derived.rs`
@@ -121,13 +121,13 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `stamp` | `i32` | little | spec | one stamp in version 23, and two stamps in versions 25 and 31 |
+| 0 | 4 | `stamp` | `i32` | little | spec | one stamp in versions 23 and 24, and two stamps in versions 25 through 31 |
 
 ## `pm_dc_derived_component_suffix`
 
 Spec §13.4 · layout: byte offsets · size: 4 B
 
-Offsets start after the component terminal reference in segment major versions 23, 25, and 31.
+Offsets start after the component terminal reference in segment major versions 21 through 31.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/derived.rs`
@@ -430,20 +430,7 @@ Spec §5 · layout: byte offsets · size: 14 B
 | 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
 | 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
 
-## `kernel_carrier_header_schema_29`
-
-Spec §5 · layout: byte offsets · size: 22 B
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `header_state` | `u32` | little | spec | u32 header state |
-| 4 | 2 | `header_kind` | `u16` | little | spec | u16 header kind |
-| 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
-| 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
-| 14 | 4 | `value_a` | `u32` | little | spec | Two u32 header values follow the schema |
-| 18 | 4 | `value_b` | `u32` | little | spec | Two u32 header values follow the schema |
-
-## `kernel_carrier_footer_schema_29`
+## `kernel_carrier_footer_class_offsets`
 
 Spec §5 · layout: byte offsets · size: 16 B
 
@@ -734,7 +721,7 @@ Spec §13 · layout: byte offsets · size: 18 B
 | 5 | 1 | `form` | `u8` | little | spec | The fixed selector prefix after the content header contains |
 | 6 | 4 | `body_reference` | `u32` | little | spec | The fixed selector prefix after the content header contains |
 | 10 | 4 | `topology` | `u32` | little | spec | The fixed selector prefix after the content header contains |
-| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word. |
+| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 17, 19, 20, and 21 the selector has no `qualifier` word. |
 
 ## `meta_segment_pair`
 
@@ -1020,7 +1007,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 90 B
 
-Prefix of the segment-major-29, segment-major-30, and segment-major-31 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-28, segment-major-29, segment-major-30, and segment-major-31 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`
@@ -1046,7 +1033,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 86 B
 
-Prefix of the segment-major-20 and segment-major-23 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-20, segment-major-21, segment-major-23, segment-major-25, segment-major-26, and segment-major-27 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`
@@ -1072,7 +1059,7 @@ Parsed by:
 
 Spec §13.5 · layout: byte offsets · size: 106 B
 
-Prefix of the segment-major-19 sheet-metal style record; the record continues after this prefix.
+Prefix of the segment-major-17, segment-major-18, and segment-major-19 sheet-metal style record; the record continues after this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/style.rs`
@@ -1728,6 +1715,21 @@ Parsed by:
 | 2 | 2 | `marker_kind` | `u16` | little | spec | stores the u16 pair `4, 0x3000` and a u32 count · value `12288` |
 | 4 | 4 | `count` | `u32` | little | spec | stores the u16 pair `4, 0x3000` and a u32 count |
 
+## `pm_dc_pattern_count_binding_body`
+
+Spec §13.6 · layout: byte offsets · size: 12 B
+
+Offsets are relative to the end of the content header, which stores no stamps.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `marker` | `u32` | little | spec | binds an instance count to a parameter · value `4294967295` |
+| 4 | 4 | `parameter` | `u32` | little | spec | a reference to a parameter of type `264d8790d011f8d10008cabc0663dc09` |
+| 8 | 4 | `count` | `u32` | little | spec | a reference to the integer variable `dfd51dbbd1116e72000817bd0663dc09` |
+
 ## `pm_dc_pattern_suppression_pair`
 
 Spec §13.6 · layout: byte offsets · size: 8 B
@@ -1739,6 +1741,20 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `first` | `u32` | little | spec | pairs of u32 coordinates |
 | 4 | 4 | `second` | `u32` | little | spec | pairs of u32 coordinates |
+
+## `pm_dc_circular_pattern_mode`
+
+Spec §13.6 · layout: byte offsets · size: 4 B
+
+Offsets are relative to the end of the versioned content header. From zero to three u32 values follow this record.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type_value` | `i16` | little | spec | and from zero to three u32 values after offset 4 · value `3` |
+| 2 | 2 | `value` | `u16` | little | spec | and from zero to three u32 values after offset 4 |
 
 ## `pm_dc_sheet_metal_face_plate_body_v29`
 
@@ -1962,14 +1978,14 @@ Parsed by:
 
 Spec §13 · layout: byte offsets · size: 30 B
 
-Segment major versions 19 and 21. The linked-element header precedes the first counted UTF-16LE string.
+Segment major versions 15 through 27. The linked-element header precedes the first counted UTF-16LE string; from segment major version 28 the header occupies 30 bytes and the first string starts at byte 30.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/feature/thread.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 26 | `linked_header` | `bytes[26]` | little | spec | Its linked-element header occupies 26 bytes. |
+| 0 | 26 | `linked_header` | `bytes[26]` | little | spec | Its linked-element header occupies 26 bytes |
 | 26 | 4 | `nominal_size_code_units` | `u32` | little | spec | its u32 code-unit count at byte 26 |
 
 ## `pm_dc_thread_definition_body`
@@ -2242,7 +2258,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 48 | `identifiers` | `bytes[48]` | little | spec | three 16-byte identifiers in stored order |
 
-## `profile_carrier_header_class_offsets`
+## `kernel_carrier_header_class_offsets`
 
 Spec §5 · layout: byte offsets · size: 22 B
 
@@ -2283,6 +2299,70 @@ Parsed by:
 | 0 | 8 | `values` | `u32[2]` | little | spec | values:u32[2] |
 | 8 | 24 | `lower` | `f64[3]` | little | spec | lower:f64[3] |
 | 32 | 24 | `upper` | `f64[3]` | little | spec | upper:f64[3] |
+
+## `pm_dc_sheet_metal_cut_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `operation` | `u32` | little | spec | Slot 0 references the part-operation enumeration `(5, 2)` |
+| 1 | `extent` | `u32` | little | spec | Slot 6 references an extent enumeration of type 11 |
+
+## `pm_dc_sheet_metal_cut_compact_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The result collection is slot 19. Other operand roles use the extrusion reading with a layout-assumption loss.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `result_collection` | `u32` | little | spec | a result object collection in slot 19 |
+| 1 | `distance` | `u32` | little | spec | Slot 4 references the distance parameter |
+| 2 | `taper` | `u32` | little | spec | Slot 5 references the taper parameter |
+| 3 | `cut_across_bends` | `u32` | little | spec | Slot 16 is the cut-across-bends Boolean |
+| 4 | `cut_normal_to_flat` | `u32` | little | spec | Slot 18 is the cut-normal-to-flat Boolean |
+
+## `pm_dc_sheet_metal_cut_long_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Slots 0 through 7 and 15 have the 20-property roles. The result collection is slot 26; the extrusion slot-23 copy is null.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `result_collection` | `u32` | little | spec | Slot 26 is its result object collection |
+| 1 | `cut_across_bends` | `u32` | little | spec | reads slot 31 as the cut-across-bends Boolean |
+| 2 | `cut_normal_to_flat` | `u32` | little | spec | slot 33 as the cut-normal-to-flat Boolean |
+
+## `pm_dc_sheet_metal_seam_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/corner.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `slot_0` | `u32` | little | spec | The Corner Seam slots are: |
+| 1 | `slot_1` | `u32` | little | spec | The Corner Seam slots are: |
+| 2 | `slot_2` | `u32` | little | spec | The Corner Seam slots are: |
+| 3 | `slot_3` | `u32` | little | spec | The Corner Seam slots are: |
+| 4 | `slot_4` | `u32` | little | spec | The Corner Seam slots are: |
+| 5 | `slot_5` | `u32` | little | spec | The Corner Seam slots are: |
+| 6 | `slot_12` | `u32` | little | spec | The Corner Seam slots are: |
+| 7 | `slot_13` | `u32` | little | spec | The Corner Seam slots are: |
+| 8 | `slot_18` | `u32` | little | spec | The Corner Seam slots are: |
+| 9 | `slot_19` | `u32` | little | spec | The Corner Seam slots are: |
 
 ## `pm_dc_member_curve_weight_lane`
 
@@ -2338,6 +2418,21 @@ Parsed by:
 | 0 | 4 | `previous_span` | `u32` | little | spec | `previous_span:u32` |
 | 4 | 4 | `discriminator` | `u32` | little | spec | `discriminator:u32` |
 
+## `pm_dc_coil_extent_body`
+
+Spec §13 · layout: byte offsets · size: 8 B
+
+Offsets start after the versioned content header.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/coil.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type_value` | `i16` | little | spec | `type_value:i16 = 3` · value `3` |
+| 2 | 2 | `value` | `u16` | little | spec | `value:u16` |
+| 4 | 4 | `terminal` | `u32` | little | spec | `terminal:u32 = 0` · value `0` |
+
 ## `shell_operands`
 
 Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
@@ -2347,3 +2442,18 @@ Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
 | 0 | `slot_0` | `subrecord` | little | spec | \| 0 \| Shell direction enumeration \| |
 | 1 | `slot_1` | `subrecord` | little | spec | \| 1 \| Removed-face collection \| |
 | 2 | `slot_2` | `subrecord` | little | spec | \| 2 \| Unequal-thickness selection list \| |
+
+## `pm_dc_thicken_controls_major20`
+
+Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Property slots refer to independently typed records.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/thicken/controlled.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `negative_direction_slot_2` | `bool8` | little | spec | Slot 2 selects the negative direction |
+| 1 | `symmetric_total_thickness_slot_3` | `bool8` | little | spec | Slot 3 selects symmetric thickness |
+| 2 | `automatic_blending_slot_16` | `bool8` | little | spec | Slot 16 selects automatic blending |

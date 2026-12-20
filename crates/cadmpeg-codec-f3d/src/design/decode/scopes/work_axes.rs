@@ -1,6 +1,6 @@
 use super::point_data::POINT_DATA_TYPE_GUID;
 use crate::bytes::reference_fields::{read_reference_fields, ReadField};
-use crate::design::decode::sketch::{next_indexed_record_offset, IndexedRecordOffsets};
+use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_axes::{
     AxisCarrierPrefix, AxisCarrierProperty, AxisCarrierPropertyValue, AxisEndpoint,
@@ -76,7 +76,7 @@ impl<'a> Reader<'a> {
             start,
             self.view.end(),
             cause,
-            crate::design::decode::record::give_up_error(cause, message),
+            crate::loss::give_up_error(cause, message),
         );
         self.view.seek_to_end();
     }
@@ -193,7 +193,7 @@ impl<'a> Reader<'a> {
                 leading_at,
                 self.view.end(),
                 Cause::Undecoded,
-                crate::design::decode::record::give_up_error(
+                crate::loss::give_up_error(
                     Cause::Undecoded,
                     "WorkAxis carrier leading block layout is assumed",
                 ),
@@ -565,7 +565,7 @@ fn registered_version(
     guid: &str,
     registrations: WorkAxisRegistrations<'_>,
 ) -> Option<u32> {
-    super::super::sketch::indexed_record_header_at(source.window(), start)
+    crate::metastream::indexed_record_header_at(source.window(), start)
         .and_then(|header| registrations.classes.get(&header.class_tag.code()))
         .filter(|(actual, _)| actual.eq_ignore_ascii_case(guid))
         .map(|(_, revision)| *revision)
@@ -581,7 +581,7 @@ fn scope_member_matches(
 ) -> bool {
     let scope_header = usize::try_from(scope.byte_offset())
         .ok()
-        .and_then(|at| super::super::sketch::indexed_record_header_at(source.window(), at));
+        .and_then(|at| crate::metastream::indexed_record_header_at(source.window(), at));
     if scope_header.is_none_or(|header| header.record_index != scope.record_index) {
         return true;
     }
@@ -604,7 +604,7 @@ fn scope_member_matches(
     };
     actual == u64::from(target)
         && inline.is_none_or(|guid| {
-            super::super::sketch::indexed_record_header_at(source.window(), start)
+            crate::metastream::indexed_record_header_at(source.window(), start)
                 .and_then(|header| registrations.classes.get(&header.class_tag.code()))
                 .is_some_and(|(actual, _)| actual.eq_ignore_ascii_case(guid))
         })
@@ -622,7 +622,7 @@ pub(super) fn decode_work_axis(
     let mut evidence = DesignWorkAxisConstruction::default();
     let scope_present = usize::try_from(scope.byte_offset())
         .ok()
-        .and_then(|at| super::super::sketch::indexed_record_header_at(source.window(), at))
+        .and_then(|at| crate::metastream::indexed_record_header_at(source.window(), at))
         .is_some_and(|header| header.record_index == scope.record_index);
     if let Some(references) = scope
         .reference_members()

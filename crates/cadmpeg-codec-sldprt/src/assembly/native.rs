@@ -213,6 +213,7 @@ impl NativeAssembly {
             losses: self.losses,
             given_up: self.given_up,
             mates: Vec::new(),
+            joints: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
             root_instances: self.root_instances,

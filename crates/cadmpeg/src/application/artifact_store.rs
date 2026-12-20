@@ -38,6 +38,13 @@ pub(crate) struct FileDestination {
 }
 
 impl FileDestination {
+    /// A file output at `path` that replaces an existing file when
+    /// `overwrite` is set.
+    #[must_use]
+    pub(crate) const fn new(path: PathBuf, overwrite: bool) -> Self {
+        Self { path, overwrite }
+    }
+
     /// Checks the file output against its source and overwrite policy.
     pub(crate) fn check(&self, input: &Path) -> Result<()> {
         check_output_path(input, &self.path, self.overwrite)
@@ -45,8 +52,50 @@ impl FileDestination {
 
     /// Writes checked output bytes atomically.
     pub(crate) fn write(&self, input: &Path, bytes: &[u8]) -> Result<()> {
+        self.write_with(input, |writer| Ok(writer.write_all(bytes)?))
+    }
+
+    /// Writes checked output atomically: `write` renders it into a buffered
+    /// temporary file that replaces the output once `write` succeeds.
+    pub(crate) fn write_with(
+        &self,
+        input: &Path,
+        write: impl FnOnce(&mut dyn Write) -> Result<()>,
+    ) -> Result<()> {
         self.check(input)?;
-        write_bytes_atomic(&self.path, bytes)
+        write_atomic(&self.path, write)
+    }
+}
+
+/// Where a command writes its JSON report.
+///
+/// A path of `-` is standard output. Every other path is a file, and the
+/// file checks apply only to that file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReportDestination {
+    /// Write the report to standard output.
+    Stdout,
+    /// Write the report to a file.
+    File(FileDestination),
+}
+
+impl ReportDestination {
+    /// `-` is standard output. Every other path is a file.
+    pub(crate) fn from_file(file: FileDestination) -> Self {
+        if file.path == Path::new("-") {
+            Self::Stdout
+        } else {
+            Self::File(file)
+        }
+    }
+
+    /// The file when this destination writes one.
+    #[must_use]
+    pub(crate) const fn file(&self) -> Option<&FileDestination> {
+        match self {
+            Self::Stdout => None,
+            Self::File(file) => Some(file),
+        }
     }
 }
 
@@ -61,7 +110,8 @@ impl clap::Args for OptionalFileDestination {
                 clap::Arg::new("output")
                     .short('o')
                     .long("output")
-                    .help("Output file; omit to write to standard output")
+                    .value_name("FILE")
+                    .help("Output file; omit it or pass - for standard output")
                     .value_parser(clap::value_parser!(PathBuf)),
             )
             .arg(
@@ -86,7 +136,9 @@ fn file_from_matches(matches: &clap::ArgMatches, id: &str) -> Option<FileDestina
 
 impl clap::FromArgMatches for OptionalFileDestination {
     fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
-        Ok(Self(file_from_matches(matches, "output")))
+        Ok(Self(
+            file_from_matches(matches, "output").filter(|file| file.path != Path::new("-")),
+        ))
     }
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
@@ -95,23 +147,30 @@ impl clap::FromArgMatches for OptionalFileDestination {
     }
 }
 
+/// The `--report FILE` argument. `-` is standard output.
+fn report_arg(help: &'static str) -> clap::Arg {
+    clap::Arg::new("report")
+        .long("report")
+        .value_name("FILE")
+        .help(help)
+        .value_parser(clap::value_parser!(PathBuf))
+}
+
 /// Primary and report files admitted under one overwrite policy.
 #[derive(Debug)]
 pub(crate) struct OutputDestinations {
     /// Optional primary file output.
     pub(crate) output: OptionalFileDestination,
-    /// Optional command report file.
-    pub(crate) report: Option<FileDestination>,
+    /// Optional command report destination.
+    pub(crate) report: Option<ReportDestination>,
 }
 
 impl clap::Args for OutputDestinations {
     fn augment_args(command: clap::Command) -> clap::Command {
-        OptionalFileDestination::augment_args(command).arg(
-            clap::Arg::new("report")
-                .long("report")
-                .help("Write a JSON report to this file")
-                .value_parser(clap::value_parser!(PathBuf)),
-        )
+        OptionalFileDestination::augment_args(command).arg(report_arg(
+            "Write the JSON command report to this file; - writes it to standard output when \
+             no CAD output goes there",
+        ))
     }
 
     fn augment_args_for_update(command: clap::Command) -> clap::Command {
@@ -123,13 +182,59 @@ impl clap::FromArgMatches for OutputDestinations {
     fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
         Ok(Self {
             output: OptionalFileDestination::from_arg_matches(matches)?,
-            report: file_from_matches(matches, "report"),
+            report: file_from_matches(matches, "report").map(ReportDestination::from_file),
         })
     }
 
     fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
         *self = Self::from_arg_matches(matches)?;
         Ok(())
+    }
+}
+
+/// The report file of a command that prints its result on standard output,
+/// with its overwrite policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReportFile(pub(crate) Option<ReportDestination>);
+
+impl clap::Args for ReportFile {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        command
+            .arg(report_arg("Write the JSON command report to this file"))
+            .arg(
+                clap::Arg::new("force")
+                    .long("force")
+                    .help("Replace an existing report file")
+                    .action(clap::ArgAction::SetTrue),
+            )
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        Self::augment_args(command)
+    }
+}
+
+impl clap::FromArgMatches for ReportFile {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        Ok(Self(
+            file_from_matches(matches, "report").map(ReportDestination::from_file),
+        ))
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
+/// A codec error while reading `path`. An I/O error names the path once; any
+/// other error stays a [`CodecError`] for its classification.
+pub(crate) fn read_error(path: &Path, error: CodecError) -> anyhow::Error {
+    match error {
+        CodecError::Io(error) => {
+            anyhow::Error::new(error).context(format!("reading {}", path.display()))
+        }
+        error => anyhow::Error::new(error),
     }
 }
 
@@ -248,16 +353,29 @@ pub(crate) fn check_distinct_output_paths(
     Ok(())
 }
 
+/// Refuse an output path whose directory cannot be opened.
+pub(crate) fn check_output_directory(output: &Path) -> Result<()> {
+    absolute_output_path(output).map(drop)
+}
+
 fn absolute_output_path(output: &Path) -> Result<PathBuf> {
     let parent = parent_dir(output);
     if output.exists() {
         Ok(std::fs::canonicalize(output)?)
     } else {
-        Ok(std::fs::canonicalize(parent)?.join(
-            output
-                .file_name()
-                .ok_or_else(|| anyhow!("output path has no filename"))?,
-        ))
+        Ok(std::fs::canonicalize(parent)
+            .with_context(|| {
+                format!(
+                    "the directory {} of {} cannot be opened",
+                    parent.display(),
+                    output.display()
+                )
+            })?
+            .join(
+                output
+                    .file_name()
+                    .ok_or_else(|| anyhow!("output path has no filename"))?,
+            ))
     }
 }
 
@@ -272,11 +390,10 @@ pub(crate) fn output_paths(destination: &Path, outputs: &[PlannedOutput]) -> Vec
 }
 
 fn output_path(destination: &Path, output: &PlannedOutput) -> PathBuf {
-    let parent = parent_dir(destination);
-    output
-        .name
-        .as_ref()
-        .map_or_else(|| destination.to_owned(), |name| parent.join(name.as_str()))
+    output.name.as_ref().map_or_else(
+        || destination.to_owned(),
+        |name| destination.with_file_name(name.as_str()),
+    )
 }
 
 /// Refuse the outputs of a plan before any of them is written: an output at
@@ -304,13 +421,20 @@ pub(crate) fn check_plan_outputs(
 
 /// Stage bytes then atomically replace `output`.
 fn write_bytes_atomic(output: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(output, |writer| Ok(writer.write_all(bytes)?))
+}
+
+fn write_atomic(output: &Path, write: impl FnOnce(&mut dyn Write) -> Result<()>) -> Result<()> {
     let parent = parent_dir(output);
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+    let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    temporary
-        .write_all(bytes)
+    let mut buffered = BufWriter::with_capacity(1 << 20, temporary);
+    write(&mut buffered)
         .with_context(|| format!("writing temporary output for {}", output.display()))?;
-    temporary
+    buffered
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("writing temporary output for {}", output.display()))?
         .persist(output)
         .map_err(|error| error.error)
         .with_context(|| format!("persisting temporary output to {}", output.display()))?;
@@ -325,13 +449,81 @@ pub(crate) struct WrittenFile {
     pub(crate) sha256: Sha256Digest,
 }
 
+const SPOOL_CHUNK_BYTES: usize = 2 << 20;
+const SPOOL_INFLIGHT_CHUNKS: usize = 8;
+
+#[derive(Debug)]
+struct SpoolWriter {
+    tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+    recycle: std::sync::mpsc::Receiver<Vec<u8>>,
+    handle: Option<std::thread::JoinHandle<io::Result<tempfile::NamedTempFile>>>,
+}
+
+impl SpoolWriter {
+    fn start(file: tempfile::NamedTempFile) -> io::Result<Self> {
+        let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(SPOOL_INFLIGHT_CHUNKS);
+        let (recycle_tx, recycle_rx) =
+            std::sync::mpsc::sync_channel::<Vec<u8>>(SPOOL_INFLIGHT_CHUNKS);
+        let handle = std::thread::Builder::new()
+            .name("cadmpeg-spool".into())
+            .spawn(move || {
+                let mut file = file;
+                while let Ok(mut chunk) = data_rx.recv() {
+                    file.write_all(&chunk)?;
+                    chunk.clear();
+                    if let Err(err) = recycle_tx.try_send(chunk) {
+                        drop(err);
+                    }
+                }
+                Ok(file)
+            })?;
+        Ok(Self {
+            tx: Some(data_tx),
+            recycle: recycle_rx,
+            handle: Some(handle),
+        })
+    }
+
+    fn finish(&mut self) -> io::Result<tempfile::NamedTempFile> {
+        drop(self.tx.take());
+        let Some(handle) = self.handle.take() else {
+            return Err(io::Error::other("spool writer already finished"));
+        };
+        handle
+            .join()
+            .map_err(|_| io::Error::other("spool writer thread panicked"))?
+    }
+}
+
+impl Drop for SpoolWriter {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        if let Some(handle) = self.handle.take() {
+            drop(handle.join());
+        }
+    }
+}
+
+#[derive(Debug)]
+enum SpoolStorage {
+    Buffered {
+        file: tempfile::NamedTempFile,
+        buf: Vec<u8>,
+    },
+    Pipelined {
+        writer: SpoolWriter,
+        buf: Vec<u8>,
+    },
+    Closed,
+}
+
 /// The temporary file beside a CADIR output that receives the payload as
 /// the decode and the plan render it. Standard output has none: its plan
 /// holds the payload.
 #[derive(Debug)]
 pub(crate) struct PayloadSpool {
     dir: PathBuf,
-    file: RefCell<BufWriter<tempfile::NamedTempFile>>,
+    storage: RefCell<SpoolStorage>,
     /// The spool holds bytes appended since its file was created.
     holds: Cell<bool>,
     failure: RefCell<Option<io::Error>>,
@@ -345,14 +537,17 @@ impl PayloadSpool {
         let file = Self::create(&dir).ok()?;
         Some(Self {
             dir,
-            file: RefCell::new(file),
+            storage: RefCell::new(SpoolStorage::Buffered {
+                file,
+                buf: Vec::new(),
+            }),
             holds: Cell::new(false),
             failure: RefCell::new(None),
         })
     }
 
-    fn create(dir: &Path) -> io::Result<BufWriter<tempfile::NamedTempFile>> {
-        tempfile::NamedTempFile::new_in(dir).map(|file| BufWriter::with_capacity(1 << 20, file))
+    fn create(dir: &Path) -> io::Result<tempfile::NamedTempFile> {
+        tempfile::NamedTempFile::new_in(dir)
     }
 
     fn record(&self, result: io::Result<()>) {
@@ -368,15 +563,97 @@ impl PayloadSpool {
             return Err(error)
                 .with_context(|| format!("writing temporary output for {}", output.display()));
         }
-        self.file
-            .into_inner()
-            .into_inner()
-            .map_err(io::IntoInnerError::into_error)
-            .with_context(|| format!("flushing temporary output for {}", output.display()))?
-            .persist(output)
+        let mut file = match self.storage.into_inner() {
+            SpoolStorage::Buffered { mut file, buf } => {
+                if !buf.is_empty() {
+                    file.write_all(&buf).with_context(|| {
+                        format!("writing temporary output for {}", output.display())
+                    })?;
+                }
+                file
+            }
+            SpoolStorage::Pipelined { mut writer, buf } => {
+                if !buf.is_empty() {
+                    if let Some(tx) = &writer.tx {
+                        if let Err(err) = tx.send(buf) {
+                            drop(err);
+                        }
+                    }
+                }
+                writer
+                    .finish()
+                    .with_context(|| format!("writing temporary output for {}", output.display()))?
+            }
+            SpoolStorage::Closed => {
+                return Err(io::Error::other("spool writer closed"))
+                    .with_context(|| format!("writing temporary output for {}", output.display()));
+            }
+        };
+        file.flush()
+            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
+        file.persist(output)
             .map_err(|error| error.error)
             .with_context(|| format!("persisting temporary output to {}", output.display()))?;
         Ok(())
+    }
+
+    fn flush_chunk(&self, storage: &mut SpoolStorage) {
+        match storage {
+            SpoolStorage::Buffered { file, buf } => {
+                if buf.is_empty() {
+                    return;
+                }
+                if cadmpeg_core::parallelism() > 1 {
+                    let SpoolStorage::Buffered { file, buf } =
+                        std::mem::replace(storage, SpoolStorage::Closed)
+                    else {
+                        return;
+                    };
+                    match SpoolWriter::start(file) {
+                        Ok(writer) => {
+                            let next = writer
+                                .recycle
+                                .try_recv()
+                                .unwrap_or_else(|_| Vec::with_capacity(SPOOL_CHUNK_BYTES));
+                            if writer.tx.as_ref().is_none_or(|tx| tx.send(buf).is_err()) {
+                                let mut writer = writer;
+                                let err = writer
+                                    .finish()
+                                    .err()
+                                    .unwrap_or_else(|| io::Error::other("spool writer closed"));
+                                self.record(Err(err));
+                                return;
+                            }
+                            *storage = SpoolStorage::Pipelined { writer, buf: next };
+                        }
+                        Err(err) => self.record(Err(err)),
+                    }
+                } else {
+                    let result = file.write_all(buf);
+                    buf.clear();
+                    self.record(result);
+                }
+            }
+            SpoolStorage::Pipelined { writer, buf } => {
+                if buf.is_empty() {
+                    return;
+                }
+                let next = writer
+                    .recycle
+                    .try_recv()
+                    .unwrap_or_else(|_| Vec::with_capacity(SPOOL_CHUNK_BYTES));
+                let full = std::mem::replace(buf, next);
+                if writer.tx.as_ref().is_none_or(|tx| tx.send(full).is_err()) {
+                    let err = writer
+                        .finish()
+                        .err()
+                        .unwrap_or_else(|| io::Error::other("spool writer closed"));
+                    self.record(Err(err));
+                    *storage = SpoolStorage::Closed;
+                }
+            }
+            SpoolStorage::Closed => {}
+        }
     }
 }
 
@@ -391,7 +668,10 @@ impl Spool for PayloadSpool {
         }
         match Self::create(&self.dir) {
             Ok(file) => {
-                drop(self.file.replace(file).into_parts());
+                *self.storage.borrow_mut() = SpoolStorage::Buffered {
+                    file,
+                    buf: Vec::new(),
+                };
                 self.holds.set(false);
             }
             Err(error) => self.record(Err(error)),
@@ -399,12 +679,52 @@ impl Spool for PayloadSpool {
     }
 
     fn append(&self, bytes: &[u8]) {
-        if self.failure.borrow().is_some() {
+        if self.failure.borrow().is_some() || bytes.is_empty() {
             return;
         }
         self.holds.set(true);
-        let result = self.file.borrow_mut().write_all(bytes);
-        self.record(result);
+        let mut storage = self.storage.borrow_mut();
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let maybe_space = match &mut *storage {
+                SpoolStorage::Buffered { buf, .. } | SpoolStorage::Pipelined { buf, .. } => {
+                    if let Some(need) = SPOOL_CHUNK_BYTES.checked_sub(buf.capacity()) {
+                        if need > 0 {
+                            buf.reserve(need);
+                        }
+                    }
+                    SPOOL_CHUNK_BYTES.checked_sub(buf.len()).filter(|&n| n > 0)
+                }
+                SpoolStorage::Closed => return,
+            };
+            let Some(space) = maybe_space else {
+                self.flush_chunk(&mut storage);
+                if self.failure.borrow().is_some() {
+                    return;
+                }
+                continue;
+            };
+            let take = rest.len().min(space);
+            match &mut *storage {
+                SpoolStorage::Buffered { buf, .. } | SpoolStorage::Pipelined { buf, .. } => {
+                    buf.extend_from_slice(&rest[..take]);
+                }
+                SpoolStorage::Closed => return,
+            }
+            rest = &rest[take..];
+            let full = match &*storage {
+                SpoolStorage::Buffered { buf, .. } | SpoolStorage::Pipelined { buf, .. } => {
+                    buf.len() >= SPOOL_CHUNK_BYTES
+                }
+                SpoolStorage::Closed => return,
+            };
+            if full {
+                self.flush_chunk(&mut storage);
+                if self.failure.borrow().is_some() {
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -470,19 +790,23 @@ pub(super) fn write_plan_atomic(
     let parent = parent_dir(output);
     let mut temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let mut sink = TempFileWriter {
-        file: &mut temporary,
-        hasher: Sha256::new(),
+    let (report, sha256) = if cadmpeg_core::parallelism() > 1 {
+        write_plan_pipelined(output, &mut temporary, plan)?
+    } else {
+        let mut sink = TempFileWriter {
+            file: &mut temporary,
+            hasher: Sha256::new(),
+        };
+        let mut writer = BufWriter::with_capacity(1 << 20, &mut sink);
+        let report = plan
+            .write_to(&mut writer)
+            .with_context(|| format!("writing temporary output for {}", output.display()))?;
+        writer
+            .flush()
+            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
+        drop(writer);
+        (report, sink.finish())
     };
-    let mut writer = BufWriter::new(&mut sink);
-    let report = plan
-        .write_to(&mut writer)
-        .with_context(|| format!("writing temporary output for {}", output.display()))?;
-    writer
-        .flush()
-        .with_context(|| format!("flushing temporary output for {}", output.display()))?;
-    drop(writer);
-    let sha256 = sink.finish();
     temporary
         .persist(output)
         .map_err(|error| error.error)
@@ -569,7 +893,7 @@ fn write_decode_sidecar<R: serde::Serialize + ?Sized>(
     let parent = parent_dir(path);
     let temporary = tempfile::NamedTempFile::new_in(parent)
         .with_context(|| format!("creating temporary output in {}", parent.display()))?;
-    let mut writer = BufWriter::new(temporary);
+    let mut writer = BufWriter::with_capacity(2 << 20, temporary);
     DecodeSidecar::write_bound(&mut writer, cadir_sha256, report, fidelity, annotations)
         .with_context(|| format!("writing decode sidecar {}", path.display()))?;
     writer
@@ -620,6 +944,112 @@ impl Write for TempFileWriter<'_> {
     }
 }
 
+fn write_plan_pipelined(
+    output: &Path,
+    temporary: &mut tempfile::NamedTempFile,
+    plan: ExportPlan,
+) -> Result<(ExportReport, Sha256Digest)> {
+    const CHUNK_BYTES: usize = 2 << 20;
+    const INFLIGHT_CHUNKS: usize = 4;
+
+    struct PipelinedFileSink<'a> {
+        file: &'a mut tempfile::NamedTempFile,
+        buf: Vec<u8>,
+        tx: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+        recycle: std::sync::mpsc::Receiver<Vec<u8>>,
+    }
+
+    impl PipelinedFileSink<'_> {
+        fn send_buf(&mut self) {
+            if self.buf.is_empty() {
+                return;
+            }
+            if let Some(tx) = &self.tx {
+                let next = self
+                    .recycle
+                    .try_recv()
+                    .unwrap_or_else(|_| Vec::with_capacity(CHUNK_BYTES));
+                let full = std::mem::replace(&mut self.buf, next);
+                if tx.send(full).is_err() {
+                    self.tx = None;
+                }
+            }
+        }
+    }
+
+    impl Write for PipelinedFileSink<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let slice = &bytes[..bytes.len().min(CHUNK_BYTES)];
+            let written = self.file.write(slice)?;
+            if self.tx.is_some() {
+                let mut rest = &slice[..written];
+                while !rest.is_empty() {
+                    let Some(space) = CHUNK_BYTES.checked_sub(self.buf.len()) else {
+                        self.send_buf();
+                        continue;
+                    };
+                    if space == 0 {
+                        self.send_buf();
+                        continue;
+                    }
+                    let take = rest.len().min(space);
+                    self.buf.extend_from_slice(&rest[..take]);
+                    rest = &rest[take..];
+                    if self.buf.len() >= CHUNK_BYTES {
+                        self.send_buf();
+                    }
+                }
+            }
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.file.flush()
+        }
+    }
+
+    let (data_tx, data_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(INFLIGHT_CHUNKS);
+    let (recycle_tx, recycle_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(INFLIGHT_CHUNKS);
+
+    std::thread::scope(|scope| {
+        let hasher = scope.spawn(move || {
+            let mut hasher = Sha256::new();
+            while let Ok(mut chunk) = data_rx.recv() {
+                hasher.update(&chunk);
+                chunk.clear();
+                if let Err(err) = recycle_tx.try_send(chunk) {
+                    drop(err);
+                }
+            }
+            Sha256Digest::from_bytes(hasher.finalize().into())
+        });
+
+        let mut sink = PipelinedFileSink {
+            file: temporary,
+            buf: Vec::with_capacity(CHUNK_BYTES),
+            tx: Some(data_tx),
+            recycle: recycle_rx,
+        };
+        let mut writer = BufWriter::with_capacity(CHUNK_BYTES, &mut sink);
+        let report = plan
+            .write_to(&mut writer)
+            .with_context(|| format!("writing temporary output for {}", output.display()))?;
+        writer
+            .flush()
+            .with_context(|| format!("flushing temporary output for {}", output.display()))?;
+        drop(writer);
+        sink.send_buf();
+        drop(sink.tx.take());
+        let sha256 = hasher.join().map_err(|_| {
+            anyhow!(
+                "digest worker thread panicked while writing {}",
+                output.display()
+            )
+        })?;
+        Ok((report, sha256))
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::default_trait_access)]
 mod tests {
@@ -632,8 +1062,9 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        check_output_path, check_plan_outputs, load_matching_sidecar, read_bounded_text,
-        FileDestination, OptionalFileDestination, OutputDestinations, SidecarLoad,
+        check_distinct_output_paths, check_output_path, check_plan_outputs, load_matching_sidecar,
+        read_bounded_text, FileDestination, OptionalFileDestination, OutputDestinations,
+        ReportDestination, SidecarLoad,
     };
     #[cfg(feature = "nx")]
     use cadmpeg_core::decode::InspectOptions;
@@ -681,6 +1112,31 @@ mod tests {
             path: dir.join("assembly.sldprt"),
             overwrite,
         }
+    }
+
+    #[test]
+    fn a_failed_streamed_write_keeps_the_existing_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let (input, _) = plan_paths(dir.path(), &[]);
+        let output = destination(dir.path(), true);
+        std::fs::write(&output.path, b"kept").unwrap();
+        let error = output
+            .write_with(&input, |writer| {
+                writer.write_all(b"partial")?;
+                Err(anyhow::anyhow!("renderer failed"))
+            })
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("renderer failed"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"kept");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+
+        output
+            .write_with(&input, |writer| Ok(writer.write_all(b"written")?))
+            .unwrap();
+        assert_eq!(std::fs::read(&output.path).unwrap(), b"written");
     }
 
     #[test]
@@ -737,32 +1193,97 @@ mod tests {
     }
 
     #[test]
+    fn a_dash_path_is_one_file_path() {
+        let error = check_distinct_output_paths(
+            Path::new("-"),
+            "CAD output",
+            Path::new("-"),
+            "command report",
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("resolve to the same path"),
+            "{error}"
+        );
+        check_distinct_output_paths(
+            Path::new("out.cadir.json"),
+            "CAD output",
+            Path::new("report.json"),
+            "command report",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_dash_is_standard_output_for_the_output_and_the_report() {
+        use clap::Parser;
+        let crate::Command::Convert {
+            write: crate::WriteArgs { destinations, .. },
+            ..
+        } = crate::Cli::try_parse_from([
+            "cadmpeg",
+            "convert",
+            "input.step",
+            "-o",
+            "-",
+            "--report",
+            "-",
+        ])
+        .unwrap()
+        .command
+        else {
+            panic!("expected convert");
+        };
+        assert_eq!(
+            destinations.destination,
+            crate::application::transcoder::DestinationPolicy::Stdout {
+                allow_binary: false
+            }
+        );
+        assert_eq!(destinations.report, Some(ReportDestination::Stdout));
+
+        let crate::Command::Check { report, .. } =
+            crate::Cli::try_parse_from(["cadmpeg", "check", "input.step", "--report", "-"])
+                .unwrap()
+                .command
+        else {
+            panic!("expected check");
+        };
+        assert_eq!(report.0, Some(ReportDestination::Stdout));
+    }
+
+    #[test]
     fn clap_pairs_each_output_with_the_shared_force_flag() {
         use clap::Parser;
-        for command in ["inspect", "check", "diff"] {
-            for flag in ["-o", "--output", "--report"] {
-                let mut args = vec!["cadmpeg", command, "input.step"];
-                if command == "diff" {
-                    args.push("other.step");
-                }
-                args.extend([flag, "report.json", "--force"]);
-                let report = match crate::Cli::try_parse_from(args).unwrap().command {
-                    crate::Command::Inspect(crate::inspect::InspectArgs::Summary(args)) => {
-                        args.report
-                    }
-                    crate::Command::Check { report, .. } | crate::Command::Diff { report, .. } => {
-                        report
-                    }
-                    _ => panic!("expected a report command"),
-                };
-                assert_eq!(
-                    report.0,
-                    Some(FileDestination {
-                        path: "report.json".into(),
-                        overwrite: true
-                    })
-                );
+        for command in ["inspect", "check", "diff", "measure"] {
+            let mut args = vec!["cadmpeg", command, "input.step"];
+            if command == "diff" {
+                args.push("other.step");
             }
+            args.extend(["--report", "report.json", "--force"]);
+            let report = match crate::Cli::try_parse_from(args).unwrap().command {
+                crate::Command::Inspect(crate::inspect::InspectArgs::Summary(args)) => args.report,
+                crate::Command::Check { report, .. }
+                | crate::Command::Diff { report, .. }
+                | crate::Command::Measure { report, .. } => report,
+                _ => panic!("expected a report command"),
+            };
+            assert_eq!(
+                report.0,
+                Some(ReportDestination::File(FileDestination {
+                    path: "report.json".into(),
+                    overwrite: true
+                }))
+            );
+            let mut output = vec!["cadmpeg", command, "input.step"];
+            if command == "diff" {
+                output.push("other.step");
+            }
+            output.extend(["-o", "report.json"]);
+            assert!(
+                crate::Cli::try_parse_from(output).is_err(),
+                "{command} takes no -o"
+            );
         }
         for command in ["dump", "convert"] {
             let destinations = match crate::Cli::try_parse_from([
@@ -779,7 +1300,10 @@ mod tests {
             .command
             {
                 crate::Command::Dump { destinations, .. } => destinations,
-                crate::Command::Convert { destinations, .. } => {
+                crate::Command::Convert {
+                    write: crate::WriteArgs { destinations, .. },
+                    ..
+                } => {
                     let crate::application::transcoder::DestinationPolicy::File(file) =
                         destinations.destination
                     else {
@@ -801,10 +1325,10 @@ mod tests {
             );
             assert_eq!(
                 destinations.report,
-                Some(FileDestination {
+                Some(ReportDestination::File(FileDestination {
                     path: "report.json".into(),
                     overwrite: true
-                })
+                }))
             );
         }
     }
@@ -819,6 +1343,30 @@ mod tests {
             .expect("a missing source cannot alias an existing input file");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn output_preflight_allows_a_hard_link_and_the_rename_keeps_the_source_bytes() {
+        use std::os::unix::fs::MetadataExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.bin");
+        let alias = directory.path().join("alias.bin");
+        std::fs::write(&source, b"source").unwrap();
+        std::fs::hard_link(&source, &alias).unwrap();
+        let source_inode = std::fs::metadata(&source).unwrap().ino();
+
+        let destination = FileDestination {
+            path: alias.clone(),
+            overwrite: true,
+        };
+        destination.write(&source, b"output").unwrap();
+
+        assert_eq!(std::fs::read(&source).unwrap(), b"source");
+        assert_eq!(std::fs::read(&alias).unwrap(), b"output");
+        assert_eq!(std::fs::metadata(&source).unwrap().ino(), source_inode);
+        assert_ne!(std::fs::metadata(&alias).unwrap().ino(), source_inode);
+    }
+
     #[test]
     fn output_preflight_still_rejects_the_existing_source_path() {
         let directory = tempfile::tempdir().unwrap();
@@ -827,6 +1375,41 @@ mod tests {
 
         let error = check_output_path(&source, &source, true).unwrap_err();
         assert!(error.to_string().contains("refusing to overwrite input"));
+    }
+
+    #[test]
+    fn sidecar_streams_a_large_retained_image_as_one_padded_string() {
+        use cadmpeg_ir::hash::digest::Sha256Digest;
+        use cadmpeg_ir::ids::UnknownId;
+        use cadmpeg_ir::RetainedSourceRecord;
+
+        let directory = tempfile::tempdir().unwrap();
+        let cadir = directory.path().join("part.cadir.json");
+        let path = decode_sidecar_path(&cadir).unwrap();
+        let data: Vec<_> = (0..=255u8).cycle().take((3 << 20) + 1).collect();
+        let mut fidelity = SourceFidelity::new(Sha256Digest::digest(&data));
+        let id = UnknownId::mint("test:source:image#0").unwrap();
+        fidelity
+            .insert_retained_record(id.clone(), RetainedSourceRecord::whole("", data))
+            .unwrap();
+        let digest = Sha256Digest::digest(b"document");
+        super::write_decode_sidecar(
+            &cadir,
+            &path,
+            &digest,
+            &cadmpeg_core::json!({}),
+            &fidelity,
+            Some(&cadmpeg_ir::Annotations::default()),
+        )
+        .unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.ends_with("}\n"));
+        let (read, _) = DecodeSidecar::read(&text).unwrap();
+        assert_eq!(read.ir_sha256, digest);
+        assert_eq!(
+            read.fidelity.unwrap().retained_record(id.as_str()),
+            fidelity.retained_record(id.as_str())
+        );
     }
 
     #[test]
@@ -974,7 +1557,7 @@ mod tests {
 
         assert!(cli_candidates
             .iter()
-            .any(|(format, _)| *format == cadmpeg_ir::codec::FormatId::new("nx")));
+            .any(|(format, _)| *format == cadmpeg_ir::format_id!("nx")));
         assert_eq!(library_candidates, cli_candidates);
     }
 

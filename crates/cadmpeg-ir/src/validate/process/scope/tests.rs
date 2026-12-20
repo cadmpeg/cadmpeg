@@ -258,6 +258,7 @@ fn named(feature: &str, resolved: Option<Vec<EntityRef>>) -> Picked {
         domain: None,
         witness: None,
         resolved,
+        resolution: None,
     }
 }
 
@@ -322,6 +323,7 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
         domain: None,
         witness: None,
         resolved: Some(vec![EntityRef::Body(body)]),
+        resolution: None,
     };
     let selection = |body| Selection {
         at: Anchor::Current,
@@ -343,7 +345,7 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
     };
     assert!(outside(&ir));
     let GeometrySource::Selection(selections) = &ir.process.operations[2].geometry[0].source else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let source = selections[0].selection.clone();
     ir.process.operations[2].geometry[0].source =
@@ -365,7 +367,7 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
     assert!(outside(&ir));
     let pinned = Anchor::Pinned(design::after("extrude"));
     let GeometrySource::Profile(profile) = &mut ir.process.operations[2].geometry[0].source else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     profile.curves[0].source.as_mut().unwrap().at = pinned.clone();
     assert!(outside(&ir));
@@ -404,6 +406,7 @@ fn a_setup_wcs_pick_resolves_to_an_entity_of_the_selected_workpiece() {
         domain: None,
         witness: None,
         resolved: Some(vec![EntityRef::Body(id)]),
+        resolution: None,
     };
     let bodies = |id| Selection {
         at: Anchor::Current,
@@ -496,6 +499,7 @@ fn names_can_establish_that_a_pick_is_outside_the_workpiece() {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),
@@ -531,6 +535,7 @@ fn body_selection(body: crate::ids::BodyId) -> SetSelection {
                 domain: None,
                 witness: None,
                 resolved: Some(vec![EntityRef::Body(body)]),
+                resolution: None,
             }])
             .unwrap(),
         ),
@@ -659,6 +664,7 @@ fn a_name_that_matches_inside_and_outside_reports_the_outside_body() {
                 domain: None,
                 witness: None,
                 resolved: None,
+                resolution: None,
             }])
             .unwrap(),
         ),

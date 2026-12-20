@@ -5,7 +5,6 @@ use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::{marked_record_reference, rigid_transform_at};
 use crate::bytes::f64s_at;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::joint_origin_legacy_class_337_266_frame as joint_origin_class_337_266;
 use crate::layout::work_plane_direct_352_matrix_frame as work_plane_direct_352;
 use crate::layout::work_plane_direct_363_matrix_frame as work_plane_direct_363;
@@ -18,6 +17,7 @@ use crate::layout::work_plane_legacy_class_290_matrix_frame as work_plane_class_
 use crate::layout::work_plane_legacy_class_322_332_matrix_frame as work_plane_class_322_332;
 use crate::layout::work_plane_legacy_class_337_325_matrix_frame as work_plane_class_337_325;
 use crate::layout::work_plane_legacy_class_400_matrix_frame as work_plane_legacy;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::work_geometry::joint_origin::{
@@ -272,20 +272,20 @@ pub(super) fn direct_joint_origin_frame(
 ) -> Option<(ScopePlacementFrame, DesignJointOriginCarrierEvidence)> {
     use crate::layout::joint_origin_direct_carrier_369 as common;
 
-    let (carrier, start) = DirectJointOriginCarrier::for_scope(scope)?
-        .into_iter()
-        .filter(|carrier| carrier.has_registered_types(scope, types))
-        .find_map(|carrier| {
-            let start = usize::try_from(carrier.start).ok()?;
-            let end = start.checked_add(carrier.length)?;
-            records
-                .frames(carrier.record_index)
-                .any(|pair| pair == (start, end))
-                .then_some((carrier, start))
-        })?;
+    let (record_index, start) = DirectJointOriginCarrier::location(scope)?;
+    let start = usize::try_from(start).ok()?;
+    let carrier = records
+        .frames(record_index)
+        .filter(|(at, _)| *at == start)
+        .filter_map(|(at, end)| end.checked_sub(at))
+        .flat_map(|length| DirectJointOriginCarrier::for_scope(scope, length))
+        .find(|carrier| carrier.has_registered_types(scope, types))?;
     let mut view = View::over_retained(bytes);
     view.seek(start)?;
     let frame = view.take(carrier.length)?;
+    if !carrier.admits_inputs(frame) {
+        return None;
+    }
     let prefix = &frame[common::ZERO_PREFIX..carrier.matrix];
     let scope_backlink = frame[carrier.scope_backlink..].try_into().ok()?;
     let reference = carrier.construction_index(prefix, scope_backlink, scope.record_index)?;

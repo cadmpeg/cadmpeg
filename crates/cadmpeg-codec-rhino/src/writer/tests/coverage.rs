@@ -118,7 +118,7 @@ fn placed_point_product() -> CadIr {
 }
 
 #[test]
-fn unrepresented_product_structure_is_an_export_loss() {
+fn product_structure_is_represented_without_arena_omission() {
     let ir = placed_point_product();
     let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
@@ -129,7 +129,7 @@ fn unrepresented_product_structure_is_an_export_loss() {
                 RhinoArchiveVersion::V8.descriptor().id.as_str(),
             )),
         )
-        .expect("the point body is writable");
+        .expect("the point body assembly is writable");
     let omitted = plan
         .report()
         .losses
@@ -137,15 +137,7 @@ fn unrepresented_product_structure_is_an_export_loss() {
         .filter(|loss| loss.code.namespace() == "export")
         .map(|loss| loss.message.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(
-        omitted,
-        [
-            "the rhino write does not represent model arena `product_definitions`: 2 record(s) \
-             omitted: cadir:model:product#pin, cadir:model:product#root",
-            "the rhino write does not represent model arena `occurrences`: 2 record(s) omitted: \
-             cadir:model:occurrence#pin.0, cadir:model:occurrence#pin.1",
-        ]
-    );
+    assert!(omitted.is_empty(), "{omitted:#?}");
 }
 
 /// Adds one parameter and one attribute on the first body: the design
@@ -206,10 +198,9 @@ fn a_body_with_design_content_is_written_and_the_content_reported() {
     assert_eq!(
         omitted,
         [
-            "the rhino write does not represent model arena `attributes`: 1 record(s) omitted: \
-             cadir:model:attribute#finish",
+            "the rhino write does not represent model arena `attributes`: 1 record(s) omitted",
             "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
-             omitted: cadir:design:parameter#height",
+             omitted",
         ]
     );
     let decoded = RhinoCodec
@@ -233,7 +224,7 @@ fn design_content_alone_writes_an_empty_archive_and_says_so() {
             "the written 3DM archive holds no object: the document states no geometry or mesh \
              this writer encodes",
             "the rhino write does not represent model arena `design.parameters`: 1 record(s) \
-             omitted: cadir:design:parameter#height",
+             omitted",
         ]
     );
 }
@@ -271,7 +262,7 @@ fn the_display_mesh_of_a_brep_body_is_withheld_and_named() {
     let withheld = crate::loss::RhinoLossCode::WriterBodyMeshWithheld.kind();
     assert!(
         plan.report().losses.iter().any(|loss| loss.code == withheld
-            && loss.message.ends_with("cadir:model:tessellation#display")),
+            && loss.message.contains("cadir:model:tessellation#display")),
         "{:?}",
         plan.report().losses
     );
@@ -316,4 +307,131 @@ fn a_carrier_from_another_format_is_written_without_its_source_identity() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("the written archive decodes");
     assert_eq!(decoded.ir().geometry.faces.len(), 4);
+}
+
+#[test]
+fn display_and_unresolved_meshes_keep_their_role_on_write() {
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+    let mut ir = super::planar_tetrahedron();
+    let mesh = Tessellation::new(
+        TessellationId::mint("cadir:model:tessellation#role").expect("id"),
+        TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        },
+        Vec::new(),
+    )
+    .expect("mesh");
+    ir.model.tessellations.push(mesh);
+    for (role, unresolved) in [
+        (
+            Meshed::Display {
+                definition: "cadir:model:product#part".try_into().expect("id"),
+            },
+            false,
+        ),
+        (
+            Meshed::Presentation {
+                presentation: "cadir:model:pmi#marker".try_into().expect("id"),
+            },
+            false,
+        ),
+        (Meshed::Unresolved, true),
+    ] {
+        ir.model.tessellations[0].of = role;
+        let plan = RhinoCodec
+            .plan(
+                EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                    RhinoArchiveVersion::V8.descriptor().id.as_str(),
+                )),
+            )
+            .expect("plan");
+        let code = if unresolved {
+            crate::loss::RhinoLossCode::WriterUnresolvedMesh
+        } else {
+            crate::loss::RhinoLossCode::WriterDisplayMeshWithheld
+        };
+        assert!(plan
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.kind()
+                && loss.message.contains("cadir:model:tessellation#role")));
+        let mut bytes = Vec::new();
+        plan.write_to(&mut bytes).expect("write");
+        let decoded = RhinoCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode");
+        assert_eq!(
+            decoded.ir().model.tessellations.len(),
+            usize::from(unresolved)
+        );
+        if unresolved {
+            assert_eq!(
+                decoded.ir().model.tessellations[0].vertices(),
+                ir.model.tessellations[0].vertices()
+            );
+        }
+    }
+}
+
+#[test]
+fn mesh_body_attributes_round_trip() {
+    use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
+    let mut ir = CadIr::empty();
+    let mut mesh = Tessellation::new(
+        TessellationId::mint("cadir:model:tessellation#part").expect("id"),
+        TessellationMesh::List {
+            vertices: vec![
+                Point3::new(0.0, 0.0, 0.0),
+                Point3::new(1.0, 0.0, 0.0),
+                Point3::new(0.0, 1.0, 0.0),
+            ],
+            triangles: vec![[0, 1, 2]],
+        },
+        Vec::new(),
+    )
+    .expect("mesh");
+    mesh.of = Meshed::Definition {
+        definition: "cadir:model:product#part".try_into().expect("id"),
+        name: cadmpeg_core::text::NonBlankString::new("Part".to_owned()),
+        color: Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("color")),
+        visible: Some(false),
+    };
+    ir.model.tessellations.push(mesh);
+    let plan = RhinoCodec
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(
+                RhinoArchiveVersion::V8.descriptor().id.as_str(),
+            )),
+        )
+        .expect("plan");
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).expect("write");
+    let decoded = RhinoCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode");
+    let Meshed::Definition {
+        name,
+        color,
+        visible,
+        ..
+    } = &decoded.ir().model.tessellations[0].of
+    else {
+        panic!("mesh body")
+    };
+    assert_eq!(
+        name.as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("Part")
+    );
+    assert_eq!(
+        *color,
+        Some(cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("color"))
+    );
+    assert_eq!(*visible, Some(false));
 }

@@ -510,6 +510,7 @@ mod tests {
         };
         for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
             let report = ValidationReport {
+                coverage: crate::report::check::ValidationCoverage::default(),
                 entity_counts: std::collections::BTreeMap::new(),
                 findings: vec![finding.clone()],
             };
@@ -611,7 +612,7 @@ mod tests {
                     std::iter::empty(),
                     DRAFT_CORE,
                 )
-                .map(|_| unreachable!("a refused session admits nothing")),
+                .map(|_| panic!("a refused session admits nothing")),
             };
             let Err(CodecError::ResourceLimit(limit)) = result else {
                 panic!("live session must refuse admission");

@@ -78,6 +78,7 @@ impl Walk for JointConnector {
             Self::Frame(f0) => f0.walk(into),
             Self::Plane(f0) => f0.walk(into),
             Self::Axis(f0) => f0.walk(into),
+            Self::Direction(f0) => f0.walk(into),
             Self::Point(f0) => f0.walk(into),
             Self::Entity(f0) => f0.walk(into),
         }
@@ -356,7 +357,8 @@ impl<Q> Walk for Span<Q> {
             Self::Symmetric {
                 amount: _,
                 measure: _,
-            } => Ok(()),
+                limit,
+            } => limit.walk(into),
         }
     }
 }

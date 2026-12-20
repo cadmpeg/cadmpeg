@@ -11,7 +11,7 @@ use std::fmt;
 
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey,
-    LoopId, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
+    LoopId, PcurveId, PmiId, PointId, ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId,
     SurfaceId, VertexId,
 };
 
@@ -310,6 +310,13 @@ minter!(
     "curve"
 );
 minter!(
+    /// The drawing record named by this key.
+    drawing,
+    cadmpeg_ir::drawings::DrawingId,
+    "model",
+    "drawing"
+);
+minter!(
     /// The edge named by this key.
     edge,
     EdgeId,
@@ -385,6 +392,13 @@ minter!(
     VertexId,
     "model",
     "vertex"
+);
+minter!(
+    /// The PMI annotation named by this key.
+    pmi,
+    PmiId,
+    "model",
+    "pmi"
 );
 minter!(
     /// The appearance named by this Directory colour definition key.

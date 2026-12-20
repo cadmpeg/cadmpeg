@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The local pole traversal against the row-by-row traversal it replaces.
 
-use crate::eval::LocalPoleTerms;
+use crate::eval::surface_local::LocalPoleTerms;
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::math::Point3;
 use crate::scalar::NonZeroReal;

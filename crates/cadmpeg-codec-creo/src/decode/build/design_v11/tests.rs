@@ -671,3 +671,98 @@ fn the_boolean_the_decoder_infers_and_the_order_it_infers_are_marked() {
         ]
     );
 }
+
+#[test]
+fn flange_angle_assumption_counts_only_flanges_with_a_read_angle() {
+    use crate::decode::operation::Operation;
+    let angle = cadmpeg_ir::scalar::Angle::new(1.0).expect("angle");
+    let codes = |operations: &[Operation]| {
+        super::flange_loss_notes(operations)
+            .into_iter()
+            .map(|note| (note.code.to_string(), note.message))
+            .collect::<Vec<_>>()
+    };
+
+    let unread = codes(&[Operation::Flange { angle: None }]);
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].0, "creo/feature.flange-operands-unresolved");
+    assert!(unread[0].1.starts_with("1 flange"));
+
+    let mixed = codes(&[
+        Operation::Flange { angle: None },
+        Operation::Flange { angle: Some(angle) },
+    ]);
+    assert_eq!(mixed.len(), 2);
+    assert!(mixed[0].1.starts_with("2 flange"));
+    assert_eq!(mixed[1].0, "creo/feature.flange-angle-assumed");
+    assert!(mixed[1].1.starts_with("1 flange"));
+
+    assert!(codes(&[]).is_empty());
+}
+
+#[test]
+fn a_chamfer_distance_read_from_its_only_dimension_row_is_charged_by_feature() {
+    use crate::decode::operation::{Chamfer, Operand};
+    let chamfer = |from_dimension| {
+        Operation::Chamfer(Chamfer {
+            edges: Operand::Unread,
+            distance: None,
+            distance_from_dimension: from_dimension,
+        })
+    };
+    let kind = crate::loss::CreoLossCode::FeatureChamferDistanceAssumed.kind();
+    let (_, none) = project_model(vec![record(50, chamfer(false))], Vec::new());
+    assert!(none.iter().all(|loss| loss.code != kind));
+    let (ir, losses) = project_model(vec![record(50, chamfer(true))], Vec::new());
+    let charged: Vec<_> = losses.iter().filter(|loss| loss.code == kind).collect();
+    assert_eq!(charged.len(), 1);
+    assert!(charged[0]
+        .message
+        .contains(ir.design.features[0].id.as_str()));
+}
+
+#[test]
+fn a_shell_states_its_inferred_side_and_its_unread_selection_apart() {
+    use crate::decode::operation::Operand;
+    use cadmpeg_ir::design::options::WallSide;
+    use cadmpeg_ir::scalar::PositiveLength;
+    let direction = crate::loss::CreoLossCode::FeatureShellDirectionInferred.kind();
+    let definition = crate::loss::CreoLossCode::FeatureShellDefinitionIncomplete.kind();
+    let shell = |removed, thickness, side| Operation::Shell {
+        removed,
+        thickness,
+        side,
+    };
+
+    let (ir, losses) = project_model(
+        vec![record(51, shell(Operand::Unread, None, None))],
+        Vec::new(),
+    );
+    assert!(losses.iter().all(|loss| loss.code != direction));
+    let unread: Vec<_> = losses
+        .iter()
+        .filter(|loss| loss.code == definition)
+        .collect();
+    assert_eq!(unread.len(), 1);
+    assert!(unread[0]
+        .message
+        .contains(ir.design.features[0].id.as_str()));
+
+    let thickness = PositiveLength::new(2.0).expect("positive thickness");
+    let (ir, losses) = project_model(
+        vec![record(
+            52,
+            shell(
+                Operand::Native("removed faces".to_owned()),
+                Some(thickness),
+                Some(WallSide::Inside),
+            ),
+        )],
+        Vec::new(),
+    );
+    for kind in [&direction, &definition] {
+        let found: Vec<_> = losses.iter().filter(|loss| loss.code == *kind).collect();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].message.contains(ir.design.features[0].id.as_str()));
+    }
+}

@@ -38,7 +38,10 @@ use crate::feature::{
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
-use names::{edge_name, generated_name, BodyNames, EntityKind, NameFamily, EDGE_NAME};
+use names::{
+    edge_name, edge_sketch_name, generated_name, BodyNames, EntityKind, NameFamily, EDGE_NAME,
+    EDGE_SKETCH_NAME, EDGE_SKETCH_NAME_ALT,
+};
 use records::{
     datum_feature, edge_selector, face_selector, frame_row, geometry_link, naming_table, owner,
     relation, relation_intent_offset, tolerance_feature, tolerance_owner, trailing_reference,
@@ -311,6 +314,7 @@ struct Outcome {
     needs_parameter: Vec<NeedsParameter>,
     tolerance_unresolved: usize,
     hole_parameters_assumed: usize,
+    thread_diameters_assumed: usize,
 }
 
 impl Outcome {
@@ -592,14 +596,6 @@ fn dimension(
             "dimension value stores a measure other than that of its owner",
         );
     }
-    let Some(&model_value) = scope.parameters.get(&value.nominal_parameter) else {
-        outcome.needs_parameter.push(NeedsParameter {
-            segment_token: segment.token.clone(),
-            parameter: value.nominal_parameter,
-            annotation: annotation_id(segment, owner_ordinal)?,
-        });
-        return Ok(None);
-    };
     let kind = match measure {
         Measure::Linear => DimensionKind::Location,
         Measure::Angular => DimensionKind::Angular,
@@ -616,7 +612,21 @@ fn dimension(
     } else {
         1.0
     };
-    let nominal = PmiValue::new(model_value * scale, quantity);
+    let nominal = match value.thread_diameter {
+        Some(diameter) => diameter,
+        None => {
+            let Some(&model_value) = scope.parameters.get(&value.nominal_parameter) else {
+                outcome.needs_parameter.push(NeedsParameter {
+                    segment_token: segment.token.clone(),
+                    parameter: value.nominal_parameter,
+                    annotation: annotation_id(segment, owner_ordinal)?,
+                });
+                return Ok(None);
+            };
+            model_value * scale
+        }
+    };
+    let nominal = PmiValue::new(nominal, quantity);
     let Tolerance {
         tolerance: mut stated,
         resolved,
@@ -646,6 +656,9 @@ fn dimension(
     outcome.dimensions += 1;
     if value.hole_parameters_assumed {
         outcome.hole_parameters_assumed += 1;
+    }
+    if value.thread_diameter.is_some() {
+        outcome.thread_diameters_assumed += 1;
     }
     let mut annotation = PmiAnnotation::new(
         annotation_id(segment, owner_ordinal)?,
@@ -733,8 +746,16 @@ fn selector_target(scope: &Scope<'_, '_, '_>, selector: &Selector) -> Option<Pmi
             face: FaceId::mint(face).ok()?,
         });
     }
-    let record = *table.get(&selector.key)?;
-    let faces = edge_name(scope.segment.record(record, EDGE_NAME)?).ok()??;
+    let ordinal = *table.get(&selector.key)?;
+    let record = scope.segment.records.get(&ordinal)?;
+    if record.type_id == EDGE_SKETCH_NAME || record.type_id == EDGE_SKETCH_NAME_ALT {
+        let name = edge_sketch_name(record.payload).ok()?;
+        let edge = scope.names.select(&name.generated(), EntityKind::Edge)?;
+        return Some(PmiTarget::Edge {
+            edge: EdgeId::mint(edge).ok()?,
+        });
+    }
+    let faces = edge_name(scope.segment.record(ordinal, EDGE_NAME)?).ok()??;
     let first = name_entity(scope, table, faces[0], EntityKind::Face)?;
     let second = name_entity(scope, table, faces[1], EntityKind::Face)?;
     let edge = scope.names.shared_edge(first, second)?;
@@ -1215,6 +1236,12 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
         losses.push(InventorLossCode::PmiDatumSystemUnresolved.note(format!(
             "{} feature control frames name datums through a datum reference frame or an unresolved datum feature; they transfer without a datum system",
             outcome.datum_systems_unresolved
+        )));
+    }
+    if outcome.thread_diameters_assumed > 0 {
+        losses.push(InventorLossCode::PmiThreadDiameterAssumed.note(format!(
+            "{} thread hole notes state as their nominal diameter the size of their ISO metric designation, with tolerance form 0; their nominal parameter, tap-drill, class, and tolerance fields are not read",
+            outcome.thread_diameters_assumed
         )));
     }
     if outcome.hole_parameters_assumed > 0 {

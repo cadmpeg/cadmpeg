@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::{
-    curve, BLOCK_GROUP_TYPE, BLOCK_MEMBER_TYPE, POLYGON_CONTROL_TYPE, POLYGON_RELATION_TYPE,
-    POLYGON_TYPE,
+    curve, BLOCK_GROUP_TYPE, BLOCK_MEMBER_TYPE, POINT_TYPE, POLYGON_CONTROL_TYPE,
+    POLYGON_RELATION_TYPE, POLYGON_TYPE,
 };
 
 use super::*;
@@ -91,23 +91,125 @@ fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
         4
     );
     assert_eq!(projected.reads.sketches[0].profiles[0].len(), 4);
+    assert_eq!(projected.unresolved_sketches, 0);
     assert_eq!(projected.unresolved_entities, 1);
     assert_eq!(projected.unresolved_constraints, 1);
     assert!(projected.reads.constraints.is_empty());
-    let graph_loss = super::super::graph_loss(
+    assert!(super::super::graph_loss(
         projected.unresolved_sketches,
         projected.unresolved_entities,
         projected.unresolved_constraints,
     )
-    .expect("retained graph loss");
-    assert_eq!(graph_loss.code.local_code(), "sketch.graph-open");
-    assert!(graph_loss.message.contains(
-        "0 Inventor sketch record(s), 1 sketch-entity record(s), and 1 sketch-constraint record(s)"
-    ));
+    .is_none());
     let losses = curve::native_losses(&inventory.entities);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "sketch.curve-native");
     assert!(losses[0].message.contains("Retained 1"));
+}
+
+/// A square sketch whose four lines are the sides of a polygon record about
+/// `center`, with a relation between each pair of adjacent sides and vertices.
+fn square_polygon_inventory(corners: [[f64; 2]; 4], center: [f64; 2]) -> SketchInventory {
+    let (mut inventory, _) = closed_square_inventory();
+    for (index, entity) in inventory.entities.iter_mut().enumerate() {
+        crate::test_support::sketch_curves::edit_entity(entity, |payload| {
+            match &mut payload.kind {
+                PmDcSketchEntityKind::Point { position, .. } => {
+                    *position = corners[index].map(real);
+                }
+                PmDcSketchEntityKind::Line {
+                    origin, direction, ..
+                } => {
+                    let start = corners[index - 4];
+                    let end = corners[(index - 3) % 4];
+                    *origin = start.map(real);
+                    *direction = [real(end[0] - start[0]), real(end[1] - start[1])];
+                }
+                _ => panic!("square point or line"),
+            }
+        });
+    }
+    let center = parse(&point_bytes(11, 3, center), |_, source| {
+        parse_entity(SketchEntityTag::Point, source, 22).expect("center")
+    });
+    inventory.entities.push(located(center, POINT_TYPE, 11));
+    let mut polygon = entity_prefix(12, 3, 0);
+    polygon.extend_from_slice(&12_u32.to_le_bytes());
+    polygon.extend_from_slice(&0_u32.to_le_bytes());
+    let polygon = parse(&polygon, |_, source| {
+        parse_entity(SketchEntityTag::Polygon, source, 22).expect("polygon")
+    });
+    inventory.entities.push(located(polygon, POLYGON_TYPE, 12));
+    for (offset, pair) in [
+        [8_u32, 9],
+        [9, 10],
+        [10, 11],
+        [11, 8],
+        [4, 5],
+        [5, 6],
+        [6, 7],
+        [7, 4],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ordinal = 13 + u32::try_from(offset).expect("relation ordinal");
+        let mut bytes = constraint_header(ordinal, 0);
+        for value in [pair[0], pair[1], 12, 13, 13, 1, 0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let relation = parse(&bytes, |_, source| {
+            parse_constraint(SketchConstraintTag::PolygonRelation, source, 22).expect("relation")
+        });
+        inventory
+            .constraints
+            .push(located(relation, POLYGON_RELATION_TYPE, ordinal));
+    }
+    add_members(&mut inventory, &[12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    inventory
+}
+
+#[test]
+fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
+    let inventory =
+        square_polygon_inventory([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], [0.5, 0.5]);
+    let projected = projection(&inventory);
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 9);
+    assert_eq!(projected.reads.sketches[0].profiles[0].len(), 4);
+    assert_eq!(projected.reads.constraints.len(), 4);
+    assert!(projected.reads.constraints.iter().all(|constraint| {
+        matches!(
+            constraint.design.relation,
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Equal { .. }
+        )
+    }));
+    assert_eq!(projected.unresolved_sketches, 0);
+    assert_eq!(projected.unresolved_entities, 0);
+    assert_eq!(projected.unresolved_constraints, 0);
+    assert!(super::super::graph_loss(0, 0, 0).is_none());
+    assert!(curve::native_losses_of(&inventory).is_empty());
+    let native = curve::native_losses(&inventory.entities);
+    assert_eq!(native.len(), 1);
+    assert!(native[0].message.contains("polygon control value"));
+}
+
+/// The step between vertices is compared as arc length: on a radius of about
+/// `0.007` cm, a vertex `3e-7` cm off its ideal angle is about `4e-5` rad off.
+#[test]
+fn a_small_regular_polygon_compares_its_vertex_angles_as_arc_length() {
+    let inventory = square_polygon_inventory(
+        [[0.0, 0.0], [0.01, 0.0], [0.01, 0.01 + 3e-7], [0.0, 0.01]],
+        [0.005, 0.005],
+    );
+    let projected = projection(&inventory);
+    assert_eq!(projected.reads.constraints.len(), 4);
+    assert!(projected.reads.constraints.iter().all(|constraint| {
+        matches!(
+            constraint.design.relation,
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Equal { .. }
+        )
+    }));
 }
 
 /// A polygon control record after the constraint header: `value:u32`, the
@@ -297,12 +399,13 @@ fn unknown_grammar_and_duplicate_members_keep_the_sketch_unresolved() {
 #[test]
 fn graph_losses_count_each_native_category() {
     assert!(super::super::graph_loss(0, 0, 0).is_none());
-    for (sketches, entities, constraints) in [(1, 0, 0), (0, 1, 0), (0, 0, 1)] {
-        let loss = super::super::graph_loss(sketches, entities, constraints)
-            .expect("native category loss");
-        assert_eq!(loss.code.local_code(), "sketch.graph-open");
-        assert!(loss.message.contains(&format!("{sketches} Inventor sketch record(s), {entities} sketch-entity record(s), and {constraints} sketch-constraint record(s)")));
-    }
+    assert!(super::super::graph_loss(0, 1, 0).is_none());
+    assert!(super::super::graph_loss(0, 0, 1).is_none());
+    let loss = super::super::graph_loss(1, 4, 2).expect("open sketch loss");
+    assert_eq!(loss.code.local_code(), "sketch.graph-open");
+    assert!(loss.message.contains(
+        "1 Inventor sketch record(s), 4 sketch-entity record(s), and 2 sketch-constraint record(s)"
+    ));
 }
 
 #[test]
@@ -347,14 +450,12 @@ fn decoded_relations_to_block_members_stay_native_without_removing_the_sketch() 
         assert!(projected.reads.constraints.is_empty());
         assert_eq!(projected.unresolved_constraints, 2);
         assert_eq!(projected.unresolved_sketches, 0);
-        let loss = super::super::graph_loss(
+        assert!(super::super::graph_loss(
             projected.unresolved_sketches,
             projected.unresolved_entities,
             projected.unresolved_constraints,
         )
-        .expect("native relation loss");
-        assert_eq!(loss.code.local_code(), "sketch.graph-open");
-        assert!(loss.message.contains("2 sketch-constraint record(s)"));
+        .is_none());
     }
 }
 

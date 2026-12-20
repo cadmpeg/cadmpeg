@@ -20,7 +20,7 @@ mod linked_spacing;
 
 fn tested_circular_pattern_construction_with_owners(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[crate::records::parameters::DesignParameterOwner],
 ) -> Option<DesignCircularPatternConstruction> {
@@ -30,7 +30,7 @@ fn tested_circular_pattern_construction_with_owners(
 
 fn tested_rectangular_pattern_construction(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[crate::records::parameters::DesignParameterOwner],
 ) -> Option<crate::records::feature::patterns::DesignRectangularPatternConstruction> {
@@ -46,7 +46,7 @@ fn tested_rectangular_pattern_construction(
 
 fn tested_rectangular_pattern_instances(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     scope: &DesignParameterScope,
     construction: &crate::records::feature::patterns::DesignRectangularPatternConstruction,
 ) -> Option<crate::records::feature::patterns::DesignRectangularPatternInstances> {

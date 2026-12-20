@@ -2,12 +2,13 @@
 //! Support-UV admission and invalidation tests.
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::ChartSamples;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
-use crate::decode::support_uv::SerializedSupportUv;
 use crate::test_support::test_streams::prt_with_ext11_intersection;
 use crate::test_support::test_streams::two_support_charted_intersection_curve_stream_with_second_plane_axis;
 use crate::test_support::test_streams::two_support_ext11_charted_intersection_curve_stream;
+use cadmpeg_parasolid::xt::carrier::support_uv::SerializedSupportUv;
 
 use std::collections::BTreeSet;
 use std::io::Cursor;
@@ -116,39 +117,33 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
         let pending = vec![
             (
                 validated_id.clone(),
-                crate::intersection::chart_samples::ChartSamples::from_test_values(
-                    points.clone(),
-                    parameters.clone(),
-                )
-                .unwrap(),
+                ChartSamples::from_test_values(points.clone(), parameters.clone()).unwrap(),
                 0.01,
                 SerializedSupportUv::default(),
             ),
             (
                 unvalidated_id.clone(),
-                crate::intersection::chart_samples::ChartSamples::from_test_values(
-                    points, parameters,
-                )
-                .unwrap(),
+                ChartSamples::from_test_values(points, parameters).unwrap(),
                 0.01,
                 SerializedSupportUv::default(),
             ),
         ];
         let validated_lanes = BTreeSet::from([(validated_id.clone(), 0)]);
         let support_budget = WorkBudget::new(10);
-        let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
-            geometry_ctx,
-            crate::decode::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
-        );
+        let geometry_budget =
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                geometry_ctx,
+                cadmpeg_parasolid::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+            );
 
-        crate::test_support::with_decode_context(|ctx| crate::decode::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+        crate::test_support::with_decode_context(|ctx| cadmpeg_parasolid::xt::carrier::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
         ctx,
         &mut result.ir_mut(),
         &pending,
         &validated_lanes,
         &support_budget,
         &geometry_budget,
-        false,
+        None,
     ))
     .expect("evaluation stays within session limits");
 
@@ -195,11 +190,7 @@ fn validated_support_uv_exposes_ordered_endpoint_witnesses() {
     let parameter_range = context.parameter_range().endpoints();
     let pending = vec![(
         procedural.id.clone(),
-        crate::intersection::chart_samples::ChartSamples::from_test_values(
-            points.clone(),
-            parameters,
-        )
-        .unwrap(),
+        ChartSamples::from_test_values(points.clone(), parameters).unwrap(),
         0.01,
         SerializedSupportUv::default(),
     )];
@@ -212,7 +203,7 @@ fn validated_support_uv_exposes_ordered_endpoint_witnesses() {
         .clone();
 
     let witnesses = {
-        crate::decode::support_uv::validated_support_uv_endpoint_witnesses(
+        cadmpeg_parasolid::xt::carrier::support_uv::validated_support_uv_endpoint_witnesses(
             result.ir(),
             &pending,
             &validated_lanes,
@@ -220,7 +211,7 @@ fn validated_support_uv_exposes_ordered_endpoint_witnesses() {
     };
 
     assert_eq!(
-        crate::decode::pcurves::endpoint_witness_for_candidate(
+        cadmpeg_parasolid::xt::carrier::pcurves::endpoint_witness_for_candidate(
             &witnesses,
             &(owner.clone(), side.1.clone()),
             &pcurve.geometry,
@@ -229,7 +220,7 @@ fn validated_support_uv_exposes_ordered_endpoint_witnesses() {
         Some([points[0], points[1]])
     );
     assert_eq!(
-        crate::decode::pcurves::endpoint_witness_for_candidate(
+        cadmpeg_parasolid::xt::carrier::pcurves::endpoint_witness_for_candidate(
             &witnesses,
             &(owner, side.1),
             &pcurve.geometry,
@@ -300,34 +291,32 @@ fn full_support_uv_validation_publishes_endpoint_witnesses() {
         };
         let pending = vec![(
             procedural_id,
-            crate::intersection::chart_samples::ChartSamples::from_test_values(
-                points.clone(),
-                parameter_range.to_vec(),
-            )
-            .unwrap(),
+            ChartSamples::from_test_values(points.clone(), parameter_range.to_vec()).unwrap(),
             EPS_SUPPORT_WITNESS,
             SerializedSupportUv::default(),
         )];
-        let support_budget = WorkBudget::new(crate::decode::support_uv::MAX_SUPPORT_UV_SAMPLES);
-        let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
-            geometry_ctx,
-            crate::decode::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
-        );
+        let support_budget =
+            WorkBudget::new(cadmpeg_parasolid::xt::carrier::support_uv::MAX_SUPPORT_UV_SAMPLES);
+        let geometry_budget =
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                geometry_ctx,
+                cadmpeg_parasolid::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+            );
 
         let witnesses =
-        crate::test_support::with_decode_context(|ctx| crate::decode::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+        crate::test_support::with_decode_context(|ctx| cadmpeg_parasolid::xt::carrier::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
             ctx,
             &mut result.ir_mut(),
             &pending,
             &BTreeSet::new(),
             &support_budget,
             &geometry_budget,
-            false,
+            None,
         ))
         .expect("evaluation stays within session limits")
         .endpoint_witnesses;
 
-        let witness = crate::decode::pcurves::endpoint_witness_for_candidate(
+        let witness = cadmpeg_parasolid::xt::carrier::pcurves::endpoint_witness_for_candidate(
             &witnesses,
             &(curve_id, surface),
             &pcurve.geometry,
@@ -488,11 +477,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
             .collect::<Vec<_>>();
         let pending = vec![(
             procedural_id,
-            crate::intersection::chart_samples::ChartSamples::from_test_values(
-                points,
-                vec![0.0, 1.0],
-            )
-            .unwrap(),
+            ChartSamples::from_test_values(points, vec![0.0, 1.0]).unwrap(),
             FIT_TOLERANCE,
             SerializedSupportUv::from_values([
                 Some(
@@ -508,7 +493,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
         // The original slice cannot admit the typed carrier walk: the lane
         // reports its exhausted geometry work and the session continues.
         let exhausted =
-            crate::decode::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
+            cadmpeg_parasolid::xt::carrier::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
                 &limited_ctx,
                 &mut limited,
                 &pending,
@@ -519,7 +504,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
         assert!(limited_ctx.finish_session().is_ok());
         let mut seeded = ir.clone();
         let mut unseeded = ir;
-        crate::decode::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
+        cadmpeg_parasolid::xt::carrier::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
             geometry_ctx,
             &mut seeded,
             &pending,
@@ -527,7 +512,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
         )
         .expect("serialized seeds complete the lane within the geometry work slice");
         let exhausted =
-            crate::decode::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
+            cadmpeg_parasolid::xt::carrier::support_uv::complete_coupled_support_uv_with_geometry_budget_for_test(
                 geometry_ctx,
                 &mut unseeded,
                 &[(
@@ -577,7 +562,7 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
     };
     let pending = vec![(
         procedural_id,
-        crate::intersection::chart_samples::ChartSamples::from_test_values(
+        ChartSamples::from_test_values(
             vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
             parameter_range.to_vec(),
         )
@@ -588,19 +573,20 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
     let lanes_before = json::to_value(&result.ir().geometry.procedural_curves).unwrap();
 
     crate::test_support::with_decode_context(|ctx| {
-        let support_budget = WorkBudget::new(crate::decode::support_uv::MAX_SUPPORT_UV_SAMPLES);
+        let support_budget =
+            WorkBudget::new(cadmpeg_parasolid::xt::carrier::support_uv::MAX_SUPPORT_UV_SAMPLES);
         let geometry_budget =
-            crate::decode::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
         assert!(!geometry_budget.charge());
         let validation =
-            crate::decode::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+            cadmpeg_parasolid::xt::carrier::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
                 ctx,
                 &mut result.ir_mut(),
                 &pending,
                 &BTreeSet::new(),
                 &support_budget,
                 &geometry_budget,
-                true,
+                Some(cadmpeg_parasolid::xt::carrier::support_uv::SupportUvLaneWork::default()),
             )
             .expect("an exhausted geometry slice skips the pending lanes");
         assert!(geometry_budget.exhausted());
@@ -644,10 +630,10 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
     crate::test_support::with_decode_context(|ctx| {
         let support_budget = WorkBudget::new(0);
         let geometry_budget =
-            crate::decode::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
         assert!(!geometry_budget.charge());
-        let validation = crate::decode::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
-            ctx, &mut result.ir_mut(), &pending, &prior, &support_budget, &geometry_budget, true,
+        let validation = cadmpeg_parasolid::xt::carrier::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+            ctx, &mut result.ir_mut(), &pending, &prior, &support_budget, &geometry_budget, Some(cadmpeg_parasolid::xt::carrier::support_uv::SupportUvLaneWork::default()),
         ).unwrap();
         assert!(validation.endpoint_witnesses.is_empty());
         assert!(ctx.resource_refusal().is_none());
@@ -707,7 +693,7 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
     }
     let pending = vec![(
         procedural_id,
-        crate::intersection::chart_samples::ChartSamples::from_test_values(
+        ChartSamples::from_test_values(
             vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
             parameter_range.to_vec(),
         )
@@ -728,21 +714,22 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
     };
 
     crate::test_support::with_decode_context(|ctx| {
-        let support_budget = WorkBudget::new(crate::decode::support_uv::MAX_SUPPORT_UV_SAMPLES);
+        let support_budget =
+            WorkBudget::new(cadmpeg_parasolid::xt::carrier::support_uv::MAX_SUPPORT_UV_SAMPLES);
         // The model slice has no work left but has refused no charge, so the
         // lane is admitted with an empty child slice.
         let geometry_budget =
-            crate::decode::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(ctx, 0);
         assert!(!geometry_budget.exhausted());
         let validation =
-            crate::decode::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+            cadmpeg_parasolid::xt::carrier::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
                 ctx,
                 &mut result.ir_mut(),
                 &pending,
                 &BTreeSet::new(),
                 &support_budget,
                 &geometry_budget,
-                true,
+                Some(cadmpeg_parasolid::xt::carrier::support_uv::SupportUvLaneWork::default()),
             )
             .expect("an exhausted lane slice skips the lane");
         assert!(validation.lane_geometry_exhausted);
@@ -754,20 +741,22 @@ fn support_uv_validation_reports_an_exhausted_lane_slice() {
     assert!(support_lane_is_charted(result.ir()));
 
     crate::test_support::with_decode_context(|ctx| {
-        let support_budget = WorkBudget::new(crate::decode::support_uv::MAX_SUPPORT_UV_SAMPLES);
-        let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
-            ctx,
-            crate::decode::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
-        );
+        let support_budget =
+            WorkBudget::new(cadmpeg_parasolid::xt::carrier::support_uv::MAX_SUPPORT_UV_SAMPLES);
+        let geometry_budget =
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                ctx,
+                cadmpeg_parasolid::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+            );
         let validation =
-            crate::decode::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
+            cadmpeg_parasolid::xt::carrier::support_uv::invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
                 ctx,
                 &mut result.ir_mut(),
                 &pending,
                 &BTreeSet::new(),
                 &support_budget,
                 &geometry_budget,
-                true,
+                Some(cadmpeg_parasolid::xt::carrier::support_uv::SupportUvLaneWork::default()),
             )
             .expect("a lane slice with work validates the lane");
         assert!(!validation.lane_geometry_exhausted);

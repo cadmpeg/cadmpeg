@@ -84,6 +84,16 @@ pub(crate) struct PlaneTarget {
     pub(crate) source: PlaneSource,
 }
 
+/// The stored record that names a face termination.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum FaceSelection {
+    /// A parametric surface record whose class parameters do not identify the
+    /// selected face.
+    Surface,
+    /// A face item that names the selected face by its stored selector.
+    Item,
+}
+
 /// Where one side of an extrusion stops.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Termination {
@@ -92,7 +102,10 @@ pub(crate) enum Termination {
     Blind(NonZeroLength),
     ThroughAll,
     ToPlane(PlaneTarget),
-    ToFace { native: String },
+    ToFace {
+        native: String,
+        source: FaceSelection,
+    },
 }
 
 /// One extrusion side: where it stops, and the draft the record stores.
@@ -124,13 +137,19 @@ pub(crate) enum Seed {
     Bodies(BodyOperand),
 }
 
-/// The second direction of a rectangular pattern.
+/// One direction of a rectangular pattern.
 #[derive(Clone)]
 pub(crate) struct LinearAxis {
     pub(crate) direction: NonzeroVector3,
+    /// The distance from one instance to the next, or the distance from the
+    /// first instance to the last where `whole_length` is true.
     pub(crate) spacing: PositiveLength,
     pub(crate) count: u32,
+    /// The parameter that drives `count`, where the record binds one.
+    pub(crate) count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
     pub(crate) symmetric: bool,
+    /// The stored spacing is the distance from the first instance to the last.
+    pub(crate) whole_length: bool,
 }
 
 /// How a pattern repeats its seeds.
@@ -138,15 +157,36 @@ pub(crate) struct LinearAxis {
 pub(crate) enum PatternLaw {
     Linear {
         direction: Option<NonzeroVector3>,
+        /// The distance from one instance to the next along `direction`, or the
+        /// distance from the first instance to the last where `whole_length` is
+        /// true.
         spacing: PositiveLength,
         count: u32,
+        /// The parameter that drives `count` along `direction`, where the
+        /// record binds one.
+        count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
         symmetric: bool,
         second: Option<LinearAxis>,
         omitted: Vec<[u32; 2]>,
+        /// The stored `spacing` is the distance from the first instance to the
+        /// last.
+        whole_length: bool,
     },
     Mirror {
         origin: FinitePoint3,
         normal: NonzeroVector3,
+    },
+    Circular {
+        origin: FinitePoint3,
+        direction: NonzeroVector3,
+        /// The angle the record states: the whole angle of the run, or the
+        /// step from one instance to the next when `step` is set.
+        angle: Angle,
+        count: u32,
+        step: bool,
+        /// The copies the pattern does not make, counted from zero along the
+        /// ring.
+        omitted: Vec<u32>,
     },
 }
 
@@ -154,7 +194,23 @@ pub(crate) enum PatternLaw {
 #[derive(Clone)]
 pub(crate) enum PathRead {
     Native(String),
-    Curves { curves: Vec<SketchEntityId> },
+    Curves {
+        curves: Vec<SketchEntityId>,
+    },
+    /// The stored wire edges, each a straight line, in chain order from the
+    /// first end of the path. They join no sketch curve.
+    Wire {
+        native: String,
+        edges: Vec<WireEdge>,
+    },
+}
+
+/// One straight edge of a stored sweep path wire, run from its start to its
+/// end along the path.
+#[derive(Clone)]
+pub(crate) struct WireEdge {
+    pub(crate) name: i64,
+    pub(crate) geometry: crate::feature::edge_selection::geometry::EdgeGeometry,
 }
 
 /// What partitions a body.
@@ -162,6 +218,18 @@ pub(crate) enum PathRead {
 pub(crate) enum SplitTool {
     Plane { plane: FeatureId },
     Surface { native: String },
+}
+
+/// What divides selected faces.
+#[derive(Clone)]
+pub(crate) enum SplitFaceTool {
+    Plane {
+        plane: FeatureId,
+    },
+    Sketch {
+        native: String,
+        curves: Vec<cadmpeg_ir::design::ids::SketchEntityId>,
+    },
 }
 
 /// The operation a feature record states.
@@ -190,7 +258,7 @@ pub(crate) enum Operation {
     },
     SplitFace {
         targets: String,
-        plane: FeatureId,
+        tool: SplitFaceTool,
     },
     MoveBody {
         bodies: BodyOperand,
@@ -207,12 +275,22 @@ pub(crate) enum Operation {
         gap: Option<PositiveLength>,
     },
     Extrude {
+        profile_normal: Option<bool>,
         profile: ProfileRead,
         direction: UnitVector3,
         origin: ExtrudeOrigin,
         extent: Box<Extent>,
         op: BodyBoolean,
         solid: bool,
+        /// The bodies the result collection names: the body a new body makes,
+        /// or the bodies a cut, join, or intersection changes.
+        bodies: BodyOperand,
+    },
+    Coil {
+        profile: ProfileRead,
+        helix: Box<cadmpeg_ir::design::ops::swept::Helix>,
+        op: BodyBoolean,
+        options: cadmpeg_ir::design::options::NativeOptions,
     },
     Revolve {
         profile: ProfileRead,
@@ -241,6 +319,7 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
         inside_radius: NonNegativeLength,
         neutral: Option<cadmpeg_ir::scalar::FiniteReal>,
+        attachment: Option<operands::ContourAttachment>,
     },
     Fillet {
         sets: Vec<FilletSet>,
@@ -257,10 +336,12 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
     },
     Thicken {
+        controls: Option<(u16, u16)>,
         faces: FaceRead,
         thickness: PositiveLength,
     },
     OffsetFaces {
+        unread_controls: bool,
         faces: FaceRead,
         distance: Length,
     },
@@ -292,6 +373,17 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
         side: PlateSide,
     },
+    WallWithUnreadAttachment {
+        profile: ProfileRead,
+        thickness: PositiveLength,
+        side: Option<PlateSide>,
+        attachment: String,
+        selection: Option<EdgeRead>,
+    },
+    BendWithUnreadLine {
+        native: String,
+        inside_radius: NonNegativeLength,
+    },
     /// A flat sheet-metal plate that attaches to edges of the existing sheet.
     AttachedPlate {
         profile: ProfileRead,
@@ -301,6 +393,9 @@ pub(crate) enum Operation {
     },
     Bend(Box<Bend>),
     /// A corner of a bend that changes no body.
+    CornerSeam {
+        edges: EdgeRead,
+    },
     Corner {
         bend: FeatureId,
     },
@@ -332,6 +427,10 @@ impl Operation {
             Self::Chamfer { edges, .. }
             | Self::AttachedPlate {
                 attachment: edges, ..
+            }
+            | Self::WallWithUnreadAttachment {
+                selection: Some(edges),
+                ..
             } => vec![edges],
             Self::Bend(bend) => vec![&bend.attachment],
             _ => Vec::new(),
@@ -344,6 +443,10 @@ impl Operation {
             Self::Chamfer { edges, .. }
             | Self::AttachedPlate {
                 attachment: edges, ..
+            }
+            | Self::WallWithUnreadAttachment {
+                selection: Some(edges),
+                ..
             } => vec![edges],
             Self::Bend(bend) => vec![&mut bend.attachment],
             _ => Vec::new(),
@@ -383,6 +486,15 @@ impl Operation {
             | Self::Thread { face: faces, .. } => vec![faces],
             _ => Vec::new(),
         }
+    }
+
+    /// Whether the reader resolves an operation's body operands against the
+    /// current bodies. An extrusion's result collection names the bodies a
+    /// cut, join, or intersection changes, and the reader states them as
+    /// targets only where the current state holds several bodies: with one
+    /// body the list names no choice, and the targets stay unread.
+    pub(crate) fn resolves_bodies(&self, current_bodies: usize) -> bool {
+        current_bodies > 1 || !matches!(self, Self::Extrude { .. })
     }
 
     /// Resolve body operands against the body map and earlier features.
@@ -440,9 +552,20 @@ impl Operation {
                     }
                 }
             }
+            // A new body's list names the body it makes, which the result
+            // states; the other operations name the bodies they change.
+            Self::Extrude {
+                op,
+                bodies: operand,
+                ..
+            } => {
+                if *op != BodyBoolean::NewBody {
+                    operand.resolve(bodies, None, None);
+                }
+            }
             Self::Stitch { .. }
             | Self::SplitFace { .. }
-            | Self::Extrude { .. }
+            | Self::Coil { .. }
             | Self::Revolve { .. }
             | Self::Sweep { .. }
             | Self::Loft { .. }
@@ -456,8 +579,11 @@ impl Operation {
             | Self::Hole(_)
             | Self::Thread { .. }
             | Self::Wall { .. }
+            | Self::WallWithUnreadAttachment { .. }
+            | Self::BendWithUnreadLine { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
+            | Self::CornerSeam { .. }
             | Self::Corner { .. }
             | Self::Unfold { .. }
             | Self::Refold => {}
@@ -478,6 +604,7 @@ impl Operation {
             Self::Pattern { .. } => OperationFamily::Pattern,
             Self::Stitch { .. } => OperationFamily::Knit,
             Self::Extrude { .. } => OperationFamily::Extrude,
+            Self::Coil { .. } => OperationFamily::HelicalSweep,
             Self::Revolve { .. } => OperationFamily::Revolve,
             Self::Sweep { .. } => OperationFamily::Sweep,
             Self::Loft { .. } => OperationFamily::Loft,
@@ -492,8 +619,11 @@ impl Operation {
             Self::Thread { .. } => OperationFamily::Thread,
             Self::MirrorBodies { .. } => OperationFamily::Pattern,
             Self::Wall { .. }
+            | Self::WallWithUnreadAttachment { .. }
+            | Self::BendWithUnreadLine { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
+            | Self::CornerSeam { .. }
             | Self::Corner { .. }
             | Self::Unfold { .. }
             | Self::Refold => OperationFamily::SheetMetal,
@@ -509,8 +639,14 @@ impl Operation {
                 unread_control: true,
                 ..
             } | Self::Contour { .. }
+                | Self::WallWithUnreadAttachment { .. }
+                | Self::BendWithUnreadLine { .. }
                 | Self::Shell { .. }
                 | Self::Thicken { .. }
+                | Self::OffsetFaces {
+                    unread_controls: true,
+                    ..
+                }
                 | Self::Thread { .. }
                 | Self::Unfold { .. }
                 | Self::Refold
@@ -590,8 +726,13 @@ impl Operation {
                 ..
             }
             | Self::MirrorBodies { .. } => "mirror",
+            Self::Pattern {
+                law: PatternLaw::Circular { .. },
+                ..
+            } => "circular_pattern",
             Self::Stitch { .. } => super::stitch::TAG,
             Self::Extrude { .. } => "extrude",
+            Self::Coil { .. } => "helical_sweep",
             Self::Revolve { .. } => "revolve",
             Self::Sweep { .. } => "sweep",
             Self::Loft { .. } => LOFT_TAG,
@@ -602,9 +743,10 @@ impl Operation {
             Self::Thicken { .. } | Self::OffsetFaces { .. } => "thicken",
             Self::Hole(_) => "hole",
             Self::Thread { .. } => "thread",
-            Self::Wall { .. } => "sheet_metal_face",
+            Self::Wall { .. } | Self::WallWithUnreadAttachment { .. } => "sheet_metal_face",
             Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
-            Self::Bend(_) => "sheet_metal_bend",
+            Self::Bend(_) | Self::BendWithUnreadLine { .. } => "sheet_metal_bend",
+            Self::CornerSeam { .. } => "sheet_metal_corner_seam",
             Self::Corner { .. } => "sheet_metal_corner",
             Self::Unfold { .. } => "sheet_metal_unfold",
             Self::Refold => "sheet_metal_refold",

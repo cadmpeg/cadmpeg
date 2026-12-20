@@ -3,6 +3,7 @@
 
 pub mod seed_paths;
 pub mod seeds;
+pub mod xt;
 
 /// Compare a reparsed canonical document with the admitted source after arena
 /// sorting.

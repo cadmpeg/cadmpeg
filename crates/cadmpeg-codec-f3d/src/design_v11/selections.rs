@@ -17,6 +17,7 @@ pub(super) fn picked(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -44,7 +45,7 @@ pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
         HistoricalFaceSurface::Cone(value) => InlineSurface::Cone(*value),
         HistoricalFaceSurface::Sphere(value) => InlineSurface::Sphere(*value),
         HistoricalFaceSurface::Torus(value) => InlineSurface::Torus(*value),
-        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.clone()),
+        HistoricalFaceSurface::Nurbs(value) => InlineSurface::Nurbs(value.0.as_ref().clone()),
     };
     Witness {
         surface: Some(surface),

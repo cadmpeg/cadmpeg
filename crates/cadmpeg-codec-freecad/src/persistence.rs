@@ -132,13 +132,13 @@ pub(crate) fn drop_unreadable(
 pub(crate) fn resolve_side_entries(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     properties: &mut [PropertyRecord],
-    entries: &std::collections::BTreeMap<String, cadmpeg_core::decode::View<'_>>,
+    has_entry: &dyn Fn(&str) -> bool,
     given_up: &std::collections::BTreeSet<String>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     for property in properties {
         if let crate::native::PropertyBody::Persisted { side_entries, .. } = &property.body {
-            if side_entries.iter().all(|name| entries.contains_key(name)) {
+            if side_entries.iter().all(|name| has_entry(name)) {
                 continue;
             }
         }
@@ -146,10 +146,7 @@ pub(crate) fn resolve_side_entries(
         let crate::native::PropertyBody::Persisted { side_entries, .. } = &mut property.body else {
             continue;
         };
-        for name in side_entries
-            .iter()
-            .filter(|name| !entries.contains_key(*name))
-        {
+        for name in side_entries.iter().filter(|name| !has_entry(name)) {
             if required_files.contains(name) {
                 return Err(CodecError::malformed(format_args!(
                     "property {} references missing side entry {name}",
@@ -167,7 +164,7 @@ pub(crate) fn resolve_side_entries(
                 )),
             );
         }
-        side_entries.retain(|name| entries.contains_key(name));
+        side_entries.retain(|name| has_entry(name));
     }
     Ok(())
 }

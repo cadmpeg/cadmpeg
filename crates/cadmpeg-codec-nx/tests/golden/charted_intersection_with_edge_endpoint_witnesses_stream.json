@@ -116,7 +116,11 @@
         "edges": [
           {
             "carrier": {
-              "curve": "nx:s0:intersection-crv#0"
+              "curve": "nx:s0:intersection-crv#0",
+              "param_range": [
+                0.0,
+                0.01
+              ]
             },
             "ends": {
               "end": "nx:s0:vertex#10",
@@ -184,11 +188,7 @@
             "id": "nx:s0:intersection-pcurve#13",
             "metadata": {
               "form": {
-                "fit_tolerance": 0.01,
-                "parameter_range": [
-                  0.0,
-                  0.01
-                ]
+                "fit_tolerance": 0.01
               },
               "kind": "general"
             }
@@ -221,11 +221,7 @@
             "id": "nx:s0:intersection-pcurve#7",
             "metadata": {
               "form": {
-                "fit_tolerance": 0.01,
-                "parameter_range": [
-                  0.0,
-                  0.01
-                ]
+                "fit_tolerance": 0.01
               },
               "kind": "general"
             }
@@ -621,8 +617,20 @@
               "namespace": "nx"
             }
           },
-          "message": "Decoded 2 POINT carrier(s) verbatim from Parasolid POINT records (3×f64 big-endian, metres → millimetres), 1 analytic surface carrier(s) (1 plane, 0 cylinder, 0 cone, 0 sphere, 0 torus), and 2 analytic curve carrier(s) (1 line, 0 circle, 0 ellipse). All parameters are byte-exact at the document's millimetre scale.",
+          "message": "Decoded 2 POINT carrier(s) verbatim from Parasolid POINT records (3×f64 big-endian, metres → millimetres), 1 surface carrier(s) (1 plane, 0 cylinder, 0 cone, 0 sphere, 0 torus, 0 B-spline, 0 mesh, 0 offset, 0 blend, 0 swept, 0 spun), and 2 curve carrier(s) (1 line, 0 circle, 0 ellipse, 0 B-spline, 1 intersection, 0 polyline). Analytic parameters are byte-exact at the document's millimetre scale.",
           "severity": "info"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "intersection.pcurve-completion-unresolved",
+              "kind": "object_records_untransferred",
+              "namespace": "nx"
+            }
+          },
+          "message": "Geometric completion ended without a certified parameterization for 1 intersection pcurve lane(s): 1 on absent supports (no completion route applies). The lanes were not emitted as completed parameterizations.",
+          "severity": "warning"
         },
         {
           "code": {
@@ -684,6 +692,7 @@
           },
           "nx:s0:edge#8": {
             "fields": {
+              "carrier.param_range": "derived",
               "tolerance": "derived"
             },
             "kind": "fields"
@@ -709,16 +718,14 @@
           "nx:s0:intersection-pcurve#13": {
             "fields": {
               "geometry": "derived",
-              "metadata.form.fit_tolerance": "derived",
-              "metadata.form.parameter_range": "derived"
+              "metadata.form.fit_tolerance": "derived"
             },
             "kind": "fields"
           },
           "nx:s0:intersection-pcurve#7": {
             "fields": {
               "geometry": "derived",
-              "metadata.form.fit_tolerance": "derived",
-              "metadata.form.parameter_range": "derived"
+              "metadata.form.fit_tolerance": "derived"
             },
             "kind": "fields"
           },

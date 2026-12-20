@@ -374,6 +374,7 @@ pub(super) fn place(source: &mut Source<'_>) -> Option<FeatureOperation> {
         });
         return Some(FeatureOperation::Native {
             kind: cadmpeg_ir::codec_name!("f3d:CutPaste"),
+            marker: None,
             native_options: options,
             source_settings: NativeOptions::new(),
         });

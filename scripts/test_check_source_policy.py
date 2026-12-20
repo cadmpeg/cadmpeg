@@ -142,6 +142,47 @@ class MeasurementDependencyTests(TempSourceCase):
         self.assertEqual(self.findings("measurement_use"), [])
 
 
+class CodecDependencyTests(TempSourceCase):
+    def manifest(self, crate: str, tables: str) -> None:
+        self.write(f"crates/{crate}/Cargo.toml", f'[package]\nname = "{crate}"\n\n{tables}')
+
+    def test_unlisted_production_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-creo", "[dependencies]\ncadmpeg-codec-iges.workspace = true\n")
+        findings = self.findings("codec_dependency")
+        self.assertEqual([(item.path, item.line) for item in findings],
+                         [("crates/cadmpeg-codec-creo/Cargo.toml", 5)])
+
+    def test_ironcad_sldprt_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-ironcad",
+                      "[dependencies]\ncadmpeg-codec-sldprt.workspace = true\n")
+        findings = self.findings("codec_dependency")
+        self.assertEqual([(item.path, item.line) for item in findings],
+                         [("crates/cadmpeg-codec-ironcad/Cargo.toml", 5)])
+
+    def test_dev_dependency_passes(self) -> None:
+        self.manifest("cadmpeg-codec-f3d", "[dev-dependencies]\ncadmpeg-codec-step.workspace = true\n")
+        self.assertEqual(self.findings("codec_dependency"), [])
+
+    def test_target_table_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-iges",
+                      "[target.'cfg(unix)'.dependencies]\ncadmpeg-codec-step.workspace = true\n")
+        self.assertEqual([item.line for item in self.findings("codec_dependency")], [5])
+
+    def test_renamed_edge_fails(self) -> None:
+        self.manifest("cadmpeg-codec-nx",
+                      '[dependencies]\nstep = { package = "cadmpeg-codec-step", version = "0" }\n')
+        findings = self.findings("codec_dependency")
+        self.assertEqual([(item.path, item.line) for item in findings],
+                         [("crates/cadmpeg-codec-nx/Cargo.toml", 5)])
+
+    def test_stale_allowance_fails(self) -> None:
+        self.manifest("cadmpeg-codec-ironcad", "[dependencies]\ncadmpeg-ir.workspace = true\n")
+        allowance = {("cadmpeg-codec-ironcad", "cadmpeg-codec-sldprt")}
+        with patch.object(policy, "CODEC_DEPENDENCY_ALLOWLIST", allowance):
+            findings = self.findings("codec_dependency")
+        self.assertEqual([item.message[:6] for item in findings], ["Stale "])
+
+
 class ForeignNativeNamespaceTests(TempSourceCase):
     def codec(self, name: str = "step", format_id: str = "step") -> str:
         root = f"crates/cadmpeg-codec-{name}/src"
@@ -245,6 +286,109 @@ fn f() {
         self.write("crates/cadmpeg-codec-step/src/writer.rs",
                    'fn f() { ir.native.namespace("step"); }\n')
         self.assertEqual(len(self.findings("foreign_native_namespace")), 1)
+
+
+class ForeignCodecSemanticsTests(TempSourceCase):
+    src = "crates/cadmpeg-codec-solidcraft/src"
+
+    def test_named_expression_dialects_belong_to_their_writers(self) -> None:
+        for codec, variants in (
+            ("f3d", ["Fusion", "FusionCam"]), ("freecad", ["FreeCad"]),
+            ("sldprt", ["SolidWorks"]), ("inventor", ["Inventor"]),
+            ("catia", ["Catia"]), ("nx", ["Nx"]), ("creo", ["Creo"]),
+        ):
+            source = "".join(f"consume(ExpressionDialect :: {v});\n" for v in variants)
+            self.write(f"crates/cadmpeg-codec-{codec}/src/writer.rs", source)
+            self.write(f"{self.src}/writer/nested/expr.rs", source)
+            with self.subTest(codec=codec):
+                findings = self.findings("foreign_codec_semantics")
+                self.assertEqual([(f.path, f.line) for f in findings],
+                                 [(f"{self.src}/writer/nested/expr.rs", i + 1)
+                                  for i in range(len(variants))])
+
+    def test_native_kind_dispatch(self) -> None:
+        self.write(f"{self.src}/writer.rs", '''fn write() {
+    if kind.as_str() == /* name */ "f3d:coincident" {}
+    if r##"sldprt:angle"## != key {}
+    match key {
+        "fcstd:Mode" |
+        "iges:curve" if enabled => emit(),
+        _ => skip(),
+    }
+    matches!(kind.as_str(), "f3d:Canvas" | "solidcraft:other");
+    if key == cadmpeg_ir::codec_name!("nx:Flip") {}
+    if id.starts_with("f3d:") {}
+    if let Some(x) = id.strip_prefix("inventor:") {}
+}''')
+        self.assertEqual([f.line for f in self.findings("foreign_codec_semantics")],
+                         [2, 3, 5, 6, 9, 10, 11, 12])
+
+    def test_source_format_dispatch(self) -> None:
+        self.write(f"{self.src}/writer/mod.rs", '''fn write() {
+    if source.format == cadmpeg_ir::codec_id!("f3d") {}
+    if ir.source . format.as_str() !=
+        /* foreign */ r#"fcstd"# {}
+    if codec_id!("sldprt") == ir.source.format {}
+    if source.format.as_str().eq_ignore_ascii_case("step") {}
+    match ir.source.format.as_str() {
+        "f3d" | "fcstd" => synthesize(),
+        "solidcraft" => replay(),
+        _ => report("iges"),
+    }
+    matches!(source.format, codec_id!("nx"));
+    ir.source.as_ref().filter(|source| source.format() == "f3d");
+    match source.format() { "step" => step(), _ => skip() }
+    if source.format.eq(&codec_id!("iges")) {}
+}''')
+        self.assertEqual([f.line for f in self.findings("foreign_codec_semantics")],
+                         [2, 4, 5, 6, 8, 8, 12, 13, 14, 15])
+
+    def test_grouped_imports_and_nested_patterns(self) -> None:
+        self.write(f"{self.src}/writer.rs", '''use cadmpeg_ir::design::expr::ExpressionDialect::{
+    Fusion as Other, Native,
+    FreeCad,
+};
+fn write() {
+    match pair { ("f3d:Canvas", _) => emit(), _ => skip() }
+    if matches!(key, Some("fcstd:Mode")) {}
+    if let Some("sldprt:draft") = kind {}
+    if let "f3d" = ir.source.format.as_str() {}
+}''')
+        self.assertEqual([f.line for f in self.findings("foreign_codec_semantics")],
+                         [2, 3, 6, 7, 8, 9])
+
+    def test_own_format_and_opaque_metadata_pass(self) -> None:
+        self.write("crates/cadmpeg-codec-freecad/src/writer.rs", '''fn write() {
+    if source.format == cadmpeg_ir::codec_id!("fcstd") { patch(); }
+    if source.format() == "fcstd" { patch(); }
+    if key.as_str() == "fcstd:Mode" { replay(); }
+    match source.format.as_str() { "fcstd" => own(), _ => generic() }
+    match source.format() { key if log(key, "f3d:Canvas") => own(), _ => generic() }
+    report(source.format, "f3d:Canvas", "f3d");
+    if matches!(source.format, key if log(key, "nx")) {}
+    if matches!("f3d:Canvas", _name) {}
+    let name = match label { "step" => "f3d:Canvas", _ => "nx" };
+    let enabled = label == "step" || matches!(label, "nx" | "f3d");
+    if key == "custom:foo" || key == "f3d_extra:foo" {}
+    if source.format != target { report(key); }
+    consume(ExpressionDialect::Native(name), ExpressionDialect::Spreadsheet);
+}''')
+        self.assertEqual(self.findings("foreign_codec_semantics"), [])
+
+    def test_masks_literals_comments_and_tests_and_skips_non_writers(self) -> None:
+        violation = 'fn f() { if x == "f3d:Canvas" { emit(ExpressionDialect::Fusion); } }\n'
+        self.write(f"{self.src}/writer.rs", f'''
+// {violation}
+/* {violation} */
+const EXAMPLE: &str = r#"{violation}"#;
+#[test] {violation}
+#[cfg(test)] mod tests {{ {violation} }}
+''')
+        for name in ("reader.rs", "writer/tests.rs", "writer/tests/expr.rs",
+                     "integration_tests/encode.rs", "writer_helpers.rs"):
+            self.write(f"{self.src}/{name}", violation)
+        self.write("crates/cadmpeg-ir/src/writer.rs", violation)
+        self.assertEqual(self.findings("foreign_codec_semantics"), [])
 
 
 class AnalysisCacheTests(unittest.TestCase):
@@ -1492,13 +1636,30 @@ class LintSuppressions(TempSourceCase):
 
     def test_test_support_allow_is_narrow(self) -> None:
         path = "crates/cadmpeg-test-support/src/lib.rs"
-        allowed = "#![allow(clippy::expect_used, clippy::unwrap_used)]\n"
+        allowed = "#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]\n"
         self.write(path, allowed)
         self.assertEqual(self.findings("lint_suppression"), [])
-        for text in [allowed + allowed, allowed.replace("unwrap_used", "panic"),
+        for text in [allowed + allowed, allowed.replace("panic", "unreachable"),
                      allowed.replace("#!", "#")]:
             with self.subTest(text=text):
                 self.write(path, text)
+                self.assertEqual(len(self.findings("lint_suppression")), 1)
+
+    def test_only_one_exact_serde_erase_macro_expectation_is_exempt(self) -> None:
+        path = "crates/cadmpeg-core/src/serde_erase.rs"
+        allowed = '#[expect(clippy::disallowed_macros, reason = "single adapter")]\nfn f() {}\n'
+        self.write(path, allowed)
+        self.assertEqual(self.findings("lint_suppression"), [])
+        self.write(path, allowed + allowed)
+        self.assertEqual(len(self.findings("lint_suppression")), 1)
+        for source in [
+            allowed.replace("#[", "#!["),
+            allowed.replace("disallowed_macros", "disallowed_methods"),
+            allowed.replace("single adapter", ""),
+            "mod inner {\n" + allowed + "}\n",
+        ]:
+            with self.subTest(source=source):
+                self.write(path, source)
                 self.assertEqual(len(self.findings("lint_suppression")), 1)
 
     def test_only_the_generated_registry_module_may_expect_dead_code(self) -> None:
@@ -1710,10 +1871,12 @@ class JsonSecondDeserializerTests(TempSourceCase):
                    "fn f(v: Value) { let _: T = serde_json::from_value(v).unwrap(); }\n"
                    "#[cfg(test)]\nmod tests {\n    use serde_json::{from_slice, Value};\n}\n")
         self.write("crates/cadmpeg-codec-f3d/src/json.rs",
-                   "fn f(b: &[u8]) { serde_json::Deserializer::from_slice(b); }\n")
+                   "fn f(b: &[u8]) { serde_json::Deserializer::from_slice(b); }\n"
+                   "use serde_json::value::{from_value, Value as V};\n")
         findings = self.findings("json_second_deserializer")
         self.assertEqual([(item.path, item.line) for item in findings],
                          [("crates/cadmpeg-codec-f3d/src/json.rs", 1),
+                          ("crates/cadmpeg-codec-f3d/src/json.rs", 2),
                           ("crates/cadmpeg-ir/src/read.rs", 1),
                           ("crates/cadmpeg-ir/src/read.rs", 4)])
 
@@ -1738,17 +1901,19 @@ class JsonSecondSerializerTests(TempSourceCase):
     def test_value_writes_through_serde_json_fail(self) -> None:
         self.write("crates/cadmpeg-ir/src/write.rs",
                    "fn f(t: &T) { serde_json::to_value(t); }\n"
-                   "#[cfg(test)]\nmod tests {\n    use serde_json::{json, Value};\n"
-                   "    fn g() { serde_json::json!({\"a\": 1}); }\n}\n")
+                   "#[cfg(test)]\nmod tests {\n    use serde_json::{to_value, Value};\n"
+                   "    use serde_json::value::to_value as tv;\n"
+                   "    use serde_json::value::{self, to_value as tv2};\n}\n")
         findings = self.findings("json_second_serializer")
         self.assertEqual([(item.path, item.line) for item in findings],
                          [("crates/cadmpeg-ir/src/write.rs", 1),
                           ("crates/cadmpeg-ir/src/write.rs", 4),
-                          ("crates/cadmpeg-ir/src/write.rs", 5)])
+                          ("crates/cadmpeg-ir/src/write.rs", 5),
+                          ("crates/cadmpeg-ir/src/write.rs", 6)])
 
     def test_core_writers_comments_and_the_derive_crate_pass(self) -> None:
         self.write("crates/cadmpeg-ir/src/write.rs",
-                   "// serde_json::json! writes through Value.\n"
+                   "// serde_json::to_value writes through Value.\n"
                    "use cadmpeg_core::json;\nuse serde_json::Value;\n"
                    "fn f(t: &T) { cadmpeg_core::serde_erase::json::to_value(t); json!(1); }\n")
         self.write("crates/cadmpeg-derive/tests/name.rs",

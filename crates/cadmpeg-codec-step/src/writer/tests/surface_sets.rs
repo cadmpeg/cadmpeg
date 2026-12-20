@@ -628,7 +628,7 @@ fn disc_split_into_two_edges() -> CadIr {
         ..coedge.clone()
     });
     let [face_loop] = geometry.loops.as_mut_slice() else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     face_loop
         .replace_ring(vec![coedge.id, second_coedge], Vec::new())

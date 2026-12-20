@@ -52,7 +52,7 @@ fn contained(ir: &mut CadIr, resolved: Option<FrameValue>, by: [f64; 3]) {
         feature.component = Some(part.clone());
     }
     let Container::Ordered { placement, .. } = &mut ir.design.containers[0] else {
-        unreachable!("the fixture's timeline is ordered");
+        panic!("the fixture's timeline is ordered");
     };
     *placement = Some(Box::new(Construction {
         inputs: Vec::new(),
@@ -183,7 +183,7 @@ fn placement(origin: [f64; 3]) -> Box<Construction<kinds::Frame>> {
 /// placed by `inner`.
 fn nest(ir: &mut CadIr, inner: Option<Box<Construction<kinds::Frame>>>) {
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!("the fixture's timeline is ordered");
+        panic!("the fixture's timeline is ordered");
     };
     members[0] = Member::Container(fixture::id("container", "inner"));
     ir.design.containers.push(Container::Ordered {
@@ -205,7 +205,7 @@ fn a_placed_container_s_placement_alone_maps_its_frame_into_the_definition_s() {
         placement: outer, ..
     } = &mut ir.design.containers[0]
     else {
-        unreachable!("the fixture's timeline is ordered");
+        panic!("the fixture's timeline is ordered");
     };
     *outer = None;
     nest(&mut ir, Some(placement([0.0, 0.0, 100.0])));
@@ -287,6 +287,7 @@ fn on_origin(active: f64, large: f64) -> Construction<kinds::Point> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Construction {
         inputs: vec![ConstructionInput {
@@ -328,7 +329,7 @@ fn misses_in_large(rise: f64, value: f64) -> usize {
         ..
     } = &mut ir.design.containers[0]
     else {
-        unreachable!("contained places the timeline");
+        panic!("contained places the timeline");
     };
     placement.resolved_in.insert(
         fixture::id("configuration", "large"),

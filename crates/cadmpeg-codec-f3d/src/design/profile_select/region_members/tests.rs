@@ -46,6 +46,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         name: None,
         visible: None,
         frame: xy_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -65,6 +66,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         })
         .collect::<Vec<_>>();
     let members = (1..=4).map(|primary| cadmpeg_core::json!({"kind_offset":0,"curve_primary_id":primary,"curve_primary_id_offset":0,"incidence_words_offset":0,"incidence_words":[0,0,0,0,1,1,0,0],"kind":3})).collect::<Vec<_>>();
@@ -90,9 +92,20 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         assert!(
             resolve("stream", &profile, &sketch, &curves, &entities, resolution, true)?.is_none()
         );
-        let selected =
-            resolve_arc_bridges("stream", &profile, &sketch, &curves, &entities, resolution)?
-                .unwrap();
+        let (selected, bridge) = resolve_assumed_boundary(
+            "stream", &profile, &sketch, &curves, &entities, resolution, None,
+        )?;
+        let bridge = bridge.expect("the arc-bridge loss");
+        assert_eq!(
+            bridge.code.local_code(),
+            "feature.profile-arc-bridge-assumed"
+        );
+        assert!(!work.assumed_flags()[12]);
+        assert!(work
+            .losses()
+            .iter()
+            .all(|loss| loss.code.local_code() != "feature.profile-later-curve-boundary-assumed"));
+        let selected = selected.unwrap();
         let PlanarProfileRef::SketchRegions { regions, .. } = selected else {
             panic!("explicit region")
         };
@@ -163,6 +176,7 @@ fn sketch_of(id: SketchId) -> Sketch {
         name: None,
         visible: None,
         frame: xy_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }
@@ -184,6 +198,7 @@ fn curve_identity(primary: u32, tail_marker: Option<u8>) -> SketchCurveIdentity 
         planar_z_noise: None,
         tail_marker,
         construction: None,
+        fixed: None,
     }
 }
 

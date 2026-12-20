@@ -84,8 +84,10 @@ mod helix;
 mod law_sweep;
 mod local_pole_terms;
 mod model_index;
+mod offset_sums;
 mod overflowing_arms;
 mod overflowing_curve_arms;
+mod partial_orders;
 mod pcurves;
 mod procedural_curves;
 mod ruled_sum;
@@ -330,7 +332,7 @@ fn rolling_ball_jet_evaluation_interpolates_spine_and_sweeps_arc() {
     }
 
     let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let mut stations = jet.stations().to_vec();
     let terminal = &mut stations[1].site;

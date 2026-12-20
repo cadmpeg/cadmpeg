@@ -92,6 +92,90 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
 }
 
 #[test]
+fn resolved_surface_keeps_results_and_work_refusals() {
+    use crate::eval::{model_surface_partials_by_id, ModelSurfaceEvaluator};
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, WorkBudget};
+
+    let (procedural, support, offset) = fixture(false, false, 2.0);
+    let direct = crate::examples::unit_cube().unwrap();
+    let direct_id = direct.geometry.faces[0].surface.clone();
+    let mut nurbs = CadIr::empty();
+    let nurbs_id = SurfaceId::mint("test:model:surface#nurbs").unwrap();
+    nurbs.geometry.surfaces.push(Surface {
+        id: nurbs_id.clone(),
+        source_object: None,
+        geometry: SurfaceGeometry::Solved(crate::geometry::SolvedSurfaceGeometry::Nurbs(
+            crate::geometry::nurbs::NurbsSurface::from_lanes(
+                crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                crate::geometry::nurbs::NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                crate::geometry::nurbs::NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                        vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 1.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .unwrap(),
+        )),
+    });
+    for (ir, id) in [
+        (&direct, &direct_id),
+        (&nurbs, &nurbs_id),
+        (&procedural, &support),
+        (&procedural, &offset),
+    ] {
+        let index = ModelIndex::new_model_only(ir);
+        let selected = ModelSurfaceEvaluator::new(&index, id).unwrap();
+        for limit in (0..256).chain([512, 4096]) {
+            let point = |resolved: bool| {
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::service();
+                let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+                let work = WorkBudget::new(limit);
+                let result =
+                    EvaluationAdmission::Write(&ctx).within_work_slice(&work, |admission| {
+                        if resolved {
+                            selected.point(admission, 0.25, 0.75)
+                        } else {
+                            model_surface_point_by_id(admission, &index, id, 0.25, 0.75)
+                        }
+                    });
+                (
+                    result,
+                    work.consumed(),
+                    work.exhausted(),
+                    ctx.resource_refusal(),
+                )
+            };
+            let partials = |resolved: bool| {
+                let arena = DecodeArena::new();
+                let policy = DecodePolicy::service();
+                let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+                let work = WorkBudget::new(limit);
+                let result =
+                    EvaluationAdmission::Write(&ctx).within_work_slice(&work, |admission| {
+                        if resolved {
+                            selected.partials(admission, 0.25, 0.75)
+                        } else {
+                            model_surface_partials_by_id(admission, &index, id, 0.25, 0.75)
+                        }
+                    });
+                (
+                    result,
+                    work.consumed(),
+                    work.exhausted(),
+                    ctx.resource_refusal(),
+                )
+            };
+            assert_eq!(point(true), point(false), "point, limit {limit}");
+            assert_eq!(partials(true), partials(false), "partials, limit {limit}");
+        }
+    }
+}
+
+#[test]
 fn indexed_surface_points_preserve_cacheless_construction_geometry() {
     for revolution in [false, true] {
         let (ir, _, _) = fixture(revolution, false, 2.0);

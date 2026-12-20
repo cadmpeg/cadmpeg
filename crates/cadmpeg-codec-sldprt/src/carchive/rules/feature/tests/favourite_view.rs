@@ -1,5 +1,5 @@
-use super::{favhandle, favourite_handle_head, read_object};
-use crate::test_support::carchive::declaration;
+use super::favhandle;
+use crate::test_support::carchive::{declaration, favourite_handle_head, read_object};
 
 fn view_block(rotated: bool) -> Vec<u8> {
     let mut bytes = 1_u32.to_le_bytes().to_vec();
@@ -94,8 +94,14 @@ fn a_standard_view_keeps_its_boundary_when_a_shorter_candidate_also_matches() {
     views[109..117].copy_from_slice(&1.0_f64.to_le_bytes());
     views[117..122].copy_from_slice(&[0, 1, 0, 0, 0]);
     super::with_reader(&views, |reader| {
-        assert_eq!(super::super::favblock(reader, 0), Some(122));
-        assert_eq!(super::super::favblock(reader, 2), Some(194));
+        assert_eq!(
+            crate::carchive::rules::favhandle::favblock(reader, 0),
+            Some(122)
+        );
+        assert_eq!(
+            crate::carchive::rules::favhandle::favblock(reader, 2),
+            Some(194)
+        );
     });
     let mut bytes = handle(11000, 12, &views);
     let end = bytes.len();

@@ -129,8 +129,9 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 97);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 99);
     assert!(catalogue_names.contains("cam_tool_documents"));
+    assert!(catalogue_names.contains("sketch_derivations"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
     assert!(catalogue_names.contains("display_poses"));
     assert!(catalogue_names.contains("design_intent_failures"));
@@ -366,9 +367,29 @@ fn decode_selects_tolerant_coedge_extension_from_save_format() {
             {
                 let mut bytes = Vec::new();
                 t_ref(&mut bytes, 17);
+                t_long(&mut bytes, 0);
                 bytes
             },
-            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Reference { target: Some(17) },
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::Empty { target: Some(17) },
+        ),
+        (
+            21800u32,
+            {
+                let mut bytes = Vec::new();
+                t_ref(&mut bytes, -1);
+                t_long(&mut bytes, 1);
+                bytes.extend_from_slice(&[0x0b, 0x0f]);
+                t_long(&mut bytes, 21800);
+                bytes.push(0x10);
+                bytes.extend_from_slice(&[0x0b, 0x0b]);
+                bytes
+            },
+            cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
+                target: None,
+                curve_reversed: false,
+                payload_token_count: 1,
+                parameter_range: None,
+            },
         ),
         (
             21400u32,
@@ -695,7 +716,7 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         ..
     } = procedural.definition()
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let version = version.as_ref().expect("version stamp");
     assert_eq!(version.stamp(), 20900);
@@ -784,7 +805,7 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
         .find(|curve| matches!(curve.definition(), ProceduralCurveDefinition::Law { .. }))
         .expect("legacy law construction");
     let ProceduralCurveDefinition::Law { version, .. } = procedural.definition() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(version.is_none());
 
@@ -1569,7 +1590,7 @@ fn write_path_protein_bounds_remain_local_constants() {
     // The write-path rewriter has no DecodeContext and keeps these local caps.
     assert_eq!(crate::container::MAX_ARCHIVE_BYTES, 256 * 1024 * 1024);
     assert_eq!(
-        crate::container::MAX_INFLATED_ENTRY_BYTES,
+        crate::zip_write::MAX_INFLATED_ENTRY_BYTES,
         128 * 1024 * 1024
     );
 }
@@ -1816,4 +1837,75 @@ fn geometry_record_count_counts_geometry_records_only() {
         .sketch_texts
         .push(crate::test_support::sketch_text::neutral_text_record());
     assert_eq!(native.geometry_record_count(), 2);
+}
+
+#[test]
+fn batched_native_rows_preserve_ties_and_the_original_error_ordinal() {
+    let rows = (0..600)
+        .map(|index| cadmpeg_core::json!({"id": format!("f3d:native:row#{}", index % 7), "n": index}))
+        .collect::<Vec<_>>();
+    let store = |rows: &[_], batched| {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut ns = cadmpeg_ir::NativeNamespace::default();
+        if batched {
+            super::store_rows(&mut ns, &ctx, "rows", rows)?;
+        } else {
+            ns.set_arena(&ctx, "rows", rows)?;
+        }
+        Ok::<_, cadmpeg_ir::NativeConvertError>(ns)
+    };
+    assert_eq!(store(&rows, true).unwrap(), store(&rows, false).unwrap());
+    let mut malformed = rows;
+    malformed[540] = cadmpeg_core::json!({"n":540});
+    assert_eq!(
+        store(&malformed, true).unwrap_err().to_string(),
+        store(&malformed, false).unwrap_err().to_string()
+    );
+}
+
+#[test]
+fn decoded_asm_delta_states_omit_transitions_while_preserving_source_image_round_trip() {
+    use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh;
+    use crate::test_support::zip_fixture::f3d_with_smbh;
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
+
+    let bytes = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
+        .unwrap();
+    let namespace = decoded.ir().native.namespace("f3d").unwrap();
+    let states = &namespace.arenas()["asm_delta_states"];
+    assert!(!states.is_empty());
+    assert!(states.iter().all(|state| {
+        state.field("transition").is_none()
+            && state.field("state_id").is_some()
+            && state.field("node_index").is_some()
+            && state.field("parent").is_some()
+    }));
+
+    let mut round_tripped = Vec::new();
+    let report = F3dCodec
+        .plan(EncodeInput::new(
+            decoded.ir(),
+            Some(decoded.source_fidelity()),
+        ))
+        .unwrap()
+        .write_to(&mut round_tripped)
+        .unwrap();
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "export/native.records-omitted"),
+        "{:?}",
+        report.losses
+    );
+
+    let redecoded = F3dCodec
+        .decode(&mut Cursor::new(&round_tripped), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(
+        redecoded.ir().native.namespace("f3d").unwrap().arenas()["asm_delta_states"].len(),
+        states.len()
+    );
 }

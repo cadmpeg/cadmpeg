@@ -286,6 +286,7 @@ pub(crate) const GENERATED_LAYOUT_RS: &[(&str, &str)] = &[
     ("inventor", "crates/cadmpeg-codec-inventor/src/layout.rs"),
     ("ironcad", "crates/cadmpeg-codec-ironcad/src/layout.rs"),
     ("nx", "crates/cadmpeg-codec-nx/src/layout.rs"),
+    ("parasolid", "crates/cadmpeg-parasolid/src/layout.rs"),
     ("protein", "crates/cadmpeg-protein/src/layout.rs"),
     ("rhino", "crates/cadmpeg-codec-rhino/src/layout.rs"),
     ("sldprt", "crates/cadmpeg-codec-sldprt/src/layout.rs"),
@@ -714,7 +715,7 @@ fn emit_layout_source(file: &LayoutFile, reads: &read_set::Reads) -> Result<Stri
                             TokenConst::U16(v) => rust_hex(u64::from(*v), 4),
                             TokenConst::U32(v) => rust_hex(u64::from(*v), 8),
                             TokenConst::U64(v) => rust_hex(*v, 16),
-                            TokenConst::Bytes(_) => unreachable!(),
+                            TokenConst::Bytes(_) => panic!("unexpected branch"),
                         }
                     )?;
                 }

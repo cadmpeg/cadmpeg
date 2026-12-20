@@ -278,6 +278,30 @@ fn assembly_datum_envelope_accepts_a_registered_joint_origin_carrier() {
             .design_record_headers
             .retain(|header| header.record_index != construction);
         assert_invalid(&invalid);
+
+        let mut counted = native.clone();
+        counted.design_types[1] = type_row(
+            100,
+            "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+            16,
+            u64::from(carrier_index),
+        );
+        set_frame(&mut counted, carrier_start + 69, carrier_start + 50);
+        let mut prefix = vec![0; 37];
+        prefix.push(1);
+        crate::test_support::push_marked_reference(&mut prefix, construction);
+        prefix.extend_from_slice(&[0; 9]);
+        carrier_evidence(&mut counted.design_parameter_scopes[1]).prefix = prefix.into();
+        for frame_length in [388, 399, 410, 421] {
+            carrier_evidence(&mut counted.design_parameter_scopes[1]).frame_length = frame_length;
+            let valid = findings(&counted);
+            assert!(valid.is_empty(), "{frame_length}: {valid:?}");
+        }
+        for frame_length in [387, 389, 432] {
+            let mut invalid = counted.clone();
+            carrier_evidence(&mut invalid.design_parameter_scopes[1]).frame_length = frame_length;
+            assert_invalid(&invalid);
+        }
         native.design_record_headers.last_mut().unwrap().byte_offset += 1;
         assert_invalid(&native);
     });
@@ -844,4 +868,195 @@ fn scope_admits_only_its_deleted_absent_members() {
             1
         );
     }
+}
+
+#[test]
+fn joint_origin_inline_frame_is_hosted_by_a_reference_member() {
+    use crate::records::feature::scope::DesignJointOriginReference;
+    use crate::records::sketch_placement::SketchPlacementMatrix;
+    let stream = "f3d:Design/BulkStream.dat";
+    let (host, construction) = (92, 93);
+    let host_offset = 4096;
+    let mut origin = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#91"),
+        DesignFeatureKind::JointOrigin,
+        91,
+    );
+    origin
+        .try_edit(|draft| {
+            draft.byte_offset = 1024;
+            draft.frame_length = 332;
+            draft.paired_byte_offset = 1024 + draft.frame_length;
+            draft.reference_count_offset = 1024 + 132;
+            draft.reference_members = ReferenceRun::unlocated(vec![host, 95]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    origin.with_joint_origin_transform(SketchPlacementMatrix::IDENTITY);
+    let native = |transform_at: u64, reference_at: u64, reference: u32, headers: &[u32]| {
+        let mut origin = origin.clone();
+        let frame = origin.joint_origin_frame_mut().unwrap();
+        frame.joint_origin_transform_offset = host_offset + transform_at;
+        frame.reference = Some(DesignJointOriginReference {
+            joint_origin_reference: reference,
+            joint_origin_reference_offset: host_offset + reference_at,
+        });
+        let design_record_headers = [
+            (origin.record_index, origin.byte_offset()),
+            (host, host_offset),
+            (95, 1800),
+        ]
+        .into_iter()
+        .filter(|(record_index, _)| headers.contains(record_index))
+        .map(|(record_index, byte_offset)| DesignRecordHeader {
+            id: format!("{stream}:design-record-header#{record_index}"),
+            record_index,
+            byte_offset,
+            class_tag: "301".to_owned().try_into().unwrap(),
+        })
+        .collect();
+        crate::native::F3dNative {
+            design_parameter_scopes: vec![origin],
+            design_record_headers,
+            ..Default::default()
+        }
+    };
+    crate::test_support::with_decode_context(|decode| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let findings = |native: crate::native::F3dNative| {
+            let ctx = super::super::Ctx::new(&ir, &native, decode);
+            let mut findings = Vec::new();
+            super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
+            findings
+        };
+        // The construction record follows the frame record and has no
+        // header entry of its own.
+        let all = [91, host, 95];
+        let valid = findings(native(60, 46, construction, &all));
+        assert!(valid.is_empty(), "{valid:?}");
+        assert!(!findings(native(61, 46, construction, &all)).is_empty());
+        assert!(!findings(native(60, 45, construction, &all)).is_empty());
+        assert!(!findings(native(60, 46, 95, &all)).is_empty());
+        assert!(!findings(native(60, 46, construction, &[91, 95])).is_empty());
+    });
+}
+
+#[test]
+fn combine_compact_and_extended_reference_validate_localized_and_non_387_tags() {
+    use crate::records::decal::DesignRecordHeader;
+    use crate::records::feature::{
+        combine::{
+            DesignCombineBodySelection, DesignCombineForm, DesignCombineOperation,
+            DesignCombineTools,
+        },
+        scope::{DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut},
+    };
+    use crate::records::identity::ReferenceRun;
+
+    let mut compact = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#17",
+        DesignFeatureKind::Combine,
+        17,
+    );
+    compact.class_tag = "370".to_owned().try_into().unwrap();
+    compact.paired_class_tag = "260".to_owned().try_into().unwrap();
+    compact
+        .try_edit(|draft| {
+            draft.reference_members = ReferenceRun::unlocated(vec![301, 302, 303, 304]);
+            draft.reference_count_offset = 64;
+            draft.layout_fixture_references();
+            draft.paired_byte_offset = draft.kind_offset + 22 + 250;
+            draft.frame_length = 336;
+            draft.paired_byte_offset = 336;
+            draft.feature_ordinal_offset = draft.kind_offset + 22;
+        })
+        .unwrap();
+    compact.source_kind = Some("Kombinieren".to_owned());
+    if let DesignScopePayloadMut::Combine(slot) = compact.payload_mut() {
+        slot.operation = Some(DesignCombineOperation {
+            form: DesignCombineForm::Compact,
+            operation: crate::records::feature::combine::BooleanKind::Join,
+            operation_offset: 21,
+            keep_tools: false,
+            keep_tools_offset: 25,
+            target_record_index: 304,
+            target_body_node: None,
+            tools: DesignCombineTools {
+                first: DesignCombineBodySelection {
+                    record_index: 302,
+                    external_identity: None,
+                    legacy_external_identity: None,
+                    body_node: None,
+                },
+                additional: Vec::new(),
+            },
+            destination: Default::default(),
+            created_body_nodes: Vec::new(),
+            consumed_body_nodes: Vec::new(),
+        });
+    }
+
+    let mut extended = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#18",
+        DesignFeatureKind::Combine,
+        18,
+    );
+    extended.class_tag = "329".to_owned().try_into().unwrap();
+    extended.paired_class_tag = "261".to_owned().try_into().unwrap();
+    extended
+        .try_edit(|draft| {
+            draft.byte_offset = 1000;
+            draft.reference_members = ReferenceRun::unlocated(vec![311, 312, 313, 314]);
+            draft.reference_count_offset = 1009;
+            draft.layout_fixture_references();
+            draft.frame_length = 371;
+            draft.paired_byte_offset = 1371;
+            draft.feature_ordinal_offset = draft.kind_offset + 22;
+        })
+        .unwrap();
+    extended.source_kind = Some("Kombinieren".to_owned());
+    if let DesignScopePayloadMut::Combine(slot) = extended.payload_mut() {
+        slot.operation = Some(DesignCombineOperation {
+            form: DesignCombineForm::ExtendedReference,
+            operation: crate::records::feature::combine::BooleanKind::Cut,
+            operation_offset: 1031,
+            keep_tools: true,
+            keep_tools_offset: 1030,
+            target_record_index: 314,
+            target_body_node: None,
+            tools: DesignCombineTools {
+                first: DesignCombineBodySelection {
+                    record_index: 312,
+                    external_identity: None,
+                    legacy_external_identity: None,
+                    body_node: None,
+                },
+                additional: Vec::new(),
+            },
+            destination: Default::default(),
+            created_body_nodes: Vec::new(),
+            consumed_body_nodes: Vec::new(),
+        });
+    }
+
+    let mut native = crate::native::F3dNative::default();
+    for record_index in [17, 18, 301, 302, 303, 304, 311, 312, 313, 314] {
+        native.design_record_headers.push(DesignRecordHeader {
+            id: format!("f3d:Design/BulkStream.dat:design-record-header#{record_index}"),
+            record_index,
+            class_tag: "256".to_owned().try_into().unwrap(),
+            byte_offset: u64::from(record_index),
+        });
+    }
+    native.design_parameter_scopes.push(compact);
+    native.design_parameter_scopes.push(extended);
+
+    crate::test_support::with_decode_context(|service_ctx| {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let ctx = super::super::Ctx::new(&ir, &native, service_ctx);
+        let mut findings = Vec::new();
+        super::super::parameter_scopes::validate_parameter_scopes(&ctx, &mut findings).unwrap();
+        assert!(findings.is_empty(), "{findings:?}");
+    });
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve the complete ASM transition interval of a feature scope.
 
-use super::history_states::{
+use crate::history_records::states::{
     header_previous_state_id, history_state_pair, transition_or_header_previous_state_id,
 };
 use crate::history_records::AsmHistoricalEntityDelta;

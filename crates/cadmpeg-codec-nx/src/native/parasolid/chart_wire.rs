@@ -2,9 +2,11 @@
 //! Original chart fields derived from the checked physical source record.
 
 use super::ParasolidChartRecord;
-use crate::intersection::chart_samples::{ChartPreamble, SourceChartData, MISSING_PARAMETER};
-use crate::intersection::{ChartFraming, ChartPointLayout};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_parasolid::xt::carrier::intersection::chart_samples::{
+    ChartPreamble, SourceChartData, MISSING_PARAMETER,
+};
+use cadmpeg_parasolid::xt::carrier::intersection::{ChartFraming, ChartPointLayout, SupportUvLane};
 use serde::ser::SerializeSeq;
 use serde::{Deserialize, Serialize};
 
@@ -85,7 +87,7 @@ impl Serialize for ParasolidChartRecord {
         let support_uv = self
             .data
             .support_uv_ref()
-            .map(|lane| lane.map(crate::intersection::SupportUvLane::as_slice));
+            .map(|lane| lane.map(SupportUvLane::as_slice));
         ChartRef {
             id: &self.id,
             stream_ordinal: self.stream_ordinal,
@@ -94,7 +96,10 @@ impl Serialize for ParasolidChartRecord {
             base_parameter: self.preamble.base_parameter(),
             base_scale: self.preamble.base_scale(),
             chart_count: self.data.count(),
-            chordal_error: self.preamble.chordal_error().get(),
+            chordal_error: self
+                .preamble
+                .chordal_error()
+                .map_or(MISSING_PARAMETER, cadmpeg_ir::scalar::NonNegativeReal::get),
             angular_error: self.preamble.angular_error(),
             parameter_errors: [MISSING_PARAMETER, MISSING_PARAMETER],
             points: ChartPoints(&self.data),
@@ -120,7 +125,10 @@ impl From<ParasolidChartRecord> for ChartWire {
             base_parameter: value.preamble.base_parameter(),
             base_scale: value.preamble.base_scale(),
             chart_count: value.data.count(),
-            chordal_error: value.preamble.chordal_error().get(),
+            chordal_error: value
+                .preamble
+                .chordal_error()
+                .map_or(MISSING_PARAMETER, cadmpeg_ir::scalar::NonNegativeReal::get),
             angular_error: value.preamble.angular_error(),
             parameter_errors: [MISSING_PARAMETER, MISSING_PARAMETER],
             points: value
@@ -166,12 +174,11 @@ impl TryFrom<ChartWire> for ParasolidChartRecord {
             id: wire.id,
             stream_ordinal: wire.stream_ordinal,
             xmt: wire.xmt,
-            preamble: ChartPreamble::for_points(
+            preamble: ChartPreamble::new(
                 wire.base_parameter,
                 wire.base_scale,
                 wire.chordal_error,
                 wire.angular_error,
-                &data.points(),
             )?,
             data,
             framing: wire.framing,

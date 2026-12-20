@@ -46,7 +46,7 @@ pub(crate) enum CurveShape {
 }
 
 /// A curve carrier in model space.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct CurveChart<'ir> {
     pub(crate) curve: &'ir Curve,
     pub(crate) kind: CurveKind,
@@ -55,6 +55,24 @@ pub(crate) struct CurveChart<'ir> {
     pub(crate) placement: Placement,
     pub(crate) shape: CurveShape,
     nurbs: Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve>,
+    span_power: Option<std::sync::Mutex<Option<super::column::CurveSpanPower>>>,
+}
+
+impl Clone for CurveChart<'_> {
+    fn clone(&self) -> Self {
+        Self {
+            curve: self.curve,
+            kind: self.kind,
+            body: self.body,
+            placement: self.placement,
+            shape: self.shape.clone(),
+            nurbs: self.nurbs,
+            span_power: self
+                .nurbs
+                .filter(|n| (1..=3).contains(&n.degree()))
+                .map(|_| std::sync::Mutex::new(None)),
+        }
+    }
 }
 
 /// The leaf of a curve's placement chain and the chain's composed placement.
@@ -122,6 +140,9 @@ impl<'ir> CurveChart<'ir> {
                 )
             }
         };
+        let span_power = nurbs
+            .filter(|n| (1..=3).contains(&n.degree()))
+            .map(|_| std::sync::Mutex::new(None));
         Ok(Self {
             curve,
             kind,
@@ -129,6 +150,7 @@ impl<'ir> CurveChart<'ir> {
             placement,
             shape,
             nurbs,
+            span_power,
         })
     }
 
@@ -226,6 +248,40 @@ impl<'ir> CurveChart<'ir> {
         }
     }
 
+    /// The parameter period of a periodic curve, or of a clamped NURBS curve
+    /// whose endpoints coincide within relative rounding.
+    pub(crate) fn closed_period(&self) -> Option<f64> {
+        if let Some(period) = self.period() {
+            return Some(period);
+        }
+        let nurbs = self.nurbs?;
+        let [low, high] = self.domain()?;
+        if low >= high || !low.is_finite() || !high.is_finite() {
+            return None;
+        }
+        let degree = usize::try_from(nurbs.degree()).ok()?;
+        let knots = nurbs.knots().as_slice();
+        if knots.len() < 2 * (degree + 1)
+            || knots[..=degree].iter().any(|knot| *knot != low)
+            || knots[knots.len() - degree - 1..]
+                .iter()
+                .any(|knot| *knot != high)
+        {
+            return None;
+        }
+        let (start, end) = match nurbs.pole_rows() {
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
+                (points.first()?.get(), points.last()?.get())
+            }
+            cadmpeg_ir::geometry::nurbs::NurbsPoles3::Rational { points } => {
+                (points.first()?.point.get(), points.last()?.point.get())
+            }
+        };
+        let (start, end) = (self.placement.point(start), self.placement.point(end));
+        let scale = start.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
+        (start.distance(end) <= scale * (f64::EPSILON * 1024.0)).then_some(high - low)
+    }
+
     /// The finite parameter domain the carrier states, when it states one.
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {
         if let Some(range) = self.curve.parameter_range {
@@ -301,9 +357,20 @@ impl<'ir> CurveChart<'ir> {
         eval: &Eval<'_, '_>,
         t: f64,
     ) -> Measure<(Point3, Vector3)> {
+        self.point_and_tangent_with_fast_units(eval, t)
+            .map(|(point, tangent, _)| (point, tangent))
+    }
+
+    /// [`Self::point_and_tangent`], also returning the fast NURBS work charge
+    /// when both point and tangent were fused into one evaluation.
+    pub(crate) fn point_and_tangent_with_fast_units(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+    ) -> Measure<(Point3, Vector3, usize)> {
         match &self.shape {
             CurveShape::Line { origin, direction } => {
-                Ok((offset(*origin, direction.scale(t)), *direction))
+                Ok((offset(*origin, direction.scale(t)), *direction, 0))
             }
             CurveShape::Conic {
                 center,
@@ -319,21 +386,27 @@ impl<'ir> CurveChart<'ir> {
                         combine(&[(major * cosine, *e1), (minor * sine, *e2)]),
                     ),
                     combine(&[(-major * sine, *e1), (minor * cosine, *e2)]),
+                    0,
                 ))
             }
-            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0))),
+            CurveShape::Degenerate { point } => Ok((*point, Vector3::new(0.0, 0.0, 0.0), 0)),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    if let Some(pair) = super::column::nurbs_curve_point_and_tangent_fast(
-                        eval,
-                        nurbs,
-                        t,
-                        self.placement,
-                    )? {
-                        return Ok(pair);
+                    let before = eval.work.slice().consumed();
+                    if let Some((point, tangent)) =
+                        super::column::nurbs_curve_point_and_tangent_cached(
+                            eval,
+                            nurbs,
+                            t,
+                            self.placement,
+                            self.span_power.as_ref(),
+                        )?
+                    {
+                        let units = eval.consumed_since(before)?;
+                        return Ok((point, tangent, units));
                     }
                 }
-                Ok((self.point(eval, t)?, self.tangent(eval, t)?))
+                Ok((self.point(eval, t)?, self.tangent(eval, t)?, 0))
             }
             CurveShape::Unsupported(reason) => Err(MeasureFailure::unavailable(
                 *reason,
@@ -363,11 +436,12 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Degenerate { point } => Ok(*point),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    if let Some((point, _)) = super::column::nurbs_curve_point_and_tangent_fast(
+                    if let Some((point, _)) = super::column::nurbs_curve_point_and_tangent_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
+                        self.span_power.as_ref(),
                     )? {
                         return Ok(point);
                     }
@@ -410,11 +484,12 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Degenerate { .. } => Ok(Vector3::new(0.0, 0.0, 0.0)),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    if let Some((_, tangent)) = super::column::nurbs_curve_point_and_tangent_fast(
+                    if let Some((_, tangent)) = super::column::nurbs_curve_point_and_tangent_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
+                        self.span_power.as_ref(),
                     )? {
                         return Ok(tangent);
                     }
@@ -440,6 +515,46 @@ impl<'ir> CurveChart<'ir> {
                 Some(self.id()),
                 "the curve has no parameterization",
             )),
+        }
+    }
+
+    /// The model-space second derivative at `t`; `None` for a curve with no
+    /// second-derivative evaluator: a procedural curve without a solved
+    /// cache, a degenerate curve, or one without a parameterization.
+    pub(crate) fn second_derivative(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+    ) -> Measure<Option<Vector3>> {
+        match &self.shape {
+            CurveShape::Line { .. } => Ok(Some(Vector3::new(0.0, 0.0, 0.0))),
+            CurveShape::Conic {
+                e1,
+                e2,
+                major,
+                minor,
+                ..
+            } => {
+                let (sine, cosine) = t.sin_cos();
+                Ok(Some(combine(&[
+                    (-major * cosine, *e1),
+                    (-minor * sine, *e2),
+                ])))
+            }
+            CurveShape::Degenerate { .. } | CurveShape::Unsupported(_) => Ok(None),
+            CurveShape::Evaluated => {
+                if matches!(
+                    self.curve.geometry,
+                    CurveGeometry::Procedural { cache: None, .. }
+                ) {
+                    return Ok(None);
+                }
+                eval.charge(1)?;
+                let local = eval.work.evaluate(eval.ctx, |admission| {
+                    cadmpeg_ir::eval::curve_second_derivative(admission, &self.curve.geometry, t)
+                })?;
+                Ok(Some(self.body.vector(local.get())))
+            }
         }
     }
 

@@ -9,9 +9,9 @@ use crate::test_support::container::make_block;
 use crate::test_support::container::sldprt_with_body;
 use crate::test_support::history::resolved_feature_classes_with_ids;
 use crate::test_support::native::sldprt_native;
-use crate::test_support::parasolid::entity51;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::SldprtCodec;
 
 fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a cadmpeg_ir::design::feature::Feature {
@@ -483,11 +483,8 @@ fn decode_reads_sparse_positional_extrusions() {
 
 #[test]
 fn decode_reads_feature_output_scope() {
-    let mut body = Vec::new();
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(2, 501, 0x0017, &[701, 0, 0, 0, 0, 0]));
-    body.extend(owned_triangle(0, 700, 0.0));
-    body.extend(owned_triangle(200, 701, 10.0));
+    let body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 10.0)]);
+    let body = body_nodes.stream_body();
     let base = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),

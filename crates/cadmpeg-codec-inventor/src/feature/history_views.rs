@@ -11,10 +11,11 @@
 //! A stored-body Base result that the final model no longer holds reads the
 //! same view.
 
-use cadmpeg_asm::brep::inspect_with_header;
+use cadmpeg_asm::brep::inspect_with_table;
 use cadmpeg_asm::brep::transfer::{transfer_inspection, InspectionGeometry};
 use cadmpeg_asm::history::{materialize_record_table, walk_entity_versions_until};
 use cadmpeg_asm::kernel_header::BinaryHeader;
+use cadmpeg_asm::nurbs::toks::SubtypeTable;
 use cadmpeg_asm::sab::Record;
 use cadmpeg_core::decode::{
     u64_from_index, work_units, DecodeContext, ResourceLimit, ScratchContext, WorkBudget,
@@ -86,6 +87,11 @@ pub(crate) trait ResultStates {
     /// Whether the oldest state whose live naming tags list `source_index`
     /// holds a body record with `key` and the next older state holds none.
     fn introduces(&self, source_index: u32, key: i64) -> bool;
+
+    /// The closed chain behind the views, when the source is a history chain.
+    fn chain(&self) -> Option<&Closed<'_>> {
+        None
+    }
 
     /// The model of the state before the one `after` selects, which is the
     /// next older state. `Unavailable` when no state lists `source_index` or
@@ -275,16 +281,29 @@ fn decode_scratch<T>(
     use_state: impl for<'s> FnOnce(&ScratchContext<'s>, InspectionGeometry) -> Result<T, CodecError>,
 ) -> Result<Decoded<T>, CodecError> {
     let stream = format!("inventor:history:{ordinal}");
+    let subtypes = stream_subtype_table(archive, header.metadata.save_format_version);
     with_state_table(ctx, archive, versions, |scratch, table| {
-        let brep = inspect_with_header(
+        let brep = inspect_with_table(
             scratch,
             table,
-            Some(&header.metadata),
+            (Some(&header.metadata), &subtypes),
             &stream,
             cadmpeg_asm::asm_format!("inventor"),
         )?;
         use_state(scratch, transfer_inspection(scratch, brep)?)
     })
+}
+
+/// Subtype definitions of the carrier, in byte order: the active records,
+/// then the archived revisions. A `{ref N}` in a history state names
+/// definition `N` of this table, including a definition the state does not list.
+pub(crate) fn stream_subtype_table(
+    archive: &HashMap<i64, Record>,
+    save_format_version: Option<u32>,
+) -> SubtypeTable {
+    let mut records: Vec<&Record> = archive.values().collect();
+    records.sort_by_key(|record| (record.offset, record.index));
+    SubtypeTable::from_record_refs(&records).with_save_format_version(save_format_version)
 }
 
 /// Materialize a state's record table for a bounded scratch read.
@@ -365,6 +384,10 @@ impl ResultStates for StateViews<'_, '_> {
             return Ok(Rc::new(StateModel::Unavailable));
         };
         self.model_at(ctx, header, ordinal)
+    }
+
+    fn chain(&self) -> Option<&Closed<'_>> {
+        Some(self.closed)
     }
 
     fn introduces(&self, source_index: u32, key: i64) -> bool {

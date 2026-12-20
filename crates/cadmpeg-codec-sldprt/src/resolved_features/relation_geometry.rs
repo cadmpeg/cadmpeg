@@ -21,17 +21,16 @@ use super::relation_loci::{
 use super::relation_records::{
     relation_uses_dynamic_operands, relation_uses_solver_points, CircleHandleDrivers,
 };
-use super::sketch_lists::curve_record_markers;
+use super::sketch_lists::record_markers;
 use super::transforms::{
-    feature_sketch_marker_transform, marker_entities, sketch_entity_locus_points,
-    MarkerEntityFilter, ProfileAxis, SketchLocusRole,
+    marker_entities, sketch_entity_locus_points, sketch_frame_marker_transform, MarkerEntityFilter,
+    ProfileAxis, SketchLocusRole,
 };
 use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
     marker_relation_contradicts_geometry, native_marker_relation_definition,
     typed_marker_relation_definition_in_sketch,
 };
-use crate::brep::graph::LINEAR_RESOLUTION_MM;
 use crate::design_read::nodes::Node;
 use crate::design_read::relations::{
     Named, SketchConstraint, SketchConstraintDefinitionInput, SketchLocus, SketchNativeOperand,
@@ -52,6 +51,7 @@ use cadmpeg_core::decode::{index_from_u64, u64_from_index, DecodeContext, View};
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const RELATION_PARAMETER_ID_PROPERTY: &str = "sldprt_relation_id";
@@ -695,8 +695,7 @@ pub(crate) fn project_relation_point_geometry(
             let framed = frame_transforms
                 .entry(sketch)
                 .or_insert_with(|| {
-                    record
-                        .and_then(|sketch| feature_sketch_marker_transform(sketch, QUANTUM, nodes))
+                    record.and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                 })
                 .and_then(|transform| transform.apply(native))
                 .and_then(to_point);
@@ -987,6 +986,9 @@ pub(crate) fn project_relation_point_geometry(
             let Ok(id) = SketchEntityId::mint(id_text) else {
                 continue;
             };
+            if entities.iter().any(|entity| entity.id() == &id) {
+                continue;
+            }
             let Ok(geometry) =
                 SketchGeometry::try_from(SketchGeometryDefinition::Line { start, end })
             else {
@@ -1101,6 +1103,10 @@ pub(crate) fn project_relation_solved_line_geometry(
     }
 
     for lane in lanes {
+        let lane_key = lane
+            .id
+            .rsplit_once('#')
+            .map_or(lane.id.as_str(), |(_, key)| key);
         let marker_roster: Vec<_> = lane.sketch_entities.iter().collect();
         let marker_roster =
             super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster);
@@ -1278,7 +1284,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                     sketches
                         .iter()
                         .find(|candidate| candidate.id == *sketch)
-                        .and_then(|sketch| feature_sketch_marker_transform(sketch, QUANTUM, nodes))
+                        .and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                         .and_then(|transform| transform.apply(native))
                 } else {
                     unique_position
@@ -1329,9 +1335,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                         sketches
                             .iter()
                             .find(|candidate| candidate.id == *sketch)
-                            .and_then(|sketch| {
-                                feature_sketch_marker_transform(sketch, QUANTUM, nodes)
-                            })
+                            .and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                     })
                     .flatten();
                 let mut candidates = Vec::new();
@@ -1530,7 +1534,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                                 continue;
                             }
                             let id_text = format!(
-                                "sldprt:model:sketch-entity#solver-line:{feature_key}:{}",
+                                "sldprt:model:sketch-entity#solver-line:{lane_key}:{feature_key}:{}",
                                 operand.entity_index
                             );
                             let Ok(id) = SketchEntityId::mint(id_text) else {
@@ -1570,7 +1574,7 @@ pub(crate) fn project_relation_solved_line_geometry(
                     continue;
                 }
                 let id_text = format!(
-                    "sldprt:model:sketch-entity#solver-line:{feature_key}:{}",
+                    "sldprt:model:sketch-entity#solver-line:{lane_key}:{feature_key}:{}",
                     operand.entity_index
                 );
                 let Ok(id) = SketchEntityId::mint(id_text) else {
@@ -1792,9 +1796,7 @@ pub(crate) fn project_relation_solved_point_geometry(
                         sketches
                             .iter()
                             .find(|candidate| candidate.id == **sketch)
-                            .and_then(|sketch| {
-                                feature_sketch_marker_transform(sketch, QUANTUM, nodes)
-                            })
+                            .and_then(|sketch| sketch_frame_marker_transform(sketch, QUANTUM))
                             .and_then(|transform| transform.apply(native))
                     } else {
                         unique_position
@@ -2802,12 +2804,12 @@ pub(crate) fn project_relation_bindings_with_cache(
             owned_ids = LaneIds::new(lane);
             &owned_ids
         };
-        let owned_curve_markers;
-        let curve_markers = if let Some(cached) = cached {
-            cached.curve_markers()
+        let owned_listed_markers;
+        let listed_markers = if let Some(cached) = cached {
+            cached.record_markers()
         } else {
-            owned_curve_markers = curve_record_markers(lane);
-            &owned_curve_markers
+            owned_listed_markers = record_markers(lane);
+            &owned_listed_markers
         };
         for relation in &lane.relation_instances {
             let existing = constraints_by_native_ref.get(relation.id.as_str()).copied();
@@ -2956,7 +2958,7 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
         for marker in &lane.sketch_entities {
-            if curve_markers.contains(marker.id()) {
+            if listed_markers.contains(marker.id()) {
                 continue;
             }
             let existing = constraints_by_native_ref.get(marker.id()).copied();
@@ -2987,7 +2989,8 @@ pub(crate) fn project_relation_bindings_with_cache(
                 continue;
             };
             if !matches!(definition, SketchConstraintDefinitionInput::Native { .. })
-                && marker_relation_contradicts_geometry(marker, &definition, sketch_entities)?
+                && (!names_only_own_entities(&definition, sketch, &entity_sketches)
+                    || marker_relation_contradicts_geometry(marker, &definition, sketch_entities)?)
             {
                 definition = native_marker_relation_definition(
                     ctx,
@@ -2995,6 +2998,9 @@ pub(crate) fn project_relation_bindings_with_cache(
                     &markers_by_id,
                     &loci_by_marker,
                 )?;
+            }
+            if let SketchConstraintDefinitionInput::Native { entities, .. } = &mut definition {
+                entities.retain(|entity| entity_sketches.get(entity.as_str()) == Some(sketch));
             }
             let Ok(definition) =
                 crate::design_read::relations::SketchConstraintDefinition::try_from(definition)
@@ -3507,7 +3513,6 @@ mod relation_geometry_tests {
             suppressed: false,
             native_ref: "feature-native".into(),
             role: crate::design_read::nodes::Role::Sketch(Some(sketch.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -3691,7 +3696,6 @@ mod relation_geometry_tests {
             suppressed: false,
             native_ref: FEATURE.into(),
             role: crate::design_read::nodes::Role::Sketch(Some(sketch_id.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };
@@ -3925,6 +3929,13 @@ mod relation_geometry_tests {
         assert!(solver_lines.iter().any(|(start, end)| {
             *start == Point2::new(0.0, 0.0) && *end == Point2::new(10.0, 0.0)
         }));
+        assert!(entities
+            .iter()
+            .filter(|entity| entity.geometry_ref.is_some())
+            .all(|entity| entity
+                .id()
+                .as_str()
+                .starts_with("sldprt:model:sketch-entity#solver-line:test:")));
         assert!(solver_lines.iter().any(|(start, end)| {
             *start == Point2::new(0.0, 5.0) && *end == Point2::new(10.0, 5.0)
         }));
@@ -4141,7 +4152,6 @@ mod relation_geometry_tests {
             suppressed: false,
             native_ref: FEATURE.into(),
             role: crate::design_read::nodes::Role::SpatialSketch(Some(sketch.id.clone())),
-            component: None,
             references: Vec::new(),
             repeats: None,
         };

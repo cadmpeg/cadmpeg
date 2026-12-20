@@ -41,7 +41,6 @@ mod record_identity;
 mod record_issue;
 mod records;
 mod rse;
-mod scan;
 mod sketch;
 mod validate;
 
@@ -65,7 +64,7 @@ fn issue_detail(error: CodecError) -> Result<String, CodecError> {
 pub struct InventorCodec;
 
 impl CodecBackend for InventorCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,

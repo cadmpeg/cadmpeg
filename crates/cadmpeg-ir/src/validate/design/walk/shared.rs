@@ -81,6 +81,7 @@ impl Walk for JointConnector {
             Self::Frame(f0) => f0.walk(into),
             Self::Plane(f0) => f0.walk(into),
             Self::Axis(f0) => f0.walk(into),
+            Self::Direction(f0) => f0.walk(into),
             Self::Point(f0) => f0.walk(into),
             Self::Entity(f0) => f0.walk(into),
         }
@@ -417,8 +418,18 @@ impl<Q: Bound> Walk for Span<Q> {
                 end.walk(into)?;
                 Ok(())
             }
-            Self::Symmetric { amount, measure: _ } => {
-                into.operand(amount.as_ref(), "Span::Symmetric.amount")
+            Self::Symmetric {
+                amount,
+                measure: _,
+                limit,
+            } => {
+                if let Some(limit) = limit {
+                    limit.walk(into)?;
+                    amount.walk(into)?;
+                    Ok(())
+                } else {
+                    into.operand(amount.as_ref(), "Span::Symmetric.amount")
+                }
             }
         }
     }

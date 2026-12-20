@@ -9,8 +9,14 @@ use crate::records::feature::scope::{
 };
 use crate::records::placement_construction::DesignPlacementConstruction;
 
+/// Placement `refType` of a plane offset from its parent plane.
+pub(crate) const OFFSET_REF_TYPE: u32 = 2;
 /// Placement `refType` of a plane at an angle to a plane about a line.
 pub(crate) const ANGLE_REF_TYPE: u32 = 3;
+/// Placement `refType` of a plane tangent to a face at a point.
+pub(crate) const TANGENT_REF_TYPE: u32 = 11;
+/// Placement `refType` of a plane through three points.
+pub(crate) const THREE_POINT_REF_TYPE: u32 = 12;
 
 pub(crate) fn has_operand(
     scope: &DesignParameterScope,
@@ -48,40 +54,51 @@ pub(crate) fn unique_placement<'a>(
 /// plane instead of from the plane entity's origin.
 const FOOT_ORIGIN_REF_TYPE: u32 = 5;
 
-/// The ids of the sketch placements whose matrix equals the matrix of a
-/// `WorkPlane` placement of their document of the foot-origin `refType`: their coordinates are
-/// measured from the foot of the perpendicular from the design origin to the
-/// plane.
+/// The ids of the sketch placements whose coordinates are measured from the
+/// foot of the perpendicular from the design origin to the sketch plane: a
+/// placement whose matrix equals the matrix of a `WorkPlane` placement of its
+/// document of the foot-origin `refType`, and a 329-byte explicit scope
+/// placement whose origin is the origin of a `WorkPlane` placement of its
+/// document with a parallel normal.
 pub(crate) fn foot_origin_placements(
     sketches: &[crate::records::sketch_placement::DesignSketchPlacement],
     scopes: &[DesignParameterScope],
     placements: &[DesignPlacementConstruction],
 ) -> std::collections::BTreeSet<String> {
+    use crate::records::sketch_placement::DesignSketchFrameForm;
     /// Largest coefficient difference at which two placement matrices are equal.
     const EPS_FRAME_MATCH: f64 = 1.0e-9;
-    let frames: Vec<(&str, [[f64; 4]; 4])> = scopes
+    let frames: Vec<(&str, u32, [[f64; 4]; 4])> = scopes
         .iter()
         .filter_map(|scope| {
-            let placement = unique_placement(scope, placements)
-                .filter(|placement| placement.fields.ref_type.value == FOOT_ORIGIN_REF_TYPE)?;
+            let placement = unique_placement(scope, placements)?;
             Some((
                 document_prefix(native_stream(&scope.id)?),
+                placement.fields.ref_type.value,
                 super::checked_solved_frame(placement)?.value.rows(),
             ))
         })
         .collect();
+    let close = |a: f64, b: f64| (a - b).abs() <= EPS_FRAME_MATCH;
     sketches
         .iter()
         .filter(|sketch| {
             let matrix = sketch.transform();
             let document = native_stream(&sketch.id).map(document_prefix);
-            frames.iter().any(|(prefix, frame)| {
+            let scope_explicit =
+                matches!(sketch.frame.form(), DesignSketchFrameForm::ScopeExplicit(_));
+            frames.iter().any(|(prefix, ref_type, frame)| {
+                let equal = frame
+                    .iter()
+                    .flatten()
+                    .zip(matrix.iter().flatten())
+                    .all(|(a, b)| close(*a, *b));
+                let anchored = (0..3).all(|row| close(frame[row][3], matrix[row][3]))
+                    && ((0..3).all(|row| close(frame[row][2], matrix[row][2]))
+                        || (0..3).all(|row| close(frame[row][2], -matrix[row][2])));
                 document == Some(*prefix)
-                    && frame
-                        .iter()
-                        .flatten()
-                        .zip(matrix.iter().flatten())
-                        .all(|(a, b)| (a - b).abs() <= EPS_FRAME_MATCH)
+                    && ((*ref_type == FOOT_ORIGIN_REF_TYPE && equal)
+                        || (scope_explicit && anchored))
             })
         })
         .map(|sketch| sketch.id.clone())
@@ -101,6 +118,14 @@ pub(crate) fn solved_frame(
         work_plane_construction: None,
         input_selections: None,
     })
+}
+
+/// Whether `bound` is `frame` with only a three-point construction added.
+fn same_frame(bound: &DesignWorkPlaneTransform, frame: &DesignWorkPlaneTransform) -> bool {
+    &DesignWorkPlaneTransform {
+        work_plane_construction: None,
+        ..bound.clone()
+    } == frame
 }
 
 pub(crate) fn bind(
@@ -127,8 +152,26 @@ pub(crate) fn bind(
                     placement.fields.inferred_z_axis.value
                 )));
             }
+            let mut withheld = false;
             if let DesignScopePayloadMut::WorkPlane(slot) = scope.payload_mut() {
-                *slot = frame;
+                let bound = slot
+                    .as_mut()
+                    .filter(|bound| bound.work_plane_construction.is_some());
+                let carried = bound.is_some();
+                let construction = bound
+                    .filter(|bound| frame.as_ref().is_some_and(|frame| same_frame(bound, frame)))
+                    .and_then(|bound| bound.work_plane_construction.take());
+                withheld = carried && construction.is_none();
+                *slot = frame.map(|frame| DesignWorkPlaneTransform {
+                    work_plane_construction: construction,
+                    ..frame
+                });
+            }
+            if withheld {
+                losses.push(crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.note(format!(
+                    "WorkPlane {} withholds the three-point construction of its placement because the frame it was bound with is not the solved frame of that placement.",
+                    scope.id
+                )));
             }
         }
         if scope.work_plane_frame().is_none() {

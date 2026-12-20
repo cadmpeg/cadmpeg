@@ -2,7 +2,8 @@
 
 use super::{curve, group, operand, placement};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
-use crate::ids::{neutral_sketch_curve_id, neutral_sketch_id};
+use crate::ids::neutral_sketch_curve_id;
+use crate::record_ids::neutral_sketch_id;
 use crate::records::topology::entity_selection::DesignEntitySelectionOperand;
 use cadmpeg_ir::math::Point2;
 
@@ -35,6 +36,7 @@ fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];

@@ -251,9 +251,9 @@ fn single_body(body: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
-fn mesh_body_layout_is_the_34_35_or_36_field_list() {
+fn mesh_body_layout_is_the_33_34_35_or_36_field_list() {
     with_decode_context(|_ctx| {
-        for form in [27, 29, 34, 35, 36] {
+        for form in [27, 29, 33, 34, 35, 36] {
             let declaration = owned_deltas::body(form).0;
             let bytes = single_body(declared_body(declaration, &form_fields(form), 3, 12));
             let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
@@ -263,7 +263,7 @@ fn mesh_body_layout_is_the_34_35_or_36_field_list() {
             assert_eq!(node.pointer("child"), (form >= 29).then_some(12));
             assert_eq!(node.real("res_linear"), Some(1.0e-8));
             assert_eq!(node.has_base_layout(), form <= 29);
-            assert_eq!(node.has_mesh_body_layout(), form >= 34);
+            assert_eq!(node.has_mesh_body_layout(), form >= 33);
         }
     });
 }
@@ -304,6 +304,27 @@ fn mesh_body_layout_needs_lattice_with_boundary_lattice() {
         let node = records.nodes().next().unwrap();
         assert_eq!(node.kind(), 12);
         assert_eq!(node.pointer("boundary_lattice"), Some(1));
+        assert!(!node.has_mesh_body_layout());
+    });
+}
+
+#[test]
+fn mesh_body_layout_needs_mesh_offset_data_with_lattice() {
+    with_decode_context(|_ctx| {
+        let mut declaration = replaced(
+            owned_deltas::body(35).0,
+            b"A\x10mesh_offset_data\x00\xce\x00\x01",
+            b"",
+        );
+        declaration[2] -= 1;
+        let mut fields = form_fields(35);
+        fields.retain(|name| *name != "mesh_offset_data");
+        let bytes = single_body(declared_body(declaration, &fields, 3, 1));
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        assert!(records.is_terminated());
+        let node = records.nodes().next().unwrap();
+        assert_eq!(node.kind(), 12);
+        assert_eq!(node.pointer("lattice"), Some(1));
         assert!(!node.has_mesh_body_layout());
     });
 }

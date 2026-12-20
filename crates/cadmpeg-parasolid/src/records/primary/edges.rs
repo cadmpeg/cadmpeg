@@ -8,16 +8,16 @@ use std::ops::Range;
 /// The frame of one type-16 EDGE node.
 pub struct EdgeFrame {
     /// The node's encoded index.
-    pub xmt: NonNullXmt,
+    pub(crate) xmt: NonNullXmt,
     /// The node's byte range in the stream.
-    pub range: Range<usize>,
+    pub(crate) range: Range<usize>,
     /// Byte offset of the fixed fields of a unique base-schema EDGE node.
-    pub fixed_fields_at: Option<usize>,
+    pub(crate) fixed_fields_at: Option<usize>,
 }
 
 impl PrimaryRecords<'_> {
     /// Frames of the type-16 EDGE nodes in stream order.
-    pub fn edge_frames(&self) -> Vec<EdgeFrame> {
+    pub(crate) fn edge_frames(&self) -> Vec<EdgeFrame> {
         let mut seen = BTreeSet::new();
         let mut duplicates = BTreeSet::new();
         for record in self.records.iter().filter(|r| r.definition.kind == 16) {

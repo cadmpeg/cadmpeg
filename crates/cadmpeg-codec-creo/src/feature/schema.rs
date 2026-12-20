@@ -14,6 +14,7 @@ pub(crate) enum SchemaClass {
     DatumPlane,
     Section,
     Draft,
+    Shell,
     Surface,
     SurfaceMerge,
     CoordinateSystem,
@@ -35,6 +36,7 @@ impl From<u32> for SchemaClass {
             923 => Self::DatumPlane,
             926 => Self::Section,
             927 => Self::Draft,
+            928 => Self::Shell,
             942 => Self::Surface,
             946 => Self::SurfaceMerge,
             979 => Self::CoordinateSystem,
@@ -54,6 +56,7 @@ impl SchemaClass {
             Self::DatumPlane => 923,
             Self::Section => 926,
             Self::Draft => 927,
+            Self::Shell => 928,
             Self::Surface => 942,
             Self::SurfaceMerge => 946,
             Self::CoordinateSystem => 979,
@@ -92,5 +95,12 @@ mod tests {
         assert_eq!(SchemaClass::from(913), SchemaClass::Round);
         assert!(matches!(SchemaClass::from(949), SchemaClass::Unknown(_)));
         assert_eq!(SchemaClass::from(949).to_string(), "949");
+    }
+    #[test]
+    fn shell_schema_class_decodes_from_compact_bytes() {
+        let (code, end) = crate::psb::reference_id(&[0x83, 0xa0], 0).expect("compact class");
+        assert_eq!(end, 2);
+        assert_eq!(SchemaClass::from(code), SchemaClass::Shell);
+        assert_eq!(SchemaClass::Shell.code(), 928);
     }
 }

@@ -9,6 +9,18 @@ use std::sync::Arc;
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
+const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
+const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
+
+pub(crate) fn same_axis_line(left: (Point3, Vector3), right: (Point3, Vector3)) -> bool {
+    let direction_dot = left.1.dot(right.1);
+    if (direction_dot.abs() - 1.0).abs() > EPS_HISTORY_SAME_AXIS_LINE_E9 {
+        return false;
+    }
+    let distance = right.0.vector_from(left.0).cross(left.1).norm();
+    distance.is_finite() && distance <= EPS_HISTORY_SAME_AXIS_LINE_E8
+}
+
 /// Stream-size and history-entry-count pair from an ASM history preamble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct AsmPreamble {
@@ -28,6 +40,10 @@ pub(crate) struct AsmHistory {
     states: Vec<AsmDeltaState>,
     pub(crate) topology_scope: AsmTopologyScope,
     pub(crate) materialized: MaterializedTopologies,
+    /// Framing errors of the source records, in record order.
+    pub(crate) framing_errors: Vec<String>,
+    pub(crate) changes: Vec<cadmpeg_asm::history::DeltaStateView<'static>>,
+    pub(crate) snapshot_edges: Vec<(u64, u64)>,
 }
 
 impl AsmHistory {
@@ -46,6 +62,9 @@ impl AsmHistory {
             states,
             topology_scope: AsmTopologyScope::Complete,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         }
     }
 
@@ -64,6 +83,96 @@ impl AsmHistory {
 
     pub(crate) fn history_entry_count(&self) -> Option<i64> {
         self.preamble.map(|preamble| preamble.history_entry_count)
+    }
+
+    /// The errors of the history records whose framing failed, in record
+    /// order, including those of records that were dropped.
+    pub(crate) fn framing_errors(&self) -> impl Iterator<Item = &str> {
+        self.framing_errors.iter().map(String::as_str).chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .filter_map(AsmHistoryRecord::framing_error),
+        )
+    }
+
+    /// Drops the bulletin boards and history records of every state and
+    /// keeps the framing errors of the records. The source image holds the
+    /// bytes of both verbatim.
+    #[cfg(test)]
+    pub(crate) fn retain_state_headers(&mut self) {
+        self.snapshot_edges = self.snapshot_records().collect();
+        self.changes = self
+            .states
+            .iter()
+            .map(|state| cadmpeg_asm::history::DeltaStateView {
+                state_id: state.state_id,
+                node_index: state.node_index,
+                previous_ref: state.previous_ref,
+                next_ref: state.next_ref,
+                changes: state
+                    .bulletin_boards
+                    .iter()
+                    .flat_map(|board| &board.changes)
+                    .map(|change| crate::history::entity_change(change.kind))
+                    .collect(),
+                records: Vec::new(),
+            })
+            .collect();
+        for state in &mut self.states {
+            self.framing_errors.extend(
+                state
+                    .records
+                    .iter()
+                    .filter_map(AsmHistoryRecord::framing_error)
+                    .map(str::to_owned),
+            );
+            state.bulletin_boards = Vec::new();
+            state.records = Vec::new();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore_children(&mut self, children: Vec<AsmDeltaState>) {
+        self.framing_errors.clear();
+        self.release_selection_inputs();
+        for (state, child) in self.states.iter_mut().zip(children) {
+            state.records = child.records;
+            state.bulletin_boards = child.bulletin_boards;
+        }
+    }
+
+    pub(crate) fn snapshot_records(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
+        self.snapshot_edges.iter().copied().chain(
+            self.states
+                .iter()
+                .flat_map(|state| &state.records)
+                .map(|record| {
+                    let index = match &record.framing {
+                        AsmHistoryRecordFraming::Framed { index, .. } => *index,
+                        AsmHistoryRecordFraming::Opaque { .. } => 0,
+                    };
+                    // Non-edges also disqualify a duplicate index.
+                    let revision = record
+                        .revision_id
+                        .filter(|_| record.name() == "edge")
+                        .and_then(|id| u64::try_from(id).ok())
+                        .unwrap_or_default();
+                    (index, revision)
+                }),
+        )
+    }
+
+    pub(crate) fn release_selection_inputs(&mut self) {
+        self.snapshot_edges = Vec::new();
+        self.changes = Vec::new();
+    }
+
+    /// Whether the states keep no bulletin board and no history record.
+    pub(crate) fn holds_state_headers_only(&self) -> bool {
+        self.states
+            .iter()
+            .all(|state| state.bulletin_boards.is_empty() && state.records.is_empty())
     }
 }
 
@@ -115,6 +224,9 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
             states: wire.states,
             topology_scope: wire.topology_scope,
             materialized: MaterializedTopologies::default(),
+            framing_errors: Vec::new(),
+            changes: Vec::new(),
+            snapshot_edges: Vec::new(),
         })
     }
 }
@@ -531,6 +643,7 @@ pub(crate) enum HistoricalEdgeCurve {
 impl HistoricalEdgeCurve {
     /// The carrier of `geometry`, absent for a carrier that refers to other
     /// curves or holds no closed-form shape.
+    #[cfg(test)]
     pub(crate) fn from_solved(
         geometry: &cadmpeg_ir::geometry::SolvedCurveGeometry,
     ) -> Option<Self> {
@@ -551,6 +664,34 @@ impl HistoricalEdgeCurve {
     }
 }
 
+/// Reference-counted NURBS carrier surface shared across historical snapshots.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SharedHistoricalNurbsSurface(
+    pub(crate) std::sync::Arc<cadmpeg_ir::geometry::nurbs::NurbsSurface>,
+);
+
+impl std::ops::Deref for SharedHistoricalNurbsSurface {
+    type Target = cadmpeg_ir::geometry::nurbs::NurbsSurface;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Serialize for SharedHistoricalNurbsSurface {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedHistoricalNurbsSurface {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        cadmpeg_ir::geometry::nurbs::NurbsSurface::deserialize(deserializer)
+            .map(std::sync::Arc::new)
+            .map(Self)
+    }
+}
+
 /// Shape of a historical face's carrier surface, in millimetres in the frame
 /// of the body before the feature applies.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -562,7 +703,7 @@ pub(crate) enum HistoricalFaceSurface {
     Cone(cadmpeg_ir::geometry::analytic::ConeSurface),
     Sphere(cadmpeg_ir::geometry::analytic::SphereSurface),
     Torus(cadmpeg_ir::geometry::analytic::TorusSurface),
-    Nurbs(cadmpeg_ir::geometry::nurbs::NurbsSurface),
+    Nurbs(SharedHistoricalNurbsSurface),
 }
 
 impl HistoricalFaceSurface {
@@ -578,7 +719,9 @@ impl HistoricalFaceSurface {
             Solved::Cone(surface) => Some(Self::Cone(*surface)),
             Solved::Sphere(surface) => Some(Self::Sphere(*surface)),
             Solved::Torus(surface) => Some(Self::Torus(*surface)),
-            Solved::Nurbs(surface) => Some(Self::Nurbs(surface.clone())),
+            Solved::Nurbs(surface) => Some(Self::Nurbs(SharedHistoricalNurbsSurface(
+                std::sync::Arc::new(surface.clone()),
+            ))),
             Solved::Polygonal(_) | Solved::Transformed(_) | Solved::Unknown { .. } => None,
         }
     }
@@ -592,7 +735,7 @@ impl HistoricalFaceSurface {
             Self::Cone(surface) => Solved::Cone(*surface),
             Self::Sphere(surface) => Solved::Sphere(*surface),
             Self::Torus(surface) => Solved::Torus(*surface),
-            Self::Nurbs(surface) => Solved::Nurbs(surface.clone()),
+            Self::Nurbs(surface) => Solved::Nurbs(surface.0.as_ref().clone()),
         }
     }
 }
@@ -1671,6 +1814,10 @@ pub(crate) enum AsmTransitionError {
 }
 
 pub(crate) use chain::{
-    AsmStateSnapshot, CachedRecordArchive, HeldTopologies, MaterializedTopologies,
+    AsmStateSnapshot, CachedRecordArchive, FamilySlots, HeldTopologies, MaterializedTopologies,
 };
-mod chain;
+pub(crate) mod archive;
+pub(crate) mod chain;
+pub(crate) mod fast_map;
+pub(crate) mod states;
+pub(crate) mod tail;

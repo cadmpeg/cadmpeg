@@ -13,6 +13,7 @@ use crate::feature::operation::{
 use crate::feature::{
     FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectedSketches, CHAMFER_CLASS_ID,
+    CORNER_CHAMFER_CLASS_ID,
 };
 use crate::pmdc::PmDcU32List;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
@@ -138,10 +139,15 @@ fn empty_and_mixed_edge_items_refuse_each_chamfer_form() {
         .expect("projection context");
     for form in [0, 1, 2] {
         let mut properties = chamfer_properties(form);
-        let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
-        read_chamfer(&ctx, &source, &label, &index)
-            .expect("nonempty chamfer candidate")
-            .expect("nonempty chamfer projection");
+        for class in [CHAMFER_CLASS_ID, CORNER_CHAMFER_CLASS_ID] {
+            assert!(crate::feature::FeatureFamily::from_class_id(class).is_some());
+            let class_label = test_label(100, 1, class, &[]);
+            let index = test_projection_index(&properties, &raw, &neutral, &[], &[], &[], &[], &[]);
+            let (op, _) = read_chamfer(&ctx, &source, &class_label, &index)
+                .expect("nonempty chamfer candidate")
+                .expect("nonempty chamfer projection");
+            assert!(matches!(op, Operation::Chamfer { .. }));
+        }
         properties.push(test_property(
             10,
             PmDcFeaturePropertyKind::EdgeItem {
@@ -284,8 +290,13 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
         brep_segments: Vec::new(),
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
+        assembly: crate::design::AssemblyDesignRecords::default(),
+        display_units: crate::design::DocumentDisplayUnits::default(),
     };
     let sketch = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches: Vec::new(),
         entities: Vec::new(),
         transforms: Vec::new(),
@@ -330,10 +341,13 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
             &inventory,
             &design,
             &sketch,
+            &crate::sketch::spatial::Inventory::default(),
             &neutral,
             &ProjectedSketches {
                 sketches: &[],
                 entities: &[],
+                open_sketches: &[],
+                open_entities: &[],
                 profile_bodies: &[],
                 result_model: None,
                 result_states: None,

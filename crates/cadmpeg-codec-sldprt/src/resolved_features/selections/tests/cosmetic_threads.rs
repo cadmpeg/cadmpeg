@@ -647,3 +647,111 @@ fn cosmetic_thread_reads_repeated_component_edge_reference_through_edge_ref_chil
         [Some(3), Some(4), Some(4), Some(4)]
     );
 }
+
+#[test]
+fn a_cylinder_reference_in_the_thread_object_precedes_its_diameter_child_tail() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let write_reference = |payload: &mut Vec<u8>, body_offset: usize, local_id: u32| {
+        payload.resize(body_offset + 94 - 12, 0);
+        payload[body_offset..body_offset + 2].copy_from_slice(&0x802f_u16.to_le_bytes());
+        payload[body_offset + 2..body_offset + 4].copy_from_slice(&0x802d_u16.to_le_bytes());
+        payload[body_offset + 4..body_offset + 8].copy_from_slice(&2u32.to_le_bytes());
+        selection_vector_tail(payload, &[local_id])
+    };
+    let mut payload = Vec::new();
+    let tail_marker = write_reference(&mut payload, 220, 3);
+    let object_marker = write_reference(&mut payload, 420, 5);
+    payload.resize(700, 0);
+
+    let feature = Feature {
+        id: "thread".into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(53),
+        ordinal: 0,
+        name: "Thread".into(),
+        kind: "Feature".into(),
+        input_class: Some("moCosmeticThread_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: vec![
+            FeatureInputName {
+                id: "diameter-name".into(),
+                parent: "lane".into(),
+                ordinal: 0,
+                offset: 120,
+                object_id: Some(ObjectId::Absent),
+                value: "D2".into(),
+            },
+            FeatureInputName {
+                id: "thread-name".into(),
+                parent: "lane".into(),
+                ordinal: 1,
+                offset: 400,
+                object_id: ObjectId::from_value(53),
+                value: "Thread".into(),
+            },
+        ],
+        scalars: vec![FeatureInputScalar {
+            id: "diameter".into(),
+            parent: "lane".into(),
+            feature_ref: Some("previous-thread".into()),
+            ordinal: 0,
+            offset: 150,
+            object_id: Some(52),
+            name: "diameter-name".into(),
+            value: Some(cadmpeg_ir::scalar::FiniteReal::new(0.008).expect("finite test scalar")),
+            role: FeatureInputScalarRole::Native,
+            operands: Vec::new(),
+            archive_class: None,
+            archive_object_id: None,
+        }],
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    assert_eq!(
+        cosmetic_thread_diameter_child_tail(&feature, &lane),
+        Some(158..400)
+    );
+    let tokens = HashSet::from([0x802f]);
+    let references =
+        cosmetic_thread_cylinder_references(&ctx, &feature, &lane, 400, 700, &tokens).unwrap();
+    assert_eq!(
+        references
+            .iter()
+            .map(|(offset, components)| (*offset, components[0].local_id))
+            .collect::<Vec<_>>(),
+        [(object_marker, Some(5))]
+    );
+    let markers =
+        cosmetic_thread_cylinder_marker_reference(&ctx, &feature, &lane, 400, 700, &tokens)
+            .unwrap();
+    assert_eq!(
+        markers.iter().map(|marker| marker.0).collect::<Vec<_>>(),
+        [object_marker]
+    );
+    assert_ne!(tail_marker, object_marker);
+}

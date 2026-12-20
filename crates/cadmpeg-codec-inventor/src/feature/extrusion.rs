@@ -6,13 +6,15 @@ use std::collections::HashSet;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::operation::{
-    BodyBoolean, Extent, ExtrudeOrigin, Operation, PlaneSource, PlaneTarget, Side, Termination,
+    BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneFrame, PlaneSource,
+    PlaneTarget, Side, Termination,
 };
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
-    resolve_direction, resolve_property, ExtrusionSideSlots, PmDcFeature, PmDcFeatureEnumFamily,
-    PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
-    EXTENT_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO_NEXT,
+    resolve_direction, resolve_property, slot_property, ExtrusionSideSlots, PmDcFeature,
+    PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
+    ProjectionIndex, EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO,
+    EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
 use cadmpeg_ir::math::Vector3;
 
@@ -23,7 +25,22 @@ pub(super) fn project(
     index: &ProjectionIndex<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>> {
-    let projected = super::project_extrusion(ctx, source, label, index);
+    let sheet_cut = label.class_id() == super::sheet_cut::CLASS_ID;
+    if sheet_cut && !super::sheet_cut::accepts(source, index) {
+        losses.push(operand_loss());
+        return None;
+    }
+    let projected = super::project_extrusion(ctx, source, label, index, losses);
+    if sheet_cut && matches!(projected, Some(Ok(_))) {
+        let [layout, controls] = super::sheet_cut::losses();
+        losses.push(layout);
+        if super::sheet_cut::control_slots(source)
+            .into_iter()
+            .any(|slot| boolean(source, slot, index) == Some(true))
+        {
+            losses.push(controls);
+        }
+    }
     if projected.is_none() {
         losses.push(operand_loss());
     }
@@ -32,14 +49,21 @@ pub(super) fn project(
         if operation.has_native_section() {
             losses.push(profile_loss());
         }
-        for _ in 0..stored_face_targets(operation) {
-            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
-                "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
-            ));
-        }
-        for _ in 0..selected_face_targets(operation) {
+        for _ in 0..selected_face_targets(operation, FaceSelection::Surface) {
             losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
                 "Extrusion target retains its parametric surface record as a native face selection; the stored parameters do not identify the body face.",
+            ));
+        }
+        for _ in 0..selected_face_targets(operation, FaceSelection::Item) {
+            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
+                "Extrusion target retains its face item as a native face selection; the stored selector does not identify the body face.",
+            ));
+        }
+        if super::enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)
+            == Some(EXTENT_FROM_PLANE_DISTANCE)
+        {
+            losses.push(crate::loss::InventorLossCode::FeatureExtrusionStartControlUnread.note(
+                "The start-plane Boolean of the extent has no established construction meaning; the side reads its start plane and length without it.",
             ));
         }
     }
@@ -53,20 +77,12 @@ pub(super) fn project_surface(
     index: &ProjectionIndex<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>> {
-    let projected = super::project_surface_extrusion(ctx, source, label, index);
+    let projected = super::project_surface_extrusion(ctx, source, label, index, losses);
     let operations = index.operations.borrow();
     if let (Some(Ok(_)), Some(operation)) = (&projected, operations.get(&source.id())) {
-        losses.push(crate::loss::InventorLossCode::FeatureExtrusionProfileNative.note(
-            "Surface extrusion retains its boundary-patch profile selection; the selected curves have no resolved neutral profile.",
-        ));
-        for _ in 0..stored_face_targets(operation) {
-            losses.push(crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.note(
-                "Extrusion target retains its stored planar face geometry; its body-face identity remains unresolved.",
-            ));
+        if operation.has_native_section() {
+            losses.push(profile_loss());
         }
-        losses.push(crate::loss::InventorLossCode::FeatureSurfaceExtrusionPolarityAssumed.note(
-            "Surface extrusion direction assumes the Boolean slot 3 polarity of the solid extrusion form: true reverses the stored direction, and false keeps it.",
-        ));
         if source
             .properties
             .references()
@@ -92,29 +108,20 @@ fn terminations(operation: &Operation) -> Vec<&Termination> {
     }
 }
 
-/// The start and end planes that the record reads from a stored planar face.
-fn stored_face_targets(operation: &Operation) -> usize {
-    let is_face =
-        |target: &PlaneTarget| usize::from(matches!(target.source, PlaneSource::FaceSurface));
-    let start = match operation {
-        Operation::Extrude {
-            origin: ExtrudeOrigin::Plane(target),
-            ..
-        } => is_face(target),
-        _ => 0,
-    };
-    let ends = terminations(operation).into_iter().map(|end| match end {
-        Termination::ToPlane(target) => is_face(target),
-        _ => 0,
-    });
-    start + ends.sum::<usize>()
-}
-
-/// The ends of the record that select a face by its parametric surface.
-fn selected_face_targets(operation: &Operation) -> usize {
+/// The ends of the record that select a face by a stored record without a
+/// carrier: the parametric surface form and the face-item form.
+fn selected_face_targets(operation: &Operation, source: FaceSelection) -> usize {
     terminations(operation)
         .into_iter()
-        .filter(|end| matches!(end, Termination::ToFace { .. }))
+        .filter(|end| {
+            matches!(
+                end,
+                Termination::ToFace {
+                    source: actual,
+                    ..
+                } if *actual == source
+            )
+        })
         .count()
 }
 
@@ -126,10 +133,14 @@ pub(super) enum Output {
 }
 
 pub(super) struct Operands {
+    pub(super) profile_normal: Option<bool>,
     pub(super) op: BodyBoolean,
     pub(super) direction: UnitVector3,
     pub(super) origin: ExtrudeOrigin,
     pub(super) extent: Extent,
+    /// The terminating plane states no side of the profile plane, so the
+    /// stored reverse Boolean supplies the travel.
+    pub(super) plane_side_assumed: bool,
 }
 
 /// Part-operation value of a surface feature. It creates a new surface body.
@@ -151,6 +162,25 @@ const EPS_FACE_GAP: f64 = 1e-6;
 /// profile plane.
 const EPS_POINT_AHEAD: f64 = 1e-6;
 
+/// The axes of the planar sketch the extrusion consumes.
+fn profile_axes(
+    source: &PmDcFeature,
+    label: &PmDcFeatureLabel,
+    index: &ProjectionIndex<'_>,
+) -> Option<crate::sketch::read::SketchAxes> {
+    let [participant] = label.participants.references() else {
+        return None;
+    };
+    let sketch = index
+        .sketches
+        .get(&(
+            source.identity.segment_token.as_str(),
+            participant.record_ordinal()?,
+        ))?
+        .as_ref()?;
+    crate::sketch::project_placement(sketch, &index.transforms, &index.directions)
+}
+
 pub(super) fn work_point_plane(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
@@ -165,19 +195,11 @@ pub(super) fn work_point_plane(
     {
         return None;
     }
-    let [participant] = label.participants.references() else {
-        return None;
-    };
-    let token = source.identity.segment_token.as_str();
-    let sketch = index
-        .sketches
-        .get(&(token, participant.record_ordinal()?))?
-        .as_ref()?;
     let crate::sketch::read::SketchAxes {
         origin: profile_origin,
         normal,
         u_axis,
-    } = crate::sketch::project_placement(sketch, &index.transforms, &index.directions)?;
+    } = profile_axes(source, label, index)?;
     let normal = normal.get();
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
@@ -196,6 +218,83 @@ pub(super) fn work_point_plane(
         native: cadmpeg_core::text::NonBlankString::new(point.native)?,
         source: PlaneSource::WorkPoint,
     }))
+}
+
+/// Where the plane of a to-plane extent lies along the travel.
+#[derive(Clone, Copy)]
+enum PlaneSide {
+    /// The plane lies ahead of the profile plane.
+    Ahead,
+    /// The plane lies behind the profile plane.
+    Behind,
+    /// The plane is not perpendicular to the travel, so it states no side.
+    Slanted,
+    /// The travel meets the plane at the profile origin.
+    Unstated,
+}
+
+/// The side of the profile plane that the terminating plane lies on. A
+/// perpendicular plane ahead of or behind the profile plane states the side of
+/// the travel; any other plane states none.
+fn plane_side(
+    travel: UnitVector3,
+    axes: &crate::sketch::read::SketchAxes,
+    plane: &PlaneFrame,
+) -> PlaneSide {
+    let travel = *travel.as_raw();
+    if plane.normal.get().dot(travel).abs() < 1.0 - EPS_PLANE_PARALLEL {
+        return PlaneSide::Slanted;
+    }
+    let offset = plane
+        .origin
+        .get()
+        .vector_from(axes.origin.get())
+        .dot(travel);
+    if offset.abs() <= EPS_POINT_AHEAD {
+        PlaneSide::Unstated
+    } else if offset > 0.0 {
+        PlaneSide::Ahead
+    } else {
+        PlaneSide::Behind
+    }
+}
+
+/// The bodies an extrusion acts on, as its result collection names them: a new
+/// body names the body it makes, and a cut, join, or intersection names the
+/// bodies it changes. An empty operand when the collection is absent or holds a
+/// record that is not a surface-body wrapper.
+pub(super) fn target_bodies(
+    source: &PmDcFeature,
+    collection: Option<usize>,
+    index: &ProjectionIndex<'_>,
+) -> crate::feature::maps::BodyOperand {
+    let empty = || crate::feature::maps::BodyOperand::set(Vec::new());
+    let Some(collection) = collection else {
+        return empty();
+    };
+    let Some(items) = references(
+        source,
+        collection,
+        PmDcFeatureReferenceFamily::ObjectCollection,
+        index,
+    ) else {
+        return empty();
+    };
+    let token = source.identity.segment_token.as_str();
+    let mut names = Vec::new();
+    for reference in items.references() {
+        let Some(body) = resolve_property(token, reference.index(), index) else {
+            return empty();
+        };
+        if !matches!(body.kind, PmDcFeaturePropertyKind::SurfaceBody { .. }) {
+            return empty();
+        }
+        names.push(body.id());
+    }
+    match slot_property(source, collection, index) {
+        Some(group) => crate::feature::maps::BodyOperand::grouped(group.id(), names),
+        None => empty(),
+    }
 }
 
 /// The wrapper records that new-body solid extrusions store in their result
@@ -306,7 +405,11 @@ pub(super) fn indexed_operands(
     if boolean(source, 3, index)? {
         direction = direction.reversed();
     }
-    let extent_value = enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)?;
+    let extent_value = if label.class_id() == super::sheet_cut::CLASS_ID {
+        super::sheet_cut::extent(source, index)?
+    } else {
+        enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)?
+    };
     let symmetric = boolean(source, 7, index)?;
     let second_extent = source
         .properties
@@ -321,7 +424,23 @@ pub(super) fn indexed_operands(
         label,
         &direction,
     )?;
-    let origin = if extent_value == EXTENT_FROM_TO {
+    // A to-plane extent runs towards its plane, whichever side of the profile
+    // plane the plane lies on. The reverse Boolean does not state that side.
+    let mut plane_side_assumed = false;
+    if extent_value == EXTENT_TO {
+        if let Termination::ToPlane(target) = &first.termination {
+            match profile_axes(source, label, index)
+                .map(|axes| plane_side(direction, &axes, &target.plane))
+            {
+                Some(PlaneSide::Ahead) => {}
+                Some(PlaneSide::Behind) => direction = direction.reversed(),
+                Some(PlaneSide::Slanted | PlaneSide::Unstated) | None => {
+                    plane_side_assumed = true;
+                }
+            }
+        }
+    }
+    let origin = if matches!(extent_value, EXTENT_FROM_TO | EXTENT_FROM_PLANE_DISTANCE) {
         ExtrudeOrigin::Plane(extent_target_plane(source, index, 8, 10, 17)?)
     } else {
         ExtrudeOrigin::ProfilePlane
@@ -378,11 +497,24 @@ pub(super) fn indexed_operands(
     {
         return None;
     }
+    let profile_normal = (|| {
+        if !native_direction_controls(
+            direction_record.entity_flags,
+            direction_record.parameter.get(),
+            direction_record.extension,
+        ) {
+            return None;
+        }
+        let axes = profile_axes(source, label, index)?;
+        normal_sense(direction, axes.normal.get())
+    })();
     Some(Operands {
+        profile_normal,
         op,
         direction,
         origin,
         extent,
+        plane_side_assumed,
     })
 }
 
@@ -477,10 +609,12 @@ fn profile_corners(
 }
 
 /// The surface extrusion extents that the format model defines: one side from
-/// the profile plane, through all or to a plane face; or from a start face to
-/// an end face, where the travel direction crosses both planes and the travel
-/// line through every profile point meets the start plane before the end
-/// plane by more than [`EPS_FACE_GAP`]. The distance between the two meeting
+/// the profile plane, a fixed distance, through all, or to a plane face; or
+/// from a start face to an end face, where the travel direction crosses both
+/// planes and the travel line through every profile point meets the start
+/// plane before the end plane by more than [`EPS_FACE_GAP`]. A fixed distance
+/// runs the slot-4 length along the travel from the profile plane; a nonzero
+/// taper angle keeps the record native. The distance between the two meeting
 /// points is affine in the profile point, so the corners of the profile
 /// curve boxes bound it. Without profile corners, parallel planes are ordered
 /// at the start plane origin, where their point-independent gap is exact.
@@ -490,10 +624,14 @@ fn surface_extent(
     travel: &UnitVector3,
     profile_corners: impl FnOnce() -> Option<Vec<Vector3>>,
 ) -> bool {
-    let Extent::One(Side { termination, .. }) = extent else {
+    let Extent::One(Side {
+        termination, draft, ..
+    }) = extent
+    else {
         return false;
     };
     match (origin, termination) {
+        (ExtrudeOrigin::ProfilePlane, Termination::Blind(_)) if draft.is_none() => true,
         (
             ExtrudeOrigin::ProfilePlane,
             Termination::ThroughAll
@@ -546,13 +684,24 @@ fn surface_extent(
     }
 }
 
+/// Slot 23 of a solid extrusion. Index 0 is the single boundary patch in
+/// slot 1. A nonzero slot 23 names that same patch.
+pub(super) fn boundary_patch_is_single_or_repeated(slots: &[crate::pmdc::PmDcReference]) -> bool {
+    let (Some(repeated), Some(profile)) = (slots.get(23), slots.get(1)) else {
+        return false;
+    };
+    repeated.index() == 0 || repeated == profile
+}
+
 pub(super) fn native_profile(
     source: &PmDcFeature,
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<super::maps::ProfileRead> {
     let slots = source.properties.references();
-    if slots.get(23)? != slots.get(1)? {
+    if label.class_id() != super::sheet_cut::CLASS_ID
+        && !boundary_patch_is_single_or_repeated(slots)
+    {
         return None;
     }
     let [participant] = label.participants.references() else {
@@ -620,7 +769,7 @@ pub(super) fn native_direction_controls(
 
 pub(super) fn profile_loss() -> cadmpeg_ir::report::loss::LossNote {
     crate::loss::InventorLossCode::FeatureExtrusionProfileNative.note(
-        "Extrusion retains its boundary-patch profile selection; the consumed planar sketch has no closed neutral graph.",
+        "Extrusion retains its boundary-patch profile selection; a selected ring does not join a projected curve of the consumed sketch.",
     )
 }
 
@@ -653,4 +802,30 @@ pub(super) fn plane_surface_controls(
     zero_surface_controls(version, references, extension, state)
         && form == super::PLANE_SURFACE_FORM
         && value == 0
+}
+
+fn normal_sense(direction: UnitVector3, normal: Vector3) -> Option<bool> {
+    let travel = *direction.as_raw();
+    (travel.cross(normal).norm() <= EPS_TRAVEL_NORMAL).then_some(travel.dot(normal) < 0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_normal_sense_requires_parallel_travel() {
+        assert_eq!(
+            normal_sense(UnitVector3::Z_AXIS, Vector3::new(0.0, 0.0, 1.0)),
+            Some(false)
+        );
+        assert_eq!(
+            normal_sense(UnitVector3::Z_AXIS.reversed(), Vector3::new(0.0, 0.0, 1.0)),
+            Some(true)
+        );
+        assert_eq!(
+            normal_sense(UnitVector3::X_AXIS, Vector3::new(0.0, 0.0, 1.0)),
+            None
+        );
+    }
 }

@@ -233,7 +233,7 @@ fn a_pick_of_a_later_feature_is_an_error_and_a_cycle_back_edge_a_warning() {
         .features
         .sort_by(|left, right| left.id.cmp(&right.id));
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *members = features
         .iter()
@@ -749,7 +749,7 @@ fn grouped_beside_a_current_state() -> CadIr {
         json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
     ));
     let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.insert(from(
         json!({"kind": "feature", "value": key("feature", "c")}),
@@ -796,7 +796,7 @@ fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
 fn grouped_beside_an_unbuilt_body() -> CadIr {
     let mut ir = grouped_beside_a_current_state();
     let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.remove(&from(
         json!({"kind": "feature", "value": key("feature", "a")}),
@@ -850,7 +850,7 @@ fn a_group_member_is_not_pinned_after_a_container() {
         }
     })));
     let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.insert(from(
         json!({"kind": "container", "value": key("container", "body")}),
@@ -873,7 +873,7 @@ fn a_group_member_is_not_pinned_after_a_container() {
 fn a_linked_datum_states_no_link_source() {
     let mut features = planes();
     let FeatureOperation::Datum(datum) = &mut features[1].definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     datum.link = Some(from(
         json!({"source": named(json!({"kind": "current"}), vec![datum_pick("a")])}),
@@ -1035,6 +1035,7 @@ fn current_pick(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -1398,7 +1399,7 @@ fn input_resolved_datum_operation(entity: &EntityRef) -> FeatureOperation {
         Some(length(5.0)),
     )])));
     let FeatureOperation::Datum(datum) = &mut op else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let mut pick = current_pick(PickTarget::Native { within: None });
     pick.native = Some(crate::design::names::NativeName {
@@ -1504,7 +1505,7 @@ fn an_input_pick_before_trailing_stateless_features_matches_current_state() {
     datum_c.definition.operation = input_resolved_datum_operation(&EntityRef::Body(body_id));
     ir.design.features.push(datum_c);
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     members.push(from(
         json!({"kind": "feature", "value": key("feature", "c")}),

@@ -166,6 +166,7 @@ fn body_partition_join_admits_fixture() {
         source_offset: 0,
     };
     let stream = |subtype| crate::parasolid::Stream {
+        mesh_file: None,
         file_offset: 0,
         consumed: 0,
         compressed: true,
@@ -178,8 +179,8 @@ fn body_partition_join_admits_fixture() {
         },
     };
     let streams = [
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
     ];
     let route = || {
         feature_operation_body_partition_uses(
@@ -820,6 +821,7 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
     let bindings = [binding("plain-0", 0, 11, 10), binding("plain-1", 1, 12, 16)];
     let image_uses = image_segment_uses_for_test(&writes, &bindings);
     let stream = |subtype| crate::parasolid::Stream {
+        mesh_file: None,
         file_offset: 0,
         consumed: 0,
         compressed: true,
@@ -833,11 +835,11 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
         },
     };
     let streams = [
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
-        stream(crate::parasolid::ParasolidSubtype::Deltas),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Deltas),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
     ];
     let group =
         |id: &str, partition_stream_ordinal| crate::native::parasolid::ParasolidGroupRecord {
@@ -884,9 +886,9 @@ fn body_partition_use_requires_a_complete_terminal_plain_run() {
     .is_none());
 
     let interrupted_streams = [
-        stream(crate::parasolid::ParasolidSubtype::Plain),
-        stream(crate::parasolid::ParasolidSubtype::Deltas),
-        stream(crate::parasolid::ParasolidSubtype::Partition),
+        stream(cadmpeg_parasolid::xt::XtKind::Plain),
+        stream(cadmpeg_parasolid::xt::XtKind::Deltas),
+        stream(cadmpeg_parasolid::xt::XtKind::Partition),
     ];
     assert!(body_partition_uses_for_test(
         &writes,
@@ -1285,9 +1287,10 @@ fn pairwise_body_partition_uses(
 
 #[test]
 fn body_partition_uses_match_the_pairwise_join_over_many_streams() {
-    use crate::parasolid::ParasolidSubtype;
+    use cadmpeg_parasolid::xt::XtKind;
 
     let stream = |subtype| crate::parasolid::Stream {
+        mesh_file: None,
         file_offset: 0,
         consumed: 0,
         compressed: true,
@@ -1301,20 +1304,20 @@ fn body_partition_uses_match_the_pairwise_join_over_many_streams() {
         },
     };
     let pattern = [
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Deltas,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Deltas,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Plain,
-        ParasolidSubtype::Partition,
-        ParasolidSubtype::Plain,
+        XtKind::Plain,
+        XtKind::Plain,
+        XtKind::Partition,
+        XtKind::Deltas,
+        XtKind::Plain,
+        XtKind::Partition,
+        XtKind::Plain,
+        XtKind::Deltas,
+        XtKind::Partition,
+        XtKind::Plain,
+        XtKind::Plain,
+        XtKind::Plain,
+        XtKind::Partition,
+        XtKind::Plain,
     ];
     let streams = (0..256)
         .map(|ordinal| stream(pattern[ordinal % pattern.len()]))

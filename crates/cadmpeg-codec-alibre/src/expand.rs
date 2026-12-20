@@ -24,7 +24,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
-use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::design::selection::{
@@ -36,12 +36,12 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
-    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+    ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
@@ -86,6 +86,10 @@ pub(crate) struct Expansion {
     root: Option<Sha256Digest>,
     /// The most occurrences the expansion places.
     limit: usize,
+    /// The inclusions of the assembly that was decoded last, by the upper-case
+    /// GUID of their members: the nested occurrences that a member of a
+    /// parent assembly names.
+    members: Option<BTreeMap<String, OccurrenceId>>,
 }
 
 impl Default for Expansion {
@@ -95,6 +99,7 @@ impl Default for Expansion {
             occurrences: 0,
             root: None,
             limit: MAX_OCCURRENCES,
+            members: None,
         }
     }
 }
@@ -105,6 +110,9 @@ struct Build {
     fidelity: cadmpeg_ir::SourceFidelity,
     losses: Vec<LossNote>,
     geometry_transferred: bool,
+    /// The document tolerances of each merged component with geometry, by
+    /// component file stem.
+    tolerances: Vec<(String, Tolerances)>,
     /// The definitions of the components, by lower-case file stem and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
@@ -125,6 +133,14 @@ struct Build {
     split: BTreeMap<ProductDefinitionId, BTreeSet<String>>,
     /// The occurrences of the anchored inclusions.
     grounded: BTreeSet<OccurrenceId>,
+    /// The occurrences of the flexible inclusions.
+    flexible: BTreeSet<OccurrenceId>,
+    /// The occurrences of each subassembly definition, by the upper-case GUID
+    /// of the member of the subassembly that a nested member names.
+    nested: BTreeMap<ProductDefinitionId, BTreeMap<String, OccurrenceId>>,
+    /// The hidden nested members that no occurrence of a decoded subassembly
+    /// answers, by inclusion.
+    nested_unread: BTreeMap<u32, usize>,
     /// The group that holds the joint features of the constraints, where the
     /// assembly has any.
     joints: Option<ContainerId>,
@@ -209,13 +225,14 @@ pub(crate) fn decode_assembly<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    losses.extend(container.undecoded_assembly_streams_loss());
+    losses.extend(container.undecoded_assembly_streams_loss(ctx));
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,
         fidelity: cadmpeg_ir::SourceFidelity::new(digest),
         losses,
         geometry_transferred: false,
+        tolerances: Vec::new(),
         definitions: BTreeMap::new(),
         scopes: 0,
         externals: 0,
@@ -225,6 +242,9 @@ pub(crate) fn decode_assembly<'a>(
         datums: BTreeMap::new(),
         split: BTreeMap::new(),
         grounded: BTreeSet::new(),
+        flexible: BTreeSet::new(),
+        nested: BTreeMap::new(),
+        nested_unread: BTreeMap::new(),
         joints: None,
     };
     let mut owned = Vec::new();
@@ -247,6 +267,19 @@ pub(crate) fn decode_assembly<'a>(
         )?);
         prototypes.push(prototype);
     }
+    state_tolerances(&mut build);
+    // The occurrences that a parent assembly names by the members of this one.
+    let mut named = BTreeMap::new();
+    for (inclusion, occurrence) in model.inclusions.iter().zip(&owned) {
+        for guid in inclusion
+            .members
+            .iter()
+            .filter_map(|member| member.guid.as_ref())
+        {
+            named.insert(guid.to_ascii_uppercase(), occurrence.clone());
+        }
+    }
+    expansion.members = Some(named);
     if !build.unplaced.is_empty() {
         let examples = build
             .unplaced
@@ -286,7 +319,20 @@ pub(crate) fn decode_assembly<'a>(
         definition.source_name = name;
         definition.occurrences.clone_from(&owned);
     }
-    let active = configure(&mut build, &model, &owned, &root);
+    let active = configure(&mut build, &model, &owned, &prototypes, &root);
+    if !build.nested_unread.is_empty() {
+        let inclusions = build.nested_unread.keys().copied().collect::<Vec<_>>();
+        let total = build.nested_unread.values().sum::<usize>();
+        let note = format!(
+            "{} inclusion(s) hide {total} component(s) of their subassembly that no occurrence \
+             of a decoded subassembly answers: {}; the occurrence states no hidden state for them",
+            inclusions.len(),
+            numbers(&inclusions)
+        );
+        build
+            .losses
+            .push(AlibreLossCode::AssemblyNestedStateUnread.note(note));
+    }
     scope(&mut build, active);
     let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
         cadmpeg_core::decode::DecodeDepth::Design,
@@ -303,9 +349,14 @@ pub(crate) fn decode_assembly<'a>(
 /// States the design scope of the root definition: its occurrences with their
 /// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
-/// with one configuration, no anchored inclusion, and no joint has no scope.
+/// with one configuration, no anchored inclusion, no flexible inclusion, and no
+/// joint has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
-    if build.grounded.is_empty() && active.is_none() && build.joints.is_none() {
+    if build.grounded.is_empty()
+        && build.flexible.is_empty()
+        && active.is_none()
+        && build.joints.is_none()
+    {
         return;
     }
     let Some(root) = build
@@ -327,7 +378,7 @@ fn scope(build: &mut Build, active: Option<ConfigurationId>) {
                     configuration: None,
                     arrangements: Vec::new(),
                     grounded: build.grounded.contains(id).then_some(true),
-                    flexible: None,
+                    flexible: build.flexible.contains(id).then_some(true),
                     parameters: BTreeMap::new(),
                 },
             )
@@ -415,7 +466,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
             .collect::<Vec<_>>()
             .join("; ");
         losses.push(AlibreLossCode::AssemblyRecordUnreadable.note(format!(
-            "{} assembly record(s) do not read: {shown}{}",
+            "{} assembly record(s) do not read or disagree: {shown}{}",
             model.unreadable.len(),
             more(model.unreadable.len())
         )));
@@ -486,6 +537,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
     let guided = model
         .inclusions
         .iter()
+        .filter(|inclusion| inclusion.guid.is_none())
         .map(|inclusion| {
             inclusion
                 .members
@@ -504,34 +556,7 @@ fn model_losses(model: &Assembly) -> Vec<LossNote> {
         losses.push(AlibreLossCode::AssemblyMemberGuidUnmapped.note(format!(
             "{inclusions} inclusion(s) list {members} member(s) that state {guids} GUID(s) \
              (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of \
-             a subassembly); the occurrence carries the GUID of its inclusion only"
-        )));
-    }
-    let mut nested = Vec::new();
-    let mut total = 0_usize;
-    for inclusion in &model.inclusions {
-        let hidden = inclusion
-            .members
-            .iter()
-            .filter(|member| member.nested())
-            .filter(|member| {
-                member.hidden
-                    || model
-                        .active_configuration()
-                        .is_some_and(|configuration| configuration.hidden.contains(&member.id))
-            })
-            .count();
-        if hidden > 0 {
-            nested.push(inclusion.id);
-            total += hidden;
-        }
-    }
-    if !nested.is_empty() {
-        losses.push(AlibreLossCode::AssemblyNestedStateUnread.note(format!(
-            "{} inclusion(s) hide {total} component(s) of their subassembly: {}; the occurrence \
-             carries no per-instance state of nested occurrences",
-            nested.len(),
-            numbers(&nested)
+             a subassembly); the inclusion has no GUID through which the occurrence can reference a native record"
         )));
     }
     losses
@@ -542,6 +567,49 @@ struct Opened<'a> {
     id: String,
     name: String,
     view: View<'a>,
+}
+
+/// The largest linear and the largest angular tolerance of `stated`.
+fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
+    stated
+        .iter()
+        .map(|(_, tolerances)| *tolerances)
+        .reduce(|largest, next| Tolerances {
+            linear: if next.linear.get() > largest.linear.get() {
+                next.linear
+            } else {
+                largest.linear
+            },
+            angular: if next.angular.get() > largest.angular.get() {
+                next.angular
+            } else {
+                largest.angular
+            },
+        })
+}
+
+/// States the document tolerances of the assembly, which stores none of its
+/// own: the largest that a component states. A component that states a
+/// tighter value is reported.
+fn state_tolerances(build: &mut Build) {
+    let Some(largest) = largest_tolerances(&build.tolerances) else {
+        return;
+    };
+    build.ir.tolerances = largest;
+    for (file, tolerances) in &build.tolerances {
+        if *tolerances != largest {
+            build
+                .losses
+                .push(AlibreLossCode::AssemblyMemberToleranceUnmerged.note(format!(
+                    "component {file}: states the document tolerances linear {} mm and angular {} rad; \
+                     the assembly states the largest of its components, linear {} mm and angular {} rad",
+                    tolerances.linear.get(),
+                    tolerances.angular.get(),
+                    largest.linear.get(),
+                    largest.angular.get()
+                )));
+        }
+    }
 }
 
 /// Whether a reason says that the file does not exist.
@@ -615,6 +683,7 @@ fn component(
             decoded,
             datums,
             split,
+            members,
         } => {
             let scope = format!("m{}", next(&mut build.scopes)?);
             let mut document = reference.clone();
@@ -644,25 +713,18 @@ fn component(
                     }
                     loss
                 }));
-            if let Some(tolerances) = merged.tolerances_left_out {
-                build
-                    .losses
-                    .push(AlibreLossCode::AssemblyMemberToleranceUnmerged.note(format!(
-                        "component {file}: states the document tolerances linear {} mm and angular {} rad; \
-                         the assembly keeps linear {} mm and angular {} rad",
-                        tolerances.linear.get(),
-                        tolerances.angular.get(),
-                        build.ir.tolerances.linear.get(),
-                        build.ir.tolerances.angular.get()
-                    )));
+            if let Some(tolerances) = merged.tolerances {
+                build.tolerances.push((file.to_owned(), tolerances));
             }
-            if merged.design_left_out {
-                build
-                    .losses
-                    .push(AlibreLossCode::AssemblyMemberDesignUnmerged.note(format!(
-                    "component {file}: design records of the file are not merged into the assembly"
-                )));
+            let mut nested = BTreeMap::new();
+            for (guid, occurrence) in members {
+                if let Some(id) = crate::merge::scoped(&scope, occurrence.as_str())
+                    .and_then(|id| OccurrenceId::mint(id).ok())
+                {
+                    nested.insert(guid, id);
+                }
             }
+            build.nested.insert(merged.definition.clone(), nested);
             build.datums.insert(merged.definition.clone(), datums);
             build.split.insert(merged.definition.clone(), split);
             merged.definition
@@ -695,6 +757,8 @@ enum Loaded<'a> {
         decoded: Box<Decoded>,
         datums: Datums,
         split: BTreeSet<String>,
+        /// The occurrences of a subassembly by member GUID; empty for a part.
+        members: BTreeMap<String, OccurrenceId>,
     },
     Absent,
 }
@@ -746,6 +810,7 @@ fn load<'a>(
     }
     let _depth = ctx.enter_nested("decode Alibre component")?;
     expansion.stack.push(opened.id.clone());
+    expansion.members = None;
     let result = decode_file(
         ctx,
         opened.view,
@@ -761,6 +826,7 @@ fn load<'a>(
             decoded,
             datums,
             split,
+            members: expansion.members.take().unwrap_or_default(),
         }),
         Ok(FileDecode::OtherDocument(actual)) => {
             losses.push(AlibreLossCode::AssemblyMemberDocumentMismatch.note(format!(
@@ -867,6 +933,7 @@ fn place(
         member.hidden
             || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
     });
+    let known = build.nested.get(&prototype).cloned().unwrap_or_default();
     let file = stem(&inclusion.path);
     let counter = build.ordinals.entry(file.to_ascii_lowercase()).or_insert(1);
     let ordinal = next(counter)?;
@@ -878,6 +945,18 @@ fn place(
             .map_err(CodecError::malformed)?;
         let mut fields = serde_json::Map::new();
         fields.insert("guid".to_owned(), serde_json::Value::String(guid.clone()));
+        fields.insert(
+            "members".to_owned(),
+            cadmpeg_core::json!(inclusion
+                .members
+                .iter()
+                .map(|member| cadmpeg_core::json!({
+                    "record": member.id,
+                    "guid": member.guid,
+                    "target": member.target,
+                }))
+                .collect::<Vec<_>>()),
+        );
         let record = cadmpeg_ir::NativeRecord::new(id.clone(), fields)?;
         build
             .ir
@@ -889,6 +968,21 @@ fn place(
             .push(record);
         occurrence.native_ref = Some(id);
     }
+    // A hidden member that names a member of the subassembly hides the nested
+    // occurrence of that member.
+    let mut unread = 0_usize;
+    for member in inclusion.members.iter().filter(|member| member.nested()) {
+        if !hides(configuration, member) {
+            continue;
+        }
+        match answered(&known, member) {
+            Some(target) => occurrence.overrides.push(nested_visibility(target, false)),
+            None => unread += 1,
+        }
+    }
+    if unread > 0 {
+        build.nested_unread.insert(inclusion.id, unread);
+    }
     // An inclusion without a member of its own states no hidden flag.
     occurrence.visible = evidence.then_some(!hidden);
     occurrence.suppressed =
@@ -897,7 +991,41 @@ fn place(
     if inclusion.anchored {
         build.grounded.insert(id.clone());
     }
+    if inclusion.flexible {
+        build.flexible.insert(id.clone());
+    }
     Ok(id)
+}
+
+/// Whether a member is hidden, by its own flag or by the list of a
+/// configuration.
+fn hides(configuration: Option<&assembly::Configuration>, member: &assembly::Member) -> bool {
+    member.hidden
+        || configuration.is_some_and(|configuration| configuration.hidden.contains(&member.id))
+}
+
+/// The nested occurrence that a member names, among the occurrences of its
+/// subassembly by member GUID.
+fn answered<'k>(
+    known: &'k BTreeMap<String, OccurrenceId>,
+    member: &assembly::Member,
+) -> Option<&'k OccurrenceId> {
+    known.get(&member.target.as_ref()?.to_ascii_uppercase())
+}
+
+/// The visible state of the occurrence below an occurrence that `target`
+/// names, a direct occurrence of the subassembly.
+fn nested_visibility(target: &OccurrenceId, visible: bool) -> NestedOverride {
+    NestedOverride {
+        path: OccurrencePath(vec![PathStep {
+            occurrence: StepRef::Occurrence(target.clone()),
+            configuration: None,
+        }]),
+        transform: None,
+        suppressed: None,
+        visible: Some(visible),
+        representation: None,
+    }
 }
 
 /// One operand of a mate, resolved to a datum of its component.
@@ -1089,6 +1217,7 @@ fn connector(
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     let selection = Selection {
         at: Anchor::Current,
@@ -1175,30 +1304,29 @@ fn mate(
     };
     let (kind, alignment) = match constraint.kind {
         MateKind::Concentric => {
-            if let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) {
-                // The axes of a concentric mate coincide in the placements of
-                // the file: parallel, and the second origin on the first axis.
-                let apart = [
-                    origin1[0] - origin0[0],
-                    origin1[1] - origin0[1],
-                    origin1[2] - origin0[2],
-                ];
-                let along = dot(apart, z0);
-                let off = norm([
-                    apart[0] - along * z0[0],
-                    apart[1] - along * z0[1],
-                    apart[2] - along * z0[2],
-                ]);
-                if !near(dot(z0, z1).abs(), 1.0) {
-                    return Err(
-                        "the axes are not parallel in the placements of the file".to_owned()
-                    );
-                }
-                if !near(off, 0.0) {
-                    return Err(format!(
-                        "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
-                    ));
-                }
+            let (Some((origin0, z0)), Some((origin1, z1))) = (first.world, second.world) else {
+                return Err("an occurrence has no rigid placement to state the axes in".to_owned());
+            };
+            // The axes of a concentric mate coincide in the placements of
+            // the file: parallel, and the second origin on the first axis.
+            let apart = [
+                origin1[0] - origin0[0],
+                origin1[1] - origin0[1],
+                origin1[2] - origin0[2],
+            ];
+            let along = dot(apart, z0);
+            let off = norm([
+                apart[0] - along * z0[0],
+                apart[1] - along * z0[1],
+                apart[2] - along * z0[2],
+            ]);
+            if !near(dot(z0, z1).abs(), 1.0) {
+                return Err("the axes are not parallel in the placements of the file".to_owned());
+            }
+            if !near(off, 0.0) {
+                return Err(format!(
+                    "the placements of the file put the axes {off} mm apart, and a concentric mate holds them together"
+                ));
             }
             (JointKind::Concentric, None)
         }
@@ -1285,7 +1413,16 @@ fn mate(
                 connectors: [first.connector, second.connector],
                 kind,
                 alignment,
-                native_options: NativeOptions::new(),
+                native_options: NativeOptions::from([(
+                    cadmpeg_ir::codec_name!("alibre:mate-logicals"),
+                    NativeOption::List(
+                        constraint
+                            .flags
+                            .iter()
+                            .map(|flag| NativeOption::Bool(Dimension::Literal(*flag)))
+                            .collect(),
+                    ),
+                )]),
                 source_settings: NativeOptions::new(),
             })),
             assembly: None,
@@ -1309,21 +1446,34 @@ fn describe(constraint: &Constraint) -> String {
     }
 }
 
-/// The loss for the attributes of the constraints that no joint carries.
+/// The loss for the constraints that state fields other than the values of
+/// their class, which no joint carries.
 fn field_loss(constraints: &[Constraint]) -> Option<LossNote> {
-    let first = constraints.first()?;
-    let flags = first
-        .flags
+    let deviating = constraints
         .iter()
-        .map(|flag| if *flag { 'T' } else { 'F' })
-        .collect::<String>();
+        .filter(|constraint| !constraint.deviations.is_empty())
+        .collect::<Vec<_>>();
+    if deviating.is_empty() {
+        return None;
+    }
+    let shown = deviating
+        .iter()
+        .take(MAX_LOSS_EXAMPLES)
+        .map(|constraint| {
+            format!(
+                "#{} {:?} states {}",
+                constraint.id,
+                constraint.name,
+                constraint.deviations.join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
     Some(AlibreLossCode::AssemblyConstraintFieldUnmapped.note(format!(
-        "{} constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate \
-         operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; \
-         #{} {:?} states the logicals {flags}",
+        "{} of {} constraint(s) state fields that differ from the values of their class and that no joint carries: {shown}{}",
+        deviating.len(),
         constraints.len(),
-        first.id,
-        first.name
+        more(deviating.len())
     )))
 }
 
@@ -1419,6 +1569,7 @@ fn configure(
     build: &mut Build,
     model: &Assembly,
     owned: &[OccurrenceId],
+    prototypes: &[ProductDefinitionId],
     root: &ProductDefinitionId,
 ) -> Option<ConfigurationId> {
     let active = model.active?;
@@ -1431,7 +1582,9 @@ fn configure(
     for (at, configuration) in model.configurations.iter().enumerate() {
         let mut overrides = Overrides::default();
         if at != active {
-            for (inclusion, occurrence) in model.inclusions.iter().zip(owned) {
+            for ((inclusion, occurrence), prototype) in
+                model.inclusions.iter().zip(owned).zip(prototypes)
+            {
                 let (suppressed, visible) = state(configuration, inclusion);
                 let (base_suppressed, base_visible) = state(base, inclusion);
                 let suppressed = (suppressed != base_suppressed).then_some(suppressed);
@@ -1440,7 +1593,35 @@ fn configure(
                 } else {
                     visible
                 };
-                if suppressed.is_some() || visible.is_some() {
+                // The occurrence states the flag of the inclusion; a
+                // configuration that lists another state overrides it.
+                let flexible = configuration
+                    .flexible
+                    .as_ref()
+                    .map(|listed| listed.contains(&inclusion.id))
+                    .filter(|listed| *listed != inclusion.flexible);
+                let known = build.nested.get(prototype).cloned().unwrap_or_default();
+                let mut nested = Vec::new();
+                let mut unread = 0_usize;
+                for member in inclusion.members.iter().filter(|member| member.nested()) {
+                    let hidden = hides(Some(configuration), member);
+                    if hidden == hides(Some(base), member) {
+                        continue;
+                    }
+                    match answered(&known, member) {
+                        Some(target) => nested.push(nested_visibility(target, !hidden)),
+                        None => unread += 1,
+                    }
+                }
+                if unread > 0 {
+                    let count = build.nested_unread.entry(inclusion.id).or_default();
+                    *count = (*count).max(unread);
+                }
+                if suppressed.is_some()
+                    || visible.is_some()
+                    || flexible.is_some()
+                    || !nested.is_empty()
+                {
                     overrides.occurrences.insert(
                         occurrence.clone(),
                         OccurrenceOverride {
@@ -1451,8 +1632,8 @@ fn configure(
                             configuration: None,
                             prototype: None,
                             grounded: None,
-                            flexible: None,
-                            nested: Vec::new(),
+                            flexible,
+                            nested,
                         },
                     );
                 }
@@ -1684,5 +1865,21 @@ mod tests {
             1.0,
         ));
         assert!(third.is_err());
+    }
+
+    #[test]
+    fn the_largest_linear_and_angular_tolerance_of_the_components_apply() {
+        let stated = |linear, angular| {
+            (
+                "part".to_owned(),
+                cadmpeg_ir::units::Tolerances::new(linear, angular)
+                    .expect("positive finite tolerances"),
+            )
+        };
+        assert_eq!(super::largest_tolerances(&[]), None);
+        assert_eq!(
+            super::largest_tolerances(&[stated(1.0e-5, 1.0e-12), stated(1.0e-7, 1.0e-10)]),
+            Some(stated(1.0e-5, 1.0e-10).1)
+        );
     }
 }

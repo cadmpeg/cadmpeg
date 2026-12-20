@@ -59,120 +59,13 @@ use super::meta::{
     stream_types_by_class_tag,
 };
 
+#[cfg(test)]
+use crate::metastream::indexed_record_offsets;
+use crate::metastream::{
+    indexed_record_header_at, next_indexed_record_offset, IndexedRecordHeader, IndexedRecordOffsets,
+};
+
 const EPS_SKETCH_DECODE_LINE_COMPONENTS_E12: f64 = 1.0e-12;
-
-/// Compact raw indexed-record header stored without allocating a `String` tag.
-#[derive(Clone, Copy)]
-pub(crate) struct RawIndexedRecordHeader {
-    pub(crate) offset: usize,
-    pub(crate) record_index: u32,
-    pub(crate) class_tag: [u8; 3],
-}
-
-impl RawIndexedRecordHeader {
-    pub(crate) fn design_class_tag(&self) -> Option<crate::records::references::DesignClassTag> {
-        let s = std::str::from_utf8(&self.class_tag).ok()?;
-        crate::records::references::DesignClassTag::try_from(s.to_owned()).ok()
-    }
-}
-
-/// Byte offsets of every indexed-record header in one `BulkStream`, grouped by
-/// the record index carried at header offset seven.
-pub(crate) struct IndexedRecordOffsets {
-    headers: Vec<RawIndexedRecordHeader>,
-    by_record_index: HashMap<u32, Vec<usize>>,
-}
-
-impl IndexedRecordOffsets {
-    /// Index every exact indexed-record header in `bytes` in one forward pass.
-    pub(crate) fn build(bytes: &[u8]) -> Self {
-        let mut headers = Vec::new();
-        let mut by_record_index = HashMap::<u32, Vec<usize>>::new();
-        for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
-            let Some(header) = raw_indexed_record_header_at(bytes, at) else {
-                continue;
-            };
-            by_record_index
-                .entry(header.record_index)
-                .or_default()
-                .push(header.offset);
-            headers.push(header);
-        }
-        Self {
-            headers,
-            by_record_index,
-        }
-    }
-
-    /// Ascending raw indexed-record headers in stream byte order.
-    pub(in crate::design) fn headers(&self) -> &[RawIndexedRecordHeader] {
-        &self.headers
-    }
-
-    /// Whether any indexed header carries `record_index`.
-    pub(in crate::design) fn contains_index(&self, record_index: u32) -> bool {
-        self.by_record_index.contains_key(&record_index)
-    }
-
-    /// Ascending header offsets carrying `record_index`.
-    pub(in crate::design) fn offsets(&self, record_index: u32) -> &[usize] {
-        self.by_record_index
-            .get(&record_index)
-            .map_or(&[], Vec::as_slice)
-    }
-
-    /// Record indexes and their ascending header offsets, in ascending record
-    /// index order, so that output built from them does not vary between runs.
-    pub(in crate::design) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
-        let mut records = self
-            .by_record_index
-            .iter()
-            .map(|(record_index, offsets)| (*record_index, offsets.as_slice()))
-            .collect::<Vec<_>>();
-        records.sort_unstable_by_key(|(record_index, _)| *record_index);
-        records.into_iter()
-    }
-
-    /// The first header at or after `position` that carries `record_index`.
-    pub(super) fn first_at_or_after(&self, position: usize, record_index: u32) -> Option<usize> {
-        let offsets = self.offsets(record_index);
-        offsets
-            .get(offsets.partition_point(|offset| *offset < position))
-            .copied()
-    }
-
-    /// The first indexed header at or after `position`.
-    pub(in crate::design) fn next_header(&self, position: usize) -> Option<RawIndexedRecordHeader> {
-        let idx = self
-            .headers
-            .partition_point(|header| header.offset < position);
-        self.headers.get(idx).copied()
-    }
-
-    /// The byte offset of the first indexed header at or after `position`.
-    pub(in crate::design) fn next_offset(&self, position: usize) -> Option<usize> {
-        self.next_header(position).map(|header| header.offset)
-    }
-
-    /// The exact raw indexed header starting at `offset`, if present.
-    pub(in crate::design) fn header_at(&self, offset: usize) -> Option<RawIndexedRecordHeader> {
-        self.headers
-            .binary_search_by_key(&offset, |header| header.offset)
-            .ok()
-            .map(|idx| self.headers[idx])
-    }
-
-    /// Consecutive header offsets carrying `record_index`, each pair delimiting
-    /// one frame of that record.
-    pub(in crate::design) fn frames(
-        &self,
-        record_index: u32,
-    ) -> impl Iterator<Item = (usize, usize)> + '_ {
-        self.offsets(record_index)
-            .windows(2)
-            .map(|pair| (pair[0], pair[1]))
-    }
-}
 
 fn entity_meta_scope(bulk_scope: &str) -> Option<String> {
     let prefix = bulk_scope.strip_suffix("BulkStream.dat")?;
@@ -227,10 +120,20 @@ pub(crate) fn decode_sketch_placements(
             )?
         {
             if visibilities.contains_key(&(key.as_str(), entity_suffix)) {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design stream {} repeats sketch visibility for entity {entity_suffix}",
-                    entry.name
-                )));
+                super::record::recover::<()>(
+                    Err(crate::design::text::malformed_design(format_args!(
+                        "F3D Design stream {} repeats sketch visibility for entity {entity_suffix}",
+                        entry.name
+                    ))),
+                    losses,
+                    Cause::Unreadable,
+                    DesignRecord::entity(&entry.name, entity_suffix),
+                    format_args!(
+                        "Sketch container visibility record {entity_suffix} in {}",
+                        entry.name
+                    ),
+                )?;
+                continue;
             }
 
             visibilities.insert((key.as_str(), entity_suffix), visibility);
@@ -2070,7 +1973,7 @@ fn decode_headers_for_indices(
         if out.len() == first {
             continue;
         }
-        if let Some(frames) = scan.design_primary_frames(&entry.name)? {
+        if let Some(frames) = super::meta::scan_cached_primary_frames(scan, &entry.name)? {
             let mut by_index: HashMap<u32, &super::meta::CachedDesignPrimaryFrame> = HashMap::new();
             for frame in frames.iter() {
                 if let Ok(index) = u32::try_from(frame.entity_id) {
@@ -3778,7 +3681,7 @@ impl DecodedSketchPoint {
     }
 }
 
-fn take_local_sketch_reference<'a>(
+pub(super) fn take_local_sketch_reference<'a>(
     payload: &'a [u8],
     cursor: &mut usize,
 ) -> Option<(u32, Option<&'a str>)> {
@@ -4548,6 +4451,9 @@ const SKETCH_ELLIPSE_TYPE: (&str, u32, &str) =
     ("FF23079A-D99C-47AB-940E-2F4E18F022AB", 2, "Geometry");
 const SKETCH_TEXT_FRAME_LINE_TYPE_GUID: &str = "16DEFC4D-1816-4FB0-8E39-9BDA23954248";
 const SKETCH_CONIC_TYPE: (&str, u32, &str) = ("111A78C2-801B-4D1D-B92D-05E2B34D991F", 1, "MSketch");
+/// Base type of the sketch line, the circular curve, and the conic.
+const SKETCH_CURVE_BASE_TYPE: (&str, u32, &str) =
+    ("9FF71F46-205F-484B-A2B5-A245D0D8FE33", 9, "Geometry");
 
 /// Geometry grammar selected by a sketch curve's stable type identity and
 /// record version. Dynamic class tags are segment-local table ordinals and do
@@ -4624,8 +4530,8 @@ fn decode_sketch_curve_identities_with_frames(
     let mut conics = 0usize;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
-    let mut fixed_tails = 0usize;
     let mut ellipses = 0usize;
+    let mut unread_fixed_tails = 0usize;
     let mut out = Vec::new();
     for frame in frames {
         let payload = &bytes[frame.start..frame.end];
@@ -4683,16 +4589,18 @@ fn decode_sketch_curve_identities_with_frames(
         } else {
             None
         };
-        let (geometry, geometry_offset, planar_z_noise) = parsed_geometry.map_or(
+        let (geometry, geometry_offset, tail_payload_len, planar_z_noise) = parsed_geometry.map_or(
             (
                 None,
                 unread_geometry_offset(payload, geometry_shift, curve_class),
+                PLANAR_ANALYTIC_PAYLOAD_LEN,
                 None,
             ),
             |parsed| {
                 (
                     Some(parsed.geometry),
                     parsed.geometry_offset,
+                    parsed.tail_payload_len,
                     parsed.planar_z_noise,
                 )
             },
@@ -4706,13 +4614,11 @@ fn decode_sketch_curve_identities_with_frames(
                     SketchCurveGeometry::Line { .. } | SketchCurveGeometry::Arc { .. }
                 )
             })
-            .and_then(|_| planar_curve_tail(payload, geometry_offset));
-        conics += usize::from(matches!(geometry, Some(SketchCurveGeometry::Conic { .. })));
+            .and_then(|_| {
+                planar_curve_tail_for_payload(payload, geometry_offset, tail_payload_len)
+            });
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
-        }
-        if planar_tail.is_some_and(|tail| tail.fixed) {
-            fixed_tails += 1;
         }
         let elliptical_construction = geometry
             .as_ref()
@@ -4720,6 +4626,13 @@ fn decode_sketch_curve_identities_with_frames(
             .map(|_| elliptical_curve_construction(payload, geometry_offset));
         if elliptical_construction == Some(None) {
             ellipses += 1;
+        }
+        let conic_construction = geometry
+            .as_ref()
+            .filter(|geometry| matches!(geometry, SketchCurveGeometry::Conic { .. }))
+            .map(|_| conic_curve_construction(bytes, meta, frame));
+        if conic_construction == Some(None) {
+            conics += 1;
         }
         let tail_marker = planar_tail.map(|tail| tail.marker);
         let analytic = match geometry.as_ref() {
@@ -4747,12 +4660,25 @@ fn decode_sketch_curve_identities_with_frames(
             Some(SketchCurveGeometry::Ellipse { .. } | SketchCurveGeometry::Nurbs { .. })
             | None => false,
         };
-        let construction = elliptical_construction.unwrap_or_else(|| {
-            analytic
-                .then_some(planar_tail)
-                .flatten()
-                .and_then(|tail| tail.construction)
-        });
+        let construction = elliptical_construction
+            .or(conic_construction)
+            .unwrap_or_else(|| planar_tail.and_then(|tail| tail.construction));
+        let unit_line = analytic && matches!(geometry, Some(SketchCurveGeometry::Line { .. }));
+        let fixed = planar_tail.and_then(|tail| tail.fixed);
+        if !unit_line && fixed == Some(true) {
+            unread_fixed_tails += 1;
+        }
+        let Some(geometry_offset) = super::record::recover_frame(
+            u32::try_from(geometry_offset)
+                .map_err(|_| CodecError::malformed("f3d sketch curve geometry offset exceeds u32")),
+            given_up,
+            Cause::Unreadable,
+            RecordFrame::new(stream, frame.start, frame.end),
+            format_args!("Sketch curve record {record_index} in {stream}"),
+        )?
+        else {
+            continue;
+        };
         let backlink = trailing_sketch_owner_reference(payload)
             .and_then(|target| SketchBacklink::resolve(&groups, record_index, target));
         if backlink.is_some_and(|backlink| backlink.unlisted) {
@@ -4769,9 +4695,7 @@ fn decode_sketch_curve_identities_with_frames(
             geometry_group: backlink.and_then(|backlink| backlink.geometry_group),
             class_tag: frame.class_tag.clone(),
             byte_offset: u64_from_index(frame.start),
-            geometry_offset: u32::try_from(geometry_offset).map_err(|_| {
-                CodecError::malformed("f3d sketch curve geometry offset exceeds u32")
-            })?,
+            geometry_offset,
             entity_genesis,
             primary_id,
             secondary_id,
@@ -4779,12 +4703,19 @@ fn decode_sketch_curve_identities_with_frames(
             planar_z_noise,
             tail_marker,
             construction,
+            fixed: fixed.filter(|_| unit_line),
         });
     }
     push_unlisted_group_member_loss(losses, stream, "curve", &unlisted);
     if ellipses != 0 {
         losses.push(F3dLossCode::SketchEllipseConstructionAssumed.note(format!(
             "{ellipses} elliptical sketch curve(s) in {stream} do not store the complete tail form that f3d.md §3.1 gives; each is read as profile geometry."
+        )));
+    }
+    if unread_fixed_tails != 0 {
+        let scope = ids::native_scope(stream);
+        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
+            "{unread_fixed_tails} planar sketch curve(s) in {scope} store `1` in the third pad byte after two point references, as a fixed line does, but are not lines that store a unit auxiliary normal; the reader emits no Fixed relation for them."
         )));
     }
     if short_tails != 0 {
@@ -4795,14 +4726,9 @@ fn decode_sketch_curve_identities_with_frames(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
         )));
     }
-    if fixed_tails != 0 {
-        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
-            "{fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, as a fixed line does; the reader emits no Fixed relation for them."
-        )));
-    }
     if conics != 0 {
         losses.push(F3dLossCode::SketchConicConstructionAssumed.note(format!(
-            "{conics} conic sketch curve(s) in {stream} keep their construction state unread; each is read as profile geometry."
+            "{conics} conic sketch curve(s) in {stream} do not end with the nested sketch-curve sequence in the form that DR-1243 gives, so they keep their construction state unread and each is read as profile geometry."
         )));
     }
     Ok(out)
@@ -4982,8 +4908,16 @@ pub(crate) fn decode_sketch_surfaces(
                 continue;
             };
             let payload = &bytes[record_at..];
-            let Some(surface) = super::record::recover(
-                parse_sketch_surface(payload, record_at),
+            let Some((surface, class_tag)) = super::record::recover(
+                parse_sketch_surface(payload, record_at).and_then(|surface| {
+                    surface
+                        .map(|surface| {
+                            crate::design::decode::text::class_tag_from_view(class_tag)
+                                .map_err(CodecError::Malformed)
+                                .map(|class_tag| (surface, class_tag))
+                        })
+                        .transpose()
+                }),
                 losses,
                 Cause::Undecoded,
                 DesignRecord::entity(&entry.name, record_index).at(record_at),
@@ -4997,8 +4931,7 @@ pub(crate) fn decode_sketch_surfaces(
                 id: ids::native_sketch_surface_id(&entry.name, record_at),
                 record_index,
                 owner_reference: None,
-                class_tag: crate::design::decode::text::class_tag_from_view(class_tag)
-                    .map_err(CodecError::Malformed)?,
+                class_tag,
                 byte_offset: u64_from_index(record_at),
                 entity_genesis: surface.entity_genesis,
                 persistent_id: surface.persistent_id,
@@ -5279,8 +5212,9 @@ pub(crate) struct PlanarCurveTail {
     pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
-    /// The third pad byte after two references is `1`, which a fixed line stores.
-    pub(crate) fixed: bool,
+    /// Whether the third pad byte after two references is `1`, which a fixed
+    /// line stores; `None` for one or three references.
+    pub(crate) fixed: Option<bool>,
 }
 
 /// Read the planar analytic tail that follows the payload at
@@ -5289,8 +5223,17 @@ pub(crate) struct PlanarCurveTail {
 /// three or two opaque bytes, the marker, the u32 lane, and the construction
 /// flag. The two-byte form has a u32 lane of `0` or `1` and a flag byte of
 /// `1`. `None` for a tail of another shape.
+#[cfg(test)]
 pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Option<PlanarCurveTail> {
-    let start = geometry_offset.checked_add(PLANAR_ANALYTIC_PAYLOAD_LEN)?;
+    planar_curve_tail_for_payload(payload, geometry_offset, PLANAR_ANALYTIC_PAYLOAD_LEN)
+}
+
+fn planar_curve_tail_for_payload(
+    payload: &[u8],
+    geometry_offset: usize,
+    payload_len: usize,
+) -> Option<PlanarCurveTail> {
+    let start = geometry_offset.checked_add(payload_len)?;
     let end = start
         .checked_add(PLANAR_TAIL_WINDOW_LEN)?
         .min(payload.len());
@@ -5306,12 +5249,12 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     }
     let pad = if references == 1 { 5 } else { 3 };
     let pad_bytes = tail.get(cursor..cursor + pad)?;
-    let (zeros, fixed) = if references == 2 {
-        (&pad_bytes[..2], pad_bytes[2])
+    let (centerline, zeros, fixed) = if references == 2 {
+        (pad_bytes[0], &pad_bytes[1..2], pad_bytes[2])
     } else {
-        (pad_bytes, 0)
+        (0, pad_bytes, 0)
     };
-    if zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
+    if centerline > 1 || zeros.iter().any(|&byte| byte != 0) || fixed > 1 {
         return None;
     }
     let fields = cursor + pad;
@@ -5320,9 +5263,9 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     if let Some(lane) = short_lane {
         return Some(PlanarCurveTail {
             marker: *tail.get(fields + 2)?,
-            construction: Some(lane == 1),
+            construction: Some(lane == 1 || centerline == 1),
             short: true,
-            fixed: fixed == 1,
+            fixed: (references == 2).then_some(fixed == 1),
         });
     }
     Some(PlanarCurveTail {
@@ -5330,12 +5273,12 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
         construction: View::u32_le_at(tail, fields + 4)
             .zip(tail.get(fields + 8).copied())
             .and_then(|(lane, flag)| match (lane, flag) {
-                (0, 1) | (1, 0) => Some(false),
+                (0, 1) | (1, 0) => Some(centerline == 1),
                 (1, 1) => Some(true),
                 _ => None,
             }),
         short: false,
-        fixed: fixed == 1,
+        fixed: (references == 2).then_some(fixed == 1),
     })
 }
 
@@ -5376,9 +5319,68 @@ pub(crate) fn elliptical_curve_construction(
     }
 }
 
+/// Whether the conic in `frame` is construction geometry. The frame ends with
+/// a nested class-member sequence of the sketch-curve base type: the indexed
+/// header with the conic's record index, eight zero bytes, the 42-byte curve
+/// tail of a sketch curve with two point references, and the marked sketch
+/// container reference. The reader admits that sequence with zero pad bytes,
+/// curve and reference flags `0`, the stated values of the tail's other
+/// fields, and a construction flag of `0` or `1`; flag `1` marks construction
+/// geometry. `None` for a frame of another shape.
+fn conic_curve_construction(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+    frame: &super::meta::DesignPrimaryFrame<'_>,
+) -> Option<bool> {
+    use crate::layout::sketch_conic_curve_members_head as head;
+    use crate::layout::sketch_item_curve_tail_points as tail;
+
+    if frame.member_end >= frame.end {
+        return None;
+    }
+    let class_tag =
+        super::meta::record_header_class_tag(bytes, frame.member_end, frame.end, frame.entity_id)?;
+    let (_, base_type) = super::meta::dynamic_type(meta, &class_tag)?;
+    if !base_type
+        .type_guid
+        .as_str()
+        .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE.0)
+        || base_type.version != SKETCH_CURVE_BASE_TYPE.1
+        || base_type.module != SKETCH_CURVE_BASE_TYPE.2
+    {
+        return None;
+    }
+    let members = bytes.get(frame.member_end..frame.end)?;
+    let tail_fields = members.get(head::LEN..head::LEN + tail::LEN)?;
+    let container = members.get(head::LEN + tail::LEN..)?;
+    let zero = |run: Option<&[u8]>| run.is_some_and(|run| run.iter().all(|byte| *byte == 0));
+    if !zero(members.get(head::ZERO_RUN..head::LEN))
+        || !zero(tail_fields.get(tail::PAD..tail::CURVE_FLAG_A))
+        || tail_fields.get(tail::CURVE_FLAG_A) != Some(&0)
+        || tail_fields.get(tail::REFERENCE_FLAG_B) != Some(&0)
+        || !zero(tail_fields.get(tail::ZERO_PAIR..tail::CONSTRUCTION_FLAG))
+        || tail_fields.get(tail::MARKER) != Some(&tail::MARKER_VALUE)
+        || !zero(tail_fields.get(tail::ZERO_RUN_4..tail::PROJECTED_MARKER))
+        || tail_fields.get(tail::PROJECTED_MARKER) != Some(&1)
+        || View::f32_le_at(tail_fields, tail::SCALE_A) != Some(tail::SCALE_A_VALUE)
+        || View::f32_le_at(tail_fields, tail::SCALE_B) != Some(tail::SCALE_B_VALUE)
+        || !zero(tail_fields.get(tail::ZERO_RUN_5..))
+        || !marked_u32(container, 0).is_some_and(|(sketch_container, after)| {
+            sketch_container != 0 && container.get(after..) == Some(&[0; 6][..])
+        })
+    {
+        return None;
+    }
+    match View::u32_le_at(tail_fields, tail::CONSTRUCTION_FLAG)? {
+        flag @ (0 | 1) => Some(flag == 1),
+        _ => None,
+    }
+}
+
 struct DecodedSketchCurveGeometry {
     geometry: SketchCurveGeometry,
     geometry_offset: usize,
+    tail_payload_len: usize,
     planar_z_noise: Option<[f64; 3]>,
 }
 
@@ -5392,11 +5394,13 @@ fn decode_sketch_curve_geometry(
     let Some(geometry_payload) = payload.get(geometry_shift..) else {
         return Ok(None);
     };
+    let mut tail_payload_len = PLANAR_ANALYTIC_PAYLOAD_LEN;
     let mut planar_z_noise = None;
     let decoded = match class {
         SketchCurveClass::Line => {
             if let Some((geometry, form)) = decode_line_family(geometry_payload, record_at)? {
                 if form == COMPACT_PLANAR_LINE_VALUES {
+                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(geometry_payload);
                 }
                 Some((geometry, 133))
@@ -5406,6 +5410,7 @@ fn decode_sketch_curve_geometry(
                     .as_ref()
                     .is_some_and(|(_, form)| *form == COMPACT_PLANAR_LINE_VALUES)
                 {
+                    tail_payload_len = COMPACT_PLANAR_LINE_VALUES * 8;
                     planar_z_noise = compact_planar_line_z_noise(referenced);
                 }
                 decoded.map(|(geometry, _)| (geometry, 11 + 133))
@@ -5455,6 +5460,7 @@ fn decode_sketch_curve_geometry(
         decoded.map(|(geometry, offset)| DecodedSketchCurveGeometry {
             geometry,
             geometry_offset: geometry_shift + offset,
+            tail_payload_len,
             planar_z_noise,
         }),
     )
@@ -5772,51 +5778,78 @@ fn decode_conic(
     Ok(SketchCurveGeometry::conic_from_parts(rho, geometry).ok())
 }
 
+#[derive(Clone, Copy)]
+enum NurbsReferenceRunLayout {
+    PlainFour,
+    TypedFour,
+    PlainTwo,
+}
+
 fn decode_legacy_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
-    decode_reference_run_sketch_nurbs(payload, record_at, false)
-        .or_else(|| decode_reference_run_sketch_nurbs(payload, record_at, true))
+    decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainFour)
+        .or_else(|| {
+            decode_reference_run_sketch_nurbs(
+                payload,
+                record_at,
+                NurbsReferenceRunLayout::TypedFour,
+            )
+        })
+        .or_else(|| {
+            decode_reference_run_sketch_nurbs(payload, record_at, NurbsReferenceRunLayout::PlainTwo)
+        })
 }
 
-/// Bytes the four typed local references add over the four plain ones in the
-/// NURBS reference run: each is 40 bytes longer.
-const TYPED_REFERENCE_RUN_EXTRA: usize = 4 * (51 - 11);
-
-/// Decode the NURBS record whose four local references precede the degree.
-/// The references are all plain (eleven bytes) or all typed (51 bytes). The
-/// fifth byte after the fit tolerance is `01` in the typed form and zero in
-/// the plain form.
+/// Decode the NURBS record whose local references precede the degree:
+/// - `PlainFour`: four 11-byte references, `second - 1 == 0`.
+/// - `TypedFour`: four 51-byte references, `second - 1 == 1`.
+/// - `PlainTwo`: two 11-byte references, `second - 1 == 1`, followed by `00 00`.
 fn decode_reference_run_sketch_nurbs(
     payload: &[u8],
     record_at: usize,
-    typed: bool,
+    layout: NurbsReferenceRunLayout,
 ) -> Option<Result<(SketchCurveGeometry, usize), CodecError>> {
     let base = 133usize;
     let carrier = View::u64_le_at(payload, base)?;
     let carrier_reference = (carrier != u64::MAX).then_some(carrier);
-    let (reference_len, shift) = if typed {
-        (51, TYPED_REFERENCE_RUN_EXTRA)
-    } else {
-        (11, 0)
+    let (reference_len, typed) = match layout {
+        NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::PlainTwo => (11, false),
+        NurbsReferenceRunLayout::TypedFour => (51, true),
     };
-    // Offsets of the four references, the fit tolerance and the flags.
+    let expected_flag_before_second = match layout {
+        NurbsReferenceRunLayout::PlainFour => 0u8,
+        NurbsReferenceRunLayout::TypedFour | NurbsReferenceRunLayout::PlainTwo => 1u8,
+    };
     let first = base + 27;
     let tolerance_at = first + reference_len + 4;
     let second = tolerance_at + 8 + 5;
-    let third = second + reference_len;
-    let fourth = third + reference_len;
-    let flags_at = base + 88 + shift;
+    let (refs_ok, flags_at) = match layout {
+        NurbsReferenceRunLayout::PlainFour | NurbsReferenceRunLayout::TypedFour => {
+            let third = second + reference_len;
+            let fourth = third + reference_len;
+            let tail_ok = typed || payload.get(fourth + 3..fourth + 11) == Some(&[0; 8]);
+            let ok = [first, second, third, fourth]
+                .iter()
+                .all(|at| crate::bytes::local_reference_target(payload, *at, typed).is_some())
+                && tail_ok;
+            (ok, fourth + reference_len)
+        }
+        NurbsReferenceRunLayout::PlainTwo => {
+            let ok = [first, second]
+                .iter()
+                .all(|at| crate::bytes::local_reference_target(payload, *at, false).is_some())
+                && payload.get(second + reference_len..second + reference_len + 2) == Some(&[0; 2]);
+            (ok, second + reference_len + 2)
+        }
+    };
     if View::u32_le_at(payload, base + 8) != Some(3)
         || payload.get(base + 19..base + 27) != Some(&[0; 8])
-        || [first, second, third, fourth]
-            .iter()
-            .any(|at| crate::bytes::local_reference_target(payload, *at, typed).is_none())
+        || !refs_ok
         || payload.get(first + reference_len..tolerance_at) != Some(&[0; 4])
         || payload.get(tolerance_at + 8..second - 1) != Some(&[0; 4])
-        || payload.get(second - 1) != Some(&u8::from(typed))
-        || (!typed && payload.get(fourth + 3..fourth + 11) != Some(&[0; 8]))
+        || payload.get(second - 1) != Some(&expected_flag_before_second)
         || payload.get(flags_at).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 1).is_none_or(|value| *value > 1)
         || payload.get(flags_at + 6..flags_at + 14)
@@ -5829,19 +5862,19 @@ fn decode_reference_run_sketch_nurbs(
         .to_string();
     let subtype_class_tag =
         crate::records::references::DesignClassTag::try_from(subtype_class_tag).ok()?;
-    let degree = View::u32_le_at(payload, base + 90 + shift)?;
+    let degree = View::u32_le_at(payload, flags_at + 2)?;
     let fit_tolerance = View::f64_le_at(payload, tolerance_at)?;
-    let knot_count = usize::try_from(View::u32_le_at(payload, base + 102 + shift)?).ok()?;
-    let knot_capacity = usize::try_from(View::u32_le_at(payload, base + 106 + shift)?).ok()?;
+    let knot_count = usize::try_from(View::u32_le_at(payload, flags_at + 14)?).ok()?;
+    let knot_capacity = usize::try_from(View::u32_le_at(payload, flags_at + 18)?).ok()?;
     if degree == 0
         || knot_capacity < knot_count
-        || View::u32_le_at(payload, base + 110 + shift)? != 8
+        || View::u32_le_at(payload, flags_at + 22)? != 8
         || knot_capacity > 100_000
     {
         return None;
     }
-    let knots = sketch_scalar_values(payload, base + 114 + shift, knot_count)?;
-    let weights_at = base + 114 + shift + knot_count * 8;
+    let knots = sketch_scalar_values(payload, flags_at + 26, knot_count)?;
+    let weights_at = flags_at + 26 + knot_count * 8;
     let weight_count = usize::try_from(View::u32_le_at(payload, weights_at)?).ok()?;
     let weight_capacity = usize::try_from(View::u32_le_at(payload, weights_at + 4)?).ok()?;
     if weight_capacity < weight_count
@@ -6594,74 +6627,6 @@ fn parse_text_glyph_run(payload: &[u8], at: usize) -> Result<Option<TextGlyphRun
     parsed.transpose()
 }
 
-/// Validated indexed-record identity and byte offset.
-pub(in crate::design::decode) struct IndexedRecordHeader {
-    pub(super) offset: usize,
-    pub(super) record_index: u32,
-    pub(super) class_tag: crate::records::references::DesignClassTag,
-}
-
-pub(super) fn raw_indexed_record_header_at(
-    bytes: &[u8],
-    at: usize,
-) -> Option<RawIndexedRecordHeader> {
-    if View::u32_le_at(bytes, at)? != 3 {
-        return None;
-    }
-    let tag: [u8; 3] = bytes.get(at + 4..at + 7)?.try_into().ok()?;
-    if !tag.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    Some(RawIndexedRecordHeader {
-        offset: at,
-        record_index: View::u32_le_at(bytes, at + 7)?,
-        class_tag: tag,
-    })
-}
-
-pub(super) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<IndexedRecordHeader> {
-    let raw = raw_indexed_record_header_at(bytes, at)?;
-    Some(IndexedRecordHeader {
-        offset: raw.offset,
-        record_index: raw.record_index,
-        class_tag: raw.design_class_tag()?,
-    })
-}
-
-pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
-    indexed_record_offsets(bytes.get(position..)?)
-        .next()
-        .map(|header| position + header.offset)
-}
-
-/// Header offsets of every indexed record whose class tag is three characters.
-///
-/// A class tag is `256` plus an index into the segment's own type table, so a
-/// tag reaches four characters only in a segment registering more than 744
-/// types. No segment registers that many.
-pub(super) fn indexed_record_offsets(
-    bytes: &[u8],
-) -> impl Iterator<Item = IndexedRecordHeader> + '_ {
-    memchr::memmem::find_iter(bytes, &[3, 0, 0, 0])
-        .filter_map(|at| indexed_record_header_at(bytes, at))
-}
-
-pub(super) fn next_indexed_record_offset_with_index(
-    bytes: &[u8],
-    mut position: usize,
-    record_index: u32,
-) -> Option<usize> {
-    loop {
-        let offset = next_indexed_record_offset(bytes, position)?;
-        if indexed_record_header_at(bytes, offset)
-            .is_some_and(|header| header.record_index == record_index)
-        {
-            return Some(offset);
-        }
-        position = offset.checked_add(1)?;
-    }
-}
-
 fn marked_u32(bytes: &[u8], position: usize) -> Option<(u32, usize)> {
     (bytes.get(position) == Some(&1))
         .then_some((View::u32_le_at(bytes, position + 1)?, position + 5))
@@ -6732,7 +6697,7 @@ fn decode_reference_list(bytes: &[u8], position: usize) -> Option<SketchReferenc
     })
 }
 
-fn decode_sketch_streams_with_frames<T>(
+pub(super) fn decode_sketch_streams_with_frames<T>(
     scan: &ContainerScan,
     mut decode: impl FnMut(
         &[u8],

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::design::decode::sketch::{
-    decode_headers_for_indices_from_stream, entity_meta_scope, IndexedRecordOffsets,
-};
+use crate::design::decode::sketch::{decode_headers_for_indices_from_stream, entity_meta_scope};
+use crate::metastream::IndexedRecordOffsets;
 
 fn indexed_header(index: u32) -> [u8; 11] {
     let mut bytes = [0; 11];

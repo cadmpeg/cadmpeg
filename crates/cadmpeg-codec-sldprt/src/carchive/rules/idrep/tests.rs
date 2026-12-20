@@ -132,6 +132,18 @@ fn an_ext_object_with_two_strings_has_the_gap_where_the_third_string_stood() {
 }
 
 #[test]
+fn an_ext_object_below_9000_writes_no_document_string() {
+    let bytes = extobject_bytes(&[], "cfg", 12);
+    for version in [4700, 6000, 7000, 8000] {
+        assert_eq!(
+            read_extobject(&bytes, Some(version)),
+            Ok(("cfg".to_owned(), bytes.len())),
+            "{version}"
+        );
+    }
+}
+
+#[test]
 fn an_ext_object_with_one_string_has_the_gap_after_it() {
     let bytes = extobject_bytes(&["p"], "cfg", 12);
     assert_eq!(
@@ -143,10 +155,22 @@ fn an_ext_object_with_one_string_has_the_gap_after_it() {
 #[test]
 fn an_ext_object_with_no_string_stops() {
     let bytes = extobject_bytes(&[], "cfg", 12);
-    assert!(matches!(
-        read_extobject(&bytes, Some(11000)),
-        Err(Stop::Bad(_))
-    ));
+    for version in [9000, 11000] {
+        assert!(
+            matches!(read_extobject(&bytes, Some(version)), Err(Stop::Bad(_))),
+            "{version}"
+        );
+    }
+}
+
+#[test]
+fn an_ext_object_of_8000_reads_a_document_string_as_its_configuration_name() {
+    let bytes = extobject_bytes(&["p"], "cfg", 12);
+    let string_end = 11 + cstring("p").len();
+    assert_eq!(
+        read_extobject(&bytes, Some(8000)),
+        Ok(("p".to_owned(), string_end + 12))
+    );
 }
 
 #[test]
@@ -269,5 +293,99 @@ fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
         panic!("an object");
     };
     assert!(matches!(value.get("kid"), V::Ptr(_)));
+    assert_eq!(reader.p, end);
+}
+
+#[test]
+fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
+    for class in ["moCirPatternSurfIdRep_c", "moCirPatternSurfIdRep2_c"] {
+        for short in [false, true] {
+            let mut bytes = declaration(class);
+            bytes.extend([0; 2]);
+            bytes.extend(declaration("moFR_c"));
+            bytes.extend([0; 10]);
+            bytes.extend([0; 2]);
+            bytes.extend(5_u32.to_le_bytes());
+            bytes.extend(vec![0; if short { 2 } else { 4 }]);
+            let end = bytes.len();
+            let mut next = declaration("moFromSktEntSurfIdRep_c");
+            next[2] = 1;
+            bytes.extend(next);
+            let arena = DecodeArena::new();
+            let (ctx, _root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+                    .expect("context");
+            let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+            let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+                panic!("object");
+            };
+            assert_eq!(value.get("tail"), &V::List(vec![V::Int(5), V::Int(0)]));
+            assert_eq!(reader.p, end);
+        }
+    }
+}
+
+/// A declared identity `class` with its declared `moFR_c` frame, then a
+/// declared side-face identity it wraps, then the wrapper's `tail` words.
+fn wrapping_identity(class: &str, tail: &[u32]) -> Vec<u8> {
+    let mut bytes = declaration(class);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    bytes.extend(declaration("moFromSktEntSurfIdRep_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    // The second `moFR_c` is a tag of the `moFR_c` class, map index 2.
+    bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&5_u32.to_le_bytes());
+    bytes.extend_from_slice(&13_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    for word in tail {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn punch_and_sculpt_edge_identities_wrap_a_hop_and_end_with_their_tail_words() {
+    for (class, tail) in [
+        ("moPunchSurfIdRep_c", vec![0xffff_fffe_u32]),
+        ("moRightSculptEdgeIdRep_c", vec![1, 470]),
+        ("moLeftSculptEdgeIdRep_c", vec![1, 470]),
+    ] {
+        let mut bytes = wrapping_identity(class, &tail);
+        let end = bytes.len();
+        bytes.extend_from_slice(&[0xaa, 0xaa]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let read = reader.ptr(None);
+        assert!(read.is_ok(), "{class}: {read:?}");
+        assert_eq!(reader.p, end, "{class}");
+    }
+}
+
+#[test]
+fn a_circular_identity_ends_its_tail_before_eight_zero_bytes_and_a_handle_block_version() {
+    let mut bytes = declaration("moCirPatternSurfIdRep_c");
+    bytes.extend([0; 2]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend([0; 10]);
+    bytes.extend([0; 2]);
+    bytes.extend(3_u32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend([0; 8]);
+    bytes.extend(4400_u32.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let Ptr::Obj { value, .. } = reader.ptr(None).expect("identity") else {
+        panic!("object");
+    };
+    assert_eq!(value.get("tail"), &V::List(vec![V::Int(3)]));
     assert_eq!(reader.p, end);
 }

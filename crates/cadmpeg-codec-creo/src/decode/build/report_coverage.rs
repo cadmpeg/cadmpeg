@@ -456,6 +456,19 @@ pub(super) fn push_coverage_drop_losses(
             ),
         );
     }
+    let unplaced_datum_planes =
+        coverage_count(coverage, "transferred_unresolved_datum_plane_feature_count");
+    if unplaced_datum_planes != 0 {
+        push_report_loss(
+            losses,
+            CreoLossCode::FeatureDatumPlaneUnplaced,
+            format_args!(
+                "{unplaced_datum_planes} datum plane feature(s) state no placed plane: no unique \
+             owned plane row, active datum outline, or complete local system fixes their \
+             origin and normal, so their parent references stay unread."
+            ),
+        );
+    }
     let incomplete_surface_operations = coverage_count(
         coverage,
         "transferred_incomplete_surface_operation_feature_count",
@@ -696,6 +709,19 @@ pub(super) fn push_coverage_drop_losses(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unresolved_datum_plane_emits_named_loss() {
+        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
+        coverage.record(
+            crate::coverage::TRANSFERRED_UNRESOLVED_DATUM_PLANE_FEATURE_COUNT,
+            1,
+        );
+        let mut losses = Vec::new();
+        super::push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("valid coverage");
+        let unplaced = crate::loss::CreoLossCode::FeatureDatumPlaneUnplaced.kind();
+        assert!(losses.iter().any(|loss| loss.code == unplaced));
+    }
+
     use super::{give_up_unread_section_rows, push_coverage_drop_losses};
     use crate::feature::definitions::{
         DefinitionIdentity, FeatureDefinition, FeatureRelationTable, FeatureSolverTableHeader,
@@ -918,5 +944,150 @@ mod tests {
             crate::loss::CreoLossCode::SectionIncidenceNative.kind()
         );
         assert_eq!(losses[0].message, "1 active section incidence constraint(s) retain native operands because their neutral semantics or referenced geometry remain unresolved (type 0=1).");
+    }
+
+    /// Each coverage counter that states a retained or dropped item charges
+    /// exactly its own code, and an empty coverage charges none.
+    #[test]
+    fn each_coverage_counter_charges_only_its_code() {
+        use crate::loss::CreoLossCode;
+        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
+        let mut none = Vec::new();
+        push_coverage_drop_losses(&mut none, &Coverage::default(), &[]).expect("empty coverage");
+        assert!(none.is_empty());
+        let cases: &[(&'static str, CreoLossCode)] = &[
+            (
+                "untransferred_visible_curve_row_count",
+                CreoLossCode::VisibGeomCurveUntransferred,
+            ),
+            (
+                "decoded_cross_section_curve_row_count",
+                CreoLossCode::CrossSectionCurveBodyOpaque,
+            ),
+            (
+                "ambiguous_visible_surface_row_count",
+                CreoLossCode::VisibGeomSurfaceAmbiguous,
+            ),
+            (
+                "ambiguous_visible_curve_row_count",
+                CreoLossCode::VisibGeomCurveAmbiguous,
+            ),
+            (
+                "missing_feature_segment_row_count",
+                CreoLossCode::SectionSegmentMissing,
+            ),
+            (
+                "missing_feature_relation_row_count",
+                CreoLossCode::SectionRelationMissing,
+            ),
+            (
+                "malformed_feature_relation_table_count",
+                CreoLossCode::SectionRelationTableMalformed,
+            ),
+            (
+                "missing_feature_skamp_row_count",
+                CreoLossCode::SectionIncidenceMissing,
+            ),
+            (
+                "missing_feature_relation_triple_row_count",
+                CreoLossCode::SectionRelationJoinMissing,
+            ),
+            (
+                "unresolved_feature_segment_geometry_count",
+                CreoLossCode::SectionSegmentGeometryUnresolved,
+            ),
+            (
+                "active_native_feature_skamp_constraint_count",
+                CreoLossCode::SectionIncidenceNative,
+            ),
+            (
+                "active_native_feature_relation_constraint_count",
+                CreoLossCode::SectionRelationNative,
+            ),
+            (
+                "transferred_incomplete_sweep_feature_count",
+                CreoLossCode::FeatureSweepIncomplete,
+            ),
+            (
+                "transferred_incomplete_surface_operation_feature_count",
+                CreoLossCode::FeatureSurfaceOperationIncomplete,
+            ),
+            (
+                "transferred_incomplete_other_construction_feature_count",
+                CreoLossCode::FeatureConstructionIncomplete,
+            ),
+            (
+                "transferred_incomplete_recognized_feature_count",
+                CreoLossCode::FeatureRecognizedIncomplete,
+            ),
+            (
+                "transferred_native_feature_count",
+                CreoLossCode::FeatureNativeSemantics,
+            ),
+            (
+                "transferred_explicitly_unresolved_feature_count",
+                CreoLossCode::FeatureConstructionUnresolved,
+            ),
+            (
+                "opaque_section_variable_lane_count",
+                CreoLossCode::SectionVariableScalarOpaque,
+            ),
+            (
+                "missing_feature_solver_variable_count",
+                CreoLossCode::SectionSolverVariableMissing,
+            ),
+            (
+                "unresolved_feature_dimension_value_count",
+                CreoLossCode::SectionDimensionValueUnresolved,
+            ),
+            (
+                "decoded_configuration_driver_table_reference_count",
+                CreoLossCode::ConfigurationDriverUnresolved,
+            ),
+            (
+                "prohibited_active_curve_expression_record_count",
+                CreoLossCode::CurveExpressionProhibited,
+            ),
+            (
+                "decoded_active_curve_expression_solve_block_count",
+                CreoLossCode::CurveExpressionSolveUnresolved,
+            ),
+            (
+                "unresolved_active_curve_expression_solve_control_count",
+                CreoLossCode::CurveExpressionSolveControlUnresolved,
+            ),
+            (
+                "prohibited_active_curve_expression_kind_count",
+                CreoLossCode::CurveExpressionKindProhibited,
+            ),
+        ];
+        for (counter, code) in cases {
+            let mut coverage = Coverage::default();
+            coverage.record(CoverageKey::new(counter), 1);
+            let mut losses = Vec::new();
+            push_coverage_drop_losses(&mut losses, &coverage, &[]).expect("valid coverage");
+            let codes: Vec<_> = losses.iter().map(|loss| loss.code.clone()).collect();
+            assert_eq!(codes, [code.kind()], "counter {counter}");
+        }
+    }
+
+    /// A solve-work cap names itself in the unresolved solve-block note
+    /// without changing its code.
+    #[test]
+    fn solve_work_cap_is_named_in_the_solve_block_note() {
+        use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
+        let mut coverage = Coverage::default();
+        coverage.record(
+            CoverageKey::new("decoded_active_curve_expression_solve_block_count"),
+            1,
+        );
+        let mut losses = Vec::new();
+        push_coverage_drop_losses(&mut losses, &coverage, &["iteration cap"]).expect("coverage");
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::CurveExpressionSolveUnresolved.kind()
+        );
+        assert!(losses[0].message.contains("(iteration cap)"));
     }
 }

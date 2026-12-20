@@ -33,7 +33,7 @@ fn project(
         .iter()
         .map(|feature| feature.node.clone())
         .collect::<Vec<_>>();
-    super::project(ctx, &nodes, &mut operations, inventory)?;
+    super::project(ctx, &nodes, &mut operations, inventory, None)?;
     let mut groups = Vec::new();
     for feature in features {
         feature.operation = operations.remove(&feature.node.record).expect("operation");
@@ -54,12 +54,6 @@ fn ambiguous_owner_losses(
     features: &[Feature],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     super::ambiguous_owner_losses(inventory, &operations(features))
-}
-fn generator_losses(
-    inventory: &crate::feature::FeatureInventory,
-    features: &[Feature],
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    super::generator_losses(inventory, &operations(features))
 }
 fn selections(feature: &Feature) -> Vec<&EdgeRead> {
     feature.operation.edges()
@@ -113,7 +107,7 @@ fn selector_bytes_with_words(
     for word in [0x8000_000a_u32, topology] {
         bytes.extend_from_slice(&word.to_le_bytes());
     }
-    if !matches!(version, 16 | 19..=21) {
+    if !matches!(version, 16 | 17 | 19..=21) {
         bytes.extend_from_slice(&0_u32.to_le_bytes());
     }
     bytes.extend_from_slice(&naming.to_le_bytes());
@@ -141,7 +135,7 @@ fn selector_bytes_with_words(
 
 #[test]
 fn secondary_names_are_distinct_nonzero_feature_sources_that_leave_the_join_unchanged() {
-    for version in [19, 23, 29] {
+    for version in [17, 19, 23, 29] {
         let bytes = selector_bytes(&[31, 37], &[3, 5], version);
         let selector = parse(View::over_retained(&bytes), version)
             .expect("framed")
@@ -174,6 +168,7 @@ fn selector_forms_check_array_counts_secondary_names_and_suffix() {
             &[31, 37][..],
             &[31, 37, 41][..],
             &[31, 37, 41, 43][..],
+            &[31, 37, 41, 43, 47][..],
         ] {
             let bytes = selector_bytes(generators, &[], version);
             let selector = parse(View::over_retained(&bytes), version)
@@ -199,7 +194,7 @@ fn selector_forms_check_array_counts_secondary_names_and_suffix() {
             (&[0], &[]),
             (&[31, 37, 41], &[41]),
             (&[31, 37, 41, 31], &[]),
-            (&[31, 37, 41, 43, 47], &[]),
+            (&[31, 37, 41, 43, 47, 53], &[]),
             (&[31], &[0]),
             (&[31], &[31]),
             (&[31, 37], &[37]),
@@ -358,10 +353,11 @@ fn each_generator_form_joins_one_stored_edge_with_signed_geometry() {
                 edges[&9].geometry.interior.as_raw(),
                 &cadmpeg_ir::math::Point3::new(70.0, 0.0, 0.0)
             );
-            let edge_tokens = std::sync::Arc::make_mut(&mut records[0].tokens);
-            edge_tokens[4] = Token::Double(-1.0);
-            edge_tokens[6] = Token::Double(-5.0);
-            edge_tokens[9] = Token::True;
+            records[0].tokens.with_mut(|edge_tokens| {
+                edge_tokens[4] = Token::Double(-1.0);
+                edge_tokens[6] = Token::Double(-5.0);
+                edge_tokens[9] = Token::True;
+            });
             let selector = parse(View::over_retained(&bytes), 29)
                 .expect("framed")
                 .expect("selector");
@@ -401,10 +397,13 @@ fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
     for schema in [38, 44] {
         let mut records = records(schema, &[31, 37]);
         let half = std::f64::consts::FRAC_PI_2;
-        let edge = std::sync::Arc::make_mut(&mut records[0].tokens);
-        edge[4] = Token::Double(0.0);
-        edge[6] = Token::Double(half);
-        std::sync::Arc::make_mut(&mut records[4].tokens)[3] = Token::Position([0.0, 3.0, 0.0]);
+        records[0].tokens.with_mut(|edge| {
+            edge[4] = Token::Double(0.0);
+            edge[6] = Token::Double(half);
+        });
+        records[4].tokens.with_mut(|tokens| {
+            tokens[3] = Token::Position([0.0, 3.0, 0.0]);
+        });
         records[5] = record(
             6,
             "ellipse",
@@ -436,7 +435,9 @@ fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
             &cadmpeg_ir::math::Point3::new(0.0, 30.0, 0.0)
         );
         // The same edge on a carrier that ends elsewhere stays native.
-        std::sync::Arc::make_mut(&mut records[4].tokens)[3] = Token::Position([0.0, 2.0, 0.0]);
+        records[4].tokens.with_mut(|tokens| {
+            tokens[3] = Token::Position([0.0, 2.0, 0.0]);
+        });
         let selector = parse(View::over_retained(&bytes), 29)
             .expect("framed")
             .expect("selector");
@@ -451,28 +452,24 @@ fn a_matched_circle_arc_revision_supplies_its_historical_geometry() {
 
 #[test]
 fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
-    for change in [0, 1, 2, 4, 5, 7, 8] {
+    for change in [0, 1, 4, 5, 7, 8] {
         let mut records = records(38, &[31, 37]);
         match change {
             0 => {
-                let tokens = std::sync::Arc::make_mut(&mut records[6].tokens);
-                tokens[9] = Token::Long(8);
+                records[6].tokens.with_mut(|tokens| {
+                    tokens[9] = Token::Long(8);
+                });
             }
             1 => records[0].name = "face".into(),
-            2 => records.push(attribute(
-                12,
-                2,
-                38,
-                "NMx_Matched_Entity",
-                &[1, 9, -1, 7, 0],
-            )),
             3 => {
-                let tokens = std::sync::Arc::make_mut(&mut records[7].tokens);
-                tokens[7] = Token::Long(41);
+                records[7].tokens.with_mut(|tokens| {
+                    tokens[7] = Token::Long(41);
+                });
             }
             4 => {
-                let tokens = std::sync::Arc::make_mut(&mut records[6].tokens);
-                tokens[5] = Token::Long(40);
+                records[6].tokens.with_mut(|tokens| {
+                    tokens[5] = Token::Long(40);
+                });
             }
             5 => records[5].name = "ellipse".into(),
             8 => records[5].name = "intcurve".into(),
@@ -495,6 +492,24 @@ fn mismatched_keys_owners_schemas_and_non_line_revisions_stay_native() {
             "control {change}"
         );
     }
+    // A matched attribute on an owner of another kind does not poison the
+    // edge join.
+    let mut records = records(38, &[31, 37]);
+    records.push(attribute(
+        12,
+        2,
+        38,
+        "NMx_Matched_Entity",
+        &[1, 9, -1, 7, 0],
+    ));
+    let bytes = selector_bytes(&[31, 37], &[], 29);
+    let selector = parse(View::over_retained(&bytes), 29)
+        .expect("framed")
+        .expect("selector");
+    let edges = selected(&crate::native::test_ctx(), &records, &[selector], 38)
+        .expect("no resource refusal");
+    assert_eq!(edges[&9].owner, 1);
+    assert!(!edges[&9].qualifier_assumed);
 }
 
 pub(crate) fn fixture(
@@ -586,12 +601,12 @@ pub(crate) fn fixture(
         ),
         SelectedEdge {
             owners: 1,
-            generators: 1,
-            secondary: 0,
             owner: 1,
             item,
             geometry: sample,
             faces: None,
+            qualifier_assumed: false,
+            fitted: false,
         },
     );
     (inventory, feature)
@@ -693,7 +708,7 @@ fn historical_selector_references_require_qualified_typed_targets() {
 
 #[test]
 fn the_body_words_name_the_selected_body_in_any_segment_version() {
-    for version in [16, 19, 20, 21, 23, 25, 29] {
+    for version in [16, 17, 19, 20, 21, 23, 25, 29] {
         let bytes = selector_bytes_with_words(&[31], &[], version, 5, 53, 53);
         let selector = parse(View::over_retained(&bytes), version)
             .expect("framed")
@@ -867,40 +882,6 @@ fn ambiguous_owner_loss_counts_features_that_use_such_an_edge() {
 }
 
 #[test]
-fn a_selector_with_more_than_two_generators_states_the_assumption() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("context");
-    for chamfer in [false, true] {
-        for generators in [1, 2, 3, 4] {
-            let (mut inventory, mut feature) = fixture(&ctx, chamfer);
-            let token = inventory.features[0]
-                .identity
-                .segment_token
-                .as_str()
-                .to_owned();
-            inventory
-                .edge_inputs
-                .historical
-                .get_mut(&(token, 9))
-                .expect("revision")
-                .generators = generators;
-            assert!(generator_losses(&inventory, std::slice::from_ref(&feature)).is_empty());
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
-            let losses = generator_losses(&inventory, std::slice::from_ref(&feature));
-            assert_eq!(losses.len(), usize::from(generators > 2));
-            if let Some(loss) = losses.first() {
-                assert_eq!(
-                    loss.code.local_code(),
-                    "feature.edge-selector-generators-assumed"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn selector_list_counts_are_bounded_before_allocation() {
     let mut bytes = selector_bytes(&[31, 37], &[], 29);
     let marker = [8, 0, 0, 0x30];
@@ -969,6 +950,7 @@ fn attachment_losses_count_plate_and_bend_once_with_an_inherited_corner() {
             &[31, 37][..],
             &[31, 37, 41][..],
             &[31, 37, 41, 43][..],
+            &[31, 37, 41, 43, 47][..],
         ] {
             let bytes = selector_bytes(generators, &[], 29);
             let selector = parse(View::over_retained(&bytes), 29)
@@ -980,7 +962,6 @@ fn attachment_losses_count_plate_and_bend_once_with_an_inherited_corner() {
             }
             let edges = selected(&ctx, &records, &[selector], 44).expect("matched edges");
             assert_eq!((edges[&9].owner, edges[&9].owners), (1, owners));
-            assert_eq!(edges[&9].generators, generators.len());
             let mut inventory = crate::feature::FeatureInventory::default();
             inventory.edge_inputs.historical = edges
                 .into_iter()
@@ -992,23 +973,14 @@ fn attachment_losses_count_plate_and_bend_once_with_an_inherited_corner() {
                 (&features[..], 2),
                 (&features[2..], 0),
             ] {
-                for (losses, expected, code) in [
-                    (
-                        ambiguous_owner_losses(&inventory, selected_features),
-                        owners > 1,
-                        "feature.edge-owner-identical-geometry",
-                    ),
-                    (
-                        generator_losses(&inventory, selected_features),
-                        generators.len() > 2,
-                        "feature.edge-selector-generators-assumed",
-                    ),
-                ] {
-                    assert_eq!(losses.len(), usize::from(expected && count > 0));
-                    if let Some(loss) = losses.first() {
-                        assert_eq!(loss.code.local_code(), code);
-                        assert!(loss.message.starts_with(&format!("{count} feature(s)")));
-                    }
+                let losses = ambiguous_owner_losses(&inventory, selected_features);
+                assert_eq!(losses.len(), usize::from(owners > 1 && count > 0));
+                if let Some(loss) = losses.first() {
+                    assert_eq!(
+                        loss.code.local_code(),
+                        "feature.edge-owner-identical-geometry"
+                    );
+                    assert!(loss.message.starts_with(&format!("{count} feature(s)")));
                 }
             }
         }
@@ -1036,12 +1008,12 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
                 .expect("first revision");
             let second = SelectedEdge {
                 owners: if change == 2 { 2 } else { 1 },
-                generators: 1,
-                secondary: 0,
                 owner: if change == 2 { 1 } else { 2 },
                 item: first.item,
                 geometry: first.geometry.clone(),
                 faces: None,
+                qualifier_assumed: false,
+                fitted: false,
             };
             if change != 1 {
                 inventory.edge_inputs.historical.insert((token, 10), second);
@@ -1121,61 +1093,43 @@ fn historical_projection_checks_the_fillet_class_control_tuple() {
 }
 
 #[test]
-fn matched_input_edges_report_the_unresolved_body_state() {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &cadmpeg_core::decode::DecodePolicy::service())
-            .expect("context");
-    for chamfer in [false, true] {
-        let (inventory, mut feature) = fixture(&ctx, chamfer);
-        assert!(super::input_state_losses(&operations(std::slice::from_ref(&feature))).is_empty());
-        let groups =
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
-        assert_eq!(groups.len(), 1);
-        let mut second = feature.clone();
-        second.node.record.push_str("-second");
-        let losses = super::input_state_losses(&operations(&[feature, second]));
-        assert_eq!(losses.len(), 1);
-        assert_eq!(
-            losses[0].code.local_code(),
-            "feature.edge-input-state-assumed"
-        );
-        assert!(losses[0].message.starts_with("2 feature(s)"));
-    }
-}
-
-#[test]
-fn secondary_names_charge_an_assumption_only_for_selected_operands() {
+fn fitted_samples_charge_an_assumption_only_for_selected_operands() {
     let ctx = crate::native::test_ctx();
     for chamfer in [false, true] {
-        for secondary in [0, 1, 2] {
+        for (fitted, joined) in [(false, true), (true, true), (true, false)] {
             let (mut inventory, mut feature) = fixture(&ctx, chamfer);
             let token = inventory.features[0]
                 .identity
                 .segment_token
                 .as_str()
                 .to_owned();
-            inventory
+            let edge = inventory
                 .edge_inputs
                 .historical
                 .get_mut(&(token, 9))
-                .expect("revision")
-                .secondary = secondary;
-            assert!(super::secondary_losses(
-                &inventory,
-                &operations(std::slice::from_ref(&feature))
-            )
-            .is_empty());
-            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
-            let losses =
-                super::secondary_losses(&inventory, &operations(std::slice::from_ref(&feature)));
-            assert_eq!(losses.len(), usize::from(secondary > 0));
-            if let Some(loss) = losses.first() {
-                assert_eq!(
-                    loss.code.local_code(),
-                    "feature.edge-selector-secondary-assumed"
-                );
+                .expect("revision");
+            edge.fitted = fitted;
+            if !joined {
+                edge.item = 100;
             }
+            assert!(
+                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)))
+                    .is_empty()
+            );
+            let groups =
+                project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
+            assert_eq!(groups.len(), usize::from(joined));
+            let losses =
+                super::fitted_losses(&inventory, &operations(std::slice::from_ref(&feature)));
+            assert_eq!(losses.len(), usize::from(fitted && joined));
+            if let Some(loss) = losses.first() {
+                assert_eq!(loss.code.local_code(), "feature.edge-sample-fitted");
+            }
+            // An operand whose revision does not join keeps the native selection.
+            assert_eq!(
+                native_losses(std::slice::from_ref(&feature)).len(),
+                usize::from(!joined)
+            );
         }
     }
 }
@@ -1189,7 +1143,6 @@ fn secondary_names_survive_the_matching_pair_join() {
             .expect("framed")
             .expect("selector");
         let edges = selected(&ctx, &records(schema, &[31, 37]), &[selector], schema).expect("join");
-        assert_eq!(edges[&9].secondary, 2);
         assert_eq!(edges[&9].item, 7);
     }
 }

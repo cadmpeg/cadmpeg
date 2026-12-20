@@ -20,7 +20,9 @@ pub(crate) fn values(payload: &[u8], offset: usize) -> Option<[i64; 3]> {
     let minor = View::u32_le_at(body, prefix::MINOR_VERSION)?;
     let states = *body.get(prefix::STATE_COUNT)?;
     let filetime = View::u64_le_at(body, prefix::FILETIME)?;
-    (minor < 0x10000 && (MIN_FILETIME..MAX_FILETIME).contains(&filetime)).then_some(())?;
+    let stored =
+        (MIN_FILETIME..MAX_FILETIME).contains(&filetime) || filetime == u64::from(u32::MAX);
+    (minor < 0x10000 && stored).then_some(())?;
     Some([
         i64::from(minor),
         i64::from(states),

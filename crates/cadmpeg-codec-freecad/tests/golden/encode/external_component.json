@@ -50,7 +50,6 @@
         "native.fcstd.applications": 2,
         "native.fcstd.attachments": 1,
         "native.fcstd.byte_coverage": 1,
-        "native.fcstd.carrier_census": 1,
         "native.fcstd.document": 1,
         "native.fcstd.entries": 2,
         "native.fcstd.logical_ledger": 74,

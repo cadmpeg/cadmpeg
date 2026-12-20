@@ -759,3 +759,61 @@ fn terminal_profile_curve_resolves_point_identity_endpoints() {
         Some(["first", "second"])
     );
 }
+
+#[test]
+fn a_layered_marker_link_graph_resolves_each_marker_once() {
+    const LAYERS: usize = 24;
+    const WIDTH: usize = 3;
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let id = |layer: usize, column: usize| format!("marker-{layer}-{column}");
+    let mut markers = Vec::new();
+    for layer in 0..LAYERS {
+        for column in 0..WIDTH {
+            let mut node = marker(&id(layer, column), None);
+            if layer + 1 < LAYERS {
+                node.links = crate::records::SketchInputLinks::new(
+                    0,
+                    (0..WIDTH)
+                        .map(|next| SketchInputLink {
+                            local_id: u16::try_from(next).unwrap(),
+                            entity_ref: id(layer + 1, next),
+                        })
+                        .collect(),
+                );
+            }
+            markers.push(node);
+        }
+    }
+    let first = SketchEntityId::mint("synthetic:test:id#first").unwrap();
+    let second = SketchEntityId::mint("synthetic:test:id#second").unwrap();
+    let loci_by_marker = (0..WIDTH)
+        .map(|column| {
+            (
+                id(LAYERS - 1, column),
+                vec![
+                    SketchLocus::Start(first.clone()),
+                    SketchLocus::End(second.clone()),
+                ],
+            )
+        })
+        .collect::<HashMap<_, _>>();
+    let markers_by_id = markers
+        .iter()
+        .map(|marker| (marker.id(), marker))
+        .collect::<HashMap<_, _>>();
+    let entities = crate::resolved_features::transforms::marker_entities(
+        &ctx,
+        "marker-0-0",
+        &markers_by_id,
+        &loci_by_marker,
+        crate::resolved_features::transforms::MarkerEntityFilter::All,
+    )
+    .unwrap();
+    assert_eq!(entities, vec![first, second]);
+}

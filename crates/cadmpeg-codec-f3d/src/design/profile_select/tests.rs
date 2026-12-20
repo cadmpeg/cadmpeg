@@ -16,10 +16,8 @@ use crate::design::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SpatialSketch, SpatialSketchEntity,
     SpatialSketchEntityUse, SpatialSketchGeometry, SpatialSketchProfile,
 };
-use crate::ids::{
-    neutral_sketch_curve_id, neutral_sketch_id, neutral_spatial_sketch_curve_id,
-    neutral_spatial_sketch_id,
-};
+use crate::ids::{neutral_sketch_curve_id, neutral_spatial_sketch_curve_id};
+use crate::record_ids::{neutral_sketch_id, neutral_spatial_sketch_id};
 use crate::records::{
     sketch_geometry::SketchCurveIdentity,
     sketch_placement::DesignSketchPlacement,
@@ -43,8 +41,10 @@ use std::collections::{HashMap, HashSet};
 mod counted_regions;
 mod crossing_loops;
 mod duplicate_identities;
+mod fast_index_and_lpt;
 mod later_curve_boundary;
 mod loft_sketch_profile_binding;
+mod native_profile_picks;
 mod resolution_rules;
 mod revolve_axis;
 mod spatial_transition;
@@ -194,6 +194,7 @@ fn curve(record_index: u32, primary_id: u64, secondary_id: u64) -> SketchCurveId
         planar_z_noise: None,
         tail_marker: None,
         construction: None,
+        fixed: None,
     }
 }
 
@@ -221,6 +222,7 @@ fn planar_resolution<'a>(
 
 fn profile_region_member(curve_primary_id: u32) -> DesignSketchProfileRegionMember {
     DesignSketchProfileRegionMember {
+        kind: 3,
         kind_offset: 0,
         curve_primary_id: std::num::NonZeroU32::new(curve_primary_id).expect("curve identity"),
         curve_primary_id_offset: 0,
@@ -618,7 +620,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let mut noncoincident_entities = spatial_entities.to_vec();
     let SpatialSketchGeometry::Circle { center, .. } = &mut noncoincident_entities[2].geometry
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *center = cadmpeg_ir::units::FinitePoint3::new(Point3 {
         x: 0.1,
@@ -662,6 +664,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];
@@ -807,6 +810,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: vec![
             vec![SketchEntityUse {
                 entity: unselected,
@@ -880,6 +884,7 @@ fn entity_selection_profile_retains_an_open_curve_as_ordered_entities() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];
@@ -935,6 +940,7 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![vec![SketchEntityUse {
             entity: entity_id.clone(),
             reversed: false,
@@ -1366,6 +1372,7 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![vec![SketchEntityUse {
             entity: circle_id,
             reversed: false,
@@ -1741,6 +1748,7 @@ fn a_cap_lies_at_one_offset_along_the_sketch_normal() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -1757,4 +1765,197 @@ fn a_cap_lies_at_one_offset_along_the_sketch_normal() {
     assert!(super::points_share_sketch_offset(&sketch, &cap, 1.0e-6));
     assert!(!super::points_share_sketch_offset(&sketch, &side, 1.0e-6));
     assert!(!super::points_share_sketch_offset(&sketch, &[], 1.0e-6));
+}
+
+#[test]
+fn precomputed_arrangements_match_serial() {
+    use crate::design::profile_select::{
+        bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+    };
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+    use crate::design::sketches::SketchFrame;
+    use crate::records::feature::scope::DesignParameterScope;
+
+    crate::test_support::with_decode_context(|ctx| {
+        let mut sketches = Vec::new();
+        let mut entities = Vec::new();
+        let mut curves = Vec::new();
+        let mut extrusions = Vec::new();
+        let mut scopes = Vec::new();
+
+        for sketch_idx in 0..2_u32 {
+            let sketch_id =
+                SketchId::mint(format!("f3d:model:sketch#shared_{sketch_idx}")).unwrap();
+            let radius = f64::from(sketch_idx + 1) * 2.0;
+            let e_id =
+                SketchEntityId::mint(format!("f3d:sketch:entity#circle_{sketch_idx}")).unwrap();
+            entities.push(SketchEntity::new(
+                e_id.clone(),
+                sketch_id.clone(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
+            ));
+            sketches.push(Sketch {
+                id: sketch_id,
+                name: None,
+                visible: None,
+                frame: SketchFrame::new(
+                    Point3::new(0.0, 0.0, f64::from(sketch_idx)),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+                origin: None,
+                profiles: vec![vec![SketchEntityUse {
+                    entity: e_id,
+                    reversed: false,
+                }]],
+                native_ref: None,
+            });
+            curves.push(curve(20 + sketch_idx, u64::from(100 + sketch_idx), 0));
+        }
+
+        for ext_idx in 0..4_u32 {
+            let curve_primary = 100 + (ext_idx % 2);
+            let scope_idx = 10 + ext_idx * 10;
+            let op_idx = 200 + ext_idx * 10;
+            let region_idx = 300 + ext_idx * 10;
+            let operand: DesignSketchProfileOperand =
+                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                    "scope_reference_ordinal": 0,
+                    "record_index": op_idx,
+                    "byte_offset": 10,
+                    "class_tag": "301",
+                    "asset_id": "01234567-89ab-cdef-0123-456789abcdef",
+                    "asset_id_offset": 20,
+                    "entity_id": "0_42",
+                    "entity_suffix": 42,
+                    "entity_reference_offset": 100,
+                    "paired_class_tag": "259",
+                    "paired_byte_offset": 200,
+                    "region_selection": {
+                        "record_index": region_idx,
+                        "byte_offset": 300,
+                        "class_tag": "302",
+                        "region_count_offset": 336,
+                        "regions": [{
+                            "member_count_offset": 340,
+                            "members": [{
+                                "kind": 3,
+                                "kind_offset": 0,
+                                "curve_primary_id": curve_primary,
+                                "curve_primary_id_offset": 4,
+                                "incidence_words": [0, 0, 0, 0, 1, 1, 0, 0],
+                                "incidence_words_offset": 8
+                            }]
+                        }],
+                        "companion_class_tag": "260",
+                        "companion_byte_offset": 700
+                    }
+                }))
+                .unwrap();
+            let mut scope = DesignParameterScope::empty(
+                &format!("f3d:Design/BulkStream.dat:scope#{scope_idx}"),
+                crate::records::feature::scope::DesignScopePayload::Extrude(Some(
+                    crate::records::feature::scope::DesignExtrudeScope {
+                        extrude_profile: Some(operand),
+                        ..crate::records::feature::scope::DesignExtrudeScope::default()
+                    },
+                )),
+                scope_idx,
+            );
+            scope
+                .try_edit(|draft| {
+                    draft.frame_length = 124;
+                    draft.paired_byte_offset = 124;
+                })
+                .unwrap();
+            scopes.push(scope);
+        }
+        for (ext_idx, scope) in scopes.iter().enumerate() {
+            let sketch = &sketches[ext_idx % 2];
+            extrusions.push(crate::test_support::extrusion::new_body(
+                scope,
+                ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone())),
+            ));
+        }
+
+        let work_batch = ProfileGeometryWork::new();
+        let mut batch_extrusions = extrusions.clone();
+        let batch_losses = bind_extrude_profile_selections(
+            &mut batch_extrusions,
+            &ExtrudeBindInputs {
+                groups: &[],
+                members: &[],
+                sketches: &sketches,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &[],
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: 1.0e-6,
+                    angular_tolerance: 1.0e-9,
+                    profile_work: &work_batch,
+                    ctx,
+                },
+            },
+        )
+        .unwrap();
+
+        let mut serial_losses = Vec::new();
+        let mut serial_extrusions = extrusions;
+        for ext in &mut serial_extrusions {
+            let work_single = ProfileGeometryWork::new();
+            let losses = bind_extrude_profile_selections(
+                std::slice::from_mut(ext),
+                &ExtrudeBindInputs {
+                    groups: &[],
+                    members: &[],
+                    sketches: &sketches,
+                    curve_resolution: &SketchCurveSelectionResolution {
+                        groups: &[],
+                        operands: &[],
+                        profile_curves: &[],
+                        placements: &[],
+                        curve_identities: &curves,
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
+                    },
+                    resolution: ExtrudeProfileResolution {
+                        entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_entities: &[],
+                        histories: &[],
+                        scope_histories: &HashMap::new(),
+                        linear_tolerance: 1.0e-6,
+                        angular_tolerance: 1.0e-9,
+                        profile_work: &work_single,
+                        ctx,
+                    },
+                },
+            )
+            .unwrap();
+            serial_losses.extend(losses);
+        }
+
+        assert_eq!(batch_extrusions.len(), serial_extrusions.len());
+        for (batch_ext, serial_ext) in batch_extrusions.iter().zip(&serial_extrusions) {
+            assert_eq!(batch_ext.profile, serial_ext.profile);
+        }
+        assert_eq!(batch_losses, serial_losses);
+    });
 }

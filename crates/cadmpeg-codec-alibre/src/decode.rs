@@ -17,11 +17,14 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::DecodeParts;
 
 use crate::autograph::Autograph;
-use crate::container::{AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, SAB_STREAM, STEP_STREAM};
+use crate::container::{
+    AlibreContainer, DocumentKind, AUTOGRAPH_STREAM, PARAMETER_STREAM, SAB_STREAM, STEP_STREAM,
+};
 use crate::dialect::registry_ids::FORMAT;
 use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
 use crate::history::History;
 use crate::loss::AlibreLossCode;
+use crate::parameter_stream::is_carried;
 
 /// Millimetres per ASM model-space length unit: the shared binary reader
 /// reads every length in centimetres, and an Alibre header states that unit
@@ -92,7 +95,7 @@ pub(crate) fn decode_part<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     losses.extend(extensions_loss(removed));
-    losses.extend(container.undecoded_streams_loss());
+    let undecoded_at = losses.len();
     let step = container.stream(ctx, STEP_STREAM)?;
     let history =
         match read_history(ctx, step.window()) {
@@ -124,6 +127,13 @@ pub(crate) fn decode_part<'a>(
         digest,
         history.as_ref().map(|history| (history, autograph)),
     )?;
+    let parameters_carried = container
+        .stream(ctx, PARAMETER_STREAM)
+        .ok()
+        .is_some_and(|stream| is_carried(stream, &decoded.ir.design.parameters));
+    if let Some(note) = container.undecoded_streams_loss(ctx, parameters_carried) {
+        decoded.body.losses.insert(undecoded_at, note);
+    }
     for part in withheld {
         let note = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
         decoded.body.losses.push(note);
@@ -169,13 +179,18 @@ pub(crate) fn decode_kernel_stream(
     Ok((brep, removed))
 }
 
-/// The one note of a stream whose records stored the extended entity base. The
-/// decoder reads the shared entity fields and drops the integers the base adds.
+/// The one note of a stream whose extended entity base stores an integer other
+/// than the constant of its position. The decoder reads the shared entity
+/// fields and drops the integers the base adds; a constant integer loses
+/// nothing.
 fn extensions_loss(removed: sab::ExtendedBaseRemoval) -> Option<LossNote> {
-    (!removed.is_empty()).then(|| {
+    removed.deviates().then(|| {
         AlibreLossCode::SourceRecordExtensionsUnprojected.note(format!(
-            "the extended entity base stores an integer in {} record(s), and a body record stores one more in {}; the source states neither, and the decoder drops them",
-            removed.base_integers, removed.body_integers
+            "the extended entity base stores an integer other than {} in {} record(s), and a body record stores one other than {} in {}; the source states neither, and the decoder drops them",
+            sab::EXTENDED_BASE_INTEGER,
+            removed.base_deviations,
+            sab::EXTENDED_BODY_INTEGER,
+            removed.body_deviations
         ))
     })
 }
@@ -256,6 +271,8 @@ fn from_kernel(
             annotation_records,
             unbounded_faces,
             withheld: _,
+            undecoded_procedural_curve_edges: _,
+            approximated_procedural_curve_edges: _,
         },
     ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!(FORMAT), brep)?;
     for face in &unbounded_faces {
@@ -327,15 +344,12 @@ fn from_kernel(
         body
     };
     let mut annotations = AnnotationBuilder::new();
+    let mut streams = BTreeMap::new();
     for record in annotation_records {
-        let stream =
-            StreamHandle::new(cadmpeg_ir::stream_name!("alibre:").with_suffix(&record.stream));
-        annotations.note(
-            &record.id,
-            &stream,
-            record.offset,
-            Some(record.tag.as_str()),
-        );
+        let stream = streams.entry(record.stream).or_insert_with_key(|name| {
+            StreamHandle::new(cadmpeg_ir::stream_name!("alibre:").with_suffix(name))
+        });
+        annotations.note(&record.id, stream, record.offset, Some(record.tag.as_str()));
         for field in record.derived_fields {
             annotations
                 .derived(&record.id, field)

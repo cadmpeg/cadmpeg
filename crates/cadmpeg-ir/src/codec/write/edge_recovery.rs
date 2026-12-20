@@ -10,6 +10,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use super::approximation::Approximator;
 use crate::document::CadIr;
 use crate::eval::admission::EvaluationAdmission;
+use crate::eval::composition_bounds::CompositionBound;
 use crate::eval::{
     decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
     nurbs_pcurve_parameter_domain, EvaluationFailure,
@@ -26,7 +27,7 @@ use crate::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use crate::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
-use crate::index::{ModelIndex, StandardIndex};
+use crate::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::FiniteReal;
 use crate::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
@@ -108,6 +109,14 @@ pub fn recover_edge_curves<'a>(
     ir: &'a CadIr,
     context: &DecodeContext<'_>,
 ) -> Result<EdgeRecovery<'a>, ResourceLimit> {
+    recover_with_workers(ir, context, cadmpeg_core::parallelism())
+}
+
+fn recover_with_workers<'a>(
+    ir: &'a CadIr,
+    context: &DecodeContext<'_>,
+    workers: usize,
+) -> Result<EdgeRecovery<'a>, ResourceLimit> {
     let residual_limit = Approximator::new(ir, context).residual_limit();
     if !ir
         .geometry
@@ -129,53 +138,84 @@ pub fn recover_edge_curves<'a>(
         work: WorkBudget::new(MAX_RECOVERY_WORK),
         refusal: Cell::new(None),
     };
-    let mut uses: HashMap<&str, Vec<&Coedge>> = HashMap::new();
+    let mut uses: HashMap<&str, Vec<&Coedge>, FastBuildHasher> = HashMap::default();
     for coedge in &ir.geometry.coedges {
         uses.entry(coedge.edge.as_str()).or_default().push(coedge);
     }
-    let mut recovered = Vec::new();
-    for (ordinal, edge) in ir.geometry.edges.iter().enumerate() {
-        if edge.curve().is_some() || !has_distinct_ends(edge) {
-            continue;
-        }
-        let Some(coedges) = uses.get(edge.id.as_str()) else {
-            continue;
-        };
-        let Some((start, end, tolerance)) = endpoints(edge, &index, ir) else {
-            continue;
-        };
+    let candidates: Vec<_> = ir
+        .geometry
+        .edges
+        .iter()
+        .enumerate()
+        .filter(|(_, edge)| edge.curve().is_none() && has_distinct_ends(edge))
+        .collect();
+    let recover = |edge: &Edge, work: &RecoveryEvaluation<'_>| {
+        let coedges = uses.get(edge.id.as_str())?;
+        let (start, end, tolerance) = endpoints(edge, &index, ir)?;
         if start.distance(end) <= tolerance {
-            continue;
+            return None;
         }
         if coedges.iter().all(|coedge| coedge.pcurves.is_empty()) {
-            if let Some(recovery) = existing_curve(coedges, start, end, tolerance, &index, &work) {
-                recovered.push((ordinal, false, recovery));
-            }
-            continue;
+            return existing_curve(coedges, start, end, tolerance, &index, work)
+                .map(|r| (false, r));
         }
-        let Some((candidate, mut sampled)) =
-            pcurve_candidate(coedges, start, end, tolerance, &index, &work)
-        else {
-            continue;
-        };
+        let (candidate, mut sampled) =
+            pcurve_candidate(coedges, start, end, tolerance, &index, work)?;
         if coedges.iter().any(|coedge| coedge.use_curve.is_some()) {
-            if !coedge_curves_agree(&candidate, coedges, start, end, tolerance, &index, &work) {
-                continue;
+            if !coedge_curves_agree(&candidate, coedges, start, end, tolerance, &index, work) {
+                return None;
             }
             sampled = true;
         }
-        if let Some((geometry, range)) = exact_curve(&candidate, &index, &work) {
-            recovered.push((ordinal, sampled, Recovery::Solved { geometry, range }));
-        } else {
-            recovered.push((
-                ordinal,
-                sampled,
-                Recovery::Procedural {
-                    geometry: candidate.geometry.clone(),
-                    surface: candidate.surface,
-                    range: candidate.range,
-                },
-            ));
+        let fit_limit = edge
+            .tolerance
+            .map_or(residual_limit, crate::scalar::PositiveLength::get);
+        let composition = match exact_curve(&candidate, &index, work) {
+            Some((geometry, range)) => Composition::Solved(geometry, range),
+            None => certified_composition(&candidate, fit_limit, &index, work),
+        };
+        let recovery = match composition {
+            Composition::Solved(geometry, range) => Recovery::Solved { geometry, range },
+            Composition::Unbounded => Recovery::Procedural {
+                geometry: candidate.geometry.clone(),
+                surface: candidate.surface,
+                range: candidate.range,
+            },
+            Composition::Refused => return None,
+        };
+        Some((sampled, recovery))
+    };
+    let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(
+        MAX_RECOVERY_WORK,
+        workers,
+    ));
+    let forks = context.fork_each(workers, &candidates, |ctx, &(_, edge)| {
+        let local = RecoveryEvaluation {
+            context: ctx,
+            work: WorkBudget::drawing_from(&pool, MAX_RECOVERY_WORK),
+            refusal: Cell::new(None),
+        };
+        let result = recover(edge, &local);
+        (!local.work.exhausted() && local.refusal.get().is_none())
+            .then(|| (local.work.consumed(), result))
+    });
+    let mut recovered = Vec::new();
+    let mut committed = 0;
+    for (&(ordinal, _), fork) in candidates.iter().zip(forks) {
+        let (cost, _) = &fork.value;
+        if *cost > work.work.remaining() || !context.commit_fork(&fork) {
+            break;
+        }
+        let charged = work.work.charge_by(*cost);
+        debug_assert!(charged);
+        if let (_, Some((sampled, recovery))) = fork.value {
+            recovered.push((ordinal, sampled, recovery));
+        }
+        committed += 1;
+    }
+    for &(ordinal, edge) in &candidates[committed..] {
+        if let Some((sampled, recovery)) = recover(edge, &work) {
+            recovered.push((ordinal, sampled, recovery));
         }
     }
     if let Some(limit) = work.refusal.get() {
@@ -288,13 +328,26 @@ pub fn recover_edge_curves<'a>(
     }
     let (fits, refusal) = {
         let mut approximator = Approximator::new(&document, context);
+        let sampled: Vec<_> = fitted_candidates
+            .iter()
+            .filter(|(ordinal, _, _, _)| document.geometry.edges[*ordinal].tolerance.is_none())
+            .map(|(_, _, curve, _)| curve.as_str())
+            .collect();
+        if sampled.len() > 1 {
+            approximator.fit_curves_ahead(&[], &sampled);
+        }
         let fits = fitted_candidates
             .iter()
-            .map(|(_, _, curve, _)| {
+            .map(|(ordinal, _, curve, _)| {
                 if approximator.resource_limit().is_some() {
                     None
                 } else {
-                    approximator.curve(curve.as_str())
+                    match document.geometry.edges[*ordinal].tolerance {
+                        Some(tolerance) => {
+                            approximator.curve_with_residual_limit(curve.as_str(), tolerance)
+                        }
+                        None => approximator.curve(curve.as_str()),
+                    }
                 }
             })
             .collect::<Vec<_>>();
@@ -303,6 +356,7 @@ pub fn recover_edge_curves<'a>(
     if let Some(limit) = refusal {
         return Err(limit);
     }
+    let mut residual_limit = residual_limit;
     let mut sampled_fits = Vec::new();
     let mut failed_curves = HashSet::new();
     let mut failed_edges = HashSet::new();
@@ -314,6 +368,9 @@ pub fn recover_edge_curves<'a>(
         if let (Some(geometry), Some(curve)) = (fit, document.geometry.curves.get_mut(curve_index))
         {
             curve.geometry = CurveGeometry::Solved(geometry);
+            if let Some(tolerance) = document.geometry.edges[ordinal].tolerance {
+                residual_limit = residual_limit.max(tolerance.get());
+            }
             sampled_fits.push(document.geometry.edges[ordinal].id.clone());
         } else {
             document.geometry.edges[ordinal].carrier = ir.geometry.edges[ordinal].carrier.clone();
@@ -645,6 +702,137 @@ fn planar_line_range(
     };
     let range = [parameter(start), parameter(end)];
     (range[0].is_finite() && range[1].is_finite() && range[0] != range[1]).then_some(range)
+}
+
+// resource-cap: MAX_CERTIFIED_SPANS = N
+const MAX_CERTIFIED_SPANS: usize = 4096;
+
+/// A pcurve lifted onto its surface as an edge carrier.
+enum Composition {
+    /// A carrier that is exact or within the fit limit everywhere.
+    Solved(SolvedCurveGeometry, [f64; 2]),
+    /// No spline within the fit limit fits the span or work caps.
+    Refused,
+    /// No continuous bound exists for this composition.
+    Unbounded,
+}
+
+fn certified_composition(
+    candidate: &PcurveCandidate<'_>,
+    tolerance: f64,
+    index: &ModelIndex<'_>,
+    work: &RecoveryEvaluation<'_>,
+) -> Composition {
+    let Some(surface) = index
+        .surfaces(candidate.surface.as_str(), StandardIndex)
+        .and_then(|surface| surface.geometry.solved())
+    else {
+        return Composition::Unbounded;
+    };
+    // A straight segment on a NURBS surface has a tighter residual hull bound.
+    let segment = match (candidate.geometry, surface) {
+        (PcurveGeometry::Line(line), SolvedSurfaceGeometry::Nurbs(nurbs)) => Some((line, nurbs)),
+        _ => None,
+    };
+    let bound = if segment.is_some() {
+        None
+    } else {
+        match CompositionBound::new(candidate.geometry, surface, candidate.range, &work.work) {
+            Some(bound) => Some(bound),
+            None if work.work.exhausted() => return Composition::Refused,
+            None => return Composition::Unbounded,
+        }
+    };
+    let parameter =
+        |fraction: f64| candidate.range[0] * (1.0 - fraction) + candidate.range[1] * fraction;
+    let uv = |fraction: f64| {
+        work.evaluate(|admission| {
+            decode::pcurve_uv(admission, candidate.geometry, parameter(fraction))
+        })
+        .map(crate::units::FinitePoint2::get)
+    };
+    let mut breaks = vec![0.0];
+    if let Some(bound) = &bound {
+        let [first, last] = candidate.range;
+        breaks.extend(
+            bound
+                .breakpoints(candidate.range)
+                .into_iter()
+                .map(|knot| (knot - first) / (last - first)),
+        );
+        breaks.sort_unstable_by(f64::total_cmp);
+    }
+    breaks.push(1.0);
+    let mut spans = breaks.len() - 1;
+    if spans > MAX_CERTIFIED_SPANS {
+        return Composition::Refused;
+    }
+    let mut pending: Vec<_> = breaks
+        .windows(2)
+        .rev()
+        .map(|span| (span[0], span[1]))
+        .collect();
+    let Some(start) = candidate_point(candidate, 0.0, index, work) else {
+        return Composition::Refused;
+    };
+    let mut points = vec![start];
+    let mut knots = vec![0.0, 0.0];
+    while let Some((a, b)) = pending.pop() {
+        let Some(last) = candidate_point(candidate, b, index, work) else {
+            return Composition::Refused;
+        };
+        let deviation = match (&bound, segment) {
+            (Some(bound), _) => {
+                let Some(middle) = uv(f64::midpoint(a, b)) else {
+                    return Composition::Refused;
+                };
+                bound.chord_bound([parameter(a), parameter(b)], middle, &work.work)
+            }
+            (None, Some((line, nurbs))) => {
+                let origin = line.origin().as_raw();
+                let direction = line.direction().as_raw();
+                let at = |fraction: f64| {
+                    let t = parameter(fraction);
+                    Point2::new(origin.u + t * direction.u, origin.v + t * direction.v)
+                };
+                let Some(first) = candidate_point(candidate, a, index, work) else {
+                    return Composition::Refused;
+                };
+                crate::eval::nurbs_surface_parameter_segment_chord_bound_with_budget(
+                    work.context,
+                    nurbs,
+                    [at(a), at(b)],
+                    [first, last],
+                    &work.work,
+                )
+                .ok()
+                .flatten()
+            }
+            (None, None) => None,
+        };
+        let deviation = match deviation {
+            Some(deviation) => deviation,
+            None if work.work.exhausted() => return Composition::Refused,
+            None => return Composition::Unbounded,
+        };
+        if deviation <= tolerance * (1.0 - 64.0 * f64::EPSILON) {
+            points.push(last);
+            knots.push(b);
+        } else {
+            if spans >= MAX_CERTIFIED_SPANS {
+                return Composition::Refused;
+            }
+            spans += 1;
+            let middle = f64::midpoint(a, b);
+            pending.push((middle, b));
+            pending.push((a, middle));
+        }
+    }
+    knots.push(1.0);
+    match NurbsCurve::new(1, knots, NurbsPoles3::Polynomial { points }, false) {
+        Ok(curve) => Composition::Solved(SolvedCurveGeometry::Nurbs(curve), [0.0, 1.0]),
+        Err(_) => Composition::Refused,
+    }
 }
 
 fn exact_curve(

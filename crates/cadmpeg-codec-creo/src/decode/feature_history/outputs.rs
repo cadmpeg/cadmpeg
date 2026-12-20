@@ -676,6 +676,7 @@ pub(in super::super) fn schema_operation_kind(schema_class: SchemaClass) -> Opti
         SchemaClass::DatumPlane => Some("Datum Plane"),
         SchemaClass::Section => Some("Section"),
         SchemaClass::Draft => Some("Draft"),
+        SchemaClass::Shell => Some("Shell"),
         SchemaClass::SurfaceMerge => Some("Surface Merge"),
         _ => None,
     }

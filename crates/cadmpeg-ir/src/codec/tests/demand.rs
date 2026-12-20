@@ -3,7 +3,7 @@
 use cadmpeg_core::decode::{DecodeDemand, Omitted, Product};
 use cadmpeg_core::text::NonBlankString;
 
-use super::{decode_result, decoded, DecodePolicy, DecodeResult, FormatId};
+use super::{decode_result, decoded, DecodePolicy, DecodeResult};
 use crate::examples::unit_cube;
 use crate::report::Severity;
 use crate::CadIr;
@@ -50,7 +50,7 @@ fn a_skipped_product_is_listed_and_charged() {
     decoded.body.omit(Product::StoredStates);
     let result = DecodeResult::new(
         decoded,
-        FormatId::new("test"),
+        crate::format_id!("test"),
         DecodeDemand::everything().without(Product::StoredStates),
         &DecodePolicy::default(),
     )
@@ -67,6 +67,23 @@ fn a_skipped_product_is_listed_and_charged() {
     let wire: serde_json::Value = serde_json::from_str(&text).expect("the document is JSON");
     assert_eq!(wire["omitted"], cadmpeg_core::json!(["stored_states"]));
     assert_eq!(read_back(result.ir()).omitted(), result.ir().omitted());
+}
+
+#[test]
+fn history_and_states_are_reported_only_when_the_decoder_skips_them() {
+    let mut decoded = decoded(CadIr::empty());
+    decoded.body.omit(Product::ModelingHistory);
+    let result = DecodeResult::new(
+        decoded,
+        crate::format_id!("test"),
+        DecodeDemand::everything().without(Product::ModelingHistory),
+        &DecodePolicy::default(),
+    )
+    .unwrap();
+    let read = read_back(result.ir());
+    assert!(read.omitted().contains(Product::ModelingHistory));
+    assert!(!read.omitted().contains(Product::StoredStates));
+    assert_eq!(demand_losses(&result).len(), 1);
 }
 
 /// A reader keeps an omitted name it does not know and writes it back

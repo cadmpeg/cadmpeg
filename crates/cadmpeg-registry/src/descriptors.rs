@@ -12,10 +12,6 @@ type ScanConstructor = fn(
     cadmpeg_core::decode::View<'_>,
     &cadmpeg_core::scan::ScanBudget<'_>,
 ) -> cadmpeg_core::scan::DesignScan;
-type CompoundScanProbe = fn(
-    &[cadmpeg_container::compound::scan::ScanCompoundEntry],
-    &cadmpeg_core::scan::ScanBudget<'_>,
-) -> Result<bool, cadmpeg_core::scan::StopReason>;
 
 #[cfg(any(
     feature = "fcstd",
@@ -29,11 +25,13 @@ type CompoundScanProbe = fn(
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -41,12 +39,6 @@ macro_rules! scan_backend {
     (F3D) => {
         Some(cadmpeg_codec_f3d::F3dCodec::scan_design_with_budget)
     };
-    (SLDPRT) => {
-        Some(cadmpeg_codec_sldprt::SldprtCodec::scan_design_with_budget)
-    };
-    (INVENTOR) => {
-        Some(cadmpeg_codec_inventor::InventorCodec::scan_design_with_budget)
-    };
     ($name:ident) => {
         None
     };
@@ -64,43 +56,13 @@ macro_rules! scan_backend {
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape",
-    feature = "solidcraft"
-))]
-macro_rules! compound_scan_probe {
-    (SLDPRT) => {
-        Some(cadmpeg_codec_sldprt::SldprtCodec::scan_detect_compound)
-    };
-    (INVENTOR) => {
-        Some(cadmpeg_codec_inventor::InventorCodec::scan_detect_compound)
-    };
-    ($name:ident) => {
-        None
-    };
-}
-
-#[cfg(any(
-    feature = "fcstd",
-    feature = "f3d",
-    feature = "inventor",
-    feature = "sldprt",
-    feature = "catia",
-    feature = "creo",
-    feature = "nx",
-    feature = "rhino",
-    feature = "step",
-    feature = "iges",
-    feature = "sat",
-    feature = "pvz",
-    feature = "usd",
-    feature = "solidedge",
-    feature = "ironcad",
-    feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -151,7 +113,6 @@ pub struct NativeDescriptor {
     pub(crate) decoder: DecoderConstructor,
     pub(crate) scanner: Option<ScanConstructor>,
     pub(crate) zip_scan_probe: Option<fn(&str) -> bool>,
-    pub(crate) compound_scan_probe: Option<CompoundScanProbe>,
 }
 
 impl NativeDescriptor {
@@ -162,6 +123,17 @@ impl NativeDescriptor {
 
     pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         self.input_extensions
+    }
+
+    pub(crate) fn scan_with_budget(
+        &self,
+        input: cadmpeg_core::decode::View<'_>,
+        budget: &cadmpeg_core::scan::ScanBudget<'_>,
+    ) -> cadmpeg_core::scan::DesignScan {
+        if let Some(scan) = self.scanner {
+            return scan(input, budget);
+        }
+        crate::scan::no_design_scan(self.id.as_str(), budget)
     }
 }
 
@@ -186,6 +158,7 @@ pub(crate) enum FormatKind {
         feature = "step",
         feature = "iges",
         feature = "sat",
+        feature = "xt",
         feature = "pvz",
         feature = "edrawings",
         feature = "alibre",
@@ -207,7 +180,8 @@ pub(crate) enum OutputPhysics {
         feature = "f3d",
         feature = "sldprt",
         feature = "rhino",
-        feature = "solidcraft"
+        feature = "solidcraft",
+        feature = "xt"
     ))]
     Binary,
 }
@@ -221,7 +195,8 @@ impl OutputPhysics {
                 feature = "f3d",
                 feature = "sldprt",
                 feature = "rhino",
-                feature = "solidcraft"
+                feature = "solidcraft",
+                feature = "xt"
             ))]
             Self::Binary => true,
         }
@@ -265,6 +240,7 @@ impl FormatDescriptor {
                 feature = "step",
                 feature = "iges",
                 feature = "sat",
+                feature = "xt",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -296,6 +272,7 @@ impl FormatDescriptor {
                 feature = "step",
                 feature = "iges",
                 feature = "sat",
+                feature = "xt",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -324,6 +301,7 @@ impl FormatDescriptor {
                 feature = "step",
                 feature = "iges",
                 feature = "sat",
+                feature = "xt",
                 feature = "pvz",
                 feature = "edrawings",
                 feature = "alibre",
@@ -358,7 +336,6 @@ macro_rules! reader {
                 decoder: $decoder,
                 scanner: scan_backend!($name),
                 zip_scan_probe: zip_scan_probe!($name),
-                compound_scan_probe: compound_scan_probe!($name),
             }),
         };
     };
@@ -372,7 +349,8 @@ macro_rules! reader {
     feature = "step",
     feature = "iges",
     feature = "usd",
-    feature = "solidcraft"
+    feature = "solidcraft",
+    feature = "xt"
 ))]
 macro_rules! writable {
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr) => {
@@ -402,7 +380,6 @@ macro_rules! writable {
                 decoder: $decoder,
                 scanner: scan_backend!($name),
                 zip_scan_probe: zip_scan_probe!($name),
-                compound_scan_probe: compound_scan_probe!($name),
             }),
         };
     };
@@ -412,7 +389,7 @@ macro_rules! writable {
 writable!(
     FCSTD,
     FCSTD_OUTPUT,
-    FormatId::new("fcstd"),
+    cadmpeg_ir::format_id!("fcstd"),
     &["fcstd"],
     || Box::new(cadmpeg_codec_freecad::FcstdCodec),
     &["fcstd"],
@@ -423,7 +400,7 @@ writable!(
 writable!(
     F3D,
     F3D_OUTPUT,
-    FormatId::new("f3d"),
+    cadmpeg_ir::format_id!("f3d"),
     &["f3d", "f3z"],
     || Box::new(cadmpeg_codec_f3d::F3dCodec),
     &["f3d"],
@@ -433,46 +410,49 @@ writable!(
 #[cfg(feature = "solidedge")]
 reader!(
     SOLIDEDGE,
-    FormatId::new("solidedge"),
-    &["par", "psm", "asm"],
+    cadmpeg_ir::format_id!("solidedge"),
+    &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
 #[cfg(feature = "ironcad")]
-reader!(IRONCAD, FormatId::new("ironcad"), &["ics"], || {
+reader!(IRONCAD, cadmpeg_ir::format_id!("ironcad"), &["ics"], || {
     Box::new(cadmpeg_codec_ironcad::IronCadCodec)
 });
 #[cfg(feature = "inventor")]
-reader!(INVENTOR, FormatId::new("inventor"), &["ipt", "iam"], || {
-    Box::new(cadmpeg_codec_inventor::InventorCodec)
-});
+reader!(
+    INVENTOR,
+    cadmpeg_ir::format_id!("inventor"),
+    &["ipt", "iam"],
+    || { Box::new(cadmpeg_codec_inventor::InventorCodec) }
+);
 #[cfg(feature = "sldprt")]
 writable!(
     SLDPRT,
     SLDPRT_OUTPUT,
-    FormatId::new("sldprt"),
-    &["sldprt"],
+    cadmpeg_ir::format_id!("sldprt"),
+    &["sldprt", "sldasm"],
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec),
-    &["sldprt"],
+    &["sldprt", "sldasm"],
     OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
 );
 #[cfg(feature = "catia")]
-reader!(CATIA, FormatId::new("catia"), &["catpart"], || Box::new(
-    cadmpeg_codec_catia::CatiaCodec
-));
+reader!(CATIA, cadmpeg_ir::format_id!("catia"), &["catpart"], || {
+    Box::new(cadmpeg_codec_catia::CatiaCodec)
+});
 #[cfg(feature = "creo")]
-reader!(CREO, FormatId::new("creo"), &["prt"], || Box::new(
+reader!(CREO, cadmpeg_ir::format_id!("creo"), &["prt"], || Box::new(
     cadmpeg_codec_creo::CreoCodec
 ));
 #[cfg(feature = "nx")]
-reader!(NX, FormatId::new("nx"), &["prt"], || Box::new(
+reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
 ));
 #[cfg(feature = "rhino")]
 writable!(
     RHINO,
     RHINO_OUTPUT,
-    FormatId::new("rhino"),
+    cadmpeg_ir::format_id!("rhino"),
     &["3dm"],
     || Box::new(cadmpeg_codec_rhino::RhinoCodec),
     &["3dm"],
@@ -483,7 +463,7 @@ writable!(
 writable!(
     STEP,
     STEP_OUTPUT,
-    FormatId::new("step"),
+    cadmpeg_ir::format_id!("step"),
     &["step", "stp"],
     || Box::new(cadmpeg_codec_step::StepCodec::default()),
     &["step", "stp"],
@@ -494,7 +474,7 @@ writable!(
 writable!(
     IGES,
     IGES_OUTPUT,
-    FormatId::new("iges"),
+    cadmpeg_ir::format_id!("iges"),
     &["iges", "igs"],
     || Box::new(cadmpeg_codec_iges::IgesCodec),
     &["iges", "igs"],
@@ -504,32 +484,43 @@ writable!(
 #[cfg(feature = "sat")]
 reader!(
     SAT,
-    FormatId::new("sat"),
+    cadmpeg_ir::format_id!("sat"),
     &["sat", "sab", "smt", "smb"],
     || Box::new(cadmpeg_codec_sat::SatCodec)
 );
+#[cfg(feature = "xt")]
+writable!(
+    XT,
+    XT_OUTPUT,
+    cadmpeg_ir::format_id!("xt"),
+    &["x_b", "x_t"],
+    || Box::new(cadmpeg_codec_xt::XtCodec),
+    &["x_b"],
+    OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_xt::XtCodec)
+);
 #[cfg(feature = "pvz")]
-reader!(PVZ, FormatId::new("pvz"), &["pvz"], || Box::new(
+reader!(PVZ, cadmpeg_ir::format_id!("pvz"), &["pvz"], || Box::new(
     cadmpeg_codec_pvz::PvzCodec
 ));
 #[cfg(feature = "alibre")]
 reader!(
     ALIBRE,
-    FormatId::new("alibre"),
+    cadmpeg_ir::format_id!("alibre"),
     &["ad_prt", "ad_asm"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
 #[cfg(feature = "edrawings")]
 reader!(
     EDRAWINGS,
-    FormatId::new("edrawings"),
+    cadmpeg_ir::format_id!("edrawings"),
     &["easm", "eprt"],
     || Box::new(cadmpeg_codec_edrawings::EdrawingsCodec)
 );
 #[cfg(feature = "onshape")]
 reader!(
     ONSHAPE,
-    FormatId::new("onshape"),
+    cadmpeg_ir::format_id!("onshape"),
     &["onshape-bundle"],
     || Box::new(cadmpeg_codec_onshape::OnshapeCodec::new(|ctx, view| {
         cadmpeg_ir::codec::CodecBackend::decode_impl(
@@ -543,7 +534,7 @@ reader!(
 writable!(
     USD,
     USD_OUTPUT,
-    FormatId::new("usd"),
+    cadmpeg_ir::format_id!("usd"),
     &["usd", "usda", "usdc", "usdz"],
     || Box::new(cadmpeg_codec_usd::UsdCodec),
     &["usda", "usd", "usdz", "usdc"],
@@ -560,16 +551,71 @@ writable!(
         )
     ]
 );
+#[cfg(all(feature = "solidcraft", feature = "step"))]
+fn export_solidcraft_step(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> Result<Vec<u8>, cadmpeg_core::CodecError> {
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::codec::write::EncodeInput;
+    use cadmpeg_ir::report::{
+        loss::{LossCategory, LossTaxonomy},
+        Severity,
+    };
+    let plan = cadmpeg_codec_step::StepCodec::default()
+        .plan(EncodeInput::new(ir, None))
+        .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
+    for loss in &plan.report().losses {
+        if loss.severity >= Severity::Error
+            || (loss.severity >= Severity::Warning
+                && (matches!(
+                    loss.code.category(),
+                    LossCategory::Geometry | LossCategory::Topology
+                ) || matches!(
+                    loss.code.taxonomy(),
+                    LossTaxonomy::GeometryNotTransferred
+                        | LossTaxonomy::TopologyNotTransferred
+                        | LossTaxonomy::MissingGeometryStream
+                        | LossTaxonomy::SourceTopologyInvalid
+                        | LossTaxonomy::NoExportableSolids
+                        | LossTaxonomy::HiddenBodyOmitted
+                        | LossTaxonomy::BodyTransformNotApplied
+                )))
+        {
+            return Err(CodecError::NotImplemented(format!(
+                "STEP export loss: {}",
+                loss.message
+            )));
+        }
+    }
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes)
+        .map_err(|error| CodecError::NotImplemented(format!("STEP export failed: {error}")))?;
+    Ok(bytes)
+}
+
 #[cfg(feature = "solidcraft")]
 writable!(
     SOLIDCRAFT,
     SOLIDCRAFT_OUTPUT,
-    FormatId::new("solidcraft"),
+    cadmpeg_ir::format_id!("solidcraft"),
     &["sc", "solidcraft"],
     || Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec),
     &["solidcraft", "sc"],
     OutputPhysics::Binary,
-    || Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec)
+    || {
+        #[cfg(feature = "step")]
+        {
+            Box::new(
+                cadmpeg_codec_solidcraft::SolidcraftEncoder::with_step_exporter(
+                    export_solidcraft_step,
+                ),
+            )
+        }
+        #[cfg(not(feature = "step"))]
+        {
+            Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec)
+        }
+    }
 );
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],
@@ -579,7 +625,7 @@ static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
 };
 static CADIR: FormatDescriptor = FormatDescriptor {
     kind: FormatKind::Neutral {
-        id: FormatId::new("cadir"),
+        id: cadmpeg_ir::format_id!("cadir"),
         input_extensions: &["cadir", "json"],
     },
 };
@@ -622,6 +668,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &ONSHAPE,
     #[cfg(feature = "solidcraft")]
     &SOLIDCRAFT,
+    #[cfg(feature = "xt")]
+    &XT,
     &CADIR,
 ];
 
@@ -647,6 +695,8 @@ impl Format {
             Self::Usd => (&USD, &USD_OUTPUT),
             #[cfg(feature = "solidcraft")]
             Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
+            #[cfg(feature = "xt")]
+            Self::Xt => (&XT, &XT_OUTPUT),
         }
     }
 }
@@ -676,6 +726,23 @@ mod tests {
     use super::{forced_input, input_names, FORMAT_DESCRIPTORS};
     use crate::Format;
     use std::collections::BTreeSet;
+
+    #[cfg(all(feature = "solidcraft", feature = "step"))]
+    #[test]
+    fn solidcraft_step_export_allows_a_construction_only_coedge_curve() {
+        use cadmpeg_ir::topology::{CoedgeUseCurve, ParameterInterval};
+
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut local = ir.geometry.curves[0].clone();
+        local.id = "solidcraft:test:curve#construction".try_into().unwrap();
+        ir.geometry.coedges[0].use_curve = Some(CoedgeUseCurve {
+            curve: local.id.clone(),
+            parameter_range: ParameterInterval::new([0.0, 1.0]).unwrap(),
+        });
+        ir.geometry.curves.push(local);
+        let bytes = super::export_solidcraft_step(&ir).unwrap();
+        assert!(bytes.starts_with(b"ISO-10303-21;"));
+    }
 
     #[test]
     fn compiled_descriptors_have_unique_ids_and_consistent_capabilities() {

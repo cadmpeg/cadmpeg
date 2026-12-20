@@ -567,7 +567,6 @@ fn a_proven_count_is_added_to_the_feature_without_an_f64() {
         suppressed: false,
         native_ref: "feature".into(),
         role: crate::design_read::nodes::Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     };
@@ -1198,4 +1197,21 @@ fn a_token_takes_the_one_declaration_every_ordered_assignment_gives_it() {
         ),
         vec![Some(0), Some(1)]
     );
+}
+
+#[test]
+fn ambiguous_assignments_do_not_trigger_the_fallback() {
+    assert!(super::has_assignment(1, 2, |_, _| true));
+    assert_eq!(super::only_assignments(1, 2, |_, _| true), [None]);
+    assert!(!super::has_assignment(2, 2, |_, d| d == 0));
+    assert!(super::has_assignment(0, 0, |_, _| false));
+}
+
+#[test]
+fn a_line_to_plane_distance_is_a_length_relation() {
+    assert_eq!(
+        super::relation_kind("sgLine3DPlaneDist"),
+        Some(ArchiveParameterClass::Length)
+    );
+    assert!(crate::carchive::rules::rule("sgLine3DPlaneDist").is_some());
 }

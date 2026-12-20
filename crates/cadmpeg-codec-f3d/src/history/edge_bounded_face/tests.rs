@@ -188,7 +188,7 @@ fn a_recipe_with_parsed_nodes_is_left_to_the_node_binding() {
 
 #[test]
 fn an_extrude_start_face_binds_the_edge_bounded_cap() {
-    let operand = bound_start(NEAR_CAP, WALL);
+    let (operand, _) = bound_start(NEAR_CAP, WALL, false);
     assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
     assert_eq!(
         operand.preceding_candidate_faces,
@@ -198,7 +198,7 @@ fn an_extrude_start_face_binds_the_edge_bounded_cap() {
 
 #[test]
 fn the_edge_bounded_face_wins_over_a_first_reference_face_on_the_named_edge() {
-    let operand = bound_start(WALL, NEAR_CAP);
+    let (operand, _) = bound_start(WALL, NEAR_CAP, false);
     assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
     assert_eq!(
         operand.preceding_candidate_faces,
@@ -206,7 +206,27 @@ fn the_edge_bounded_face_wins_over_a_first_reference_face_on_the_named_edge() {
     );
 }
 
-fn bound_start(first: i64, support: i64) -> DesignFaceOperand {
+#[test]
+fn a_touching_fallback_is_replaced_with_a_recipe_edge_loss() {
+    let (operand, losses) = bound_start(WALL, NEAR_CAP, true);
+    assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
+    assert_eq!(
+        operand.preceding_candidate_faces,
+        [crate::ids::brep_face_id(NEAR_CAP)]
+    );
+    assert!(losses.contains(&crate::loss::F3dLossCode::FeatureFaceOperandFallbackReplacedByRecipeEdge.note(format!(
+        "Extrude face operand {} drops standing fallback face slots [13] and selects recipe-edge face slot 42, assuming the named edges bound the selected face.", operand.id
+    ))));
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.face-operand-fallback-contradicted"));
+}
+
+fn bound_start(
+    first: i64,
+    support: i64,
+    touching: bool,
+) -> (DesignFaceOperand, Vec<cadmpeg_ir::report::loss::LossNote>) {
     use crate::history::binding_histories::BindingHistories;
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
     use crate::history_records::{
@@ -257,6 +277,10 @@ fn bound_start(first: i64, support: i64) -> DesignFaceOperand {
             .collect::<Vec<_>>()
     };
     let mut preceding = cylinder();
+    if touching {
+        preceding.edge_vertices[1].start_vertex = 1;
+        preceding.edge_vertices[1].end_vertex = 1;
+    }
     let recipe = operand(first, NEAR_EDGE, support, FAR_CAP);
     for (reference, (kind, slot)) in recipe.recipe_references.iter().zip([
         (AsmHistoricalEntityKind::Face, first),
@@ -314,7 +338,7 @@ fn bound_start(first: i64, support: i64) -> DesignFaceOperand {
     }))
     .unwrap();
     let mut operands = vec![recipe];
-    crate::test_support::with_decode_context(|ctx| {
+    let losses = crate::test_support::with_decode_context(|ctx| {
         bind_face_operand_history_candidates(
             ctx,
             &mut operands,
@@ -326,5 +350,5 @@ fn bound_start(first: i64, support: i64) -> DesignFaceOperand {
         )
     })
     .unwrap();
-    operands.remove(0)
+    (operands.remove(0), losses)
 }

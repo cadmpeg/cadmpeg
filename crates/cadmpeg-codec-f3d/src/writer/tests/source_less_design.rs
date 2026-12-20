@@ -800,6 +800,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         },
         SketchCurveIdentity {
             id: "f3d:generated:sketch-curve#1".into(),
@@ -827,6 +828,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         },
         SketchCurveIdentity {
             id: "f3d:generated:sketch-curve#2".into(),
@@ -864,6 +866,7 @@ pub(super) fn sketch_graph_cube() -> cadmpeg_ir::document::CadIr {
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         },
     ];
     native.sketch_relations =

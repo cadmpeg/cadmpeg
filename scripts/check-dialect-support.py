@@ -37,6 +37,8 @@ import argparse
 import datetime
 import json
 import re
+import shutil
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
@@ -371,13 +373,29 @@ def check_fixture_dir_overrides(root: Path, failures: list[str]) -> None:
     actual: set[str] = set()
     crates = root / "crates"
     if crates.is_dir():
-        for source in crates.glob("*/src/**/*.rs"):
-            try:
-                body = source.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            if ".with_fixture_dir(" in body:
-                actual.add(source.relative_to(crates).parts[0])
+        rg = shutil.which("rg")
+        if rg is not None:
+            result = subprocess.run(
+                [rg, "--no-config", "-l", "-0", "-g", "*.rs", "-F", ".with_fixture_dir(", str(crates)],
+                capture_output=True, text=True, errors="replace",
+            )
+            if result.returncode in (0, 1):
+                crates_resolved = crates.resolve()
+                for entry in result.stdout.split("\0"):
+                    if entry:
+                        rel = Path(entry).resolve().relative_to(crates_resolved)
+                        if len(rel.parts) >= 3 and rel.parts[1] == "src":
+                            actual.add(rel.parts[0])
+            else:
+                rg = None
+        if rg is None:
+            for source in crates.glob("*/src/**/*.rs"):
+                try:
+                    body = source.read_text(encoding="utf-8")
+                except OSError:
+                    continue
+                if ".with_fixture_dir(" in body:
+                    actual.add(source.relative_to(crates).parts[0])
     expected = {
         crate
         for crate in FIXTURE_DIR_OVERRIDES

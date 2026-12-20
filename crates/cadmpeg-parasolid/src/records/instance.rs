@@ -15,7 +15,7 @@ pub struct RealBits(u64);
 impl RealBits {
     /// The bit pattern.
     #[must_use]
-    pub fn to_bits(self) -> u64 {
+    pub(crate) fn to_bits(self) -> u64 {
         self.0
     }
 }

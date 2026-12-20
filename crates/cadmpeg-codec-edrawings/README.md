@@ -1,8 +1,8 @@
 # cadmpeg-codec-edrawings
 
-Read-only decoder for SolidWorks eDrawings part (`.eprt`) and assembly (`.easm`) packages into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-edrawings` decodes SolidWorks eDrawings part (`.eprt`) and assembly (`.easm`) packages into [`cadmpeg-ir`][ir] (read-only).
 
-An eDrawings package is a ZIP archive whose `eModel` member carries a HOOPS Stream Format (HSF) model. Because HSF streams hold display meshes only, each decoded body becomes a faceted B-rep (planar faces, straight edges) and reports `edrawings/geometry.reconstructed-from-mesh`.
+An eDrawings package is a ZIP archive whose `eModel` member contains a HOOPS Stream Format (HSF) model. Because HSF streams store display meshes only, each decoded body becomes a faceted B-rep (planar faces, straight edges) and reports `edrawings/geometry.reconstructed-from-mesh`.
 
 <!-- generated: capability edrawings -->
 
@@ -55,7 +55,7 @@ The codec detects packages by the presence of `eModel` and classifies the dialec
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 SolidWorks, eDrawings, HOOPS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 

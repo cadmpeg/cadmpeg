@@ -12,7 +12,6 @@ fn options_at(depth: DecodeDepth) -> DecodeOptions {
 }
 
 mod attribute_lists;
-mod blend_contact;
 mod emission;
 mod metadata;
 mod parameterization;

@@ -21,6 +21,7 @@ mod mesh_placement;
 mod metadata_recovery;
 mod named_bindings;
 mod non_boundary_edges;
+mod placed_pcurve_trims;
 mod primitive_placement;
 mod revolve_direction;
 mod ring_traversal;

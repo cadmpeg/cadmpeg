@@ -3,11 +3,12 @@
 //! (`docs/formats/sldprt.md` §2.3).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::ops::Bound;
 
 use cadmpeg_core::decode::View;
 
 use super::is_class_token;
-use super::parameter_classes::{only_assignments, DECLARATION_PREFIX};
+use super::parameter_classes::{has_assignment, only_assignments, DECLARATION_PREFIX};
 use crate::layout::{identity_hop_body as body, identity_reference_header as header};
 use crate::records::FeatureInputLane;
 
@@ -39,6 +40,47 @@ const CLASSES: [(&str, u32, usize); 10] = [
     ("moThinOffsetSurfIdRep_c", 78, 1),
 ];
 
+/// What [`selection_hops`] reads of the reference vectors of a lane.
+#[derive(Debug, Default)]
+pub(crate) struct SelectionHops<'c> {
+    /// The hops of each edge selection and the first hop of each surface
+    /// selection, by the offset of the vector's marker, each hop as the
+    /// `FACE_ID_2001` list of the face it names.
+    pub(crate) hops: HashMap<u64, Vec<Vec<u32>>>,
+    /// The tags whose fallback classes contradict their face-list candidates.
+    pub(crate) contradicted: Vec<u16>,
+    /// The class of each hop tag that the face-list joins and the declaration
+    /// order settle, by its map index (the tag with bit 15 clear). A
+    /// contradicted tag is not listed.
+    pub(crate) classes: HashMap<u16, &'c str>,
+}
+
+/// The own words one identity class writes (`sldprt.md` §2.3).
+pub(crate) fn own_words(class: &str) -> Option<usize> {
+    CLASSES
+        .iter()
+        .find(|(name, _, _)| *name == class)
+        .map(|(_, _, words)| *words)
+}
+
+/// `FACE_ID_2001` list words for one `*IdRep_c` hop (`[code, fid, ts, 0, own...]`).
+pub(crate) fn face_id_list(
+    class: &str,
+    producer: u32,
+    timestamp: u32,
+    own: &[u8],
+) -> Option<Vec<u32>> {
+    let &(_, code, words) = CLASSES.iter().find(|(name, _, _)| *name == class)?;
+    if own.len() != words.checked_mul(4)? {
+        return None;
+    }
+    let mut list = vec![code, producer, timestamp, 0];
+    for index in 0..words {
+        list.push(View::u32_le_at(own, index.checked_mul(4)?)?);
+    }
+    Some(list)
+}
+
 /// The hops of each edge selection of `lane` and the first hop of each surface
 /// selection, by the offset of the vector's marker, each hop as the
 /// `FACE_ID_2001` list of the face it names. The first hop of a face's vector
@@ -48,41 +90,95 @@ const CLASSES: [(&str, u32, usize); 10] = [
 ///
 /// `declared` are the identity classes that the lane's `Config-N` declares,
 /// in stream order, and `faces` the `FACE_ID_2001` lists of the part.
+#[cfg(test)]
 pub(crate) fn selection_hops<'a>(
     lane: &'a FeatureInputLane,
     declared: impl Iterator<Item = &'a str>,
     faces: impl Iterator<Item = &'a [u32]>,
-) -> HashMap<u64, Vec<Vec<u32>>> {
-    let Some(vectors) = Vectors::new(lane) else {
-        return HashMap::new();
+) -> SelectionHops<'a> {
+    selection_hops_with(lane, declared, faces, &[])
+}
+
+pub(crate) fn selection_hops_with<'a>(
+    lane: &'a FeatureInputLane,
+    declared: impl Iterator<Item = &'a str>,
+    faces: impl Iterator<Item = &'a [u32]>,
+    extra_surface_offsets: &[u64],
+) -> SelectionHops<'a> {
+    let Some(vectors) = Vectors::new_with(lane, extra_surface_offsets) else {
+        return SelectionHops::default();
     };
-    let classes = vectors.classes(declared, faces);
+    let (mut classes, contradicted) = vectors.classes(declared, faces);
     let edges = lane.edge_selections.iter().filter_map(|edge| {
         let marker = usize::try_from(edge.offset).ok()?;
         Some((edge.offset, vectors.lists(marker, &classes)?))
     });
-    let faces = lane.surface_selections.iter().filter_map(|face| {
-        let marker = usize::try_from(face.offset).ok()?;
-        vectors.count(marker)?;
-        let (list, _) = vectors.list(entries(marker)?, &classes)?;
-        Some((face.offset, vec![list]))
-    });
-    edges.chain(faces).collect()
+    let faces = lane
+        .surface_selections
+        .iter()
+        .map(|face| face.offset)
+        .chain(extra_surface_offsets.iter().copied())
+        .filter_map(|offset| {
+            let marker = usize::try_from(offset).ok()?;
+            vectors.count(marker)?;
+            let (list, _) = vectors.list(entries(marker)?, &classes)?;
+            Some((offset, vec![list]))
+        });
+    let hops = edges.chain(faces).collect();
+    classes.retain(|tag, _| !contradicted.contains(tag));
+    SelectionHops {
+        hops,
+        contradicted,
+        classes,
+    }
 }
 
 /// The `FACE_ID_2001` lists that `values` holds end to end, each of a class
 /// that wraps no other.
-pub(crate) fn face_lists(mut values: &[i64]) -> Option<Vec<&[i64]>> {
+pub(crate) fn face_lists(values: &[i64]) -> Option<Vec<&[i64]>> {
+    let lists = face_list_prefix(values);
+    let read = lists.iter().map(|list| list.len()).sum::<usize>();
+    (read == values.len()).then_some(lists)
+}
+
+/// The `FACE_ID_2001` lists that `values` holds end to end, up to the first
+/// word that no class of established own-word count delimits: a wrapping
+/// class, whose hop follows its own words, ends them.
+pub(crate) fn face_list_prefix(mut values: &[i64]) -> Vec<&[i64]> {
     let mut lists = Vec::new();
     while let [code, _, _, 0, ..] = values {
-        let (_, _, words) = CLASSES
+        let Some(&(_, _, words)) = CLASSES
             .iter()
-            .find(|(_, class, _)| i64::from(*class) == *code)?;
-        let (list, rest) = values.split_at_checked(words.checked_add(4)?)?;
+            .find(|(_, class, _)| i64::from(*class) == *code)
+        else {
+            break;
+        };
+        let Some((list, rest)) = values.split_at_checked(words + 4) else {
+            break;
+        };
         lists.push(list);
         values = rest;
     }
-    values.is_empty().then_some(lists)
+    lists
+}
+
+/// The most own words that a hop of each tag can hold: the words before the
+/// next hop that starts after it.
+fn room(hops: &BTreeMap<usize, Hop<'_>>) -> HashMap<u16, usize> {
+    let mut room = HashMap::<u16, usize>::new();
+    for (&at, hop) in hops {
+        let HopClass::Tag(tag) = hop.class else {
+            continue;
+        };
+        let next = hops.range((Bound::Excluded(at), Bound::Unbounded)).next();
+        if let Some((&next, _)) = next.filter(|&(&next, _)| next >= hop.own) {
+            let words = (next - hop.own) / 4;
+            room.entry(tag)
+                .and_modify(|room| *room = (*room).min(words))
+                .or_insert(words);
+        }
+    }
+    room
 }
 
 /// The offset of the vector of each edge and surface selection of `lane`.
@@ -119,7 +215,7 @@ struct Vectors<'a> {
 impl<'a> Vectors<'a> {
     /// `None` where the first hops of the lane's vectors give `moFR_c` no one
     /// tag.
-    fn new(lane: &'a FeatureInputLane) -> Option<Self> {
+    fn new_with(lane: &'a FeatureInputLane, extra_offsets: &[u64]) -> Option<Self> {
         let declarations = lane
             .classes
             .iter()
@@ -140,16 +236,22 @@ impl<'a> Vectors<'a> {
             record: 0,
         };
         let records = offsets(lane)
+            .chain(extra_offsets.iter().copied())
             .filter_map(|offset| {
                 let entry = entries(usize::try_from(offset).ok()?)?;
                 let (_, body) = vectors.opening(entry)?;
                 vectors.u16_at(body.checked_add(body::RECORD_TAG)?)
             })
-            .filter(|&tag| is_class_token(tag))
+            .filter(|&tag| tag != 0xffff && is_class_token(tag))
             .collect::<BTreeSet<_>>();
         let mut records = records.into_iter();
-        vectors.record = records.next()?;
-        records.next().is_none().then_some(vectors)
+        if let Some(record) = records.next() {
+            if records.next().is_some() {
+                return None;
+            }
+            vectors.record = record;
+        }
+        Some(vectors)
     }
 
     fn u16_at(&self, at: usize) -> Option<u16> {
@@ -170,19 +272,37 @@ impl<'a> Vectors<'a> {
     }
 
     /// The hop at `at`, where its `moFR_c` object refers to a document
-    /// written before it.
+    /// written before it or declares `moFR_c` inline.
     fn hop(&self, at: usize) -> Option<Hop<'a>> {
+        const INLINE_FR_DECLARATION: [u8; 12] = [
+            0xff, 0xff, 0x01, 0x00, 0x06, 0x00, b'm', b'o', b'F', b'R', b'_', b'c',
+        ];
         let (class, start) = self.opening(at)?;
-        let document = self.u16_at(start.checked_add(body::DOCUMENT)?)?;
-        (self.u16_at(start.checked_add(body::ZERO)?)? == body::ZERO_VALUE
-            && self.u16_at(start.checked_add(body::RECORD_TAG)?)? == self.record
-            && document & 0x8000 == 0)
-            .then_some(())?;
+        if self.u16_at(start.checked_add(body::ZERO)?)? != body::ZERO_VALUE {
+            return None;
+        }
+        let tag_at = start.checked_add(body::RECORD_TAG)?;
+        let shift = if self
+            .lane
+            .native_payload
+            .get(tag_at..tag_at + INLINE_FR_DECLARATION.len())
+            == Some(INLINE_FR_DECLARATION.as_slice())
+        {
+            INLINE_FR_DECLARATION.len() - 2
+        } else if self.record != 0 && self.u16_at(tag_at)? == self.record {
+            0
+        } else {
+            return None;
+        };
+        let document = self.u16_at(start.checked_add(body::DOCUMENT + shift)?)?;
+        if document & 0x8000 != 0 {
+            return None;
+        }
         Some(Hop {
             class,
-            producer: self.u32_at(start.checked_add(body::PRODUCER)?)?,
-            timestamp: self.u32_at(start.checked_add(body::TIMESTAMP)?)?,
-            own: start.checked_add(body::LEN)?,
+            producer: self.u32_at(start.checked_add(body::PRODUCER + shift)?)?,
+            timestamp: self.u32_at(start.checked_add(body::TIMESTAMP + shift)?)?,
+            own: start.checked_add(body::LEN + shift)?,
         })
     }
 
@@ -219,12 +339,13 @@ impl<'a> Vectors<'a> {
     /// order, each declared before the tag's first use, and a tag that a join
     /// with a face names takes that class. A tag to which every such
     /// assignment gives one class has that class; any other has the class of
-    /// its join, where it has one.
+    /// its join, where it has one. If no assignment exists, only singleton
+    /// joins constrain the declaration-order assignment.
     fn classes<'c>(
         &self,
         declared: impl Iterator<Item = &'c str>,
         faces: impl Iterator<Item = &'c [u32]>,
-    ) -> HashMap<u16, &'c str>
+    ) -> (HashMap<u16, &'c str>, Vec<u16>)
     where
         'a: 'c,
     {
@@ -248,29 +369,48 @@ impl<'a> Vectors<'a> {
             .filter(|(_, name)| seen.insert(*name))
             .collect::<Vec<_>>();
         let joined = self.joined(&hops, faces);
-        let only = only_assignments(tokens.len(), declarations.len(), |token, declaration| {
+        let fits = |token: usize, declaration: usize, singleton: bool| {
             let (tag, first_use) = tokens[token];
             let (at, name) = declarations[declaration];
             at.is_none_or(|at| at < first_use)
-                && joined.get(&tag).is_none_or(|joined| *joined == name)
+                && joined
+                    .get(&tag)
+                    .is_none_or(|joined| (singleton && joined.len() != 1) || joined.contains(name))
+        };
+        let fallback = !has_assignment(tokens.len(), declarations.len(), |t, d| fits(t, d, false));
+        let only = only_assignments(tokens.len(), declarations.len(), |t, d| {
+            fits(t, d, fallback)
         });
-        let mut classes = joined;
+        let mut contradicted = Vec::new();
+        let mut classes = joined
+            .iter()
+            .filter_map(|(&tag, names)| {
+                let mut names = names.iter();
+                let name = *names.next()?;
+                names.next().is_none().then_some((tag, name))
+            })
+            .collect::<HashMap<_, _>>();
         for ((tag, _), only) in tokens.into_iter().zip(only) {
             if let Some((_, name)) = only.and_then(|declaration| declarations.get(declaration)) {
+                if fallback && joined.get(&tag).is_some_and(|names| !names.contains(name)) {
+                    contradicted.push(tag);
+                }
                 classes.insert(tag, name);
             }
         }
-        classes
+        (classes, contradicted)
     }
 
-    /// The class of each tag whose hops join faces of one class: a hop joins
-    /// a `FACE_ID_2001` list of its producer and time stamp whose fields are
-    /// the hop's own words.
+    /// The classes that each tag can name by the faces its hops join: a hop
+    /// joins a `FACE_ID_2001` list of its producer and time stamp whose
+    /// fields are the hop's own words. A tag's classes are those of the lists
+    /// that every one of its joining hops joins; a tag whose hops share no
+    /// list has none.
     fn joined<'f>(
         &self,
         hops: &BTreeMap<usize, Hop<'a>>,
         faces: impl Iterator<Item = &'f [u32]>,
-    ) -> HashMap<u16, &'static str> {
+    ) -> HashMap<u16, BTreeSet<&'static str>> {
         let mut by_stamp = HashMap::<(u32, u32), Vec<(&'static str, &[u32])>>::new();
         for list in faces {
             let &[code, producer, timestamp, 0, ref fields @ ..] = list else {
@@ -286,6 +426,7 @@ impl<'a> Vectors<'a> {
                     .push((name, fields));
             }
         }
+        let room = room(hops);
         let mut votes = HashMap::<u16, BTreeSet<&'static str>>::new();
         for hop in hops.values() {
             let HopClass::Tag(tag) = hop.class else {
@@ -295,6 +436,7 @@ impl<'a> Vectors<'a> {
                 .get(&(hop.producer, hop.timestamp))
                 .into_iter()
                 .flatten()
+                .filter(|(_, fields)| room.get(&tag).is_none_or(|&room| fields.len() <= room))
                 .filter(|(_, fields)| self.words(hop.own, fields.len()).as_deref() == Some(*fields))
                 .map(|&(name, _)| name)
                 .collect::<BTreeSet<_>>();
@@ -305,14 +447,17 @@ impl<'a> Vectors<'a> {
                     .or_insert(names);
             }
         }
+        votes.retain(|_, names| !names.is_empty());
+        let mut takers = HashMap::<&'static str, usize>::new();
+        for names in votes.values() {
+            if let [name] = names.iter().collect::<Vec<_>>().as_slice() {
+                *takers.entry(**name).or_default() += 1;
+            }
+        }
+        // One class takes one cell: tags that each join only the same class
+        // contradict one another, and the declarations pair them instead.
+        votes.retain(|_, names| names.len() != 1 || names.iter().all(|name| takers[name] == 1));
         votes
-            .into_iter()
-            .filter_map(|(tag, names)| {
-                let mut names = names.into_iter();
-                let name = names.next()?;
-                names.next().is_none().then_some((tag, name))
-            })
-            .collect()
     }
 
     fn words(&self, at: usize, count: usize) -> Option<Vec<u32>> {

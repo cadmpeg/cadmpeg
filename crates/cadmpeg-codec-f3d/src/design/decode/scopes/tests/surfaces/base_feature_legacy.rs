@@ -120,7 +120,7 @@ fn base_feature_scope_decodes_class_452_262_legacy_body_reference_forms() {
                 draft.feature_ordinal_offset = u64_from_index(feature_ordinal);
                 draft.previous_history_state_id_offset = Some(
                     u64_from_index(feature_ordinal
-                        + crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
+                        + crate::records::feature::scope_layout::parameter_scope_previous_history_offset(
                             "Base Feature",
                             bytes.len() - feature_ordinal,
                             false,

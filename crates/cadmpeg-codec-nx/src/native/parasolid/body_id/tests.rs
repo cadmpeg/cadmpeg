@@ -121,7 +121,7 @@ fn mesh_body_id_requires_unique_complete_same_stream_scalar_storage() {
         .is_none());
         let mut changed = integer();
         changed.values =
-            crate::parasolid::counted_values::CountedValues::new(vec![11, 12]).unwrap();
+            cadmpeg_parasolid::xt::attribute::CountedValues::new(vec![11, 12]).unwrap();
         assert!(resolve(
             11,
             BodyIdEncoding::CurveMeshIgnored,
@@ -131,7 +131,7 @@ fn mesh_body_id_requires_unique_complete_same_stream_scalar_storage() {
         )
         .is_none());
         let mut changed = definition();
-        changed.field_codes = vec![crate::parasolid::attribute_field::AttributeField::Integer];
+        changed.field_codes = vec![cadmpeg_parasolid::xt::attribute::AttributeField::Integer];
         assert!(resolve(
             11,
             BodyIdEncoding::CurveMeshIgnored,
@@ -171,9 +171,9 @@ fn mesh_body_id_requires_unique_complete_same_stream_scalar_storage() {
 fn brep_body_id_uses_declared_integer_predecessor_and_abstains_on_ambiguity() {
     crate::test_support::with_decode_context(|_ctx| {
         let mut d = definition();
-        d.field_codes = vec![crate::parasolid::attribute_field::AttributeField::Integer];
+        d.field_codes = vec![cadmpeg_parasolid::xt::attribute::AttributeField::Integer];
         let mut i = integer();
-        i.values = crate::parasolid::counted_values::CountedValues::new(vec![10]).unwrap();
+        i.values = cadmpeg_parasolid::xt::attribute::CountedValues::new(vec![10]).unwrap();
         let e = entity();
         let check = |identity, definitions: &[_], entities: &[_], integers: &[_]| {
             resolve(
@@ -256,7 +256,7 @@ fn brep_body_id_uses_declared_integer_predecessor_and_abstains_on_ambiguity() {
             None
         );
         let mut other = i.clone();
-        other.values = crate::parasolid::counted_values::CountedValues::new(vec![10, 10]).unwrap();
+        other.values = cadmpeg_parasolid::xt::attribute::CountedValues::new(vec![10, 10]).unwrap();
         assert_eq!(
             check(
                 11,

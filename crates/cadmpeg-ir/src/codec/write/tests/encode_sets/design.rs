@@ -65,10 +65,12 @@ pub(super) fn feature(key: &str) -> Member {
 /// The sketch `key` of the feature `owner`.
 fn sketch(key: &str, owner: &str) -> Sketch {
     Sketch {
+        loops: Vec::new(),
         id: id("sketch", key),
         owner: id("feature", owner),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SOLVE,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),

@@ -41,6 +41,14 @@ pub struct StepWriteOptions {
     ///
     /// When empty, defaults to `["CAD model exported by cadmpeg"]`.
     pub file_description: Vec<String>,
+    /// Write source-scoped entity identifiers into `PRODUCT` identifiers when
+    /// no part number or source name is stated.
+    ///
+    /// By default (`false`), the writer emits neutral, stable `PRODUCT`
+    /// identifiers (`root` for the root product, and a sanitized product name
+    /// or deterministic counter for others). Set `true` to keep source entity
+    /// identifiers for provenance.
+    pub preserve_source_product_ids: bool,
 }
 
 impl Default for StepWriteOptions {
@@ -52,6 +60,7 @@ impl Default for StepWriteOptions {
             timestamp: None,
             originating_system: "cadmpeg".to_string(),
             file_description: Vec::new(),
+            preserve_source_product_ids: false,
         }
     }
 }

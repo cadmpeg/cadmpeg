@@ -580,6 +580,217 @@ pub(crate) fn relocate_records(
     Ok(out)
 }
 
+/// A run of records after a Design `BulkStream`'s last indexed record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnindexedRecordRun {
+    /// Offset of the run's first indexed header, where the indexed extent ends.
+    pub(crate) start: usize,
+    /// Record index of the run's first header.
+    pub(crate) first_record_index: u32,
+    /// Indexed headers in the run.
+    pub(crate) headers: usize,
+}
+
+/// The unindexed suffix whose first header has a lower record index than
+/// the header at the greatest offset in either `MetaStream` index.
+pub(crate) fn unindexed_record_run(bulk: &[u8], meta: &MetaStream) -> Option<UnindexedRecordRun> {
+    let last_indexed = usize::try_from(
+        meta.records
+            .iter()
+            .chain(&meta.secondary_records)
+            .map(|record| record.bulk_offset)
+            .max()?,
+    )
+    .ok()?;
+    let preceding = indexed_record_header_at(bulk, last_indexed)?;
+    let tail_start = last_indexed.checked_add(1)?;
+    let mut headers = indexed_record_offsets(bulk.get(tail_start..)?);
+    let first = headers.next()?;
+    (first.record_index < preceding.record_index).then(|| UnindexedRecordRun {
+        start: tail_start + first.offset,
+        first_record_index: first.record_index,
+        headers: 1 + headers.count(),
+    })
+}
+
+/// Compact raw indexed-record header stored without allocating a `String` tag.
+#[derive(Clone, Copy)]
+pub(crate) struct RawIndexedRecordHeader {
+    pub(crate) offset: usize,
+    pub(crate) record_index: u32,
+    pub(crate) class_tag: [u8; 3],
+}
+
+impl RawIndexedRecordHeader {
+    pub(crate) fn design_class_tag(&self) -> Option<crate::records::references::DesignClassTag> {
+        let s = std::str::from_utf8(&self.class_tag).ok()?;
+        crate::records::references::DesignClassTag::try_from(s.to_owned()).ok()
+    }
+}
+
+/// Byte offsets of every indexed-record header in one `BulkStream`, grouped by
+/// the record index carried at header offset seven.
+pub(crate) struct IndexedRecordOffsets {
+    headers: Vec<RawIndexedRecordHeader>,
+    by_record_index: std::collections::HashMap<u32, Vec<usize>>,
+}
+
+impl IndexedRecordOffsets {
+    /// Index every exact indexed-record header in `bytes` in one forward pass.
+    pub(crate) fn build(bytes: &[u8]) -> Self {
+        let mut headers = Vec::new();
+        let mut by_record_index = std::collections::HashMap::<u32, Vec<usize>>::new();
+        for at in memchr::memmem::find_iter(bytes, &[3, 0, 0, 0]) {
+            let Some(header) = raw_indexed_record_header_at(bytes, at) else {
+                continue;
+            };
+            by_record_index
+                .entry(header.record_index)
+                .or_default()
+                .push(header.offset);
+            headers.push(header);
+        }
+        Self {
+            headers,
+            by_record_index,
+        }
+    }
+
+    /// Ascending raw indexed-record headers in stream byte order.
+    pub(crate) fn headers(&self) -> &[RawIndexedRecordHeader] {
+        &self.headers
+    }
+
+    /// Whether any indexed header carries `record_index`.
+    pub(crate) fn contains_index(&self, record_index: u32) -> bool {
+        self.by_record_index.contains_key(&record_index)
+    }
+
+    /// Ascending header offsets carrying `record_index`.
+    pub(crate) fn offsets(&self, record_index: u32) -> &[usize] {
+        self.by_record_index
+            .get(&record_index)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Record indexes and their ascending header offsets, in ascending record
+    /// index order, so that output built from them does not vary between runs.
+    pub(crate) fn records(&self) -> impl Iterator<Item = (u32, &[usize])> {
+        let mut records = self
+            .by_record_index
+            .iter()
+            .map(|(record_index, offsets)| (*record_index, offsets.as_slice()))
+            .collect::<Vec<_>>();
+        records.sort_unstable_by_key(|(record_index, _)| *record_index);
+        records.into_iter()
+    }
+
+    /// The first header at or after `position` that carries `record_index`.
+    pub(crate) fn first_at_or_after(&self, position: usize, record_index: u32) -> Option<usize> {
+        let offsets = self.offsets(record_index);
+        offsets
+            .get(offsets.partition_point(|offset| *offset < position))
+            .copied()
+    }
+
+    /// The first indexed header at or after `position`.
+    pub(crate) fn next_header(&self, position: usize) -> Option<RawIndexedRecordHeader> {
+        let idx = self
+            .headers
+            .partition_point(|header| header.offset < position);
+        self.headers.get(idx).copied()
+    }
+
+    /// The byte offset of the first indexed header at or after `position`.
+    pub(crate) fn next_offset(&self, position: usize) -> Option<usize> {
+        self.next_header(position).map(|header| header.offset)
+    }
+
+    /// The exact raw indexed header starting at `offset`, if present.
+    pub(crate) fn header_at(&self, offset: usize) -> Option<RawIndexedRecordHeader> {
+        self.headers
+            .binary_search_by_key(&offset, |header| header.offset)
+            .ok()
+            .map(|idx| self.headers[idx])
+    }
+
+    /// Consecutive header offsets carrying `record_index`, each pair delimiting
+    /// one frame of that record.
+    pub(crate) fn frames(&self, record_index: u32) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.offsets(record_index)
+            .windows(2)
+            .map(|pair| (pair[0], pair[1]))
+    }
+}
+
+/// Validated indexed-record identity and byte offset.
+pub(crate) struct IndexedRecordHeader {
+    pub(crate) offset: usize,
+    pub(crate) record_index: u32,
+    pub(crate) class_tag: crate::records::references::DesignClassTag,
+}
+
+pub(crate) fn raw_indexed_record_header_at(
+    bytes: &[u8],
+    at: usize,
+) -> Option<RawIndexedRecordHeader> {
+    if View::u32_le_at(bytes, at)? != 3 {
+        return None;
+    }
+    let tag: [u8; 3] = bytes.get(at + 4..at + 7)?.try_into().ok()?;
+    if !tag.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(RawIndexedRecordHeader {
+        offset: at,
+        record_index: View::u32_le_at(bytes, at + 7)?,
+        class_tag: tag,
+    })
+}
+
+pub(crate) fn indexed_record_header_at(bytes: &[u8], at: usize) -> Option<IndexedRecordHeader> {
+    let raw = raw_indexed_record_header_at(bytes, at)?;
+    Some(IndexedRecordHeader {
+        offset: raw.offset,
+        record_index: raw.record_index,
+        class_tag: raw.design_class_tag()?,
+    })
+}
+
+pub(crate) fn next_indexed_record_offset(bytes: &[u8], position: usize) -> Option<usize> {
+    indexed_record_offsets(bytes.get(position..)?)
+        .next()
+        .map(|header| position + header.offset)
+}
+
+/// Header offsets of every indexed record whose class tag is three characters.
+///
+/// A class tag is `256` plus an index into the segment's own type table, so a
+/// tag reaches four characters only in a segment registering more than 744
+/// types. No segment registers that many.
+pub(crate) fn indexed_record_offsets(
+    bytes: &[u8],
+) -> impl Iterator<Item = IndexedRecordHeader> + '_ {
+    memchr::memmem::find_iter(bytes, &[3, 0, 0, 0])
+        .filter_map(|at| indexed_record_header_at(bytes, at))
+}
+
+pub(crate) fn next_indexed_record_offset_with_index(
+    bytes: &[u8],
+    mut position: usize,
+    record_index: u32,
+) -> Option<usize> {
+    loop {
+        let offset = next_indexed_record_offset(bytes, position)?;
+        if indexed_record_header_at(bytes, offset)
+            .is_some_and(|header| header.record_index == record_index)
+        {
+            return Some(offset);
+        }
+        position = offset.checked_add(1)?;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{MetaStream, RecordIndexEntry};

@@ -243,7 +243,7 @@ fn archive_session_changed_allowance_decision_reexecutes_member() {
     member.trace = task.take_trace();
     budget.retain_bytes(40, "earlier member output").unwrap();
     let mut results = std::collections::BTreeMap::from([("leaf.f3d".to_owned(), member)]);
-    let _result = session.take_member(&budget, "leaf.f3d", &mut results);
+    let _result = session.take_member(&budget, "leaf.f3d", &mut results, false);
     assert_eq!(session.composition_reexecutions(), 1);
 }
 
@@ -268,7 +268,9 @@ fn archive_session_formatted_space_diagnostic_reexecutes_after_relocation() {
         .push(crate::F3dLossCode::XrefMemberUndecoded.note("stored slice escapes parent space 7"));
     ctx.register_slice(view, range).unwrap();
     let mut results = std::collections::BTreeMap::from([("leaf.f3d".to_owned(), member)]);
-    let (decoded, _, _, _, _) = session.take_member(&ctx, "leaf.f3d", &mut results).unwrap();
+    let (decoded, _, _, _, _) = session
+        .take_member(&ctx, "leaf.f3d", &mut results, false)
+        .unwrap();
     assert_eq!(session.composition_reexecutions(), 1);
     assert!(!decoded
         .body
@@ -296,7 +298,7 @@ fn archive_session_rebinds_typed_member_truncation_location() {
     let expected = prior.req_u64_le().unwrap_err().location.space;
     let mut results = std::collections::BTreeMap::from([("leaf.f3d".to_owned(), member)]);
     let error = session
-        .take_member(&ctx, "leaf.f3d", &mut results)
+        .take_member(&ctx, "leaf.f3d", &mut results, false)
         .unwrap_err();
     let cadmpeg_core::CodecError::Truncated { location, .. } = error else {
         panic!("expected typed truncation");
@@ -353,4 +355,49 @@ fn archive_session_public_archive_trace_counts() {
     let after = session.composition_reexecutions() - before;
     crate::test_support::archive_session::assert_equal(&original, &composed);
     println!("public archive: members={}, original-space reexecutions={before}, relocated reexecutions={after}", session.members().len());
+}
+
+/// Members decoded ahead on worker threads compose to the document that a
+/// decode on one thread gives, and composition takes each result at its
+/// traversal position without decoding the member again. A member that no
+/// reference reaches is not decoded.
+#[test]
+fn reachable_members_decoded_on_workers_compose_without_reexecution() {
+    let root = f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[("left.f3d", XREF_ROLE), ("right.f3d", XREF_ROLE)],
+    );
+    let bytes = f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", &root),
+            ("left.f3d", GENERATED_CUBE),
+            ("right.f3d", GENERATED_CUBE),
+            ("spare.f3d", GENERATED_CUBE),
+        ],
+    );
+    let compose = |workers: usize| {
+        let arena = DecodeArena::new();
+        let (ctx, view) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default()).unwrap();
+        let session = F3dCodec.open_archive(&ctx, view).unwrap();
+        let mut members = session.decode_reachable_members_on(workers);
+        let ahead = members.keys().cloned().collect::<Vec<_>>();
+        let decoded = super::super::compose(&ctx, &session, &mut members).unwrap();
+        (
+            ahead,
+            session.composition_reexecutions(),
+            cadmpeg_core::serde_erase::json::to_vec(&decoded.ir).unwrap(),
+            decoded.body,
+        )
+    };
+    let (serial_ahead, serial_reexecutions, serial_ir, serial_report) = compose(1);
+    assert!(serial_ahead.is_empty());
+    assert_eq!(serial_reexecutions, 3);
+    let (ahead, reexecutions, ir, report) = compose(4);
+    assert_eq!(ahead, ["left.f3d", "right.f3d", "root.f3d"]);
+    assert_eq!(reexecutions, 0);
+    assert!(ir == serial_ir, "the composed documents differ");
+    assert!(report == serial_report, "the composed reports differ");
 }

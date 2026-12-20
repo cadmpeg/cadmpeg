@@ -2,10 +2,28 @@
 //! The quantities of a Part Studio, as its feature records store them.
 
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::ids::ProductDefinitionId;
 use serde_json::Value;
 
 use super::expression::{self, Definition, Dimension};
 use super::{id, Mapping};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum VariableReferenceScope {
+    LocalTable,
+    SameDocument,
+    External,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ReferenceProvenance {
+    pub(super) scope: VariableReferenceScope,
+    pub(super) document_id: Option<String>,
+    pub(super) version_id: Option<String>,
+    pub(super) element_id: Option<String>,
+    pub(super) definition: Option<ProductDefinitionId>,
+    pub(super) source_name: String,
+}
 
 /// What a stored quantity is.
 #[derive(Debug, Clone)]
@@ -14,6 +32,8 @@ pub(super) enum Kind {
     Variable {
         display_unit: Option<String>,
         description: Option<String>,
+        active: bool,
+        reference: Option<ReferenceProvenance>,
     },
     /// The quantity of a feature with this `FeatureScript` role.
     Quantity(&'static str),
@@ -29,6 +49,9 @@ pub(super) struct Row {
     pub(super) value: Option<f64>,
     /// The position of the feature in the history.
     pub(super) feature: usize,
+    /// Timeline slot for variable resolution (`None` for pre-timeline tables,
+    /// `Some(ordinal)` for feature parameters).
+    pub(super) timeline: Option<usize>,
     /// The position of the row in its list.
     pub(super) index: usize,
 }
@@ -41,8 +64,14 @@ impl Row {
             units: text("units"),
             value: expression::stored(row, dimension),
             feature,
+            timeline: Some(feature),
             index,
         }
+    }
+
+    pub(super) fn with_pre_timeline(mut self) -> Self {
+        self.timeline = None;
+        self
     }
 }
 
@@ -65,6 +94,14 @@ impl Parameter {
     /// Whether its value follows from an expression the reader evaluates.
     pub(super) fn evaluated(&self) -> bool {
         !self.definition.dependencies.is_empty() || self.definition.expression.contains('(')
+    }
+
+    /// Whether this parameter defines an active Part Studio variable binding.
+    pub(super) fn is_active_variable(&self) -> bool {
+        match &self.kind {
+            Kind::Variable { active, .. } => *active,
+            Kind::Quantity(_) | Kind::SketchDimension => false,
+        }
     }
 }
 

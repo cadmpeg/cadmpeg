@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sheet-metal facts that only the faces of a feature's state show.
 
-use super::{edge_flange, hem_gap_forms, history_states};
+use super::{edge_flange, hem_gap_forms};
 use crate::history_records::AsmHistory;
 use crate::ids::native_stream;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
@@ -82,7 +82,7 @@ fn form(
     let operand = edge_operand(scope, operation.edge_operand_record_index(), edges)?;
     let slot = crate::design::edge_resolve::resolved_hem_edge_slot(
         operand,
-        history_states::effective_scope_previous_history_state_id(scope, histories),
+        crate::history_records::states::effective_scope_previous_history_state_id(scope, histories),
     )?;
     hem_gap_forms::hem_gap_length_form_for_scope(scope, slot, histories)
 }

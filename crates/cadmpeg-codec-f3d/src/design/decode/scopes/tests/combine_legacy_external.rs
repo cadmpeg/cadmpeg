@@ -60,7 +60,7 @@ fn legacy_selector_names_the_browser_node_and_source_occurrence() {
     for separator in [&[0u8, 0][..], &[1, 0, 0][..]] {
         let (bytes, paired_at) = legacy_selector(
             separator,
-            crate::design::presentation::BROWSER_NODE_TYPE_GUID,
+            crate::records::presentation::BROWSER_NODE_TYPE_GUID,
             48,
         );
         let Some(CombineExternalSelector::Legacy(identity)) = parse(&bytes, paired_at) else {
@@ -91,13 +91,13 @@ fn legacy_selector_requires_browser_node_type_repeated_epoch_and_separator() {
     assert!(parse(&bytes, paired_at).is_none());
     let (bytes, paired_at) = legacy_selector(
         &[0, 0],
-        crate::design::presentation::BROWSER_NODE_TYPE_GUID,
+        crate::records::presentation::BROWSER_NODE_TYPE_GUID,
         49,
     );
     assert!(parse(&bytes, paired_at).is_none());
     let (bytes, paired_at) = legacy_selector(
         &[0, 1, 0],
-        crate::design::presentation::BROWSER_NODE_TYPE_GUID,
+        crate::records::presentation::BROWSER_NODE_TYPE_GUID,
         48,
     );
     assert!(parse(&bytes, paired_at).is_none());

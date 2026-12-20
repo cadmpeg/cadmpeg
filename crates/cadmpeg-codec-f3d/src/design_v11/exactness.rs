@@ -7,8 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::serde_erase::json::to_value;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
+use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::Exactness;
 use serde_json::{Map, Value};
@@ -108,6 +110,25 @@ pub(crate) fn annotate(
         }
     }
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
+    for parameter in &ir.design.parameters {
+        if matches!(
+            parameter.definition,
+            ParameterDefinition::Expression(Expression::Neutral(_))
+        ) {
+            builder.derived(&parameter.id, "definition.value")?;
+        }
+    }
+    for row in &ir.design.configurations {
+        for (id, cell) in &row.overrides.parameters {
+            if matches!(cell.expression, Some(Expression::Neutral(_))) {
+                if id.as_str().contains('.') {
+                    builder.derived(&row.id, "overrides.parameters")?;
+                    break;
+                }
+                builder.derived(&row.id, &format!("overrides.parameters.{id}.expression"))?;
+            }
+        }
+    }
     for (entity, old, new, exactness) in moved {
         builder.field_exactness(&entity, old, Exactness::ByteExact)?;
         if let Some(new) = new {

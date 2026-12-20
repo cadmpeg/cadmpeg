@@ -14,6 +14,9 @@
 //! resolve an instance's placement, visibility, and colour. They read any
 //! document.
 //!
+//! [`CadIr::design_dependencies`](crate::CadIr::design_dependencies) indexes
+//! the history, dependency edges, and states for read-only queries.
+//!
 //! The edit helpers are the methods of an [`Editor`], which
 //! [`CadIr::edit`](crate::CadIr::edit) returns over a document with the
 //! findings validation reports on it. Each changes one canonical fact and keeps
@@ -36,6 +39,7 @@
 
 mod caches;
 mod configuration;
+mod configured;
 mod eval;
 pub(crate) mod history;
 pub(crate) mod listed;
@@ -44,17 +48,22 @@ mod removal;
 mod resolve;
 pub mod state_view;
 pub(crate) mod states;
+mod symmetric;
 mod wire;
 
 #[cfg(test)]
 mod tests;
 
+pub use symmetric::SymmetricStartPolicy;
+
 use crate::design::container::Container;
 use crate::design::dimension::ParameterRef;
+use crate::design::expr::Node;
 use crate::design::feature::FeatureDefinition;
 use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{ContainerId, ParameterProgramId};
 use crate::design::refs::Member;
+use crate::design::units::ValueKind;
 use crate::document::Design;
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::report::check::{Finding, ValidationReport};
@@ -62,8 +71,31 @@ use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
 
+pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
+pub use effective::ResolvedOccurrence;
 pub use eval::{cache_value, evaluate, kind_value, EvalError, Value};
 pub(crate) use eval::{check_types, kind_type, unit_factor, ExpressionSite, Type};
+pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
+pub(crate) use history::ContainerOrder;
+pub use history::{DependencyEdgeKind, DependencyNode};
+
+/// Whether a decoded parameter expression type-checks against its declared
+/// kind (§5.13). Each reference must have a known neutral kind. No cache is
+/// required, and this check does not evaluate the expression.
+#[must_use]
+pub fn parameter_expression_matches<'a>(
+    node: &Node<ParameterRef>,
+    kind: &ValueKind,
+    kind_of: &dyn Fn(&ParameterRef) -> Option<&'a ValueKind>,
+) -> bool {
+    check_types(node, ExpressionSite::Parameter, &|reference| {
+        kind_of(reference)
+            .and_then(Type::of_kind)
+            .ok_or_else(|| "the reference has no neutral kind".to_owned())
+    })
+    .and_then(|found| kind_type(kind, found))
+    .is_ok()
+}
 
 /// Why an edit helper or a resolver refuses.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -165,6 +197,32 @@ pub enum EditError {
     /// A configuration is its own ancestor through its parents.
     #[error("configuration {0} is its own ancestor")]
     ConfigurationCycle(ConfigurationId),
+    /// The configuration is not in the design, or is a configuration of
+    /// another scope than the one the resolver names (§5.11).
+    #[error("configuration {configuration} is no configuration of the scope {scope}")]
+    ConfigurationNotInScope {
+        /// The configuration.
+        configuration: ConfigurationId,
+        /// The scope.
+        scope: ProductDefinitionId,
+    },
+    /// A configuration's parent belongs to another scope (§5.11).
+    #[error("the parent {parent} of configuration {configuration} is of another scope")]
+    ParentInOtherScope {
+        /// The configuration whose parent chain is resolved.
+        configuration: ConfigurationId,
+        /// The ancestor of another scope.
+        parent: ConfigurationId,
+    },
+    /// An override of a configuration names a parameter, feature, or
+    /// occurrence that the scope does not hold (§5.11).
+    #[error("configuration {configuration} overrides {target}, which the scope does not hold")]
+    OverrideTargetMissing {
+        /// The configuration that states the override.
+        configuration: ConfigurationId,
+        /// The id of the missing record.
+        target: String,
+    },
     /// A rewritten record does not read back, or an id could not be minted.
     #[error("a record does not read back after the edit: {0}")]
     Malformed(String),

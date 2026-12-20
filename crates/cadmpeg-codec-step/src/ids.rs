@@ -17,7 +17,7 @@ use cadmpeg_ir::ids::{Identity, IdentityComponent, IdentityKey, IdentityNamespac
 pub(crate) type IdentityKind = IdentityComponent;
 
 /// The `<format>` component of every STEP identity.
-const FORMAT: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
+const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
 /// The `<scope>` component of a file-level identity.
 static SCOPE_FILE: IdentityComponent = cadmpeg_ir::identity_component!("file");
@@ -99,6 +99,13 @@ pub(crate) fn zip_declaration(offset: u64) -> UnknownId {
     let namespace =
         IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind!("zip-declaration"));
     UnknownId::from(Identity::compose(&namespace, IdentityKey::from(offset)))
+}
+
+/// File-level identity: `step:file:{kind}#{key}`.
+#[must_use]
+pub(crate) fn file(kind: &IdentityKind, key: impl Into<IdentityKey>) -> Identity {
+    let namespace = IdentityNamespace::from_components(FORMAT, &SCOPE_FILE, kind);
+    Identity::compose(&namespace, key)
 }
 
 /// DATA-section geometry or opaque kind: `step:data:{kind}#{key}`.

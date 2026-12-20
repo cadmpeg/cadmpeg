@@ -95,6 +95,7 @@ fn a_native_member_states_nothing_that_decides_its_result() {
     let mut ir = grouped();
     ir.design.features[1].definition.operation = FeatureOperation::Native {
         kind: crate::design::names::CodecName::try_from("test:op".to_owned()).unwrap(),
+        marker: None,
         native_options: std::collections::BTreeMap::default(),
         source_settings: std::collections::BTreeMap::default(),
     };
@@ -118,7 +119,7 @@ fn after_an_unordered_container_names_no_state() {
         members: std::collections::BTreeSet::new(),
     });
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.push(Member::Container(id("container", "group")));
     ir.design.evaluations[0].content = Some(crate::validate::design::fixture::stored(

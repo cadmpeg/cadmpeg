@@ -3,13 +3,13 @@
 
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
 use crate::layout::draft_operation_prefix as prefix;
 use crate::layout::draft_parting_group_suffix as suffix;
 use crate::layout::draft_parting_prefix as parting_prefix;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::direct_face::DesignDraftFlags;
 use crate::records::feature::direct_face::DesignDraftOperation;
 use crate::records::feature::direct_face::DesignDraftParting;

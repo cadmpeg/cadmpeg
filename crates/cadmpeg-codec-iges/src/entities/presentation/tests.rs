@@ -17,8 +17,9 @@ use crate::test_support::test_owned::{
     owned_test_file_with_global_and_line_weights, OwnedTestEntity,
 };
 use crate::test_support::test_solids_and_structure::{
-    colored_explicit_vertex_loop_file, definition_levels_file, line_font_definitions_file,
-    weighted_line_file,
+    colored_explicit_vertex_loop_file, definition_levels_file,
+    explicit_vertex_loop_file_with_face_properties, leveled_line_file, leveled_line_file_on,
+    line_font_definitions_file, weighted_line_file,
 };
 use crate::IgesCodec;
 
@@ -1191,4 +1192,410 @@ fn free_carriers_state_color_blank_status_label_and_level() {
             ),
         ]
     );
+}
+
+/// The description of each layer and the messages of the
+/// `presentation.level-function-not-projected` losses of `bytes`.
+fn level_functions(bytes: Vec<u8>) -> (Vec<(String, Option<String>)>, Vec<String>) {
+    let result = IgesCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let layers = result
+        .ir()
+        .model
+        .presentation_layers
+        .iter()
+        .map(|layer| (layer.name.clone(), layer.description.clone()))
+        .collect();
+    let unread = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::LevelFunctionNotProjected.kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    (layers, unread)
+}
+
+fn layer(name: &str, description: Option<&str>) -> (String, Option<String>) {
+    (name.to_owned(), description.map(str::to_owned))
+}
+
+#[test]
+fn a_level_function_describes_the_layer_of_its_level() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", 5)]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_layer_without_a_level_function_states_no_description() {
+    let (layers, unread) = level_functions(leveled_line_file(&[]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_zero_length_hollerith_description_refuses_the_property() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,0H;", 5)]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_level_function_of_a_level_without_geometry_is_charged() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", 7)]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        [
+            "level function D3: no stated body, face, or carrier lies on level 7, so the level \
+          has no layer to describe"
+        ]
+    );
+}
+
+/// The message of the level-function loss of property D`sequence` whose
+/// description differs on level 5 from that of D`other`.
+fn differs(sequence: u32, other: u32) -> String {
+    format!(
+        "level function D{sequence}: on level 5 its description differs from that of \
+         D{other}, so the layer of that level states no description"
+    )
+}
+
+#[test]
+fn level_functions_that_differ_on_one_level_state_no_description() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,4HNUTS;", 5),
+        (3, "406,2,0,6HWASHER;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(unread, [differs(3, 5), differs(5, 3), differs(7, 3)]);
+}
+
+#[test]
+fn a_level_function_that_agrees_with_the_first_names_the_first_that_differs() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,4HNUTS;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(unread, [differs(3, 7), differs(5, 7), differs(7, 3)]);
+}
+
+#[test]
+fn level_functions_that_agree_on_one_level_state_one_description() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,1,5HBOLTS;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_level_function_on_definition_levels_describes_each_listed_level() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,2,5,7;", 0),
+        (3, "406,2,0,5HBOLTS;", -3),
+    ]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert_eq!(
+        unread,
+        [
+            "level function D5: no stated body, face, or carrier lies on level 7, so the level \
+          has no layer to describe"
+        ]
+    );
+}
+
+#[test]
+fn a_level_function_whose_level_names_no_definition_levels_is_charged() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,0,5HBOLTS;", -1)]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        ["level function D3: its Directory level names no decoded Definition Levels property"]
+    );
+}
+
+#[test]
+fn a_level_function_description_byte_outside_ascii_refuses_the_property() {
+    let mut bytes = leveled_line_file(&[(3, "406,2,0,1H~;", 5)]);
+    let placeholder = bytes
+        .iter()
+        .position(|byte| *byte == b'~')
+        .expect("the description byte");
+    bytes[placeholder] = 0xe9;
+    let (layers, unread) = level_functions(bytes);
+    assert_eq!(layers, [layer("5", None)]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+#[test]
+fn a_level_function_on_several_levels_without_geometry_is_charged_once() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,2,7,9;", 0),
+        (3, "406,2,0,5HBOLTS;", -3),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        ["level function D5: no stated body, face, or carrier lies on 2 of its levels, so those \
+          levels have no layer to describe"]
+    );
+}
+
+/// A Type 406 Form 3 Directory entry at D3 with the level `level`.
+fn level_function_entry(level: Option<i64>) -> crate::directory::DirectoryEntry {
+    crate::directory::DirectoryEntry {
+        source_offset: 0,
+        source_length: Some(160),
+        sequence: 3,
+        entity_type: 406,
+        parameter_start: 1,
+        structure: 0,
+        line_font: Some(0),
+        level,
+        view: Some(0),
+        transform: 0,
+        label_display: Some(0),
+        status_padding_recovered: false,
+        status: crate::directory::SourceStatus::from_codes([0, 0, 2, 0]),
+        line_weight: Some(0),
+        color: Some(0),
+        parameter_line_count: 1,
+        form: 3,
+        reserved: [[b' '; 8]; 2],
+        label: [b' '; 8],
+        subscript: Some(0),
+    }
+}
+
+/// A Type 406 Form 3 record at D3 whose `FD` is `description`.
+fn level_function_record(description: &[u8]) -> crate::parameter::ParameterRecord {
+    use crate::parameter::{Token, TokenValue};
+    let token = |value| Token { value, span: 0..0 };
+    crate::parameter::ParameterRecord::from_test_tokens(
+        3,
+        1..2,
+        Vec::new(),
+        4,
+        vec![
+            token(TokenValue::Integer(406)),
+            token(TokenValue::Integer(2)),
+            token(TokenValue::Integer(0)),
+            token(TokenValue::String(description.to_vec().into())),
+        ],
+        Vec::new(),
+    )
+}
+
+/// The descriptions and loss messages that `level_functions` states for the
+/// Form 3 property of `entry` and `record` against a layer on level 5.
+fn described(
+    entry: &crate::directory::DirectoryEntry,
+    record: &crate::parameter::ParameterRecord,
+) -> (BTreeMap<i64, String>, Vec<String>) {
+    let entries = BTreeMap::from([(3, entry)]);
+    let records = BTreeMap::from([(3, record)]);
+    let decoded = std::collections::BTreeSet::new();
+    let admitted = std::collections::BTreeSet::from([3]);
+    let sequences = crate::entities::geometry::SourceSequences::default();
+    let sources = super::carriers::Sources {
+        entries: &entries,
+        records: &records,
+        decoded: &decoded,
+        admitted: &admitted,
+        sequences: &sequences,
+    };
+    let mut losses = Vec::new();
+    let descriptions =
+        super::carriers::level_functions(&sources, &BTreeMap::from([(5, 0_u8)]), &mut losses);
+    (
+        descriptions,
+        losses.into_iter().map(|loss| loss.message).collect(),
+    )
+}
+
+#[test]
+fn an_empty_level_function_description_states_none_and_charges_nothing() {
+    let (descriptions, unread) =
+        described(&level_function_entry(Some(7)), &level_function_record(b""));
+    assert!(descriptions.is_empty());
+    assert!(unread.is_empty(), "{unread:?}");
+    let (descriptions, _) = described(
+        &level_function_entry(Some(5)),
+        &level_function_record(b"BOLTS"),
+    );
+    assert_eq!(descriptions, BTreeMap::from([(5, "BOLTS".to_owned())]));
+}
+
+#[test]
+fn a_level_function_with_an_unreadable_level_is_charged() {
+    let (descriptions, unread) = described(
+        &level_function_entry(None),
+        &level_function_record(b"BOLTS"),
+    );
+    assert!(descriptions.is_empty());
+    assert_eq!(
+        unread,
+        ["level function D3: its Directory level is unreadable"]
+    );
+}
+
+#[test]
+fn a_level_function_that_differs_on_several_levels_counts_them() {
+    let (layers, unread) = level_functions(leveled_line_file_on(
+        -3,
+        &[
+            (1, "406,2,5,6;", 0),
+            (3, "406,2,0,5HBOLTS;", -3),
+            (3, "406,2,0,4HNUTS;", -3),
+        ],
+    ));
+    assert_eq!(layers, [layer("5", None), layer("6", None)]);
+    let suffix = ", and so on 1 further level(s)";
+    assert_eq!(
+        unread,
+        [
+            format!("{}{suffix}", differs(5, 7)),
+            format!("{}{suffix}", differs(7, 5))
+        ]
+    );
+}
+
+#[test]
+fn a_level_function_charges_each_reason_once() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,2,5,7;", 0),
+        (3, "406,2,0,5HBOLTS;", -3),
+        (3, "406,2,0,4HNUTS;", 5),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(
+        unread,
+        [
+            "level function D5: no stated body, face, or carrier lies on level 7, so the level \
+             has no layer to describe"
+                .to_owned(),
+            differs(5, 7),
+            differs(7, 5)
+        ]
+    );
+}
+
+#[test]
+fn a_level_function_names_its_lowest_differing_level() {
+    let (_, unread) = level_functions(leveled_line_file_on(
+        -3,
+        &[
+            (1, "406,2,6,5;", 0),
+            (3, "406,2,0,5HBOLTS;", -3),
+            (3, "406,2,0,4HNUTS;", -3),
+        ],
+    ));
+    let suffix = ", and so on 1 further level(s)";
+    assert_eq!(
+        unread,
+        [
+            format!("{}{suffix}", differs(5, 7)),
+            format!("{}{suffix}", differs(7, 5))
+        ]
+    );
+}
+
+#[test]
+fn each_level_of_a_group_is_decided_on_its_own() {
+    let (layers, unread) = level_functions(leveled_line_file_on(
+        -3,
+        &[
+            (1, "406,2,5,6;", 0),
+            (3, "406,2,0,5HBOLTS;", -3),
+            (3, "406,2,0,4HNUTS;", 5),
+        ],
+    ));
+    assert_eq!(layers, [layer("5", None), layer("6", Some("BOLTS"))]);
+    assert_eq!(unread, [differs(5, 7), differs(7, 5)]);
+}
+
+#[test]
+fn a_later_group_that_differs_after_agreeing_names_its_differing_member() {
+    let (layers, unread) = level_functions(leveled_line_file(&[
+        (1, "406,1,5;", 0),
+        (3, "406,2,0,5HBOLTS;", 5),
+        (3, "406,2,0,5HBOLTS;", -3),
+        (3, "406,2,0,4HNUTS;", -3),
+    ]));
+    assert_eq!(layers, [layer("5", None)]);
+    assert_eq!(unread, [differs(5, 9), differs(7, 9), differs(9, 5)]);
+}
+
+#[test]
+fn a_level_function_with_an_omitted_code_describes_its_layer() {
+    let (layers, unread) = level_functions(leveled_line_file(&[(3, "406,2,,5HBOLTS;", 5)]));
+    assert_eq!(layers, [layer("5", Some("BOLTS"))]);
+    assert!(unread.is_empty(), "{unread:?}");
+}
+
+/// The face name and the messages of the face-name losses of the explicit
+/// vertex-loop shell whose face has the Name properties `names`.
+fn face_name(names: &[&str]) -> (Option<String>, Vec<String>) {
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_vertex_loop_file_with_face_properties(names)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let [face] = result.ir().geometry.faces.as_slice() else {
+        panic!("one face: {:#?}", result.ir().geometry.faces);
+    };
+    let ambiguous = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::FaceNameAmbiguous.kind())
+        .map(|loss| loss.message.clone())
+        .collect();
+    (face.name.clone(), ambiguous)
+}
+
+#[test]
+fn a_name_property_names_its_face() {
+    assert_eq!(
+        face_name(&["406,1,4HHOLE;"]),
+        (Some("HOLE".to_owned()), Vec::new())
+    );
+}
+
+#[test]
+fn a_face_without_a_name_property_has_no_name_whatever_its_label() {
+    assert_eq!(face_name(&[]), (None, Vec::new()));
+}
+
+#[test]
+fn conflicting_name_properties_leave_the_face_unnamed() {
+    assert_eq!(
+        face_name(&["406,1,1HA;", "406,1,1HB;"]),
+        (
+            None,
+            vec!["IGES face D9 has conflicting valid Type 406 Form 15 names".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn agreeing_name_properties_name_the_face_once() {
+    assert_eq!(
+        face_name(&["406,1,1HA;", "406,1,1HA;"]),
+        (Some("A".to_owned()), Vec::new())
+    );
+}
+
+#[test]
+fn a_name_property_with_another_count_is_not_a_face_name() {
+    assert_eq!(face_name(&["406,2,1HA,1HB;"]), (None, Vec::new()));
 }

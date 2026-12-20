@@ -31,9 +31,9 @@ fn assert_compact_slider(
     use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
-    use crate::design::decode::sketch::IndexedRecordOffsets;
     use crate::layout::assembly_as_built_scope_381_403_prefix as shifted;
     use crate::layout::assembly_wide_operand_path_identity_locator as wide;
+    use crate::metastream::IndexedRecordOffsets;
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
@@ -308,7 +308,7 @@ fn assert_compact_slider(
     };
     let model_occurrences: [Occurrence; 2] = occurrences.each_ref().map(|carrier| {
         let mut occurrence = Occurrence::new(
-            crate::ids::neutral_component_occurrence_id(&carrier.occurrence_guid),
+            crate::record_ids::neutral_component_occurrence_id(&carrier.occurrence_guid),
             ProductDefinitionId::mint("f3d:model:product-definition#1").unwrap(),
             Some(Transform::identity()),
         );
@@ -344,7 +344,7 @@ fn assert_compact_slider(
         .all(|(actual, expected)| (actual.get() - expected).abs() < f64::EPSILON));
     assert!(joint.connectors.iter().zip(&occurrences).all(|(connector, expected)| {
         matches!(&connector.operand.container, OperandContainer::Occurrence { occurrence, .. }
-            if occurrence == &crate::ids::neutral_component_occurrence_id(&expected.occurrence_guid))
+            if occurrence == &crate::record_ids::neutral_component_occurrence_id(&expected.occurrence_guid))
     }));
     let expected_x = if ordinary_locator { 25.0 } else { 0.0 };
     assert!((joint.connectors[0].frame.rows()[0][3] - expected_x).abs() < f64::EPSILON);
@@ -412,7 +412,7 @@ fn rigid_as_built_scope_reads_its_two_wide_operand_paths_without_owners() {
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     let bytes = rigid_as_built_stream();
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let class_tag = crate::records::references::DesignClassTag::try_from("405".to_owned()).unwrap();
     let mut scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
         &bytes, &records, 10, &class_tag, 0,
@@ -430,7 +430,7 @@ fn rigid_as_built_scope_reads_its_two_wide_operand_paths_without_owners() {
     let mut retagged = bytes.clone();
     retagged[4..7].copy_from_slice(b"328");
     retagged[257 + 4..257 + 7].copy_from_slice(b"264");
-    let retagged_records = crate::design::decode::sketch::IndexedRecordOffsets::build(&retagged);
+    let retagged_records = crate::metastream::IndexedRecordOffsets::build(&retagged);
     let retagged_class =
         crate::records::references::DesignClassTag::try_from("328".to_owned()).unwrap();
     let retagged_scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
@@ -451,7 +451,7 @@ fn rigid_as_built_scope_reads_its_two_wide_operand_paths_without_owners() {
         .position(|window| window == [b'A', 0, b's', 0])
         .expect("the kind name");
     other[kind_at] = b'B';
-    let other_records = crate::design::decode::sketch::IndexedRecordOffsets::build(&other);
+    let other_records = crate::metastream::IndexedRecordOffsets::build(&other);
     assert!(
         crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             &other,
@@ -512,7 +512,7 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
     use crate::records::xref::XrefCurrentPose;
 
     let bytes = rigid_as_built_stream();
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let class_tag = crate::records::references::DesignClassTag::try_from("405".to_owned()).unwrap();
     let mut scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
         &bytes, &records, 10, &class_tag, 0,
@@ -681,7 +681,7 @@ fn rigid_group_reads_every_member_after_its_first_two() {
         DesignAssemblyOperandQualifier, TYPED_OCCURRENCE_PATH_TYPE_GUID,
     };
     let bytes = three_member_rigid_group_stream();
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let class_tag = crate::records::references::DesignClassTag::try_from("328".to_owned()).unwrap();
     let mut scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
         &bytes, &records, 10, &class_tag, 0,
@@ -743,8 +743,7 @@ fn rigid_group_reads_every_member_after_its_first_two() {
     // A locator count that disagrees with the frame length is no rigid group.
     let mut miscounted = bytes.clone();
     miscounted[37..41].copy_from_slice(&2_u32.to_le_bytes());
-    let miscounted_records =
-        crate::design::decode::sketch::IndexedRecordOffsets::build(&miscounted);
+    let miscounted_records = crate::metastream::IndexedRecordOffsets::build(&miscounted);
     assert!(
         crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             &miscounted,
@@ -802,7 +801,7 @@ fn typed_rigid_group_closes_with_its_stored_count_and_reference_width() {
     let bytes = typed_rigid_group_stream();
     let class = "328".to_owned().try_into().unwrap();
     let parse = |bytes: &[u8]| {
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(bytes);
         crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             bytes, &records, 10, &class, 0,
         )
@@ -812,7 +811,8 @@ fn typed_rigid_group_closes_with_its_stored_count_and_reference_width() {
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
     assert_eq!(scope.frame_length(), 588);
     assert!(scope.reference_members().is_empty());
-    let layout = crate::design::assembly::RigidGroupLayout::for_scope(&scope).unwrap();
+    let layout =
+        crate::records::feature::scope_layout::RigidGroupLayout::for_scope(&scope).unwrap();
     assert_eq!(
         (layout.members, layout.first_reference, layout.stride),
         (3, 81, 51)
@@ -826,7 +826,7 @@ fn typed_rigid_group_closes_with_its_stored_count_and_reference_width() {
             ]
         })
         .collect();
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let alignment = crate::test_support::with_decode_context(|ctx| {
         exact_assembly_alignment_with_types(ctx, &bytes, &records, &scope, &[], &types)
     })
@@ -869,7 +869,7 @@ fn typed_rigid_group_takes_the_alternate_prologue() {
     let shift = prefix::PATHLESS_LOCATOR_REFERENCE - canonical::PATHLESS_LOCATOR_REFERENCE;
     let class = "328".to_owned().try_into().unwrap();
     let parse = |bytes: &[u8]| {
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(bytes);
         crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             bytes, &records, 10, &class, 0,
         )
@@ -879,7 +879,8 @@ fn typed_rigid_group_takes_the_alternate_prologue() {
     scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
     assert_eq!(scope.frame_length(), 439 + 51 * 3);
     assert!(scope.reference_members().is_empty());
-    let layout = crate::design::assembly::RigidGroupLayout::for_scope(&scope).unwrap();
+    let layout =
+        crate::records::feature::scope_layout::RigidGroupLayout::for_scope(&scope).unwrap();
     assert_eq!(
         (
             layout.members,
@@ -907,7 +908,7 @@ fn typed_rigid_group_takes_the_alternate_prologue() {
             ]
         })
         .collect();
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let alignment = crate::test_support::with_decode_context(|ctx| {
         exact_assembly_alignment_with_types(ctx, &bytes, &records, &scope, &[], &types)
     })
@@ -948,7 +949,7 @@ fn typed_rigid_group_takes_the_alternate_prologue() {
 
 #[test]
 fn rigid_group_tail_selects_between_equal_frame_lengths() {
-    use crate::design::assembly::RigidGroupLayout;
+    use crate::records::feature::scope_layout::RigidGroupLayout;
     for (frame, members) in [(541, 2), (1051, 12)] {
         let layout = RigidGroupLayout::new(frame, 196).unwrap();
         assert_eq!((layout.members, layout.first_reference), (members, 85));
@@ -994,7 +995,7 @@ fn rigid_group_lengths_and_dynamic_classes_do_not_select_owner_generations() {
             );
         }
         push_header(&mut bytes, b"300", 5000);
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let class = "283".to_owned().try_into().unwrap();
         let mut scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             &bytes, &records, 10, &class, 0,
@@ -1033,11 +1034,31 @@ fn rigid_group_lengths_and_dynamic_classes_do_not_select_owner_generations() {
 }
 
 #[test]
+fn ordinary_rigid_group_zero_tag_uses_exact_tail_length() {
+    use crate::layout::ordinary_rigid_group_tail_76 as short;
+    use crate::records::feature::scope_layout::OrdinaryRigidGroupTail;
+    let mut tail = Vec::new();
+    push_ordinary_tail(&mut tail, false, false);
+    assert!(OrdinaryRigidGroupTail::read(&tail).is_some());
+    tail.push(0);
+    assert!(OrdinaryRigidGroupTail::read(&tail).is_none());
+    tail.pop();
+    tail.insert(short::PREVIOUS_HISTORY_STATE_ID, 0);
+    let layout = OrdinaryRigidGroupTail::read(&tail).unwrap();
+    assert_eq!(
+        layout.previous_history,
+        short::PREVIOUS_HISTORY_STATE_ID + 1
+    );
+    tail.push(0);
+    assert!(OrdinaryRigidGroupTail::read(&tail).is_none());
+}
+
+#[test]
 fn ordinary_rigid_group_tail_checks_its_references_and_zero_fields() {
     use crate::layout::assembly_alternate_rigid_group_prefix as prefix;
     use crate::layout::assembly_rigid_as_built_scope as canonical;
     let parse = |bytes: &[u8]| {
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(bytes);
         let class = "405".to_owned().try_into().unwrap();
         crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             bytes, &records, 10, &class, 0,
@@ -1092,7 +1113,8 @@ fn ordinary_rigid_group_tail_checks_its_references_and_zero_fields() {
             scope.previous_history_state_id_offset(),
             Some(u64::try_from(tail_at).unwrap() + if tail_length < 80 { 30 } else { 41 })
         );
-        let layout = crate::design::assembly::RigidGroupLayout::for_scope(&scope).unwrap();
+        let layout =
+            crate::records::feature::scope_layout::RigidGroupLayout::for_scope(&scope).unwrap();
         assert_eq!(
             layout.count_at,
             if alternate {
@@ -1115,7 +1137,7 @@ fn ordinary_rigid_group_tail_checks_its_references_and_zero_fields() {
                 .try_edit(|draft| draft.reference_count_offset -= u64::try_from(shift).unwrap())
                 .is_err());
         }
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let types = [64, 67]
             .into_iter()
             .flat_map(|index| {
@@ -1195,7 +1217,7 @@ fn ordinary_rigid_group_tail_takes_a_null_slot_and_a_flagged_two_byte_field() {
         Present,
     }
     let parse = |bytes: &[u8]| {
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(bytes);
         let class = "405".to_owned().try_into().unwrap();
         crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             bytes, &records, 10, &class, 0,
@@ -1265,7 +1287,9 @@ fn ordinary_rigid_group_tail_takes_a_null_slot_and_a_flagged_two_byte_field() {
             Some(u64::try_from(tail_at + history_at).unwrap())
         );
         assert_eq!(scope.previous_history_state_id(), Some(5));
-        assert!(crate::design::assembly::RigidGroupLayout::for_scope(&scope).is_some());
+        assert!(
+            crate::records::feature::scope_layout::RigidGroupLayout::for_scope(&scope).is_some()
+        );
         let mut mutations = vec![field_at, final_reference, final_reference + 11];
         if slot == Slot::Null {
             mutations.push(null::NULL_REFERENCE);
@@ -1393,6 +1417,121 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
 }
 
 #[test]
+fn five_member_rigid_group_zero_tag_reaches_scope_reader() {
+    let mut bytes = Vec::new();
+    push_header(&mut bytes, b"420", 852);
+    bytes.resize(22, 0);
+    push_marked(&mut bytes, 868);
+    bytes.resize(37, 0);
+    bytes.extend_from_slice(&5_u32.to_le_bytes());
+    for member in [853, 856, 859, 862, 865] {
+        push_marked(&mut bytes, member);
+    }
+    push_marked(&mut bytes, 851);
+    push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend_from_slice(&[0; 3]);
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    push_lp_utf16(&mut bytes, "As-built");
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 15]);
+    push_marked(&mut bytes, 873);
+    bytes.push(0);
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    bytes.extend_from_slice(&95_u32.to_le_bytes());
+    bytes.extend_from_slice(&0.001_195_000_000_000_001_6_f64.to_le_bytes());
+    bytes.extend_from_slice(&95_u32.to_le_bytes());
+    push_marked(&mut bytes, 872);
+    bytes.extend_from_slice(&[0; 2]);
+    push_marked(&mut bytes, 871);
+    bytes.extend_from_slice(&[0; 2]);
+    assert_eq!(bytes.len(), 291);
+    push_header(&mut bytes, b"260", 852);
+    assert_eq!(bytes.len(), 302);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+    let headers =
+        crate::design::decode::scopes::parameter_scope::parameter_scope_candidate_headers(
+            &bytes, &records,
+        )
+        .unwrap();
+    assert!(headers
+        .iter()
+        .any(|header| header.record_index == 852 && header.byte_offset == 0));
+    let class_tag = crate::records::references::DesignClassTag::try_from("420".to_owned()).unwrap();
+    let scope =
+        crate::design::decode::scopes::parameter_scope::parse_parameter_scope_with_type_guid(
+            &bytes,
+            &records,
+            852,
+            &class_tag,
+            0,
+            Some(crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID),
+        )
+        .unwrap()
+        .unwrap();
+    let layout =
+        crate::records::feature::scope_layout::RigidGroupLayout::for_scope(&scope).unwrap();
+    assert_eq!(layout.members, 5);
+    assert_eq!(scope.previous_history_state_id_offset(), Some(245));
+    assert_eq!(scope.previous_history_state_id(), None);
+    for (ordinal, member) in [853, 856, 859, 862, 865].into_iter().enumerate() {
+        assert_eq!(
+            crate::bytes::local_reference_target(
+                &bytes,
+                layout.first_reference + ordinal * layout.stride,
+                false,
+            ),
+            Some(member)
+        );
+    }
+}
+
+#[test]
+fn ordinary_rigid_group_tail_retains_suppression_state() {
+    use crate::layout::ordinary_rigid_group_tail_76 as short;
+    use crate::layout::ordinary_rigid_group_tail_88 as long;
+    use crate::records::feature::scope_layout::OrdinaryRigidGroupTail;
+    let mut tail = Vec::new();
+    push_ordinary_tail(&mut tail, true, true);
+    assert_eq!(tail.len(), long::LEN);
+    for (offset, target) in [
+        (long::FIRST_REFERENCE, 80),
+        (long::ADDITIONAL_REFERENCE, 83),
+        (long::SECOND_REFERENCE, 81),
+        (long::THIRD_REFERENCE, 82),
+    ] {
+        assert_eq!(
+            crate::bytes::local_reference_target(&tail, offset, false),
+            Some(target)
+        );
+    }
+    tail[short::STATE_BYTES] = 1;
+    tail[long::REFERENCE_PREFIX_PAYLOAD] = 1;
+    let layout = OrdinaryRigidGroupTail::read(&tail).unwrap();
+    assert_eq!(
+        layout.state_and_flags(),
+        (short::STATE_BYTES, long::REFERENCE_PREFIX_PAYLOAD)
+    );
+    assert_eq!(tail[short::STATE_BYTES], 1);
+    let mut bytes = rigid_as_built_stream();
+    bytes.splice(181..257, tail.iter().copied());
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+    let scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
+        &bytes,
+        &records,
+        10,
+        &"405".to_owned().try_into().unwrap(),
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(scope.stored_suppression(), Some(true));
+    assert!(scope.tail_flags.unwrap().no_result);
+    tail[short::STATE_BYTES] = 2;
+    assert!(OrdinaryRigidGroupTail::read(&tail).is_none());
+}
+
+#[test]
 fn ownerless_as_built_reads_registered_wide_connectors() {
     for (count, null_construction) in [(0, false), (0, true), (2, false)] {
         assert_ownerless_connectors(count, null_construction, false, false, 5);
@@ -1413,7 +1552,7 @@ fn assert_ownerless_connectors(
     use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
     use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
     use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
-    use crate::design::decode::sketch::IndexedRecordOffsets;
+    use crate::metastream::IndexedRecordOffsets;
     use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrence, DesignComponentOccurrenceDraft,
@@ -1750,7 +1889,7 @@ fn expanded_rigid_groups_read_null_construction_member_frames() {
             types.insert(u64::from(index + 1), (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4));
         }
         push_header(&mut bytes, b"300", 80);
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let mut scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
             &bytes,
             &records,

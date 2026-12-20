@@ -40,6 +40,7 @@ fn selection<O: crate::design::selection::MemberOrder>(index: u32) -> Selection<
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     };
     Selection {
         at: Anchor::Current,
@@ -382,6 +383,7 @@ fn delete_extrude(retain: Retention, resolved: Option<Vec<EntityRef>>) -> Featur
         domain: None,
         witness: None,
         resolved,
+        resolution: None,
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
         bodies: Selection {

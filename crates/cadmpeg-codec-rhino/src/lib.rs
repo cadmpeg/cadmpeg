@@ -15,7 +15,7 @@ use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
-    EncodeInput, EncoderBackend, ExportBody,
+    EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::ContainerSummary;
@@ -141,7 +141,7 @@ impl RhinoArchiveVersion {
 }
 
 impl CodecBackend for RhinoCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,
@@ -177,8 +177,9 @@ impl EncoderBackend for RhinoCodec {
     /// read.
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(RhinoArchiveVersion::TARGETS, Some(3));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(RhinoArchiveVersion::TARGETS, Some(3));
 
     /// Synthesis-only encoder. 3DM has no retained-image path, so an
     /// off-catalog Rhino source is written as the catalog default.

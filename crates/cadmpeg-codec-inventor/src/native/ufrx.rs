@@ -123,6 +123,9 @@ pub(crate) struct UfrxParsedPrefix {
     pub(crate) original_file_name: String,
     pub(crate) caption: String,
     pub(crate) representation: Option<UfrxRepresentationRecord>,
+    /// The active design-view name of a schema that stores no design-view
+    /// list beside it.
+    pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelStateRecord>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
     pub(crate) external_references: Vec<ExternalReferenceRecord>,
@@ -314,6 +317,8 @@ struct UfrxRecordWire {
     original_file_name: Option<String>,
     caption: Option<String>,
     representation: Option<UfrxRepresentationRecord>,
+    #[serde(default, deserialize_with = "deserialize_legacy_active_design_view")]
+    legacy_active_design_view: Option<String>,
     model_state_count: u64,
     #[serde(default)]
     levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
@@ -335,6 +340,8 @@ struct UfrxRecordView<'a> {
     original_file_name: Option<&'a str>,
     caption: Option<&'a str>,
     representation: Option<&'a UfrxRepresentationRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_active_design_view: Option<&'a str>,
     model_state_count: u64,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     levels_of_detail: &'a [UfrxLevelOfDetailRecord],
@@ -360,6 +367,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                 original_file_name: None,
                 caption: None,
                 representation: None,
+                legacy_active_design_view: None,
                 model_state_count: 0,
                 levels_of_detail: &[],
                 reference_count: 0,
@@ -378,6 +386,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                     original_file_name,
                     caption,
                     representation,
+                    legacy_active_design_view,
                     model_states,
                     levels_of_detail,
                     external_references,
@@ -395,6 +404,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                     original_file_name: Some(original_file_name),
                     caption: Some(caption),
                     representation: representation.as_ref(),
+                    legacy_active_design_view: legacy_active_design_view.as_deref(),
                     model_state_count: cadmpeg_core::decode::u64_from_index(model_states.len()),
                     levels_of_detail,
                     reference_count: cadmpeg_core::decode::u64_from_index(
@@ -426,6 +436,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                 original_file_name: None,
                 caption: None,
                 representation: None,
+                legacy_active_design_view: None,
                 model_state_count: 0,
                 levels_of_detail: &[],
                 reference_count: 0,
@@ -448,6 +459,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                 original_file_name: None,
                 caption: None,
                 representation: None,
+                legacy_active_design_view: None,
                 model_state_count: 0,
                 levels_of_detail: &[],
                 reference_count: 0,
@@ -534,6 +546,7 @@ impl UfrxRecordWire {
                         .caption
                         .ok_or_else(|| "parsed UFRxDoc requires caption".to_owned())?,
                     representation: wire.representation,
+                    legacy_active_design_view: wire.legacy_active_design_view,
                     model_states,
                     levels_of_detail: wire.levels_of_detail,
                     external_references,
@@ -595,6 +608,10 @@ pub(crate) struct ExternalReferenceRecord {
     pub(crate) occurrence_count: u32,
     version: u32,
     flags: u32,
+    /// The family-table row of a reference entry that names a family member.
+    member_row: Option<String>,
+    /// The u32 trailer that follows the family-table row of a member entry.
+    member_value: Option<u32>,
 }
 
 impl Serialize for ExternalReferenceRecord {
@@ -626,6 +643,12 @@ impl Serialize for ExternalReferenceRecord {
         fields.serialize_field("occurrence_count", &self.occurrence_count)?;
         fields.serialize_field("version", &self.version)?;
         fields.serialize_field("flags", &self.flags)?;
+        if let Some(member_row) = &self.member_row {
+            fields.serialize_field("member_row", member_row)?;
+        }
+        if let Some(member_value) = &self.member_value {
+            fields.serialize_field("member_value", member_value)?;
+        }
         fields.end()
     }
 }
@@ -651,6 +674,18 @@ pub(crate) struct ExternalReferenceRecordWire {
     pub(crate) occurrence_count: u32,
     pub(crate) version: u32,
     pub(crate) flags: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_row"
+    )]
+    pub(crate) member_row: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_value"
+    )]
+    pub(crate) member_value: Option<u32>,
 }
 
 impl TryFrom<ExternalReferenceRecordWire> for ExternalReferenceRecord {
@@ -699,6 +734,8 @@ impl TryFrom<ExternalReferenceRecordWire> for ExternalReferenceRecord {
             occurrence_count: wire.occurrence_count,
             version: wire.version,
             flags: wire.flags,
+            member_row: wire.member_row.filter(|row| !row.is_empty()),
+            member_value: wire.member_value,
         })
     }
 }
@@ -715,6 +752,13 @@ enum ExternalReferenceIdentity {
 impl ExternalReferenceRecord {
     pub(crate) fn id(&self) -> &String {
         &self.id
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        match &self.identity {
+            ExternalReferenceIdentity::Path { path, .. } => path.as_str(),
+            ExternalReferenceIdentity::DocumentId(_) => "",
+        }
     }
 
     pub(crate) fn ordinal(&self) -> u32 {
@@ -848,6 +892,7 @@ pub(crate) struct UfrxOccurrenceRecord {
     header_value: u32,
     pub(crate) title: Option<String>,
     header_padding_words: u8,
+    pub(crate) header_name: Option<String>,
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
     pub(crate) component_name: Option<String>,
     record_len: NonZeroU64,
@@ -856,7 +901,7 @@ pub(crate) struct UfrxOccurrenceRecord {
 
 impl Serialize for UfrxOccurrenceRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut fields = serializer.serialize_struct("UfrxOccurrenceRecordWire", 12)?;
+        let mut fields = serializer.serialize_struct("UfrxOccurrenceRecordWire", 13)?;
         fields.serialize_field("id", &self.id)?;
         fields.serialize_field("ordinal", &self.ordinal)?;
         fields.serialize_field("reference_id", &self.reference_id)?;
@@ -865,6 +910,10 @@ impl Serialize for UfrxOccurrenceRecord {
         fields.serialize_field("header_value", &self.header_value)?;
         fields.serialize_field("title", &self.title)?;
         fields.serialize_field("header_padding_words", &self.header_padding_words)?;
+        match &self.header_name {
+            Some(name) => fields.serialize_field("header_name", name)?,
+            None => fields.skip_field("header_name")?,
+        }
         match &self.prototype_document_id {
             Some(id) => fields.serialize_field("prototype_document_id", id)?,
             None => fields.skip_field("prototype_document_id")?,
@@ -889,6 +938,8 @@ pub(crate) struct UfrxOccurrenceRecordWire {
     pub(crate) header_value: u32,
     pub(crate) title: Option<String>,
     pub(crate) header_padding_words: u8,
+    #[serde(default, deserialize_with = "deserialize_header_name")]
+    pub(crate) header_name: Option<String>,
     #[serde(default, deserialize_with = "deserialize_prototype_document_id")]
     pub(crate) prototype_document_id: Option<NativeBytes<[u8; 16]>>,
     #[serde(default, deserialize_with = "deserialize_component_name")]
@@ -897,31 +948,50 @@ pub(crate) struct UfrxOccurrenceRecordWire {
     pub(crate) record_sha256: String,
 }
 
+impl UfrxOccurrenceRecord {
+    /// The entry that stands for the document that stores the table: its
+    /// `reference_id` is 0 and it stores no prototype document identifier.
+    pub(crate) fn is_document_entry(&self) -> bool {
+        self.reference_id == 0 && self.prototype_document_id.is_none()
+    }
+}
+
 /// Resolves the external reference that an occurrence instantiates.
 ///
 /// The occurrence's `reference_id` selects the external reference with the
-/// same `reference_id`. When the occurrence also stores a prototype document
-/// identifier, the selected reference must store the same identifier.
-/// Anything other than exactly one such reference is unresolved.
+/// same `reference_id`. An occurrence with `reference_id` 0 selects the
+/// external reference that stores its prototype document identifier. When the
+/// occurrence stores a prototype document identifier, the selected reference
+/// must store the same identifier. Anything other than exactly one such
+/// reference is unresolved.
 pub(crate) fn resolve_occurrence_reference<'r>(
     occurrence: &UfrxOccurrenceRecord,
     references: &'r [ExternalReferenceRecord],
 ) -> Option<&'r ExternalReferenceRecord> {
-    let mut candidates = references
-        .iter()
-        .filter(|reference| reference.reference_id == occurrence.reference_id);
+    let document = occurrence
+        .prototype_document_id
+        .as_ref()
+        .map(|id| hex_id(id));
+    let stores_document = |reference: &ExternalReferenceRecord| {
+        document.as_ref().is_some_and(|document| {
+            reference
+                .document_id()
+                .is_some_and(|id| id.eq_ignore_ascii_case(document))
+        })
+    };
+    let mut candidates = references.iter().filter(|reference| {
+        if occurrence.reference_id == 0 {
+            stores_document(reference)
+        } else {
+            reference.reference_id == occurrence.reference_id
+        }
+    });
     let found = candidates.next()?;
     if candidates.next().is_some() {
         return None;
     }
-    if let Some(document) = occurrence.prototype_document_id.as_ref() {
-        let document = hex_id(document);
-        if !found
-            .document_id()
-            .is_some_and(|id| id.eq_ignore_ascii_case(&document))
-        {
-            return None;
-        }
+    if document.is_some() && !stores_document(found) {
+        return None;
     }
     Some(found)
 }
@@ -951,6 +1021,7 @@ impl TryFrom<UfrxOccurrenceRecordWire> for UfrxOccurrenceRecord {
             header_value: wire.header_value,
             title: wire.title,
             header_padding_words: wire.header_padding_words,
+            header_name: wire.header_name,
             prototype_document_id: wire.prototype_document_id,
             component_name: wire.component_name,
             record_len: NonZeroU64::new(wire.record_len).ok_or("record_len must not be zero")?,
@@ -968,9 +1039,14 @@ impl Serialize for UfrxRecord {
     }
 }
 impl UfrxRecord {
-    pub(crate) fn representation(&self) -> Option<&UfrxRepresentationRecord> {
+    /// The active design-view name: the schema-15 list entry that the header
+    /// names, or the name that a schema without a design-view list stores.
+    pub(crate) fn active_design_view(&self) -> Option<&str> {
         match self {
-            Self::ParsedPrefix(payload) => payload.representation.as_ref(),
+            Self::ParsedPrefix(payload) => match &payload.representation {
+                Some(representation) => Some(representation.active_design_view.as_str()),
+                None => payload.legacy_active_design_view.as_deref(),
+            },
             _ => None,
         }
     }
@@ -1036,9 +1112,10 @@ impl UfrxRecord {
 mod tests {
     use super::{
         embedded_reference_issue, external_reference_issue, model_state_issue, occurrence_issue,
-        representation_issue, EmbeddedReferenceRecord, ExternalReferenceRecord, UfrxDesignView,
-        UfrxModelStateRecord, UfrxModelStateRecordWire, UfrxOccurrenceRecord, UfrxParsedPrefix,
-        UfrxRecord, UfrxRepresentationRecord,
+        representation_issue, resolve_occurrence_reference, EmbeddedReferenceRecord,
+        ExternalReferenceRecord, UfrxDesignView, UfrxModelStateRecord, UfrxModelStateRecordWire,
+        UfrxOccurrenceRecord, UfrxOccurrenceRecordWire, UfrxParsedPrefix, UfrxRecord,
+        UfrxRepresentationRecord,
     };
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -1126,6 +1203,73 @@ mod tests {
         assert_native_limit(&record, expected);
     }
 
+    fn reference(reference_id: u32, document: u8) -> ExternalReferenceRecord {
+        json::from_value(cadmpeg_core::json!({
+            "id": format!("inventor:ufrx:external-reference#{reference_id}"),
+            "ordinal": reference_id, "path": "part.ipt", "library_id": 0,
+            "library_name": "", "display_name": "", "state_groups": [],
+            "state": [0, 0], "document_id": format!("{document:02x}").repeat(16),
+            "database_id": "0".repeat(32), "reference_id": reference_id,
+            "occurrence_count": 1, "version": 0, "flags": 0
+        }))
+        .expect("valid fixture")
+    }
+
+    fn occurrence(reference_id: u32, document: Option<u8>) -> UfrxOccurrenceRecord {
+        UfrxOccurrenceRecord::try_from(UfrxOccurrenceRecordWire {
+            id: "inventor:ufrx:occurrence#0".into(),
+            ordinal: 0,
+            reference_id,
+            occurrence_id: 1,
+            occurrence_key: 1,
+            header_value: 1,
+            title: None,
+            header_padding_words: 0,
+            header_name: None,
+            prototype_document_id: document.map(|byte| [byte; 16].into()),
+            component_name: None,
+            record_len: 1,
+            record_sha256: "a".repeat(64),
+        })
+        .expect("valid fixture")
+    }
+
+    #[test]
+    fn an_occurrence_joins_the_reference_with_its_reference_id() {
+        let references = [reference(1, 0xa1), reference(2, 0xb2)];
+        let found = resolve_occurrence_reference(&occurrence(2, Some(0xb2)), &references);
+        assert_eq!(found.map(|found| found.reference_id), Some(2));
+        let found = resolve_occurrence_reference(&occurrence(2, None), &references);
+        assert_eq!(found.map(|found| found.reference_id), Some(2));
+        assert!(resolve_occurrence_reference(&occurrence(2, Some(0xa1)), &references).is_none());
+        assert!(resolve_occurrence_reference(&occurrence(3, None), &references).is_none());
+    }
+
+    #[test]
+    fn reference_id_0_joins_the_reference_with_the_prototype_document_id() {
+        let references = [reference(1, 0xa1), reference(2, 0xb2)];
+        let found = resolve_occurrence_reference(&occurrence(0, Some(0xb2)), &references);
+        assert_eq!(found.map(|found| found.reference_id), Some(2));
+    }
+
+    #[test]
+    fn the_document_entry_has_reference_id_0_and_no_document_identifier() {
+        assert!(occurrence(0, None).is_document_entry());
+        assert!(!occurrence(0, Some(0xa1)).is_document_entry());
+        assert!(!occurrence(1, None).is_document_entry());
+    }
+
+    #[test]
+    fn reference_id_0_without_one_matching_document_is_unresolved() {
+        let references = [reference(1, 0xa1), reference(2, 0xa1), reference(3, 0xb2)];
+        assert!(resolve_occurrence_reference(&occurrence(0, None), &references).is_none());
+        assert!(resolve_occurrence_reference(&occurrence(0, Some(0xc3)), &references).is_none());
+        assert!(
+            resolve_occurrence_reference(&occurrence(0, Some(0xa1)), &references).is_none(),
+            "two references store the document"
+        );
+    }
+
     #[test]
     fn ufrx_state_streams_once_with_retained_limit() {
         let record = UfrxRecord::ParsedPrefix(Box::new(UfrxParsedPrefix {
@@ -1136,6 +1280,7 @@ mod tests {
             original_file_name: "part.ipt".into(),
             caption: "part".into(),
             representation: None,
+            legacy_active_design_view: None,
             levels_of_detail: vec![],
             model_states: vec![],
             external_references: vec![],
@@ -1389,6 +1534,7 @@ mod tests {
             original_file_name: "part.ipt".into(),
             caption: "part".into(),
             representation: None,
+            legacy_active_design_view: None,
             levels_of_detail: vec![],
             model_states: vec![UfrxModelStateRecord::try_from(UfrxModelStateRecordWire {
                 id: "inventor:ufrx:model-state#0".into(),
@@ -1490,6 +1636,13 @@ mod tests {
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_document_id, String, "document_id");
+cadmpeg_core::named_optional_field!(
+    deserialize_legacy_active_design_view,
+    String,
+    "legacy_active_design_view"
+);
+cadmpeg_core::named_optional_field!(deserialize_member_row, String, "member_row");
+cadmpeg_core::named_optional_field!(deserialize_member_value, u32, "member_value");
 cadmpeg_core::named_optional_field!(deserialize_nested_state, [u16; 2], "nested_state");
 cadmpeg_core::named_optional_field!(
     deserialize_nested_level_of_detail,
@@ -1502,3 +1655,4 @@ cadmpeg_core::named_optional_field!(
     "prototype_document_id"
 );
 cadmpeg_core::named_optional_field!(deserialize_component_name, String, "component_name");
+cadmpeg_core::named_optional_field!(deserialize_header_name, String, "header_name");

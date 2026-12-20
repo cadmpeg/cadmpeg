@@ -475,7 +475,14 @@ fn mesh_precision_is_target_specific_and_reported() {
         )
         .and_then(|plan| plan.write_to(&mut v5))
         .expect("required invariant");
-    assert_eq!(v5_report.losses.len(), 1);
+    assert!(v5_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::MeshVertexPrecisionReduced.kind()));
+    assert!(v5_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::WriterUnresolvedMesh.kind()));
     let decoded_v5 = RhinoCodec
         .decode(&mut Cursor::new(v5), &DecodeOptions::default())
         .expect("required invariant");
@@ -489,7 +496,14 @@ fn mesh_precision_is_target_specific_and_reported() {
         )
         .and_then(|plan| plan.write_to(&mut v8))
         .expect("required invariant");
-    assert!(v8_report.losses.is_empty());
+    assert!(v8_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::WriterUnresolvedMesh.kind()));
+    assert!(!v8_report
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::RhinoLossCode::MeshVertexPrecisionReduced.kind()));
     let decoded = RhinoCodec
         .decode(&mut Cursor::new(v8), &DecodeOptions::default())
         .expect("required invariant");
@@ -1009,10 +1023,16 @@ fn free_curve_decodes_with_its_layer_and_display_and_rewrites() {
         .iter()
         .any(|appearance| appearance.id == binding.appearance && appearance.base_color.is_some()));
 
-    let (_, losses) = write(decoded).expect("the writer omits the display it cannot write");
-    for arena in ["presentation_layers", "appearance_bindings", "appearances"] {
+    let (_, losses) = write(decoded).expect("the writer omits layers it cannot write");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("model arena `presentation_layers`")),
+        "{losses:#?}"
+    );
+    for arena in ["appearance_bindings", "appearances"] {
         assert!(
-            losses
+            !losses
                 .iter()
                 .any(|loss| loss.message.contains(&format!("model arena `{arena}`"))),
             "{arena}: {losses:#?}"

@@ -10,6 +10,22 @@ The two ACIS streams of a one-block pair hold the same closed body. The body of 
 
 **Need.** Save a part with one block feature, then the same part after a second block is added, then after a hole is added. Compare the record trees and the `Shape Data` object graph to bind each record to a feature or to the part result.
 
+### DR-1262. Other forms of the `Preview` bitmap
+
+**Question.** Which other bitmap forms can the `Preview` stream hold?
+
+**Known.** `ironcad.md` §1.3 gives the form that every corpus scene stores: a 40-byte information header, 8 or 24 bits per pixel, no compression, rows stored bottom-up, `colours_used` `0`, and `image_size` equal to the byte length of the pixel rows. The decoder states a `Preview` of this form as a model asset. A `Preview` of another form stays undecoded with `ironcad/scene.decode-pending`.
+
+**Need.** Scenes whose `Preview` has another bit count, a compressed or top-down bitmap, a larger information header, a nonzero `colours_used`, or a zero `image_size`. Save one scene from each IronCAD release that writes a different `Preview`, and compare the headers.
+
+### DR-1263. Other document properties and the meaning of the user-defined properties
+
+**Question.** Which other properties can the property-set streams of a scene store? What do the user-defined properties that `ironcad.md` §1.4 lists mean, and in which time base does IronCAD write the two dates?
+
+**Known.** `ironcad.md` §1.4 gives the layout of the two property-set streams and the properties that the decoder states as source attributes. Each section of a corpus scene states code page `1200`, and the locale `1053`. The user-defined set holds the properties that §1.4 lists, and no others. `Last Saved In` starts with `IRONCAD 27.0 (Build 19811)`. `File Name` holds a file name that ends in `.ics`, and `File Name With Full Path` holds a path that ends in the same file name. `DocumentVersion`, `ShapeVersion`, and `TreeShapeVersion` hold decimal integers. MS-OLEPS defines a `VT_FILETIME` as a count of 100-nanosecond intervals since 1601-01-01; the decoder states the stored count without a conversion. The decoder charges `ironcad/property.unread` for each other property.
+
+**Need.** Save a scene with a title, subject, keywords, and comments in the document properties, and a scene with a user-defined property of each type that IronCAD offers. Save a scene under another file name and folder, and compare `File Name` and `File Name With Full Path`. Save one scene from two IronCAD releases, and save a scene before and after a change to its shape tree, then compare the three version strings. Save a scene at a recorded time in a time zone other than UTC, and compare the two dates with that time.
+
 ### DR-1064. Native binary Parasolid transmit lead byte
 
 **Question.** What does the lead byte `0x41` of a native binary transmit mean, and is the description length always a `u16`?

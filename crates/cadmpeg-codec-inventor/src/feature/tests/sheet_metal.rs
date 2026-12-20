@@ -69,7 +69,11 @@ fn plate_sides_require_the_boolean_or_proven_enumeration_value() {
             enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 0),
             Some(PlateSide::Forward),
         ),
-        (enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 1), None),
+        (
+            enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 1),
+            Some(PlateSide::Reverse),
+        ),
+        (enumeration(PmDcFeatureEnumFamily::PlateSide, 2, 2), None),
         (enumeration(PmDcFeatureEnumFamily::PlateSide, 3, 0), None),
         (enumeration(PmDcFeatureEnumFamily::Auxiliary, 2, 0), None),
     ] {
@@ -352,26 +356,18 @@ fn an_unrecognized_label_class_charges_one_note_per_class() {
 }
 
 #[test]
-fn the_unresolved_profile_cut_class_keeps_its_native_identity_and_loss() {
-    let class = ClassId::try_from("55dbdf16d3118c9b6000f2b21d6eefb0".to_owned())
-        .expect("unresolved profile-cut class");
-    assert!(FeatureFamily::from_class_id(class).is_none());
-    let source = test_feature(100, 34, &[(0, 7), (6, 8)]);
-    let label = test_label(100, 1, class, &[42]);
-    let feature = Node::feature(&source.identity, source.id(), 0, Some(&label)).expect("node");
-    assert_eq!(feature.record, source.id());
-    assert_eq!(
-        feature.native(&NO_OPERATIONS),
-        Some("InventorClass:55dbdf16d3118c9b6000f2b21d6eefb0")
-    );
+fn the_hem_class_selects_the_sheet_metal_hem_family() {
+    let class = crate::feature::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new(
+        crate::feature::sheet_metal::HEM_CLASS_BYTES,
+    ));
+    assert_eq!(crate::feature::native_kind(Some(class)), "SheetMetalHem");
+
+    let source = test_feature(1, 0, &[]);
+    let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
+    node.kind = NodeKind::Feature("SheetMetalHem".to_owned());
     let losses = crate::feature::unrecognized_class_losses(Nodes {
-        nodes: &[feature],
+        nodes: &[node],
         operations: &NO_OPERATIONS,
     });
-    assert_eq!(losses.len(), 1);
-    assert_eq!(losses[0].code.namespace(), "inventor");
-    assert_eq!(
-        losses[0].code.local_code(),
-        "feature.native-class-unrecognized"
-    );
+    assert!(losses.is_empty());
 }

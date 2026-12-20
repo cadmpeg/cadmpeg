@@ -9,12 +9,12 @@ use super::shared_frames::marked_record_reference;
 use crate::bytes::lp_ascii_filtered_view;
 use crate::bytes::{f64s_at, finite_reals_at};
 use crate::design::decode::operands::entity_selections::parse_entity_selection_frame;
-use crate::design::decode::sketch::next_indexed_record_offset;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::relaxed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::ids::native_stream;
+use crate::metastream::next_indexed_record_offset;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::patterns;
 use crate::records::feature::patterns::DesignCircularPatternConstruction;
 use crate::records::feature::patterns::DesignRectangularPatternConstruction;
@@ -599,7 +599,7 @@ fn exact_rectangular_pattern_distribution(
         let is_browser_node = stream_types
             .get(&u64::from(target))
             .is_some_and(|(type_guid, _)| {
-                type_guid.eq_ignore_ascii_case(crate::design::presentation::BROWSER_NODE_TYPE_GUID)
+                type_guid.eq_ignore_ascii_case(crate::records::presentation::BROWSER_NODE_TYPE_GUID)
             });
         if !is_browser_node {
             untyped_body_references = untyped_body_references.checked_add(1)?;

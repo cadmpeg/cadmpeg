@@ -72,7 +72,7 @@ fn work_plane_refuses_nonzero_axis_states_and_direction_controls() {
             0 => candidate.fields.z_flip.value = 1,
             1 => candidate.fields.axis_flipped.as_mut().unwrap().value = 1,
             2 => candidate.fields.use_u_direction.as_mut().unwrap().value = 2,
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let mut scope = scope(&placement);
         let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
@@ -101,7 +101,7 @@ fn work_plane_modern_frames_refuse_unchecked_periodic_and_direction_modes_with_l
                 1 => candidate.fields.use_u_direction.as_mut().unwrap().value = 2,
                 2 => candidate.fields.z_flip.value = 1,
                 3 => candidate.fields.axis_flipped.as_mut().unwrap().value = 1,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
             let mut scope = crate::test_support::work_plane::scope(&candidate);
             let losses = super::bind(std::slice::from_mut(&mut scope), &[candidate]);
@@ -767,4 +767,134 @@ fn work_plane_bind_feature_names_reports_undecoded_loss_on_corrupt_entry() {
         );
         assert_eq!(scope.display_name, None);
     });
+}
+
+#[test]
+fn work_plane_keeps_a_construction_bound_on_its_solved_frame_only() {
+    use crate::records::feature::scope::{DesignScopePayloadMut, DesignWorkPlaneTransform};
+    use crate::records::feature::work_geometry::{DesignVertexRecipe, DesignWorkPlaneConstruction};
+    use crate::test_support::work_plane::{placements, scope};
+    let placement = placements().remove(0);
+    let frame = super::solved_frame(&scope(&placement), std::slice::from_ref(&placement))
+        .expect("checked solved frame");
+    let recipe: DesignVertexRecipe = json::from_value(cadmpeg_core::json!({
+        "record_index": 2, "byte_offset": 10, "class_tag": "369", "paired_byte_offset": 20,
+        "paired_class_tag": "261", "recipe_record_index": 5, "recipe_record_byte_offset": 30,
+        "recipe_id": "f3d:design:recipe#1", "recipe_prefix_offset": 41,
+        "recipe_prefix_bytes": "00ff", "recipe_references": [],
+        "recipe_program_offset": 43, "recipe_program": [0], "next_record_index": 7, "next_byte_offset": 50
+    }))
+    .unwrap();
+    let construction = DesignWorkPlaneConstruction::try_new(
+        21,
+        Box::new([recipe.clone(), recipe.clone(), recipe]),
+    )
+    .unwrap();
+    let bound = |frame: DesignWorkPlaneTransform| {
+        let mut bound = scope(&placement);
+        if let DesignScopePayloadMut::WorkPlane(slot) = bound.payload_mut() {
+            *slot = Some(DesignWorkPlaneTransform {
+                work_plane_construction: Some(construction.clone()),
+                ..frame
+            });
+        }
+        let losses = super::bind(
+            std::slice::from_mut(&mut bound),
+            std::slice::from_ref(&placement),
+        );
+        (bound, losses)
+    };
+    let (kept, losses) = bound(frame.clone());
+    assert!(losses.is_empty(), "{losses:#?}");
+    assert_eq!(kept.work_plane_construction(), Some(&construction));
+    assert_eq!(
+        kept.work_plane_transform(),
+        Some(frame.work_plane_transform)
+    );
+    let (moved, losses) = bound(DesignWorkPlaneTransform {
+        work_plane_transform_offset: frame.work_plane_transform_offset + 1,
+        ..frame.clone()
+    });
+    let [withheld] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(
+        withheld.code,
+        crate::loss::F3dLossCode::WorkPlaneThreePointUnchecked.kind()
+    );
+    assert_eq!(moved.work_plane_construction(), None);
+    assert_eq!(moved.work_plane_frame(), Some(&frame));
+}
+
+#[test]
+fn a_scope_explicit_sketch_at_a_work_plane_origin_measures_from_the_foot() {
+    use crate::records::sketch_placement::{
+        DesignSketchFrame, DesignSketchFrameForm, DesignSketchPlacement, SketchPlacementMatrix,
+    };
+    use crate::test_support::work_plane::{placements, scope};
+    let placement = placements()
+        .into_iter()
+        .find(|placement| {
+            placement.fields.ref_type.value != 5
+                && super::super::checked_solved_frame(placement).is_some()
+        })
+        .expect("a checked work plane placement");
+    let plane = super::super::checked_solved_frame(&placement)
+        .unwrap()
+        .value
+        .rows();
+    let scope = scope(&placement);
+    // The sketch shares the plane's origin and normal and turns its in-plane
+    // axes by a quarter turn.
+    let mut turned = plane;
+    for row in &mut turned {
+        let (x, y) = (row[0], row[1]);
+        row[0] = y;
+        row[1] = -x;
+    }
+    let mut moved = plane;
+    moved[0][3] += 1.0;
+    let sketch = |id: &str,
+                  form: fn(SketchPlacementMatrix) -> DesignSketchFrameForm,
+                  rows: [[f64; 4]; 4]| {
+        DesignSketchPlacement {
+            frame: DesignSketchFrame::new(0, form(SketchPlacementMatrix::try_from(rows).unwrap()))
+                .unwrap(),
+            id: format!(
+                "{}:design-sketch-placement#{id}",
+                crate::ids::native_stream(&placement.id).unwrap()
+            ),
+            scope_record_index: Some(10),
+            entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
+                .unwrap(),
+            visibility: None,
+            display_name: None,
+            class_tag: crate::records::references::DesignClassTag::try_from("293".to_owned())
+                .unwrap(),
+            record_index: 11,
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "261".to_owned(),
+            )
+            .unwrap(),
+        }
+    };
+    let member = |transform| DesignSketchFrameForm::MemberExplicit {
+        paired_byte_offset: 600,
+        transform,
+        typed_reference: false,
+    };
+    let sketches = [
+        sketch("1", DesignSketchFrameForm::ScopeExplicit, turned),
+        sketch("2", member, turned),
+        sketch("3", DesignSketchFrameForm::ScopeExplicit, moved),
+    ];
+    let foot = super::foot_origin_placements(
+        &sketches,
+        std::slice::from_ref(&scope),
+        std::slice::from_ref(&placement),
+    );
+    assert_eq!(
+        foot.into_iter().collect::<Vec<_>>(),
+        [sketches[0].id.clone()]
+    );
 }

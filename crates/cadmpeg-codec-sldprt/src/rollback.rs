@@ -35,7 +35,17 @@ const DECLARATION_TAG: u16 = 0xffff;
 
 /// The archive walk's `moPMarkRecord_c` holders of each configuration, keyed
 /// by its lower-case `Contents/Config-<N>` name.
-pub(crate) type MarkOwners = HashMap<String, Vec<MarkOwner>>;
+pub(crate) type MarkOwners = HashMap<String, HeldMarks>;
+
+/// The mark records one walk read and whether it read its stream to the end
+/// without passing over bytes it did not read, where it read every record of
+/// that stream. A walk that moved over a byte range leaves the objects in that
+/// range unread, so its records are no complete set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HeldMarks {
+    pub(crate) owners: Vec<MarkOwner>,
+    pub(crate) complete: bool,
+}
 
 /// What the stored marks state of the rollback position.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,6 +169,10 @@ pub(crate) struct MarkRecord {
 enum MarkClass {
     /// The configuration's class map names the class at this index.
     Mapped(u32),
+    /// The class map of a class-index scan that ended before the count its
+    /// `ResolvedFeatures` stream states names the class at this index, which
+    /// is also the index whose records name the main-line marks.
+    Confirmed(u32),
     /// The class token whose records name the most main-line marks.
     Scanned(u32),
 }
@@ -202,6 +216,7 @@ pub(crate) fn stored_marks<'a>(
     ctx: &DecodeContext<'_>,
     scan: &'a ContainerScan<'_>,
     lanes: &[FeatureInputLane],
+    owners: &MarkOwners,
     active_only: bool,
 ) -> Result<StoredMarks<'a>, CodecError> {
     let active = crate::container::select_active_parasolid_site(scan).map(|site| site.site_key());
@@ -228,7 +243,7 @@ pub(crate) fn stored_marks<'a>(
         let chain = mark_chain(&frame);
         let marks = match (&chain, name) {
             (Some(chain), Some(name)) => {
-                site_marks(ctx, scan, name, chain)?.map(|marks| SiteRecords {
+                site_marks(ctx, scan, name, chain, owners)?.map(|marks| SiteRecords {
                     lane: lanes
                         .iter()
                         .find(|lane| lane.native_payload.as_slice() == marks.resolved)
@@ -290,7 +305,7 @@ pub(crate) fn read(
     }
     let owners = owners
         .get(&marks.configuration.to_ascii_lowercase())
-        .map(Vec::as_slice)
+        .map(|held| held.owners.as_slice())
         .unwrap_or_default();
     join(chain, &marks.records, owners)
 }
@@ -309,12 +324,16 @@ struct SiteMarks<'s> {
 
 /// The `moPMarkRecord_c` records of the configuration whose partition
 /// section is named `partition`, and whose deltas transmit has the main line
-/// `chain`.
+/// `chain`. A walk that read the configuration's feature stream to its end,
+/// and moved over no byte of it unread, read every record of that stream with
+/// the object that holds it, so its records stand in place of the class token
+/// and no class index is read.
 fn site_marks<'s>(
     ctx: &DecodeContext<'_>,
     scan: &'s ContainerScan<'_>,
     partition: &str,
     chain: &MarkChain,
+    owners: &MarkOwners,
 ) -> Result<Result<SiteMarks<'s>, Unread>, CodecError> {
     let Some(configuration) = configuration_stream(partition) else {
         return Ok(Err(Unread::NoFeatureStreams));
@@ -334,16 +353,34 @@ fn site_marks<'s>(
     ) else {
         return Ok(Err(Unread::NoFeatureStreams));
     };
+    if let Some(held) = owners
+        .get(&configuration.to_ascii_lowercase())
+        .filter(|held| held.complete)
+    {
+        let records = walked_marks(resolved, &held.owners);
+        if !records.is_empty() {
+            return Ok(Ok(SiteMarks {
+                configuration,
+                resolved,
+                records,
+                inferred: false,
+            }));
+        }
+    }
     let count = crate::archive::resolved_count(resolved);
-    let map = match count {
-        Some(count) => crate::archive::class_index_map(config, count, resolved, ctx)?,
-        None => None,
+    let (map, early) = match count {
+        Some(count) => match crate::archive::scan_class_index(config, count, resolved, ctx)? {
+            crate::archive::ClassIndexScan::Reconciled(map) => (Some(map.classes), None),
+            crate::archive::ClassIndexScan::Ended { classes, .. } => (None, Some(classes)),
+        },
+        None => (None, None),
     };
-    let (index, inferred) = match mark_class_index(map.as_ref(), count, resolved, chain) {
-        Ok(MarkClass::Mapped(index)) => (index, false),
-        Ok(MarkClass::Scanned(index)) => (index, true),
-        Err(unread) => return Ok(Err(unread)),
-    };
+    let (index, inferred) =
+        match mark_class_index(map.as_ref(), early.as_ref(), count, resolved, chain) {
+            Ok(MarkClass::Mapped(index) | MarkClass::Confirmed(index)) => (index, false),
+            Ok(MarkClass::Scanned(index)) => (index, true),
+            Err(unread) => return Ok(Err(unread)),
+        };
     Ok(Ok(SiteMarks {
         records: mark_records(resolved, index),
         configuration,
@@ -356,7 +393,7 @@ fn site_marks<'s>(
 pub(crate) fn mark_class_inferred(configuration: &str) -> LossNote {
     SldprtLossCode::HistoryRollbackMarkClassInferred.note(format!(
         "The {MARK_CLASS} class of {configuration} is the class token whose records name the \
-         most main-line marks; the configuration's class map does not state it."
+         most main-line marks; the configuration's class map gives no such index."
     ))
 }
 
@@ -403,30 +440,38 @@ fn mark_chain(records: &DeltasRecords<'_>) -> Option<MarkChain> {
 }
 
 /// The class index of `moPMarkRecord_c` in a configuration's feature stream:
-/// the class map's entry where the map reconciles and names the class, else
-/// the token scan's index. A reconciled map bounds the token scan as an
-/// unreconciled one does: a token at or past the count names no class of the
-/// configuration.
+/// the class map's entry where the map names the class, else the token scan's
+/// index. A class map that a scan ended before the stream's count still gives
+/// keeps the indices it gave the classes it declared: where that map names
+/// the class at the token scan's index, two readings give the index. A
+/// reconciled map bounds the token scan as an unreconciled one does: a token
+/// at or past the count names no class of the configuration.
 fn mark_class_index(
     map: Option<&BTreeMap<u32, String>>,
+    early: Option<&BTreeMap<u32, String>>,
     count: Option<u32>,
     resolved: &[u8],
     chain: &MarkChain,
 ) -> Result<MarkClass, Unread> {
-    let mapped = map.and_then(|map| {
-        map.iter()
-            .find_map(|(index, name)| (name == MARK_CLASS).then_some(*index))
-    });
-    if let Some(index) = mapped {
+    if let Some(index) = mark_class_in(map) {
         return Ok(MarkClass::Mapped(index));
     }
-    token_naming_marks(resolved, count, chain)
-        .map(MarkClass::Scanned)
-        .ok_or(if map.is_some() {
-            Unread::NoMarkClass
-        } else {
-            Unread::ClassMapUnreconciled
-        })
+    let scanned = token_naming_marks(resolved, count, chain).ok_or(if map.is_some() {
+        Unread::NoMarkClass
+    } else {
+        Unread::ClassMapUnreconciled
+    })?;
+    Ok(if mark_class_in(early) == Some(scanned) {
+        MarkClass::Confirmed(scanned)
+    } else {
+        MarkClass::Scanned(scanned)
+    })
+}
+
+/// The index a class map gives `moPMarkRecord_c`.
+fn mark_class_in(map: Option<&BTreeMap<u32, String>>) -> Option<u32> {
+    map?.iter()
+        .find_map(|(index, name)| (name == MARK_CLASS).then_some(*index))
 }
 
 /// The class index of `moPMarkRecord_c` where the class map does not name it:
@@ -493,6 +538,21 @@ fn record_mark(stream: &[u8], body: usize) -> Option<u32> {
     let form = View::u32_le_at(record, head::FORM)?;
     let form_word = View::u32_le_at(record, head::FORM_WORD)?;
     (form <= 1 || form_word == RANGE_FORM_WORD).then_some(mark)
+}
+
+/// The records a walk of a configuration's feature stream read, in stream
+/// order. The walk gives where each body starts; the mark is the u32 there.
+fn walked_marks(stream: &[u8], owners: &[MarkOwner]) -> Vec<MarkRecord> {
+    owners
+        .iter()
+        .filter_map(|owner| {
+            record_mark(stream, owner.at).map(|mark| MarkRecord {
+                at: owner.at,
+                mark,
+                valid: true,
+            })
+        })
+        .collect()
 }
 
 /// Every `moPMarkRecord_c` of a `ResolvedFeatures` stream whose class has map

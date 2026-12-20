@@ -263,3 +263,30 @@ fn direct_extrusion_compact_tail_and_3d_curve_with_explicit_multiplicities() {
     .get();
     assert!(pt.distance(Point3::new(0.0, 2.0, 6.0)) < 1e-12);
 }
+
+#[test]
+fn identity_continuation_keeps_native_intervals_and_the_directrix_knot_domain() {
+    let chart = extrusion([[-0.2, 0.8], [0.0, 2.0]]);
+    let (_, offset) = chart
+        .offset(&offset_bytes([0.0, 2.0], [-0.2, 0.8], 0.25))
+        .expect("offset");
+    let point = |t: f64| {
+        (-1.0..=1.0)
+            .contains(&t)
+            .then_some(Point3::new(t, 0.0, 0.0))
+    };
+    assert!(chart.surface(&offset, [-1.0, 2.0], point).is_none());
+    let identity = offset.identity_continuation();
+    assert_eq!(identity.from, offset.from);
+    assert_eq!(identity.result, offset.result);
+    let surface = chart
+        .surface(&identity, [-1.0, 2.0], point)
+        .expect("identity continuation");
+    for u in [-0.2, 0.3, 0.8] {
+        let p = nurbs_surface_point(EvaluationAdmission::Standard, &surface, u, 1.0)
+            .expect("point")
+            .get();
+        assert!(p.distance(Point3::new(u, -0.25, 1.0)) < 1e-9);
+    }
+    assert!(chart.surface(&identity, [0.0, 1.0], point).is_none());
+}

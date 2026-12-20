@@ -31,8 +31,8 @@ use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{
-    face_cap, face_outlines_cover_caps, oriented_loops, relation, Cap, PlaneFrame, AREA_AGREEMENT,
-    CAP_EDGES, PARALLEL_CAP,
+    face_cap, face_outlines_cover_caps, oriented_loops, oriented_loops_indexed, relation, Cap,
+    HistoricalTopologyIndex, PlaneFrame, AREA_AGREEMENT, CAP_EDGES, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::{TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
@@ -177,9 +177,56 @@ pub(crate) fn bind_extrude_face_profile_sets(
     extrusions: &mut [Extrusion<'_>],
     resolution: &FaceProfileSetResolution<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
+    let FaceProfileSetResolution {
+        groups,
+        operands,
+        histories,
+        scope_histories,
+        linear_tolerance,
+        ctx,
+    } = *resolution;
+    let eligible: Vec<usize> = extrusions
+        .iter()
+        .enumerate()
+        .filter(|(_, extrusion)| {
+            matches!(
+                extrusion.profile,
+                crate::design::profiles::ProfileRef::Planar(
+                    crate::design::profiles::PlanarProfileRef::Native(_)
+                )
+            )
+        })
+        .map(|(idx, _)| idx)
+        .collect();
     let mut losses = Vec::new();
-    for extrusion in extrusions {
-        losses.extend(bind_one(extrusion, resolution, SEARCH_LIMITS)?);
+    let workers = cadmpeg_core::parallelism().min(eligible.len());
+    let mut done = 0usize;
+    if workers > 1 {
+        let results = ctx.fork_each(workers, &eligible, |local_ctx, &idx| {
+            let mut extrusion = extrusions[idx].clone();
+            let local_resolution = FaceProfileSetResolution {
+                groups,
+                operands,
+                histories,
+                scope_histories,
+                linear_tolerance,
+                ctx: local_ctx,
+            };
+            let notes = bind_one(&mut extrusion, &local_resolution, SEARCH_LIMITS).ok()?;
+            Some((extrusion, notes))
+        });
+        for (&idx, result) in eligible.iter().zip(results) {
+            if !ctx.commit_fork(&result) {
+                break;
+            }
+            let (extrusion, notes) = result.value;
+            extrusions[idx] = extrusion;
+            losses.extend(notes);
+            done += 1;
+        }
+    }
+    for &idx in &eligible[done..] {
+        losses.extend(bind_one(&mut extrusions[idx], resolution, SEARCH_LIMITS)?);
     }
     Ok(losses)
 }
@@ -257,7 +304,7 @@ fn bind_one(
     let histories =
         super::histories_for_scope(&scope.id, resolution.scope_histories, resolution.histories);
     let Some((history, state, previous_state)) =
-        crate::history::history_states::unique_history_state_pair(
+        crate::history_records::states::unique_history_state_pair(
             histories,
             state_id,
             previous_state_id,
@@ -401,9 +448,12 @@ enum Carrier<'a> {
 
 /// The surface carrier of each face of one topology.
 pub(super) struct FacePlanes<'a> {
+    topology: &'a AsmHistoricalTopology,
     surfaces: HashMap<i64, Option<i64>>,
     planes: HashMap<i64, Option<&'a AsmHistoricalPlane>>,
     curved: HashSet<i64>,
+    /// The index of `topology`, once the loops of a face are read.
+    index: std::cell::OnceCell<HistoricalTopologyIndex<'a>>,
 }
 
 impl<'a> FacePlanes<'a> {
@@ -430,9 +480,11 @@ impl<'a> FacePlanes<'a> {
             .chain(topology.surface_radii.iter().map(|row| row.surface))
             .collect();
         Self {
+            topology,
             surfaces,
             planes,
             curved,
+            index: std::cell::OnceCell::new(),
         }
     }
 
@@ -463,20 +515,18 @@ impl<'a> FacePlanes<'a> {
 
     /// Whether `face` lies at `height` from `frame`: its plane row does, or
     /// its surface has no geometry row and every vertex it has does.
-    fn at_height(
-        &self,
-        topology: &AsmHistoricalTopology,
-        face: i64,
-        frame: &PlaneFrame,
-        height: f64,
-        tolerance: f64,
-    ) -> bool {
+    fn at_height(&self, face: i64, frame: &PlaneFrame, height: f64, tolerance: f64) -> bool {
         match self.carrier(face) {
             Carrier::Plane(plane) => {
                 parallel(plane.normal, frame)
                     && (frame.height(plane.origin) - height).abs() <= tolerance
             }
-            Carrier::Unknown => oriented_loops(topology, face).is_none_or(|loops| {
+            Carrier::Unknown => oriented_loops_indexed(
+                self.index
+                    .get_or_init(|| HistoricalTopologyIndex::new(self.topology)),
+                face,
+            )
+            .is_none_or(|loops| {
                 loops
                     .iter()
                     .flatten()
@@ -563,9 +613,7 @@ fn cap_profile_faces(search: &CapSearch<'_>) -> CapReading {
                 .faces
                 .iter()
                 .copied()
-                .filter(|face| {
-                    preceding_planes.at_height(preceding, *face, &frame, height, tolerance)
-                })
+                .filter(|face| preceding_planes.at_height(*face, &frame, height, tolerance))
                 .collect();
             if pool.is_empty() {
                 continue;
@@ -710,18 +758,17 @@ fn deleted_profile_faces(
     let planes = FacePlanes::of(preceding);
     let plane = planes.get(*resolved.first()?)?;
     let frame = PlaneFrame::of_plane(plane.origin, plane.normal)?;
-    if !faces.iter().all(|face| {
-        planes.get(*face).is_some() && planes.at_height(preceding, *face, &frame, 0.0, tolerance)
-    }) {
+    if !faces
+        .iter()
+        .all(|face| planes.get(*face).is_some() && planes.at_height(*face, &frame, 0.0, tolerance))
+    {
         return None;
     }
     let (mut changed, mut kept): (Vec<i64>, Vec<i64>) = preceding
         .faces
         .iter()
         .copied()
-        .filter(|face| {
-            !faces.contains(face) && planes.at_height(preceding, *face, &frame, 0.0, tolerance)
-        })
+        .filter(|face| !faces.contains(face) && planes.at_height(*face, &frame, 0.0, tolerance))
         .partition(|face| updated.contains(face));
     changed.sort_unstable();
     kept.sort_unstable();

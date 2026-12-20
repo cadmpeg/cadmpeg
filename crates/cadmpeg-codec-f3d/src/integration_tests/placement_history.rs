@@ -136,7 +136,7 @@ fn an_allowance_that_skips_history_binding_keeps_the_placements() {
     let mut skipped = None;
     // Search down from the full charge, where an allowance first falls short
     // of the binding estimate.
-    for (allowance, outcome) in below_full_charge(&bytes, bound.retained_bytes, 64).rev() {
+    for (allowance, outcome) in below_full_charge(&bytes, bound.retained_bytes * 2, 128).rev() {
         match outcome {
             Ok(decoded) if binding_skipped(&decoded.result) => {
                 skipped = Some(decoded);

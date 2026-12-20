@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked, read-only resolution of current states and evaluation states.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, ResourceLimits};
+use cadmpeg_core::decode::ResourceLimits;
 
 use super::states::State;
 use super::EditError;
-use crate::design::evaluation::StateBase;
 use crate::design::ids::EvaluationId;
 use crate::design::names::NameEntry;
 use crate::design::refs::{EntityRef, Position};
@@ -17,61 +17,102 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 use crate::CadIr;
 
-/// A stored state with its base and deltas composed (§5.4, §5.5).
+mod resolver;
+pub use resolver::{EvaluationResolver, ResolverStats, RetainedTopologyStats};
+
+/// A stored state with its base and deltas composed (§5.4, §5.5), whose
+/// records may borrow the document's current geometry.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ResolvedState {
+pub struct ResolvedStateView<'a> {
+    records: Cow<'a, Topology>,
     state: State,
     owners: BTreeMap<BodyId, ProductDefinitionId>,
     members: BTreeMap<OccurrenceId, ProductDefinitionId>,
 }
 
-impl ResolvedState {
-    fn new(ir: &CadIr, scope: &ProductDefinitionId, state: State) -> Self {
-        let owners = state
-            .records
+/// A resolved state that owns its records.
+pub type ResolvedState = ResolvedStateView<'static>;
+
+impl<'a> ResolvedStateView<'a> {
+    /// `state` with `records` in place of its own.
+    fn new(
+        ir: &CadIr,
+        scope: &ProductDefinitionId,
+        records: Cow<'a, Topology>,
+        state: State,
+    ) -> Self {
+        let spanned = ir.spanned_definitions(scope);
+        let spanned_occurrences: Vec<&OccurrenceId> = ir
+            .model
+            .product_definitions
+            .iter()
+            .filter(|definition| spanned.contains(definition.id.as_str()))
+            .flat_map(|definition| definition.occurrences.iter())
+            .collect();
+        Self::new_with(
+            records,
+            state,
+            scope,
+            &spanned_occurrences,
+            |body| ir.body_owner(body),
+            |occurrence| {
+                crate::products::owner(&ir.model.product_definitions, occurrence)
+                    .map(|definition| &definition.id)
+            },
+        )
+    }
+
+    pub(super) fn new_with<'r>(
+        records: Cow<'a, Topology>,
+        state: State,
+        scope: &'r ProductDefinitionId,
+        spanned_occurrences: &[&OccurrenceId],
+        body_owner: impl Fn(&BodyId) -> Option<&'r ProductDefinitionId>,
+        occurrence_owner: impl Fn(&OccurrenceId) -> Option<&'r ProductDefinitionId>,
+    ) -> Self {
+        let owners = records
             .bodies
             .iter()
             .map(|body| {
                 let owner = state
                     .owners
                     .get(&body.id)
-                    .or_else(|| ir.body_owner(&body.id))
+                    .or_else(|| body_owner(&body.id))
                     .unwrap_or(scope);
                 (body.id.clone(), owner.clone())
             })
             .collect();
-        let spanned = ir.spanned_definitions(scope);
-        let occurrences = ir
-            .model
-            .product_definitions
+        let members = spanned_occurrences
             .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(|definition| &definition.occurrences)
-            .chain(state.members.keys());
-        let members = occurrences
+            .copied()
+            .chain(state.members.keys())
             .map(|occurrence| {
                 let member = state
                     .members
                     .get(occurrence)
-                    .or_else(|| {
-                        crate::products::owner(&ir.model.product_definitions, occurrence)
-                            .map(|definition| &definition.id)
-                    })
+                    .or_else(|| occurrence_owner(occurrence))
                     .unwrap_or(scope);
                 (occurrence.clone(), member.clone())
             })
             .collect();
         Self {
+            records,
             state,
             owners,
             members,
         }
     }
 
+    /// The topology records of the state, owned.
+    #[must_use]
+    pub fn into_records(self) -> Topology {
+        self.records.into_owned()
+    }
+
     /// The topology records of the state.
     #[must_use]
-    pub const fn records(&self) -> &Topology {
-        &self.state.records
+    pub fn records(&self) -> &Topology {
+        &self.records
     }
 
     /// The name entries of the state.
@@ -168,17 +209,41 @@ impl CadIr {
         scope: &ProductDefinitionId,
         at: &Position,
     ) -> Result<ResolvedState, StateResolutionError> {
+        let view = self.resolved_current_state_view(scope, at)?;
+        Ok(ResolvedStateView {
+            records: Cow::Owned(view.records.into_owned()),
+            ..view
+        })
+    }
+
+    /// [`Self::resolved_current_state`], borrowing the current geometry
+    /// where the extent holds every record of it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolved_current_state`].
+    pub fn resolved_current_state_view(
+        &self,
+        scope: &ProductDefinitionId,
+        at: &Position,
+    ) -> Result<ResolvedStateView<'_>, StateResolutionError> {
         let current = self.current_state(scope, at).ok_or_else(|| {
             StateResolutionError::MissingCurrentState {
                 scope: scope.clone(),
                 at: at.clone(),
             }
         })?;
-        Ok(ResolvedState::new(
-            self,
-            scope,
-            self.extent(scope, current)?,
-        ))
+        let (records, state) = self.extent_parts(scope, current)?;
+        Ok(ResolvedStateView::new(self, scope, records, state))
+    }
+
+    /// Returns a session that resolves stored evaluation states over this
+    /// document while sharing evaluation lookup indexes, checked chain
+    /// traversal, current-state extents, and ancestor states across requests
+    /// (§5.4, §5.5).
+    #[must_use]
+    pub fn evaluation_resolver(&self) -> EvaluationResolver<'_> {
+        EvaluationResolver::new(self)
     }
 
     /// Resolves an evaluation's stored state under
@@ -195,48 +260,9 @@ impl CadIr {
         id: &EvaluationId,
         limits: &ResourceLimits,
     ) -> Result<ResolvedState, StateResolutionError> {
-        let limit = limits.max_state_chain_depth;
-        let mut seen = BTreeSet::new();
-        let scope = &self
-            .design
-            .evaluations
-            .iter()
-            .find(|evaluation| &evaluation.id == id)
-            .ok_or_else(|| StateResolutionError::MissingEvaluation(id.clone()))?
-            .scope;
-        let mut next = id;
-        loop {
-            let evaluation = self
-                .design
-                .evaluations
-                .iter()
-                .find(|evaluation| &evaluation.id == next)
-                .ok_or_else(|| StateResolutionError::MissingEvaluation(next.clone()))?;
-            let content = evaluation
-                .content
-                .as_ref()
-                .ok_or_else(|| StateResolutionError::MissingContent(evaluation.id.clone()))?;
-            if !seen.insert(&evaluation.id) {
-                return Err(StateResolutionError::Cycle(evaluation.id.clone()));
-            }
-            if u64_from_index(seen.len()) > limit {
-                return Err(StateResolutionError::ChainDepthExceeded { limit });
-            }
-            match &content.base {
-                StateBase::Empty => break,
-                StateBase::Current(at) => {
-                    if self.current_state(&evaluation.scope, at).is_none() {
-                        return Err(StateResolutionError::MissingCurrentState {
-                            scope: evaluation.scope.clone(),
-                            at: at.clone(),
-                        });
-                    }
-                    break;
-                }
-                StateBase::Evaluation(base) => next = base,
-            }
-        }
-        Ok(ResolvedState::new(self, scope, self.resolved(id)?))
+        self.evaluation_resolver()
+            .with_max_cached_states(0)
+            .resolve(id, limits)
     }
 }
 

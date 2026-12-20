@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::container::Container;
-use crate::grouping::group_pairs;
 use cadmpeg_core::CodecError;
+use cadmpeg_parasolid::xt::grouping::group_pairs;
 
 pub(super) mod construction_records;
 use construction_records::unique_offset_data_block_id;

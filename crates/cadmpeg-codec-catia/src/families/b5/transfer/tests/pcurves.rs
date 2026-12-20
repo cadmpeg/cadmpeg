@@ -557,7 +557,7 @@ fn affine_lift_range_orients_and_trims_the_nurbs_carrier() {
         .expect("reversed trimmed range");
     assert_eq!(reversed.parameter_range, Some([2.0, 8.0]));
     let Some(SolvedCurveGeometry::Nurbs(reversed)) = reversed.geometry.solved() else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     assert_eq!(
         reversed.control_points(),
@@ -609,18 +609,20 @@ fn isocurve_range_uses_monotone_varying_surface_coordinate() {
         class_21_suffix_scalar: None,
         lifted_endpoints: None,
     };
-    assert_eq!(
-        isocurve_endpoint_parameters(&pcurve, [0.25, 0.75]),
-        Some([50.0 / 11.0, 82.0 / 11.0])
+    let range = isocurve_endpoint_parameters(&pcurve, [0.25, 0.75]).expect("increasing range");
+    assert!(
+        (range[0] - 50.0 / 11.0).abs() < 1.0e-12 && (range[1] - 82.0 / 11.0).abs() < 1.0e-12,
+        "{range:?}"
     );
 
     let decreasing = B5Pcurve {
         control_points: pcurve.control_points.iter().copied().rev().collect(),
         ..pcurve.clone()
     };
-    assert_eq!(
-        isocurve_endpoint_parameters(&decreasing, [0.25, 0.75]),
-        Some([82.0 / 11.0, 50.0 / 11.0])
+    let range = isocurve_endpoint_parameters(&decreasing, [0.25, 0.75]).expect("decreasing range");
+    assert!(
+        (range[0] - 82.0 / 11.0).abs() < 1.0e-12 && (range[1] - 50.0 / 11.0).abs() < 1.0e-12,
+        "{range:?}"
     );
 
     let turnback = B5Pcurve {
@@ -974,7 +976,7 @@ fn cone_chart_normalizes_arc_length_and_slant_coordinates() {
     );
     let mut opposite_handed = cone.clone();
     let B5Surface::Cone { frame, .. } = &mut opposite_handed else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     *frame = crate::test_support::test_b5::frame([0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
     assert_eq!(
@@ -1005,7 +1007,7 @@ fn cone_chart_normalizes_arc_length_and_slant_coordinates() {
     .is_some());
     let mut shifted_cone = cone.clone();
     let B5Surface::Cone { slant_shift, .. } = &mut shifted_cone else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     *slant_shift = crate::test_support::test_b5::finite(1.25);
     let shifted_pcurve = B5Pcurve {
@@ -1106,7 +1108,7 @@ fn sphere_class_1d_fields_lift_to_the_exact_great_circle_plane() {
         ..
     } = &mut tiny_sphere
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *construction_radius = crate::test_support::test_b5::positive_length(tiny);
     *radius = crate::test_support::test_b5::positive_length(tiny);
@@ -1662,7 +1664,7 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
         panic!("degree-one cylinder helix");
     };
     let ProceduralCurveDefinition::Helix(helix_payload) = &plan.definition else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let angle_range = helix_payload.angle_range();
     let center = helix_payload.center().as_raw();
@@ -1705,7 +1707,7 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
     )
     .expect("trimmed physical edge helix");
     let ProceduralCurveDefinition::Helix(helix_payload) = trimmed.definition else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let angle_range = *helix_payload.angle_range();
     let center = *helix_payload.center().as_raw();
@@ -1734,7 +1736,7 @@ fn affine_cylinder_pcurve_preserves_exact_helix_construction() {
     )
     .expect("tiny helix sweep");
     let ProceduralCurveDefinition::Helix(helix_payload) = tiny_plan.definition else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let angle_range = *helix_payload.angle_range();
     let pitch = *helix_payload.pitch();

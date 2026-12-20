@@ -23,6 +23,7 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::PcurveUse;
 
 use crate::budget::Reusable;
+use crate::canonical::column::{pcurve_fast_eval, PcurveSpanPower};
 use crate::canonical::curve::CurveChart;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
@@ -49,6 +50,21 @@ pub(crate) struct Span<'ir> {
 impl Span<'_> {
     /// The parameter-plane point at `t`.
     pub(crate) fn uv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<[f64; 2]> {
+        let mut cache = None;
+        self.uv_cached(eval, t, &mut cache)
+    }
+
+    /// The parameter-plane point at `t`, reusing a cached [`PcurveSpanPower`]
+    /// across samples in the same knot span.
+    pub(crate) fn uv_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        cache: &mut Option<PcurveSpanPower>,
+    ) -> Measure<[f64; 2]> {
+        if let Some((uv, _)) = pcurve_fast_eval(eval, self.geometry, t, false, cache)? {
+            return Ok(uv);
+        }
         let call = Reusable::PcurvePoint(self.address(), t.to_bits());
         let point = eval
             .work
@@ -61,6 +77,21 @@ impl Span<'_> {
 
     /// The parameter-plane point and velocity at `t`, from one evaluation.
     pub(crate) fn uv_duv(&self, eval: &Eval<'_, '_>, t: f64) -> Measure<([f64; 2], [f64; 2])> {
+        let mut cache = None;
+        self.uv_duv_cached(eval, t, &mut cache)
+    }
+
+    /// The parameter-plane point and velocity at `t`, reusing a cached
+    /// [`PcurveSpanPower`] across samples in the same knot span.
+    pub(crate) fn uv_duv_cached(
+        &self,
+        eval: &Eval<'_, '_>,
+        t: f64,
+        cache: &mut Option<PcurveSpanPower>,
+    ) -> Measure<([f64; 2], [f64; 2])> {
+        if let Some(pair) = pcurve_fast_eval(eval, self.geometry, t, true, cache)? {
+            return Ok(pair);
+        }
         let call = Reusable::PcurvePointTangent(self.address(), t.to_bits());
         let evaluated = eval.work.evaluate_reusable(eval.ctx, call, |admission| {
             Ok::<_, EvaluationFailure<Point2>>(pcurve_point_and_tangent(
@@ -343,9 +374,21 @@ impl<'ir> UseFrame<'_, 'ir> {
         let backward = near(b, self.start) && near(a, self.end);
         Ok(match (forward, backward) {
             (true, true) if self.closed => Some(Fit::Either),
-            (true, _) => Some(Fit::Forward),
-            (_, true) => Some(Fit::Backward),
-            _ => None,
+            // A side no longer than twice the allowance can fit both ways
+            // round; the reading whose ends lie nearer the vertices is the
+            // side's.
+            (true, true) => {
+                let forward = a.distance(self.start) + b.distance(self.end);
+                let backward = b.distance(self.start) + a.distance(self.end);
+                Some(if forward <= backward {
+                    Fit::Forward
+                } else {
+                    Fit::Backward
+                })
+            }
+            (true, false) => Some(Fit::Forward),
+            (false, true) => Some(Fit::Backward),
+            (false, false) => None,
         })
     }
 
@@ -445,8 +488,11 @@ impl<'ir> UseFrame<'_, 'ir> {
         })
     }
 
-    /// The pcurve parameter whose mapped point is `target`, from the first
-    /// seed that converges within the allowance.
+    /// The parameter of the mapped pcurve's point nearest `target`, from the
+    /// first seed whose Newton steps settle within the allowance. The steps
+    /// run until they stop contracting, so the parameter is the foot of
+    /// `target` to rounding, not the first step that comes within the
+    /// allowance: that one moves with every rounding of the map.
     fn solve(
         &self,
         eval: &Eval<'_, '_>,
@@ -456,6 +502,8 @@ impl<'ir> UseFrame<'_, 'ir> {
     ) -> Measure<Option<f64>> {
         for seed in seeds {
             let mut t = *seed;
+            let mut previous = f64::INFINITY;
+            let mut settled = None;
             for _ in 0..MAX_PCURVE_RECOVERY_STEPS {
                 let Some(uv) = soft(template.uv(eval, t))? else {
                     break;
@@ -465,7 +513,7 @@ impl<'ir> UseFrame<'_, 'ir> {
                 };
                 let gap = target.vector_from(point);
                 if gap.norm() <= self.alpha {
-                    return Ok(Some(t));
+                    settled = Some(t);
                 }
                 let Some(velocity) = soft(self.mapped_velocity(eval, template, t))? else {
                     break;
@@ -475,10 +523,14 @@ impl<'ir> UseFrame<'_, 'ir> {
                     break;
                 }
                 let step = gap.dot(velocity) / speed;
-                if !step.is_finite() || step == 0.0 {
+                if !step.is_finite() || step.abs() >= previous || t + step == t {
                     break;
                 }
+                previous = step.abs();
                 t += step;
+            }
+            if let Some(t) = settled {
+                return Ok(Some(t));
             }
         }
         Ok(None)
@@ -611,8 +663,12 @@ impl<'ir> UseFrame<'_, 'ir> {
             |message: &str| failure(UnavailableReason::BoundaryPcurveCurveMismatch, message);
         let mut previous = c0;
         let mut farthest: f64 = 0.0;
+        let mut pcurve_caches: Vec<Option<PcurveSpanPower>> = vec![None; spans.len()];
         for (position, (index, t)) in nodes.iter().enumerate() {
-            let point = self.map(eval, spans[*index].uv(eval, *t)?)?;
+            let point = self.map(
+                eval,
+                spans[*index].uv_cached(eval, *t, &mut pcurve_caches[*index])?,
+            )?;
             let Some(found) = curve.parameter(eval, point, previous, delta, inverter.as_mut())?
             else {
                 return Err(mismatch("the pcurve image leaves the edge's 3D curve"));

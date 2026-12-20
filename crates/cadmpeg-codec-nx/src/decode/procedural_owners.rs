@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use cadmpeg_ir::geometry::{Curve, Surface};
-use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::geometry::Surface;
+use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 
 pub(crate) struct ProceduralOwners<'a, Construction, Carrier> {
     owners: HashMap<&'a Construction, Option<&'a Carrier>>,
@@ -31,17 +31,7 @@ impl<'a, Construction: Eq + Hash, Carrier> ProceduralOwners<'a, Construction, Ca
     }
 }
 
-pub(crate) type CurveOwners<'a> = ProceduralOwners<'a, ProceduralCurveId, CurveId>;
 pub(crate) type SurfaceOwners<'a> = ProceduralOwners<'a, ProceduralSurfaceId, SurfaceId>;
-
-pub(crate) fn index_curve_owners(curves: &[Curve]) -> CurveOwners<'_> {
-    ProceduralOwners::new(curves.iter().filter_map(|curve| {
-        curve
-            .geometry
-            .procedural_construction()
-            .map(|construction| (construction, &curve.id))
-    }))
-}
 
 pub(crate) fn index_surface_owners(surfaces: &[Surface]) -> SurfaceOwners<'_> {
     ProceduralOwners::new(surfaces.iter().filter_map(|surface| {

@@ -217,8 +217,12 @@ pub(crate) enum RhinoLossCode {
     MeshNormalPrecisionReduced,
     /// Standalone support points and curves cannot keep their dependency.
     WriterSupportGeometryWithheld,
-    /// A mesh that displays a body the archive holds as a Brep is not written.
+    /// A mesh that displays a body was omitted.
     WriterBodyMeshWithheld,
+    /// A display or PMI mesh was omitted.
+    WriterDisplayMeshWithheld,
+    /// An unresolved mesh was written as geometry.
+    WriterUnresolvedMesh,
     /// A written record's source-object association is not written.
     WriterSourceAssociationOmitted,
     /// A record the writer has no 3DM form for is not written, with the
@@ -239,10 +243,20 @@ pub(crate) enum RhinoLossCode {
     /// An edge whose curve pieces meet farther apart than the edge tolerance
     /// is written as one edge for each run of pieces that meet within it.
     WriterEdgeSplit,
+    /// A band face on a cylinder or a cone gets a seam edge on the generator
+    /// between its two ring vertices, and its two loops are written as one.
+    WriterSeamEdgeAdded,
+    /// A cone face whose loop meets at the apex at two angles gets a
+    /// singular trim at the apex vertex that closes the loop in the
+    /// parameters of its surface.
+    WriterApexTrimAdded,
     /// An open edge that states no parameter range, on a curve that passes a
     /// vertex of the edge on two arcs, is written over the shortest arc that
     /// the writer can state, one that passes neither vertex between its ends.
     WriterEdgeRangeAssumed,
+    /// A torus face of two rings whose side of a ring is not decided is
+    /// written on the band between the stated `v` values of its rings.
+    WriterTorusBandAssumed,
     /// A vertex is written with its tolerance raised to its distance from
     /// the end of the range the writer states for an open edge.
     VertexToleranceWidened,
@@ -336,6 +350,8 @@ impl RhinoLossCode {
             Self::MeshVertexPrecisionReduced => "mesh.vertex-precision-reduced",
             Self::WriterSupportGeometryWithheld => "writer.support-geometry-withheld",
             Self::WriterBodyMeshWithheld => "writer.body-mesh-withheld",
+            Self::WriterDisplayMeshWithheld => "writer.display-mesh-withheld",
+            Self::WriterUnresolvedMesh => "writer.unresolved-mesh",
             Self::WriterSourceAssociationOmitted => "writer.source-association-omitted",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterMeshDataOmitted => "writer.mesh-data-omitted",
@@ -344,7 +360,10 @@ impl RhinoLossCode {
             Self::WriterCurveSplit => "writer.curve-split",
             Self::WriterEdgeGapJoined => "writer.edge-gap-joined",
             Self::WriterEdgeSplit => "writer.edge-split",
+            Self::WriterSeamEdgeAdded => "writer.seam-edge-added",
+            Self::WriterApexTrimAdded => "writer.apex-trim-added",
             Self::WriterEdgeRangeAssumed => "writer.edge-range-assumed",
+            Self::WriterTorusBandAssumed => "writer.torus-band-assumed",
             Self::VertexToleranceWidened => "geometry.vertex-tolerance-widened",
             Self::WriterSubdControlMesh => "writer.subd-control-mesh",
             Self::WriterTsplineReduced => "writer.tspline-reduced",
@@ -418,7 +437,10 @@ impl RhinoLossCode {
                 LossTaxonomy::SourceDialectUnverified
             }
             Self::WriterSupportGeometryWithheld => LossTaxonomy::GeometryNotTransferred,
-            Self::WriterBodyMeshWithheld => LossTaxonomy::TessellationOmitted,
+            Self::WriterBodyMeshWithheld | Self::WriterDisplayMeshWithheld => {
+                LossTaxonomy::TessellationOmitted
+            }
+            Self::WriterUnresolvedMesh => LossTaxonomy::ReferenceGraphNotClosed,
             Self::WriterSourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,
             Self::WriterRecordOmitted | Self::WriterEdgeGapJoined => {
                 LossTaxonomy::GeometryNotTransferred
@@ -432,13 +454,15 @@ impl RhinoLossCode {
             Self::WriterBodySplit
             | Self::WriterEdgeUnjoined
             | Self::WriterCurveSplit
-            | Self::WriterEdgeSplit => LossTaxonomy::TopologyNotTransferred,
+            | Self::WriterEdgeSplit
+            | Self::WriterSeamEdgeAdded
+            | Self::WriterApexTrimAdded => LossTaxonomy::TopologyNotTransferred,
             Self::EdgePcurveAgreementSampled | Self::EdgePcurveSampledToBspline => {
                 LossTaxonomy::GeometryAgreementSampled
             }
-            Self::TopologyBodyKindGaugeSubstituted | Self::WriterEdgeRangeAssumed => {
-                LossTaxonomy::TopologyGaugeSubstituted
-            }
+            Self::TopologyBodyKindGaugeSubstituted
+            | Self::WriterEdgeRangeAssumed
+            | Self::WriterTorusBandAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened => LossTaxonomy::DecodeDiagnostic,
         }
     }
@@ -550,6 +574,8 @@ mod tests {
                 "mesh.normal-precision-reduced",
                 "writer.support-geometry-withheld",
                 "writer.body-mesh-withheld",
+                "writer.display-mesh-withheld",
+                "writer.unresolved-mesh",
                 "writer.source-association-omitted",
                 "writer.record-omitted",
                 "writer.mesh-data-omitted",
@@ -558,7 +584,10 @@ mod tests {
                 "writer.curve-split",
                 "writer.edge-gap-joined",
                 "writer.edge-split",
+                "writer.seam-edge-added",
+                "writer.apex-trim-added",
                 "writer.edge-range-assumed",
+                "writer.torus-band-assumed",
                 "geometry.vertex-tolerance-widened",
                 "writer.subd-control-mesh",
                 "writer.tspline-reduced",
@@ -614,6 +643,8 @@ mod tests {
             RhinoLossCode::WriterCurveSplit,
             RhinoLossCode::WriterEdgeGapJoined,
             RhinoLossCode::WriterEdgeSplit,
+            RhinoLossCode::WriterSeamEdgeAdded,
+            RhinoLossCode::WriterApexTrimAdded,
             RhinoLossCode::WriterSubdControlMesh,
             RhinoLossCode::WriterTsplineReduced,
             RhinoLossCode::WriterSubdContentOmitted,

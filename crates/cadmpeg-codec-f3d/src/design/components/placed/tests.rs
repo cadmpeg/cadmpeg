@@ -177,7 +177,7 @@ fn legacy_partial_insert_projection_names_its_membership_assumption() {
                     261 => 184,
                     385 => 308,
                     389 | 399 => 312,
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 };
                 draft.kind_offset = draft.feature_ordinal_offset - 32;
                 draft.reference_count_offset = match frame {
@@ -185,7 +185,7 @@ fn legacy_partial_insert_projection_names_its_membership_assumption() {
                     261 => 129,
                     385 => 253,
                     389 | 399 => 257,
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 };
                 draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
                     vec![20],
@@ -262,7 +262,7 @@ fn a_paste_of_a_local_component_places_its_copy() {
     assert!(losses.is_empty());
     assert_eq!(
         scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
-        [crate::ids::neutral_component_occurrence_id(
+        [crate::record_ids::neutral_component_occurrence_id(
             &DesignOccurrenceKey::try_from(guid("3")).unwrap()
         )]
     );

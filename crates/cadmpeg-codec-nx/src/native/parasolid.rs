@@ -3,19 +3,20 @@
 
 use cadmpeg_ir::native::bytes::NativeBytes;
 
-use crate::parasolid::name_references::NameReferences;
 use crate::parasolid::{Stream, StreamKind};
-use crate::topology::blend_surface_state::BlendSurfaceState;
-use crate::topology::offset_surface_state::OffsetSurfaceState;
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xmt::XmtTarget;
+use cadmpeg_parasolid::xt::attribute::NameReferences;
+use cadmpeg_parasolid::xt::carrier::intersection;
+use cadmpeg_parasolid::xt::topology::blend_surface_state::BlendSurfaceState;
+use cadmpeg_parasolid::xt::topology::offset_surface_state::OffsetSurfaceState;
 use serde::{Deserialize, Serialize};
 
-use crate::parasolid::attribute_action::AttributeAction;
-use crate::parasolid::attribute_field::AttributeField;
 use cadmpeg_parasolid::deltas::record_family::RecordFamily;
 use cadmpeg_parasolid::records::deltas::EventContent;
 use cadmpeg_parasolid::records::DeltasRecords;
+use cadmpeg_parasolid::xt::attribute::AttributeAction;
+use cadmpeg_parasolid::xt::attribute::AttributeField;
 use std::num::NonZeroU32;
 
 pub(super) mod structured_value_kind;
@@ -28,10 +29,10 @@ pub(super) mod topology_attribute_kind;
 use topology_attribute_kind::TopologyAttributeKind;
 
 mod entity51_wire;
-use crate::parasolid::counted_values::CountedValues;
-use crate::parasolid::entity_references::{EntityReferences, FieldPosition};
-use crate::parasolid::unicode_value::UnicodeValue;
 use cadmpeg_core::printable::PrintableString;
+use cadmpeg_parasolid::xt::attribute::CountedValues;
+use cadmpeg_parasolid::xt::attribute::UnicodeValue;
+use cadmpeg_parasolid::xt::attribute::{EntityReferences, FieldPosition};
 use entity51_wire::Entity51Wire;
 pub(super) mod named_fields;
 use named_fields::NamedField;
@@ -56,9 +57,9 @@ use cadmpeg_parasolid::deltas::group::GroupReferenceStatus;
 use cadmpeg_parasolid::records::group::GroupSelector;
 use group_record::GroupOrigin;
 
-use super::substrate::{ParsedStreams, StreamView};
+use cadmpeg_parasolid::xt::graph::{ParsedStreams, StreamView};
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// One complete Parasolid GROUP record with its primary or Deltas source scope.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
@@ -777,7 +778,7 @@ pub(super) struct ParasolidOffsetSurfaceRecord {
     /// Cross-reference index of the offset surface.
     xmt: u32,
     /// Serialized `V`, `I`, or `U` discriminator.
-    discriminator: crate::topology::OffsetSurfaceDiscriminator,
+    discriminator: cadmpeg_parasolid::xt::topology::OffsetSurfaceDiscriminator,
     /// Serialized true-offset flag.
     true_offset: bool,
     /// Checked support reference and signed model distance.
@@ -788,7 +789,7 @@ pub(super) struct ParasolidOffsetSurfaceRecord {
 }
 
 impl ParasolidStreamRecords for ParasolidOffsetSurfaceRecord {
-    type Row = crate::topology::OffsetSurface;
+    type Row = cadmpeg_parasolid::xt::topology::OffsetSurface;
     type Record = ParasolidOffsetSurfaceRecord;
     const ID_STEM: &'static str = "offset-surface-record";
     fn rows<'view>(view: &'view StreamView<'_>) -> &'view [Self::Row] {
@@ -823,13 +824,13 @@ pub(super) struct ParasolidTrimmedCurveRecord {
     /// Cross-reference index of the trimmed curve.
     xmt: u32,
     #[serde(flatten)]
-    state: crate::topology::trimmed_curve_state::TrimmedCurveState,
+    state: cadmpeg_parasolid::xt::topology::trimmed_curve_state::TrimmedCurveState,
     /// Record tag offset in the inflated stream.
     pub(super) inflated_offset: u64,
 }
 
 impl ParasolidStreamRecords for ParasolidTrimmedCurveRecord {
-    type Row = crate::topology::TrimmedCurve;
+    type Row = cadmpeg_parasolid::xt::topology::TrimmedCurve;
     type Record = ParasolidTrimmedCurveRecord;
     const ID_STEM: &'static str = "trimmed-curve-record";
     fn rows<'view>(view: &'view StreamView<'_>) -> &'view [Self::Row] {
@@ -862,13 +863,13 @@ pub(super) struct ParasolidSurfaceCurveRecord {
     /// Cross-reference index of the surface curve.
     xmt: u32,
     #[serde(flatten)]
-    state: crate::topology::surface_curve_state::SurfaceCurveState,
+    state: cadmpeg_parasolid::xt::topology::surface_curve_state::SurfaceCurveState,
     /// Record tag offset in the inflated stream.
     pub(super) inflated_offset: u64,
 }
 
 impl ParasolidStreamRecords for ParasolidSurfaceCurveRecord {
-    type Row = crate::topology::SurfaceCurve;
+    type Row = cadmpeg_parasolid::xt::topology::SurfaceCurve;
     type Record = ParasolidSurfaceCurveRecord;
     const ID_STEM: &'static str = "surface-curve-record";
     fn rows<'view>(view: &'view StreamView<'_>) -> &'view [Self::Row] {
@@ -899,9 +900,9 @@ pub(super) struct ParasolidBlendBoundRecord {
     /// Zero-based source stream ordinal.
     pub(super) stream_ordinal: u32,
     #[serde(flatten)]
-    state: crate::intersection::blend_bound_state::BlendBoundState,
+    state: intersection::blend_bound_state::BlendBoundState,
     /// Serialized partition/deltas and direct/escaped framing.
-    framing: crate::intersection::BlendBoundFraming,
+    framing: intersection::BlendBoundFraming,
     /// Record tag offset in the inflated stream.
     pub(super) inflated_offset: u64,
 }
@@ -914,11 +915,11 @@ pub(super) fn parasolid_blend_bound_records(
 }
 
 impl ParasolidScanRecords for ParasolidBlendBoundRecord {
-    type Row = crate::intersection::BlendBound;
+    type Row = intersection::BlendBound;
     type Record = ParasolidBlendBoundRecord;
     const ID_STEM: &'static str = "blend-bound-record";
     fn scan(bytes: &[u8]) -> Vec<Self::Row> {
-        crate::intersection::blend_bounds(bytes)
+        intersection::blend_bounds(bytes)
     }
     fn xmt(row: &Self::Row) -> u32 {
         row.state.xmt()
@@ -949,11 +950,11 @@ pub(super) struct ParasolidTermUseRecord {
     xmt: NonNullXmt,
     /// Endpoint-form discriminator as printable ASCII: the limit type and, when
     /// the schema inserts it, the `term_use` byte.
-    form: crate::intersection::TermUseForm,
+    form: intersection::TermUseForm,
     /// Complete count-selected physical hvec storage.
-    data: crate::intersection::limit_state::LimitState,
+    data: intersection::limit_state::LimitState,
     /// Serialized record framing.
-    framing: crate::intersection::TermUseFraming,
+    framing: intersection::TermUseFraming,
     /// Tag or inline-payload offset in the inflated stream.
     pub(super) inflated_offset: u64,
 }
@@ -964,9 +965,9 @@ struct ParasolidTermUseRecordRef<'a> {
     stream_ordinal: u32,
     xmt: NonNullXmt,
     count: u32,
-    form: crate::intersection::TermUseForm,
-    data: crate::intersection::limit_state::LimitState,
-    framing: crate::intersection::TermUseFraming,
+    form: intersection::TermUseForm,
+    data: intersection::limit_state::LimitState,
+    framing: intersection::TermUseFraming,
     inflated_offset: u64,
 }
 
@@ -998,11 +999,11 @@ struct ParasolidTermUseRecordWire {
     count: u32,
     /// Endpoint-form discriminator as printable ASCII: the limit type and, when
     /// the schema inserts it, the `term_use` byte.
-    form: crate::intersection::TermUseForm,
+    form: intersection::TermUseForm,
     /// Complete count-selected physical hvec storage.
-    data: crate::intersection::limit_state::LimitState,
+    data: intersection::limit_state::LimitState,
     /// Serialized record framing.
-    framing: crate::intersection::TermUseFraming,
+    framing: intersection::TermUseFraming,
     /// Tag or inline-payload offset in the inflated stream.
     inflated_offset: u64,
 }
@@ -1127,10 +1128,10 @@ pub(super) fn parasolid_term_use_records(
         if stream.kind() == StreamKind::Deltas {
             continue;
         }
-        let Some(point_layout) = subtype.chart_point_layout() else {
+        let Some(point_layout) = cadmpeg_parasolid::xt::graph::chart_point_layout(*subtype) else {
             continue;
         };
-        let rows = crate::intersection::stream_term_use_records_in(
+        let rows = intersection::stream_term_use_records_in(
             &stream.inflated,
             point_layout,
             parsed.primary(ordinal),
@@ -1172,9 +1173,9 @@ pub(super) struct ParasolidSupportUvRecord {
     /// Cross-reference index of the values array.
     xmt: NonNullXmt,
     /// Exact finite packed support tuples.
-    values: crate::intersection::support_uv_values::SupportUvValues,
+    values: intersection::support_uv_values::SupportUvValues,
     /// Serialized record framing.
-    framing: crate::intersection::SupportUvFraming,
+    framing: intersection::SupportUvFraming,
     /// Tag or inline-payload offset in the inflated stream.
     pub(super) inflated_offset: u64,
 }
@@ -1187,11 +1188,11 @@ pub(super) fn parasolid_support_uv_records(
 }
 
 impl ParasolidScanRecords for ParasolidSupportUvRecord {
-    type Row = crate::intersection::SupportUvRecord;
+    type Row = intersection::SupportUvRecord;
     type Record = ParasolidSupportUvRecord;
     const ID_STEM: &'static str = "support-uv-record";
     fn scan(bytes: &[u8]) -> Vec<Self::Row> {
-        crate::intersection::support_uv_records(bytes)
+        intersection::support_uv_records(bytes)
     }
     fn xmt(row: &Self::Row) -> u32 {
         u32::from(row.xmt)
@@ -1222,11 +1223,11 @@ pub(super) struct ParasolidChartRecord {
     /// Cross-reference index of the chart.
     xmt: NonNullXmt,
     /// Checked chart preamble.
-    preamble: crate::intersection::chart_samples::ChartPreamble,
+    preamble: intersection::chart_samples::ChartPreamble,
     /// Points with exactly the fields admitted by their Hvec layout.
-    data: crate::intersection::chart_samples::SourceChartData,
+    data: intersection::chart_samples::SourceChartData,
     /// Serialized record framing.
-    framing: crate::intersection::ChartFraming,
+    framing: intersection::ChartFraming,
     /// Type-tag offset in the inflated stream.
     pub(super) inflated_offset: u64,
 }
@@ -1243,10 +1244,14 @@ pub(super) fn parasolid_chart_records(
         if stream.kind() == StreamKind::Deltas {
             continue;
         }
-        let Some(point_layout) = subtype.chart_point_layout() else {
+        let Some(point_layout) = cadmpeg_parasolid::xt::graph::chart_point_layout(*subtype) else {
             continue;
         };
-        for chart in crate::intersection::chart_source_records(&stream.inflated, point_layout) {
+        for chart in intersection::chart_source_records(
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+            &stream.inflated,
+            point_layout,
+        ) {
             records.push(ParasolidChartRecord {
                 id: parasolid_offset_record_id(
                     stream_ordinal,
@@ -1288,7 +1293,7 @@ pub(super) struct ParasolidIntersectionRecord {
 }
 
 impl ParasolidStreamRecords for ParasolidIntersectionRecord {
-    type Row = crate::topology::CompositeCurve;
+    type Row = cadmpeg_parasolid::xt::topology::CompositeCurve;
     type Record = ParasolidIntersectionRecord;
     const ID_STEM: &'static str = "intersection-record";
     fn rows<'view>(view: &'view StreamView<'_>) -> &'view [Self::Row] {
@@ -1390,7 +1395,7 @@ pub(super) struct ParasolidAttributeDefinition {
     /// Optional stream-local field-name-list target.
     pub(super) field_names_xmt: Option<XmtTarget>,
     /// Ordered legal-owner flags.
-    pub(super) legal_owner_flags: crate::parasolid::LegalOwnerFlags,
+    pub(super) legal_owner_flags: cadmpeg_parasolid::xt::attribute::LegalOwnerFlags,
     /// One serialized code for every declared field.
     pub(super) field_codes: Vec<AttributeField>,
     /// Offset of the declaration in the inflated stream.
@@ -1511,7 +1516,7 @@ impl TryFrom<ParasolidAttributeDefinitionWire> for ParasolidAttributeDefinition 
             .legal_owner_flags
             .get(..count)
             .ok_or("attribute owner flag count exceeds the wire array")?;
-        let legal_owner_flags = crate::parasolid::LegalOwnerFlags::try_from(flags)?;
+        let legal_owner_flags = cadmpeg_parasolid::xt::attribute::LegalOwnerFlags::try_from(flags)?;
         if wire.legal_owner_flags != legal_owner_flags.padded() {
             return Err("attribute owner flag padding is nonzero");
         }
@@ -2205,7 +2210,7 @@ pub(super) fn parasolid_attribute_definitions(
         }
         let ordinal = u32::try_from(stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        for definition in crate::parasolid::attribute_definitions_in(
+        for definition in cadmpeg_parasolid::xt::attribute::attribute_definitions_in(
             &stream.inflated,
             parsed.primary(stream_ordinal),
         ) {
@@ -2251,7 +2256,7 @@ pub(super) fn parasolid_field_names_records(
         }
         let ordinal = u32::try_from(stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        let scanned = crate::parasolid::field_names_records_in(
+        let scanned = cadmpeg_parasolid::xt::attribute::field_names_records_in(
             &stream.inflated,
             parsed.primary(stream_ordinal),
         );
@@ -2361,7 +2366,7 @@ pub(super) fn parasolid_attribute_field_names(
 }
 
 impl ParasolidStreamRecords for ParasolidBlendSurfaceRecord {
-    type Row = crate::topology::BlendSurface;
+    type Row = cadmpeg_parasolid::xt::topology::BlendSurface;
     type Record = ParasolidBlendSurfaceRecord;
     const ID_STEM: &'static str = "blend-surface-record";
     fn rows<'view>(view: &'view StreamView<'_>) -> &'view [Self::Row] {
@@ -2455,31 +2460,6 @@ pub(super) fn parasolid_topology_attribute_list_references(
     Ok(references)
 }
 
-/// The `(stream ordinal, XMT)` of every type-81 record that a stream frames
-/// and the decoder omits.
-pub(super) fn parasolid_omitted_entity_51_xmts(
-    streams: &[Stream],
-    parsed: &ParsedStreams<'_>,
-) -> Result<BTreeSet<(u32, u32)>, CodecError> {
-    let mut omitted = BTreeSet::new();
-    for (stream_ordinal, stream) in streams.iter().enumerate() {
-        if !stream.kind().is_parasolid() || stream.kind() == StreamKind::Deltas {
-            continue;
-        }
-        let ordinal = u32::try_from(stream_ordinal)
-            .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        omitted.extend(
-            crate::parasolid::omitted_entity_51_xmts_in(
-                &stream.inflated,
-                parsed.primary(stream_ordinal),
-            )
-            .into_iter()
-            .map(|xmt| (ordinal, xmt)),
-        );
-    }
-    Ok(omitted)
-}
-
 /// Decode every framed type-81 entity/attribute-list record.
 pub(super) fn parasolid_entity_51_records(
     streams: &[Stream],
@@ -2492,7 +2472,7 @@ pub(super) fn parasolid_entity_51_records(
         }
         let ordinal = u32::try_from(stream_ordinal)
             .map_err(|_| CodecError::malformed("NX stream ordinal exceeds u32"))?;
-        let scanned = crate::parasolid::entity_51_records_in(
+        let scanned = cadmpeg_parasolid::xt::attribute::entity_51_records_in(
             &stream.inflated,
             parsed.primary(stream_ordinal),
         );
@@ -2547,11 +2527,11 @@ pub(super) fn parasolid_entity_value_records_with_parsed(
             continue;
         }
         let values = match parsed {
-            Some(parsed) => crate::parasolid::referenced_value_records_in(
+            Some(parsed) => cadmpeg_parasolid::xt::attribute::referenced_value_records_in(
                 &stream.inflated,
                 parsed.primary(stream_ordinal),
             )?,
-            None => crate::parasolid::referenced_value_records(&stream.inflated)?,
+            None => cadmpeg_parasolid::xt::attribute::referenced_value_records(&stream.inflated)?,
         };
         for record in values.integers {
             let id = parasolid_offset_record_id(
@@ -3192,150 +3172,6 @@ pub(super) fn parasolid_attribute_field_uses(
     }
     uses.sort_by(|first, second| first.id.cmp(&second.id));
     uses
-}
-
-/// Whether a concrete topology-owned attribute field lacks its exact value relation.
-pub(super) fn parasolid_topology_attribute_fields_have_untransferred_values(
-    definitions: &[ParasolidAttributeDefinition],
-    entities: &[ParasolidEntity51Record],
-    field_uses: &[ParasolidAttributeFieldUse],
-    topology_class_uses: &[ParasolidTopologyAttributeClassUse],
-) -> bool {
-    let mut definitions_by_id = BTreeMap::<&str, Option<&ParasolidAttributeDefinition>>::new();
-    for definition in definitions {
-        let definition_key = definition.id.as_str();
-
-        match definitions_by_id.entry(definition_key) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() = None,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(definition));
-            }
-        }
-    }
-    let mut fields_by_identity =
-        BTreeMap::<(&str, u32), Option<&ParasolidAttributeFieldUse>>::new();
-    for field_use in field_uses {
-        let key = (
-            field_use.entity_51_record.as_str(),
-            field_use.position.field_ordinal(),
-        );
-
-        match fields_by_identity.entry(key) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() = None,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(field_use));
-            }
-        }
-    }
-
-    let mut entities_by_id = BTreeMap::<&str, Option<&ParasolidEntity51Record>>::new();
-    for entity in entities {
-        let entity_key = entity.id.as_str();
-
-        match entities_by_id.entry(entity_key) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() = None,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(entity));
-            }
-        }
-    }
-
-    topology_class_uses.iter().any(|topology_class_use| {
-        let entity_id = topology_class_use.entity_51_record.as_str();
-        let Some(Some(entity)) = entities_by_id.get(entity_id) else {
-            return true;
-        };
-        let Some(Some(definition)) =
-            definitions_by_id.get(topology_class_use.attribute_definition.as_str())
-        else {
-            return true;
-        };
-        definition
-            .field_codes
-            .iter()
-            .enumerate()
-            .any(|(field_ordinal, field_code)| {
-                // Field code 0 is ignored. Pointer fields (code 9) are always
-                // transmitted empty and therefore have no value relation.
-                if matches!(
-                    field_code,
-                    AttributeField::Ignored | AttributeField::Pointer
-                ) {
-                    return false;
-                }
-                let Some(&referenced_xmt) = entity.trailing_references.values().get(field_ordinal)
-                else {
-                    return true;
-                };
-                if referenced_xmt == 1 {
-                    return false;
-                }
-                let Ok(field_ordinal) = u32::try_from(field_ordinal) else {
-                    return true;
-                };
-                !matches!(
-                    fields_by_identity.get(&(entity.id.as_str(), field_ordinal)),
-                    Some(Some(_))
-                )
-            })
-    })
-}
-
-/// Count the topology attribute-list references whose attributes did not
-/// transfer: the `next` chain from the list head reaches an omitted or
-/// duplicated type-81 record, or a type-81 record that the topology owns has
-/// no unique type-80 class.
-pub(super) fn parasolid_unresolved_topology_attribute_lists(
-    references: &[ParasolidTopologyAttributeListReference],
-    entities: &[ParasolidEntity51Record],
-    class_uses: &[ParasolidAttributeClassUse],
-    omitted: &BTreeSet<(u32, u32)>,
-) -> usize {
-    let mut entities_by_identity = BTreeMap::<(u32, u32), Option<&ParasolidEntity51Record>>::new();
-    let mut entities_by_owner = BTreeMap::<(u32, u32), Vec<&ParasolidEntity51Record>>::new();
-    for entity in entities {
-        insert_unique_value(
-            &mut entities_by_identity,
-            (entity.stream_ordinal, u32::from(entity.xmt)),
-            entity,
-        );
-        entities_by_owner
-            .entry((entity.stream_ordinal, entity.leading_references[0]))
-            .or_default()
-            .push(entity);
-    }
-    let mut class_use_counts = BTreeMap::<&str, usize>::new();
-    for class_use in class_uses {
-        *class_use_counts
-            .entry(class_use.entity_51_record.as_str())
-            .or_default() += 1;
-    }
-    let classified =
-        |entity: &ParasolidEntity51Record| class_use_counts.get(entity.id.as_str()) == Some(&1);
-    references
-        .iter()
-        .filter(|reference| {
-            let stream = reference.stream_ordinal;
-            let owned_unclassified = entities_by_owner
-                .get(&(stream, reference.topology_xmt))
-                .is_some_and(|owned| owned.iter().any(|entity| !classified(entity)));
-            if owned_unclassified {
-                return true;
-            }
-            let mut visited = BTreeSet::new();
-            let mut xmt = reference.attribute_list_xmt;
-            while xmt > 1 && visited.insert(xmt) {
-                match entities_by_identity.get(&(stream, xmt)) {
-                    Some(Some(entity)) if classified(entity) => {
-                        xmt = entity.leading_references[1];
-                    }
-                    Some(_) => return true,
-                    None => return omitted.contains(&(stream, xmt)),
-                }
-            }
-            false
-        })
-        .count()
 }
 
 #[cfg(test)]

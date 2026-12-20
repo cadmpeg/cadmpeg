@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod sheet_metal;
+
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -31,7 +33,6 @@ fn direction(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::NonzeroVector3 {
     cadmpeg_ir::units::NonzeroVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
         .expect("direction")
 }
-
 fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
     cadmpeg_ir::units::UnitVector3::normalized_nonzero(
         cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z))
@@ -39,19 +40,15 @@ fn unit(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::UnitVector3 {
     )
     .expect("unit")
 }
-
 fn vector(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FiniteVector3 {
     cadmpeg_ir::units::FiniteVector3::new(cadmpeg_ir::math::Vector3::new(x, y, z)).expect("vector")
 }
-
 fn point(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(x, y, z)).expect("point")
 }
-
 fn feature_id(name: &str) -> FeatureId {
     FeatureId::mint(name).expect("id")
 }
-
 fn blind(value: f64) -> operation::Side {
     operation::Side {
         termination: operation::Termination::Blind(
@@ -60,7 +57,6 @@ fn blind(value: f64) -> operation::Side {
         draft: None,
     }
 }
-
 fn native_profile(name: &str) -> maps::ProfileRead {
     maps::ProfileRead::Native(name.to_owned())
 }
@@ -71,6 +67,7 @@ fn body_name(name: &str) -> maps::BodyOperand {
 
 fn extrude_record() -> operation::Operation {
     operation::Operation::Extrude {
+        profile_normal: None,
         profile: native_profile(PROFILE_NAME),
         direction: unit(0.0, 0.0, -2.0),
         origin: operation::ExtrudeOrigin::ProfilePlane,
@@ -80,6 +77,7 @@ fn extrude_record() -> operation::Operation {
         }),
         op: operation::BodyBoolean::Cut,
         solid: true,
+        bodies: maps::BodyOperand::set(Vec::new()),
     }
 }
 
@@ -194,9 +192,7 @@ fn project_sketched(
     let key = ir.node.record.clone();
     let sketches = crate::sketch::read::SketchReads {
         sketches,
-        partial_sketches: Vec::new(),
-        entities: Vec::new(),
-        constraints: Vec::new(),
+        ..crate::sketch::read::SketchReads::EMPTY
     };
     let reads = super::super::Reads {
         sketches: &sketches,
@@ -223,7 +219,6 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         native_ref: None,
     }
 }
-
 #[test]
 fn extrude_keeps_direction_sides_and_output() {
     let FeatureOperation::Extrude(value) = admit(&extrude_record()) else {
@@ -268,11 +263,11 @@ fn symmetric_extrude_keeps_total_travel() {
         value.span,
         Some(Span::Symmetric {
             amount: Some(Dimension::Literal(length(6.0))),
-            measure: Some(SymmetricMeasure::Total)
+            measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
 }
-
 #[test]
 fn revolve_keeps_axis_angles_and_output() {
     let result = admit(&operation::Operation::Revolve {
@@ -310,7 +305,6 @@ fn revolve_keeps_axis_angles_and_output() {
     );
     assert_eq!(value.output.boolean, Some(Boolean::NewBody));
 }
-
 #[test]
 fn fillet_keeps_every_set_and_radius() {
     let FeatureOperation::Fillet(value) = admit(&operation::Operation::Fillet {
@@ -344,7 +338,6 @@ fn fillet_keeps_every_set_and_radius() {
         )
     );
 }
-
 #[test]
 fn chamfer_keeps_size_and_flip() {
     for size in [
@@ -485,6 +478,7 @@ fn hole_record() -> operation::Operation {
         points: vec![point(1.0, 2.0, 3.0), point(4.0, 2.0, 3.0)],
         direction: unit(0.0, 0.0, -1.0),
         end: operands::HoleEnd::Blind(positive(8.0)),
+        thread: None,
     }))
 }
 
@@ -525,8 +519,9 @@ fn hole_keeps_drilling_positions_head_bottom_and_extent() {
 }
 
 #[test]
-fn thicken_keeps_its_thickness_and_leaves_the_side_and_result_unread() {
+fn thicken_keeps_its_thickness_and_join_with_unread_side_and_targets() {
     let (FeatureOperation::Thicken(value), None) = marked(&operation::Operation::Thicken {
+        controls: None,
         faces: faces(),
         thickness: positive(2.0),
     }) else {
@@ -539,7 +534,13 @@ fn thicken_keeps_its_thickness_and_leaves_the_side_and_result_unread() {
             side: None
         })
     );
-    assert_eq!(value.boolean, None);
+    assert!(matches!(
+        value.boolean,
+        Some(Boolean::Apply {
+            op: cadmpeg_ir::design::options::BooleanOp::Join,
+            targets: Some(_),
+        })
+    ));
 }
 
 #[test]
@@ -576,14 +577,18 @@ fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
             direction: Some(direction(-1.0, 0.0, 0.0)),
             spacing: positive(3.0),
             count: 4,
+            count_parameter: None,
             symmetric: false,
             second: Some(operation::LinearAxis {
                 direction: direction(0.0, 1.0, 0.0),
                 spacing: positive(5.0),
                 count: 2,
+                count_parameter: None,
                 symmetric: false,
+                whole_length: false,
             }),
             omitted: vec![[2, 1]],
+            whole_length: false,
         },
     }) else {
         panic!("pattern");
@@ -693,6 +698,7 @@ fn body_operations_keep_tools_motion_and_healing() {
         })
     );
     let FeatureOperation::Offset(value) = admit(&operation::Operation::OffsetFaces {
+        unread_controls: false,
         faces: faces(),
         distance: length(-2.0),
     }) else {
@@ -761,6 +767,9 @@ fn part(_recorded: &operation::Operation) -> Fixture {
             placed: false,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Feature("InventorFeature".to_owned()),
         },
     }
@@ -888,18 +897,20 @@ fn unsupported_operands_keep_the_family_and_pin_loss() {
             losses[0].code,
             InventorLossCode::FeatureDesignOperationNative.kind()
         );
-        assert!(matches!(
-            ir.design.features[0].definition.operation,
-            FeatureOperation::Unresolved {
-                family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
-                ..
-            }
-        ));
+        if matches!(recorded, operation::Operation::Bend(_)) {
+            assert!(matches!(
+                ir.design.features[0].definition.operation,
+                FeatureOperation::Unresolved {
+                    family: cadmpeg_ir::design::feature::OperationFamily::SheetMetal,
+                    ..
+                }
+            ));
+        }
         if matches!(recorded, operation::Operation::Corner { .. }) {
             let FeatureOperation::Unresolved { native_options, .. } =
                 &ir.design.features[0].definition.operation
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             assert!(
                 matches!(native_options.get(&cadmpeg_ir::codec_name!("inventor:paired_bend")),
@@ -1116,7 +1127,9 @@ fn cosmetic_thread_keeps_standard_size_and_pitch() {
 fn split_face_and_surface_trim_keep_every_selection() {
     let FeatureOperation::Split(value) = admit(&operation::Operation::SplitFace {
         targets: SELECTION.to_owned(),
-        plane: feature_id("inventor:design:feature#plane"),
+        tool: operation::SplitFaceTool::Plane {
+            plane: feature_id("inventor:design:feature#plane"),
+        },
     }) else {
         panic!("split face");
     };
@@ -1124,11 +1137,48 @@ fn split_face_and_surface_trim_keep_every_selection() {
         value.mode,
         body_ops::SplitMode::ByTools {
             tools: body_ops::SplitTool::Plane(_),
+            method: Some(body_ops::SplitMethod::Intersect),
             kept: Some(body_ops::Kept::All {
                 form: Some(body_ops::PieceForm::Faces)
             }),
             ..
         }
+    ));
+    let curve = cadmpeg_ir::design::ids::SketchEntityId::mint("inventor:design:sketch-entity#line")
+        .expect("curve");
+    let FeatureOperation::Split(value) = admit(&operation::Operation::SplitFace {
+        targets: SELECTION.to_owned(),
+        tool: operation::SplitFaceTool::Sketch {
+            native: "inventor:pmdc:selection#patch".to_owned(),
+            curves: vec![curve.clone()],
+        },
+    }) else {
+        panic!("sketch split face");
+    };
+    let body_ops::SplitMode::ByTools {
+        tools:
+            body_ops::SplitTool::Geometry {
+                tools,
+                extend: None,
+            },
+        method: Some(body_ops::SplitMethod::Project(direction)),
+        kept:
+            Some(body_ops::Kept::All {
+                form: Some(body_ops::PieceForm::Faces),
+            }),
+        ..
+    } = value.mode
+    else {
+        panic!("sketch split mode");
+    };
+    assert!(matches!(
+        *direction,
+        cadmpeg_ir::design::options::ProjectionDirection::SketchNormal
+    ));
+    assert!(matches!(
+        tools.picks,
+        cadmpeg_ir::design::selection::Picks::Named(members)
+            if matches!(members.as_slice(), [pick] if pick.target == cadmpeg_ir::design::selection::PickTarget::SketchEntity(curve))
     ));
     let FeatureOperation::Split(value) = admit(&operation::Operation::Trim {
         targets: body_name(SELECTION),
@@ -1423,9 +1473,11 @@ fn unsupported_symmetric_indices_stay_native() {
             direction: Some(direction(1.0, 0.0, 0.0)),
             spacing: positive(3.0),
             count: 3,
+            count_parameter: None,
             symmetric: true,
             second: None,
             omitted: Vec::new(),
+            whole_length: false,
         },
     };
     let (ir, losses) = projected(&recorded);
@@ -1612,6 +1664,7 @@ fn contour_fixture(reversed: bool) -> (operation::Operation, crate::sketch::read
         thickness: positive(2.0),
         inside_radius: cadmpeg_ir::scalar::NonNegativeLength::new(1.5).expect("radius"),
         neutral: None,
+        attachment: None,
     };
     (recorded, source)
 }
@@ -1784,6 +1837,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     **extent = operation::Extent::One(operation::Side {
         termination: operation::Termination::ToFace {
             native: SELECTION.to_owned(),
+            source: operation::FaceSelection::Surface,
         },
         draft: None,
     });
@@ -1801,7 +1855,9 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
+mod extrude_bodies;
 mod pattern_pitches;
+mod pattern_runs;
 mod review;
 mod shell;
 
@@ -1913,6 +1969,29 @@ fn symmetric_revolve_uses_the_stored_total_angle() {
                 cadmpeg_ir::scalar::Angle::new(1.2).expect("angle")
             )),
             measure: Some(SymmetricMeasure::Total),
+            limit: None,
         })
     );
+}
+
+#[test]
+fn extrude_states_profile_normal_sense() {
+    for reversed in [false, true] {
+        let mut recorded = extrude_record();
+        let operation::Operation::Extrude { profile_normal, .. } = &mut recorded else {
+            panic!("extrude");
+        };
+        *profile_normal = Some(reversed);
+        let FeatureOperation::Extrude(value) = admit(&recorded) else {
+            panic!("extrude");
+        };
+        assert_eq!(
+            value.direction,
+            Some(
+                cadmpeg_ir::design::ops::swept::ExtrudeDirection::ProfileNormal {
+                    reversed: Some(Dimension::Literal(reversed)),
+                }
+            )
+        );
+    }
 }

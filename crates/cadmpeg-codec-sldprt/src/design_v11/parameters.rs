@@ -38,7 +38,18 @@
 //! the equation manager stores beside the dimension at that precision takes
 //! that length where the line that drives the dimension, evaluated over the
 //! values stored beside its names, gives it, unless the decoder bound it to a
-//! PMI record. A
+//! PMI record. A bare display of a dimension whose kind one of these sources
+//! gives as a length or an angle, that none of these values takes and that
+//! is bound to no PMI record and confirmed by no manager line, takes the
+//! real of a scalar its feature holds under its name whose record states
+//! no class, read in metres or radians, where that real shows the display
+//! and every scalar under the name that shows the display, of that class or
+//! of no class, stores one number; an angle display without decimals shows
+//! its number exactly. That real states the class where it shows the display
+//! in one reading only: as metres in the part's length unit, as radians in
+//! degrees, or as itself. The `design.parameter-class-unread` note names it
+//! where no scalar that shows the display states that class and the real
+//! shows the display in more than one reading. A
 //! dimension whose kind no record states keeps the number its bound scalar
 //! stores, as a `Native` kind holds it (§5.12). The
 //! `design.parameter-value-unread` note names each dimension whose text is a
@@ -47,10 +58,14 @@
 //! A dimension that the history does not name and that the decoder read from
 //! another record (a `ResolvedFeatures` scalar, a PMI dimension, a Move Face
 //! translation) is a parameter of its feature under the decoder's id, its
-//! literal the stored value (§5.12). A parameter of a feature-tree node
-//! outside the timeline (the annotations node, a detail folder) has no owner
-//! that §5.12 types; the `design.parameter-owner-outside-timeline` note names
-//! it. Interim reading until the specification types that owner.
+//! literal the stored value (§5.12). A feature-tree node outside the timeline
+//! (the annotations node, a detail folder) holds a parameter for each dimension
+//! its own record lists and for each dimension the decoder read from another
+//! record, and no such parameter has an owner that §5.12 types: the design
+//! states none of them and the `design.parameter-owner-outside-timeline` note
+//! names each. Its other parameter keys are the fields of its own record
+//! (`docs/formats/sldprt.md` §2), which state no parameter, and its native
+//! record keeps their values.
 
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroI8;
@@ -74,7 +89,7 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 
 use super::tree::Timeline;
 use crate::design_read::parameters::Parameter;
-use crate::history::literals::dimension_display;
+use crate::history::literals::{conic_rho_number, dimension_display};
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{
     expression_identifier_tokens, native_parameter_is_length, parse_native_parameter_literal,
@@ -120,11 +135,14 @@ pub(super) struct Decoded<'a> {
 }
 
 /// A scalar a history feature holds under a dimension's name: what its
-/// record states of its parameter, and whether it drives the model.
+/// record states of its parameter, whether it drives the model, the real its
+/// value cell stores, and its archive class.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct NamedScalar {
     pub(super) stated: Option<Statement>,
     pub(super) driving: bool,
+    pub(super) value: Option<f64>,
+    pub(super) class: Option<ArchiveParameterClass>,
 }
 
 impl<'a> Decoded<'a> {
@@ -166,6 +184,8 @@ impl<'a> Decoded<'a> {
                 named.entry((feature, name)).or_default().push(NamedScalar {
                     stated: lane_stated.get(scalar.id.as_str()).copied(),
                     driving: scalar.role == FeatureInputScalarRole::Driving,
+                    value: scalar.value.map(FiniteReal::get),
+                    class: scalar.archive_class,
                 });
             }
             stated.extend(lane_stated);
@@ -321,6 +341,79 @@ impl<'a> Decoded<'a> {
                 .iter()
                 .all(|scalar| matches!(scalar.stated, Some(Statement::Assumed(_)))),
         })
+    }
+
+    /// The value of a length or angle dimension `kind` of the history feature
+    /// `feature` named `name` whose bare display is `display`, from the
+    /// scalars the feature holds under that name: the real a scalar whose
+    /// record states no parameter class stores, read in metres or radians,
+    /// where it shows `display` in the part's length unit `unit` at its
+    /// length precision `places` or in degrees, and every scalar that shows
+    /// the display states one number (see [`same_parameter`]). A scalar
+    /// counts where its record states the kind's class, or where its record
+    /// states none and its archive class is that class or unread. An angle
+    /// display without decimals shows its number exactly. That real states
+    /// the class where it shows the display in one reading only (see
+    /// [`sole_reading`]). The flag is set where no counted scalar that shows
+    /// the display states the kind's class in its record or its archive class,
+    /// and no counted scalar's real shows the display in one reading only.
+    /// `None` for another kind, where a scalar's classes are contested, or
+    /// where no one number shows the display.
+    fn unclassed(
+        &self,
+        feature: &str,
+        name: &str,
+        kind: &ValueKind,
+        display: Shown,
+        unit: Option<UnitSymbol>,
+        places: Option<u32>,
+    ) -> Option<(ParameterValue, bool)> {
+        let (class, reading): (_, fn(f64) -> StatedParameter) = match kind {
+            ValueKind::Quantity(Quantity::LENGTH) => {
+                (ArchiveParameterClass::Length, StatedParameter::Length)
+            }
+            ValueKind::Quantity(Quantity::ANGLE) => {
+                (ArchiveParameterClass::Angle, StatedParameter::Angle)
+            }
+            _ => return None,
+        };
+        let display = if class == ArchiveParameterClass::Angle && display.rounding >= 0.5 {
+            Shown {
+                rounding: 0.0,
+                ..display
+            }
+        } else {
+            display
+        };
+        let mut shown = Vec::new();
+        let mut unread = true;
+        for scalar in self.named.get(&(feature, name))? {
+            let mut sole = false;
+            let (stated, classed) = match scalar.stated {
+                Some(Statement::Contested) => return None,
+                Some(Statement::Parameter(stated) | Statement::Assumed(stated)) => {
+                    (stated, stated.class() == class)
+                }
+                None if scalar.class.is_none_or(|archive| archive == class) => {
+                    let Some(value) = scalar.value else {
+                        continue;
+                    };
+                    sole = sole_reading(value, display, unit, places);
+                    (reading(value), scalar.class == Some(class))
+                }
+                None => continue,
+            };
+            if stated.class() != class || agrees(stated, display, unit, places) != Some(true) {
+                continue;
+            }
+            unread &= !(classed || sole);
+            shown.push(stated);
+        }
+        let (first, rest) = shown.split_first()?;
+        if !rest.iter().all(|other| same_parameter(*other, *first)) {
+            return None;
+        }
+        typed(*first).map(|(_, value)| (value, unread))
     }
 
     /// The cache of a dimension whose kind no record states: the value of the
@@ -572,6 +665,23 @@ fn agrees(
     Some(display.shows(shown))
 }
 
+/// Whether the real `value` of a scalar whose record states no parameter
+/// class shows the display `display` in exactly one class reading: as metres
+/// in the part's length unit `unit` at its length precision `places`, as
+/// radians in degrees, or as itself. That one reading states the class of
+/// the scalar's cell.
+fn sole_reading(value: f64, display: Shown, unit: Option<UnitSymbol>, places: Option<u32>) -> bool {
+    [
+        StatedParameter::Length(value),
+        StatedParameter::Angle(value),
+        StatedParameter::Scaler(value),
+    ]
+    .into_iter()
+    .filter(|stated| agrees(*stated, display, unit, places) == Some(true))
+    .count()
+        == 1
+}
+
 /// The kind and canonical value of the parameter `stated`.
 fn typed(stated: StatedParameter) -> Option<(ValueKind, ParameterValue)> {
     let number = |quantity, value: f64| {
@@ -700,6 +810,8 @@ pub(super) struct Readings<'a> {
     /// its units tables state one (the largest, where they differ).
     pub(super) length_places: Option<u32>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
+    /// The parameters a fillet bound as its conic ratio.
+    pub(super) conic_ratio: HashSet<ParameterId>,
     /// The parameters a radius or diameter dimension binds, by what it
     /// measures: such a parameter states no display of that measure.
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
@@ -730,6 +842,7 @@ impl<'a> Readings<'a> {
             length_unit,
             length_places,
             bound: HashMap::new(),
+            conic_ratio: HashSet::new(),
             measured: HashMap::new(),
             driven: HashSet::new(),
             manager,
@@ -756,8 +869,9 @@ pub(super) struct Entries<'a> {
     configuration_only: HashSet<ParameterId>,
 }
 
-/// A decoder's parameter of a feature outside the timeline that is no
-/// equations folder.
+/// The decoder's parameter of a dimension of a feature outside the timeline
+/// that is no equations folder: one the node's record lists, or one the
+/// decoder read from another record.
 struct Outside {
     id: ParameterId,
     /// The feature lies under a tree node that is no member.
@@ -948,6 +1062,15 @@ impl<'a> Entries<'a> {
         self.by_owner.get(&(owner.clone(), name.to_owned()))
     }
 
+    /// The names of the parameters that `owner` holds.
+    pub(super) fn names_of(&self, owner: &FeatureId) -> Vec<&str> {
+        self.by_owner
+            .keys()
+            .filter(|(feature, _)| feature == owner)
+            .map(|(_, name)| name.as_str())
+            .collect()
+    }
+
     /// Whether `id` is one of these parameters.
     pub(super) fn contains(&self, id: &ParameterId) -> bool {
         self.ids.contains(id)
@@ -1032,6 +1155,7 @@ impl<'a> Entries<'a> {
         }
         let as_text = link_bare_references(&self.list, &mut read_entries, &readings.driven);
         let mut rounded = NamedCount::default();
+        let mut class_unread = NamedCount::default();
         let mut assumed = NamedCount::default();
         let mut decided = NamedCount::default();
         let mut configuration_only = NamedCount::default();
@@ -1043,8 +1167,11 @@ impl<'a> Entries<'a> {
             .iter()
             .zip(read_entries)
             .map(|(entry, reading)| {
-                if reading.rounded {
-                    rounded.push(entry.id.as_str());
+                let active = !self.configuration_only.contains(&entry.id);
+                match reading.origin {
+                    Origin::Rounded if active => rounded.push(entry.id.as_str()),
+                    Origin::ClassUnread if active => class_unread.push(entry.id.as_str()),
+                    _ => {}
                 }
                 if reading.assumed {
                     assumed.push(entry.id.as_str());
@@ -1066,7 +1193,7 @@ impl<'a> Entries<'a> {
                     named.push(entry.id.as_str());
                 }
                 let mut parameter = parameter(entry, reading, scope, readings);
-                if self.configuration_only.contains(&entry.id) {
+                if !active {
                     configuration_only.push(entry.id.as_str());
                     parameter.definition = ParameterDefinition::Expression(Expression::Source {
                         dialect: ExpressionDialect::SolidWorks,
@@ -1105,6 +1232,15 @@ impl<'a> Entries<'a> {
                 "{} parameters hold their dimension's displayed number, rounded to the display \
                  precision, as their literal and value: {rounded}",
                 rounded.count()
+            )));
+        }
+        if !class_unread.is_empty() {
+            losses.push(SldprtLossCode::DesignParameterClassUnread.note(format!(
+                "{} parameters take as their value the real of the scalar under their \
+                 dimension's name that shows their display, read in metres or radians: no \
+                 record states a parameter class of that scalar that the decoder reads, and \
+                 that real shows the display in more than one class reading: {class_unread}",
+                class_unread.count()
             )));
         }
         if !assumed.is_empty() {
@@ -1181,10 +1317,25 @@ fn entries<'a>(
             {
                 Some(grouped) => Some(grouped),
                 None => {
+                    let listed = feature
+                        .unwrap_or(enriched)
+                        .content
+                        .iter()
+                        .filter_map(|content| match content {
+                            FeatureContent::Dimension(name) => Some(name.as_str()),
+                            _ => None,
+                        })
+                        .collect::<HashSet<_>>();
                     for (ordinal, name) in
                         projected_parameter_names(enriched).into_iter().enumerate()
                     {
-                        if enriched.parameters.contains_key(name.as_str()) {
+                        // A key the node's record does not list as a dimension is one of its own
+                        // fields, which state no parameter (`docs/formats/sldprt.md` §2).
+                        let dimension = listed.contains(name.as_str())
+                            || feature.is_none_or(|feature| {
+                                !feature.parameters.contains_key(name.as_str())
+                            });
+                        if dimension && enriched.parameters.contains_key(name.as_str()) {
                             outside.push(Outside {
                                 id: neutral_parameter_id(enriched, ordinal)?,
                                 beneath: under.contains(enriched.id.as_str()),
@@ -1220,6 +1371,12 @@ fn entries<'a>(
             if owner.is_none() && !user_names.insert(name.clone()) {
                 continue;
             }
+            let alias = listed_feature
+                .dimension_properties
+                .get(name.as_str())
+                .and_then(|properties| properties.get("EquationId"))
+                .map(String::as_str);
+            let text = without_own_name(text, &[Some(name.as_str()), alias]);
             let Some(key) = NonBlankString::new(name) else {
                 continue;
             };
@@ -1254,6 +1411,42 @@ fn entries<'a>(
         }
     }
     Ok((entries, outside))
+}
+
+/// A dimension's text that is one literal followed by its own name
+/// (`0.13Port1 C`, `15°"Lg (E)"`) is that literal: the name states the
+/// dimension, not a reference to it. `names` are the names the dimension
+/// answers to, compared in any letter case, bare or double-quoted. A text
+/// whose head is not one literal, or that ends in another name, is unchanged.
+pub(crate) fn without_own_name<'a>(text: &'a str, names: &[Option<&str>]) -> &'a str {
+    let trimmed = text.trim_end();
+    for name in names.iter().flatten().filter(|name| !name.is_empty()) {
+        let quoted = format!("\"{}\"", name.replace('"', "\"\""));
+        let unit = LITERAL_UNITS
+            .iter()
+            .any(|(unit, _)| name.eq_ignore_ascii_case(unit));
+        for suffix in [quoted.as_str(), name] {
+            if unit && suffix == *name {
+                continue;
+            }
+            let Some(at) = trimmed.len().checked_sub(suffix.len()) else {
+                continue;
+            };
+            let (Some(head), Some(tail)) = (trimmed.get(..at), trimmed.get(at..)) else {
+                continue;
+            };
+            let head = head.trim_end();
+            if tail.eq_ignore_ascii_case(suffix)
+                && head.starts_with(|first: char| {
+                    first.is_ascii_digit() || matches!(first, '-' | '+' | '.')
+                })
+                && literal(head, true).is_some()
+            {
+                return head;
+            }
+        }
+    }
+    text
 }
 
 fn parameter(
@@ -1295,8 +1488,8 @@ struct Reading {
     expression: Expression,
     value: Option<ParameterValue>,
     display: Option<DimensionDisplay>,
-    /// The literal and value are a display's rounded number.
-    rounded: bool,
+    /// Where the value comes from.
+    origin: Origin,
     /// The kind is a class a compound-file lane's own declarations alone
     /// give the scalar's class token.
     assumed: bool,
@@ -1306,6 +1499,19 @@ struct Reading {
     decided: bool,
     /// Why a dimension whose text is a bare number has no value.
     unvalued: Option<Unvalued>,
+}
+
+/// Where a reading's value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// The records the reading names, or no value.
+    Records,
+    /// The literal and value are a display's rounded number.
+    Rounded,
+    /// The value is the real of a scalar whose record states no parameter
+    /// class the decoder reads, which shows the display in more than one
+    /// class reading (see [`Decoded::unclassed`]).
+    ClassUnread,
 }
 
 /// Why a dimension whose text is a bare number has no value. Of the reasons
@@ -1368,6 +1574,33 @@ impl Unvalued {
     }
 }
 
+/// A fillet dimension the operation bound as the conic ratio. Its text is
+/// the radius marker and a number in (0, 1), and the number is
+/// dimensionless. This replaces the radius-display length of that dimension
+/// only. A PMI record and the equation manager still supply a length for
+/// every other dimension, including a radius whose text carries the marker.
+fn conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>) -> Option<Reading> {
+    if !readings.conic_ratio.contains(&entry.id) {
+        return None;
+    }
+    let number = conic_rho_number(entry.text)?;
+    Some(Reading {
+        kind: ValueKind::Quantity(Quantity::REAL),
+        expression: Expression::Neutral(Neutral(number_node(number, None)?)),
+        value: Some(ParameterValue::Number(FiniteReal::new(number)?)),
+        display: None,
+        origin: Origin::Records,
+        assumed: false,
+        decided: false,
+        unvalued: None,
+    })
+}
+
+/// `reading`, or the conic ratio when `entry` is one.
+fn with_conic_ratio(entry: &Entry<'_>, readings: &Readings<'_>, reading: Reading) -> Reading {
+    conic_ratio(entry, readings).unwrap_or(reading)
+}
+
 /// The reading of `entry`. Keywords shows a length rounded to the document's
 /// length precision `places`, the number of decimal places its units table
 /// states (`docs/formats/sldprt.md`). A dimension in `readings.confirmed`
@@ -1394,7 +1627,7 @@ fn read(
             expression: Expression::Neutral(Neutral(node)),
             value: Some(value),
             display: None,
-            rounded: false,
+            origin: Origin::Records,
             assumed: false,
             decided: false,
             unvalued: None,
@@ -1417,7 +1650,7 @@ fn read(
             expression: Expression::Neutral(Neutral(Node::Text(text.to_owned()))),
             value: Some(ParameterValue::Text(text.to_owned())),
             display: None,
-            rounded: false,
+            origin: Origin::Records,
             assumed: false,
             decided: false,
             unvalued: None,
@@ -1460,57 +1693,72 @@ fn read(
         }
         None if user => (ValueKind::Quantity(Quantity::REAL), None),
         None if count.is_some() => (ValueKind::Integer, count.map(ParameterValue::Integer)),
-        None => match decoded
-            .dimension(
-                &entry.id,
-                name,
-                shown,
-                readings.length_unit,
-                readings.length_places,
-            )
-            .transpose()
-            .or_else(|| {
+        None => {
+            let (unit, length_places) = (readings.length_unit, readings.length_places);
+            let named = || {
                 shown.filter(|_| !references).map(|shown| {
-                    decoded.named_dimension(
-                        &feature.id,
-                        name,
-                        shown,
-                        readings.length_unit,
-                        readings.length_places,
-                    )
+                    decoded.named_dimension(&feature.id, name, shown, unit, length_places)
                 })
-            }) {
-            Some(Ok(reading)) => {
-                assumed = reading.assumed;
-                (reading.kind, reading.value)
-            }
-            unvalued => {
-                unread = unvalued.and_then(Result::err);
-                let manager = shown
-                    .filter(|_| {
-                        !references
-                            && bound
-                                .is_none_or(|kind| *kind == ValueKind::Quantity(Quantity::LENGTH))
-                    })
-                    .zip(managed)
-                    .and_then(|(shown, stored)| {
-                        manager_length(shown.number, *stored, readings.length_unit)
-                    });
-                if let Some(value) = manager {
-                    decided = unread == Some(Unvalued::ClassesDisagree);
-                    (ValueKind::Quantity(Quantity::LENGTH), Some(value))
-                } else if native_parameter_is_length(feature, name, Some(text)) {
-                    (ValueKind::Quantity(Quantity::LENGTH), None)
-                } else if let Some(kind) = bound {
-                    (kind.clone(), None)
-                } else {
-                    (
-                        ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
-                        decoded.native_cache(&entry.id, name, bare),
-                    )
+            };
+            let reading = match decoded.dimension(&entry.id, name, shown, unit, length_places) {
+                // A kind the decoder's parameter gives without a value takes
+                // the value the scalars under its name give for that kind,
+                // unless a PMI record binds it or the equation manager's
+                // line confirms its value.
+                Ok(Some(typed))
+                    if typed.value.is_none()
+                        && !decoded.pmi_bound(&entry.id, name)
+                        && !readings.confirmed.contains(&entry.id) =>
+                {
+                    Some(Ok(match named() {
+                        Some(Ok(named)) if named.kind == typed.kind => named,
+                        _ => typed,
+                    }))
+                }
+                dimension => dimension.transpose().or_else(named),
+            };
+            match reading {
+                Some(Ok(reading)) => {
+                    assumed = reading.assumed;
+                    (reading.kind, reading.value)
+                }
+                unvalued => {
+                    unread = unvalued.and_then(Result::err);
+                    let manager = shown
+                        .filter(|_| {
+                            !references
+                                && bound.is_none_or(|kind| {
+                                    *kind == ValueKind::Quantity(Quantity::LENGTH)
+                                })
+                        })
+                        .zip(managed)
+                        .and_then(|(shown, stored)| {
+                            manager_length(shown.number, *stored, readings.length_unit)
+                        });
+                    if let Some(value) = manager {
+                        decided = unread == Some(Unvalued::ClassesDisagree);
+                        (ValueKind::Quantity(Quantity::LENGTH), Some(value))
+                    } else if native_parameter_is_length(feature, name, Some(text)) {
+                        (ValueKind::Quantity(Quantity::LENGTH), None)
+                    } else if let Some(kind) = bound {
+                        (kind.clone(), None)
+                    } else {
+                        // A feature dimension's bare number is a display in the
+                        // document's unit; untyped, its stored text stays the value.
+                        (
+                            ValueKind::Native(cadmpeg_core::nonblank_const!(UNREAD_KIND)),
+                            decoded.native_cache(&entry.id, name, bare).or_else(|| {
+                                feature
+                                    .parameters
+                                    .get(name)
+                                    .filter(|raw| raw.trim() != text.trim())
+                                    .map(|raw| ParameterValue::Text(raw.clone()))
+                            }),
+                        )
+                    }
                 }
             }
-        },
+        }
     };
     let (kind, value) = match (kind, value) {
         (kind @ (ValueKind::Quantity(Quantity::LENGTH) | ValueKind::Native(_)), None)
@@ -1554,6 +1802,28 @@ fn read(
         }
         (kind, value, _) => (kind, value),
     };
+    // A PMI record or a line of the equation manager that confirms the
+    // dimension gives its value, so no unclassed scalar does.
+    let unclassed = (value.is_none()
+        && !decoded.pmi_bound(&entry.id, name)
+        && !readings.confirmed.contains(&entry.id))
+    .then_some(shown.filter(|_| !user && !references))
+    .flatten()
+    .and_then(|shown| {
+        decoded.unclassed(
+            &feature.id,
+            name,
+            &kind,
+            shown,
+            readings.length_unit,
+            readings.length_places,
+        )
+    });
+    let origin = match unclassed {
+        Some((_, true)) => Origin::ClassUnread,
+        _ => Origin::Records,
+    };
+    let value = value.or(unclassed.map(|(value, _)| value));
     let display = display
         .filter(|_| kind == ValueKind::Quantity(Quantity::LENGTH))
         .map(|display| match display {
@@ -1568,16 +1838,24 @@ fn read(
         if let Some((node, literal)) =
             displayed_literal(number, &kind, value.as_ref(), readings.length_unit)
         {
-            return Reading {
-                kind,
-                expression: Expression::Neutral(Neutral(node)),
-                rounded: value.is_none(),
-                value: Some(literal),
-                display,
-                assumed,
-                decided,
-                unvalued: None,
-            };
+            return with_conic_ratio(
+                entry,
+                readings,
+                Reading {
+                    kind,
+                    expression: Expression::Neutral(Neutral(node)),
+                    origin: if value.is_none() {
+                        Origin::Rounded
+                    } else {
+                        origin
+                    },
+                    value: Some(literal),
+                    display,
+                    assumed,
+                    decided,
+                    unvalued: None,
+                },
+            );
         }
     }
     let unvalued = (number.is_some() && value.is_none()).then_some(
@@ -1587,20 +1865,24 @@ fn read(
             unread.unwrap_or(Unvalued::Kind)
         },
     );
-    Reading {
-        kind,
-        expression: Expression::Source {
-            dialect: ExpressionDialect::SolidWorks,
-            tokens,
-            unplaced: Vec::new(),
+    with_conic_ratio(
+        entry,
+        readings,
+        Reading {
+            kind,
+            expression: Expression::Source {
+                dialect: ExpressionDialect::SolidWorks,
+                tokens,
+                unplaced: Vec::new(),
+            },
+            value,
+            display,
+            origin,
+            assumed,
+            decided,
+            unvalued,
         },
-        value,
-        display,
-        rounded: false,
-        assumed,
-        decided,
-        unvalued,
-    }
+    )
 }
 
 /// The reading of a dimension that only the decoder's own readings hold:
@@ -1688,7 +1970,7 @@ fn added(entry: &Entry<'_>, readings: &Readings<'_>) -> Reading {
         expression,
         value,
         display,
-        rounded: false,
+        origin: Origin::Records,
         assumed,
         decided: false,
         unvalued: None,
@@ -2249,3 +2531,6 @@ impl Aliases {
         self.global.get(name)?.as_ref()
     }
 }
+
+#[cfg(test)]
+mod tests;

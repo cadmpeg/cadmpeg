@@ -521,3 +521,113 @@ fn an_encode_refuses_under_the_callers_depth_limit() {
     assert_eq!(limit.dimension, ResourceDimension::RecursionDepth);
     assert_eq!(limit.limit, 1);
 }
+
+/// The support surfaces of a written intersection curve construct it only;
+/// the solved curve stands in their place.
+#[test]
+fn intersection_support_surfaces_are_construction_only_carriers() {
+    let ir = cylinder_on_spline_edge();
+    let (_, losses) = written(&ir);
+    let construction: Vec<_> = losses
+        .iter()
+        .filter(|loss| {
+            loss.code == StepLossCode::GeometryConstructionCarrierNotWritten.kind()
+                && loss.message.contains("fit-cylinder")
+                && loss.message.contains("fit-spline")
+        })
+        .collect();
+    assert_eq!(construction.len(), 1, "{losses:?}");
+    assert_eq!(construction[0].severity, cadmpeg_ir::report::Severity::Info);
+    assert!(!losses.iter().any(|loss| {
+        loss.code == StepLossCode::GeometryCarrierNotWritten.kind()
+            && (loss.message.contains("fit-cylinder") || loss.message.contains("fit-spline"))
+    }));
+}
+
+#[test]
+fn uncached_exact_offset_and_replica_edges_keep_their_endpoints() {
+    use cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::ProceduralCurve;
+    use cadmpeg_ir::transform::Transform;
+
+    for offset in [false, true] {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let owner = ir.geometry.edges[0].curve().unwrap().clone();
+        let position = ir
+            .geometry
+            .curves
+            .iter()
+            .position(|c| c.id == owner)
+            .unwrap();
+        let mut basis = ir.geometry.curves[position].clone();
+        basis.id = CurveId::mint("test:model:curve#exact-basis").unwrap();
+        let definition = if offset {
+            ProceduralCurveDefinition::SpatialOffset(
+                SpatialOffsetCurveConstruction::try_new(
+                    basis.id.clone(),
+                    0.0,
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Some(false),
+                )
+                .unwrap(),
+            )
+        } else {
+            ProceduralCurveDefinition::Replica {
+                source: basis.id.clone(),
+                transform: Transform::identity(),
+            }
+        };
+        let construction = ProceduralCurve::new(
+            "test:model:procedural_curve#exact".try_into().unwrap(),
+            definition,
+        );
+        ir.geometry.curves[position].geometry = CurveGeometry::Procedural {
+            construction: construction.id.clone(),
+            cache: None,
+        };
+        ir.geometry.curves[position].parameter_range = None;
+        ir.geometry.curves.push(basis);
+        ir.geometry.procedural_curves.push(construction);
+        let (text, losses) = written(&ir);
+        assert!(text.contains(if offset {
+            "OFFSET_CURVE_3D"
+        } else {
+            "CURVE_REPLICA"
+        }));
+        assert!(!losses
+            .iter()
+            .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
+        let decoded = StepCodec::default()
+            .decode(
+                &mut Cursor::new(text.into_bytes()),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let decoded = decoded.ir();
+        assert_eq!(decoded.geometry.edges.len(), ir.geometry.edges.len());
+        for edge in &decoded.geometry.edges {
+            let curve = decoded
+                .geometry
+                .curves
+                .iter()
+                .find(|c| Some(&c.id) == edge.curve())
+                .unwrap();
+            let range = edge.param_range().unwrap().get();
+            for parameter in range {
+                let point = cadmpeg_ir::eval::decode::curve_point(
+                    EvaluationAdmission::Standard,
+                    &curve.geometry,
+                    parameter,
+                )
+                .unwrap()
+                .get();
+                assert!(decoded.geometry.points.iter().any(|candidate| candidate
+                    .position()
+                    .get()
+                    .distance(point)
+                    <= ir.tolerances.linear.get()));
+            }
+        }
+    }
+}

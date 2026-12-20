@@ -169,7 +169,7 @@ impl<'a> ConfigurationTargets<'a> {
                         crate::ids::native_stream(&parameter.id) == Some(stream)
                     })
             }),
-            |parameter| crate::ids::neutral_parameter_id(parameter),
+            |parameter| crate::record_ids::neutral_parameter_id(parameter),
         )
     }
 
@@ -210,7 +210,7 @@ impl<'a> ConfigurationTargets<'a> {
             self.scopes
                 .iter()
                 .filter(|scope| scope.record_index == record_index && self.holds(&scope.id)),
-            |scope| crate::ids::neutral_feature_id(scope),
+            |scope| crate::record_ids::neutral_feature_id(scope),
         )
     }
 }
@@ -242,13 +242,13 @@ impl ColumnRecords for StatedTargets<'_> {
         _column: &str,
         target: &ColumnTarget,
     ) -> Option<(ParameterId, Option<Quantity>)> {
-        let id = crate::ids::neutral_parameter_id(self.targets.parameter(target)?);
+        let id = crate::record_ids::neutral_parameter_id(self.targets.parameter(target)?);
         let parameter = self.parameters.get(&id)?;
         Some((id, parameter.quantity().map(|(quantity, _)| quantity)))
     }
 
     fn feature(&self, _column: &str, scope: u32) -> Option<FeatureId> {
-        let id = crate::ids::neutral_feature_id(self.targets.scope(scope)?);
+        let id = crate::record_ids::neutral_feature_id(self.targets.scope(scope)?);
         self.features.contains(&id).then_some(id)
     }
 }
@@ -594,11 +594,11 @@ pub(crate) fn configure(
                 .design_parameter_scopes
                 .iter_mut()
                 .filter(|scope| scope.record_index == record_index),
-            |scope| crate::ids::neutral_feature_id(scope),
+            |scope| crate::record_ids::neutral_feature_id(scope),
         ) else {
             continue;
         };
-        let feature = crate::ids::neutral_feature_id(scope);
+        let feature = crate::record_ids::neutral_feature_id(scope);
         if scope.stated_suppression().is_none() && !producers.contains(&feature) {
             scope.configured_suppression = Some(!computed);
             configured.insert(feature, !computed);

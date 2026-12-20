@@ -126,8 +126,13 @@ fn the_type_126_closed_flag_follows_the_stated_parameter_range() {
             "circle",
         )
         .expect("the curve is written")];
-        crate::writer::state_spline_claims(&mut entities, cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
-            .expect("the claims are stated");
+        crate::writer::state_spline_claims(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &mut entities,
+            cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+            &mut Vec::new(),
+        )
+        .expect("the claims are stated");
         let [entity] = entities;
         let parameters = String::from_utf8(entity.parameter_body).expect("ASCII parameters");
         assert_eq!(entity.type_code, 126);
@@ -148,7 +153,7 @@ fn spline_entity(body: &str, claims: Option<Vec<Point3>>) -> crate::writer::Enti
         parameter_body: body.as_bytes().to_vec(),
         transform: None,
         restates: Vec::new(),
-        spline_claims: claims.map(|control_points| crate::writer::SplineClaims {
+        spline_claims: claims.map(|control_points| crate::writer::SplineClaims::Curve {
             control_points,
             endpoint_distance: Some(1.0),
         }),
@@ -168,8 +173,13 @@ fn control_points_beyond_the_finite_range_define_no_plane() {
             Point3::new(0.0, 0.0, 0.0),
         ]),
     )];
-    crate::writer::state_spline_claims(&mut entities, cadmpeg_ir::units::COINCIDENCE_TOLERANCE)
-        .expect("the claims are stated");
+    crate::writer::state_spline_claims(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &mut entities,
+        cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+        &mut Vec::new(),
+    )
+    .expect("the claims are stated");
     let [entity] = entities;
     assert_eq!(
         String::from_utf8(entity.parameter_body).expect("ASCII parameters"),
@@ -200,8 +210,10 @@ fn an_unstated_spline_claim_is_refused() {
         assert!(
             matches!(
                 crate::writer::state_spline_claims(
+                    &cadmpeg_core::decode::test_support::service_decode_context(),
                     &mut entities,
-                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE
+                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE,
+                    &mut Vec::new(),
                 ),
                 Err(cadmpeg_core::CodecError::Malformed(_))
             ),

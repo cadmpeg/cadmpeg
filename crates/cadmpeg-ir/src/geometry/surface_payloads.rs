@@ -2554,6 +2554,10 @@ impl BlendSurfacePayload {
     pub fn set_spine(&mut self, spine: Option<CurveId>) {
         self.spine = spine;
     }
+    /// Set the radius law.
+    pub fn set_radius(&mut self, radius: BlendRadiusLaw) {
+        self.radius = radius;
+    }
 }
 
 /// Whether an admitted pair is ordered.

@@ -15,10 +15,26 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass};
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::Exactness;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{HashMap, HashSet};
+
+/// Largest distance, in millimetres, from a line end to the end of the arc or
+/// bounded ellipse at the same vertex over which the line end moves to that
+/// curve end.
+const LINE_END_JOIN_MM: f64 = 1.0e-2;
+
+/// Largest deviation of the direction of one axis from another axis parallel
+/// to it.
+const AXIS_ALONG: f64 = 1.0e-8;
+
+/// Largest distance from a point to a plane that holds it, as a fraction of the
+/// coordinate scale of the point and the plane origin.
+const ORIGIN_ON_PLANE: f64 = 1.0e-9;
 
 /// Sketches and their projected entities and constraints.
 #[derive(Default)]
@@ -26,7 +42,148 @@ pub(crate) struct ProjectedSketches {
     pub(crate) sketches: Vec<Sketch>,
     pub(crate) entities: Vec<SketchEntity>,
     pub(crate) constraints: Vec<SketchConstraint>,
+    /// The retained support-face snapshots, whose planes a later stage sets
+    /// against the planes of the decoded sketches.
+    pub(crate) support_faces: Vec<SupportFace>,
 }
+
+/// The planes of the faces of a retained support-face snapshot, and where its
+/// native stream sits.
+pub(crate) struct SupportFace {
+    native_ref: String,
+    stream_ordinal: usize,
+    stream_offset: usize,
+    /// The count of the snapshot's faces, planar or not.
+    faces: usize,
+    /// The plane of each planar face.
+    planes: Vec<FacePlane>,
+}
+
+/// The plane of one planar face: a point on it and its unit normal.
+#[derive(Clone, Copy)]
+struct FacePlane {
+    origin: Point3,
+    normal: Vector3,
+}
+
+impl FacePlane {
+    /// Whether this plane holds the frame of `origin` and `normal`: the two
+    /// normals are parallel, either way, and `origin` lies on this plane.
+    fn holds(&self, origin: Point3, normal: Vector3) -> bool {
+        let axis = self.normal;
+        let alignment = axis.x * normal.x + axis.y * normal.y + axis.z * normal.z;
+        if (alignment.abs() - 1.0).abs() > AXIS_ALONG {
+            return false;
+        }
+        let distance = (origin.x - self.origin.x) * axis.x
+            + (origin.y - self.origin.y) * axis.y
+            + (origin.z - self.origin.z) * axis.z;
+        let scale = [
+            self.origin.x,
+            self.origin.y,
+            self.origin.z,
+            origin.x,
+            origin.y,
+            origin.z,
+        ]
+        .into_iter()
+        .fold(1.0_f64, |scale, value| scale.max(value.abs()));
+        distance.abs() <= LINEAR_RESOLUTION_MM.max(ORIGIN_ON_PLANE * scale)
+    }
+}
+
+impl SupportFace {
+    /// The snapshot of `brep`, whose stream is transmit `stream_ordinal` at
+    /// `stream_offset` in `native_ref`.
+    fn of(
+        brep: &crate::brep::site::Brep,
+        stream_ordinal: usize,
+        stream_offset: usize,
+        native_ref: &str,
+    ) -> Self {
+        let surfaces = brep
+            .surfaces
+            .iter()
+            .map(|surface| (&surface.id, &surface.geometry))
+            .collect::<HashMap<_, _>>();
+        let planes = brep
+            .faces
+            .iter()
+            .filter_map(|face| {
+                let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) =
+                    surfaces.get(&face.surface).copied()
+                else {
+                    return None;
+                };
+                Some(FacePlane {
+                    origin: plane.origin().get(),
+                    normal: *plane.frame().axis().as_raw(),
+                })
+            })
+            .collect();
+        Self {
+            native_ref: native_ref.to_owned(),
+            stream_ordinal,
+            stream_offset,
+            faces: brep.faces.len(),
+            planes,
+        }
+    }
+
+    /// Whether every face of the snapshot is planar on one plane, and that
+    /// plane is the plane of a sketch of the part.
+    fn on_sketch_plane(&self, sketches: &[Sketch]) -> bool {
+        let Some(first) = self.planes.first() else {
+            return false;
+        };
+        if self.planes.len() != self.faces
+            || !self
+                .planes
+                .iter()
+                .all(|plane| first.holds(plane.origin, plane.normal))
+        {
+            return false;
+        }
+        sketches
+            .iter()
+            .any(|sketch| match sketch.resolved_placement() {
+                Some((origin, normal, _)) => first.holds(origin.get(), normal.get()),
+                None => false,
+            })
+    }
+
+    /// What the retained snapshot states where no sketch of the part lies on
+    /// its plane.
+    fn retained_message(&self) -> String {
+        format!(
+            "Nested support-face transmit {} at offset {} is retained in {}; its faces are not sketch profiles and do not all lie on the plane of a sketch of the part.",
+            self.stream_ordinal, self.stream_offset, self.native_ref
+        )
+    }
+}
+
+/// Charge `feature.input-support-face-retained` for each retained support-face
+/// snapshot whose faces do not all lie on the plane of a sketch of the part.
+/// The sketch states that plane wherever they do.
+pub(crate) fn note_support_faces(
+    snapshots: &[SupportFace],
+    sketches: &[Sketch],
+    losses: &mut Vec<LossNote>,
+) {
+    for snapshot in snapshots {
+        if snapshot.on_sketch_plane(sketches) {
+            continue;
+        }
+        losses.push(
+            crate::loss::SldprtLossCode::FeatureInputSupportFaceRetained
+                .note(snapshot.retained_message()),
+        );
+    }
+}
+
+/// Worker threads that decode the nested streams of one section.
+// resource-cap: MAX_STREAM_WORKERS = N
+const MAX_STREAM_WORKERS: usize = 8;
 
 /// Decode nested feature-input Parasolid streams as placed planar sketches.
 /// A nested stream that does not decode is given up into `given_up`.
@@ -66,10 +223,39 @@ pub(crate) fn sketches(
             "sldprt:feature-input:resolved-features#{}",
             source.ordinal()
         );
-        for (stream_ordinal, stream) in source.ps_streams().iter().enumerate() {
-            let brep = match ctx.run_part(|| {
-                crate::brep::graph::decode(ctx, &stream.payload, &stream.header, source_stream)
-            })? {
+        let streams = source.ps_streams();
+        let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                      stream: &crate::parasolid::ExtractedStream| {
+            crate::brep::xt_host::decode_bodies_for_sketch(
+                ctx,
+                &crate::brep::xt_host::BodyStream::new(
+                    stream.payload.as_slice(),
+                    &stream.header,
+                    source_stream
+                        .clone()
+                        .with_suffix(format_args!("@{}", stream.offset)),
+                ),
+                source_stream,
+            )
+        };
+        // The streams decode on forks; each fork commits where its stream
+        // comes in order, and from the first fork that does not commit the
+        // streams decode here.
+        let workers = cadmpeg_core::parallelism().min(MAX_STREAM_WORKERS);
+        let mut forked = ctx
+            .fork_each(workers, streams, |ctx, stream| decode(ctx, stream).ok())
+            .into_iter();
+        let mut committing = true;
+        for (stream_ordinal, stream) in streams.iter().enumerate() {
+            let committed = forked
+                .next()
+                .filter(|fork| committing && ctx.commit_fork(fork));
+            committing = committed.is_some();
+            let decoded = match committed {
+                Some(fork) => Ok(fork.value),
+                None => ctx.run_part(|| decode(ctx, stream))?,
+            };
+            let brep = match decoded {
                 Ok(brep) => brep,
                 Err(error) => {
                     let part = Part::at(
@@ -88,22 +274,33 @@ pub(crate) fn sketches(
                     continue;
                 }
             };
-            if is_kernel_transmit_header(&stream.header.description)
-                && !brep.stats.synthetic_body_grouping
-                && brep
-                    .bodies
-                    .iter()
-                    .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
-            {
-                losses.push(crate::loss::SldprtLossCode::FeatureInputSolidBodyRetained.note(
-                    format!(
-                        "Nested solid-body transmit {stream_ordinal} at offset {} is retained in {native_ref}; its faces are not sketch profiles.",
-                        stream.offset
-                    ),
-                ));
-                continue;
+            match kernel_snapshot_kind(
+                &stream.header,
+                &brep.bodies,
+                brep.stats.synthetic_body_grouping,
+            ) {
+                Some(cadmpeg_ir::topology::BodyKind::Solid) => {
+                    losses.push(crate::loss::SldprtLossCode::FeatureInputSolidBodyRetained.note(
+                        format!(
+                            "Nested solid-body transmit {stream_ordinal} at offset {} is retained in {native_ref}; its faces are not sketch profiles.",
+                            stream.offset
+                        ),
+                    ));
+                    continue;
+                }
+                Some(cadmpeg_ir::topology::BodyKind::Sheet) => {
+                    projected.support_faces.push(SupportFace::of(
+                        &brep,
+                        stream_ordinal,
+                        stream.offset,
+                        &native_ref,
+                    ));
+                    continue;
+                }
+                _ => {}
             }
             let configuration = configuration(section);
+            let node_indices = stream_node_indices(&stream.payload, &brep.annotations);
             project_brep(
                 ctx,
                 &brep,
@@ -115,6 +312,7 @@ pub(crate) fn sketches(
                     sketch_name: &stream.header.description,
                     configuration: configuration.as_deref(),
                     native_ref: &native_ref,
+                    node_indices: &node_indices,
                 },
                 annotations,
                 losses,
@@ -129,6 +327,41 @@ pub(crate) fn sketches(
 /// header, which names no sketch.
 fn is_kernel_transmit_header(description: &str) -> bool {
     description.starts_with(": TRANSMIT FILE")
+}
+
+/// Whether `schema` is a numeric Parasolid kernel schema (`SCH_<n>_...`) rather
+/// than a `SolidWorks` profile schema (`SCH_SW_...`).
+fn is_numeric_kernel_schema(schema: &str) -> bool {
+    schema
+        .strip_prefix("SCH_")
+        .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
+}
+
+/// Returns the retained body kind when a nested kernel transmit in
+/// `ResolvedFeatures` is a body or support-face snapshot rather than a
+/// sketch profile.
+pub(crate) fn kernel_snapshot_kind(
+    header: &crate::parasolid::StreamHeader,
+    bodies: &[cadmpeg_ir::topology::Body],
+    synthetic_body_grouping: bool,
+) -> Option<cadmpeg_ir::topology::BodyKind> {
+    if !is_kernel_transmit_header(&header.description) || synthetic_body_grouping {
+        return None;
+    }
+    if bodies
+        .iter()
+        .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Solid)
+    } else if is_numeric_kernel_schema(header.schema.value())
+        && bodies
+            .iter()
+            .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Sheet)
+    } else {
+        None
+    }
 }
 
 /// The id of the sketch that planar face `face_ordinal` of nested stream
@@ -163,11 +396,42 @@ struct BrepSketchSource<'a> {
     sketch_name: &'a str,
     configuration: Option<&'a str>,
     native_ref: &'a str,
+    /// The stream node index of each decoded entity, by entity id.
+    node_indices: &'a HashMap<String, u32>,
+}
+
+/// The stream node index of each entity the decode of `payload` annotates
+/// with a source offset, by entity id.
+fn stream_node_indices(
+    payload: &[u8],
+    annotations: &cadmpeg_ir::Annotations,
+) -> HashMap<String, u32> {
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        payload,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
+    annotations
+        .provenance
+        .iter()
+        .filter_map(|(id, provenance)| {
+            let node = graph.at_pos(usize::try_from(provenance.offset?).ok()?)?;
+            Some((id.to_string(), node.xmt()))
+        })
+        .collect()
+}
+
+/// The write-back reference of entity `id` in stream `stream_ordinal`: its
+/// node index when the decode located it, else its entity id.
+fn node_ref(stream_ordinal: usize, id: &str, node_indices: &HashMap<String, u32>) -> String {
+    match node_indices.get(id) {
+        Some(xmt) => format!("{stream_ordinal}:xt#{xmt}"),
+        None => format!("{stream_ordinal}:{id}"),
+    }
 }
 
 fn project_brep(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    brep: &crate::brep::graph::Brep,
+    model: &crate::brep::site::Brep,
     source: &BrepSketchSource<'_>,
     annotations: &mut Annotations,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -177,6 +441,7 @@ fn project_brep(
         sketches,
         entities,
         constraints,
+        ..
     } = projected;
     let BrepSketchSource {
         block_offset,
@@ -186,33 +451,34 @@ fn project_brep(
         sketch_name,
         configuration,
         native_ref,
+        node_indices,
     } = *source;
-    let surfaces = brep
+    let surfaces = model
         .surfaces
         .iter()
         .map(|surface| (&surface.id, &surface.geometry))
         .collect::<HashMap<_, _>>();
-    let loops = brep
+    let loops = model
         .loops
         .iter()
         .map(|loop_| (&loop_.id, loop_))
         .collect::<HashMap<_, _>>();
-    let coedges = brep
+    let coedges = model
         .coedges
         .iter()
         .map(|coedge| (&coedge.id, coedge))
         .collect::<HashMap<_, _>>();
-    let edges = brep
+    let edges = model
         .edges
         .iter()
         .map(|edge| (&edge.id, edge))
         .collect::<HashMap<_, _>>();
-    let vertices = brep
+    let vertices = model
         .vertices
         .iter()
         .map(|vertex| (&vertex.id, &vertex.point))
         .collect::<HashMap<_, _>>();
-    let vertex_tolerances = brep
+    let vertex_tolerances = model
         .vertices
         .iter()
         .map(|vertex| {
@@ -224,18 +490,18 @@ fn project_brep(
             )
         })
         .collect::<HashMap<_, _>>();
-    let points = brep
+    let points = model
         .points
         .iter()
         .map(|point| (&point.id, point.position().get()))
         .collect::<HashMap<_, _>>();
-    let curves = brep
+    let curves = model
         .curves
         .iter()
         .map(|curve| (&curve.id, &curve.geometry))
         .collect::<HashMap<_, _>>();
 
-    for (face_ordinal, face) in brep.faces.iter().enumerate() {
+    for (face_ordinal, face) in model.faces.iter().enumerate() {
         let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface))) =
             surfaces.get(&face.surface).copied()
         else {
@@ -300,7 +566,8 @@ fn project_brep(
                     let Ok(id) = SketchEntityId::mint(format!(
                         "sldprt:model:sketch-entity#{block_offset}:{stream_ordinal}:{face_ordinal}:{ordinal}"
                     )) else { continue };
-                    let mut edge_refusal = crate::lane_refusal::LaneRefusals::new();
+                    let mut edge_refusal =
+                        cadmpeg_parasolid::xt::emitted::lane_refusal::LaneRefusals::new();
                     let nurbs_trim = nurbs_edge_trim_range(
                         ctx,
                         edge,
@@ -344,13 +611,13 @@ fn project_brep(
                     let native_edge_ref = format!("{stream_ordinal}:{}", edge.id.as_str());
                     let geometry_ref = edge
                         .curve()
-                        .map(|curve_id| format!("{stream_ordinal}:{}", curve_id.as_str()));
+                        .map(|curve_id| node_ref(stream_ordinal, curve_id.as_str(), node_indices));
                     let endpoint_refs = if start_aligned {
                         [start_point, end_point]
                     } else {
                         [end_point, start_point]
                     }
-                    .map(|point| format!("{stream_ordinal}:{}", point.as_str()))
+                    .map(|point| node_ref(stream_ordinal, point.as_str(), node_indices))
                     .into();
                     let entity_id = id.clone();
                     let entity_sketch_id = sketch_id.clone();
@@ -382,7 +649,8 @@ fn project_brep(
                 profiles.push(profile);
             }
         }
-        for vertex in &brep.vertices {
+        join_line_ends_to_curves(&mut entities[first_entity..])?;
+        for vertex in &model.vertices {
             if used_vertices.contains(&vertex.id) {
                 continue;
             }
@@ -403,8 +671,11 @@ fn project_brep(
             crate::annotations::derived(annotations, &id);
             let entity_sketch_id = sketch_id.clone();
             let native_vertex_ref = format!("{stream_ordinal}:{}", vertex.id.as_str());
-            let mut endpoint_refs = Vec::new();
-            endpoint_refs.push(format!("{stream_ordinal}:{}", vertex.point.as_str()));
+            let endpoint_refs = vec![node_ref(
+                stream_ordinal,
+                vertex.point.as_str(),
+                node_indices,
+            )];
             entities.push(
                 SketchEntity::new(id, entity_sketch_id, geometry)
                     .with_native_ref(Some(native_vertex_ref))
@@ -481,6 +752,75 @@ fn project_brep(
             profiles,
             native_ref: Some(native_ref),
         });
+    }
+    Ok(())
+}
+
+/// Move each line end that shares its vertex with an arc or bounded ellipse to
+/// that curve's end, so one vertex gives one profile point.
+fn join_line_ends_to_curves(entities: &mut [SketchEntity]) -> Result<(), cadmpeg_core::CodecError> {
+    let mut curve_ends = HashMap::<String, cadmpeg_ir::math::Point2>::new();
+    for entity in entities.iter() {
+        let ends = match entity.geometry.definition() {
+            SketchGeometryDefinition::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+            } => [start_angle.get(), end_angle.get()].map(|angle| {
+                cadmpeg_ir::math::Point2::new(
+                    center.get().u + radius.get() * angle.cos(),
+                    center.get().v + radius.get() * angle.sin(),
+                )
+            }),
+            SketchGeometryDefinition::Ellipse {
+                center,
+                major_angle,
+                radii,
+                bounds: Some(bounds),
+            } => {
+                let (center, angle) = (center.get(), major_angle.get());
+                let (major, minor) = (radii.major().get(), radii.minor().get());
+                bounds.map(|parameter| {
+                    let parameter = parameter.get();
+                    cadmpeg_ir::math::Point2::new(
+                        center.u + angle.cos() * major * parameter.cos()
+                            - angle.sin() * minor * parameter.sin(),
+                        center.v
+                            + angle.sin() * major * parameter.cos()
+                            + angle.cos() * minor * parameter.sin(),
+                    )
+                })
+            }
+            _ => continue,
+        };
+        for (reference, end) in entity.endpoint_refs.iter().zip(ends) {
+            curve_ends.entry(reference.clone()).or_insert(end);
+        }
+    }
+    for entity in entities.iter_mut() {
+        let SketchGeometryDefinition::Line { start, end } = entity.geometry.definition() else {
+            continue;
+        };
+        let mut ends = [start.get(), end.get()];
+        let mut moved = false;
+        for (reference, point) in entity.endpoint_refs.iter().zip(ends.iter_mut()) {
+            let Some(curve_end) = curve_ends.get(reference) else {
+                continue;
+            };
+            let distance = (point.u - curve_end.u).hypot(point.v - curve_end.v);
+            if distance > 0.0 && distance <= LINE_END_JOIN_MM {
+                *point = *curve_end;
+                moved = true;
+            }
+        }
+        if moved {
+            entity.geometry = SketchGeometry::try_from(SketchGeometryDefinition::Line {
+                start: ends[0],
+                end: ends[1],
+            })
+            .map_err(cadmpeg_core::CodecError::malformed)?;
+        }
     }
     Ok(())
 }
@@ -603,10 +943,10 @@ mod projected_brep_output_tests {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Face, FaceLoops, Point, Sense, Vertex};
 
-    fn point_brep() -> crate::brep::graph::Brep {
+    fn point_brep() -> crate::brep::site::Brep {
         let surface_id = SurfaceId::mint("test:model:surface#plane").expect("surface ID");
         let point_id = PointId::mint("test:model:point#free").expect("point ID");
-        crate::brep::graph::Brep {
+        crate::brep::site::Brep {
             surfaces: vec![Surface {
                 id: surface_id.clone(),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -696,6 +1036,7 @@ mod projected_brep_output_tests {
                 sketch_name: "point sketches",
                 configuration: None,
                 native_ref: "native:points",
+                node_indices: &std::collections::HashMap::new(),
             },
             &mut annotations,
             &mut Vec::new(),
@@ -737,6 +1078,7 @@ mod projected_brep_output_tests {
                 sketch_name: "point sketch",
                 configuration: None,
                 native_ref: "native:point",
+                node_indices: &std::collections::HashMap::new(),
             },
             &mut annotations,
             &mut Vec::new(),

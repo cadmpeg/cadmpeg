@@ -10,6 +10,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::Annotations;
+use cadmpeg_parasolid::xt::encode::metres;
 
 pub(crate) fn patch_partition(
     ir: &CadIr,
@@ -31,7 +32,6 @@ pub(crate) fn patch_partition(
     let crate::container::Section::Block(block) = selected.section else {
         return Ok(None);
     };
-    let header = selected.header;
     if block
         .ps_streams
         .first()
@@ -94,19 +94,26 @@ pub(crate) fn patch_partition(
         return Ok(None);
     }
 
-    let point_values =
-        crate::brep::topology::point_value_offsets(&block.payload, header.body_offset);
+    let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+        &block.payload,
+        &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+    );
+    let point_values = graph
+        .of_kind(cadmpeg_parasolid::xt::node_kind::NodeKind::Point)
+        .filter_map(|node| Some((node.pos(), node.point_coordinate_offset()?)))
+        .collect::<HashMap<_, _>>();
+    let record_ends = graph
+        .nodes()
+        .map(|node| (node.pos(), node.end()))
+        .collect::<HashMap<_, _>>();
     let mut payload = block.payload.clone();
-    let Some(body) = payload.get_mut(header.body_offset..) else {
-        return Ok(None);
-    };
-    if patch_points(ir, annotations, native, &point_values, body, scale)?.is_none() {
+    if patch_points(ir, annotations, native, &point_values, &mut payload, scale)?.is_none() {
         return Ok(None);
     }
-    if patch_surfaces(ir, annotations, native, body, scale)?.is_none() {
+    if patch_surfaces(ir, annotations, native, &record_ends, &mut payload, scale)?.is_none() {
         return Ok(None);
     }
-    if patch_curves(ir, annotations, native, body, scale)?.is_none() {
+    if patch_curves(ir, annotations, native, &record_ends, &mut payload, scale)?.is_none() {
         return Ok(None);
     }
     Ok(Some((
@@ -118,7 +125,7 @@ pub(crate) fn patch_partition(
 fn validate_changed_annotations(
     ir: &CadIr,
     annotations: &Annotations,
-    native: &crate::brep::graph::Brep,
+    native: &crate::brep::site::Brep,
     section: &str,
 ) -> Result<Option<()>, CodecError> {
     let points = native
@@ -223,7 +230,7 @@ fn named_site(block: &crate::container::Block) -> String {
     key.trim_end_matches(['-', '/', '_']).to_owned()
 }
 
-fn same_pcurves(ir: &CadIr, native: &crate::brep::graph::Brep) -> bool {
+fn same_pcurves(ir: &CadIr, native: &crate::brep::site::Brep) -> bool {
     let current = ir
         .geometry
         .pcurves
@@ -239,7 +246,7 @@ fn same_pcurves(ir: &CadIr, native: &crate::brep::graph::Brep) -> bool {
         })
 }
 
-fn same_graph(ir: &CadIr, native: &crate::brep::graph::Brep) -> bool {
+fn same_graph(ir: &CadIr, native: &crate::brep::site::Brep) -> bool {
     same_pcurves(ir, native)
         && ir
             .geometry
@@ -388,7 +395,7 @@ fn curve_class(value: &CurveGeometry) -> u8 {
 fn patch_points(
     ir: &CadIr,
     annotations: &Annotations,
-    native: &crate::brep::graph::Brep,
+    native: &crate::brep::site::Brep,
     point_values: &HashMap<usize, usize>,
     payload: &mut [u8],
     scale: f64,
@@ -414,11 +421,12 @@ fn patch_points(
             old.position().get().z * 0.001,
         ];
         let new_xyz_m = [
-            new.position().get().x * scale,
-            new.position().get().y * scale,
-            new.position().get().z * scale,
-        ];
-        if !crate::brep::topology::patch_point_values(payload, values, old_xyz_m, new_xyz_m) {
+            new.position().get().x,
+            new.position().get().y,
+            new.position().get().z,
+        ]
+        .map(|value| metres(value, scale));
+        if !crate::brep::patch::patch_point_values(payload, values, old_xyz_m, new_xyz_m) {
             return Ok(None);
         }
     }
@@ -428,7 +436,8 @@ fn patch_points(
 fn patch_surfaces(
     ir: &CadIr,
     annotations: &Annotations,
-    native: &crate::brep::graph::Brep,
+    native: &crate::brep::site::Brep,
+    record_ends: &HashMap<usize, usize>,
     payload: &mut [u8],
     scale: f64,
 ) -> Result<Option<()>, CodecError> {
@@ -454,7 +463,7 @@ fn patch_surfaces(
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(old)),
             ) => {
-                if crate::brep::spline::patch_nurbs_surface(
+                if crate::brep::patch::patch_nurbs_surface(
                     payload,
                     raw_annotation_offset(annotations, &surface.id)?,
                     old,
@@ -473,10 +482,16 @@ fn patch_surfaces(
         let Some(solved) = surface.geometry.solved() else {
             return Ok(None);
         };
-        let reference = super::writer::surface_reference(solved);
-        let (_, values) = super::writer::surface_values(&surface.geometry, reference, scale)?;
-        if patch_compact(
+        let reference = cadmpeg_parasolid::xt::encode::surface_reference(solved);
+        let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
+            &surface.geometry,
+            reference,
+            scale,
+            super::writer::XT_PRODUCT_LABEL,
+        )?;
+        if patch_record_values(
             payload,
+            record_ends,
             raw_annotation_offset(annotations, &surface.id)?,
             &values,
         )
@@ -491,7 +506,8 @@ fn patch_surfaces(
 fn patch_curves(
     ir: &CadIr,
     annotations: &Annotations,
-    native: &crate::brep::graph::Brep,
+    native: &crate::brep::site::Brep,
+    record_ends: &HashMap<usize, usize>,
     payload: &mut [u8],
     scale: f64,
 ) -> Result<Option<()>, CodecError> {
@@ -517,7 +533,7 @@ fn patch_curves(
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(old)),
             ) => {
-                if crate::brep::spline::patch_nurbs_curve(
+                if crate::brep::patch::patch_nurbs_curve(
                     payload,
                     raw_annotation_offset(annotations, &curve.id)?,
                     old,
@@ -533,9 +549,14 @@ fn patch_curves(
             _ if curve.geometry == baseline.geometry => continue,
             _ => {}
         }
-        let (_, values) = super::writer::curve_values(&curve.geometry, scale)?;
-        if patch_compact(
+        let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
+            &curve.geometry,
+            scale,
+            super::writer::XT_PRODUCT_LABEL,
+        )?;
+        if patch_record_values(
             payload,
+            record_ends,
             raw_annotation_offset(annotations, &curve.id)?,
             &values,
         )
@@ -547,12 +568,15 @@ fn patch_curves(
     Ok(Some(()))
 }
 
-fn patch_compact(payload: &mut [u8], offset: usize, values: &[f64]) -> Option<()> {
-    let carrier = crate::brep::parse_carrier(payload, offset)?;
-    let end = match carrier {
-        crate::brep::Carrier::Curve(carrier) => carrier.end,
-        crate::brep::Carrier::Surface(carrier) => carrier.end,
-    };
+/// Write `values` as the trailing value fields of the fixed record at
+/// `offset`.
+fn patch_record_values(
+    payload: &mut [u8],
+    record_ends: &HashMap<usize, usize>,
+    offset: usize,
+    values: &[f64],
+) -> Option<()> {
+    let end = *record_ends.get(&offset)?;
     let start = end.checked_sub(values.len() * 8)?;
     for (index, value) in values.iter().enumerate() {
         payload

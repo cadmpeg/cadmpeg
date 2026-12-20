@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The parameters that the records of a Fusion design state (f3d.md §3.1).
 
+pub(crate) mod lex;
 mod order;
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -22,7 +23,7 @@ use crate::loss::F3dLossCode;
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionPresentationFrame,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::parameters::{DesignParameter, DesignParameterKind, DesignParameterOwner};
 
 /// Millimetres per Design length unit (the Design stream stores centimetres).
@@ -41,7 +42,7 @@ pub(crate) fn design_length_unit(unit: &str) -> bool {
     matches!(unit, "mm" | "cm" | "m" | "in" | "ft")
 }
 
-pub(super) fn design_angle_unit(unit: &str) -> bool {
+pub(crate) fn design_angle_unit(unit: &str) -> bool {
     matches!(unit, "deg" | "rad")
 }
 
@@ -148,6 +149,9 @@ pub(crate) struct Parameter {
     pub(crate) dependencies: Vec<ParameterId>,
     /// The source kind of a model parameter.
     pub(crate) role: Option<String>,
+    /// The Hole feature of the one Thread scope that names that Hole, where
+    /// that Thread scope lists the owner record.
+    pub(crate) hole: Option<FeatureId>,
     pub(crate) comment: Option<String>,
     pub(crate) driven: Option<Driven>,
 }
@@ -183,7 +187,7 @@ pub(crate) fn read(
             continue;
         };
         if let Some(ordinal) = inputs.ordinals.positions.get(&(stream, scope.record_index)) {
-            let feature = ids::neutral_feature_id(scope);
+            let feature = crate::record_ids::neutral_feature_id(scope);
             features.insert((stream, scope.record_index), feature.clone());
             feature_order.insert(feature, *ordinal);
         }
@@ -193,6 +197,7 @@ pub(crate) fn read(
             features.entry((stream, envelope)).or_insert(feature);
         }
     }
+    let hole_threads = hole_threads(inputs.scopes);
     let owners = inputs
         .owners
         .iter()
@@ -236,6 +241,10 @@ pub(crate) fn read(
             let bound = owner_record.and_then(|owner| {
                 Some((owner, features.get(&(stream, owner.scope_record_index()))?))
             });
+            let hole = owner_record
+                .and_then(|owner| hole_threads.get(&(stream, owner.scope_record_index())))
+                .and_then(|&hole| features.get(&(stream, hole)))
+                .cloned();
             let owner = match (record.owner_record_index(), bound) {
                 (_, Some((_, feature))) => Owner::Feature(feature.clone()),
                 (Some(index), None) => Owner::Unresolved(index),
@@ -253,7 +262,7 @@ pub(crate) fn read(
             let driven = record.driving() == Some(false)
                 || reading.is_some_and(|reading| reading.driven);
             Parameter {
-                id: ids::neutral_parameter_id(record),
+                id: crate::record_ids::neutral_parameter_id(record),
                 record: record.id.clone(),
                 owner,
                 ordinal: bound.map_or(record.source_ordinal, |(owner, _)| owner.local_ordinal()),
@@ -270,6 +279,7 @@ pub(crate) fn read(
                 dependencies: Vec::new(),
                 role: (record.kind() != DesignParameterKind::User)
                     .then(|| record.source_kind_str().to_owned()),
+                hole,
                 comment: record.comment().map(str::to_owned),
                 driven: driven.then(|| Driven {
                     measured: reading.and_then(|reading| reading.measured),
@@ -289,9 +299,55 @@ pub(crate) fn read(
     Ok(parameters)
 }
 
+/// The Hole record of each Thread scope whose stored form names a Hole scope
+/// of its stream that no other Thread scope names, by the stream and the
+/// Thread record. A stream with an undecoded Thread scope has none.
+fn hole_threads(scopes: &[DesignParameterScope]) -> HashMap<(&str, u32), u32> {
+    let holes = scopes
+        .iter()
+        .filter(|scope| scope.kind() == DesignFeatureKind::Hole)
+        .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
+        .collect::<HashSet<_>>();
+    let undecoded = scopes
+        .iter()
+        .filter(|scope| {
+            scope.kind() == DesignFeatureKind::Thread && scope.thread_construction().is_none()
+        })
+        .filter_map(|scope| native_stream(&scope.id))
+        .collect::<HashSet<_>>();
+    let mut named = HashMap::<(&str, u32), Vec<u32>>::new();
+    for thread in scopes {
+        let Some(stream) = native_stream(&thread.id).filter(|stream| !undecoded.contains(stream))
+        else {
+            continue;
+        };
+        let Some(hole) = thread
+            .thread_construction()
+            .and_then(|construction| construction.form.hole_reference())
+        else {
+            continue;
+        };
+        let hole = hole.value.get();
+        if holes.contains(&(stream, hole)) {
+            named
+                .entry((stream, hole))
+                .or_default()
+                .push(thread.record_index);
+        }
+    }
+    named
+        .into_iter()
+        .filter_map(|((stream, hole), threads)| match threads[..] {
+            [thread] => Some(((stream, thread), hole)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Bind the names in each expression. A name is that of a parameter of the
 /// same owner, else of the document, else of the one earlier feature that has
-/// a parameter of that name.
+/// a parameter of that name. A unique model name also binds without an
+/// earlier owner, but never across streams or past a shadowing ambiguity.
 fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u64>) {
     let mut document = HashMap::<(&str, &str), Option<usize>>::new();
     let mut local = HashMap::<(&str, &FeatureId, &str), Option<usize>>::new();
@@ -318,14 +374,18 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
             Owner::Unresolved(_) => {}
         }
     }
-    let precedes = |parameter: usize, consumer: &FeatureId| {
-        parameters[parameter]
+    let order = |index: usize| {
+        parameters[index]
             .owner
             .feature()
             .and_then(|owner| feature_order.get(owner))
-            .zip(feature_order.get(consumer))
-            .is_some_and(|(owner, consumer)| owner < consumer)
     };
+    for candidates in owned.values_mut() {
+        candidates.sort_unstable_by_key(|&index| {
+            let position = order(index);
+            (position.is_none(), position)
+        });
+    }
     let dependencies = parameters
         .iter()
         .map(|parameter| {
@@ -335,26 +395,33 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
             else {
                 return dependencies;
             };
+            let mut seen = HashSet::new();
             for name in expression_identifiers(&parameter.expression) {
-                let found = match parameter.owner.feature() {
-                    Some(consumer) => local
-                        .get(&(stream, consumer, name))
-                        .or_else(|| document.get(&(stream, name)))
-                        .copied()
-                        .unwrap_or_else(|| {
-                            let mut earlier = owned
-                                .get(&(stream, name))?
-                                .iter()
-                                .copied()
-                                .filter(|candidate| precedes(*candidate, consumer));
-                            earlier.next().filter(|_| earlier.next().is_none())
-                        }),
-                    None => document.get(&(stream, name)).copied().flatten(),
-                };
+                if !seen.insert(name) {
+                    continue;
+                }
+                let owner = parameter.owner.feature();
+                let found = owner
+                    .and_then(|consumer| local.get(&(stream, consumer, name)))
+                    .or_else(|| document.get(&(stream, name)))
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let candidates = owned.get(&(stream, name))?;
+                        let first = *candidates.first()?;
+                        if let Some(&second) = candidates.get(1) {
+                            let consumer = feature_order.get(owner?)?;
+                            if order(first)? >= consumer
+                                || order(second).is_some_and(|at| at < consumer)
+                            {
+                                return None;
+                            }
+                        }
+                        Some(first)
+                    });
                 let Some(found) = found.map(|found| &parameters[found].id) else {
                     continue;
                 };
-                if found != &parameter.id && !dependencies.contains(found) {
+                if found != &parameter.id {
                     dependencies.push(found.clone());
                 }
             }
@@ -367,47 +434,5 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
 }
 
 pub(crate) fn expression_identifiers(expression: &str) -> impl Iterator<Item = &str> {
-    let identifier_character = |character: char| {
-        character.is_alphanumeric() || matches!(character, '_' | '"' | '$' | '°' | 'µ')
-    };
-    let mut start = None;
-    let mut characters = expression
-        .char_indices()
-        .chain(std::iter::once((expression.len(), '\0')));
-    std::iter::from_fn(move || {
-        for (offset, character) in characters.by_ref() {
-            if identifier_character(character) {
-                start.get_or_insert(offset);
-                continue;
-            }
-            let Some(token_start) = start.take() else {
-                continue;
-            };
-            let token = &expression[token_start..offset];
-            if !token
-                .chars()
-                .next()
-                .is_some_and(|character| character.is_alphabetic() || character == '_')
-            {
-                continue;
-            }
-            let next = expression[offset..]
-                .chars()
-                .find(|character| !character.is_whitespace());
-            if next == Some('(') {
-                continue;
-            }
-            let previous = expression[..token_start]
-                .chars()
-                .rev()
-                .find(|character| !character.is_whitespace());
-            if matches!(token, "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad")
-                && previous.is_some_and(|character| character.is_ascii_digit() || character == ')')
-            {
-                continue;
-            }
-            return Some(token);
-        }
-        None
-    })
+    lex::lex(expression).filter_map(|(_, word, kind)| (kind == lex::Kind::Name).then_some(word))
 }

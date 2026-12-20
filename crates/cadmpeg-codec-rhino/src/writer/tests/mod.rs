@@ -13,6 +13,7 @@ use cadmpeg_ir::math::Point3;
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
 mod analytic_pcurves;
+mod assemblies_materials_meshes;
 mod cages;
 mod computed_values;
 mod coverage;
@@ -26,7 +27,9 @@ mod open_edge_ranges;
 mod partial;
 mod planar;
 mod reported_writes;
+mod ring_bands;
 mod schedule;
+mod seam_periods;
 mod targets;
 
 #[test]

@@ -31,7 +31,11 @@ pub(crate) struct UfrxDocument<'a> {
     pub(crate) section_versions: Vec<u16>,
     pub(crate) original_file_name: String,
     pub(crate) caption: String,
+    pub(crate) extended_lod_table_entries: usize,
     pub(crate) representation: Option<UfrxRepresentationState>,
+    /// The active design-view name of a schema that stores no design-view
+    /// list beside it.
+    pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelState<'a>>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetail>,
     pub(crate) references: Vec<InventorExternalReference>,
@@ -71,6 +75,7 @@ pub(crate) struct UfrxOccurrence<'a> {
     pub(crate) header_value: u32,
     pub(crate) title: Option<String>,
     pub(crate) header_padding_words: u8,
+    pub(crate) header_name: Option<String>,
     /// First-section property `0x03`: the referenced document's identifier.
     pub(crate) prototype_document_id: Option<[u8; 16]>,
     /// First-section property `0x05`: the referenced file's name stem.
@@ -185,7 +190,20 @@ pub(crate) struct InventorExternalReference {
     pub(crate) occurrence_count: u32,
     pub(crate) version: u32,
     pub(crate) flags: u32,
+    /// The family-table row of a reference entry that names a family member.
+    pub(crate) member: Option<InventorFamilyMember>,
 }
+
+/// The trailer of an external-reference entry that names a family member.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InventorFamilyMember {
+    /// The member's row in the family table.
+    pub(crate) row: String,
+    pub(crate) value: u32,
+}
+
+/// The external-reference flag bit that marks an entry as a family member.
+const FAMILY_MEMBER_FLAG: u32 = 0x20;
 
 #[derive(Debug)]
 pub(crate) struct InventorEmbeddedReference<'a> {
@@ -290,11 +308,13 @@ fn parse_stream_grammar<'a>(
     cursor.u32("database revision state")?;
     cursor.take(16, "internal document id")?;
     let original_file_name = cursor.utf16(ctx, "original file name", 65_536)?;
-    cursor.u16("original file-name state")?;
+    let file_name_state = cursor.u16("original file-name state")?;
 
-    // At header section version 17 each table entry carries a model-state id,
-    // and the header pairs and active LOD state are absent.
-    let model_state_toc = section_versions[2] == 17;
+    let extended_lod_table = schema == 15
+        && matches!(document_kind, DocumentKind::Assembly)
+        && section_versions[2] == 16
+        && file_name_state == 0x0100;
+    let model_state_toc = section_versions[2] == 17 || extended_lod_table;
     let lod_toc_count = cursor.count32("LOD table count", 65_536)?;
     for _ in 0..lod_toc_count {
         cursor.u16("LOD entry kind")?;
@@ -319,10 +339,7 @@ fn parse_stream_grammar<'a>(
     if schema == 15 {
         match document_kind {
             DocumentKind::Assembly | DocumentKind::Part => {}
-            DocumentKind::Drawing
-            | DocumentKind::Presentation
-            | DocumentKind::Mixed
-            | DocumentKind::Unknown => {
+            DocumentKind::Mixed | DocumentKind::Unknown => {
                 return Err(CodecError::NotImplemented(format!(
                     "UFRxDoc schema 15 {} header is not implemented",
                     document_kind.label()
@@ -330,6 +347,7 @@ fn parse_stream_grammar<'a>(
             }
         }
     }
+    let mut legacy_active_design_view = None;
     let representation = if schema == 15 {
         let prefix = cursor.u16("representation prefix")?;
         let mut design_views = Vec::new();
@@ -354,7 +372,7 @@ fn parse_stream_grammar<'a>(
         })
     } else {
         if section_versions[2] >= 12 {
-            cursor.utf16(ctx, "active design view", 65_536)?;
+            legacy_active_design_view = Some(cursor.utf16(ctx, "active design view", 65_536)?);
         }
         if section_versions[2] >= 7 {
             cursor.take(4, "secondary active LOD state")?;
@@ -364,7 +382,9 @@ fn parse_stream_grammar<'a>(
     };
     cursor.u32("header state 0")?;
     cursor.u16("header state 1")?;
-    if schema == 15 {
+    let state_extension = section_versions[2] >= 16
+        || (section_versions[2] == 15 && save_year(save_version[2]) >= 2023);
+    if schema == 15 && state_extension {
         cursor.u32("header state 1 extension")?;
     }
     let invariant = cursor.u16("header invariant")?;
@@ -386,7 +406,11 @@ fn parse_stream_grammar<'a>(
                 ctx,
                 source,
                 &mut cursor,
-                lod_count,
+                if model_state_toc {
+                    lod_count.min(1)
+                } else {
+                    lod_count
+                },
                 section_versions[2],
                 matches!(document_kind, DocumentKind::Assembly),
             )?,
@@ -395,7 +419,7 @@ fn parse_stream_grammar<'a>(
     } else {
         (
             Vec::new(),
-            parse_levels_of_detail(ctx, &mut cursor, lod_count)?,
+            parse_levels_of_detail(ctx, &mut cursor, lod_count, schema)?,
         )
     };
 
@@ -430,6 +454,18 @@ fn parse_stream_grammar<'a>(
         ];
         let document_id = cursor.array("referenced document id")?;
         let database_id = cursor.array("referenced database id")?;
+        let reference_id = cursor.u32("reference id")?;
+        let occurrence_count = cursor.u32("reference occurrence count")?;
+        let version = cursor.u32("reference version")?;
+        let flags = cursor.u32("reference flags")?;
+        let member = if flags & FAMILY_MEMBER_FLAG != 0 {
+            Some(InventorFamilyMember {
+                row: cursor.utf16(ctx, "family member row", 65_536)?,
+                value: cursor.u32("family member value")?,
+            })
+        } else {
+            None
+        };
         references.push(InventorExternalReference {
             path,
             library_id,
@@ -439,10 +475,11 @@ fn parse_stream_grammar<'a>(
             state,
             document_id,
             database_id,
-            reference_id: cursor.u32("reference id")?,
-            occurrence_count: cursor.u32("reference occurrence count")?,
-            version: cursor.u32("reference version")?,
-            flags: cursor.u32("reference flags")?,
+            reference_id,
+            occurrence_count,
+            version,
+            flags,
+            member,
         });
     }
     if section_versions[4] >= 2 && cursor.u8("external-reference terminator")? != 0 {
@@ -476,7 +513,9 @@ fn parse_stream_grammar<'a>(
         section_versions,
         original_file_name,
         caption,
+        extended_lod_table_entries: if extended_lod_table { lod_toc_count } else { 0 },
         representation,
+        legacy_active_design_view,
         model_states,
         levels_of_detail,
         references,
@@ -558,16 +597,54 @@ fn parse_occurrences<'a>(
 ) -> Result<OccurrenceTable<'a>, CodecError> {
     let count = cursor.count32("occurrence count", 1_000_000)?;
     let mut occurrences = Vec::new();
-    let table_state = cursor.u32("occurrence table reserved value")?;
-    if save_year < 2026 || table_state > 1 {
-        require_u32(table_state, 0, "occurrence table reserved value")?;
+    // Before section version 28 the word after the count is the first block's
+    // kind, and each later block repeats it. The reserved word exists only
+    // from section version 28.
+    if section_version >= 28 {
+        let table_state = cursor.u32("occurrence table reserved value")?;
+        if save_year < 2026 || table_state > 1 {
+            require_u32(table_state, 0, "occurrence table reserved value")?;
+        }
     }
     let mut stop = None;
-    for index in 0..count {
+    let mut index = 0;
+    while index < count {
         let checkpoint = cursor.view;
         let start = cursor.position();
-        match parse_occurrence_record(ctx, source, cursor, section_version, save_year, schema) {
-            Ok(occurrence) => occurrences.push(occurrence),
+        let read = parse_occurrence_record(ctx, source, cursor, section_version, save_year, schema)
+            .and_then(|(occurrence, name_error)| match name_error {
+                // A trailer that also matched a name block's fixed words is the
+                // trailer only when another record follows it.
+                Some(name_error)
+                    if index + 1 < count
+                        && !record_follows(
+                            ctx,
+                            source,
+                            cursor,
+                            section_version,
+                            save_year,
+                            schema,
+                        )? =>
+                {
+                    Err(name_error)
+                }
+                _ => Ok(occurrence),
+            });
+        match read {
+            Ok(occurrence) => {
+                index += 1 + usize::from(occurrence.header_name.is_some());
+                if index > count {
+                    cursor.view = checkpoint;
+                    stop = Some(UfrxOccurrenceStop {
+                        index: index - 1,
+                        count,
+                        offset: start,
+                        detail: "UFRxDoc occurrence name block exceeds the occurrence count".into(),
+                    });
+                    break;
+                }
+                occurrences.push(occurrence);
+            }
             Err(error) => {
                 let detail = crate::issue_detail(error)?;
                 cursor.view = checkpoint;
@@ -584,6 +661,137 @@ fn parse_occurrences<'a>(
     Ok(OccurrenceTable { occurrences, stop })
 }
 
+/// Whether an occurrence record parses at the cursor. The cursor does not move.
+fn record_follows(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    cursor: &mut Cursor<'_>,
+    section_version: u16,
+    save_year: u16,
+    schema: u16,
+) -> Result<bool, CodecError> {
+    let checkpoint = cursor.view;
+    let read = parse_occurrence_record(ctx, source, cursor, section_version, save_year, schema);
+    cursor.view = checkpoint;
+    match read {
+        Ok(_) => Ok(true),
+        Err(error) => crate::issue_detail(error).map(|_| false),
+    }
+}
+
+struct ExtendedHeader {
+    padding_words: u8,
+    state: [u32; 3],
+}
+
+fn parse_extended_header(
+    cursor: &mut Cursor<'_>,
+    save_year: u16,
+) -> Result<ExtendedHeader, CodecError> {
+    let mut padding_words = 0_u8;
+    while cursor.peek_u16("occurrence extended-header padding")? == 0 {
+        if padding_words == 8 {
+            return Err(CodecError::Malformed(
+                "UFRxDoc occurrence extended-header padding exceeds eight words".into(),
+            ));
+        }
+        cursor.u16("occurrence extended-header padding")?;
+        padding_words += 1;
+    }
+    let marker_offset = cursor.position();
+    let marker = cursor.u16("occurrence extended-header marker")?;
+    if marker != 0x2080 {
+        return Err(CodecError::malformed(format_args!(
+            "UFRxDoc occurrence extended-header marker at offset {marker_offset} is {marker:#06x}, expected 0x2080"
+        )));
+    }
+    let first_state_mask = if save_year >= 2026 { !2 } else { !0 };
+    let state = [
+        cursor.u32("occurrence extended-header state")?,
+        cursor.u32("occurrence extended-header state")?,
+        cursor.u32("occurrence extended-header state")?,
+    ];
+    require_u32(
+        state[0] & first_state_mask,
+        0,
+        "occurrence extended-header state",
+    )?;
+    if state[1] > 1 {
+        return Err(CodecError::malformed(format_args!(
+            "UFRxDoc occurrence extended-header state is {:#010x}, expected 0x00000000 or 0x00000001",
+            state[1]
+        )));
+    }
+    require_u32(state[2], 0, "occurrence extended-header state")?;
+    Ok(ExtendedHeader {
+        padding_words,
+        state,
+    })
+}
+
+fn parse_short_occurrence_header(
+    cursor: &mut Cursor<'_>,
+    section_version: u16,
+) -> Result<(), CodecError> {
+    require_u32(
+        cursor.u32("occurrence header state")?,
+        0,
+        "occurrence header state",
+    )?;
+    require_u32(
+        u32::from(cursor.u8("occurrence header marker")?),
+        1,
+        "occurrence header marker",
+    )?;
+    if section_version >= 20 {
+        let flag = cursor.u8("occurrence header flag")?;
+        if flag > 1 {
+            return Err(CodecError::malformed(format_args!(
+                "UFRxDoc occurrence header flag is {flag:#04x}, expected 0x00 or 0x01"
+            )));
+        }
+    }
+    if section_version >= 21 {
+        require_u32(
+            u32::from(cursor.u8("occurrence header state")?),
+            0,
+            "occurrence header state",
+        )?;
+    }
+    Ok(())
+}
+
+/// Property sections, the link list, and the zero tail of a block from before
+/// section version 28. The block has no export section.
+fn parse_short_occurrence_body(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+    section_version: u16,
+    reference_id: u32,
+    join: &mut OccurrenceJoinProperties,
+) -> Result<(), CodecError> {
+    if reference_id != 0 {
+        parse_occurrence_section(ctx, cursor, Some(join))?;
+        parse_occurrence_section(ctx, cursor, None)?;
+    }
+    parse_occurrence_settings(ctx, cursor)?;
+    require_u32(
+        cursor.u32("occurrence block trailer")?,
+        0,
+        "occurrence block trailer",
+    )?;
+    // The member has no settled role.
+    let _member = cursor.u32("occurrence block member")?;
+    let end_len = if section_version < 20 { 2 } else { 3 };
+    let end = cursor.take(end_len, "occurrence block end")?;
+    if end.iter().any(|byte| *byte != 0) {
+        return Err(CodecError::Malformed(
+            "UFRxDoc occurrence block end is nonzero".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn parse_occurrence_record<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
@@ -591,84 +799,188 @@ fn parse_occurrence_record<'a>(
     section_version: u16,
     save_year: u16,
     schema: u16,
-) -> Result<UfrxOccurrence<'a>, CodecError> {
+) -> Result<(UfrxOccurrence<'a>, Option<CodecError>), CodecError> {
     let start = cursor.position();
+    if section_version < 28 {
+        require_u32(
+            cursor.u32("occurrence block kind")?,
+            0,
+            "occurrence block kind",
+        )?;
+    }
     let reference_id = cursor.u32("occurrence reference id")?;
-    let occurrence_id = cursor.u32("occurrence id")?;
+    let header_id = cursor.u32("occurrence id")?;
     let occurrence_key = cursor.u32("occurrence key")?;
     let header_value = cursor.u32("occurrence header value")?;
-    let title_count = cursor.count32("occurrence title marker", 65_536)?;
+    let title_count = cursor.count32("occurrence title", 65_536)?;
     let title = if title_count == 0 {
         None
-    } else if section_version >= 28 && save_year < 2026 {
-        Some(cursor.utf16(ctx, "occurrence title", 65_536)?)
     } else {
         Some(cursor.utf16_counted(ctx, "occurrence title", title_count)?)
     };
+    let mut header_name = None;
+    let mut closed_without_sections = false;
+    let mut name_block_error = None;
     let header_padding_words = if section_version >= 28 {
-        let mut padding_words = 0_u8;
-        while cursor.peek_u16("occurrence extended-header padding")? == 0 {
-            if padding_words == 8 {
-                return Err(CodecError::Malformed(
-                    "UFRxDoc occurrence extended-header padding exceeds eight words".into(),
-                ));
+        let mut header = parse_extended_header(cursor, save_year)?;
+        if header.state[1] == 0 {
+            let checkpoint = cursor.view;
+            // A name block is followed by an extended header whose second
+            // state word is 1. Other bytes can be the no-section trailer, whose
+            // prefix also reads as a name block's first words.
+            match parse_name_block(ctx, cursor).and_then(|name| {
+                let next = parse_extended_header(cursor, save_year)?;
+                Ok((name, next))
+            }) {
+                Ok((name, next)) if next.state[1] == 1 => {
+                    header_name = Some(name);
+                    header = next;
+                }
+                read => {
+                    let name_error = read.err().unwrap_or_else(|| {
+                        CodecError::Malformed(
+                            "UFRxDoc occurrence name block is followed by a second name block"
+                                .into(),
+                        )
+                    });
+                    cursor.view = checkpoint;
+                    let matched_prefix = name_block_matches_through_state_words(cursor);
+                    cursor.view = checkpoint;
+                    if parse_no_section_trailer(ctx, cursor).is_err() {
+                        return Err(name_error);
+                    }
+                    closed_without_sections = true;
+                    if matched_prefix {
+                        name_block_error = Some(name_error);
+                    }
+                }
             }
-            cursor.u16("occurrence extended-header padding")?;
-            padding_words += 1;
         }
-        let marker_offset = cursor.position();
-        let marker = cursor.u16("occurrence extended-header marker")?;
-        if marker != 0x2080 {
-            return Err(CodecError::malformed(format_args!(
-                "UFRxDoc occurrence extended-header marker at offset {marker_offset} is {marker:#06x}, expected 0x2080"
-            )));
-        }
-        let first_state_mask = if save_year >= 2026 { !2 } else { !0 };
-        require_u32(
-            cursor.u32("occurrence extended-header state")? & first_state_mask,
-            0,
-            "occurrence extended-header state",
-        )?;
-        require_u32(
-            cursor.u32("occurrence extended-header state")?,
-            1,
-            "occurrence extended-header state",
-        )?;
-        require_u32(
-            cursor.u32("occurrence extended-header state")?,
-            0,
-            "occurrence extended-header state",
-        )?;
-        padding_words
+        header.padding_words
     } else {
-        cursor.take(5, "occurrence header state")?;
-        if section_version >= 20 {
-            cursor.u8("occurrence header state")?;
-        }
-        if section_version >= 21 {
-            cursor.u8("occurrence header state")?;
-        }
+        parse_short_occurrence_header(cursor, section_version)?;
         0
     };
+    let occurrence_id = if header_name.is_some() {
+        header_id.checked_add(1).ok_or_else(|| {
+            CodecError::Malformed("UFRxDoc occurrence name block id overflows".into())
+        })?
+    } else {
+        header_id
+    };
     let mut join = OccurrenceJoinProperties::default();
-    parse_occurrence_section(ctx, cursor, Some(&mut join))?;
-    parse_occurrence_section(ctx, cursor, None)?;
-    parse_occurrence_settings(ctx, cursor)?;
-    parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
+    if section_version < 28 {
+        parse_short_occurrence_body(ctx, cursor, section_version, reference_id, &mut join)?;
+    } else if !closed_without_sections {
+        parse_occurrence_section(ctx, cursor, Some(&mut join))?;
+        parse_occurrence_section(ctx, cursor, None)?;
+        parse_occurrence_settings(ctx, cursor)?;
+        parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
+    }
     let record = source
         .child(source.start() + start, source.start() + cursor.position())
         .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
-    Ok(UfrxOccurrence {
+    let occurrence = UfrxOccurrence {
         reference_id,
         occurrence_id,
         occurrence_key,
         header_value,
         title,
         header_padding_words,
+        header_name,
         prototype_document_id: join.document_id.into_value(),
         component_name: join.component_name.into_value(),
         source: record,
-    })
+    };
+    Ok((occurrence, name_block_error))
+}
+
+/// Whether the following bytes match a name block through its `1, 2, 2, 1`
+/// state words.
+fn name_block_matches_through_state_words(cursor: &mut Cursor<'_>) -> bool {
+    let zero_u16 =
+        |cursor: &mut Cursor<'_>| cursor.u16("occurrence name block padding").ok() == Some(0);
+    let word = |cursor: &mut Cursor<'_>, expected| {
+        cursor.u32("occurrence name block state").ok() == Some(expected)
+    };
+    (0..3).all(|_| zero_u16(cursor))
+        && word(cursor, u32::MAX)
+        && word(cursor, 0)
+        && word(cursor, 0)
+        && cursor.u8("occurrence name block state").ok() == Some(0)
+        && [1, 2, 2, 1]
+            .into_iter()
+            .all(|expected| word(cursor, expected))
+}
+
+/// The name block between the two extended headers of one record.
+fn parse_name_block(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<String, CodecError> {
+    for _ in 0..3 {
+        require_u32(
+            u32::from(cursor.u16("occurrence name block padding")?),
+            0,
+            "occurrence name block padding",
+        )?;
+    }
+    require_u32(
+        cursor.u32("occurrence name block marker")?,
+        u32::MAX,
+        "occurrence name block marker",
+    )?;
+    require_u32(
+        cursor.u32("occurrence name block state")?,
+        0,
+        "occurrence name block state",
+    )?;
+    require_u32(
+        cursor.u32("occurrence name block state")?,
+        0,
+        "occurrence name block state",
+    )?;
+    require_u32(
+        u32::from(cursor.u8("occurrence name block state")?),
+        0,
+        "occurrence name block state",
+    )?;
+    for expected in [1, 2, 2, 1] {
+        require_u32(
+            cursor.u32("occurrence name block state")?,
+            expected,
+            "occurrence name block state",
+        )?;
+    }
+    let units = cursor.count32("occurrence name block length", 65_536)?;
+    cursor.utf16_counted(ctx, "occurrence name block", units)
+}
+
+/// The record ending that replaces the property sections when the extended
+/// header's second state word is 0 and the following bytes are not a name block.
+fn parse_no_section_trailer(
+    ctx: &DecodeContext<'_>,
+    cursor: &mut Cursor<'_>,
+) -> Result<(), CodecError> {
+    let _member = cursor.u32("occurrence trailer member")?;
+    require_u32(
+        u32::from(cursor.u16("occurrence trailer padding")?),
+        0,
+        "occurrence trailer padding",
+    )?;
+    require_u32(
+        cursor.u32("occurrence trailer marker")?,
+        u32::MAX,
+        "occurrence trailer marker",
+    )?;
+    // The text has no settled role. Reading it fixes the record boundary.
+    let _text = cursor.utf16(ctx, "occurrence trailer text", 65_536)?;
+    require_u32(
+        u32::from(cursor.u8("occurrence trailer end")?),
+        0,
+        "occurrence trailer end",
+    )?;
+    Ok(())
 }
 
 fn parse_occurrence_section(
@@ -717,7 +1029,7 @@ fn parse_occurrence_export(
     reference_id: u32,
 ) -> Result<(), CodecError> {
     cursor.take(10, "occurrence export state")?;
-    if (2015..2025).contains(&save_year) {
+    if (2015..2022).contains(&save_year) {
         cursor.u8("occurrence export padding")?;
     }
     let count = cursor.peek_u32("occurrence export count")?;
@@ -756,7 +1068,7 @@ fn parse_occurrence_export(
     } else {
         cursor.u32("occurrence export empty state")?;
     }
-    if save_year >= 2025 {
+    if save_year >= 2022 {
         cursor.u8("occurrence export padding")?;
         cursor.u32("occurrence export trailer")?;
         if save_year >= 2026 && reference_id == 0 {
@@ -912,15 +1224,14 @@ fn parse_model_states<'a>(
             let tag = cursor.u8("model-state parameter tag")?;
             let kind = cursor.u16("model-state parameter kind")?;
             let state = cursor.u16("model-state parameter state")?;
-            // Version 17 tag-1 entries name a member and carry no value.
-            let value = match (version_17, tag) {
-                (false, _) => cursor.utf16(ctx, "model-state parameter value", 65_536)?,
-                (true, 1) => String::new(),
-                (true, tag) => {
+            let value = match (header_section_version, tag) {
+                (16..=18, 1) => String::new(),
+                (17, tag) => {
                     return Err(CodecError::NotImplemented(format!(
                         "UFRxDoc version 17 model-state parameter tag {tag} is not implemented"
                     )));
                 }
+                _ => cursor.utf16(ctx, "model-state parameter value", 65_536)?,
             };
             parameters.push(UfrxModelStateParameter {
                 name,
@@ -957,7 +1268,10 @@ fn parse_levels_of_detail(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
     count: usize,
+    schema: u16,
 ) -> Result<Vec<UfrxLevelOfDetail>, CodecError> {
+    // Schema 11 stores neither the member trailer nor the record terminator.
+    let stores_framing_bytes = schema != 11;
     let mut levels = Vec::new();
     for _ in 0..count {
         let prefix = cursor.u8("level-of-detail prefix")?;
@@ -970,7 +1284,8 @@ fn parse_levels_of_detail(
         let mut members = Vec::new();
         for _ in 0..member_count {
             let occurrence = cursor.utf16(ctx, "level-of-detail occurrence", 65_536)?;
-            let kind = match cursor.u8("level-of-detail member kind")? {
+            let kind_byte = cursor.u8("level-of-detail member kind")?;
+            let kind = match kind_byte {
                 1 => UfrxLevelOfDetailMemberKind::Listed,
                 2 => UfrxLevelOfDetailMemberKind::Nested {
                     state: [
@@ -985,14 +1300,14 @@ fn parse_levels_of_detail(
                     )));
                 }
             };
-            if cursor.u8("level-of-detail member trailer")? != 0 {
+            if stores_framing_bytes && cursor.u8("level-of-detail member trailer")? != 0 {
                 return Err(CodecError::Malformed(
                     "UFRxDoc level-of-detail member trailer is nonzero".into(),
                 ));
             }
             members.push(UfrxLevelOfDetailMember { occurrence, kind });
         }
-        if cursor.u8("level-of-detail terminator")? != 0 {
+        if stores_framing_bytes && cursor.u8("level-of-detail terminator")? != 0 {
             return Err(CodecError::Malformed(
                 "UFRxDoc level-of-detail terminator is nonzero".into(),
             ));
@@ -1155,8 +1470,9 @@ mod tests {
 
     use super::{
         parse_embedded_references, parse_occurrence_item_value, parse_occurrence_value,
-        parse_occurrences, parse_schema_table, parse_stream, Cursor, UfrxLevelOfDetail,
-        UfrxLevelOfDetailMember, UfrxLevelOfDetailMemberKind, UfrxState,
+        parse_occurrences, parse_schema_table, parse_stream, Cursor, OccurrenceTable,
+        UfrxLevelOfDetail, UfrxLevelOfDetailMember, UfrxLevelOfDetailMemberKind,
+        UfrxOccurrenceStop, UfrxState,
     };
     use crate::rse::DocumentKind;
     use crate::test_support::truncation::{displayed_truncation, located_truncation};
@@ -1242,46 +1558,48 @@ mod tests {
 
     #[test]
     fn pre_schema_15_levels_of_detail_are_framed() {
-        let bytes = with_levels_of_detail(11, &level_of_detail_records(1));
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic UFRxDoc fits policy");
-        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
-            .expect("levels of detail frame");
-        assert_eq!(
-            document.levels_of_detail,
-            vec![
-                UfrxLevelOfDetail {
-                    prefix: 2,
-                    name: "Reduced".into(),
-                    state: [2, 1],
-                    members: vec![
-                        UfrxLevelOfDetailMember {
-                            occurrence: "20".into(),
-                            kind: UfrxLevelOfDetailMemberKind::Listed,
+        let expected = vec![
+            UfrxLevelOfDetail {
+                prefix: 2,
+                name: "Reduced".into(),
+                state: [2, 1],
+                members: vec![
+                    UfrxLevelOfDetailMember {
+                        occurrence: "20".into(),
+                        kind: UfrxLevelOfDetailMemberKind::Listed,
+                    },
+                    UfrxLevelOfDetailMember {
+                        occurrence: "21".into(),
+                        kind: UfrxLevelOfDetailMemberKind::Nested {
+                            state: [2, 0],
+                            level_of_detail: "Master".into(),
                         },
-                        UfrxLevelOfDetailMember {
-                            occurrence: "21".into(),
-                            kind: UfrxLevelOfDetailMemberKind::Nested {
-                                state: [2, 0],
-                                level_of_detail: "Master".into(),
-                            },
-                        },
-                    ],
-                },
-                UfrxLevelOfDetail {
-                    prefix: 2,
-                    name: "Empty".into(),
-                    state: [3, 1],
-                    members: vec![],
-                },
-            ]
-        );
-        assert_eq!(document.references.len(), 1);
-        assert_eq!(document.occurrences.len(), 1);
-        assert_eq!(document.unparsed_tail.window(), b"tail");
+                    },
+                ],
+            },
+            UfrxLevelOfDetail {
+                prefix: 2,
+                name: "Empty".into(),
+                state: [3, 1],
+                members: vec![],
+            },
+        ];
+        for (schema, framed) in [(11_u16, false), (12, true)] {
+            let bytes = with_levels_of_detail(schema, &level_of_detail_records(1, framed));
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("levels of detail frame");
+            assert_eq!(document.schema, schema);
+            assert_eq!(document.levels_of_detail, expected);
+            assert_eq!(document.references.len(), 1);
+            assert_eq!(document.occurrences.len(), 1);
+            assert_eq!(document.unparsed_tail.window(), b"tail");
+        }
 
-        let bytes = with_levels_of_detail(11, &level_of_detail_records(9));
+        let bytes = with_levels_of_detail(11, &level_of_detail_records(9, false));
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic UFRxDoc fits policy");
@@ -1291,8 +1609,93 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn model_state_member_parameters_have_no_value() {
+        for version in [16, 17, 18] {
+            let mut bytes = vec![0];
+            push_utf16(&mut bytes, "Primary");
+            push_u16(&mut bytes, 2);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 1);
+            push_utf16(&mut bytes, "20");
+            bytes.push(1);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            let suffix_len = if version == 16 { 77 } else { 81 };
+            bytes.extend(std::iter::repeat_n(0, suffix_len));
+            push_u32(&mut bytes, 3);
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let mut cursor = Cursor::new(root);
+            let states = super::parse_model_states(&ctx, root, &mut cursor, 1, version, true)
+                .expect("member parameter frames");
+            assert_eq!(states.len(), 1);
+            assert_eq!(states[0].parameters.len(), 1);
+            assert_eq!(states[0].parameters[0].name, "20");
+            assert_eq!(states[0].parameters[0].value, "");
+            assert_eq!(states[0].parameters[0].trailer, 0);
+            assert_eq!(states[0].suffix.window(), vec![0; suffix_len]);
+            assert_eq!(cursor.u32("external-reference count").unwrap(), 3);
+            assert_eq!(cursor.position(), bytes.len());
+        }
+    }
+
+    #[test]
+    fn levels_of_detail_reject_nonzero_record_terminator() {
+        for terminator in [1, 2, 255] {
+            let mut records = Vec::new();
+            push_u32(&mut records, 1);
+            records.push(2);
+            push_utf16(&mut records, "Reduced");
+            push_u16(&mut records, 2);
+            push_u16(&mut records, 1);
+            push_u32(&mut records, 0);
+            records.push(terminator);
+            assert_level_of_detail_malformed(&records, "level-of-detail terminator is nonzero");
+        }
+    }
+
+    #[test]
+    fn levels_of_detail_reject_nonzero_member_trailer() {
+        for kind in [1, 2] {
+            let mut records = Vec::new();
+            push_u32(&mut records, 1);
+            records.push(2);
+            push_utf16(&mut records, "Reduced");
+            push_u16(&mut records, 2);
+            push_u16(&mut records, 1);
+            push_u32(&mut records, 1);
+            push_utf16(&mut records, "20");
+            records.push(kind);
+            if kind == 2 {
+                push_u16(&mut records, 2);
+                push_u16(&mut records, 0);
+                push_utf16(&mut records, "Master");
+            }
+            records.push(1);
+            records.push(0);
+            assert_level_of_detail_malformed(&records, "level-of-detail member trailer is nonzero");
+        }
+    }
+
+    fn assert_level_of_detail_malformed(records: &[u8], expected: &str) {
+        let bytes = with_levels_of_detail(12, records);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        assert!(matches!(
+            parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly),
+            Err(CodecError::Malformed(detail)) if detail.contains(expected)
+        ));
+    }
+
     /// Two level-of-detail records whose first member uses `first_kind`.
-    fn level_of_detail_records(first_kind: u8) -> Vec<u8> {
+    /// `framed` stores the zero byte after each member and after each record.
+    fn level_of_detail_records(first_kind: u8, framed: bool) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 2);
         bytes.push(2);
@@ -1302,27 +1705,41 @@ mod tests {
         push_u32(&mut bytes, 2);
         push_utf16(&mut bytes, "20");
         bytes.push(first_kind);
-        bytes.push(0);
+        if framed {
+            bytes.push(0);
+        }
         push_utf16(&mut bytes, "21");
         bytes.push(2);
         push_u16(&mut bytes, 2);
         push_u16(&mut bytes, 0);
         push_utf16(&mut bytes, "Master");
-        bytes.push(0);
-        bytes.push(0);
+        if framed {
+            bytes.push(0);
+            bytes.push(0);
+        }
         bytes.push(2);
         push_utf16(&mut bytes, "Empty");
         push_u16(&mut bytes, 3);
         push_u16(&mut bytes, 1);
         push_u32(&mut bytes, 0);
-        bytes.push(0);
+        if framed {
+            bytes.push(0);
+        }
         bytes
     }
 
     /// Replaces the empty LOD count of a pre-schema-15 fixture with `records`.
     fn with_levels_of_detail(schema: u16, records: &[u8]) -> Vec<u8> {
-        let (mut bytes, invariant_offset) = fixture(schema);
-        let lod_count_offset = invariant_offset + 2 + 4 + 4;
+        with_levels_of_detail_at(schema, if schema == 15 { 16 } else { 12 }, records)
+    }
+
+    fn with_levels_of_detail_at(schema: u16, header_version: u16, records: &[u8]) -> Vec<u8> {
+        let (mut bytes, invariant_offset) =
+            fixture_with_header_version(schema, header_version, true);
+        let mut lod_count_offset = invariant_offset + 2 + 4 + 4;
+        if header_version >= 13 {
+            lod_count_offset += 32;
+        }
         bytes.splice(
             lod_count_offset..lod_count_offset + 4,
             records.iter().copied(),
@@ -1375,80 +1792,115 @@ mod tests {
 
     #[test]
     fn header_section_version_17_frames_model_state_ids_and_primary_record() {
-        let mut bytes = Vec::new();
-        push_u16(&mut bytes, 15);
-        push_u16(&mut bytes, 27);
-        for value in [
-            31, 19, 17, 18, 1, 2, 4, 2, 1, 3, 1, 2, 6, 2, 2, 5, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0,
-        ] {
-            push_u16(&mut bytes, value);
-        }
-        bytes.extend_from_slice(&[0; 32]);
-        push_utf16(&mut bytes, "comment");
-        bytes.extend_from_slice(&[0; 32]);
-        bytes.extend_from_slice(&[0x10; 16]);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0x20; 16]);
-        push_utf16(&mut bytes, "synthetic.iam");
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, 2);
-        for (kind, name, id) in [(2, "", ""), (0, "State1", "xAaaa")] {
-            push_u16(&mut bytes, kind);
+        for (header_version, file_state, suffix_len) in [(16, 0x0100, 77), (17, 0, 81)] {
+            let mut bytes = Vec::new();
+            push_u16(&mut bytes, 15);
+            push_u16(&mut bytes, 27);
+            for value in [
+                31,
+                19,
+                header_version,
+                18,
+                1,
+                2,
+                4,
+                2,
+                1,
+                3,
+                1,
+                2,
+                6,
+                2,
+                2,
+                5,
+                0,
+                1,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ] {
+                push_u16(&mut bytes, value);
+            }
+            bytes.extend_from_slice(&[0; 32]);
+            push_utf16(&mut bytes, "comment");
+            bytes.extend_from_slice(&[0; 32]);
+            bytes.extend_from_slice(&[0x10; 16]);
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(&[0x20; 16]);
+            push_utf16(&mut bytes, "synthetic.iam");
+            push_u16(&mut bytes, file_state);
+            push_u32(&mut bytes, 2);
+            for (kind, name, id) in [(2, "", ""), (0, "State1", "xAaaa")] {
+                push_u16(&mut bytes, kind);
+                push_u16(&mut bytes, 1);
+                push_utf16(&mut bytes, name);
+                push_u16(&mut bytes, 0x0101);
+                push_u16(&mut bytes, 0);
+                push_utf16(&mut bytes, id);
+            }
             push_u16(&mut bytes, 1);
-            push_utf16(&mut bytes, name);
-            push_u16(&mut bytes, 0x0101);
             push_u16(&mut bytes, 0);
-            push_utf16(&mut bytes, id);
+            push_utf16(&mut bytes, "Default");
+            push_utf16(&mut bytes, "DesignView");
+            bytes.extend_from_slice(&[0; 4]);
+            push_utf16(&mut bytes, "Default");
+            bytes.extend_from_slice(&[0; 4]);
+            push_u32(&mut bytes, 3);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u16(&mut bytes, 1);
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(&[0; 32]);
+            push_u32(&mut bytes, 2);
+            bytes.push(0);
+            push_utf16(&mut bytes, "[Primary]");
+            push_u16(&mut bytes, 2);
+            push_u16(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 1);
+            push_utf16(&mut bytes, "4");
+            bytes.push(1);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 0);
+            push_u16(&mut bytes, 1);
+            bytes.extend(std::iter::repeat_n(0x5a, suffix_len));
+            push_u32(&mut bytes, 0);
+            push_utf16(&mut bytes, "References");
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+            // Occurrence count 0. Before section version 28 there is no
+            // reserved word when the table has no block.
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(b"tail");
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+                .expect("header section version 17 UFRxDoc parses");
+            assert_eq!(document.model_states.len(), 1);
+            assert_eq!(document.model_states[0].name, "[Primary]");
+            assert_eq!(document.model_states[0].parameters[0].name, "4");
+            assert_eq!(document.model_states[0].parameters[0].tag, 1);
+            assert_eq!(document.model_states[0].parameters[0].trailer, 1);
+            assert_eq!(
+                document.model_states[0].suffix.window(),
+                vec![0x5a; suffix_len]
+            );
+            assert_eq!(
+                document.extended_lod_table_entries,
+                if header_version == 16 { 2 } else { 0 }
+            );
+            assert_eq!(document.caption, "References");
+            assert_eq!(document.unparsed_tail.window(), b"tail");
         }
-        push_u16(&mut bytes, 1);
-        push_u16(&mut bytes, 0);
-        push_utf16(&mut bytes, "Default");
-        push_utf16(&mut bytes, "DesignView");
-        bytes.extend_from_slice(&[0; 4]);
-        push_utf16(&mut bytes, "Default");
-        bytes.extend_from_slice(&[0; 4]);
-        push_u32(&mut bytes, 3);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u16(&mut bytes, 1);
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0; 32]);
-        push_u32(&mut bytes, 2);
-        bytes.push(0);
-        push_utf16(&mut bytes, "[Primary]");
-        push_u16(&mut bytes, 2);
-        push_u16(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 1);
-        push_utf16(&mut bytes, "4");
-        bytes.push(1);
-        push_u16(&mut bytes, 0);
-        push_u16(&mut bytes, 0);
-        push_u16(&mut bytes, 1);
-        bytes.extend_from_slice(&[0x5a; 81]);
-        push_u32(&mut bytes, 0);
-        push_utf16(&mut bytes, "References");
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(b"tail");
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic UFRxDoc fits policy");
-
-        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
-            .expect("header section version 17 UFRxDoc parses");
-
-        assert_eq!(document.model_states.len(), 1);
-        assert_eq!(document.model_states[0].name, "[Primary]");
-        assert_eq!(document.model_states[0].parameters[0].name, "4");
-        assert_eq!(document.model_states[0].parameters[0].tag, 1);
-        assert_eq!(document.model_states[0].parameters[0].trailer, 1);
-        assert_eq!(document.model_states[0].suffix.window(), &[0x5a; 81]);
-        assert_eq!(document.caption, "References");
-        assert_eq!(document.unparsed_tail.window(), b"tail");
     }
 
     #[test]
@@ -1578,117 +2030,198 @@ mod tests {
         assert_eq!(table.occurrences[0].occurrence_id, 9);
         let stop = table.stop.expect("the stop is reported");
         assert_eq!((stop.index, stop.count, stop.offset), (1, 2, second_start));
-        assert!(stop.detail.contains("occurrence title marker"));
+        assert!(stop.detail.contains("occurrence block kind"));
         assert_eq!(cursor.position(), second_start);
     }
 
-    /// One section-21 occurrence record with a raw title header, the two join
-    /// properties in its first section and a one-entry export table.
-    fn legacy_occurrence(reference_id: u32, title_header: &[u8], save_year: u16) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, reference_id);
-        push_u32(&mut bytes, 9);
-        push_u32(&mut bytes, 3);
-        push_u32(&mut bytes, 1);
-        bytes.extend_from_slice(title_header);
-        bytes.extend_from_slice(&[0; 7]);
-        push_u32(&mut bytes, 2);
-        push_u32(&mut bytes, 2);
-        bytes.extend_from_slice(&[1, 0x03]);
-        push_u32(&mut bytes, 1);
-        bytes.push(0x03);
-        bytes.extend_from_slice(&[0x44; 16]);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[1, 0x05]);
-        push_u32(&mut bytes, 1);
-        bytes.push(0x05);
-        push_utf16(&mut bytes, "bracket");
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0; 10]);
-        if save_year >= 2015 {
+    /// One block from before section version 28. The kind word is inside the
+    /// record. Property sections are present only when `reference_id` is not 0.
+    fn push_short_block(
+        bytes: &mut Vec<u8>,
+        section_version: u16,
+        reference_id: u32,
+        occurrence_id: u32,
+        title: Option<&str>,
+        with_join: bool,
+        with_link: bool,
+    ) -> Option<usize> {
+        push_u32(bytes, 0);
+        push_u32(bytes, reference_id);
+        push_u32(bytes, occurrence_id);
+        push_u32(bytes, 3);
+        push_u32(bytes, 1);
+        if let Some(title) = title {
+            push_utf16(bytes, title);
+        } else {
+            push_u32(bytes, 0);
+        }
+        push_u32(bytes, 0);
+        bytes.push(1);
+        let flag_at = if section_version >= 20 {
+            let at = bytes.len();
+            bytes.push(0);
+            Some(at)
+        } else {
+            None
+        };
+        if section_version >= 21 {
             bytes.push(0);
         }
-        push_u32(&mut bytes, 1);
-        push_utf16(&mut bytes, "1:2");
-        push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 1);
-        bytes.extend_from_slice(&[1, 0x1a]);
-        push_u32(&mut bytes, 1);
-        bytes.push(0x1a);
-        bytes.extend_from_slice(&[0x55; 16]);
-        push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0; 8]);
-        push_u32(&mut bytes, 1);
-        push_utf16(&mut bytes, "1:1");
-        if save_year >= 2015 {
+        if reference_id != 0 {
+            if with_join {
+                push_u32(bytes, 2);
+                push_u32(bytes, 2);
+                bytes.extend_from_slice(&[1, 0x03]);
+                push_u32(bytes, 1);
+                bytes.push(0x03);
+                bytes.extend_from_slice(&[0x44; 16]);
+                push_u32(bytes, 0);
+                bytes.extend_from_slice(&[1, 0x05]);
+                push_u32(bytes, 1);
+                bytes.push(0x05);
+                push_utf16(bytes, "bracket");
+                push_u32(bytes, 0);
+            } else {
+                for _ in 0..2 {
+                    push_u32(bytes, 0);
+                    push_u32(bytes, 0);
+                }
+            }
+            if with_join {
+                push_u32(bytes, 0);
+                push_u32(bytes, 0);
+            }
+        }
+        if with_link {
+            push_u32(bytes, 1);
+            push_utf16(bytes, "mate");
+            bytes.extend_from_slice(&[0x11; 16]);
+            push_u32(bytes, 3);
+            bytes.extend_from_slice(b"1:2");
+        } else {
+            push_u32(bytes, 0);
+        }
+        push_u32(bytes, 0);
+        push_u32(bytes, 7);
+        for _ in 0..(if section_version < 20 { 2 } else { 3 }) {
             bytes.push(0);
         }
-        bytes
+        flag_at
     }
 
-    fn parse_legacy(bytes: &[u8], save_year: u16) -> Vec<(Option<String>, usize)> {
+    fn with_short_table(
+        bytes: &[u8],
+        section_version: u16,
+        check: impl FnOnce(&OccurrenceTable<'_>),
+    ) {
         let arena = DecodeArena::new();
         let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
-        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 21, save_year, 11)
-            .expect("legacy occurrence parses")
-            .occurrences;
+        let table = parse_occurrences(&ctx, root, &mut cursor, section_version, 2014, 11)
+            .expect("short occurrence parses");
         assert_eq!(cursor.position(), bytes.len());
-        occurrences
-            .iter()
-            .map(|occurrence| {
-                assert_eq!(occurrence.occurrence_id, 9);
-                assert_eq!(occurrence.occurrence_key, 3);
-                assert_eq!(occurrence.prototype_document_id, Some([0x44; 16]));
-                assert_eq!(occurrence.component_name.as_deref(), Some("bracket"));
-                (occurrence.title.clone(), occurrence.source.window().len())
-            })
-            .collect()
+        check(&table);
     }
 
     #[test]
-    fn a_legacy_occurrence_frames_its_title_join_properties_and_export_links() {
-        let mut counted = Vec::new();
-        push_u32(&mut counted, 5);
-        for unit in "Part4".encode_utf16() {
-            push_u16(&mut counted, unit);
-        }
-        let bytes = legacy_occurrence(3, &counted, 2015);
-        assert_eq!(
-            parse_legacy(&bytes, 2015),
-            vec![(Some("Part4".into()), bytes.len() - 8)]
-        );
-
-        // Before 2015 an export entry ends without the padding byte.
-        let mut untitled = Vec::new();
-        push_u32(&mut untitled, 0);
-        for save_year in [2014, 2015] {
-            let bytes = legacy_occurrence(3, &untitled, save_year);
-            assert_eq!(
-                parse_legacy(&bytes, save_year),
-                vec![(None, bytes.len() - 8)]
-            );
-        }
-
-        // The table's reserved value precedes the first record.
+    fn a_legacy_occurrence_frames_its_title_join_properties_and_links() {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 1);
-        push_u32(&mut bytes, 7);
-        push_occurrence(&mut bytes, 18, 0, 7, 42, "placed");
+        let _flag_at = push_short_block(&mut bytes, 18, 3, 9, Some("Part4"), true, true);
+        with_short_table(&bytes, 18, |table| {
+            let [occurrence] = table.occurrences.as_slice() else {
+                panic!("one occurrence");
+            };
+            assert_eq!(occurrence.title.as_deref(), Some("Part4"));
+            assert_eq!(occurrence.occurrence_id, 9);
+            assert_eq!(occurrence.occurrence_key, 3);
+            assert_eq!(occurrence.prototype_document_id, Some([0x44; 16]));
+            assert_eq!(occurrence.component_name.as_deref(), Some("bracket"));
+            assert_eq!(occurrence.source.window().len(), bytes.len() - 4);
+        });
+
+        let mut untitled = Vec::new();
+        push_u32(&mut untitled, 1);
+        let _flag_at = push_short_block(&mut untitled, 21, 3, 9, None, true, false);
+        with_short_table(&untitled, 21, |table| {
+            assert_eq!(table.occurrences[0].title, None);
+            assert_eq!(
+                table.occurrences[0].component_name.as_deref(),
+                Some("bracket")
+            );
+        });
+
+        // Section version 20 admits a flag of 1.
+        let mut flagged = Vec::new();
+        push_u32(&mut flagged, 1);
+        let flag_at = push_short_block(&mut flagged, 20, 3, 9, None, true, false)
+            .expect("section version 20 stores a flag");
+        flagged[flag_at] = 1;
+        with_short_table(&flagged, 20, |table| {
+            assert_eq!(table.occurrences.len(), 1);
+        });
+
+        // A kind other than 0 ends the table at that block.
+        let mut rejected = Vec::new();
+        push_u32(&mut rejected, 1);
+        let kind_at = rejected.len();
+        let _flag_at = push_short_block(&mut rejected, 18, 3, 9, None, false, false);
+        rejected[kind_at..kind_at + 4].copy_from_slice(&7_u32.to_le_bytes());
         let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic occurrence fits policy");
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&rejected, &arena, &DecodePolicy::default())
+                .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
-        assert!(parse_occurrences(&ctx, root, &mut cursor, 18, 0, 11).is_err());
+        let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2014, 11)
+            .expect("a bad kind ends the table");
+        assert!(table.occurrences.is_empty());
+        let stop = table.stop.expect("the stop is reported");
+        assert_eq!(stop.offset, kind_at);
+        assert!(stop.detail.contains("occurrence block kind"));
+        assert_eq!(cursor.position(), kind_at);
+
+        // A nonzero tail byte ends the table at that block.
+        {
+            let mut dirty = Vec::new();
+            push_u32(&mut dirty, 1);
+            let _flag_at = push_short_block(&mut dirty, 18, 3, 9, None, false, false);
+            let last = dirty.len() - 1;
+            dirty[last] = 1;
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&dirty, &arena, &DecodePolicy::default())
+                    .expect("synthetic occurrence fits policy");
+            let mut cursor = Cursor::new(root);
+            let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2014, 11)
+                .expect("a nonzero block end stops the table");
+            assert!(table.occurrences.is_empty());
+            assert!(table
+                .stop
+                .expect("the stop is reported")
+                .detail
+                .contains("occurrence block end"));
+        }
     }
 
-    /// One section-18 occurrence record whose export table holds two entries
+    #[test]
+    fn a_block_without_a_reference_has_no_property_sections() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 2);
+        let _flag_at = push_short_block(&mut bytes, 18, 3, 9, None, true, false);
+        let _flag_at = push_short_block(&mut bytes, 18, 0, 10, None, false, false);
+        with_short_table(&bytes, 18, |table| {
+            assert_eq!(table.occurrences.len(), 2);
+            assert_eq!(table.occurrences[0].reference_id, 3);
+            assert_eq!(table.occurrences[0].prototype_document_id, Some([0x44; 16]));
+            assert_eq!(table.occurrences[1].reference_id, 0);
+            assert_eq!(table.occurrences[1].occurrence_id, 10);
+            assert_eq!(table.occurrences[1].prototype_document_id, None);
+            assert_eq!(table.occurrences[1].component_name, None);
+        });
+    }
+
+    /// One section-28 occurrence record whose export table holds two entries
     /// that end after their eight state bytes.
     fn schema_9_occurrence() -> Vec<u8> {
         let mut bytes = Vec::new();
@@ -1699,7 +2232,7 @@ mod tests {
         push_u32(&mut bytes, 3);
         push_u32(&mut bytes, 1);
         push_u32(&mut bytes, 0);
-        bytes.extend_from_slice(&[0; 5]);
+        push_extended_header(&mut bytes, 2, [0, 1, 0]);
         for _ in 0..2 {
             push_u32(&mut bytes, 0);
             push_u32(&mut bytes, 0);
@@ -1728,7 +2261,7 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
-        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 9)
+        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2009, 9)
             .expect("schema 9 occurrence parses")
             .occurrences;
         assert_eq!(occurrences.len(), 1);
@@ -1738,7 +2271,7 @@ mod tests {
 
         // Schema 11 reads the second entry's name as a linked-name count.
         let mut cursor = Cursor::new(root);
-        let table = parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 11)
+        let table = parse_occurrences(&ctx, root, &mut cursor, 28, 2009, 11)
             .expect("a record that does not parse ends the table");
         assert!(table.occurrences.is_empty());
         assert_eq!(table.stop.expect("stop is reported").index, 0);
@@ -1798,10 +2331,18 @@ mod tests {
     }
 
     fn fixture_for_kind(schema: u16, assembly: bool) -> (Vec<u8>, usize) {
+        let header_section_version = if schema == 15 { 16 } else { 12 };
+        fixture_with_header_version(schema, header_section_version, assembly)
+    }
+
+    fn fixture_with_header_version(
+        schema: u16,
+        header_section_version: u16,
+        assembly: bool,
+    ) -> (Vec<u8>, usize) {
         let mut bytes = Vec::new();
         push_u16(&mut bytes, schema);
         push_u16(&mut bytes, if schema == 15 { 27 } else { 23 });
-        let header_section_version = if schema == 15 { 15 } else { 12 };
         for value in [
             31,
             19,
@@ -1869,7 +2410,7 @@ mod tests {
         }
         push_u32(&mut bytes, 3);
         push_u16(&mut bytes, 0);
-        if schema == 15 {
+        if schema == 15 && header_section_version >= 16 {
             push_u32(&mut bytes, 0);
         }
         let invariant_offset = bytes.len();
@@ -1922,6 +2463,110 @@ mod tests {
         (bytes, invariant_offset)
     }
 
+    #[test]
+    fn a_family_member_reference_ends_in_its_row_and_a_u32() {
+        let (bytes, _) = fixture(12);
+        let mut record_tail = Vec::new();
+        for value in [7_u32, 1, 12, 4] {
+            push_u32(&mut record_tail, value);
+        }
+        let at = bytes
+            .windows(record_tail.len())
+            .position(|window| window == record_tail)
+            .expect("the fixture reference identifiers")
+            + record_tail.len();
+        let mut flagged = bytes.clone();
+        flagged[at - 4..at].copy_from_slice(&0x24_u32.to_le_bytes());
+        let mut trailer = Vec::new();
+        push_utf16(&mut trailer, "component-02");
+        push_u32(&mut trailer, 2);
+        flagged.splice(at..at, trailer);
+        let arena = DecodeArena::new();
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&flagged, &arena, &DecodePolicy::default())
+                .expect("synthetic UFRxDoc fits policy");
+
+        let document = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("the trailer keeps the reference table framed");
+
+        assert_eq!(
+            document.references[0].member,
+            Some(super::InventorFamilyMember {
+                row: "component-02".to_owned(),
+                value: 2,
+            })
+        );
+        assert_eq!(document.references[0].flags, 0x24);
+        assert_eq!(document.occurrences.len(), 1);
+        assert_eq!(document.unparsed_tail.window(), b"tail");
+
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        let plain = parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly)
+            .expect("an unflagged reference parses");
+        assert_eq!(plain.references[0].member, None);
+    }
+
+    #[test]
+    fn schema_15_header_section_version_15_omits_header_state_1_extension() {
+        for (assembly, kind) in [(true, DocumentKind::Assembly), (false, DocumentKind::Part)] {
+            let (bytes, invariant_offset) = fixture_with_header_version(15, 15, assembly);
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic schema-15 v15 UFRxDoc fits policy");
+
+            let document = parse_stream(&ctx, root, stream_id(), &kind)
+                .expect("schema-15 UFRxDoc at section-version entry 2 value 15 parses");
+
+            assert_eq!(document.schema, 15);
+            assert_eq!(document.section_versions[2], 15);
+            assert_eq!(document.model_states.len(), 1);
+            assert_eq!(document.references.len(), 1);
+            assert_eq!(document.occurrences.len(), 1);
+            assert_eq!(document.unparsed_tail.window(), b"tail");
+
+            // Inserting the entry-2-version-16 extension shifts the invariant word to 0.
+            let mut with_extension = bytes;
+            with_extension.splice(invariant_offset..invariant_offset, 0_u32.to_le_bytes());
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&with_extension, &arena, &DecodePolicy::default())
+                    .expect("synthetic UFRxDoc fits policy");
+            assert!(matches!(
+                parse_stream(&ctx, root, stream_id(), &kind),
+                Err(CodecError::Malformed(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn a_2023_save_stores_the_header_state_1_extension_at_section_version_15() {
+        const SAVE_MAJOR_OFFSET: usize = 4 + 27 * 2 + 2;
+        for (assembly, kind) in [(true, DocumentKind::Assembly), (false, DocumentKind::Part)] {
+            for (major, stores_extension) in [(26, false), (27, true)] {
+                let (mut bytes, invariant_offset) = fixture_with_header_version(15, 15, assembly);
+                bytes[SAVE_MAJOR_OFFSET] = major;
+                let mut extended = bytes.clone();
+                extended.splice(invariant_offset..invariant_offset, 0_u32.to_le_bytes());
+                for (source, has_extension) in [(&bytes, false), (&extended, true)] {
+                    let arena = DecodeArena::new();
+                    let (ctx, root) =
+                        DecodeContext::from_root_bytes(source, &arena, &DecodePolicy::default())
+                            .expect("synthetic UFRxDoc fits policy");
+                    let parsed = parse_stream(&ctx, root, stream_id(), &kind);
+                    if has_extension == stores_extension {
+                        let document = parsed.expect("the save year selects this header form");
+                        assert_eq!(document.model_states.len(), 1);
+                        assert_eq!(document.references.len(), 1);
+                        assert_eq!(document.references[0].path, "relative/component.ipt");
+                    } else {
+                        assert!(matches!(parsed, Err(CodecError::Malformed(_))));
+                    }
+                }
+            }
+        }
+    }
+
     fn push_occurrence(
         bytes: &mut Vec<u8>,
         section_version: u16,
@@ -1930,25 +2575,70 @@ mod tests {
         occurrence_key: u32,
         title: &str,
     ) {
+        push_named_occurrence(
+            bytes,
+            section_version,
+            save_year,
+            (occurrence_id, occurrence_key, title),
+            None,
+        );
+    }
+
+    /// The extended header: zero padding, marker `0x2080`, and the state words.
+    fn push_extended_header(bytes: &mut Vec<u8>, padding_words: usize, state: [u32; 3]) {
+        for _ in 0..padding_words {
+            push_u16(bytes, 0);
+        }
+        push_u16(bytes, 0x2080);
+        for word in state {
+            push_u32(bytes, word);
+        }
+    }
+
+    /// The name block that follows the first extended header of a record whose
+    /// second state word is 0.
+    fn push_name_block(bytes: &mut Vec<u8>, name: &str) {
+        for _ in 0..3 {
+            push_u16(bytes, 0);
+        }
+        push_u32(bytes, u32::MAX);
+        push_u32(bytes, 0);
+        push_u32(bytes, 0);
+        bytes.push(0);
+        for word in [1, 2, 2, 1] {
+            push_u32(bytes, word);
+        }
+        push_utf16(bytes, name);
+    }
+
+    /// An occurrence record. Before section version 28 the caller writes the
+    /// block kind, and the record ends at the link-list trailer. At section
+    /// version 28 or later a name block, when given, sits between two extended
+    /// headers.
+    fn push_named_occurrence(
+        bytes: &mut Vec<u8>,
+        section_version: u16,
+        save_year: u16,
+        (occurrence_id, occurrence_key, title): (u32, u32, &str),
+        name_block: Option<&str>,
+    ) {
         push_u32(bytes, 1);
         push_u32(bytes, occurrence_id);
         push_u32(bytes, occurrence_key);
         push_u32(bytes, 0);
+        push_utf16(bytes, title);
         if section_version >= 28 {
-            push_u32(bytes, 1);
-            push_utf16(bytes, title);
+            match name_block {
+                Some(name) => {
+                    push_extended_header(bytes, 2, [0, 0, 0]);
+                    push_name_block(bytes, name);
+                    push_extended_header(bytes, 3, [0, 1, 0]);
+                }
+                None => push_extended_header(bytes, 2, [0, 1, 0]),
+            }
         } else {
-            push_utf16(bytes, title);
-        }
-        if section_version >= 28 {
-            push_u16(bytes, 0);
-            push_u16(bytes, 0);
-            push_u16(bytes, 0x2080);
             push_u32(bytes, 0);
-            push_u32(bytes, 1);
-            push_u32(bytes, 0);
-        } else {
-            bytes.extend_from_slice(&[0; 5]);
+            bytes.push(1);
             if section_version >= 20 {
                 bytes.push(0);
             }
@@ -1961,38 +2651,338 @@ mod tests {
             push_u32(bytes, 0);
         }
         push_u32(bytes, 0);
-        bytes.extend_from_slice(&[0; 10]);
-        if (2015..2025).contains(&save_year) {
-            bytes.push(0);
-        }
-        push_u32(bytes, 0x00ff_ffff);
-        push_u32(bytes, 0);
-        if save_year >= 2025 {
-            bytes.push(0);
+        if section_version < 28 {
             push_u32(bytes, 0);
+            push_u32(bytes, 0);
+            for _ in 0..(if section_version < 20 { 2 } else { 3 }) {
+                bytes.push(0);
+            }
+        } else {
+            bytes.extend_from_slice(&[0; 10]);
+            if (2015..2022).contains(&save_year) {
+                bytes.push(0);
+            }
+            push_u32(bytes, 0x00ff_ffff);
+            push_u32(bytes, 0);
+            if save_year >= 2022 {
+                bytes.push(0);
+                push_u32(bytes, 0);
+            }
         }
     }
 
     #[test]
-    fn a_2025_export_section_moves_its_padding_to_the_end() {
+    fn a_2022_or_later_export_section_moves_its_padding_to_the_end() {
+        for save_year in [2022, 2025] {
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            push_occurrence(&mut bytes, 28, save_year, 9, 17, "current");
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic occurrence fits policy");
+            let mut cursor = Cursor::new(root);
+            let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, save_year, 15)
+                .expect("2022+ occurrence parses")
+                .occurrences;
+            assert_eq!(occurrences.len(), 1);
+            assert_eq!(cursor.position(), bytes.len());
+
+            // The 2021 layout reads the padding byte where the 2022+ sentinel starts.
+            let mut cursor = Cursor::new(root);
+            assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2021, 15)
+                .map_or(true, |_| cursor.position() != bytes.len()));
+        }
+    }
+
+    /// Parses `count` entries over `bytes` with section version 28.
+    fn parse_table(bytes: &[u8], save_year: u16) -> Result<OccurrenceTableShape, CodecError> {
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic occurrence fits policy");
+        let mut cursor = Cursor::new(root);
+        let table = parse_occurrences(&ctx, root, &mut cursor, 28, save_year, 15)?;
+        Ok(OccurrenceTableShape {
+            names: table
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.header_name.clone())
+                .collect(),
+            titles: table
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.title.clone())
+                .collect(),
+            padding: table
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.header_padding_words)
+                .collect(),
+            ids: table
+                .occurrences
+                .iter()
+                .map(|occurrence| occurrence.occurrence_id)
+                .collect(),
+            stopped: table.stop.is_some(),
+            end: cursor.position(),
+            len: bytes.len(),
+        })
+    }
+
+    struct OccurrenceTableShape {
+        names: Vec<Option<String>>,
+        titles: Vec<Option<String>>,
+        padding: Vec<u8>,
+        ids: Vec<u32>,
+        stopped: bool,
+        end: usize,
+        len: usize,
+    }
+
+    fn table_with_name_block(count: u32, save_year: u16) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, count);
+        push_u32(&mut bytes, 0);
+        push_named_occurrence(&mut bytes, 28, save_year, (1, 1, ""), Some("root"));
+        push_occurrence(&mut bytes, 28, save_year, 3, 3, "leaf");
+        bytes
+    }
+
+    #[test]
+    fn a_name_block_counts_as_a_table_entry_and_is_retained() {
+        let bytes = table_with_name_block(3, 2025);
+        let table = parse_table(&bytes, 2025).expect("the table parses");
+        assert!(!table.stopped);
+        assert_eq!(table.end, table.len);
+        assert_eq!(
+            table.names,
+            [Some("root".to_owned()), None],
+            "the block belongs to the first record only"
+        );
+        assert_eq!(table.titles, [None, Some("leaf".to_owned())]);
+        assert_eq!(table.padding, [3, 2]);
+        assert_eq!(table.ids, [2, 3], "the block entry takes the next id");
+    }
+
+    #[test]
+    fn a_name_block_beyond_the_declared_count_ends_the_table() {
+        for count in [1_u32, 2] {
+            let records = usize::try_from(count).expect("the count fits usize");
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, count);
+            push_u32(&mut bytes, 0);
+            if count == 2 {
+                push_occurrence(&mut bytes, 28, 2025, 1, 1, "leaf");
+            }
+            let stop_offset = bytes.len();
+            push_named_occurrence(&mut bytes, 28, 2025, (2, 2, ""), Some("root"));
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic occurrence fits policy");
+            let mut cursor = Cursor::new(root);
+            let table = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
+                .expect("the preceding occurrences are kept");
+            assert_eq!(table.occurrences.len(), records - 1);
+            if count == 2 {
+                assert_eq!(table.occurrences[0].occurrence_id, 1);
+                assert_eq!(table.occurrences[0].title.as_deref(), Some("leaf"));
+            }
+            assert_eq!(cursor.position(), stop_offset);
+            assert_eq!(
+                table.stop,
+                Some(UfrxOccurrenceStop {
+                    index: records,
+                    count: records,
+                    offset: stop_offset,
+                    detail: "UFRxDoc occurrence name block exceeds the occurrence count".into(),
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn an_extended_header_state_outside_the_observed_domain_ends_the_table() {
+        for second_word in [2_u32, 3, u32::MAX] {
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            push_occurrence(&mut bytes, 28, 2025, 9, 17, "bad");
+            let marker = bytes
+                .windows(2)
+                .position(|pair| pair == [0x80, 0x20])
+                .expect("marker present");
+            bytes[marker + 6..marker + 10].copy_from_slice(&second_word.to_le_bytes());
+            let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
+            assert!(table.stopped, "second word {second_word:#x}");
+            assert!(table.names.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_malformed_name_block_ends_the_table() {
+        for (offset, replacement) in [(0, 1_u32), (4, 0xffff_fffe), (8, 1)] {
+            let mut bytes = table_with_name_block(3, 2025);
+            let marker = bytes
+                .windows(2)
+                .position(|pair| pair == [0x80, 0x20])
+                .expect("marker present");
+            let block = marker + 2 + 12 + 6;
+            bytes[block + offset..block + offset + 4].copy_from_slice(&replacement.to_le_bytes());
+            let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
+            assert!(table.stopped, "offset {offset}");
+            assert!(table.names.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_name_block_followed_by_a_second_name_block_ends_the_table() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 0);
+        push_extended_header(&mut bytes, 2, [0, 0, 0]);
+        push_name_block(&mut bytes, "root");
+        push_extended_header(&mut bytes, 2, [0, 0, 0]);
+        let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
+        assert!(table.stopped);
+        assert!(table.names.is_empty());
+        assert_eq!(table.end, 8);
+    }
+
+    #[test]
+    fn a_title_count_is_the_code_unit_count_in_every_save_year() {
+        for (year, title) in [(2022, "before"), (2024, "current"), (2025, "later")] {
+            let mut bytes = Vec::new();
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            push_occurrence(&mut bytes, 28, year, 9, 17, title);
+            let table = parse_table(&bytes, year).expect("the table parses");
+            assert!(!table.stopped, "year {year}");
+            assert_eq!(table.end, table.len, "year {year}");
+            assert_eq!(table.titles, [Some(title.to_owned())], "year {year}");
+        }
+    }
+
+    /// A separately counted title after a marker word is not the record.
+    #[test]
+    fn a_separately_counted_title_does_not_parse() {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 1);
         push_u32(&mut bytes, 0);
-        push_occurrence(&mut bytes, 28, 2025, 9, 17, "current");
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("synthetic occurrence fits policy");
-        let mut cursor = Cursor::new(root);
-        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
-            .expect("2025 occurrence parses")
-            .occurrences;
-        assert_eq!(occurrences.len(), 1);
-        assert_eq!(cursor.position(), bytes.len());
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 17);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 1);
+        push_utf16(&mut bytes, "before");
+        push_extended_header(&mut bytes, 2, [0, 1, 0]);
+        let table = parse_table(&bytes, 2024).expect("a bad record ends the table");
+        assert!(table.stopped);
+        assert!(table.titles.is_empty());
+    }
 
-        // The 2024 layout reads the padding byte where the 2025 sentinel starts.
-        let mut cursor = Cursor::new(root);
-        assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2024, 15)
-            .map_or(true, |_| cursor.position() != bytes.len()));
+    #[test]
+    fn a_name_block_with_an_unreadable_name_ends_the_table() {
+        let mut bytes = table_with_name_block(3, 2025);
+        let marker = bytes
+            .windows(2)
+            .position(|pair| pair == [0x80, 0x20])
+            .expect("marker present");
+        let block = marker + 2 + 12 + 6;
+        // The name length, after the `1, 2, 2, 1` words.
+        let length = block + 13 + 16;
+        bytes[length..length + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+        let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
+        assert!(table.stopped);
+        assert!(table.names.is_empty());
+        assert_eq!(table.end, 8);
+    }
+
+    #[test]
+    fn an_empty_trailer_before_a_zero_reference_id_ends_the_record() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 2);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 4);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_extended_header(&mut bytes, 3, [0, 0, 0]);
+        push_u32(&mut bytes, 0);
+        push_u16(&mut bytes, 0);
+        push_u32(&mut bytes, u32::MAX);
+        push_utf16(&mut bytes, "");
+        bytes.push(0);
+        // The next record has `reference_id` 0 and the words `1, 2, 2, 1`, so
+        // the trailer and that record's first twenty bytes match a name block
+        // through its state words.
+        let next = bytes.len();
+        push_named_occurrence(&mut bytes, 28, 2023, (1, 2, "A"), None);
+        bytes[next..next + 4].copy_from_slice(&0_u32.to_le_bytes());
+        bytes[next + 12..next + 16].copy_from_slice(&2_u32.to_le_bytes());
+        let table = parse_table(&bytes, 2023).expect("the table parses");
+        assert!(!table.stopped);
+        assert_eq!(table.ids, [9, 1]);
+        assert_eq!(table.names, [None, None]);
+        assert_eq!(table.end, bytes.len());
+    }
+
+    #[test]
+    fn a_no_section_trailer_with_text_ends_the_record() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 4);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_extended_header(&mut bytes, 3, [0, 0, 0]);
+        push_u32(&mut bytes, 7);
+        push_u16(&mut bytes, 0);
+        push_u32(&mut bytes, u32::MAX);
+        push_utf16(&mut bytes, "n");
+        bytes.push(0);
+        let end = bytes.len();
+        let table = parse_table(&bytes, 2023).expect("the trailer record parses");
+        assert!(!table.stopped);
+        assert_eq!(table.end, end);
+        assert_eq!(table.ids, [9]);
+        assert_eq!(table.names, [None]);
+        assert_eq!(table.titles, [None]);
+    }
+
+    #[test]
+    fn a_second_state_word_of_zero_without_a_name_block_ends_the_record() {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 4);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_extended_header(&mut bytes, 3, [0, 0, 0]);
+        push_u32(&mut bytes, 0);
+        push_u16(&mut bytes, 0);
+        push_u32(&mut bytes, u32::MAX);
+        push_utf16(&mut bytes, "");
+        bytes.push(0);
+        let end = bytes.len();
+        bytes.push(0xff);
+        let table = parse_table(&bytes, 2023).expect("the trailer record parses");
+        assert!(!table.stopped);
+        assert_eq!(table.end, end);
+        assert_eq!(table.ids, [9]);
+        assert_eq!(table.names, [None]);
+        assert_eq!(table.titles, [None]);
     }
 
     #[test]
