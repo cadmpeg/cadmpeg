@@ -18,6 +18,27 @@ use crate::layout::plane_geometry_handle_short as short_handle;
 /// six zero bytes, before the next object.
 const BYREF_CURVE_TAIL: [u8; 14] = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+/// The first `swVersion` whose plane writes 44 zero bytes before its three
+/// f64; lower versions write 40 and their fields stand four bytes earlier
+/// (§2.3). The same seam sets the tail of the plane-data object: its kind is
+/// followed by four zero bytes below this version, six up to 12000 and twelve
+/// from 12000.
+const LONG_PLANE_LAYOUT_SINCE: u32 = 7000;
+
+/// The first `swVersion` whose plane writes six zero bytes after the u32 at
+/// +136; lower versions write four (§2.3).
+const SIX_ZERO_PLANE_SINCE: u32 = 5800;
+
+/// The four zero bytes of a plane of `swVersion` 5800 and above, whose u32 at
+/// +136 stands two bytes before the run the version states.
+const FOUR_ZERO_TAIL_ASSUMED: &str =
+    "a reference plane of swVersion 5800 and above writes four zero bytes after its u32";
+
+/// The run of a plane of `swVersion` 5800 and above that verifies as neither
+/// four nor six zero bytes before its plane-data object.
+const UNVERIFIED_TAIL_ASSUMED: &str =
+    "a reference plane writes a zero run that no object of the stream follows";
+
 /// `CONSTRAINTPLN`.
 pub(crate) const CONSTRAINTPLN: &[&str] = &[
     "moConstraintCoincPlaneRefplaneData_c",
@@ -50,18 +71,39 @@ pub(crate) fn refplane(r: &mut Reader<'_>, c: &str) -> Res<V> {
     bodyhead(r, c)?;
     r.expect_zeros(6, "")?;
     r.u32()?;
-    r.expect_zeros(44, "")?;
+    let short = ver_or(r, 99999) < LONG_PLANE_LAYOUT_SINCE;
+    r.expect_zeros(if short { 40 } else { 44 }, "")?;
     r.f64()?;
     r.f64()?;
     r.f64()?;
     r.u32()?;
-    let z = if matches!(ver(r), Some(v) if v < 13000) {
-        6
-    } else {
-        10
+    let z = match ver(r) {
+        Some(v) if v < SIX_ZERO_PLANE_SINCE => 4,
+        Some(v) if v < 13000 => plane_tail(r),
+        _ => 10,
     };
     r.expect_zeros(z, "")?;
     Ok(n)
+}
+
+/// The zero run after the u32 of a plane of `swVersion` 5800 up to 12999: the
+/// six bytes that this band states where an object follows them, the four of
+/// the band below where an object follows those, and the six of this band
+/// where neither run ends at an object. A run the band does not state is
+/// charged as a layout assumption, and so is one that none verifies.
+fn plane_tail(r: &mut Reader<'_>) -> usize {
+    let at = r.p;
+    let six = r.zeros(at, 6) && objat(r, at + 6);
+    if six {
+        return 6;
+    }
+    if r.zeros(at, 4) && objat(r, at + 4) {
+        r.layout_assumptions.push(FOUR_ZERO_TAIL_ASSUMED.to_owned());
+        return 4;
+    }
+    r.layout_assumptions
+        .push(UNVERIFIED_TAIL_ASSUMED.to_owned());
+    6
 }
 
 /// The plane-data classes (`PLNDATA`).
@@ -114,7 +156,11 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
     if !accepted {
         return Err(bad("refplndata u32 1"));
     }
-    r.skip(if ver_or(r, 99999) < 12000 { 6 } else { 12 });
+    r.skip(match ver_or(r, 99999) {
+        v if v < LONG_PLANE_LAYOUT_SINCE => 4,
+        v if v < 12000 => 6,
+        _ => 12,
+    });
     if constraint {
         let refs = r.ptr(Some(&["moConstraintRefplaneInterfaceData_c"]))?;
         return Ok(V::map([
@@ -260,6 +306,27 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             // The plane is the stream's last object.
             return Ok(done);
         }
+        if r.zeros(r.p, 2) && r.eq(r.p + 2, &[1, 0]) && objat(r, r.p + 4) {
+            // u16 `0`, u16 `1`, a component and a copy of the face's geometry,
+            // up to the next named object.
+            let start = r.p;
+            r.skip(4);
+            let component = r.ptr(None)?;
+            let Some(next) = named_object_after_values(r, r.p, PLANE_REF_GEOMETRY_REACH)? else {
+                return Err(bad(format!(
+                    "plane by references: component tail at {start}"
+                )));
+            };
+            if r.find(&[0xff, 0xff, 0x01, 0x00], r.p, next).is_some() {
+                return Err(bad(format!(
+                    "plane by references: object in the face geometry at {start}"
+                )));
+            }
+            r.p = next;
+            let mut done = done;
+            done.set("component", V::from(component));
+            return Ok(done);
+        }
         let values = 8 * PLANE_REF_TAIL_VALUES;
         let short = 4 + values + PLANE_REF_SHORT_TAIL;
         let tail = if r.zeros(r.p, 4) && objat(r, r.p + 4 + values + PLANE_REF_TAIL) {
@@ -370,6 +437,25 @@ fn byref_tail_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 }
 
 /// The f64 values at the end of a plane by references.
+/// How far a plane tail's copy of the face geometry can run.
+const PLANE_REF_GEOMETRY_REACH: usize = 2048;
+
+/// The first named object within `reach` bytes of `from`. The values before it can hold the bytes
+/// of a known class tag, which no object of the values opens and which this search passes.
+fn named_object_after_values(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
+    let limit = from + reach;
+    let mut at = from;
+    while at < limit {
+        let Some(found) = super::next_object_within(r, at, limit - at)? else {
+            return Ok(None);
+        };
+        if super::next_named_object(r, found, 1)?.is_some() {
+            return Ok(Some(found));
+        }
+        at = found + 1;
+    }
+    Ok(None)
+}
 const PLANE_REF_TAIL_VALUES: usize = 7;
 
 /// The bytes after those values before the next object.
@@ -493,6 +579,21 @@ const PLANE_GEOM_BLOB_LEAD: usize = 24;
 /// How far the next object can stand after that body.
 const PLANE_GEOM_BLOB_TAIL_REACH: usize = 1024;
 
+/// The zero bytes a two-sentinel handle block writes after its version from `swVersion` 9000.
+const PLANE_GEOM_VERSION_GAP: usize = 8;
+
+/// Whether the values after a plane geometry's handle block start at `at`: a point, a box-form
+/// plane or a compressed curve body.
+fn plane_geom_values_at(r: &Reader<'_>, at: usize) -> bool {
+    plane_geom_point_at(r, at)
+        || sketch::box_plane_at(r, at).unwrap_or(false)
+        || (0..=PLANE_GEOM_BLOB_LEAD).any(|z| {
+            isblob(r, at + z).unwrap_or(false)
+                && r.byte(at + z + BLOB_ZLIB_HEADER_AT)
+                    .is_ok_and(|b| b == ZLIB_HEADER)
+        })
+}
+
 /// Whether a plane geometry's point form stands at `at`: three f64, two non-zero f64, 24 zero
 /// bytes and the next object.
 pub(crate) fn plane_geom_point_at(r: &Reader<'_>, at: usize) -> bool {
@@ -566,7 +667,15 @@ pub(crate) fn planegeom(r: &mut Reader<'_>) -> Res<V> {
         if two_handle_at(r, r.p) {
             r.skip(TWO_HANDLE_RUN);
             r.u32()?;
-            r.expect_zeros(8, "plane geom 8 zero after the version")?;
+            if !sketch::before_handle_gap(r) {
+                r.expect_zeros(8, "plane geom 8 zero after the version")?;
+            } else if r.zeros(r.p, PLANE_GEOM_VERSION_GAP)
+                && plane_geom_values_at(r, r.p + PLANE_GEOM_VERSION_GAP)
+                && !plane_geom_values_at(r, r.p)
+            {
+                // Before 9000 the eight zero bytes stand only where the values follow them.
+                r.skip(PLANE_GEOM_VERSION_GAP);
+            }
         } else if short_shaped {
             // The shorter handle block: two i32 `-12345`, u32 `0`, the version word and eight zero bytes.
             r.skip(short_handle::LEN);
@@ -865,3 +974,6 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([("values", list(v)), ("planes", list(planes))]))
 }
+
+#[cfg(test)]
+mod tests;

@@ -19,7 +19,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
-use super::{generated, matched, EdgeName, Selector};
+use super::{generated, is_edge, matched_qualified, EdgeName, Selector};
 
 const CM_TO_MM: f64 = 10.0;
 const EPS_EDGE_REVISION_POINT_MM: f64 = 1.0e-5;
@@ -409,10 +409,12 @@ pub(super) fn selected(
     let mut matches = HashMap::<(u32, u32), std::collections::HashSet<i64>>::new();
     let mut generated_names = HashMap::<i64, std::collections::HashSet<EdgeName>>::new();
     for record in records {
-        if let Some((source, key, owner)) = matched(record, schema) {
-            matches.entry((source, key)).or_default().insert(owner);
+        if let Some((source, key, owner, _qualifier)) = matched_qualified(record, schema) {
+            if by_index.get(&owner).is_some_and(|record| is_edge(record)) {
+                matches.entry((source, key)).or_default().insert(owner);
+            }
         }
-        if let Some((owner, name)) = generated(record, schema) {
+        if let Some((owner, name, _tail_assumed)) = generated(record, schema) {
             generated_names.entry(owner).or_default().insert(name);
         }
     }

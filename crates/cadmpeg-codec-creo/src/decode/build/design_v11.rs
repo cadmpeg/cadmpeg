@@ -63,7 +63,8 @@ pub(super) fn project(
         .and_then(PrincipalUnitSystem::length_unit)
         .unwrap_or(UnitSymbol::Mm);
     let owners = sketches::Owners::new(scan, &timeline, carriers.sections())?;
-    let names = names::Names::new(scan, timeline.iter().map(|record| &record.id));
+    let mut names = names::Names::new(scan, timeline.iter().map(|record| &record.id));
+    names.retain_witnesses(ir);
     parameters::project(
         ctx,
         ir,

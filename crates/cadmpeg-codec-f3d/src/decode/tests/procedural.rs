@@ -315,7 +315,7 @@ fn generated_compound_loft_writes_every_tail_shape_source_less() {
             });
         source_less.geometry.procedural_surfaces[0].edit_definition(|definition| {
             let ProceduralSurfaceDefinition::CompoundLoft(definition_payload) = definition else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let mut edited_construction = Box::new(definition_payload.construction().to_raw());
             let construction = &mut edited_construction;
@@ -539,7 +539,7 @@ fn generated_scaled_compound_loft_writes_all_middle_branches_source_less() {
         source_less.geometry.procedural_surfaces[0].edit_definition(|definition| {
             let ProceduralSurfaceDefinition::ScaledCompoundLoft(definition_payload) = definition
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let mut edited_construction = Box::new(definition_payload.construction().to_raw());
             let construction = &mut edited_construction;
@@ -1041,7 +1041,7 @@ fn generated_skin_surface_round_trips_structural_law_nodes() {
         ]
     ));
     let LawExpression::Edge { curve, .. } = &construction.formula.variables()[2] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let law_edge = curve.id.clone();
 
@@ -1176,7 +1176,7 @@ fn generated_skin_surface_round_trips_expanded_profiles() {
             if profiles.len() == 1 && profiles[0].data.direction.is_some()
     ));
     let SkinSurfaceLayout::Profiles { profiles, .. } = &construction.layout else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(matches!(
         round_trip

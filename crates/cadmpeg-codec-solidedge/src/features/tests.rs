@@ -136,6 +136,10 @@ fn function_names_map_to_families() {
         ("JMBaseTabFunction", OperationFamily::SheetMetal),
         ("JMFlangeFunction", OperationFamily::SheetMetal),
         ("JMMultiFlangeFunction", OperationFamily::SheetMetal),
+        ("JMBaseContourFlangeFunction", OperationFamily::SheetMetal),
+        ("JMHemAssocFunction", OperationFamily::SheetMetal),
+        ("JMUnfoldFunction", OperationFamily::SheetMetal),
+        ("JMRefoldFunction", OperationFamily::SheetMetal),
     ];
     for (name, family) in table {
         assert_eq!(function_family(name), Some(family), "{name}");
@@ -541,6 +545,102 @@ fn the_timeline_states_the_readable_features_around_an_unreadable_one() {
     assert_eq!(timeline.features.len(), 2);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code.local_code(), "feature.storage-unread");
+}
+
+#[test]
+fn assembly_copy_name_length_locates_links() {
+    for name in ["Copy", "Synthetic mirror copy", "Copy \u{1f704}"] {
+        let mut bytes = vec![0; 8];
+        bytes.extend(crate::test_support::assembly_copy_body(name, 817, 923));
+        assert_eq!(super::copy_header(&bytes), Some((name.into(), 817, 923)));
+        bytes.pop();
+        assert!(super::copy_header(&bytes).is_none());
+    }
+}
+
+#[test]
+fn assembly_copy_with_an_unread_header_leaves_its_members_unstated() {
+    let mut body = crate::test_support::assembly_copy_body("Synthetic copy", 817, 923);
+    body.truncate(body.len() - 12);
+    let (bytes, map) = cluster_and_map(&[Object {
+        id: 803,
+        form: 0,
+        flags: 0x2000,
+        body,
+    }]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JAssemblyCopyFeature"], &[])).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let definition = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "test"),
+        7_u32,
+    );
+    super::assembly_copies(&cluster, &types, &definition, &mut ir, &mut losses);
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "assembly.copy-header-unread")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn assembly_copy_definition_survives_without_part_navigator() {
+    let (bytes, map) = cluster_and_map(&[Object {
+        id: 803,
+        form: 0,
+        flags: 0x2000,
+        body: crate::test_support::assembly_copy_body("Synthetic copy", 817, 923),
+    }]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JAssemblyCopyFeature"], &[])).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let definition = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "test"),
+        7_u32,
+    );
+    super::assembly_copies(&cluster, &types, &definition, &mut ir, &mut losses);
+    assert_eq!(ir.design.features.len(), 1);
+    assert_eq!(
+        ir.design.features[0].name.as_deref(),
+        Some("Synthetic copy")
+    );
+    assert_eq!(ir.design.scopes[0].definition, definition);
+    assert!(matches!(
+        ir.design.containers[0],
+        cadmpeg_ir::design::container::Container::Unordered { .. }
+    ));
+    let cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. } =
+        &ir.design.features[0].definition.operation
+    else {
+        panic!("native copy");
+    };
+    assert_eq!(native_options.len(), 2);
+    for (key, value) in [
+        ("solidedge:copy-reference-object", 817),
+        ("solidedge:mirror-plane-object", 923),
+    ] {
+        let key = cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!("solidedge"),
+            key.strip_prefix("solidedge:").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            native_options.get(&key),
+            Some(&cadmpeg_ir::design::options::NativeOption::Integer(
+                cadmpeg_ir::design::dimension::Dimension::Literal(value)
+            ))
+        );
+    }
 }
 
 #[test]

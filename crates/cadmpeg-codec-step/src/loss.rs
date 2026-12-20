@@ -213,6 +213,10 @@ pub(crate) enum StepLossCode {
     TessellationInvalidCardinality,
     /// A tessellation body has no writable AP242 tessellation link.
     TessellationBodyLinkUnwritable,
+    /// A display mesh was omitted.
+    TessellationDisplayOmitted,
+    /// A mesh of unresolved role was written.
+    TessellationRoleUnresolved,
     /// Tessellation metadata was reduced because STEP cannot represent it.
     TessellationMetadataReduced,
     /// Topology is not reachable from any emitted region shape item.
@@ -235,6 +239,9 @@ pub(crate) enum StepLossCode {
     /// Pcurves on helix surfaces written as fitted B-spline surfaces, whose
     /// parameters differ from the native ones.
     PcurveOnFittedHelixSurface,
+    /// Pcurves on elliptical cone surfaces written as rational nets, whose
+    /// u parameter is not the stored section angle.
+    PcurveOnEllipticalConeNet,
     /// Assembly occurrences were omitted because the parent has no local product.
     AssemblyOccurrenceOmittedNoParentProduct,
     /// Regions have no shell list and were not written.
@@ -369,6 +376,9 @@ pub(crate) enum StepLossCode {
     FaceNoWritableBounds,
     /// A face was omitted because one of its bounds could not be written.
     FaceIncompleteBounds,
+    /// A face was omitted because each of its loops runs one seam edge out
+    /// and back on one parameter-space curve and encloses no area.
+    FaceZeroAreaOmitted,
     /// A face's implicit outer boundary has no STEP bound.
     FaceImplicitOuterBoundUnwritable,
     /// A loop was omitted because its record is missing.
@@ -600,6 +610,8 @@ impl StepLossCode {
             Self::TessellationTextureAssignments => "tessellation.texture-assignments",
             Self::TessellationInvalidCardinality => "tessellation.invalid-cardinality",
             Self::TessellationBodyLinkUnwritable => "tessellation.body-link-unwritable",
+            Self::TessellationDisplayOmitted => "tessellation.display-omitted",
+            Self::TessellationRoleUnresolved => "tessellation.role-unresolved",
             Self::TessellationMetadataReduced => "tessellation.metadata-reduced",
             Self::TopologyUnreachableFromRegion => "topology.unreachable-from-region",
             Self::AnalyticSurfaceNormalized => "geometry.analytic-surface-normalized",
@@ -612,6 +624,7 @@ impl StepLossCode {
             }
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
+            Self::PcurveOnEllipticalConeNet => "pcurve.on-elliptical-cone-net",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
                 "assembly.occurrence-omitted-no-parent-product"
             }
@@ -678,6 +691,7 @@ impl StepLossCode {
             Self::FaceOmittedUnclassifiedLoop => "topology.face-omitted-unclassified-loop",
             Self::FaceNoWritableBounds => "topology.face-no-writable-bounds",
             Self::FaceIncompleteBounds => "topology.face-incomplete-bounds",
+            Self::FaceZeroAreaOmitted => "topology.face-zero-area-omitted",
             Self::FaceImplicitOuterBoundUnwritable => {
                 "topology.face-implicit-outer-bound-unwritable"
             }
@@ -898,6 +912,7 @@ impl StepLossCode {
             | Self::FaceOmittedInnerLoop
             | Self::FaceNoWritableBounds
             | Self::FaceIncompleteBounds
+            | Self::FaceZeroAreaOmitted
             | Self::FaceImplicitOuterBoundUnwritable
             | Self::LoopRecordMissing
             | Self::LoopVertexMissing
@@ -930,6 +945,7 @@ impl StepLossCode {
             | Self::PcurveLocusDiscontinuous
             | Self::PcurveCarrierUnwritable
             | Self::PcurveOnFittedHelixSurface
+            | Self::PcurveOnEllipticalConeNet
             | Self::CoedgePcurveNoGeometry
             | Self::CoedgePcurveNativeMetadata
             | Self::PcurveUseNativeMetadata => LossTaxonomy::PcurveOmitted,
@@ -964,9 +980,10 @@ impl StepLossCode {
             Self::OccurrencePlacementNotRigid | Self::BodyNonRigidTransform => {
                 LossTaxonomy::BodyTransformNotApplied
             }
-            Self::TessellationRequiresAp242 | Self::TessellationInvalidCardinality => {
-                LossTaxonomy::TessellationOmitted
-            }
+            Self::TessellationRequiresAp242
+            | Self::TessellationInvalidCardinality
+            | Self::TessellationDisplayOmitted => LossTaxonomy::TessellationOmitted,
+            Self::TessellationRoleUnresolved => LossTaxonomy::ReferenceGraphNotClosed,
             Self::AnalyticSurfaceNormalized => LossTaxonomy::AnalyticSurfaceNormalized,
             Self::EllipticalConeReduced => LossTaxonomy::EllipticalConeReduced,
             Self::CurvelessEdgeOmitted => LossTaxonomy::CurvelessEdgeOmitted,
@@ -1153,6 +1170,8 @@ mod tests {
                 "tessellation.texture-assignments",
                 "tessellation.invalid-cardinality",
                 "tessellation.body-link-unwritable",
+                "tessellation.display-omitted",
+                "tessellation.role-unresolved",
                 "tessellation.metadata-reduced",
                 "topology.unreachable-from-region",
                 "geometry.analytic-surface-normalized",
@@ -1163,6 +1182,7 @@ mod tests {
                 "geometry.construction-carrier-not-written",
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
+                "pcurve.on-elliptical-cone-net",
                 "assembly.occurrence-omitted-no-parent-product",
                 "topology.region-no-shell-list",
                 "topology.wire-region-no-connected-edge-set",
@@ -1225,6 +1245,7 @@ mod tests {
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
                 "topology.face-incomplete-bounds",
+                "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",
                 "topology.loop-record-missing",
                 "topology.loop-vertex-missing",

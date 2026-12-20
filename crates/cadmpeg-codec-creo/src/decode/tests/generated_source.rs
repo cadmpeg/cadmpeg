@@ -1250,7 +1250,7 @@ fn counterbore_bore_patches_inherit_the_unique_larger_cylinder_frame() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
         conflicting_patch.get_mut(&31).expect("second patch")
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let origin = cylinder_surface.origin();
     let axis = cylinder_surface.frame().axis().as_raw();

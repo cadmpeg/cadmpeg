@@ -135,13 +135,55 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
-/// The scale factors of a `moScale_c` object the walk read.
+/// The scale of a `moScale_c` object the walk read.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ScaleTail {
     /// The feature's name, as its header gave it.
     pub(crate) name: Option<String>,
+    /// The factors and the center.
+    pub(crate) scale: Scale,
+}
+
+/// The factors of a `moScale_c` object, the point it scales about, and the
+/// identities of the bodies it scales when the reader kept them.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Scale {
     /// The factors along the x, y, and z axes.
     pub(crate) factors: [f64; 3],
+    /// The point the factors scale about.
+    pub(crate) center: ScaleCenter,
+    /// The identities of the scaled bodies, in read order. `None` where the
+    /// body list states no identity.
+    pub(crate) bodies: Option<Vec<u32>>,
+}
+
+/// The point a `moScale_c` object scales about, by its center word
+/// (sldprt.md §2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScaleCenter {
+    /// The centroid of the scaled bodies: word `0`.
+    Centroid,
+    /// The model origin: word `1`.
+    Origin,
+}
+
+impl ScaleCenter {
+    /// The center that the center word `word` states.
+    pub(crate) fn from_word(word: u32) -> Option<Self> {
+        match word {
+            0 => Some(Self::Centroid),
+            1 => Some(Self::Origin),
+            _ => None,
+        }
+    }
+
+    /// The value of the history property that records the center.
+    pub(crate) fn property(self) -> &'static str {
+        match self {
+            Self::Centroid => "Centroid",
+            Self::Origin => "Origin",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -355,6 +397,25 @@ const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
 /// The length of a class tag word.
 const TAG_LEN: usize = 2;
 
+/// The bytes of a class's body opening that identify the class: the six bytes after the name of its
+/// declaration, and after the tag of an object of it.
+const OPENING_BYTES: usize = 6;
+
+/// The most indices a class tag lies above the index its declaration took: the objects the walk
+/// passed, uncounted, between the two.
+const PASSED_INDICES: u32 = 4;
+
+/// Whether a class tag that lies above the index its declaration took names that class
+/// (sldprt.md §2.3).
+#[derive(PartialEq, Eq)]
+enum PassedIndices {
+    /// It names the class.
+    Names,
+    /// It names no class: a walk that tests a candidate opening count (§2.2) reads no class that
+    /// the tested count did not give it.
+    Unread,
+}
+
 /// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
 const DECLARATION_HEAD: usize = 6;
 
@@ -408,6 +469,44 @@ pub(crate) struct PlaneObject {
     pub(crate) feature: Option<u32>,
 }
 
+/// A `moDimText_c` object the walk read to its end (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedText {
+    /// Where its tag starts.
+    pub(crate) at: usize,
+    /// The text.
+    pub(crate) content: String,
+    /// Its position in sketch axes, in metres: three coordinates, the third
+    /// `0` for a text on the sketch plane.
+    pub(crate) position: [f64; 3],
+    /// Its character format, written in place or earlier in the stream.
+    /// `None` for a text with no format of its own, which takes the
+    /// document's.
+    pub(crate) format: Option<WalkedCharFormat>,
+    /// Whether the text runs along a path.
+    pub(crate) on_path: bool,
+}
+
+/// A `utCharFormat_c` object the walk read (§2.3).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedCharFormat {
+    /// Where its tag starts.
+    pub(crate) at: usize,
+    /// The font.
+    pub(crate) font: String,
+    /// The size.
+    pub(crate) size: TextSize,
+}
+
+/// The size a `utCharFormat_c` states (§2.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum TextSize {
+    /// The cap height slot, in metres.
+    CapHeight(f64),
+    /// The font size, in points, after a cap height slot of `-1`.
+    Points(u32),
+}
+
 /// One identity-hop object (`*IdRep_c` or `*IdRep2_c`) read inside an archive walk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WalkedFaceHop {
@@ -438,6 +537,15 @@ pub(crate) struct ProfileBody {
     /// Where the tag of the innermost profile-family object that holds the
     /// body starts.
     pub(crate) owner: usize,
+}
+
+/// The end a fillet of `swVersion` 6000 to 9000 was read through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FilletEnd {
+    /// Its radius entries.
+    Entries,
+    /// Its short end block.
+    EndBlock,
 }
 
 /// The reader over one stream.
@@ -496,17 +604,39 @@ pub(crate) struct Reader<'b> {
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
+    /// Whether a rule moved the read position over bytes it did not read, so
+    /// objects inside those bytes have no record of their own.
+    pub(crate) jumped: bool,
     pub(crate) native_body_lists: Vec<V>,
     /// The body identifiers each `moHoleWzd_c` cuts, by its object id.
     pub(crate) hole_scopes: Vec<(u32, Vec<u32>)>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
+    /// The offset of the suppression flag of each feature block read whose
+    /// twelve bytes follow its inputs, with the object identifier of its named
+    /// object, in stream order.
+    pub(crate) block_flags: Vec<(u32, usize)>,
     pub(crate) scale_tails: Vec<ScaleTail>,
     /// `(vertex_count, face_count)` of walked `moMacroFeature_c` mesh parts.
     pub(crate) macro_meshes: Vec<(u32, u32)>,
+    /// The `moDimText_c` objects read, in stream order.
+    pub(crate) texts: Vec<WalkedText>,
+    /// The `utCharFormat_c` objects read, in stream order.
+    pub(crate) char_formats: Vec<WalkedCharFormat>,
     pub(crate) layout_assumptions: Vec<String>,
+    /// The identity rep and edge reference counts of each chamfer surface-identity tail read, in
+    /// stream order.
+    pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    /// The position and the u32 of each zero block that a fillet below the zero-block version
+    /// writes in place of its end block, in stream order.
+    pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
+    /// The opening of the body of each class this stream declared, by the map index its declaration
+    /// took.
+    declared_openings: HashMap<u32, [u8; OPENING_BYTES]>,
+    /// Whether a class tag above the index its declaration took names that class.
+    passed_indices: PassedIndices,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
@@ -514,8 +644,17 @@ pub(crate) struct Reader<'b> {
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
+    /// The tag positions of the objects open when [`Self::stop_site`] was recorded, outermost first,
+    /// with the refused object last.
+    pub(crate) stop_open: Vec<usize>,
     /// The position and tag word of the latest non-null pointer.
     pub(crate) last_tag: Option<(usize, u16)>,
+    /// The end a fillet of `swVersion` 6000 to 9000 was read through, or `None` while no such
+    /// fillet has ended. A speculative read restores the previous value.
+    fillet_end: Option<FilletEnd>,
+    /// Tag of the `Chamfer_c` open at the stop, or of the refused object when that object is
+    /// the chamfer. Cleared with [`Self::stop_site`].
+    stop_chamfer: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -541,6 +680,9 @@ pub(crate) struct PatternSeedList {
     pub(crate) parameters: Vec<ParameterRecord>,
     /// A circular pattern's axis tail: its seven f64 and the byte after them.
     pub(crate) axis: Option<([f64; 7], u8)>,
+    /// Whether the circular pattern's axis reference is an `moLineRef_w`,
+    /// whose tail states a segment of its line.
+    pub(crate) axis_line: bool,
     /// Whether the pattern's object holds a seed identity record or a
     /// temporary-axis carrier.
     pub(crate) other_sources: bool,
@@ -552,6 +694,8 @@ pub(crate) struct PatternSeedList {
     pub(crate) axis_reference: Option<usize>,
     /// The native values of a body pattern.
     pub(crate) body_carrier: Option<PatternBodyCarrier>,
+    /// A linear pattern's reverse flags, first and second direction.
+    pub(crate) reverse: Option<[bool; 2]>,
 }
 
 /// The values of a circular body pattern that have no portable
@@ -582,6 +726,8 @@ pub(crate) struct MarkOwner {
     pub(crate) end: usize,
     /// The name of the innermost open named object around the record.
     pub(crate) owner: Option<String>,
+    /// The tag position of the object that holds the record.
+    pub(crate) holder: Option<usize>,
 }
 
 /// The most exact positions a reader keeps.
@@ -604,6 +750,7 @@ pub(crate) struct Snapshot {
     counter: u32,
     objs: HashMap<u32, Arc<str>>,
     known: HashMap<u32, Arc<str>>,
+    declared_openings: HashMap<u32, [u8; OPENING_BYTES]>,
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
     mates: Vec<V>,
@@ -625,16 +772,23 @@ pub(crate) struct Snapshot {
     active_face_refs: Vec<(usize, usize, Vec<WalkedFaceHop>)>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
+    jumped: bool,
     native_body_lists: Vec<V>,
     hole_scopes: usize,
     cabinet_tails: usize,
+    block_flags: usize,
     scale_tails: usize,
     macro_meshes: usize,
+    texts: usize,
+    char_formats: usize,
     layout_assumptions: usize,
+    chamfer_identity_tails: usize,
+    fillet_zero_blocks: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
     base_bodies: usize,
     sheet_allowances: usize,
+    fillet_end: Option<FilletEnd>,
 }
 
 impl<'b> Reader<'b> {
@@ -677,20 +831,62 @@ impl<'b> Reader<'b> {
             active_face_refs: Vec::new(),
             names: HashMap::new(),
             marks: Vec::new(),
+            jumped: false,
             native_body_lists: Vec::new(),
             hole_scopes: Vec::new(),
             cabinet_tails: Vec::new(),
+            block_flags: Vec::new(),
             scale_tails: Vec::new(),
             macro_meshes: Vec::new(),
+            texts: Vec::new(),
+            char_formats: Vec::new(),
             layout_assumptions: Vec::new(),
+            chamfer_identity_tails: Vec::new(),
+            fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: HashMap::new(),
+            declared_openings: HashMap::new(),
+            passed_indices: PassedIndices::Names,
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
             base_bodies: Vec::new(),
             stop_site: None,
+            stop_open: Vec::new(),
             last_tag: None,
+            fillet_end: None,
+            stop_chamfer: None,
             checkpoints: Vec::new(),
+        }
+    }
+
+    /// The fillet rule calls this once it has read a short-form fillet through `end`.
+    pub(crate) fn note_fillet_end(&mut self, end: FilletEnd) {
+        self.fillet_end = Some(end);
+    }
+
+    /// Records the chamfer open around a refused object. `class` is that object's class and
+    /// `at` its tag; ancestors are still on [`Self::open`]. The walk calls this for the first
+    /// refusal only.
+    pub(crate) fn note_refused_class(&mut self, class: &str, at: usize) {
+        self.stop_chamfer = if class == "Chamfer_c" {
+            Some(at)
+        } else {
+            self.open
+                .iter()
+                .rev()
+                .find(|(name, _)| name.as_ref() == "Chamfer_c")
+                .map(|(_, open)| *open)
+        };
+    }
+
+    /// Tag of the `Chamfer_c` open at the stop after a short fillet end. `None` when that end
+    /// was not kept, or the stop is outside a chamfer. Read this before profile recovery:
+    /// recovery clears the stop.
+    pub(crate) fn stopped_chamfer_after_short_end(&self) -> Option<usize> {
+        if self.fillet_end.is_some() {
+            self.stop_chamfer
+        } else {
+            None
         }
     }
 
@@ -720,6 +916,7 @@ impl<'b> Reader<'b> {
             counter: self.counter,
             objs: self.objs.clone(),
             known: self.known.clone(),
+            declared_openings: self.declared_openings.clone(),
             trace: self.trace.clone(),
             parameters: self.parameters.clone(),
             mates: self.mates.clone(),
@@ -741,16 +938,23 @@ impl<'b> Reader<'b> {
             active_face_refs: self.active_face_refs.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
+            jumped: self.jumped,
             native_body_lists: self.native_body_lists.clone(),
             hole_scopes: self.hole_scopes.len(),
             cabinet_tails: self.cabinet_tails.len(),
+            block_flags: self.block_flags.len(),
             scale_tails: self.scale_tails.len(),
             macro_meshes: self.macro_meshes.len(),
+            texts: self.texts.len(),
+            char_formats: self.char_formats.len(),
             layout_assumptions: self.layout_assumptions.len(),
+            chamfer_identity_tails: self.chamfer_identity_tails.len(),
+            fillet_zero_blocks: self.fillet_zero_blocks.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
             base_bodies: self.base_bodies.len(),
             sheet_allowances: self.sheet_allowances.len(),
+            fillet_end: self.fillet_end,
         }
     }
 
@@ -760,6 +964,7 @@ impl<'b> Reader<'b> {
         self.counter = snapshot.counter;
         self.objs = snapshot.objs;
         self.known = snapshot.known;
+        self.declared_openings = snapshot.declared_openings;
         self.trace = snapshot.trace;
         self.parameters = snapshot.parameters;
         self.mates = snapshot.mates;
@@ -781,6 +986,7 @@ impl<'b> Reader<'b> {
         self.active_face_refs = snapshot.active_face_refs;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
+        self.jumped = snapshot.jumped;
         self.native_body_lists = snapshot.native_body_lists;
         self.hole_scopes.truncate(snapshot.hole_scopes);
         let counter = snapshot.counter;
@@ -789,12 +995,21 @@ impl<'b> Reader<'b> {
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
         self.base_bodies.truncate(snapshot.base_bodies);
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.block_flags.truncate(snapshot.block_flags);
         self.scale_tails.truncate(snapshot.scale_tails);
         self.macro_meshes.truncate(snapshot.macro_meshes);
+        self.texts.truncate(snapshot.texts);
+        self.char_formats.truncate(snapshot.char_formats);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
+        self.chamfer_identity_tails
+            .truncate(snapshot.chamfer_identity_tails);
+        self.fillet_zero_blocks
+            .truncate(snapshot.fillet_zero_blocks);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
+        self.fillet_end = snapshot.fillet_end;
         self.stop_site = None;
+        self.stop_chamfer = None;
     }
 
     pub(crate) fn profile_recovery_reader(&self) -> Self {
@@ -909,10 +1124,12 @@ impl<'b> Reader<'b> {
             parameters: Vec::new(),
             axis: None,
             body_sources: None,
+            axis_line: false,
             axis_reference: None,
             body_carrier: None,
             other_sources: false,
             mirror_plane: None,
+            reverse: None,
         });
     }
 
@@ -951,8 +1168,9 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// Give the seed list of the pattern being read its axis tail.
-    pub(crate) fn note_pattern_axis(&mut self, tail: &V, flag: u8) {
+    /// Give the seed list of the pattern being read its axis tail, and
+    /// whether its axis reference is an `moLineRef_w`.
+    pub(crate) fn note_pattern_axis(&mut self, tail: &V, flag: u8, line: bool) {
         let (V::List(values), Some(&(_, at))) = (tail, self.open.last()) else {
             return;
         };
@@ -973,6 +1191,7 @@ impl<'b> Reader<'b> {
             .find(|list| list.at == at)
         {
             list.axis = Some((axis, flag));
+            list.axis_line = line;
         }
     }
 
@@ -1004,6 +1223,34 @@ impl<'b> Reader<'b> {
         });
         list.parameters = self.parameters.get(from..).unwrap_or_default().to_vec();
         list.other_sources = other_sources;
+    }
+
+    /// Give the seed list of the linear pattern being read the reverse flags
+    /// of its flag word (sldprt.md §2.3).
+    pub(crate) fn note_pattern_reverse(&mut self, word: u32) {
+        use crate::layout::linear_pattern_reverse_flags as flags;
+        let bytes = word.to_le_bytes();
+        let flag = |at: usize| match bytes[at] {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
+        let (Some(first), Some(second), Some(&(_, at))) =
+            (flag(flags::FIRST), flag(flags::SECOND), self.open.last())
+        else {
+            return;
+        };
+        if bytes[flags::ZERO..flags::ZERO + flags::ZERO_VALUE.len()] != flags::ZERO_VALUE {
+            return;
+        }
+        if let Some(list) = self
+            .pattern_seeds
+            .iter_mut()
+            .rev()
+            .find(|list| list.at == at)
+        {
+            list.reverse = Some([first, second]);
+        }
     }
 
     /// Record the `moCompRefPlane_c` object that the mirror pattern being read
@@ -1099,6 +1346,7 @@ impl<'b> Reader<'b> {
         let from = self.p;
         self.p = to;
         if to > from {
+            self.jumped = true;
             self.count_skipped(from, to.min(self.b.len()))?;
         }
         Ok(())
@@ -1127,6 +1375,7 @@ impl<'b> Reader<'b> {
                             "retain SLDPRT archive class name",
                         )
                         .map_err(stopped)?;
+                    self.note_declared_opening(self.counter, end);
                     self.known.insert(self.counter, class.clone());
                     self.bump_counter()?;
                     self.count_skipped_object(class, at)?;
@@ -1166,6 +1415,93 @@ impl<'b> Reader<'b> {
         }
         self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT))
             || self.eq(at + TAG_LEN, &CSTRING_MARKER)
+    }
+
+    /// Gives no class to a class tag above its declaration's index, so a walk that tests a
+    /// candidate counter (§2.2) reads no class that the tested count did not give it.
+    pub(crate) fn without_passed_indices(&mut self) {
+        self.passed_indices = PassedIndices::Unread;
+    }
+
+    /// Records the opening of the body of the class that the declaration whose body starts at
+    /// `body` opens, at the index the declaration takes.
+    fn note_declared_opening(&mut self, index: u32, body: usize) {
+        let Some(bytes) = self.b.get(body..body + OPENING_BYTES) else {
+            return;
+        };
+        let mut opening = [0_u8; OPENING_BYTES];
+        opening.copy_from_slice(bytes);
+        self.declared_openings.insert(index, opening);
+    }
+
+    /// The class that the class tag at `at`, which names `index`, opens where the map holds no class
+    /// at that index: a class this stream declared below it whose body opening the six bytes after
+    /// the tag are. The walk passed objects that its rules do not count, so the class takes the
+    /// tag's index and every index from the one the declaration took moves by the difference
+    /// (sldprt.md §2.3). `None` where the map holds no class below the tag whose body opening those
+    /// bytes are, or where two of them state them.
+    fn passed_class(&mut self, index: u32, at: usize) -> Option<Arc<str>> {
+        if self.passed_indices == PassedIndices::Unread {
+            return None;
+        }
+        let bytes = self.b.get(at + TAG_LEN..at + TAG_LEN + OPENING_BYTES)?;
+        let mut opening = [0_u8; OPENING_BYTES];
+        opening.copy_from_slice(bytes);
+        let mut found = None;
+        for passed in 1..=PASSED_INDICES {
+            let Some(below) = index.checked_sub(passed) else {
+                break;
+            };
+            if self.declared_openings.get(&below) != Some(&opening) {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = Some(below);
+        }
+        let below = found?;
+        let class = self.known.get(&below).cloned()?;
+        if !self.shift_passed(below, index) {
+            return None;
+        }
+        self.layout_assumptions.push(format!(
+            "the class tag at +{at} names the class that its declaration placed at map index \
+             {below}, so the walk passed {} object(s) whose bytes no rule of the enclosing classes \
+             counts",
+            index - below
+        ));
+        Some(class)
+    }
+
+    /// Moves every map index from `below` up by `index - below`, and the counter with them.
+    /// `false` where the counter would pass its largest value.
+    fn shift_passed(&mut self, below: u32, index: u32) -> bool {
+        let Some(shift) = index.checked_sub(below).filter(|shift| *shift > 0) else {
+            return false;
+        };
+        let Some(counter) = self.counter.checked_add(shift) else {
+            return false;
+        };
+        let raise = |kept: u32| if kept >= below { kept + shift } else { kept };
+        self.known = std::mem::take(&mut self.known)
+            .into_iter()
+            .map(|(kept, name)| (raise(kept), name))
+            .collect();
+        self.objs = std::mem::take(&mut self.objs)
+            .into_iter()
+            .map(|(kept, name)| (raise(kept), name))
+            .collect();
+        self.positions = std::mem::take(&mut self.positions)
+            .into_iter()
+            .map(|(kept, at)| (raise(kept), at))
+            .collect();
+        self.declared_openings = std::mem::take(&mut self.declared_openings)
+            .into_iter()
+            .map(|(kept, opening)| (raise(kept), opening))
+            .collect();
+        self.counter = counter;
+        true
     }
 
     /// Gives the next map index to the object that the class tag at the read position opens, and moves past the tag,
@@ -1257,6 +1593,36 @@ impl<'b> Reader<'b> {
     /// `r.cstring()`: an MFC `CString` (`ff fe ff`, a u8 or `ff` and a u16
     /// length, UTF-16LE).
     pub(crate) fn cstring(&mut self) -> Res<String> {
+        let (start, end) = self.cstring_text()?;
+        let bytes = self.b.get(start..end).ok_or(Stop::End(start))?;
+        let mut units = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            units.push(View::u16_le_at(bytes, at).ok_or(Stop::End(start))?);
+            at += 2;
+        }
+        self.p = end;
+        let value = String::from_utf16_lossy(&units);
+        self.ctx
+            .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
+            .map_err(stopped)?;
+        Ok(value)
+    }
+
+    /// `r.skip_cstring()`: the position after an MFC `CString` at the reader's
+    /// position, whose text the caller does not keep. It retains no bytes.
+    pub(crate) fn skip_cstring(&mut self) -> Res<()> {
+        let (start, end) = self.cstring_text()?;
+        if end > self.len() {
+            return Err(Stop::End(start));
+        }
+        self.p = end;
+        Ok(())
+    }
+
+    /// The bounds of the UTF-16LE text of the MFC `CString` at the reader's
+    /// position. It reads the marker and the length.
+    fn cstring_text(&mut self) -> Res<(usize, usize)> {
         self.check_depth_stop()?;
         if !self.eq(self.p, &[0xff, 0xfe, 0xff]) {
             return Err(match self.last_class() {
@@ -1271,19 +1637,7 @@ impl<'b> Reader<'b> {
         }
         let start = self.p;
         let end = start.checked_add(2 * n).ok_or(Stop::End(start))?;
-        let bytes = self.b.get(start..end).ok_or(Stop::End(start))?;
-        let mut units = Vec::new();
-        let mut at = 0;
-        while at < bytes.len() {
-            units.push(View::u16_le_at(bytes, at).ok_or(Stop::End(start))?);
-            at += 2;
-        }
-        self.p = end;
-        let value = String::from_utf16_lossy(&units);
-        self.ctx
-            .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
-            .map_err(stopped)?;
-        Ok(value)
+        Ok((start, end))
     }
 
     /// A `CObject*`. An object's body is read by its class's
@@ -1324,6 +1678,7 @@ impl<'b> Reader<'b> {
                 .collect::<String>()
                 .into();
             self.p = end;
+            self.note_declared_opening(self.counter, end);
             self.known.insert(self.counter, class.clone());
             self.bump_counter()?;
             class
@@ -1341,16 +1696,17 @@ impl<'b> Reader<'b> {
                 .cloned()
                 .ok_or_else(|| bad(format!("unknown long class index {}", v & 0x7fff_ffff)))?
         } else if w & 0x8000 != 0 {
-            self.known
-                .get(&u32::from(w & 0x7fff))
-                .cloned()
-                .ok_or_else(|| {
+            let index = u32::from(w & 0x7fff);
+            match self.known.get(&index).cloned() {
+                Some(class) => class,
+                None => self.passed_class(index, at).ok_or_else(|| {
                     bad(format!(
                         "unknown class index {} at {}",
                         w & 0x7fff,
                         self.p - 2
                     ))
-                })?
+                })?,
+            }
         } else {
             let index = u32::from(w);
             self.note_ref_pointer(index);
@@ -1370,13 +1726,23 @@ impl<'b> Reader<'b> {
         self.bump_counter()?;
         let outcome = self.open_object(class.clone(), at, want);
         match &outcome {
-            Ok(_) => self.stop_site = None,
+            Ok(_) => {
+                self.stop_site = None;
+                self.stop_chamfer = None;
+            }
             Err(_) if self.stop_site.is_none() => {
                 self.stop_site = Some(StopSite {
-                    class: Some(class),
+                    class: Some(class.clone()),
                     at,
                     tag: w,
                 });
+                self.stop_open = self
+                    .open
+                    .iter()
+                    .map(|&(_, open)| open)
+                    .chain(std::iter::once(at))
+                    .collect();
+                self.note_refused_class(&class, at);
             }
             Err(_) => {}
         }
@@ -1445,9 +1811,13 @@ impl<'b> Reader<'b> {
 
     /// A pointer that must be an object read here.
     pub(crate) fn obj(&mut self, want: Option<&[&str]>) -> Res<Ptr> {
+        let at = self.p;
         let v = self.ptr(want)?;
         if !v.is_obj() {
-            return Err(bad(format!("{} where an object was expected", v.kind())));
+            return Err(bad(format!(
+                "{} where an object was expected at +{at}",
+                v.kind()
+            )));
         }
         Ok(v)
     }

@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::UnitSymbol;
+use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::AlibreLossCode;
@@ -234,6 +236,8 @@ pub(crate) enum Operation {
     Sketch(Box<Sketch>),
     SpatialSketch(Box<SpatialSketch>),
     Extrude {
+        /// Whether the extrusion removes material; `None` for an unknown selector.
+        cut: Option<bool>,
         sketch: usize,
         end: End,
         reversed: bool,
@@ -290,6 +294,7 @@ pub(crate) struct Feature {
 
 #[derive(Debug, Default)]
 pub(crate) struct History {
+    pub(crate) length_unit: Option<UnitSymbol>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) features: Vec<Feature>,
     pub(crate) solid_outputs: std::collections::BTreeSet<u32>,
@@ -301,7 +306,38 @@ pub(crate) struct History {
     /// read, if one does not; the features from that position on may follow
     /// an operation the history does not hold.
     pub(crate) first_unread: Option<usize>,
+    /// The `subType` of the document profile: 1 for a part, 2 for an
+    /// assembly, and 4 for a sheet-metal part. `None` when the profile states
+    /// no `subType`, or states two that differ.
+    pub(crate) document_subtype: Option<i64>,
     pub(crate) losses: Vec<LossNote>,
+}
+
+impl History {
+    /// The kind of product that the document subtype names. A value outside
+    /// 1, 2, and 4 names none.
+    pub(crate) fn document_kind(&self) -> Option<ProductDefinitionKind> {
+        match self.document_subtype? {
+            1 | 4 => Some(ProductDefinitionKind::Part),
+            2 => Some(ProductDefinitionKind::Assembly),
+            _ => None,
+        }
+    }
+}
+
+/// The `subType` that the profiles of the stream state.
+pub(crate) fn document_subtype(part: &Part21) -> Option<i64> {
+    let mut found = part
+        .instances
+        .values()
+        .filter(|instance| instance.name == "PROFILE")
+        .filter_map(|profile| profile.arg(0).and_then(Value::refs))
+        .flatten()
+        .filter_map(|id| part.of(id, "INTEGERVALUEPAIR"))
+        .filter(|pair| pair.arg(0).and_then(Value::as_str) == Some("subType"))
+        .filter_map(|pair| pair.arg(1).and_then(Value::as_int));
+    let first = found.next()?;
+    found.all(|other| other == first).then_some(first)
 }
 
 fn solid_output_shape(operation: &Instance, part: &Part21) -> bool {
@@ -1151,6 +1187,27 @@ enum Read {
     Unmapped(&'static str),
 }
 
+fn length_unit(part: &Part21) -> Option<UnitSymbol> {
+    let mut formats = part.instances.values().filter(|record| {
+        record.name == "MEASUREMENTFORMATPAIR"
+            && record.arg(0).and_then(Value::as_str) == Some("Distance Format")
+    });
+    let pair = formats.next()?;
+    if formats.next().is_some() {
+        return None;
+    }
+    let format = part.of(pair.arg(1)?.as_ref()?, "MEASUREMENTFORMAT")?;
+    let segments = format.arg(0)?.refs()?;
+    let [segment] = segments.as_slice() else {
+        return None;
+    };
+    let segment = part.of(*segment, "MEASUREMENTSEGMENTFORMAT")?;
+    match (segment.arg(6)?.as_str()?, segment.arg(10)?.as_real()?) {
+        ("\"", 25.4) => Some(UnitSymbol::In),
+        _ => None,
+    }
+}
+
 /// Reads the feature history, or `None` where the stream names another schema
 /// or holds no part state context.
 pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
@@ -1176,7 +1233,11 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         sketch_at: BTreeMap::new(),
         plane_at: BTreeMap::new(),
         axis_at: BTreeMap::new(),
-        history: History::default(),
+        history: History {
+            document_subtype: document_subtype(part),
+            length_unit: length_unit(part),
+            ..History::default()
+        },
     };
     for table in part
         .instances
@@ -1462,6 +1523,11 @@ impl<'a> Reader<'a> {
                     .ok_or_else(|| bad("an end condition has no direction flag"))?;
                 self.dimension_annotations(operation, &name);
                 Operation::Extrude {
+                    cut: match operation.arg(1) {
+                        Some(Value::Int(0)) => Some(false),
+                        Some(Value::Int(1)) => Some(true),
+                        _ => None,
+                    },
                     sketch,
                     end: End::Blind(self.parameter(depth)?),
                     reversed,

@@ -372,7 +372,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         );
     }
     let FeatureOperation::Pattern(pattern) = operation("#Linear") else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let PatternLayout::Linear(layout) = &pattern.layout else {
         panic!("linear")
@@ -385,19 +385,19 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
         }
     ));
     let FeatureOperation::Pattern(pattern) = operation("#Polar") else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(
         matches!(&pattern.layout, PatternLayout::Circular(layout) if matches!(layout.angular.spacing, Spacing::Span { count: Some(Dimension::Parameter(_)), span: Some(Dimension::Parameter(_)) }))
     );
     let FeatureOperation::Pattern(pattern) = operation("#Mirror") else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(
         matches!(&pattern.layout, PatternLayout::Mirror(layout) if !layout.plane.inputs.is_empty())
     );
     let FeatureOperation::Pattern(pattern) = operation("#Scale") else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(
         matches!(&pattern.layout, PatternLayout::Scale(layout) if matches!(layout.factor, Some(Dimension::Parameter(_))))

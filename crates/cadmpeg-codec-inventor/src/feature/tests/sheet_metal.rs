@@ -354,3 +354,20 @@ fn an_unrecognized_label_class_charges_one_note_per_class() {
         "2 feature(s) of unrecognized feature-label class 00112233445566778899aabbccddeeff"
     ));
 }
+
+#[test]
+fn the_hem_class_selects_the_sheet_metal_hem_family() {
+    let class = crate::feature::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new(
+        crate::feature::sheet_metal::HEM_CLASS_BYTES,
+    ));
+    assert_eq!(crate::feature::native_kind(Some(class)), "SheetMetalHem");
+
+    let source = test_feature(1, 0, &[]);
+    let mut node = Node::feature(&source.identity, source.id(), 0, None).expect("node");
+    node.kind = NodeKind::Feature("SheetMetalHem".to_owned());
+    let losses = crate::feature::unrecognized_class_losses(Nodes {
+        nodes: &[node],
+        operations: &NO_OPERATIONS,
+    });
+    assert!(losses.is_empty());
+}

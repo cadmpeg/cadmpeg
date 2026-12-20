@@ -345,7 +345,7 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
     };
     assert!(outside(&ir));
     let GeometrySource::Selection(selections) = &ir.process.operations[2].geometry[0].source else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let source = selections[0].selection.clone();
     ir.process.operations[2].geometry[0].source =
@@ -367,7 +367,7 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
     assert!(outside(&ir));
     let pinned = Anchor::Pinned(design::after("extrude"));
     let GeometrySource::Profile(profile) = &mut ir.process.operations[2].geometry[0].source else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     profile.curves[0].source.as_mut().unwrap().at = pinned.clone();
     assert!(outside(&ir));

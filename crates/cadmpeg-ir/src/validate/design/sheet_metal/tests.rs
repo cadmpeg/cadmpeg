@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use serde_json::json;
+use cadmpeg_core::json;
 
 use crate::design::feature::FeatureOperation;
 use crate::validate::design::fixture::{assert_finding, document};

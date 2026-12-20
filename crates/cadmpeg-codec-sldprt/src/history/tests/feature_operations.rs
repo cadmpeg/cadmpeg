@@ -77,7 +77,7 @@ fn assert_sweep_path(ir: &cadmpeg_ir::CadIr, consumer: &str, producer: &str) -> 
         "path: {path:?}"
     );
     let [pick] = path.as_slice() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let Some(cadmpeg_ir::design::names::NativeName {
         value: cadmpeg_ir::design::names::NativeNameValue::Text(name),

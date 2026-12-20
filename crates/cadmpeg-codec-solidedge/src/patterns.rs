@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue, PlaneValue};
+use cadmpeg_ir::design::construction::{kinds, AxisValue, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
@@ -33,13 +33,15 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use crate::construction;
 use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{arc_2d, line_2d, mirror_group, pattern_group, reference_plane};
+use crate::layout::{arc_2d, fast_mirror_slots, line_2d, mirror_group, pattern_group};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_frame, profile_members, PROFILE_AFTER_NAME_SHORT};
 
 /// The function of the part that stores a pattern's profile (§8.1).
 const FAST_PATTERN_FUNCTION: &str = "JMFastPatternFunction";
+/// The function of a fast-mirror part.
+const FAST_MIRROR_FUNCTION: &str = "JMFastMirrorFunction";
 /// The class of the pattern parameters.
 const PATTERN_2D_CLASS: &str = "CLSID_JPattern2d";
 /// The classes of the sketch geometry a pattern references.
@@ -49,8 +51,8 @@ const ARC_CLASS: &str = "CLSID_JArc2d";
 /// group of no seeds; the identifier stands at this offset plus 4 per seed
 /// (§8.2).
 const MIRROR_PLANE_BASE: usize = 325;
-/// The class of a mirror plane.
-const PLANE_CLASS: &str = "ReferencePlaneObject";
+/// The class of a mirror plane and of a limiting plane.
+pub(crate) const PLANE_CLASS: &str = "ReferencePlaneObject";
 
 /// The class GUID `{0145EEC0-1602-11CE-B7EE-08003601E53B}` in stored byte
 /// order, after whose last occurrence in a pattern object the parameters
@@ -77,16 +79,19 @@ const TRIPLE: usize = 12;
 /// Bytes of one `f64`.
 const REAL: usize = 8;
 
-/// A stored plane normal has unit length within this distance.
-const EPS_NORMAL_UNIT: f64 = 1e-6;
-
 fn word(object: &Object<'_>, at: usize, what: &str) -> Result<u32, String> {
     View::u32_le_at(object.bytes, at)
         .ok_or_else(|| format!("the group object is too short for the {what}"))
 }
 
 /// The feature `id` names, listed before the group object `group`.
-fn seed_of(listed: &[Listed], group: u32, id: u32) -> Result<u32, String> {
+fn seed_of(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: u32,
+    id: u32,
+) -> Result<u32, String> {
     if listed
         .iter()
         .take_while(|entry| entry.object != group)
@@ -96,8 +101,9 @@ fn seed_of(listed: &[Listed], group: u32, id: u32) -> Result<u32, String> {
     {
         Ok(id)
     } else {
+        let (_, class) = named(cluster, types, id, "seed")?;
         Err(format!(
-            "the seed {id:#x} is not a readable feature listed before the group"
+            "the seed {id:#x} of class {class} is not a readable feature listed before the group"
         ))
     }
 }
@@ -255,7 +261,13 @@ fn read_pattern(
     part: &Object<'_>,
     end: usize,
 ) -> Result<FeatureOperation, String> {
-    let seed = seed_of(listed, group.id, word(group, pattern_group::SEED, "seed")?)?;
+    let seed = seed_of(
+        cluster,
+        types,
+        listed,
+        group.id,
+        word(group, pattern_group::SEED, "seed")?,
+    )?;
     let profile = slot(part, end, PROFILE_AFTER_NAME_SHORT)?;
     let frame = profile_frame(cluster, types, profile)
         .ok_or_else(|| "its profile frame does not read".to_owned())?;
@@ -269,39 +281,57 @@ fn read_pattern(
     let (Some(object), None) = (parameters.next(), parameters.next()) else {
         return Err("its profile has no single pattern-2d member".to_owned());
     };
-    let guide = object
+    let seeds = seeds(&[seed])?;
+    let base = parameter_base(&object)?;
+    let layout = sketch_layout(cluster, types, &frame, &object, base)?;
+    Ok(pattern(seeds, layout))
+}
+
+/// The offset `E` of the parameters of a part pattern's pattern-2d object: the
+/// offset after the last occurrence of the parameter GUID (§8.1).
+fn parameter_base(object: &Object<'_>) -> Result<usize, String> {
+    object
         .bytes
         .windows(PATTERN_GUID.len())
         .rposition(|window| window == PATTERN_GUID)
         .and_then(|at| at.checked_add(PATTERN_GUID.len()))
-        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())?;
+        .ok_or_else(|| "the pattern object holds no parameter GUID".to_owned())
+}
+
+/// The layout of the pattern-2d object `object` in the profile frame `frame`,
+/// whose parameters stand at the offset `base` (§8.1).
+pub(crate) fn sketch_layout(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    frame: &FrameValue,
+    object: &Object<'_>,
+    base: usize,
+) -> Result<PatternLayout, String> {
     let after = |offset: usize| {
-        guide
-            .checked_add(offset)
+        base.checked_add(offset)
             .ok_or_else(|| "an offset overflows".to_owned())
     };
-    let kind = word(&object, after(KIND_AFTER_GUID)?, "pattern kind")?;
-    let first_count = word(&object, after(FIRST_COUNT_AFTER_GUID)?, "first count")?;
-    let second_count = word(&object, after(SECOND_COUNT_AFTER_GUID)?, "second count")?;
-    let first_step = real_at(&object, after(FIRST_STEP_AFTER_GUID)?, "first spacing")?;
-    let second_step = real_at(&object, after(SECOND_STEP_AFTER_GUID)?, "second spacing")?;
-    let seeds = seeds(&[seed])?;
+    let kind = word(object, after(KIND_AFTER_GUID)?, "pattern kind")?;
+    let first_count = word(object, after(FIRST_COUNT_AFTER_GUID)?, "first count")?;
+    let second_count = word(object, after(SECOND_COUNT_AFTER_GUID)?, "second count")?;
+    let first_step = real_at(object, after(FIRST_STEP_AFTER_GUID)?, "first spacing")?;
+    let second_step = real_at(object, after(SECOND_STEP_AFTER_GUID)?, "second spacing")?;
     match kind {
         KIND_RECTANGULAR => {
-            let lines = referenced(cluster, types, &object, LINE_CLASS);
+            let lines = referenced(cluster, types, object, LINE_CLASS);
             let [first, second, ..] = lines.as_slice() else {
                 return Err("a rectangular pattern references fewer than two lines".to_owned());
             };
             let layout = PatternLayout::Linear(LinearLayout {
                 first: linear_run(
-                    &frame,
+                    frame,
                     first,
                     count(first_count, "first")?,
                     first_step,
                     "first",
                 )?,
                 second: Some(linear_run(
-                    &frame,
+                    frame,
                     second,
                     count(second_count, "second")?,
                     second_step,
@@ -309,15 +339,15 @@ fn read_pattern(
                 )?),
                 seed_only: Some(Dimension::Literal(false)),
             });
-            Ok(pattern(seeds, layout))
+            Ok(layout)
         }
         KIND_CIRCULAR => {
-            let arcs = referenced(cluster, types, &object, ARC_CLASS);
+            let arcs = referenced(cluster, types, object, ARC_CLASS);
             let Some(arc) = arcs.first() else {
                 return Err("a circular pattern references no arc".to_owned());
             };
             let [u, v] = pair(arc, arc_2d::CENTER_X, "pattern arc")?;
-            let centre = model_point(&frame, u * MM_PER_M, v * MM_PER_M);
+            let centre = model_point(frame, u * MM_PER_M, v * MM_PER_M);
             let axis = AxisValue {
                 origin: finite_point(centre)?,
                 direction: frame.z_axis,
@@ -337,55 +367,20 @@ fn read_pattern(
                 radial: None,
                 orientation: None,
             });
-            Ok(pattern(seeds, layout))
+            Ok(layout)
         }
         other => Err(format!("the pattern kind {other} is not 1 or 2")),
     }
 }
 
-/// The plane of a `ReferencePlaneObject` as a construction, in millimetres.
-fn mirror_plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, String> {
-    let at = |base: usize| -> Result<Vector3, String> {
-        let get = |index: usize| {
-            index
-                .checked_mul(REAL)
-                .and_then(|bytes| base.checked_add(bytes))
-                .ok_or_else(|| "an offset overflows".to_owned())
-                .and_then(|offset| real_at(object, offset, "mirror plane"))
-        };
-        Ok(Vector3::new(get(0)?, get(1)?, get(2)?))
-    };
-    let point = at(reference_plane::POINT)?;
-    let normal = at(reference_plane::NORMAL)?;
-    if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
-        return Err("the mirror plane normal is not a unit vector".to_owned());
-    }
-    let basis = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if normal.y.abs() <= normal.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    Ok(Construction::<kinds::Plane> {
-        resolved: Some(PlaneValue {
-            origin: finite_point(Vector3::new(
-                point.x * MM_PER_M,
-                point.y * MM_PER_M,
-                point.z * MM_PER_M,
-            ))?,
-            normal: UnitVector3::normalized(normal)
-                .ok_or_else(|| "the mirror plane normal is not a unit vector".to_owned())?,
-            x_axis: UnitVector3::normalized(normal.cross(basis))
-                .ok_or_else(|| "the mirror plane frame is degenerate".to_owned())?,
-        }),
-        ..construction::empty()
-    })
-}
-
 /// The seed identifiers of a mirror group, in stored order, and the offset
 /// of the plane identifier that follows them (§8.2).
-fn mirror_seeds(listed: &[Listed], group: &Object<'_>) -> Result<(Vec<u32>, usize), String> {
+fn mirror_seeds(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+) -> Result<(Vec<u32>, usize), String> {
     let count = usize::try_from(word(group, mirror_group::SEED_COUNT, "seed count")?)
         .map_err(|_| "the seed count does not fit".to_owned())?;
     if count == 0 {
@@ -400,7 +395,13 @@ fn mirror_seeds(listed: &[Listed], group: &Object<'_>) -> Result<(Vec<u32>, usiz
             .checked_mul(WORD)
             .and_then(|offset| offset.checked_add(mirror_group::FIRST_SEED))
             .ok_or_else(overflow)?;
-        ids.push(seed_of(listed, group.id, word(group, at, "seed")?)?);
+        ids.push(seed_of(
+            cluster,
+            types,
+            listed,
+            group.id,
+            word(group, at, "seed")?,
+        )?);
     }
     Ok((ids, plane_at))
 }
@@ -412,7 +413,7 @@ fn read_mirror(
     listed: &[Listed],
     group: &Object<'_>,
 ) -> Result<FeatureOperation, String> {
-    let (ids, plane_at) = mirror_seeds(listed, group)?;
+    let (ids, plane_at) = mirror_seeds(cluster, types, listed, group)?;
     let (plane, class) = named(
         cluster,
         types,
@@ -423,15 +424,14 @@ fn read_mirror(
         return Err(format!("the mirror plane object is of class {class}"));
     }
     let layout = PatternLayout::Mirror(MirrorLayout {
-        plane: mirror_plane(&plane)?,
+        plane: crate::reference_planes::plane(&plane)?,
         stitch_tolerance: None,
     });
     Ok(pattern(seeds(&ids)?, layout))
 }
 
-/// The `JMFastPatternFunction` part the group names, with the offset after
-/// its function name. `None` where the group names no such part.
-fn fast_pattern_part<'a>(
+/// The fast-pattern or fast-mirror part of a group and the end of its name.
+fn group_function_part<'a>(
     cluster: &Cluster<'a>,
     types: &TypeTable,
     group: &Object<'_>,
@@ -442,7 +442,44 @@ fn fast_pattern_part<'a>(
         return None;
     }
     let (function, end) = function_span(&part)?;
-    (function == FAST_PATTERN_FUNCTION).then_some((part, end))
+    matches!(
+        function.as_str(),
+        FAST_PATTERN_FUNCTION | FAST_MIRROR_FUNCTION
+    )
+    .then_some((part, end))
+}
+
+fn read_fast_mirror(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    group: &Object<'_>,
+    part: &Object<'_>,
+    end: usize,
+) -> Result<FeatureOperation, String> {
+    let seed = seed_of(
+        cluster,
+        types,
+        listed,
+        group.id,
+        word(group, pattern_group::SEED, "seed slot at 337")?,
+    )
+    .map_err(|reason| format!("seed slot at 337: {reason}"))?;
+    let plane_id = slot(part, end, fast_mirror_slots::PLANE)
+        .map_err(|reason| format!("plane slot at name end + 68: {reason}"))?;
+    let (plane, class) = named(cluster, types, plane_id, "plane slot at name end + 68")?;
+    if class != PLANE_CLASS {
+        return Err(format!(
+            "the plane slot at name end + 68 names class {class}"
+        ));
+    }
+    Ok(pattern(
+        seeds(&[seed])?,
+        PatternLayout::Mirror(MirrorLayout {
+            plane: crate::reference_planes::plane(&plane)?,
+            stitch_tolerance: None,
+        }),
+    ))
 }
 
 /// State the operation of each pattern and mirror group that reads. A group
@@ -459,7 +496,16 @@ pub(crate) fn project(
         let Some(group) = cluster.object(entry.object) else {
             continue;
         };
-        let (read, what) = match fast_pattern_part(cluster, types, &group) {
+        let (read, what) = match group_function_part(cluster, types, &group) {
+            Some((part, end))
+                if function_span(&part)
+                    .is_some_and(|(function, _)| function == FAST_MIRROR_FUNCTION) =>
+            {
+                (
+                    read_fast_mirror(cluster, types, listed, &group, &part, end),
+                    "fast mirror",
+                )
+            }
             Some((part, end)) => (
                 read_pattern(cluster, types, listed, &group, &part, end),
                 "pattern",
@@ -468,6 +514,11 @@ pub(crate) fn project(
         };
         match read {
             Ok(operation) => {
+                if what == "fast mirror" {
+                    losses.push(SolidEdgeLossCode::FeatureMirrorLayoutAssumed.note(
+                        "the fast-mirror group seed and function plane are read as a mirror pattern",
+                    ));
+                }
                 let id = feature_id(entry.object);
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = operation;

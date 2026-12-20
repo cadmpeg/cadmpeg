@@ -43,7 +43,7 @@ members = [
 exclude = ["crates/cadmpeg-fuzz"]
 
 [workspace.package]
-version = "0.7.9"
+version = "0.7.11"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/cadmpeg/cadmpeg"
@@ -51,37 +51,37 @@ homepage = "https://github.com/cadmpeg/cadmpeg"
 rust-version = "1.89"
 
 [workspace.dependencies]
-cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.9" }
-cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.9" }
-cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.9" }
-cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.9" }
-cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.9" }
-cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.9" }
-cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.9" }
-cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.9", default-features = false }
-cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.9" }
+cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.11" }
+cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.11" }
+cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.11" }
+cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.11" }
+cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.11" }
+cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.11" }
+cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.11" }
+cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.11", default-features = false }
+cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.11" }
 cadmpeg-test-support = { path = "crates/cadmpeg-test-support" }
-cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.9" }
-cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.9" }
-cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.9" }
-cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.9" }
-cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.9" }
-cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.9" }
-cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.9" }
-cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.9" }
-cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.9" }
-cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.9" }
-cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.9" }
-cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.9" }
-cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.9" }
-cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.9" }
-cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.9" }
-cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.9" }
-cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.9" }
-cadmpeg-codec-xt = { path = "crates/cadmpeg-codec-xt", version = "=0.7.9" }
-cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.9" }
-cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.9" }
-cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.9" }
+cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.11" }
+cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.11" }
+cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.11" }
+cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.11" }
+cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.11" }
+cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.11" }
+cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.11" }
+cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.11" }
+cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.11" }
+cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.11" }
+cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.11" }
+cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.11" }
+cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.11" }
+cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.11" }
+cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.11" }
+cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.11" }
+cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.11" }
+cadmpeg-codec-xt = { path = "crates/cadmpeg-codec-xt", version = "=0.7.11" }
+cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.11" }
+cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.11" }
+cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.11" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
@@ -163,8 +163,10 @@ rmp = "=0.8.15"
 [profile.dev]
 # Debug info dominates a linked test binary and the linker holds all of it.
 # Leaving DWARF in the object files keeps every byte available to debuggers
-# while taking it off the link path. Most of the weight is in dependency rlibs.
+# while taking it off the link path. Keeping dev and test on the same debug
+# level lets `cargo build` and `cargo test` share `.rlib` caches.
 split-debuginfo = "unpacked"
+debug = "line-tables-only"
 
 [profile.dev.package.sha2]
 opt-level = 3
@@ -172,8 +174,10 @@ opt-level = 3
 # Hot JSON, compression, byte-search, and checksum dependencies stay at
 # opt-level 2; remaining third-party dependencies (syn, serde_derive, hdf5,
 # proptest, clap, regex, etc.) compile at opt-level 1 to cut cold build time.
+# Third-party dependencies omit debuginfo; workspace frames keep file:line.
 [profile.dev.package."*"]
 opt-level = 1
+debug = false
 
 [profile.dev.package.serde_json]
 opt-level = 2
@@ -213,11 +217,6 @@ opt-level = 1
 # opt-level 1 keeps quadrature fast while avoiding -O2 LLVM compile overhead.
 [profile.dev.package.cadmpeg-measure]
 opt-level = 1
-
-[profile.test]
-# Test failures need `file:line` in the backtrace; they do not need variable
-# and type DWARF. This drops the rest.
-debug = "line-tables-only"
 
 [profile.release]
 lto = "thin"
@@ -284,11 +283,14 @@ module_name_repetitions = "allow"
 # the `clippy.toml` methods with trusted counts. Hardened decoder modules
 # re-enable the lint with `#![deny(clippy::disallowed_methods)]`.
 disallowed_methods = "allow"
+disallowed_macros = "warn"
 
 # Restriction picks: fail loudly instead of silently panicking or shipping
 # debug scaffolding.
 unwrap_used = "warn"
 expect_used = "warn"
+panic = "warn"
+unreachable = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"

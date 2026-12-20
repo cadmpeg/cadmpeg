@@ -20,6 +20,7 @@ use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 use serde::{Deserialize, Serialize};
 
@@ -565,13 +566,22 @@ pub(crate) struct FeatureHistoryState {
         deserialize_with = "deserialize_state_before"
     )]
     pub(crate) state_before: Option<u32>,
-    /// Body key that a Split or Base check used.
+    /// Body key that a Split or Base check used, or that the single result
+    /// wrapper of another feature selects.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_body_key"
     )]
     pub(crate) body_key: Option<i64>,
+    /// Body key that the result wrappers of the feature's own record state
+    /// and that a body record live in the state after the feature holds.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_result_key"
+    )]
+    pub(crate) result_key: Option<i64>,
     /// Join outcome.
     #[serde(flatten)]
     pub(crate) binding: Binding,
@@ -580,9 +590,12 @@ pub(crate) struct FeatureHistoryState {
 cadmpeg_core::named_optional_field!(deserialize_state_after, StateRef, "state_after");
 cadmpeg_core::named_optional_field!(deserialize_state_before, u32, "state_before");
 cadmpeg_core::named_optional_field!(deserialize_body_key, i64, "body_key");
+cadmpeg_core::named_optional_field!(deserialize_result_key, i64, "result_key");
 
 /// Records the join reads.
 pub(crate) struct Inputs<'a> {
+    /// Stored result collections of the projected features.
+    pub(crate) results: &'a [super::result::FeatureResult],
     /// `PmDc` feature records.
     pub(crate) features: &'a [PmDcFeature],
     /// History nodes, and the operation records keyed by their record id.
@@ -659,6 +672,48 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             )
         })
         .collect::<HashMap<_, _>>();
+    let results = cadmpeg_core::decode::unique_index(
+        inputs
+            .results
+            .iter()
+            .map(|result| (&result.output_of, result)),
+    );
+    // The body key that a feature's own result wrappers state, joined through
+    // the current-model join. A feature states a key when every wrapper its
+    // result records name joins, and all of them join to one distinct key.
+    let mut by_feature = HashMap::<&FeatureId, Vec<&super::result::FeatureResult>>::new();
+    for result in inputs.results {
+        by_feature
+            .entry(&result.output_of)
+            .or_default()
+            .push(result);
+    }
+    let mut stated_keys = HashMap::new();
+    for (feature, results) in by_feature {
+        let mut keys = BTreeSet::new();
+        let mut joined = true;
+        for wrapper in results.iter().flat_map(|result| result.bodies.iter()) {
+            match wrappers
+                .get(wrapper.as_str())
+                .and_then(|join| links.get(join.link.as_str()))
+                .map(|link| i64::from(link.entity_id))
+            {
+                Some(key) => {
+                    keys.insert(key);
+                }
+                None => {
+                    joined = false;
+                    break;
+                }
+            }
+        }
+        if joined {
+            let mut keys = keys.iter();
+            if let (Some(&key), None) = (keys.next(), keys.next()) {
+                stated_keys.insert(feature.clone(), key);
+            }
+        }
+    }
     let mut records = Vec::new();
     for node in inputs.nodes.nodes {
         let native = node.record.as_str();
@@ -680,7 +735,15 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
                 })
                 .map(|(_, output)| output.id()),
             ),
-            _ => (Check::None, None),
+            _ => (
+                Check::None,
+                results.get(&node.id).copied().flatten().and_then(|result| {
+                    match result.bodies.as_slice() {
+                        [wrapper] => Some(wrapper.as_str().to_owned()),
+                        _ => None,
+                    }
+                }),
+            ),
         };
         let link = wrapper
             .as_deref()
@@ -689,6 +752,11 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         let key = link
             .and_then(|id| links.get(id))
             .map(|link| i64::from(link.entity_id));
+        let stated = if check == Check::None {
+            stated_keys.get(&node.id).copied()
+        } else {
+            None
+        };
         let source_index = feature.header.source_index;
         records.push(bind(
             index,
@@ -703,10 +771,12 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
                 state_after: None,
                 state_before: None,
                 body_key: None,
+                result_key: None,
                 binding: Binding::Bound,
             },
             check,
             key,
+            stated,
         ));
     }
     records
@@ -718,6 +788,7 @@ fn bind(
     mut record: FeatureHistoryState,
     check: Check,
     key: Option<i64>,
+    stated: Option<i64>,
 ) -> FeatureHistoryState {
     let unbound = |reason| Binding::Unbound { reason };
     let Some(&after) = index.first.get(&record.source_index) else {
@@ -737,6 +808,14 @@ fn bind(
     });
     record.state_before = after.checked_sub(1);
     if check == Check::None {
+        // The result wrappers state one body key. That key states the result
+        // when a body record live in the state after the feature holds it.
+        // Other body keys in the same state do not erase it. A key that no
+        // live body record has states nothing.
+        record.body_key = key;
+        if let Some(key) = stated.filter(|key| state.body_keys.binary_search(key).is_ok()) {
+            record.result_key = Some(key);
+        }
         return record;
     }
     let Some(key) = key else {
@@ -883,6 +962,9 @@ pub(crate) struct Projection {
     pub(crate) schema_assumed: usize,
     /// History bodies of the joined features.
     pub(crate) bodies: super::history_bodies::Built,
+    /// The classified effect of each joined feature's step on the part
+    /// solids, keyed by the feature's native record id.
+    pub(crate) step_effects: BTreeMap<String, super::step_effects::StepEffect>,
 }
 
 impl Projection {
@@ -892,6 +974,7 @@ impl Projection {
             unread,
             schema_assumed: 0,
             bodies: super::history_bodies::Built::default(),
+            step_effects: BTreeMap::new(),
         }
     }
 }
@@ -926,11 +1009,20 @@ pub(crate) fn project(
     )?;
     let schema_assumed = schema_assumed(&records, &closed.index);
     let bodies = super::history_bodies::build(ctx, carrier, closed, &records, inputs.nodes.nodes)?;
+    let part_keys = super::step_effects::part_solid_keys(inputs.kernel_links, carrier);
+    let step_effects = super::step_effects::classify(
+        ctx,
+        closed,
+        &records,
+        &part_keys,
+        super::step_effects::MAX_STEP_EFFECT_WORK,
+    )?;
     Ok(Projection {
         records,
         unread: None,
         schema_assumed,
         bodies,
+        step_effects,
     })
 }
 
@@ -1017,7 +1109,7 @@ fn body_given_up(
         ),
         Unbuilt::NotClosed(Open::Edge) => (
             InventorLossCode::FeatureHistoryBodyNotClosed,
-            "the body has an edge that does not join two coedges",
+            "the body has an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point",
         ),
         Unbuilt::Unlinked => (
             InventorLossCode::FeatureHistoryBodyUnlinked,
@@ -1063,7 +1155,7 @@ fn body_losses(outcome: &super::history_bodies::Outcome) -> Vec<LossNote> {
     if outcome.not_closed() > 0 {
         let [reference, kind, edge] = outcome.open;
         notes.push(InventorLossCode::FeatureHistoryBodyNotClosed.note(format!(
-            "{} body(ies) of Split and Base features are not closed manifold solids in their history state ({reference} with a reference outside the body, {kind} not solid bodies, {edge} with an edge that does not join two coedges); those bodies have no history body.",
+            "{} body(ies) of Split and Base features are not closed manifold solids in their history state ({reference} with a reference outside the body, {kind} not solid bodies, {edge} with an edge that joins other than two coedges or one self-partnered coedge on an edge collapsed to a point); those bodies have no history body.",
             outcome.not_closed()
         )));
     }
@@ -1132,16 +1224,27 @@ pub(crate) fn validate(
                 record.id
             ));
         }
-        if bound && body_checked(&record.kind) {
-            if record.body_key.is_none() || record.state_before.is_none() {
-                findings.push(format!(
-                    "bound feature history state {} lacks its checked body key",
-                    record.id
-                ));
-            }
-        } else if bound && record.body_key.is_some() {
+        if bound
+            && body_checked(&record.kind)
+            && (record.body_key.is_none() || record.state_before.is_none())
+        {
             findings.push(format!(
-                "feature history state {} has a body key without a body check",
+                "bound feature history state {} lacks its checked body key",
+                record.id
+            ));
+        }
+        if record.result_key.is_some() && (!bound || body_checked(&record.kind)) {
+            findings.push(format!(
+                "feature history state {} has a result key outside a bound unchecked feature",
+                record.id
+            ));
+        }
+        if record.result_key.is_some()
+            && record.body_key.is_some()
+            && record.result_key != record.body_key
+        {
+            findings.push(format!(
+                "feature history state {} has a body key that differs from its result key",
                 record.id
             ));
         }

@@ -261,10 +261,10 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
     let crate::records::feature::work_geometry::DesignWorkPointRuleForm::Vertex { input } =
         construction.rule.form()
     else {
-        unreachable!("test construction is vertex-based")
+        panic!("test construction is vertex-based")
     };
     let Some(DesignWorkPointInputCarrier::VertexRecipe { recipe }) = input.carrier() else {
-        unreachable!("test input carries a vertex recipe")
+        panic!("test input carries a vertex recipe")
     };
     assert_eq!(
         recipe.resolution.map(|resolution| resolution.state_id),
@@ -301,10 +301,10 @@ fn work_point_vertex_recipe_resolves_common_historical_vertex() {
     let crate::records::feature::work_geometry::DesignWorkPointRuleForm::Vertex { input } =
         construction.rule.form()
     else {
-        unreachable!("test construction is vertex-based")
+        panic!("test construction is vertex-based")
     };
     let Some(DesignWorkPointInputCarrier::VertexRecipe { recipe }) = input.carrier() else {
-        unreachable!("test input carries a vertex recipe")
+        panic!("test input carries a vertex recipe")
     };
     assert_eq!(recipe.resolution, None);
 }
