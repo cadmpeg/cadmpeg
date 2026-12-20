@@ -611,7 +611,26 @@ fn parse_occurrences<'a>(
     while index < count {
         let checkpoint = cursor.view;
         let start = cursor.position();
-        match parse_occurrence_record(ctx, source, cursor, section_version, save_year, schema) {
+        let read = parse_occurrence_record(ctx, source, cursor, section_version, save_year, schema)
+            .and_then(|(occurrence, name_error)| match name_error {
+                // A trailer that also matched a name block's fixed words is the
+                // trailer only when another record follows it.
+                Some(name_error)
+                    if index + 1 < count
+                        && !record_follows(
+                            ctx,
+                            source,
+                            cursor,
+                            section_version,
+                            save_year,
+                            schema,
+                        )? =>
+                {
+                    Err(name_error)
+                }
+                _ => Ok(occurrence),
+            });
+        match read {
             Ok(occurrence) => {
                 index += 1 + usize::from(occurrence.header_name.is_some());
                 if index > count {
@@ -640,6 +659,24 @@ fn parse_occurrences<'a>(
         }
     }
     Ok(OccurrenceTable { occurrences, stop })
+}
+
+/// Whether an occurrence record parses at the cursor. The cursor does not move.
+fn record_follows(
+    ctx: &DecodeContext<'_>,
+    source: View<'_>,
+    cursor: &mut Cursor<'_>,
+    section_version: u16,
+    save_year: u16,
+    schema: u16,
+) -> Result<bool, CodecError> {
+    let checkpoint = cursor.view;
+    let read = parse_occurrence_record(ctx, source, cursor, section_version, save_year, schema);
+    cursor.view = checkpoint;
+    match read {
+        Ok(_) => Ok(true),
+        Err(error) => crate::issue_detail(error).map(|_| false),
+    }
 }
 
 struct ExtendedHeader {
@@ -762,7 +799,7 @@ fn parse_occurrence_record<'a>(
     section_version: u16,
     save_year: u16,
     schema: u16,
-) -> Result<UfrxOccurrence<'a>, CodecError> {
+) -> Result<(UfrxOccurrence<'a>, Option<CodecError>), CodecError> {
     let start = cursor.position();
     if section_version < 28 {
         require_u32(
@@ -783,13 +820,14 @@ fn parse_occurrence_record<'a>(
     };
     let mut header_name = None;
     let mut closed_without_sections = false;
+    let mut name_block_error = None;
     let header_padding_words = if section_version >= 28 {
         let mut header = parse_extended_header(cursor, save_year)?;
         if header.state[1] == 0 {
             let checkpoint = cursor.view;
             // A name block is followed by an extended header whose second
-            // state word is 1. Bytes that are not both are the no-section
-            // trailer, whose prefix also reads as a name block's first words.
+            // state word is 1. Other bytes can be the no-section trailer, whose
+            // prefix also reads as a name block's first words.
             match parse_name_block(ctx, cursor).and_then(|name| {
                 let next = parse_extended_header(cursor, save_year)?;
                 Ok((name, next))
@@ -806,10 +844,15 @@ fn parse_occurrence_record<'a>(
                         )
                     });
                     cursor.view = checkpoint;
+                    let matched_prefix = name_block_matches_through_state_words(cursor);
+                    cursor.view = checkpoint;
                     if parse_no_section_trailer(ctx, cursor).is_err() {
                         return Err(name_error);
                     }
                     closed_without_sections = true;
+                    if matched_prefix {
+                        name_block_error = Some(name_error);
+                    }
                 }
             }
         }
@@ -837,7 +880,7 @@ fn parse_occurrence_record<'a>(
     let record = source
         .child(source.start() + start, source.start() + cursor.position())
         .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
-    Ok(UfrxOccurrence {
+    let occurrence = UfrxOccurrence {
         reference_id,
         occurrence_id,
         occurrence_key,
@@ -848,7 +891,26 @@ fn parse_occurrence_record<'a>(
         prototype_document_id: join.document_id.into_value(),
         component_name: join.component_name.into_value(),
         source: record,
-    })
+    };
+    Ok((occurrence, name_block_error))
+}
+
+/// Whether the following bytes match a name block through its `1, 2, 2, 1`
+/// state words.
+fn name_block_matches_through_state_words(cursor: &mut Cursor<'_>) -> bool {
+    let zero_u16 =
+        |cursor: &mut Cursor<'_>| cursor.u16("occurrence name block padding").ok() == Some(0);
+    let word = |cursor: &mut Cursor<'_>, expected| {
+        cursor.u32("occurrence name block state").ok() == Some(expected)
+    };
+    (0..3).all(|_| zero_u16(cursor))
+        && word(cursor, u32::MAX)
+        && word(cursor, 0)
+        && word(cursor, 0)
+        && cursor.u8("occurrence name block state").ok() == Some(0)
+        && [1, 2, 2, 1]
+            .into_iter()
+            .all(|expected| word(cursor, expected))
 }
 
 /// The name block between the two extended headers of one record.
@@ -2775,7 +2837,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_block_followed_by_a_second_name_block_is_not_stated() {
+    fn a_name_block_followed_by_a_second_name_block_ends_the_table() {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 3);
         push_u32(&mut bytes, 0);
@@ -2789,7 +2851,8 @@ mod tests {
         push_extended_header(&mut bytes, 2, [0, 0, 0]);
         let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
         assert!(table.stopped);
-        assert_eq!(table.names, [None]);
+        assert!(table.names.is_empty());
+        assert_eq!(table.end, 8);
     }
 
     #[test]
@@ -2825,7 +2888,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_block_with_an_unreadable_name_is_not_stated() {
+    fn a_name_block_with_an_unreadable_name_ends_the_table() {
         let mut bytes = table_with_name_block(3, 2025);
         let marker = bytes
             .windows(2)
@@ -2837,7 +2900,8 @@ mod tests {
         bytes[length..length + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
         assert!(table.stopped);
-        assert_eq!(table.names, [None]);
+        assert!(table.names.is_empty());
+        assert_eq!(table.end, 8);
     }
 
     #[test]

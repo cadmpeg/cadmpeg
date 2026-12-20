@@ -107,10 +107,10 @@ fn polygon_controls_keep_edge_lines_and_native_relation_losses() {
     assert!(losses[0].message.contains("Retained 1"));
 }
 
-#[test]
-fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
+/// A square sketch whose four lines are the sides of a polygon record about
+/// `center`, with a relation between each pair of adjacent sides and vertices.
+fn square_polygon_inventory(corners: [[f64; 2]; 4], center: [f64; 2]) -> SketchInventory {
     let (mut inventory, _) = closed_square_inventory();
-    let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
     for (index, entity) in inventory.entities.iter_mut().enumerate() {
         crate::test_support::sketch_curves::edit_entity(entity, |payload| {
             match &mut payload.kind {
@@ -129,7 +129,7 @@ fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
             }
         });
     }
-    let center = parse(&point_bytes(11, 3, [0.5, 0.5]), |_, source| {
+    let center = parse(&point_bytes(11, 3, center), |_, source| {
         parse_entity(SketchEntityTag::Point, source, 22).expect("center")
     });
     inventory.entities.push(located(center, POINT_TYPE, 11));
@@ -166,6 +166,13 @@ fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
             .push(located(relation, POLYGON_RELATION_TYPE, ordinal));
     }
     add_members(&mut inventory, &[12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    inventory
+}
+
+#[test]
+fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
+    let inventory =
+        square_polygon_inventory([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], [0.5, 0.5]);
     let projected = projection(&inventory);
     assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.reads.entities.len(), 9);
@@ -185,6 +192,24 @@ fn a_regular_polygon_projects_equal_edge_lengths_and_keeps_the_sketch_closed() {
     let native = curve::native_losses(&inventory.entities);
     assert_eq!(native.len(), 1);
     assert!(native[0].message.contains("polygon control value"));
+}
+
+/// The step between vertices is compared as arc length: on a radius of about
+/// `0.007` cm, a vertex `3e-7` cm off its ideal angle is about `4e-5` rad off.
+#[test]
+fn a_small_regular_polygon_compares_its_vertex_angles_as_arc_length() {
+    let inventory = square_polygon_inventory(
+        [[0.0, 0.0], [0.01, 0.0], [0.01, 0.01 + 3e-7], [0.0, 0.01]],
+        [0.005, 0.005],
+    );
+    let projected = projection(&inventory);
+    assert_eq!(projected.reads.constraints.len(), 4);
+    assert!(projected.reads.constraints.iter().all(|constraint| {
+        matches!(
+            constraint.design.relation,
+            cadmpeg_ir::design::ops::sketch::SketchRelation::Equal { .. }
+        )
+    }));
 }
 
 /// A polygon control record after the constraint header: `value:u32`, the

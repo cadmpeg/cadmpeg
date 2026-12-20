@@ -214,6 +214,8 @@ fn regular_sides(
         .map(|index| vertices[*index])
         .collect::<Vec<_>>();
     let count = ordered.len();
+    // Angles compare as arc length at the circumradius.
+    let radius = radii[0];
     let mut edges = Vec::with_capacity(count);
     let mut steps = Vec::with_capacity(count);
     let sides = u32::try_from(count).ok()?;
@@ -224,12 +226,12 @@ fn regular_sides(
         if step <= 0.0 {
             step += std::f64::consts::TAU;
         }
-        if (step - turn).abs() > TOLERANCE_CM {
+        if (step - turn).abs() * radius > TOLERANCE_CM {
             return None;
         }
         steps.push(step);
     }
-    if span(&edges) > TOLERANCE_CM || span(&steps) > TOLERANCE_CM {
+    if span(&edges) > TOLERANCE_CM || span(&steps) * radius > TOLERANCE_CM {
         return None;
     }
     let mut lines = Vec::new();
