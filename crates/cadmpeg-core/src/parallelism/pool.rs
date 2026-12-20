@@ -22,6 +22,8 @@ use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use rayon_core::{ThreadPool, ThreadPoolBuilder};
@@ -294,6 +296,7 @@ impl Drop for WorkerPool {
 fn watch_idle(shared: &Shared) {
     let mut inner = lock(&shared.inner);
     let mut cleaned = false;
+    let mut deadline: Option<Instant> = None;
     loop {
         if inner.closed || inner.pool.is_none() {
             inner.watchdog_running = false;
@@ -301,6 +304,7 @@ fn watch_idle(shared: &Shared) {
         }
         if inner.active > 0 {
             cleaned = false;
+            deadline = None;
             inner = shared
                 .notify
                 .wait(inner)
@@ -316,23 +320,28 @@ fn watch_idle(shared: &Shared) {
         } else {
             shared.idle_exit
         };
+        let target = *deadline.get_or_insert_with(|| Instant::now() + wait_for);
         let observed_gen = inner.generation;
-        let (guard, waited) = shared
-            .notify
-            .wait_timeout(inner, wait_for)
-            .unwrap_or_else(PoisonError::into_inner);
-        inner = guard;
-        if inner.closed || inner.pool.is_none() {
-            inner.watchdog_running = false;
-            return;
+        if let Some(remaining) = target.checked_duration_since(Instant::now()) {
+            let (guard, waited) = shared
+                .notify
+                .wait_timeout(inner, remaining)
+                .unwrap_or_else(PoisonError::into_inner);
+            inner = guard;
+            if inner.closed || inner.pool.is_none() {
+                inner.watchdog_running = false;
+                return;
+            }
+            if inner.active > 0 || inner.generation != observed_gen {
+                cleaned = false;
+                deadline = None;
+                continue;
+            }
+            if !waited.timed_out() && Instant::now() < target {
+                continue;
+            }
         }
-        if inner.active > 0 || inner.generation != observed_gen {
-            cleaned = false;
-            continue;
-        }
-        if !waited.timed_out() {
-            continue;
-        }
+        deadline = None;
         if cleaned {
             let dropped = inner.pool.take();
             inner.watchdog_running = false;
