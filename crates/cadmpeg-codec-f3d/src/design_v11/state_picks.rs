@@ -640,9 +640,16 @@ impl<'a> OperandSlots<'a> {
         }
         for (key, slot) in unique(records.design_edge_operands.iter().filter_map(|operand| {
             let stream = native_stream(&operand.id)?;
+            let key = (stream, operand.scope_record_index, operand.record_index());
+            if matches!(
+                member_unresolved.get(&key).map(|entry| entry.reason),
+                Some(DesignUnresolvedMemberReason::ConflictingIdentities)
+            ) {
+                return None;
+            }
             Some((
-                (stream, operand.scope_record_index, operand.record_index()),
-                operand.resolved_edge_slot?,
+                key,
+                crate::design::edge_resolve::resolved_edge_operand(operand)?,
             ))
         })) {
             edges

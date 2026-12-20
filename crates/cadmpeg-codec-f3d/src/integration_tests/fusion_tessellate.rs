@@ -28,7 +28,11 @@ fn tessellate_parameters(bytes: &[u8]) -> Vec<(String, String)> {
         .filter(|parameter| parameter["owner"]["value"] == feature["id"])
         .collect::<Vec<_>>();
     parameters.sort_by_key(|parameter| parameter["position"].as_u64());
-    assert_eq!(options.len(), parameters.len());
+    let bound = options
+        .values()
+        .filter(|option| option["value"]["kind"] == "parameter")
+        .count();
+    assert_eq!(bound, parameters.len());
     for parameter in &parameters {
         let name = parameter["name"].as_str().expect("name");
         let option = &options[&format!("f3d:{name}")];
@@ -274,4 +278,55 @@ fn reduction_selectors_are_reported_when_only_the_sources_are_retained() {
                 .message
                 .contains("reduction distribution and target selectors")
     }));
+}
+
+/// The native operation states the refinement selector, the operand count and
+/// each operand of the tessellation.
+#[test]
+fn a_tessellate_operation_states_its_selector_and_operands() {
+    for (bytes, bodies, refinement) in [
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..],
+            1u64,
+            1u64,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_two_bodies.f3d")[..],
+            2,
+            1,
+        ),
+        (
+            &include_bytes!("../../../../corpus/f3d/tessellate_reduce.f3d")[..],
+            1,
+            3,
+        ),
+    ] {
+        let result = F3dCodec
+            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+            .expect("decode the corpus file");
+        let ir = wire(result.ir());
+        let feature = rows(&ir["design"]["features"])
+            .iter()
+            .find(|feature| {
+                feature["definition"]["operation"]["value"]["kind"] == "f3d:MeshTessellate"
+            })
+            .expect("one MeshTessellate feature");
+        let options = operation(feature, "native")["native_options"]
+            .as_object()
+            .expect("native options");
+        let integer = |name: &str| {
+            options[&format!("f3d:{name}")]["value"]["value"]
+                .as_u64()
+                .expect("integer option")
+        };
+        assert_eq!(integer("refinement"), refinement);
+        assert_eq!(integer("operand_count"), bodies);
+        for ordinal in 0..bodies {
+            let members = options[&format!("f3d:operand:{ordinal}")]["value"]
+                .as_array()
+                .expect("operand list");
+            assert_eq!(members.len(), 3, "{members:?}");
+        }
+        assert!(!options.contains_key(&format!("f3d:operand:{bodies}")));
+    }
 }

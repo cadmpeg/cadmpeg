@@ -19,6 +19,7 @@ mod gui_expand;
 mod measured_geometry;
 mod mesh_placement;
 mod metadata_recovery;
+mod missing_shapes;
 mod named_bindings;
 mod non_boundary_edges;
 mod placed_pcurve_trims;

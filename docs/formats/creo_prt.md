@@ -4103,6 +4103,12 @@ dimension produces a diameter constraint whose parameter is twice its stored
 radius. An incomplete selector, incomplete dimension or relation table, or
 ambiguous arc identity remains a native relation.
 
+The `radius` field of an arc is a radius key. When the `var_arr` radius with
+that key, or a type-14 relation on it, states a different radius than the
+selected dimension stores, the radial constraint keeps the selected dimension
+parameter and reports `section.dimension-binding-contradiction`. The field that
+names the dimension of a type-five or type-six relation is open (SP-11).
+
 A type-14 relation with `a=[radius_id,0,0,0]`, `b=[0,0,0,0]`,
 `c=[15,0,0,0]`, and sign `1` binds the selected dimension value to the
 type-three `var_arr` radius with that key. An arc's `radius` field selects the
@@ -4161,6 +4167,20 @@ encodes one and `e5` and `e6` expand to two and three zero slots respectively.
 The first replay row follows `f1 f7 <entity-ref> e2`; later replay rows use
 `f3 f7 <entity-ref> e2` separators. The nested table returns to its enclosing
 dimension row at `f3 f7 <dimtab-entity-ref> e2`.
+A distance dimension with exactly one non-null `item_id` reference and sense
+`4` names the saved-section entity whose `entity_id` equals `item_id`.
+The complete `order_table` joins this internal identifier to the `segtab`
+external identifier through `int_id` and `ext_id`. Both identifiers and the
+saved entity must be unique. The dimension value selects the endpoint length
+or absolute section-axis difference. The saved endpoints and solved segment
+endpoints must agree with that value. The reference applies only to a
+millimeter dimension with a resolved value, and only when the operand reading
+has no binding or a contradicted one; an accepted operand equation retains its
+existing binding. A dimension of another unit, an unresolved value, a missing
+or ambiguous join, or a disagreement leaves the relation as the operand reading
+states it: an unbound relation stays native with its parameter, and a
+contradicted one stays native without the parameter with
+`section.dimension-binding-contradiction`.
 `value` and `aux_value` are independently bounded scalar bodies. The encoding
 and decoded numeric value of either field do not constrain the other field.
 Every row is a neutral parameter. An undecoded value leaves its expression and
@@ -6186,7 +6206,7 @@ defines the section origin and axes. Coincident centers, nonparallel or
 oppositely directed cylinder axes, distance disagreement, or more than one
 rigid map leaves the frame unresolved.
 
-`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id` references a section entity and `int_id` is the section's internal ordering index. The declared count includes one structural prototype followed by exactly `count - 1` stored rows. Named tables encode the prototype as named `ext_id`, `int_id`, and `bitmask` fields; positional tables encode the same three fields positionally. An incomplete table retains its complete row prefix but establishes no semantic joins. A semantic join requires exactly one row for the selected `ext_id` and exactly one row for the selected `int_id`; duplicate keys do not select a first row. A class-200 feature-generated-table entry stores the same `ext_id` as its source identifier and stores the generated surface identifier as its leading entity identifier. This explicit equality joins line, arc, and spline section entities to their generated carriers; table position and family order do not define the join.
+`order_table` entries are `ext_id`, `int_id`, and orientation-flag tuples. `ext_id` references a section entity and `int_id` is the section's internal ordering index. The declared count includes one structural prototype followed by exactly `count - 1` stored rows. Named tables encode the prototype as named `ext_id`, `int_id`, and `bitmask` fields; positional tables encode the same three fields positionally. One `ext_id` and `int_id` pair can occur on two stored rows that differ in `bitmask`; both rows count toward the declared count. A table that pairs one identifier with two partners, or states one row twice, is incomplete at that row. An incomplete table retains its complete row prefix but establishes no semantic joins. A semantic join requires that every row for the selected `ext_id` names one `int_id` and that every row for that `int_id` names the selected `ext_id`; conflicting keys do not select a first row. A class-200 feature-generated-table entry stores the same `ext_id` as its source identifier and stores the generated surface identifier as its leading entity identifier. This explicit equality joins line, arc, and spline section entities to their generated carriers; table position and family order do not define the join.
 
 A saved entity with a unique internal identifier takes the corresponding unique
 `order_table.ext_id` as its section-entity identity even when no `segtab` row
@@ -6261,7 +6281,8 @@ The positional `order_table` opener is `f8 <count> f7 <table_class> fb e2 f7
 <entry_class>`. The first tuple is the entry prototype and closes with `f1 f7
 <table_class> e2`; the following `count - 1` tuples are stored entries.
 Stored tuples are separated by `e2`. The final tuple may end directly at the
-following named field without an `e2` separator.
+following named field or `f2 f7` table separator without an `e2` separator; the
+separator is not part of the tuple.
 
 An extended order-table prototype stores the additional field
 `e0 01 rg_ref_id\0 f6` immediately after `bitmask`. Its positional prototype
@@ -6424,7 +6445,7 @@ the row may carry six-byte `82..8f` state tokens and standalone `0f`, `18`, or
 stored XYZ endpoints. In this lane, `18 e0` stores a standalone zero followed
 by a named-record opener and is not dictionary index `e0`.
 
-A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table and a row whose internal and external identifiers each occur exactly once. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent construction entities identified by their row offsets. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
+A saved entity identifier is an `order_table.int_id`; joining through that row's `ext_id` binds its evaluated geometry to the corresponding `segtab` entity. A join requires a complete order table whose rows pair the internal and external identifiers one to one. The internal identifier must occur on exactly one saved entity before this join applies. Saved rows sharing an internal identifier remain independent construction entities identified by their row offsets. A saved line with two complete section-space XY endpoints supplies that entity's line geometry when its `var_arr` endpoints are relation-backed. The saved-entity and solved-`segtab` sets are one-to-one by entity family. After explicit `order_table` joins, exactly one unmatched saved entity and one unmatched solved entity of the same family bind as the unique remaining pair; multiple unmatched pairs remain unresolved.
 
 When both `segtab` and `order_table` declare an elided prototype, the saved
 record at the saved-result table origin is that prototype if a later saved row

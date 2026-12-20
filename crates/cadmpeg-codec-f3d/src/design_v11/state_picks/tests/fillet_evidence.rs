@@ -372,3 +372,106 @@ fn resolves_fillet_alias_propagation_and_structured_unresolved_evidence_with_rou
         .iter()
         .all(|pick| pick.resolved.is_none()));
 }
+
+#[test]
+fn operand_slots_uses_resolved_edge_operand_unless_conflicting_identity() {
+    use crate::records::topology::edge_identity::DesignEdgeOperand;
+    use crate::records::topology::edge_recipe::{
+        DesignEdgeRecipeStructure, DesignTopologyRecipeSide,
+    };
+
+    let make_edge = |record: u32| -> DesignEdgeOperand {
+        let mut operand: DesignEdgeOperand = json::from_value(cadmpeg_core::json!({
+            "id": format!("{STREAM}:design-edge-operand#{}", record * 10),
+            "scope_record_index": SCOPE,
+            "scope_reference_ordinal": 0,
+            "record_index": record,
+            "byte_offset": 0,
+            "class_tag": "272",
+            "paired_byte_offset": 16,
+            "paired_class_tag": "259",
+            "recipe_record_index": record + 3,
+            "recipe_record_byte_offset": 32,
+            "recipe_id": "f3d:test:recipe",
+            "recipe_prefix_offset": 43,
+            "recipe_prefix_bytes": "",
+            "recipe_references": [],
+            "recipe_program_offset": 0,
+            "recipe_program": [],
+            "changed_boundary_edge_slots": [],
+            "deleted_boundary_edge_slots": [],
+            "next_record_index": record + 4,
+            "next_byte_offset": 160,
+            "transition_deleted_edge_slots": [42],
+            "recipe_reference_contexts": [
+                {
+                    "reference_ordinal": 0,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#10"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 99]
+                },
+                {
+                    "reference_ordinal": 1,
+                    "result_faces": [],
+                    "result_shared_edge_slots": [],
+                    "preceding_faces": ["f3d:brep:entity#11"],
+                    "shared_edge_slots": [],
+                    "changed_shared_edge_slots": [],
+                    "changed_reference_edge_slots": [42, 100]
+                }
+            ]
+        }))
+        .unwrap();
+        operand.recipe_structure = Some(DesignEdgeRecipeStructure {
+            root: 2,
+            sides: vec![
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+                DesignTopologyRecipeSide {
+                    header_value: 1,
+                    scalars: vec![0, 2],
+                    payload_prefix: vec![0],
+                    entries: Vec::new(),
+                },
+            ],
+        });
+        operand
+    };
+
+    let mut records = Records::default();
+    records.design_edge_operands.push(make_edge(501));
+    records.design_edge_operands.push(make_edge(502));
+    let mut conflict = group(0, 500, &[502], DesignOperandRole::ROLE_0X5);
+    conflict.selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 1,
+        slots: Vec::new(),
+        member_slots: vec![None],
+        inferred: false,
+        member_evidence: vec![Some(
+            crate::records::topology::construction::DesignMemberEvidence::Unresolved(
+                crate::records::topology::construction::DesignUnresolvedMember {
+                    reason: crate::records::topology::construction::DesignUnresolvedMemberReason::ConflictingIdentities,
+                    candidate_slots: vec![42, 43],
+                },
+            ),
+        )],
+    });
+    records.design_construction_operand_groups.push(conflict);
+    let slots = super::super::OperandSlots::new(&records, &HashMap::new());
+    let resolved = slots.resolve((STREAM, SCOPE, 501), super::super::ExpectedKind::Edge);
+    assert!(matches!(
+        resolved,
+        Some((super::super::EntityKind::Edge, ref s, false)) if s == &[42]
+    ));
+    assert!(slots
+        .resolve((STREAM, SCOPE, 502), super::super::ExpectedKind::Edge)
+        .is_none());
+}

@@ -502,11 +502,30 @@ pub(crate) fn bind(
             }) => {
                 let members = members(group, operands, identities);
                 let whole = unresolved.is_empty();
-                let assumed = if whole && equal_radius_blend_groups.contains(&group.id) {
-                    blend_member_slots(&members, slots)
+                let peeled = if whole && members.iter().any(Option::is_none) {
+                    let group_operands = group
+                        .members()
+                        .iter()
+                        .map(|member| find_group_operand(group, member.value, operands))
+                        .collect::<Option<Vec<_>>>();
+                    group_operands
+                        .and_then(|matched| super::primary_side_peeled_edges(&matched))
+                        .filter(|peeled| {
+                            peeled.iter().flatten().all(|slot| slots.contains(slot))
+                                && members
+                                    .iter()
+                                    .zip(peeled)
+                                    .all(|(own, found)| own.is_none_or(|slot| *found == Some(slot)))
+                        })
                 } else {
                     None
                 };
+                let assumed =
+                    if peeled.is_none() && whole && equal_radius_blend_groups.contains(&group.id) {
+                        blend_member_slots(&members, slots)
+                    } else {
+                        None
+                    };
                 if assumed.is_some() {
                     losses.push(crate::loss::F3dLossCode::FeatureFilletMemberEdgeOrderAssumed.note(
                         format!(
@@ -516,7 +535,9 @@ pub(crate) fn bind(
                     ));
                 }
                 let member_order_assumed = assumed.is_some();
-                let member_slots = assumed.unwrap_or_else(|| member_slots(&members, slots, whole));
+                let member_slots = peeled
+                    .or(assumed)
+                    .unwrap_or_else(|| member_slots(&members, slots, whole));
                 let member_evidence =
                     member_evidence(group, *state_id, &member_slots, whole, operands, identities);
                 group.selected = Some(DesignGroupSelection {

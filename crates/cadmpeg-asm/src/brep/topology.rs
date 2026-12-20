@@ -160,7 +160,16 @@ pub(super) fn keep_faces_and_carriers_dense(
                 .is_some_and(|kind| kind.contains("blend"))
             {
                 if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
-                    procedural_surface_defs.insert(surf_ref, procedural?);
+                    let procedural = procedural?;
+                    if procedural.has_unprojected_native_fields()
+                        && !procedural_surface_defs.contains_key(&surf_ref)
+                    {
+                        count_kind(
+                            &mut out.stats.other_record_kinds,
+                            "procedural-surface-fields-unprojected",
+                        );
+                    }
+                    procedural_surface_defs.insert(surf_ref, procedural);
                 }
             }
             surface_geo
@@ -176,7 +185,16 @@ pub(super) fn keep_faces_and_carriers_dense(
                 let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
             }
         } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
-            procedural_surface_defs.insert(surf_ref, procedural?);
+            let procedural = procedural?;
+            if procedural.has_unprojected_native_fields()
+                && !procedural_surface_defs.contains_key(&surf_ref)
+            {
+                count_kind(
+                    &mut out.stats.other_record_kinds,
+                    "procedural-surface-fields-unprojected",
+                );
+            }
+            procedural_surface_defs.insert(surf_ref, procedural);
         }
         if let Some(procedural) = procedural_surface_defs.get(&surf_ref) {
             if let Some(geometry) = analytic_procedural_surface(procedural.definition()) {
