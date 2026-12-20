@@ -19,6 +19,7 @@ pub(super) enum Operation {
     Extrude { end: End },
     Revolve,
     Sweep,
+    Helix,
     Fillet { edges: Picked },
     Chamfer { edges: Picked },
     Shell,

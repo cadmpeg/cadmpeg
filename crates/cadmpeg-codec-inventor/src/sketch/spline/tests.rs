@@ -218,14 +218,15 @@ fn spline_point_relation_retains_ordered_native_operands() {
         cadmpeg_ir::identity_key!("segment"),
         9,
     );
-    assert!(point_relation_loss(&[]).is_none());
-    let loss = point_relation_loss(std::slice::from_ref(&raw)).expect("spline point loss");
+    assert!(point_relation_loss(0).is_none());
+    let loss = point_relation_loss(1).expect("spline point loss");
     assert_eq!(loss.code.namespace(), "inventor");
     assert_eq!(
         loss.code.local_code(),
         crate::loss::InventorLossCode::SketchSplinePointNative.code()
     );
-    assert!(loss.message.contains("spline locus and parameter roles"));
+    assert!(loss.message.contains("curve parameter stay unresolved"));
+    assert!(loss.message.contains("Retained 1 "));
     let sketch =
         SketchId::mint("inventor:design:sketch#segment-2").expect("synthetic spline fixture");
     let entity = |n| {
@@ -270,6 +271,7 @@ fn spline_point_relation_retains_ordered_native_operands() {
             &projected.relation,
             &[spline_read.clone(), point_read.clone()],
             &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
         );
         let SketchRelation::Native { kind, operands, .. } = &read.design.relation else {
             panic!("native relation")
@@ -291,6 +293,199 @@ fn spline_point_relation_retains_ordered_native_operands() {
             &std::collections::HashSet::new()
         )
         .is_none());
+    });
+}
+
+#[test]
+fn spline_point_on_the_resolved_curve_is_coincident() {
+    use super::super::{parse_constraint, project_constraint, SketchConstraintTag};
+    use crate::record_identity::{Located, RecordTypeId};
+    use cadmpeg_ir::design::ids::SketchId;
+    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+    use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
+    use cadmpeg_ir::math::Point2;
+    use std::collections::HashMap;
+
+    let mut bytes = content_at(10, 29, &[]);
+    for value in [u32::MAX, 0, 0x3000_0006, 0, 0x3000_0006, 0, 16, 8, 4] {
+        word(&mut bytes, value);
+    }
+    let payload = with_view(&bytes, |_, source| {
+        parse_constraint(SketchConstraintTag::SplinePoint, source, 29).expect("spline point")
+    });
+    let raw = Located::new(
+        payload,
+        RecordTypeId::from_bytes(POINT_RELATION_TYPE),
+        cadmpeg_ir::identity_key!("segment"),
+        9,
+    );
+    let sketch = SketchId::mint("inventor:design:sketch#segment-2").expect("sketch");
+    let entity = |ordinal| {
+        cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
+            "inventor:design:sketch-entity#segment-{ordinal}"
+        ))
+        .expect("entity")
+    };
+    let line = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("line");
+    let cubic = PcurveNurbs::from_lanes(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(0.0, 2.0),
+            Point2::new(2.0, 2.0),
+            Point2::new(2.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .expect("cubic");
+    assert!(point_lies_on_polynomial_spline(
+        &line,
+        Point2::new(5.0, 0.0)
+    ));
+    assert!(point_lies_on_polynomial_spline(
+        &line,
+        Point2::new(0.0, 0.0)
+    ));
+    assert!(point_lies_on_polynomial_spline(
+        &line,
+        Point2::new(10.0, 0.0)
+    ));
+    assert!(point_lies_on_polynomial_spline(
+        &line,
+        Point2::new(5.0, 1.0e-6)
+    ));
+    assert!(!point_lies_on_polynomial_spline(
+        &line,
+        Point2::new(5.0, 1.0e-4)
+    ));
+    assert!(!point_lies_on_polynomial_spline(
+        &line,
+        Point2::new(5.0, 3.0)
+    ));
+    assert!(!point_lies_on_polynomial_spline(
+        &line,
+        Point2::new(-1.0, 0.0)
+    ));
+    // The cubic is the Bezier curve of those poles. At parameter 0.5 it is (1, 1.5).
+    assert!(point_lies_on_polynomial_spline(
+        &cubic,
+        Point2::new(1.0, 1.5)
+    ));
+    // (5, 0) lies on the first span. The second span's endpoint is closer to
+    // the uniform samples of the first span than those samples are to (5, 0).
+    let polyline = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 2.0, 2.0],
+        vec![
+            Point2::new(0.0, 0.0),
+            Point2::new(10.0, 0.0),
+            Point2::new(5.0, 0.2),
+        ],
+        None,
+        false,
+    )
+    .expect("two-span polyline");
+    assert!(point_lies_on_polynomial_spline(
+        &polyline,
+        Point2::new(5.0, 0.0)
+    ));
+    assert!(!point_lies_on_polynomial_spline(
+        &polyline,
+        Point2::new(5.0, 1.0)
+    ));
+    assert!(!point_lies_on_polynomial_spline(
+        &cubic,
+        Point2::new(1.0, 4.5)
+    ));
+    let rational = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(10.0, 0.0)],
+        Some(vec![1.0, 1.0]),
+        false,
+    )
+    .expect("rational line");
+    assert!(!point_lies_on_polynomial_spline(
+        &rational,
+        Point2::new(5.0, 0.0)
+    ));
+
+    let spline_read = crate::sketch::read::ReadEntity {
+        id: entity(7),
+        sketch: sketch.clone(),
+        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Nurbs(line)),
+        construction: false,
+        native_ref: Some("inventor:pmdc:sketch-entity#segment-7".to_owned()),
+        endpoint_refs: Vec::new(),
+    };
+    let point_at = |u: f64, v: f64| crate::sketch::read::ReadEntity {
+        id: entity(3),
+        sketch: sketch.clone(),
+        curve: crate::sketch::read::ReadCurve::geometric(PlanarCurve::Point(
+            cadmpeg_ir::units::FinitePoint2::new(Point2::new(u, v)).expect("point"),
+        )),
+        construction: false,
+        native_ref: Some("inventor:pmdc:sketch-entity#segment-3".to_owned()),
+        endpoint_refs: Vec::new(),
+    };
+    with_view(&[], |ctx, _| {
+        let on_point = point_at(5.0, 0.0);
+        let on_entities =
+            HashMap::from([(("segment", 7), &spline_read), (("segment", 3), &on_point)]);
+        let projected = project_constraint(
+            ctx,
+            &raw,
+            &on_entities,
+            &HashMap::new(),
+            &std::collections::HashSet::new(),
+        )
+        .expect("resolved operands")
+        .expect("relation");
+        let read = crate::sketch::read::design_constraint(
+            &projected.relation,
+            &[spline_read.clone(), on_point.clone()],
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+        );
+        let SketchRelation::Coincident { a, b } = &read.design.relation else {
+            panic!("coincident relation");
+        };
+        assert_eq!(a, &Operand::Entity(spline_read.id.clone()));
+        assert_eq!(b, &Operand::Entity(on_point.id.clone()));
+        assert!(read.loss.is_none());
+
+        let off_point = point_at(5.0, 3.0);
+        let off_entities =
+            HashMap::from([(("segment", 7), &spline_read), (("segment", 3), &off_point)]);
+        let projected = project_constraint(
+            ctx,
+            &raw,
+            &off_entities,
+            &HashMap::new(),
+            &std::collections::HashSet::new(),
+        )
+        .expect("resolved operands")
+        .expect("relation");
+        let read = crate::sketch::read::design_constraint(
+            &projected.relation,
+            &[spline_read.clone(), off_point],
+            &std::collections::BTreeMap::new(),
+            &std::collections::BTreeMap::new(),
+        );
+        let SketchRelation::Native { kind, .. } = &read.design.relation else {
+            panic!("native relation");
+        };
+        assert_eq!(kind.as_str(), "inventor:spline_point");
+        assert!(read.loss.is_some());
     });
 }
 
@@ -319,9 +514,8 @@ fn refused_spline_controls_emit_a_native_curve_loss() {
         losses[0].code.local_code(),
         crate::loss::InventorLossCode::SketchSplineCurveNative.code()
     );
-    assert!(losses[0]
-        .message
-        .contains("spline envelope or construction flags"));
+    assert!(losses[0].message.contains("spline endpoint references"));
 }
 
 mod open;
+mod stored;

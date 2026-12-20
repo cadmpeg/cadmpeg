@@ -4,7 +4,7 @@
 
 use cadmpeg_derive::DeserializeName;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -69,13 +69,17 @@ fn a_data_free_enum_reads_its_variant_name() {
         (Base::World, "world_origin"),
         (Base::SemiFinish, "semi_finish"),
     ] {
-        assert_eq!(serde_json::to_value(base).expect("writes"), json!(name));
+        assert_eq!(
+            serde_json::to_value(base).expect("writes"),
+            Value::String(name.to_owned())
+        );
         assert_eq!(
             serde_json::from_str::<Base>(&format!("{name:?}")).expect("the name reads"),
             base
         );
         assert_eq!(
-            serde_json::from_value::<Base>(json!(name)).expect("the name value reads"),
+            serde_json::from_value::<Base>(Value::String(name.to_owned()))
+                .expect("the name value reads"),
             base
         );
     }

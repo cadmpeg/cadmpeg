@@ -443,6 +443,10 @@ pub(crate) fn corner<'a>(
             .all(|reference| length(*reference).is_some_and(|value| value.get() >= 0.0))
 }
 
+/// The save-version major whose 11-property bend stores scalar 0 without a
+/// state in slot 8.
+const COLLECTION_BEND_UNSTATED_CONTROL_VERSION: u8 = 20;
+
 pub(crate) fn bend<'a>(
     plate: &PmDcFeature,
     bend: &PmDcFeature,
@@ -473,13 +477,17 @@ pub(crate) fn bend<'a>(
         }
         PlateForm::Collection => {
             b[5].index() == 0
-                && matches!(
-                    control,
+                && match control {
                     Some(SheetMetalProperty::BendControl {
                         value: 6,
-                        state: Some(1)
-                    })
-                )
+                        state: Some(1),
+                    }) => true,
+                    Some(SheetMetalProperty::BendControl {
+                        value: 0,
+                        state: None,
+                    }) => bend.save_version_major == COLLECTION_BEND_UNSTATED_CONTROL_VERSION,
+                    _ => false,
+                }
                 && property(b[10]).and_then(boolean) == Some(true)
         }
     };

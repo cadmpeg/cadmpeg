@@ -312,7 +312,7 @@ impl WallSlotPrefix {
                 shell_marked::MARKED_SLOTS,
             ),
             Self::Counted => (
-                marked() && at(shell_marked::MARKED_SLOTS) == Some(0),
+                marked() && flag(shell_marked::MARKED_SLOTS),
                 shell_marked::LEN,
             ),
         };
@@ -481,6 +481,14 @@ pub(super) fn exact_shell_wall_slots(
         }
         None => None,
     };
+    if frame.prefix == WallSlotPrefix::Counted
+        && bytes.get(start.checked_add(shell_marked::MARKED_SLOTS)?) == Some(&1)
+    {
+        losses.push(crate::loss::F3dLossCode::FeatureShellSlotOrderAssumed.note(format!(
+            "Shell scope {} assumes the nonzero counted-prefix byte preserves inside-first wall slot ordering.",
+            scope.id
+        )));
+    }
     let outward_offset = u64::try_from(first_at).ok()?;
     let wall_slots =
         (frame.prefix == WallSlotPrefix::Cornered).then(|| direct_face::DesignShellWallSlots {

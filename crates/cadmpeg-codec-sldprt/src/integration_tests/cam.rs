@@ -112,3 +112,81 @@ fn relative_stock_keeps_each_offset_with_a_named_side_order_assumption() {
         .code;
     assert!(decoded.report().losses.iter().any(|loss| loss.code == code));
 }
+
+#[test]
+fn a_member_that_states_no_setup_keeps_its_workpiece_box_native() {
+    let mut payload = Vec::new();
+    for (name, schema, body) in [
+        ("MWBoundingBoxGeometry", 1_u16, {
+            let bounds = [0.0_f64, 0.4, 0.0, 0.004, -0.35, 0.0];
+            let body: Vec<u8> = bounds.into_iter().flat_map(f64::to_le_bytes).collect();
+            body
+        }),
+        ("CToolCribStruct", 3, {
+            let mut body = 6_u32.to_le_bytes().to_vec();
+            body.extend([0xff, 0xfe, 0xff, 3]);
+            for unit in "Box".encode_utf16() {
+                body.extend(unit.to_le_bytes());
+            }
+            body
+        }),
+        ("MWTool", 12, {
+            let mut body = [0; 6].to_vec();
+            body.extend([0xff, 0xfe, 0xff, 3]);
+            for unit in "T01".encode_utf16() {
+                body.extend(unit.to_le_bytes());
+            }
+            body
+        }),
+        ("MWPost", 5, {
+            let mut body = [0; 6].to_vec();
+            body.extend([0xff, 0xfe, 0xff, 9]);
+            for unit in "PostM.CTL".encode_utf16() {
+                body.extend(unit.to_le_bytes());
+            }
+            body
+        }),
+    ] {
+        payload.extend(u16::MAX.to_le_bytes());
+        payload.extend(schema.to_le_bytes());
+        payload.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        payload.extend(name.as_bytes());
+        payload.extend(body);
+    }
+    let mut bytes = sldprt_with_body(&triangle_body());
+    bytes.extend(make_block(0x43, "ThirdPty/GSSLMachineWorks", &payload));
+    let decoded = EditableDecodeResult::from(
+        SldprtCodec
+            .decode(
+                &mut Cursor::new(native_envelope_fixture(&bytes)),
+                &DecodeOptions::default(),
+            )
+            .unwrap(),
+    );
+    assert!(decoded.ir().process.setups.is_empty());
+    assert!(decoded.ir().process.machines.is_empty());
+    let codes: Vec<_> = decoded
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.clone())
+        .collect();
+    let code = |code: crate::loss::SldprtLossCode| code.note("").code;
+    for expected in [
+        crate::loss::SldprtLossCode::CamMemberUnsupported,
+        crate::loss::SldprtLossCode::CamPostNative,
+        crate::loss::SldprtLossCode::CamToolsNative,
+        crate::loss::SldprtLossCode::CamCribNative,
+    ] {
+        assert!(codes.contains(&code(expected)), "{expected:?}");
+    }
+    assert!(!codes.contains(&code(crate::loss::SldprtLossCode::CamClassAnchorAssumed)));
+    let member = decoded
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == code(crate::loss::SldprtLossCode::CamMemberUnsupported))
+        .expect("member note");
+    assert!(member.message.contains("no setup record"));
+    assert!(member.message.contains("0.4"));
+}

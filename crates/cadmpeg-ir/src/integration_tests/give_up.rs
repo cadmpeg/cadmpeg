@@ -172,7 +172,7 @@ fn the_cadir_writer_keeps_a_scope_that_holds_an_expression_past_its_bound() {
 /// CADIR writer does, and keeps the scope that holds it (§3.3).
 #[test]
 fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
-    use crate::codec::{DecodeBody, Decoded, FormatId};
+    use crate::codec::{DecodeBody, Decoded};
     use crate::report::decode::DecodeTransfer;
     use crate::report::strictness::Strictness;
     use crate::source_fidelity::SourceFidelity;
@@ -192,9 +192,13 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
             b"test source",
         )),
     };
-    let result =
-        DecodeResult::from_decoded(&ctx, decoded, FormatId::new("test"), &Strictness::default())
-            .expect("an expression past the bound does not refuse the decode");
+    let result = DecodeResult::from_decoded(
+        &ctx,
+        decoded,
+        crate::format_id!("test"),
+        &Strictness::default(),
+    )
+    .expect("an expression past the bound does not refuse the decode");
 
     let undecoded = result
         .report()

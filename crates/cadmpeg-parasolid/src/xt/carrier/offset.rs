@@ -2858,7 +2858,8 @@ const MAX_OFFSET_SUPPORT_DEPTH: usize = 8;
 /// swept, or spun support states it only in the record header, which
 /// `reversed` carries. A spun support's model parameters transpose its
 /// serialized parameters, which reverses `∂u × ∂v`.
-pub(crate) fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
+/// Convert a serialized offset sign to the neutral support normal.
+pub fn offset_distance_factor(ir: &CadIr, support: &SurfaceId, reversed: bool) -> f64 {
     let definition = |construction: &cadmpeg_ir::ids::ProceduralSurfaceId| {
         ir.geometry
             .procedural_surfaces
@@ -3028,6 +3029,19 @@ pub(super) fn support_parameter_map_with_index(
                 .is_some_and(|curve| line_geometry(&curve.geometry))
         },
     )
+}
+
+/// The model parameters of the serialized parameters `uv` on the surface
+/// `surface` of the model that `index` reads. Absent when the support has no
+/// established parameter map, such as a blend.
+pub fn model_support_parameters(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    uv: [f64; 2],
+) -> Option<FinitePoint2> {
+    let surface = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)?;
+    let [u, v] = support_parameter_map_with_index(index, &surface.geometry)?.model(uv);
+    FinitePoint2::new(Point2::new(u, v))
 }
 
 /// Convert serialized parameters on the support `surface` to its model

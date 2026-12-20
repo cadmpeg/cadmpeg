@@ -151,6 +151,7 @@ pub(super) fn validate_face_operands<'a>(
             Some(frame) => {
                 scope.is_some_and(|scope| {
                     scope.kind() == records::feature::scope::DesignFeatureKind::SplitFace
+                        || registered_datum_face_scope(&scope.kind(), topology_recipe_member)
                 }) && frame.record_index == operand.recipe_record_index()
                     && frame.primary_offset == operand.recipe_record_byte_offset()
                     && frame.record_index == operand.next_record_index
@@ -524,6 +525,9 @@ pub(super) fn validate_face_operands<'a>(
                                 operand.recipe_kind,
                                 records::recipes::ConstructionRecipeKind::BoundedFace | records::recipes::ConstructionRecipeKind::Face
                             ),
+                            _ if registered_datum_face_scope(&scope.kind(), topology_recipe_member) => matches!(operand.recipe_kind,
+                                records::recipes::ConstructionRecipeKind::Face
+                                | records::recipes::ConstructionRecipeKind::BoundedFace),
                             Some(design::DesignFeatureFamily::Assemble)
                                 if scope.kind()
                                     == crate::records::feature::scope::DesignFeatureKind::AsBuilt
@@ -871,5 +875,42 @@ pub(super) fn draft_face_recipe_admitted(
         DesignOperandRole::ROLE_0X10 => kind == BoundedFace,
         DesignOperandRole::ROLE_0X21 => matches!(kind, Face | BoundedFace),
         _ => false,
+    }
+}
+
+fn registered_datum_face_scope(
+    kind: &crate::records::feature::scope::DesignFeatureKind,
+    registered: bool,
+) -> bool {
+    registered
+        && matches!(
+            kind,
+            crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::registered_datum_face_scope;
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    #[test]
+    fn datum_face_frames_require_a_registered_recipe_parent() {
+        for kind in [DesignFeatureKind::WorkPlane, DesignFeatureKind::WorkAxis] {
+            assert!(registered_datum_face_scope(&kind, true));
+        }
+        assert!(!registered_datum_face_scope(
+            &DesignFeatureKind::WorkPlane,
+            false
+        ));
+        assert!(!registered_datum_face_scope(
+            &DesignFeatureKind::WorkAxis,
+            false
+        ));
+        assert!(!registered_datum_face_scope(
+            &DesignFeatureKind::JointOrigin,
+            true
+        ));
     }
 }

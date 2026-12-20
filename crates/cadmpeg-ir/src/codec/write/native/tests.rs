@@ -15,7 +15,7 @@ use cadmpeg_core::CodecError;
 struct NativeEncoder(NativeDispositions);
 
 impl EncoderBackend for NativeEncoder {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
     const NAME: &'static str = "test";
     const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;

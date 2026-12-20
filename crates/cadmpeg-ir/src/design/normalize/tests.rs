@@ -1646,7 +1646,7 @@ fn innermost_value(ir: &CadIr, key: &str) -> Option<ScalarDimension> {
 struct DeepCodec;
 
 impl CodecBackend for DeepCodec {
-    const FORMAT: FormatId = FormatId::new("test");
+    const FORMAT: FormatId = crate::format_id!("test");
 
     fn detect_impl(&self, _: &DecodeContext<'_>, _: View<'_>) -> Result<Confidence, CodecError> {
         Ok(Confidence::No)
@@ -1762,6 +1762,7 @@ fn normalizing_preserves_block_instance_placements_and_references() {
         owner: feature("host"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -1776,6 +1777,7 @@ fn normalizing_preserves_block_instance_placements_and_references() {
         owner: feature("block"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

@@ -806,7 +806,7 @@ fn validate_logical_chain(
 }
 
 impl CodecBackend for FcstdCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
@@ -1612,7 +1612,7 @@ impl EncoderBackend for FcstdCodec {
     const COMPARES_UNEDITED: bool = false;
     type Target = Catalog;
     const TARGET: Catalog =
-        Catalog::new(dialect::TARGETS, None).with_replay_rows(dialect::REPLAY_ROWS);
+        cadmpeg_ir::write_catalog!(dialect::TARGETS, None).with_replay_rows(dialect::REPLAY_ROWS);
 
     fn plan_resolved(
         &self,

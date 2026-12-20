@@ -447,7 +447,7 @@ fn patterned_in(layout: &Value, instance: &[i32]) -> CadIr {
     ));
     let crate::design::container::Container::Ordered { members, .. } = &mut ir.design.containers[0]
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.push(from(
         json!({"kind": "feature", "value": key("feature", "p")}),

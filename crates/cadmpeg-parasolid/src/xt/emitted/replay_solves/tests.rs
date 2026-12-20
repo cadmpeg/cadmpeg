@@ -63,7 +63,7 @@ fn a_signed_zero_in_a_spine_knot_changes_the_fit_key() {
 #[test]
 fn procedural_carriers_do_not_share_solved_carrier_keys() {
     let CurveGeometry::Solved(curve) = line() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let procedural = CurveGeometry::Procedural {
         construction: cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:curve#construction")

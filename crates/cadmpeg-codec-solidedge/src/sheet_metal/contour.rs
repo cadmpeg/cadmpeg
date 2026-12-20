@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Base contour flanges (`docs/formats/solidedge.md` §15.5): a
+//! `JMBaseContourFlangeFunction` feature states its open profile, its inside
+//! bend radius, its neutral factor, its thickness side, its projection side
+//! and its extent distance as native options.
+//!
+//! A feature whose profile is not a stated sketch stays unresolved and adds
+//! `sheet-metal.contour-flange-unread`. Its readable scalar fields remain
+//! native options of the unresolved operation. Stored lengths are metres; the design
+//! states millimetres.
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FiniteReal;
+
+use super::{features_of, millimetres, option_key};
+use crate::extents::{double_slot, is, measure_slot, profile_of, profile_selection};
+use crate::features::{feature_id, Listed};
+use crate::layout::contour_slots;
+use crate::loss::SolidEdgeLossCode;
+use crate::psm::{Cluster, TypeTable};
+
+/// The function of a base contour flange.
+const FUNCTION: &str = "JMBaseContourFlangeFunction";
+
+/// The extent kind of a finite extent.
+const KIND_FINITE: f64 = 13.0;
+/// The side values of the thickness side slot.
+const THICKNESS_SIDES: [(f64, i64); 2] = [(1.0, 1), (2.0, 2)];
+/// The side values of the projection side slot (§6.2).
+const PROJECTION_SIDES: [(f64, i64); 3] = [(1.0, 1), (2.0, 2), (3.0, 3)];
+
+fn unread(losses: &mut Vec<LossNote>, object: u32, reason: &str) {
+    losses.push(
+        SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
+            "the contour flange of feature object {object:#x} does not state a field: {reason}"
+        )),
+    );
+}
+
+/// State each base contour flange. A slot that does not read adds
+/// `sheet-metal.contour-flange-unread` and leaves its field unstated.
+pub(crate) fn project(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    listed: &[Listed],
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for (entry, object, end) in features_of(cluster, types, listed, FUNCTION) {
+        let loss_start = losses.len();
+        let id = feature_id(entry);
+        let sketch = ir
+            .design
+            .sketches
+            .iter()
+            .find(|sketch| sketch.owner == id)
+            .map(|sketch| sketch.id.clone());
+        let profile = match sketch
+            .and_then(|sketch| profile_of(ir, &sketch))
+            .ok_or_else(|| "the profile is not a stated sketch".to_owned())
+            .and_then(|profile| profile_selection(&profile.id))
+        {
+            Ok(profile) => Some(profile),
+            Err(reason) => {
+                losses.push(
+                    SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
+                        "the contour flange of feature object {entry:#x} does not read: {reason}; \
+                     the feature stays unresolved"
+                    )),
+                );
+                None
+            }
+        };
+        let mut native_options = NativeOptions::new();
+        let has_profile = profile.is_some();
+        if let (Some(key), Some(profile)) = (option_key("profile"), profile) {
+            native_options.insert(key, NativeOption::OrderedSelection(profile));
+        }
+        match double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            contour_slots::RADIUS,
+            "radius",
+        ) {
+            Ok(metres) => match millimetres(metres).filter(|_| metres > 0.0) {
+                Some(radius) => {
+                    if let Some(key) = option_key("inside_bend_radius") {
+                        native_options
+                            .insert(key, NativeOption::Length(Dimension::Literal(radius)));
+                    }
+                }
+                None => unread(
+                    losses,
+                    entry,
+                    &format!("the bend radius {metres} is not positive"),
+                ),
+            },
+            Err(reason) => unread(losses, entry, &reason),
+        }
+        match double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            contour_slots::NEUTRAL_FACTOR,
+            "neutral factor",
+        ) {
+            Ok(stored) => match FiniteReal::new(stored) {
+                Some(factor) => {
+                    if let Some(key) = option_key("neutral_factor") {
+                        native_options.insert(key, NativeOption::Real(Dimension::Literal(factor)));
+                    }
+                }
+                None => unread(losses, entry, "the neutral factor is not finite"),
+            },
+            Err(reason) => unread(losses, entry, &format!("the neutral factor: {reason}")),
+        }
+        for (name, after, what, allowed) in [
+            (
+                "thickness_side",
+                contour_slots::THICKNESS_SIDE,
+                "thickness side",
+                &THICKNESS_SIDES[..],
+            ),
+            (
+                "projection_side",
+                contour_slots::PROJECTION_SIDE,
+                "projection side",
+                &PROJECTION_SIDES[..],
+            ),
+        ] {
+            match double_slot(cluster, types, &object, end, after, what) {
+                Ok(side) => match allowed.iter().find(|(stored, _)| is(side, *stored)) {
+                    Some((_, code)) => {
+                        if let Some(key) = option_key(name) {
+                            native_options
+                                .insert(key, NativeOption::Integer(Dimension::Literal(*code)));
+                        }
+                    }
+                    None => unread(losses, entry, &format!("the {what} {side} is not stated")),
+                },
+                Err(reason) => unread(losses, entry, &reason),
+            }
+        }
+        match double_slot(
+            cluster,
+            types,
+            &object,
+            end,
+            contour_slots::KIND,
+            "extent kind",
+        ) {
+            Ok(kind) if is(kind, KIND_FINITE) => {
+                match measure_slot(cluster, types, &object, end, contour_slots::WIDTH, "extent")
+                    .map(|metres| (metres, millimetres(metres)))
+                {
+                    Ok((metres, Some(length))) if metres > 0.0 => {
+                        if let Some(key) = option_key("extent_distance") {
+                            native_options
+                                .insert(key, NativeOption::Length(Dimension::Literal(length)));
+                        }
+                    }
+                    Ok((metres, _)) => {
+                        unread(
+                            losses,
+                            entry,
+                            &format!("the extent {metres} is not positive"),
+                        );
+                    }
+                    Err(reason) => unread(losses, entry, &reason),
+                }
+            }
+            Ok(kind) => unread(losses, entry, &format!("the extent kind {kind} is not 13")),
+            Err(reason) => unread(losses, entry, &reason),
+        }
+        let incomplete = losses.len() != loss_start;
+        if incomplete {
+            if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+                feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+            }
+        }
+        if !has_profile {
+            if let Some(FeatureOperation::Unresolved {
+                native_options: options,
+                ..
+            }) = ir
+                .design
+                .features
+                .iter_mut()
+                .find(|feature| feature.id == id)
+                .map(|feature| &mut feature.definition.operation)
+            {
+                options.extend(native_options);
+            }
+            continue;
+        }
+        losses.push(
+            SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
+                "the contour flange of feature object {entry:#x} states its profile, bend radius, \
+                 neutral factor, sides and extent distance natively; its reliefs and width are not stated"
+            )),
+        );
+        if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
+            if let Some(kind) = option_key(FUNCTION) {
+                feature.definition.operation = FeatureOperation::Native {
+                    kind,
+                    marker: None,
+                    native_options,
+                    source_settings: NativeOptions::new(),
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

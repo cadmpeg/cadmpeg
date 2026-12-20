@@ -6,7 +6,7 @@ use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, ResourceDimension};
-use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult, FormatId};
+use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult};
 use std::io::Cursor;
 
 fn archive() -> Vec<u8> {
@@ -46,7 +46,12 @@ fn traversal_decode(bytes: &[u8], options: &DecodeOptions) -> Result<DecodeResul
         .compose_in_traversal_for_test(&ctx)
         .map_err(DecodeFailure::from)
         .and_then(|decoded| {
-            DecodeResult::from_decoded(&ctx, decoded, FormatId::new("f3d"), &options.strictness)
+            DecodeResult::from_decoded(
+                &ctx,
+                decoded,
+                cadmpeg_ir::format_id!("f3d"),
+                &options.strictness,
+            )
         });
     ctx.finish_session()?;
     result
@@ -185,7 +190,7 @@ fn archive_session_limits_match_direct_traversal_refusal_details() {
                 ResourceDimension::RecursionDepth => {
                     options.policy.limits.max_recursion_depth = ceiling;
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
             assert_equal(
                 &traversal_decode(&bytes, &options),

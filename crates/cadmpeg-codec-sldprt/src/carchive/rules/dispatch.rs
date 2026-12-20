@@ -42,6 +42,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "edgeRadiusObject_c" => |r| feature::edgeradius(r),
         "edgeParamsObject_c" => |r| feature::edgeparams(r),
         "faceRadiusObject_c" => |r| feature::faceradius(r),
+        "featRadiusObject_c" => |r| feature::loopradius(r),
         "gcCurvatureObject_c" => |r| config::curvature(r),
         "gcXhatch_c" => |r| config::xhatch(r),
         "mbBodyImportIDMaps_c" => |r| feature::idmaps(r),
@@ -63,6 +64,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSegmentBackedUpData_c" => |r| ctx::segmentbackup(r),
         "moAreaUnits_c" => |r| config::unit(r),
         "moBBoxCenterData_c" => |r| feature::bbox(r),
+        "moBBoxCenterData2_c" => |r| feature::bbox2(r),
         "moBaseBody_c" => |r| feature::base_body::basebody(r),
         "moBendEndSurfIdRep_c" => |r| idrep::rep(r),
         "moSketchPatternSurfIdRep_c" => |r| idrep::rep(r),
@@ -156,12 +158,13 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDetailCabinet_c" => |r| feature::detailcabinet(r),
         "moDetailFolder_c" => |r| feature::nonefolder(r, "moDetailFolder_c"),
         "moDome_c" => |r| feature::dome(r, "moDome_c"),
-        "moDeleteBody_c" | "moThicken_c" => |r| feature::framedfeature(r),
+        "moDeleteBody_c" | "moThicken_c" | "moSculpt_c" => |r| feature::framedfeature(r),
         "moBreakCornerFeat_c" => |r| feature::break_corner(r),
         "moDeleteBodyData_c" => |r| feature::deletebodydata(r),
         "moUiBend_c" => |r| feature::uibend(r),
         "moDirectionSpec_c" => |r| feature::directionspec(r),
         "moDraft_c" => |r| feature::framedfeature(r),
+        "moSM3dBend_c" => |r| feature::framedfeature(r),
         "moEmboss_c" | "moDeform_c" => |r| feature::framedfeature(r),
         "moDimText_c" => |r| sketch::dimtext(r),
         "moDimController" => |r| feature::dim_controller(r),
@@ -239,10 +242,13 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatSurfaceBodyFolder_c" => |r| feature::zero12(r, None),
         "moFeatureDimHandle_c" => |r| feature::dimension::featdimhandle(r),
         "moRefDimHandle_c" => |r| feature::dimension::refdimhandle(r),
-        "moRefDim2E_c" => |r| either(r, feature::dimension::refdim2e, refdim::refdim),
+        "moRefDim2E_c" | "moRefDim1E_c" => {
+            |r| either(r, feature::dimension::refdim2e, refdim::refdim)
+        }
         "moFilletSurfIdRep_c" => |r| idrep::rep(r),
         "moFixedRefPlnData_c" => |r| feature::ref_plane::refplndata(r),
         "moFlatPattern_c" => |r| sheetmetal::flatpattern(r),
+        "moFold_c" | "moUnFold_c" => |r| sheetmetal::fold(r),
         "moFoldUpDownFeatXformData_c" => |r| sheetmetal::foldfeatxform(r),
         "moFoldUpDownSketchFolder_c" => |r| feature::nonefolder(r, "moFoldUpDownSketchFolder_c"),
         "moFoldUpDownSketchXformData_c" => |r| sheetmetal::foldsketchxform(r),
@@ -376,7 +382,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMirrorCompFeat_c" => |r| feature::mirrorcomp(r),
         "moMirrorPattern_c" => |r| feature::pattern::featpattern(r),
         "moMirrorSolid_c" => |r| feature::mirrorsolid(r),
-        "moMirrorStock_c" => |r| feature::mirrorstock(r),
+        "moMirrorStock_c" => |r| feature::mirror_stock::mirrorstock(r),
         "moMoldSrfBodyFolder_c" => |r| feature::moldfolder(r),
         "moMomentUnits_c" => |r| config::unit(r),
         "moMoveFace_c" => |r| feature::moveface(r),
@@ -446,6 +452,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moRefPointFtrFolder_c" => |r| feature::ftrfolder(r, "moFtrFolder_c"),
         "moRefPoint_c" => |r| feature::refpoint(r),
         "moRefPointData_c" => |r| feature::refpointdata(r),
+        "moOnePtRefPointData_c" => |r| feature::onepointref(r),
         "moAlongCurveRefPointData_c" => |r| feature::alongcurvepoint(r),
         "moCenterEdgeRefPointData_c" => |r| feature::edgecentrepoint(r),
         "moRefPlnData_c" => |r| feature::ref_plane::plndata(r),
@@ -460,7 +467,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moOffsetRefSurface_c" => |r| feature::surfacefeature(r),
         "moSolidToSheetMetal_c" => |r| feature::framedfeature(r),
         "moCosmeticThread_c" | "moDerivedCosmeticThread_c" => |r| feature::framedfeature(r),
-        "moSplit_c" => |r| feature::framedfeature(r),
+        "moSplit_c" | "moCreateAssemFeat_c" => |r| feature::framedfeature(r),
         "moSplitItem_c" => |r| feature::split_item(r),
         "moCThreadData_c" => |r| feature::threaddata(r),
         "moRevolvSurfData_c" => |r| feature::revolvsurfdata(r),
@@ -499,6 +506,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMoldPartingGeomEndEdgeIdRep_c" => |r| idrep::rep(r),
         "moSimpleCavitySurfIdRep_c" => |r| idrep::rep(r),
         "moLeftTrimEdgeIdRep_c" => |r| idrep::rep(r),
+        "moPunchSurfIdRep_c" | "moLeftSculptEdgeIdRep_c" | "moRightSculptEdgeIdRep_c" => {
+            |r| idrep::rep(r)
+        }
         "moTrimExtEdgeIdRep_c" => |r| idrep::rep(r),
         "moExtensionSurfIdRep_c" => |r| idrep::rep(r),
         "moSurfExtTrimmedEdgeIdRep_c" => |r| idrep::rep(r),
@@ -597,7 +607,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "sgPGMProfileData_c" => |r| sketch::pgmprofile(r),
         "sgPntLineDist" => |r| sketch::pntpntdist(r),
         "sgPntPntDist" => |r| sketch::pntpntdist(r),
-        "sgPoint3DPlaneDist" => |r| sketch::pntpntdist(r),
+        "sgPoint3DPlaneDist" | "sgLine3DPlaneDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorDist" => |r| sketch::pntpntdist(r),
         "sgPntPntHorzDist" => |r| sketch::pntpntdist(r),
         "sgPntPntVerDist" => |r| sketch::pntpntdist(r),
@@ -649,6 +659,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moFeatColorTab_c" => |r| config::featcolortab(r),
         "moSketchBlockMgr_c" => |r| config::sketchblockmgr(r),
         "moCThreadRefMgr_c" => |r| config::threadrefmgr(r),
+        "moDervPartCTRefEntHolder_c" => |r| config::thread_holder(r),
+        "moHoleWizardInfo_c" => |r| feature::hole_wizard_info(r),
         "moPrtExplViewManager_c" => |r| config::explviewmanager(r),
         "moExplViewManager_c" => |r| config::explviewmanager(r),
         "moAssemblyTimings_c" => |r| config::assembly_timings(r),
@@ -667,7 +679,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
 fn either(r: &mut Reader<'_>, first: RuleFn, second: RuleFn) -> Res<V> {
     let snapshot = r.snapshot();
     match first(r) {
-        Err(Stop::Refused(limit)) => Err(Stop::Refused(limit)),
+        Err(stop @ (Stop::Refused(_) | Stop::DepthLimit)) => Err(stop),
         Err(_) => {
             r.restore(snapshot);
             second(r)

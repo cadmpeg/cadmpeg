@@ -51,6 +51,53 @@ pub(super) fn replace_query(query: &mut Value, value: &Value) {
     ));
 }
 
+/// The plain-text form of the query object `value`: every sketch entity is a bound variable and
+/// every other query one call.
+pub(super) fn replace_query_plain(query: &mut Value, value: &Value) {
+    fn call(value: &Value, vars: &mut Vec<String>) -> String {
+        let text = |key: &str| value[key].as_str().unwrap().to_owned();
+        let operation = value["operationId"][0].as_str().unwrap();
+        let entity = text("entityType");
+        if value["queryType"] == "SKETCH_ENTITY" {
+            let at = vars.len();
+            vars.push(format!(
+                "var subQ{at}=sketchEntityQuery(id+\"{operation}\",EntityType.{entity},\"{}\");",
+                text("sketchEntityId")
+            ));
+            return format!("subQ{at}");
+        }
+        let mut extra = Vec::new();
+        match &value["derivedFrom"] {
+            Value::Null => {}
+            Value::Array(sources) => {
+                let sources: Vec<_> = sources.iter().map(|v| call(v, vars)).collect();
+                extra.push(format!("\"derivedFrom\":[{}]", sources.join(",")));
+            }
+            source => extra.push(format!("\"derivedFrom\":{}", call(source, vars))),
+        }
+        if let Some([data]) = value["disambiguationData"].as_array().map(Vec::as_slice) {
+            let pairs: Vec<_> = data["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|pair| format!("[{},{}.0]", call(&pair[0], vars), pair[1].as_i64().unwrap()))
+                .collect();
+            extra.push(format!(
+                "\"disambiguationData\":[topologyDisambiguation([{}])]",
+                pairs.join(",")
+            ));
+        }
+        format!(
+            "makeQuery(id+\"{operation}\",\"{}\",EntityType.{entity},{{{}}})",
+            text("queryType"),
+            extra.join(",")
+        )
+    }
+    let mut vars = Vec::new();
+    let top = call(value, &mut vars);
+    query["queryString"] = json!(format!("{{{}query={top};}}", vars.concat()));
+}
+
 #[test]
 fn real_shaped_synthetic_bundle_resolves_plane_and_selected_region() {
     let (model, report) = super::bundle::read(&base_fixture()).unwrap();

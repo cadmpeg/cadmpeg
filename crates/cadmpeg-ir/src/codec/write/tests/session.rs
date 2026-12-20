@@ -13,7 +13,7 @@ struct DroppedRefusal {
 }
 
 impl EncoderBackend for DroppedRefusal {
-    const FORMAT: FormatId = FormatId::new("cadir");
+    const FORMAT: FormatId = crate::format_id!("cadir");
     const NAME: &'static str = "CADIR";
     const DEMAND: cadmpeg_core::decode::DecodeDemand =
         cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Design);
@@ -67,7 +67,7 @@ macro_rules! support_writer {
         struct $name;
 
         impl EncoderBackend for $name {
-            const FORMAT: FormatId = FormatId::new("test");
+            const FORMAT: FormatId = crate::format_id!("test");
             const NAME: &'static str = "test";
             const DEMAND: cadmpeg_core::decode::DecodeDemand =
                 cadmpeg_core::decode::DecodeDemand::at(DecodeDepth::Geometry);

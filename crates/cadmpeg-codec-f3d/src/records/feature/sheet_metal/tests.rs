@@ -16,7 +16,7 @@ fn edge_flange_wire_for_borrowed(mode: &str) -> serde_json::Value {
             cadmpeg_core::json!([50, 51, 52, 53]),
             cadmpeg_core::json!([[50, 51], [52, 53]]),
         ),
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     cadmpeg_core::json!({
         "edge_wrapper_record_indices":[10,11], "edge_group_record_indices":[20,21],

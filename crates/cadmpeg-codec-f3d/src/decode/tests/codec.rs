@@ -242,7 +242,7 @@ fn generated_f3d_rewrites_binaryfile4_nurbs_integer_fields() {
         panic!("procedural carrier with a solved cache")
     };
     let SolvedCurveGeometry::Nurbs(mut nurbs) = cache.clone() else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let mut control_points = nurbs.pole_rows().raw_points();
     control_points[1].z = 4.5;

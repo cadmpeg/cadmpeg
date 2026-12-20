@@ -654,6 +654,17 @@ pub(super) fn check_carrier_reachability(
                     }
                 }
             }
+            ProceduralSurfaceDefinition::RevisionSkin { construction } => {
+                for entry in &construction.entries {
+                    for member in &entry.members {
+                        curves.insert_unique(member.curve.as_str(), ());
+                    }
+                    if let Some(path) = &entry.path {
+                        curves.insert_unique(path.as_str(), ());
+                    }
+                    curves.extend_unique(entry.auxiliaries.iter().map(crate::ids::CurveId::as_str));
+                }
+            }
             ProceduralSurfaceDefinition::RollingBallJet(_)
             | ProceduralSurfaceDefinition::Helix { .. }
             | ProceduralSurfaceDefinition::TSpline { .. }

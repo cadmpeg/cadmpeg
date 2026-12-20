@@ -25,6 +25,8 @@ const PARAMETER_IDS: &[&str] = &[
     "pathOppositeDirection",
     "extendToFullPath",
     "profileControl",
+    "keepProfileOrientation",
+    "asVersion",
     "lockFaces",
     "lockDirectionQuery",
     "hasTwist",
@@ -100,6 +102,7 @@ fn read_record(feature: &Value) -> Reading<()> {
             | "extendToFullPath"
             | "hasTwist"
             | "ccw"
+            | "keepProfileOrientation"
             | "hasScale"
             | "trimEnds"
             | "defaultScope"
@@ -149,6 +152,10 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Ope
         ("extendToFullPath", Cause::Other),
         ("hasTwist", Cause::Other),
         ("hasScale", Cause::Control(Control::SweepScale)),
+        (
+            "keepProfileOrientation",
+            Cause::Control(Control::SweepProfile),
+        ),
         ("trimEnds", Cause::Other),
     ] {
         if features::enabled(feature, key)? {
@@ -158,9 +165,34 @@ pub(super) fn map(feature: &Value, inputs: &topology::Inputs<'_>) -> Reading<Ope
             ));
         }
     }
-    operands(feature, "profiles", inputs)?;
+    if helix_path(feature)? {
+        features::profile(feature, "profiles", inputs)
+            .map_err(|refusal| Refusal::new(Cause::SweepOperands, refusal))?;
+    } else {
+        operands(feature, "profiles", inputs)?;
+    }
     features::operation(feature)?;
     Ok(Operation::Sweep)
+}
+
+/// Whether every path selection is an edge that a helix operation names.
+fn helix_path(feature: &Value) -> Reading<bool> {
+    let mut named = false;
+    for query in features::queries(feature, "path")? {
+        for leaf in super::query::resolved_leaves(query)? {
+            let helix = leaf
+                .get("operationId")
+                .and_then(Value::as_array)
+                .is_some_and(|ids| {
+                    ids.len() == 1 && ids[0].as_str().is_some_and(|id| id.ends_with(".opHelix"))
+                });
+            if !helix || leaf.get("entityType").and_then(Value::as_str) != Some("EDGE") {
+                return Ok(false);
+            }
+            named = true;
+        }
+    }
+    Ok(named)
 }
 
 pub(super) fn operands(

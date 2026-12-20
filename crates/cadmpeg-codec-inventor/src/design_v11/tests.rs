@@ -18,6 +18,9 @@ fn feature(key: &str, ordinal: u64) -> Node {
         placed: true,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Sketch,
     }
 }
@@ -448,6 +451,11 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         std::slice::from_ref(&result),
         &bodies,
         &[],
+        omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+            sole_part_key: None,
+        },
         &mut losses,
     );
     let code = crate::loss::InventorLossCode::FeatureOutputNotStated
@@ -470,6 +478,11 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
         std::slice::from_ref(&result),
         &bodies,
         &[],
+        omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+            sole_part_key: None,
+        },
         &mut losses,
     );
     assert!(losses.is_empty());
@@ -477,7 +490,19 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     missing
         .edges
         .push(cadmpeg_core::text::NonBlankString::new("edge-1").expect("edge"));
-    omissions::charge(&ir, reads, &[missing], &bodies, &[], &mut losses);
+    omissions::charge(
+        &ir,
+        reads,
+        &[missing],
+        &bodies,
+        &[],
+        omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+            sole_part_key: None,
+        },
+        &mut losses,
+    );
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, code);
     assert!(losses[0].message.contains(node.id.as_str()));
@@ -571,4 +596,103 @@ fn the_face_draft_form_states_an_unresolved_draft_and_other_forms_stay_native() 
         operation(&node(other_form.clone())),
         FeatureOperation::Native { kind, .. } if kind.as_str() == format!("inventor:{other_form}")
     ));
+}
+
+/// A user work item datum states the inputs its label lists and its shown
+/// state; a coordinate system frame states neither.
+#[test]
+fn a_work_item_datum_states_its_inputs_and_shown_state() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
+    use cadmpeg_ir::design::ops::datum::DatumElement;
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    let origin = || FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("origin");
+    let plane = |key: &str, ordinal: u64| {
+        let mut node = feature(key, ordinal);
+        node.kind = NodeKind::WorkPlane(Some(PlaneValue {
+            origin: origin(),
+            normal: UnitVector3::Z_AXIS,
+            x_axis: UnitVector3::X_AXIS,
+        }));
+        node
+    };
+    let input = plane("input", 1);
+    let mut item = plane("item", 2);
+    item.inputs = vec![input.id.clone()];
+    item.shown = Some(true);
+    let mut frame = feature("frame", 3);
+    frame.kind = NodeKind::WorkFrame(Some(FrameValue {
+        origin: origin(),
+        x_axis: UnitVector3::X_AXIS,
+        y_axis: UnitVector3::Y_AXIS,
+        z_axis: UnitVector3::Z_AXIS,
+    }));
+    frame.inputs = vec![input.id.clone()];
+    frame.shown = Some(true);
+    let mut ir = part(vec![input, item, frame]);
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    let mut losses = Vec::new();
+    let reads = Reads {
+        nodes: Nodes {
+            nodes: &ir.nodes,
+            operations: &crate::feature::operation::NO_OPERATIONS,
+        },
+        ..Reads::EMPTY
+    };
+    project_history(&ctx, &mut ir.ir, reads, false, &mut losses).expect("projection");
+
+    let operation = |key: &str| {
+        ir.design
+            .features
+            .iter()
+            .find(|feature| feature.id.as_str().ends_with(&format!("#{key}")))
+            .map(|feature| feature.definition.operation.clone())
+            .expect("feature")
+    };
+    let shown_key = cadmpeg_ir::codec_name!("inventor:work_item_shown");
+
+    let FeatureOperation::Datum(datum) = operation("item") else {
+        panic!("datum")
+    };
+    let DatumElement::Plane(construction) = &datum.element else {
+        panic!("plane")
+    };
+    assert_eq!(construction.inputs.len(), 1);
+    assert_eq!(construction.inputs[0].role, None);
+    assert!(construction.resolved.is_some());
+    let Some(InputReference::Picks(selection)) = &construction.inputs[0].reference else {
+        panic!("pick")
+    };
+    let Picks::Named(members) = &selection.picks else {
+        panic!("named picks")
+    };
+    let picks = members.as_slice();
+    assert_eq!(picks.len(), 1);
+    assert_eq!(
+        picks[0].target,
+        PickTarget::Datum {
+            feature: FeatureId::mint("inventor:design:feature#input").expect("id"),
+            part: None,
+        }
+    );
+    assert_eq!(
+        datum.native_options.get(&shown_key),
+        Some(&NativeOption::Bool(Dimension::Literal(true)))
+    );
+
+    let FeatureOperation::Datum(frame_datum) = operation("frame") else {
+        panic!("datum")
+    };
+    let DatumElement::Frame(frame_construction) = &frame_datum.element else {
+        panic!("frame")
+    };
+    assert!(frame_construction.inputs.is_empty());
+    assert!(!frame_datum.native_options.contains_key(&shown_key));
+
+    assert!(losses.is_empty());
 }

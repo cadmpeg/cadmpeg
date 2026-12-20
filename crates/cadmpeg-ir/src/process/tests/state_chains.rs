@@ -236,7 +236,7 @@ fn from_json_walks_the_chains() {
 #[test]
 fn codec_boundaries_refuse_state_chains_past_caller_limit() {
     use crate::codec::write::{CadirEncoder, EncodeError, EncodeInput, Encoder};
-    use crate::codec::{DecodeBody, DecodeFailure, DecodeResult, Decoded, FormatId};
+    use crate::codec::{DecodeBody, DecodeFailure, DecodeResult, Decoded};
     use crate::report::decode::DecodeTransfer;
     use crate::report::strictness::Strictness;
     use crate::source_fidelity::SourceFidelity;
@@ -260,8 +260,12 @@ fn codec_boundaries_refuse_state_chains_past_caller_limit() {
         )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(b"test")),
     };
-    let result =
-        DecodeResult::from_decoded(&ctx, decoded, FormatId::new("test"), &Strictness::default());
+    let result = DecodeResult::from_decoded(
+        &ctx,
+        decoded,
+        crate::format_id!("test"),
+        &Strictness::default(),
+    );
     let decode_refused = matches!(&result, Err(DecodeFailure::Codec(CodecError::ResourceLimit(limit))) if limit.scope == LimitScope::Session);
     let decode_result = format!("{result:?}");
     let result = CadirEncoder.plan(EncodeInput::new(&ir, None).with_limits(limits));

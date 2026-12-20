@@ -1733,7 +1733,7 @@ mod tests {
                         .expect("Binary test Parameter section fits a u32"),
                     5 => u32::try_from(terminate.len())
                         .expect("Binary test Terminate section fits a u32"),
-                    _ => unreachable!("Binary fixture has six sections"),
+                    _ => panic!("Binary fixture has six sections"),
                 }
             };
             flag[marker_offset + 1..marker_offset + 5].copy_from_slice(&value.to_be_bytes());
