@@ -111,7 +111,7 @@ fn step_callback_keeps_the_parent_retention_budget_and_member_space() {
             ctx.retained_bytes_available().checked_add(1).unwrap(),
             "nested STEP budget proof",
         )?;
-        unreachable!("the parent retention budget is exhausted")
+        panic!("the parent retention budget is exhausted")
     });
     assert!(matches!(
         backend.decode_impl(&ctx, root),

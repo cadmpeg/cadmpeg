@@ -17,11 +17,6 @@ impl HistoricalRecordArchive {
         self.0.get(usize::try_from(revision).ok()?)?.as_ref()
     }
 
-    pub(crate) fn take(&mut self, revision: i64) -> Option<Record> {
-        let index = usize::try_from(revision).ok()?;
-        self.0.get_mut(index)?.take()
-    }
-
     pub(crate) fn iter(&self) -> impl Iterator<Item = (i64, &Record)> {
         (0_i64..)
             .zip(&self.0)

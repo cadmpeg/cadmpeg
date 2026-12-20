@@ -295,10 +295,7 @@ mod tests {
             (crate::asm_format!("ironcad"), "ironcad:asm"),
             (crate::asm_format!("dwg"), "dwg:asm"),
             (crate::asm_format!("acis"), "acis:asm"),
-            (
-                crate::ids::IdFormat::from_literal("customfmt"),
-                "customfmt:asm",
-            ),
+            (crate::asm_format!("customfmt"), "customfmt:asm"),
         ];
         for (format, expected_ns) in cases {
             let ns = super::NativeRecordNamespace::new(format);

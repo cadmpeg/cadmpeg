@@ -34,14 +34,25 @@ use std::sync::Arc;
 /// `#`, and the whole id has no whitespace.
 #[must_use]
 pub fn is_valid_identity(id: &str) -> bool {
-    let format = id.split_once(':').map_or(id, |(format, _)| format);
-    if !cadmpeg_core::text::is_codec_id(format.as_bytes()) {
-        return false;
-    }
+    let bytes = id.as_bytes();
     let mut separators = 0_u8;
     let mut key = false;
     let mut nonempty = false;
-    for &byte in id.as_bytes() {
+    for &byte in bytes {
+        if separators == 0 {
+            match byte {
+                b':' => {
+                    if !nonempty {
+                        return false;
+                    }
+                    separators = 1;
+                    nonempty = false;
+                }
+                b'a'..=b'z' | b'0'..=b'9' => nonempty = true,
+                _ => return false,
+            }
+            continue;
+        }
         if byte >= 0x80 {
             return is_valid_identity_unicode(id);
         }

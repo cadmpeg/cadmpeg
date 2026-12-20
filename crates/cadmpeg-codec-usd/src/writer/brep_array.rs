@@ -170,7 +170,11 @@ impl<'ir> Prepared<'ir> {
             }
         }
         let exact = !result.prims.is_empty();
-        if job.meshes.is_empty() {
+        if exact && !job.meshes.is_empty() {
+            result
+                .prims
+                .extend(job.meshes.iter().copied().map(Geometry::Mesh));
+        } else if !job.faces.is_empty() {
             let mut meshed = Vec::new();
             for &(face, nurbs, whole) in &job.faces {
                 match nurbs {
@@ -220,11 +224,6 @@ impl<'ir> Prepared<'ir> {
                     ));
                 }
             }
-        } else {
-            result.tessellated = !job.faces.is_empty() && !exact;
-            result
-                .prims
-                .extend(job.meshes.iter().copied().map(Geometry::Mesh));
         }
         result
     }
@@ -327,11 +326,8 @@ impl<'ir> BodyJobPrep<'_, 'ir> {
                         .is_some_and(cadmpeg_ir::topology::FaceBoundary::is_empty)
                         || super::whole_domain_of(self.index, face, nurbs)
                 });
-                let patch = nurbs.filter(|_| {
-                    whole
-                        || (meshes.is_empty()
-                            && super::trims::trim_loops_of(self.index, face).is_some())
-                });
+                let patch = nurbs
+                    .filter(|_| whole || super::trims::trim_loops_of(self.index, face).is_some());
                 (face, patch, whole)
             })
             .collect();

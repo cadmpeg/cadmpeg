@@ -555,14 +555,21 @@ fn compact_legacy_embedded_geometry_preserves_coordinate_roster_ordinals() {
             SketchInputKind::Point,
             SketchInputKind::Point,
             SketchInputKind::Point,
+            SketchInputKind::Point,
             SketchInputKind::LineOrCircle,
         ]
+    );
+    assert!(
+        crate::resolved_features::sketch_lists::shorter_head_helper_point(
+            &payload,
+            embedded_offset
+        )
     );
     for entity in &mut entities {
         entity.feature_ref = Some("feature".into());
     }
     let markers = entities.iter().collect::<Vec<_>>();
-    let endpoints = coordinate_roster_curve_endpoint_markers(&payload, &entities[3], &markers);
+    let endpoints = coordinate_roster_curve_endpoint_markers(&payload, &entities[4], &markers);
     assert_eq!(
         endpoints
             .iter()
@@ -760,6 +767,36 @@ fn compact_legacy_short_role_one_curve_indexes_the_coordinate_roster() {
     );
 }
 
+/// A packed 48-byte-head line of selector byte `05` is a helper: its endpoint
+/// words are no coordinate-roster ordinals for any native value and role the
+/// form admits (open item EV-27).
+#[test]
+fn a_packed_line_of_selector_five_carries_no_roster_ordinals() {
+    let mut payload = vec![0; 76 + LEGACY_SKETCH_MARKER.len()];
+    payload[..LEGACY_SKETCH_MARKER.len()].copy_from_slice(LEGACY_SKETCH_MARKER);
+    payload[5..13].fill(0xff);
+    payload[17..23].copy_from_slice(&[0x00, 0x00, 0x04, 0x00, 0x02, 0x00]);
+    payload[25..27].copy_from_slice(&1u16.to_le_bytes());
+    payload[29] = 0x05;
+    payload[40..48].copy_from_slice(&1.0f64.to_le_bytes());
+    payload[48..50].copy_from_slice(&3u16.to_le_bytes());
+    payload[50..52].copy_from_slice(&4u16.to_le_bytes());
+    payload[52..56].copy_from_slice(&1u32.to_le_bytes());
+    payload[56..64].copy_from_slice(&(-1.0f64).to_le_bytes());
+    payload[76..].copy_from_slice(LEGACY_SKETCH_MARKER);
+
+    for (code, role) in [(0u32, 1u16), (1, 1), (2, 1), (1, 2), (2, 2)] {
+        payload[13..17].copy_from_slice(&code.to_le_bytes());
+        payload[23..25].copy_from_slice(&role.to_le_bytes());
+        assert_eq!(packed_legacy_curve_endpoint_indices(&payload, 0), None);
+    }
+    for code in 0u32..=2 {
+        payload[13..17].copy_from_slice(&code.to_le_bytes());
+        payload[23..25].copy_from_slice(&1u16.to_le_bytes());
+        assert_eq!(coordinate_roster_endpoint_offset(&payload, 0), None);
+    }
+}
+
 #[test]
 fn packed_legacy_curve_codes_carry_coordinate_roster_indices() {
     let mut payload = vec![0; 76 + LEGACY_SKETCH_MARKER.len()];
@@ -787,6 +824,26 @@ fn packed_legacy_curve_codes_carry_coordinate_roster_indices() {
 
     payload[13..17].copy_from_slice(&3u32.to_le_bytes());
     assert_eq!(packed_legacy_curve_endpoint_indices(&payload, 0), None);
+
+    payload[13..17].copy_from_slice(&0u32.to_le_bytes());
+    payload[29] = 0x05;
+    assert_eq!(packed_legacy_curve_endpoint_indices(&payload, 0), None);
+    assert_eq!(coordinate_roster_endpoint_offset(&payload, 0), None);
+    payload[29] = 0x04;
+    assert_eq!(
+        packed_legacy_curve_endpoint_indices(&payload, 0),
+        Some([3, 4])
+    );
+    payload[29] = 0x0c;
+    assert_eq!(
+        packed_legacy_curve_endpoint_indices(&payload, 0),
+        Some([3, 4])
+    );
+    assert_eq!(coordinate_roster_endpoint_offset(&payload, 0), Some(48));
+    payload[13..17].copy_from_slice(&1u32.to_le_bytes());
+    payload[29] = 0x05;
+    assert_eq!(packed_legacy_curve_endpoint_indices(&payload, 0), None);
+    assert_eq!(coordinate_roster_endpoint_offset(&payload, 0), None);
 }
 
 #[test]

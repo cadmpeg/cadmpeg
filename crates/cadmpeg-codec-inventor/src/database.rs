@@ -10,6 +10,7 @@ pub(crate) struct RseSchema(u32);
 
 impl RseSchema {
     pub(crate) const SCHEMA_26: Self = Self(26);
+    pub(crate) const SCHEMA_29: Self = Self(29);
     pub(crate) const SCHEMA_30: Self = Self(30);
     pub(crate) const SCHEMA_31: Self = Self(31);
 
@@ -18,10 +19,11 @@ impl RseSchema {
     }
 
     /// The schema whose database, registry, and storage rules apply to this
-    /// declared schema. Schemas 26, 30, and 31 use their own rules. Another
+    /// declared schema. Schemas 26, 29, 30, and 31 use their own rules. Another
     /// schema has no specified rules, and the schema-31 rules apply to it.
     pub(crate) const fn grammar(self) -> Self {
-        if self.0 == Self::SCHEMA_26.0 || self.0 == Self::SCHEMA_30.0 {
+        if self.0 == Self::SCHEMA_26.0 || self.0 == Self::SCHEMA_29.0 || self.0 == Self::SCHEMA_30.0
+        {
             self
         } else {
             Self::SCHEMA_31
@@ -42,7 +44,7 @@ impl RseSchema {
 
     /// The count of `u16` values in one registry node record.
     const fn registry_node_values(self) -> usize {
-        if self.grammar().0 == Self::SCHEMA_26.0 {
+        if self.grammar().0 == Self::SCHEMA_26.0 || self.grammar().0 == Self::SCHEMA_29.0 {
             4
         } else {
             6
@@ -1053,7 +1055,7 @@ mod tests {
         for (schema, grammar, holds_registry, node_values, names) in [
             (26, 26, true, 4, true),
             (27, 31, false, 6, false),
-            (29, 31, false, 6, false),
+            (29, 29, false, 4, true),
             (30, 30, false, 6, true),
             (31, 31, false, 6, false),
             (12, 31, false, 6, false),

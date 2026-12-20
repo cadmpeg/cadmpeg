@@ -559,7 +559,7 @@ fn lower_tolerance() -> PmiAnnotation {
         10,
     );
     let PmiDefinition::GeometricTolerance { composite_of, .. } = &mut lower.definition else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     *composite_of = Some(pmi("A1"));
     lower

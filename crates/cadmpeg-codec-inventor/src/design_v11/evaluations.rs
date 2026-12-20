@@ -386,7 +386,7 @@ fn name_body(ir: &mut CadIr, body: &HeldBody, write: bool) -> bool {
         body.role,
         &mut ir.design.features[index].definition.operation,
     ) {
-        (Role::Result, _) => true,
+        (Role::Result | Role::LinkedResult, _) => true,
         (Role::Split, FeatureOperation::Split(_)) => true,
         (Role::Base, FeatureOperation::Stored { bodies, .. }) => {
             if write {
@@ -460,7 +460,7 @@ fn place<'a>(
         .position(|candidate| candidate == &member)
         .ok_or("the feature is no member of the timeline")?;
     let ordinal = body.ordinal;
-    if matches!(body.role, Role::Base | Role::Result) {
+    if matches!(body.role, Role::Base | Role::Result | Role::LinkedResult) {
         if stateless(ir, feature) {
             return Err("the feature is stateless");
         }
@@ -527,14 +527,19 @@ fn has_state(ir: &CadIr, member: &Member) -> bool {
 /// or consumes it where the feature's operation does not name it, and the
 /// identifier of its state where no `recorded` state holds it.
 fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
-    if body.role == Role::Result {
+    if body.role == Role::Result && !body.stated {
+        let reason = if body.result_key_absent {
+            " The stored result key is absent from the state; the sole body is assumed."
+        } else {
+            ""
+        };
         losses.push(InventorLossCode::FeatureResultBodyAssumed.note(format!(
-            "Feature {} result is read as the sole body {} of naming-bound history state {}.",
+            "Feature {} result is read as the sole body {} of naming-bound history state {}.{reason}",
             body.feature, body.slot, body.ordinal
         )));
     }
     let role = match body.role {
-        Role::Base | Role::Result => "result",
+        Role::Base | Role::Result | Role::LinkedResult => "result",
         Role::Split => "input",
     };
     let cut = match (named, recorded) {

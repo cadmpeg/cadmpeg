@@ -101,6 +101,7 @@ fn fixture() -> Value {
         owner: id("feature", "sketch"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

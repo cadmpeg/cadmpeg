@@ -9,6 +9,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
+use crate::feature::thread::HoleThreadFields;
 
 /// An edge that an earlier feature of the timeline generates.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -111,6 +112,13 @@ pub(crate) enum ChamferSize {
         second: PositiveLength,
         support: InputFace,
     },
+    /// A distance on the support face and the angle from that face to the cut
+    /// face.
+    DistanceAngle {
+        distance: PositiveLength,
+        angle: InteriorAngle,
+        support: InputFace,
+    },
     /// The faces of the support collection, named by its record id, do not
     /// read.
     Unread {
@@ -191,4 +199,6 @@ pub(crate) struct Hole {
     pub(crate) points: Vec<FinitePoint3>,
     pub(crate) direction: UnitVector3,
     pub(crate) end: HoleEnd,
+    /// The thread note the hole owns, when it carries one.
+    pub(crate) thread: Option<HoleThreadFields>,
 }

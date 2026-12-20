@@ -252,7 +252,7 @@ fn class25_uncompressed_selectors_decode_absent_affine_and_sampled_maps() {
                     bytes.extend_from_slice(&value.to_le_bytes());
                 }
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         for value in [2.0_f64, 8.0, 0.5] {
             bytes.extend_from_slice(&value.to_le_bytes());
@@ -263,7 +263,7 @@ fn class25_uncompressed_selectors_decode_absent_affine_and_sampled_maps() {
             5 => assert!(matches!(map.source, Class25SourceRelation::Absent)),
             13 => assert!(matches!(map.source, Class25SourceRelation::Affine { .. })),
             21 => assert!(matches!(map.source, Class25SourceRelation::Sampled { .. })),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
 }
