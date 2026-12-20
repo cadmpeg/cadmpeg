@@ -25,11 +25,12 @@ use crate::nurbs::proc_surface::{
     EmbeddedLawFormula, EmbeddedLawSurface, EmbeddedLoft, EmbeddedLoftLayout, EmbeddedLoftPath,
     EmbeddedLoftPathLayout, EmbeddedLoftProfileMember, EmbeddedLoftSectionEntry,
     EmbeddedNetSurface, EmbeddedOffsetLayout, EmbeddedRevisionCompoundLoft,
-    EmbeddedRevisionG2Blend, EmbeddedRollingBall, EmbeddedScaledCompoundLoft,
-    EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape, EmbeddedSkinSurface,
-    EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface, EmbeddedSweepSurfaceLayout,
-    EmbeddedVariableBlend, EmbeddedVertexBlend, EmbeddedVertexBlendBoundaryGeometry,
-    LegacySweepLayout, LoftProfileData, ProceduralSurfaceCache, SweepLawOrFormula,
+    EmbeddedRevisionG2Blend, EmbeddedRevisionSkin, EmbeddedRevisionSkinEntry, EmbeddedRollingBall,
+    EmbeddedScaledCompoundLoft, EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape,
+    EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
+    EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
+    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
+    ProceduralSurfaceCache, SweepLawOrFormula,
 };
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
@@ -422,6 +423,9 @@ fn emit_carrier_surface_dense(
             }
             DecodedProceduralSurfaceDefinition::Skin(embedded) => {
                 emit_skin_surface(out, i, embedded, format)?
+            }
+            DecodedProceduralSurfaceDefinition::RevisionSkin(embedded) => {
+                emit_revision_skin(out, i, embedded, format)?
             }
             DecodedProceduralSurfaceDefinition::Net(embedded) => {
                 emit_net_surface(out, i, embedded, format)?
@@ -1948,6 +1952,117 @@ fn emit_skin_surface(
         )
         .map_err(cadmpeg_core::CodecError::malformed)?,
     ))
+}
+
+fn emit_revision_skin(
+    out: &mut AsmBrep,
+    i: i64,
+    embedded: Box<EmbeddedRevisionSkin>,
+    format: IdFormat,
+) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
+    let embedded = *embedded;
+    let entries = embedded
+        .entries
+        .into_iter()
+        .enumerate()
+        .map(|(entry_index, entry)| emit_revision_skin_entry(out, i, format, entry_index, entry))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ProceduralSurfaceDefinition::RevisionSkin {
+        construction: Box::new(
+            cadmpeg_ir::geometry::skin_surfaces::RevisionSkinConstruction {
+                revision: embedded.revision,
+                flags: embedded.flags,
+                entries,
+                closing: embedded.closing,
+                cache: embedded.cache,
+                discontinuities: embedded.discontinuities,
+                tail_flag: embedded.tail_flag,
+            },
+        ),
+    })
+}
+
+fn emit_revision_skin_entry(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    entry_index: usize,
+    entry: EmbeddedRevisionSkinEntry,
+) -> Result<cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry, cadmpeg_core::CodecError> {
+    let mut members = Vec::new();
+    for (member_index, member) in entry.members.into_iter().enumerate() {
+        let curve = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":member:", member_index)
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: curve.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+            source_object: None,
+        });
+        members.push(cadmpeg_ir::geometry::skin_surfaces::RevisionSkinMember {
+            type_code: member.type_code,
+            curve,
+            endpoints: member.endpoints,
+            first_flag: member.first_flag,
+            asm_extension: member.asm_extension,
+            subdata: member.subdata,
+            vector: member.vector,
+        });
+    }
+    let path = entry.path.map(|curve| {
+        let id = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":path")
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            source_object: None,
+        });
+        id
+    });
+    let mut auxiliaries = Vec::new();
+    for (aux_index, curve) in entry.auxiliaries.into_iter().enumerate() {
+        let id = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":aux:", aux_index)
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            source_object: None,
+        });
+        auxiliaries.push(id);
+    }
+    let formula = match entry.formula {
+        EmbeddedLawFormula::Null => cadmpeg_ir::geometry::laws::LawFormula::Null {},
+        EmbeddedLawFormula::Named { .. } => {
+            return Err(cadmpeg_core::CodecError::malformed(
+                "revision skin formula is not null_law",
+            ));
+        }
+    };
+    Ok(cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
+        scalars: entry.scalars,
+        members,
+        path,
+        path_endpoints: entry.path_endpoints,
+        auxiliaries,
+        flag: entry.flag,
+        vector: entry.vector,
+        scalar: entry.scalar,
+        formula,
+    })
 }
 
 fn emit_net_surface(
