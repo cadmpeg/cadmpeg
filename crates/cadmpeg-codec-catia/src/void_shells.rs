@@ -303,7 +303,9 @@ fn fan_shell(
         for loop_id in face.loops.stated() {
             let boundary = loops.get(loop_id.as_str())?;
             let polygon = loop_polygon(boundary, coedges, edges, vertex_at)?;
-            if triangles.len() + polygon.len().saturating_sub(2) > MAX_VOID_SHELL_TRIANGLES {
+            let added = polygon.len().checked_sub(2)?;
+            let total = triangles.len().checked_add(added)?;
+            if total > MAX_VOID_SHELL_TRIANGLES {
                 return None;
             }
             let anchor = polygon[0];
