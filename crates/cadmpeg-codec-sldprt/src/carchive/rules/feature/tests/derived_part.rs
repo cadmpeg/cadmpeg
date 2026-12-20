@@ -1,6 +1,7 @@
 //! Byte-level tests of the objects of derived and mirrored parts.
 
-use super::super::{hole_wizard_info, mirrorstock, refaxisdata};
+use super::super::mirror_stock::mirrorstock;
+use super::super::{hole_wizard_info, refaxisdata};
 use super::feature_bytes;
 use crate::carchive::reader::Reader;
 use crate::carchive::rules::config::thread_holder;
