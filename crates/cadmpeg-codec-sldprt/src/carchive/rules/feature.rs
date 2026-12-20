@@ -3915,15 +3915,7 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             refgeo(r, &class)?;
         }
     }
-    let end_point = if let Some(at) = thread::end_point_at(r) {
-        // Zero bytes, a point and zero bytes to the end of the stream.
-        r.p = at;
-        let point = V::List(f64s(r, 3)?);
-        r.p = r.len();
-        point
-    } else {
-        V::None
-    };
+    let end_point = thread::end_point(r)?;
     Ok(V::map([
         ("n", n),
         ("size", V::from(size)),
