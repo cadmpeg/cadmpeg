@@ -222,7 +222,7 @@ pub(crate) fn decode_assembly<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    losses.extend(container.undecoded_assembly_streams_loss());
+    losses.extend(container.undecoded_assembly_streams_loss(ctx));
     losses.extend(model_losses(&model));
     let mut build = Build {
         ir,
