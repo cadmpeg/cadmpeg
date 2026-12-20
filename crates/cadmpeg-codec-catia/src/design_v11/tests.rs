@@ -1347,6 +1347,13 @@ fn a_compact_sketch_transfers_its_point_line_and_support_chart() {
         payload: vec![0xfe],
         value: field_packet(line_packet()),
     });
+    // A second sketch names the same point record. Each sketch keeps a copy.
+    records.push(ValuedEntity {
+        entity_id: 11,
+        prefix: vec![0x00, 0x08, SKETCH, SKETCH + 1],
+        payload: vec![0x81, 0x89, 0xfe],
+        value: Vec::new(),
+    });
     let result = decode(
         outer_container_catpart(&stream_with_catalog_values(&records, &catalog)).0,
         &DecodeOptions::default(),
@@ -1389,6 +1396,27 @@ fn a_compact_sketch_transfers_its_point_line_and_support_chart() {
             if start == &FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap()
                 && end == &FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap()
     )));
+    let shared = ir
+        .design
+        .sketches
+        .iter()
+        .find(|other| entity(other.id.as_str()) == 11)
+        .expect("the sketch that names the same point");
+    let copies = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter(|curve| curve.sketch == sketch.id || curve.sketch == shared.id)
+        .filter(|curve| {
+            matches!(
+                &curve.definition,
+                EntityDefinition::Free(PlanarCurve::Point(point))
+                    if point == &FinitePoint2::new(Point2::new(1.0, 2.0)).unwrap()
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(copies.len(), 2);
+    assert_ne!(copies[0].id, copies[1].id);
     assert!(has_loss(
         &result,
         CatiaLossCode::DesignSketchEntitiesUnread,

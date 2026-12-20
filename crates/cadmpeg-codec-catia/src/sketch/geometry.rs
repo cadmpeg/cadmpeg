@@ -105,12 +105,12 @@ fn read_roster(
             }
             "2DPoint" => {
                 if let Some(curve) = point(entity) {
-                    push_curve(&mut curves, entity, curve);
+                    push_curve(&mut curves, sketch, entity, curve);
                 }
             }
             "2DLine" => {
                 if let Some(curve) = line(entity) {
-                    push_curve(&mut curves, entity, curve);
+                    push_curve(&mut curves, sketch, entity, curve);
                 }
             }
             _ => {}
@@ -127,9 +127,22 @@ fn read_roster(
     sketch.curves = curves;
 }
 
-fn push_curve(curves: &mut Vec<SketchCurve>, entity: &CatiaEntityRecord, curve: PlanarCurve) {
+/// One roster record can belong to more than one sketch. Each sketch states
+/// its own entity, so the identity joins the sketch key with the record key.
+fn push_curve(
+    curves: &mut Vec<SketchCurve>,
+    sketch: &SketchRecord,
+    entity: &CatiaEntityRecord,
+    curve: PlanarCurve,
+) {
+    let Some(sketch_key) = sketch.id.as_str().split_once('#').map(|(_, key)| key) else {
+        return;
+    };
+    let Some(entity_key) = entity.id.split_once('#').map(|(_, key)| key) else {
+        return;
+    };
     let Ok(id) = neutral_history_id(
-        &entity.id,
+        &format!("catia:outer:entity-record#{sketch_key}:{entity_key}"),
         &cadmpeg_ir::identity_component!("sketch-entity"),
     ) else {
         return;

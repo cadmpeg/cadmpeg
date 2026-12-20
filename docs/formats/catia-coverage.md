@@ -324,7 +324,9 @@ current levels require those matrices and representative fixtures.
   not. The packet stands at the start of the value or immediately after one
   schema selector and one counter. A unique `2DPoint` layout-3 packet and a
   unique `2DLine` layout-8 packet of that same shape transfer as free entities
-  with construction unread. A circle, any other `2D` class except an axis, or
+  with construction unread. An entity record named by more than one roster is
+  a separate entity on each sketch; the identity joins the sketch key with
+  the entity-record key, and the native record stays the entity record. A circle, any other `2D` class except an axis, or
   a point or line that is not that unique packet stays native. Construction
   and profile membership stay unread, and the sketch reports
   `design.sketch-entities-unread`. A feature reference to `SolveManager` or
