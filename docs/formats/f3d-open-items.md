@@ -559,7 +559,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** None in the current decoder. Historical fixed-lane reads used the distance on each side and single-lane indexed-parameter reads used the whole travel.
 
-**Note.** The decoder leaves `measure` unset (`None`) and emits `feature.extrude-symmetric-measure-unstated` when no explicit measurement word is stored, then resolves the measure from input/after cap planes when available, clearing the loss and marking `Exactness::Derived` on proof. `feature.extrude-symmetric-distance-assumed` remains in `loss.rs` but is no longer emitted.
+**Note.** The decoder leaves `measure` unset (`None`) and emits `feature.extrude-symmetric-measure-unstated` when no explicit measurement word is stored, then resolves the measure from input/after cap planes when available, clearing the loss and marking `Exactness::Derived` on proof.
 
 ### DR-79. Typed-reference Design record grammars
 
@@ -2208,7 +2208,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Question.** Which face do the `bounded_face` operands of a Hole scope name?
 
-**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references. `f3d.md` §3.1 "A Through All `Hole` can also store" gives the form whose face lanes and support contexts are empty. In a second form, the role-`0x0000000400000000` group has one whole-body member, each reference of that member has preceding candidate faces, each of these faces has a numeric slot, and together they are two or more faces. The operand's candidate, unreferenced candidate and preceding candidate lanes each hold exactly these faces, and its changed lane and the active, preceding and changed preceding slots of its support contexts hold only these faces. These lanes do not identify one face. The decoder reads the operand of the second form as no start face and no extent face and reports `feature.hole-through-all-body-face-assumed`. An operand with other face lanes keeps every face operand in the start-face test. A sketch-placed Hole starts on the plane of its named Sketch without a loss; when face candidates miss the input state, the decoder reads the placement plane with `feature.hole-start-face-assumed` (DR-221). Note that `design_v11/hole.rs` cites DR-467 on `feature.hole-through-all-assumed`, which belongs to DR-470.
+**Known.** `f3d.md` §3.1 "A `Hole` scope starts after its indexed header with eight zero bytes" calls these operands start-face operands and admits the Through All form by their recipe kinds and scope-reference order. In an Extents To Hole on a plate, their candidate lanes name the bottom face of the plate, and the hole starts on the top face. The face operand that immediately follows the whole-body member of a Through All Hole's role-`0x0000000500000000` group has a `bounded_face` recipe without references. `f3d.md` §3.1 "A Through All `Hole` can also store" gives the form whose face lanes and support contexts are empty. In a second form, the role-`0x0000000400000000` group has one whole-body member, each reference of that member has preceding candidate faces, each of these faces has a numeric slot, and together they are two or more faces. The operand's candidate, unreferenced candidate and preceding candidate lanes each hold exactly these faces, and its changed lane and the active, preceding and changed preceding slots of its support contexts hold only these faces. These lanes do not identify one face. The decoder reads the operand of the second form as no start face and no extent face and reports `feature.hole-through-all-body-face-assumed`. An operand with other face lanes keeps every face operand in the start-face test. A sketch-placed Hole starts on the plane of its named Sketch without a loss; when face candidates miss the input state, the decoder reads the placement plane with `feature.hole-start-face-assumed` (DR-221).
 
 **Need.** A Hole whose start face, end face, and body bottom face are three different faces. A Through All Hole where that operand's lanes hold only some faces of the body, so that they identify the face that the operand names.
 
@@ -2224,7 +2224,7 @@ Bounded-face Chamfer members are tracked in DR-481.
 
 **Conflict.** None.
 
-**Note.** The decoder retains independently admitted dimensions, parameter expressions and extent metadata on a neutral Hole. A readable entry-type word selects the active form; unmatched treatment parameters remain attached. An unresolved extent, entry-type or parameter association reports `feature.hole-parameters-independent-assumed`; an incomplete or conflicting shape reports `feature.design-operand-omitted`. The four sizing names remain source properties. A sizing block that gives no clearance specification reports `feature.hole-standard-sizing-assumed`. When face candidates miss the input state, the decoder reads the placement plane with `feature.hole-start-face-assumed`. Note that `design_v11/hole.rs` cites DR-467 on `feature.hole-through-all-assumed`.
+**Note.** The decoder retains independently admitted dimensions, parameter expressions and extent metadata on a neutral Hole. A readable entry-type word selects the active form; unmatched treatment parameters remain attached. An unresolved extent, entry-type or parameter association reports `feature.hole-parameters-independent-assumed`; an incomplete or conflicting shape reports `feature.design-operand-omitted`. The four sizing names remain source properties. A sizing block that gives no clearance specification reports `feature.hole-standard-sizing-assumed`. When face candidates miss the input state, the decoder reads the placement plane with `feature.hole-start-face-assumed`.
 
 ### DR-471. Hole drilling direction with an unavailable control
 
@@ -4618,7 +4618,7 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Need.** Paired saves with different property targets or entry widths, and the corresponding final body geometry.
 
-**Note.** The decoder retains positional pairing with `feature.owned-body-pairing-assumed` for the typed body runs; on typed paste frames whose source GUID pairs are missing or unresolved, `feature.paste-sources-unresolved` overwrites that loss.
+**Note.** The decoder retains positional pairing with `feature.owned-body-pairing-assumed` for the typed body runs; on typed paste frames whose source GUID pairs are missing or unresolved, it also reports `feature.paste-sources-unresolved`.
 
 ### DR-820. Region member lists across a crossing curve that leaves the arrangement
 

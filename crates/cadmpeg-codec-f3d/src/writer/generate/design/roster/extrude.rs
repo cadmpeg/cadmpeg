@@ -127,7 +127,7 @@ impl ExtrudeRecords {
         vec![self.along[1], self.taper[1]]
     }
 
-    /// The dependency-table inputs in f3d-open-items.md DR-891's order, and
+    /// The dependency-table inputs in f3d-open-items.md DR-919's order, and
     /// the dependents, of the `Extrude` whose profile lies on the `Sketch`
     /// scope `profile`.
     pub(super) fn dependencies(
@@ -334,7 +334,7 @@ pub(super) fn losses(
     let single = ctx.sketches.len() == 1;
     if !single {
         entries.push(
-            "records 199, 200 and 201 (owner collection, B65B5682 and dependency table: f3d-open-items.md DR-891's orders, stated for one Sketch item, applied item by item)".to_owned(),
+            "records 199, 200 and 201 (owner collection, B65B5682 and dependency table: f3d-open-items.md DR-919's orders, stated for one Sketch item, applied item by item)".to_owned(),
         );
     }
     cadmpeg_ir::codec::write::record_residual_unavailable(

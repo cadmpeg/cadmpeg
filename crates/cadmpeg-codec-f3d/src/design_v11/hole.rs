@@ -473,7 +473,7 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
         (Some(1), None) if saved && sole_body(source, DesignOperandRole::ROLE_0X5).is_some() => {
             source.assume(
                 F3dLossCode::HoleThroughAllAssumed,
-                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent and Extents To stores control 0 (DR-467)",
+                "its face operands are not only start faces, and it is read as Through All because extent control 1 is a non-distance extent and Extents To stores control 0 (DR-470)",
             );
             Limit::ThroughAll
         }
