@@ -317,3 +317,60 @@ fn face_sketch_matrix_with_missing_or_non_finite_entries_keeps_the_sketch_native
         "sketchMatrix is missing or exceeds the row limit",
     );
 }
+
+fn without_face_producer() -> Vec<u8> {
+    crate::test_support::review::edit(
+        &face_sketch_bundle([0.0, 0.0, 1.0], true),
+        |path, response| {
+            if path.ends_with("bodydetails/index.json") {
+                *response = json!([2]);
+            }
+        },
+    )
+}
+
+#[test]
+fn face_sketch_without_producer_keeps_the_snapshot_plane() {
+    for plane in [
+        json!({"sketchMatrix":[
+            0.0,-1.0,0.0,0.04, 1.0,0.0,0.0,0.07,
+            0.0,0.0,1.0,0.005, 0.0,0.0,0.0,1.0
+        ]}),
+        json!({"origin":{"x":0.04,"y":0.07,"z":0.005},
+            "normal":{"x":0.0,"y":0.0,"z":1.0},
+            "x":{"x":0.0,"y":1.0,"z":0.0}}),
+    ] {
+        let snapshot = json!({"schemaVersion":1,"entityIds":[],"entities":[],
+            "createdBy":{},"variables":{},"sketchPlanes":{"side-sketch":plane}});
+        let bytes = super::snapshot::with_snapshot(&without_face_producer(), snapshot);
+        let (model, report) = read(&bytes).unwrap();
+        assert_eq!(
+            design_kinds(&model),
+            ["sketch", "extrude", "sketch"],
+            "{:?}",
+            report.losses()
+        );
+        assert_frame(
+            &sketch_frame(&model),
+            [40.0, 70.0, 5.0],
+            [0.0, 0.0, 1.0],
+            [0.0, 1.0, 0.0],
+        );
+        let losses: Vec<_> = report
+            .losses()
+            .iter()
+            .filter(|loss| crate::loss::OnshapeLossCode::SketchFaceProducerUnresolved.matches(loss))
+            .collect();
+        assert_eq!(losses.len(), 1);
+        assert!(losses[0].detail.contains("placement does not follow edits"));
+        assert!(losses[0].detail.contains("subject:"));
+    }
+}
+
+#[test]
+fn face_sketch_without_producer_or_stored_plane_stays_unresolved() {
+    assert_native(
+        &without_face_producer(),
+        "attachment translation and rotation unresolved",
+    );
+}

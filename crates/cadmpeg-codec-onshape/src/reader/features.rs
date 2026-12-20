@@ -620,7 +620,9 @@ pub(super) fn validate_dependencies(
     let body_faces = matches!(operation, Operation::Extrude { .. })
         && value(source, "bodyType") != Some("THIN")
         && body_face_profile(source, "entities")?;
+    let source_feature = source;
     let mut superseded = 0usize;
+    let mut stored_sketch_plane = false;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
     let mut identities = super::design::DependencyIdentities::default();
@@ -700,7 +702,7 @@ pub(super) fn validate_dependencies(
             continue;
         }
         if matches!(operation, Operation::Sweep) && key == "path" {
-            for source in rows(parameter, "queries")? {
+            'queries: for source in rows(parameter, "queries")? {
                 for query in super::query::resolved_leaves(source)? {
                     if query.get("featureId").is_some() {
                         push_unique(&mut identities.feature_ids, text(&query, "featureId")?);
@@ -724,7 +726,7 @@ pub(super) fn validate_dependencies(
             }
             continue;
         }
-        for source in rows(parameter, "queries")? {
+        'queries: for source in rows(parameter, "queries")? {
             let named = super::query::resolved_leaves(&region_query(source))?;
             let mut explicit = Vec::new();
             for operand in &named {
@@ -832,6 +834,20 @@ pub(super) fn validate_dependencies(
                         Err(reason) if face_axis => inputs
                             .producer(ordinal, selected, topology::OperandKind::Face)
                             .map_err(|_| reason)?,
+                        Err(reason)
+                            if matches!((operation, key), (Operation::Sketch, "sketchPlane"))
+                                && matches!(
+                                    reason.as_str(),
+                                    "feature dependency topology producer is unresolved"
+                                        | "feature dependency topology id has no rollback producer"
+                                )
+                                && inputs
+                                    .sketch_plane(text(source_feature, "featureId")?)?
+                                    .is_some() =>
+                        {
+                            stored_sketch_plane = true;
+                            continue 'queries;
+                        }
                         found => found?,
                     };
                     superseded += explicit
@@ -896,6 +912,13 @@ pub(super) fn validate_dependencies(
             }
         }
     }
+    if stored_sketch_plane {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::SketchFaceProducerUnresolved,
+            "the sketch face's producing feature is not resolved; kept the stored sketch plane; placement does not follow edits of that face",
+        );
+    }
     if body_faces {
         report.push_coded(
             name,
@@ -921,7 +944,7 @@ pub(super) fn validate_dependencies(
 /// query with the same ids.
 fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
     let mut producers = Vec::new();
-    for source in rows(parameter, "queries")? {
+    'queries: for source in rows(parameter, "queries")? {
         let Ok(stored) = rows(source, "deterministicIds") else {
             continue;
         };
