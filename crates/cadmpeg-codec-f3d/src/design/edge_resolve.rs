@@ -1874,12 +1874,18 @@ fn first_side_pair_edge_candidates(operand: &DesignEdgeOperand) -> Option<Vec<i6
     let mut lanes = Vec::new();
     for &ordinal in [first, second, third] {
         let context = operand.recipe_reference_contexts.get(ordinal)?;
-        if usize::try_from(context.reference_ordinal).ok()? != ordinal
-            || context.shared_edge_slots.is_empty()
-        {
+        if usize::try_from(context.reference_ordinal).ok()? != ordinal {
             return None;
         }
-        lanes.push(context.shared_edge_slots.as_slice());
+        let lane = if context.shared_edge_slots.is_empty() {
+            context.changed_reference_edge_slots.as_slice()
+        } else {
+            context.shared_edge_slots.as_slice()
+        };
+        if lane.is_empty() {
+            return None;
+        }
+        lanes.push(lane);
     }
     let [a, b, c] = lanes.as_slice() else {
         return None;
@@ -2460,6 +2466,98 @@ pub(crate) fn resolved_edge_operand(operand: &DesignEdgeOperand) -> Option<i64> 
     operand
         .resolved_edge_slot
         .or_else(|| primary_terminal_reference_shared_edge(operand))
+        .or_else(|| primary_side_changed_reference_edge(operand))
+}
+
+/// Resolve the selected edge of a two-sided historical recipe whose primary
+/// side names two face references sharing one transition-deleted changed edge
+/// slot, optionally narrowed by selector incidence or clause-triplet edges.
+fn primary_side_changed_reference_edge(operand: &DesignEdgeOperand) -> Option<i64> {
+    let structure = operand.recipe_structure.as_ref()?;
+    if structure.root != 2 || structure.sides.len() != 2 {
+        return None;
+    }
+    let primary = structure.sides.first()?;
+    let mut ordinals = Vec::new();
+    for value in std::iter::once(primary.header_value)
+        .chain(primary.scalars.iter().copied())
+        .filter(|value| *value != 0)
+    {
+        let ordinal = usize::try_from(value).ok()?.checked_sub(1)?;
+        if !ordinals.contains(&ordinal) {
+            ordinals.push(ordinal);
+        }
+    }
+    let [first_ordinal, second_ordinal] = ordinals.as_slice() else {
+        return None;
+    };
+    let first = operand.recipe_reference_contexts.get(*first_ordinal)?;
+    let second = operand.recipe_reference_contexts.get(*second_ordinal)?;
+    if usize::try_from(first.reference_ordinal).ok()? != *first_ordinal
+        || usize::try_from(second.reference_ordinal).ok()? != *second_ordinal
+        || first.changed_reference_edge_slots.is_empty()
+        || second.changed_reference_edge_slots.is_empty()
+        || operand.transition_deleted_edge_slots.is_empty()
+    {
+        return None;
+    }
+    let mut shared = Vec::new();
+    for &edge in &first.changed_reference_edge_slots {
+        if second.changed_reference_edge_slots.contains(&edge)
+            && operand.transition_deleted_edge_slots.contains(&edge)
+            && !shared.contains(&edge)
+        {
+            shared.push(edge);
+        }
+    }
+    if let [edge] = shared.as_slice() {
+        return Some(*edge);
+    }
+    if shared.len() < 2 || operand.recipe_selectors.is_empty() {
+        return None;
+    }
+    let unique_narrowed = |sets: Vec<Vec<i64>>| -> Option<i64> {
+        if sets.is_empty() {
+            return None;
+        }
+        let mut kept = shared.clone();
+        for set in sets {
+            kept.retain(|edge| set.contains(edge));
+        }
+        match kept.as_slice() {
+            [edge] => Some(*edge),
+            _ => None,
+        }
+    };
+    let incidence_sets = operand
+        .recipe_selectors
+        .iter()
+        .filter(|selector| !selector.incidence_matching_edge_slots.is_empty())
+        .map(|selector| selector.incidence_matching_edge_slots.clone())
+        .collect::<Vec<_>>();
+    let triplet_sets = operand
+        .recipe_selectors
+        .iter()
+        .flat_map(|selector| selector.clauses.iter().flatten())
+        .filter_map(|clause| {
+            let [left, right] = &clause.triplet_edge_slots;
+            if left.is_empty() || right.is_empty() {
+                return None;
+            }
+            let overlap = left
+                .iter()
+                .copied()
+                .filter(|edge| right.contains(edge))
+                .collect::<Vec<_>>();
+            (!overlap.is_empty()).then_some(overlap)
+        })
+        .collect::<Vec<_>>();
+    let by_incidence = unique_narrowed(incidence_sets);
+    let by_triplet = unique_narrowed(triplet_sets);
+    match (by_incidence, by_triplet) {
+        (Some(a), Some(b)) if a != b => None,
+        (a, b) => a.or(b),
+    }
 }
 
 /// Resolve the selected edge of a zero-payload terminal recipe from the two
