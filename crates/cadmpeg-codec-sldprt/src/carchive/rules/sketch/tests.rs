@@ -1285,6 +1285,27 @@ fn a_line_axis_whose_temporary_axis_holds_the_axis_ends_at_the_next_object() {
 }
 
 #[test]
+fn a_line_axis_whose_temporary_axis_ends_with_two_halves_ends_at_the_next_object() {
+    let mut bytes = Vec::new();
+    put_f64s(&mut bytes, &[0.0; 14]);
+    bytes.extend(inline_declaration("moTempAxisRef_w"));
+    let mut axis = temp_axis(&handle_pair_block(0x1130, 16), 0);
+    axis.truncate(axis.len() - cstring("n").len());
+    bytes.extend(axis);
+    bytes.resize(bytes.len() + 52, 0);
+    put_f64s(&mut bytes, &[0.5, 0.5]);
+    bytes.resize(bytes.len() + super::TEMP_AXIS_HALVES_BLOCK - 52 - 16, 0);
+    let next = bytes.len();
+    bytes.extend(inline_declaration("moDisplayDim_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(20000));
+    crate::carchive::rules::feature::lineaxis(&mut reader).expect("the line axis reads");
+    assert_eq!(reader.p, next);
+}
+
+#[test]
 fn a_temporary_axis_with_three_handle_words_still_reads() {
     let bytes = temp_axis(&handle_triple_block(), 7);
     assert_eq!(read_temp_axis(&bytes, 9000), Ok(bytes.len()));

@@ -7209,13 +7209,11 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let z = if ver_or(r, 99999) < 15000 { 7 } else { 59 };
     let values_end = r.p + 8 * 7;
     if !r.eq(values_end + z, &FFFEFF) {
-        if let Some(at) = temp_axis_halves_at(r, values_end) {
+        if temp_axis_halves_at(r, values_end).is_some() {
             // No name: zero bytes with two f64 `0.5` among them, then the next object.
             let ax = f64s(r, 7)?;
-            r.p = at;
-            let halves = f64s(r, 2)?;
             r.p = values_end + TEMP_AXIS_HALVES_BLOCK;
-            return Ok(V::List(vec![V::from(e), ax, halves]));
+            return Ok(V::List(vec![V::from(e), ax]));
         }
         if let Some(run) = (0..=TEMP_AXIS_UNNAMED_ZEROS)
             .find(|&run| r.zeros(values_end, run) && objat(r, values_end + run))
