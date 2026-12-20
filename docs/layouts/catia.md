@@ -419,6 +419,65 @@ Parsed by:
 | 7 | 2 | `zero_run` | `bytes[2]` | little | spec | <payload_size_u16le> 00 00 <record_id_u32le> <payload> |
 | 9 | 4 | `record_id` | `u32` | little | spec | <record_id_u32le> <payload>`, stride `payload_size + 13` |
 
+## `e5_c8_plane_masked_prefix`
+
+Spec §9 · layout: byte offsets · size: 26 B
+
+Payload-relative prefix of a masked class-`0xc8` plane. The variable axis lane and the final 48-byte marker/bound tail follow this prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `prefix` | `u8` | little | spec | prefix `0x80` at payload `+0` · value `128` |
+| 1 | 24 | `origin` | `f64[3]` | little | spec | its origin at record `+14` (payload `+1`) |
+| 25 | 1 | `zero_mask` | `u8` | little | spec | a zero-mask at payload `+25` |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The plane payload opens with the zero-reference prefix.
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The zero-mask is the byte after the origin.
+
+## `e5_c8_plane_axis_tail`
+
+Spec §9 · layout: byte offsets · size: 48 B
+
+Terminal lane of a masked class-`0xc8` payload. Offset 0 is the first marker, 48 bytes before the payload end.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 16 | `markers` | `f64[2]` | little | spec | followed by markers `(1.0, 1.0)` |
+| 16 | 32 | `bounds` | `f64[4]` | little | spec | and four natural UV bounds |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The marker pair starts 48 bytes before the payload end.
+
+## `e5_c8_plane_unmasked_payload`
+
+Spec §9 · layout: byte offsets · size: 121 B
+
+Complete unmasked class-`0xc8` payload. There is no zero-mask byte; the six axis components begin at the masked form's mask offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `prefix` | `u8` | little | spec | prefix `0x80` at payload `+0` · value `128` |
+| 1 | 24 | `origin` | `f64[3]` | little | spec | its origin at record `+14` (payload `+1`) |
+| 25 | 48 | `axes` | `f64[6]` | little | spec | six axis components, two markers, and four bounds |
+| 73 | 16 | `markers` | `f64[2]` | little | spec | six axis components, two markers, and four bounds |
+| 89 | 32 | `bounds` | `f64[4]` | little | spec | six axis components, two markers, and four bounds |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs` — The unmasked plane payload is exactly 121 bytes.
+
 ## `numeric_pair_prefix`
 
 Spec §7.3 · layout: byte offsets · size: 8 B

@@ -404,14 +404,15 @@ current levels require those matrices and representative fixtures.
   from one, two, or three bytes by landing on the complete counted vertex
   table. A two-handle row is a complete boundary segment; longer rows retain
   flanking endpoint ports around their interior trim handles.
-- E5 plane carriers solve their in-plane frame from endpoint UV values and
-  referenced vertex positions. A full-rank endpoint set uses the unique
-  orthonormal least-squares frame within `2e-3` mm. A rank-one diameter set
-  uses the known normal supplied by the adjacent analytic carrier to complete
-  the perpendicular axis; the simultaneous sign gauge requires the first
-  nonzero component of the `u_axis` to be positive. A missing or ambiguous
-  normal, non-finite endpoint, non-orthonormal fit, or residual above the
-  tolerance leaves the plane carrier unresolved.
+- E5 plane carriers store a unit orthogonal frame in the class-`0xc8` record.
+  A full-rank endpoint set still solves an orthonormal least-squares frame
+  within `2e-3` mm, and a rank-one diameter set still uses the known normal
+  supplied by the adjacent analytic carrier. The solved frame is the chart
+  when that solve returns one frame; otherwise a face that references the
+  plane uses the stored frame. The simultaneous sign gauge requires the first
+  nonzero component of the `u_axis` to be positive. When the solve returns no
+  frame and the stored axes are missing or not orthonormal, the plane carrier
+  stays unresolved.
 - Rooted E5 loop traversal uses the complete loop relation and the face-aligned
   root sign at roster position plus one. Every member must yield the same
   nonzero loop-local sign. The admitted root endpoints are `H=+1, S=−1`;
