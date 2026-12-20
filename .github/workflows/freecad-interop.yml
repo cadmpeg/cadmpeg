@@ -27,6 +27,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_TEST_DEBUG: 0
@@ -43,8 +45,9 @@ jobs:
         uses: ./.github/actions/cargo-profile-key
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: freecad-native
+          shared-key: stable
           prefix-key: v0-rust-${{ steps.profiles.outputs.hash }}
+          save-if: false
       - uses: ./.github/actions/cargo-job-count
       - name: Install native runtime
         run: |
