@@ -2,12 +2,36 @@
 
 use super::super::super::reader::{bad, Reader, Res, V};
 use super::{
-    bodyhead, f64s, feature, framed_tail, hd_x_is_1, isclass, list, u32s, units,
+    bodyhead, f64s, feature, framed_tail, hd_x_is_1, isblob, isclass, len_v, list, u32s, units,
     PATTERN_INSTANCE_LIMIT, PMARK,
 };
 
-/// Bytes between a mirror stock's scale and its identifier pairs.
+/// Bytes between a mirror stock's scale and its identifier pairs with one identifier in their
+/// list.
 const MIRROR_STOCK_IDS: usize = 56;
+/// Where the count of that identifier list stands in those bytes.
+const MIRROR_STOCK_ID_COUNT_AT: usize = 28;
+/// The zero bytes after that identifier list.
+const MIRROR_STOCK_IDS_TAIL: usize = 20;
+/// The most identifiers in that list.
+const MIRROR_STOCK_ID_COUNT: usize = 16;
+
+/// The bytes between a mirror stock's scale and its identifier pairs: 28 bytes, a u32 count,
+/// that many u32 identifiers and twenty zero bytes; 56 bytes when the count does not hold.
+pub(super) fn mirror_stock_ids_len(r: &Reader<'_>) -> Res<usize> {
+    let count = usize::try_from(r.pu32(r.p + MIRROR_STOCK_ID_COUNT_AT)?)
+        .map_err(|_| bad("mirror stock identifier count"))?;
+    let len = MIRROR_STOCK_ID_COUNT_AT + 4 + 4 * count + MIRROR_STOCK_IDS_TAIL;
+    Ok(
+        if (1..=MIRROR_STOCK_ID_COUNT).contains(&count)
+            && r.zeros(r.p + len - MIRROR_STOCK_IDS_TAIL, MIRROR_STOCK_IDS_TAIL)
+        {
+            len
+        } else {
+            MIRROR_STOCK_IDS
+        },
+    )
+}
 
 /// `moMirrorStock_c`: the feature, its body head and mark record, sixteen
 /// zero bytes, the source body, u16, a reference and the source document,
@@ -37,6 +61,14 @@ pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     let body = r.ptr(Some(&["moBodyRef_w"]))?;
     r.u16()?;
     r.ptr(None)?;
+    let mut bodies = 0_usize;
+    while isblob(r, r.p)? {
+        // A further source body: a compressed body, then a u16 and a pointer as after the first.
+        super::super::sketch::blob(r)?;
+        r.u16()?;
+        r.ptr(None)?;
+        bodies += 1;
+    }
     let source = r.ptr(Some(&["moExtObject_c"]))?;
     r.expect_zeros(4, "mirror stock u32 0")?;
     let config = r.cstring()?;
@@ -78,7 +110,7 @@ pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     if r.f64()? != 1.0 {
         return Err(bad("mirror stock scale"));
     }
-    r.skip(MIRROR_STOCK_IDS);
+    r.skip(mirror_stock_ids_len(r)?);
     let pairs = r.u32()?;
     if pairs > PATTERN_INSTANCE_LIMIT {
         return Err(bad("mirror stock pair count"));
@@ -96,6 +128,7 @@ pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
     n.set("config", V::from(config));
     n.set("flags", V::from(flags));
     n.set("link", V::from(link));
+    n.set("bodies", len_v(bodies)?);
     n.set("rotation", list(rotation));
     n.set("id", V::from(id));
     n.set("translation", list(translation));

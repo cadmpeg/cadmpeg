@@ -140,3 +140,37 @@ fn an_in_context_plane_box_can_follow_i32_minus_one() {
         assert_eq!(plane_lead(&bytes), Some(lead), "{minus_one}");
     }
 }
+
+/// A mirror stock's bytes between its scale and its identifier pairs, with `ids` identifiers in
+/// their list.
+fn mirror_ids(ids: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 8];
+    for word in [0x0180_9385, 2, 4, 16, 1, ids] {
+        put_u32(&mut bytes, word);
+    }
+    for id in 0..ids {
+        put_u32(&mut bytes, 0x72 + id);
+    }
+    bytes.extend([0; 20]);
+    bytes
+}
+
+/// The length that a mirror stock takes for `bytes` before its identifier pairs.
+fn mirror_ids_len(bytes: &[u8]) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(18000));
+    super::super::mirror_stock::mirror_stock_ids_len(&reader).expect("the length reads")
+}
+
+#[test]
+fn a_mirror_stock_identifier_list_sets_the_bytes_before_its_pairs() {
+    for ids in [1, 2, 3] {
+        let mut bytes = mirror_ids(ids);
+        let len = bytes.len();
+        bytes.extend([0; 8]);
+        assert_eq!(mirror_ids_len(&bytes), len, "{ids}");
+    }
+    assert_eq!(mirror_ids(1).len(), 56);
+}
