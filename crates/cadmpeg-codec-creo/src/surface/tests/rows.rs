@@ -1582,6 +1582,16 @@ fn prototype_envelopes_use_the_frame_slot_lane_with_angular_literals() {
             Some(15.0)
         ]
     );
+    // `14` positive 3*pi/2, `15` negative pi, `16` negative pi/2.
+    assert_eq!(
+        envelope(&[0xf9, 0x02, 0x02, 0x14, 0x15, 0x16, 0x18]),
+        [
+            Some(3.0 * std::f64::consts::FRAC_PI_2),
+            Some(-pi),
+            Some(-std::f64::consts::FRAC_PI_2),
+            Some(0.0)
+        ]
+    );
     // `e4` repeats the preceding slot, and `46` is a negative lattice value.
     assert_eq!(
         envelope(&[

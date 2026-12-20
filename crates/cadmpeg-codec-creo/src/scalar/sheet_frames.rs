@@ -30,12 +30,20 @@ fn direction_slots(
         if !require_axis_column && tag == 0x28 {
             return None;
         }
-        let (value, count, end) = sweep::run(
-            body,
-            cursor,
-            slot.checked_sub(1).map(|index| values[index]),
-            cache,
-        )?;
+        let (value, count, end) = if tag == 0x41 {
+            let mut image = [0; 8];
+            image[0] = 0xbf;
+            image[1..].copy_from_slice(body.get(cursor + 1..cursor + 8)?);
+            // endian-exception: reconstructed-scalar
+            (f64::from_be_bytes(image), 1, cursor + 8)
+        } else {
+            sweep::run(
+                body,
+                cursor,
+                slot.checked_sub(1).map(|index| values[index]),
+                cache,
+            )?
+        };
         let next = slot.checked_add(count)?;
         (next <= 9).then_some(())?;
         let group = if tag == 0x41 {
@@ -74,7 +82,7 @@ fn directions(
         sign_groups,
         group_count,
     } = direction_slots(body, cache, require_axis_column)?;
-    if !require_axis_column && rotation_plane_axes(&values).is_none() {
+    if rotation_plane_axes(&values).is_none() {
         let mut valid = None;
         for mask in 1usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
             let mut candidate = values;
@@ -83,8 +91,18 @@ fn directions(
                     candidate[index] = -candidate[index];
                 }
             }
-            if rotation_plane_axes(&candidate).is_some() && valid.replace(candidate).is_some() {
-                return None;
+            if rotation_plane_axes(&candidate).is_some() {
+                if valid.is_some() && !require_axis_column {
+                    return None;
+                }
+                if valid.is_none_or(|previous: [f64; 12]| {
+                    // The base `41` reading is negative; when several sign
+                    // assignments are right-handed, keep the one closest to the
+                    // positive `3f` reading.
+                    candidate.iter().sum::<f64>() > previous.iter().sum::<f64>()
+                }) {
+                    valid = Some(candidate);
+                }
             }
         }
         values = valid?;
@@ -124,12 +142,44 @@ pub(crate) fn plane_prefix(body: &[u8], cache: &ScalarCache) -> Option<(FiniteVe
     origins(body, cache, values, cursor)
 }
 
+#[cfg(test)]
 pub(crate) fn plane_prefix_with_envelope(
     body: &[u8],
     cache: &ScalarCache,
 ) -> Option<(FiniteVector<12>, usize)> {
     let (values, cursor) = directions(body, cache, false)?;
     origins(body, cache, values, cursor)
+}
+
+/// Every right-handed twelve-slot rotation the angular-stream sign groups admit,
+/// with the offset after its origin slots.
+pub(crate) fn plane_rotation_candidates(
+    body: &[u8],
+    cache: &ScalarCache,
+) -> Option<(Vec<FiniteVector<12>>, usize)> {
+    let DirectionSlots {
+        values,
+        cursor,
+        sign_groups,
+        group_count,
+    } = direction_slots(body, cache, false)?;
+    let mut frames = Vec::new();
+    let mut end = None;
+    for mask in 0usize..(1usize.checked_shl(u32::try_from(group_count).ok()?)?) {
+        let mut candidate = values;
+        for (index, group) in sign_groups.iter().enumerate() {
+            if group.is_some_and(|group| mask & (1 << group) != 0) {
+                candidate[index] = -candidate[index];
+            }
+        }
+        if rotation_plane_axes(&candidate).is_none() {
+            continue;
+        }
+        let (frame, frame_end) = origins(body, cache, candidate, cursor)?;
+        end = Some(frame_end);
+        frames.push(frame);
+    }
+    Some((frames, end?))
 }
 
 pub(crate) fn plane(
@@ -153,9 +203,6 @@ pub(crate) fn plane_with_envelope(
     cache: &ScalarCache,
     envelope: &[f64; 10],
 ) -> Option<EnvelopeRotation> {
-    let previous = plane_prefix_with_envelope(body, cache)
-        .filter(|(_, end)| *end == body.len())
-        .map(|(frame, _)| frame);
     let DirectionSlots {
         values,
         cursor,
@@ -186,9 +233,7 @@ pub(crate) fn plane_with_envelope(
             selected = Some(candidate);
         }
     }
-    selected
-        .filter(|candidate| previous.is_some_and(|frame| frame.get() == candidate.get()))
-        .map(EnvelopeRotation::Unique)
+    selected.map(EnvelopeRotation::Unique)
 }
 
 /// The ten angular-stream scalars that open a plane envelope: the parameter

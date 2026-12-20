@@ -364,6 +364,61 @@ fn two_chart_sample_rows_do_not_claim_fc05_circle_bodies() {
 }
 
 #[test]
+fn counted_two_chart_reads_a4_and_constant_replacements() {
+    let faces = BTreeSet::from([10, 11]);
+    let tail = [0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64];
+    let mut row = vec![0xa4];
+    row.extend_from_slice(&tail);
+    row.extend_from_slice(&[0x18, 0x18, 0x18]);
+    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with a4");
+    };
+    assert_eq!(
+        record.samples[0][0][0].to_bits(),
+        f64::from_be_bytes([0xbf, 0xc0, 0x7c, 0x10, 0xda, 0xb5, 0x27, 0x64]).to_bits()
+    );
+
+    // `02 <selector> <3 bytes>` replaces the low three bytes of pi.
+    let row = [0x02, 0x11, 0xbd, 0xe6, 0x08, 0x18, 0x18, 0x18];
+    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with a constant replacement");
+    };
+    assert_eq!(
+        record.samples[0][0][0].to_bits(),
+        f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
+    );
+
+    // Head `00` also reads the expanded angular selector and replaces one byte.
+    let row = [0x00, 0x15, 0x19, 0x18, 0x18, 0x18];
+    let decoded = two_chart_pcurve_samples(&two_chart_body_payload(2, &row), Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with a head-00 constant replacement");
+    };
+    assert_eq!(
+        record.samples[0][0][0].to_bits(),
+        f64::from_be_bytes([0xc0, 0x09, 0x21, 0xfb, 0x54, 0x44, 0x2d, 0x19]).to_bits()
+    );
+}
+
+#[test]
+fn counted_two_chart_ignores_the_enclosing_row_trailer() {
+    let faces = BTreeSet::from([10, 11]);
+    let mut payload = b"topol_ref_data\0".to_vec();
+    payload.extend_from_slice(&[7, 0, 4, 1, 0xf6, 0xfc, 2]);
+    payload.extend_from_slice(&[0x18; 8]);
+    payload.extend_from_slice(&[0xc0, 0x45, 0x59, 0xc0, 0x45, 0x57, 0xc0]);
+    payload.extend_from_slice(&[10, 11, 7, 7, 0, 0, 0xe3, 0xe1, 0xe3]);
+    let decoded = two_chart_pcurve_samples(&payload, Some(&faces));
+    let [record] = decoded.as_slice() else {
+        panic!("one counted fc 02 body with the seven-byte row trailer");
+    };
+    assert_eq!(record.samples.len(), 2);
+    assert_eq!(record.samples[0], [[0.0; 2]; 2]);
+}
+
+#[test]
 fn two_chart_replay_consumes_curve_local_scalar_forms() {
     let first = [0x32, 0, 0, 0, 0, 0, 0, 0];
     let second = [0x56, 0, 0, 0, 0, 0, 0];
