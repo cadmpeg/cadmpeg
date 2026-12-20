@@ -318,10 +318,10 @@ fn a_linear_pattern_takes_no_word_behind_a_separator_that_no_declaration_follows
     });
 }
 
-#[test]
-fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
-    // The pattern's zero run stands where its u16 `0` would, and the
-    // temporary axis holds the axis values, zero bytes and no name.
+/// A circular pattern head, then a temporary axis that holds the axis values
+/// `axis`, zero bytes and no name; the pattern's zero run stands where its
+/// u16 `0` would. Also the offset of the axis.
+fn temporary_axis_pattern(axis: [f64; 7]) -> (Vec<u8>, usize) {
     let mut bytes = pattern_head("moCirPattern_c");
     let axis_at = bytes.len();
     bytes.extend([0xff, 0xff, 1, 0, 15, 0]);
@@ -334,22 +334,62 @@ fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
     bytes.extend([0; 4]);
     bytes.extend(0x1130_u32.to_le_bytes());
     bytes.extend([0; 16]);
-    let axis = [0.009_f64, 0.0, 0.0, 0.009, 0.0, 0.0, -1.0];
     for value in axis {
         bytes.extend(value.to_le_bytes());
     }
     bytes.extend([0; 54]);
+    (bytes, axis_at)
+}
+
+const TEMPORARY_AXIS: [f64; 7] = [0.009, 0.0, 0.0, 0.009, 0.0, 0.0, -1.0];
+
+#[test]
+fn a_circular_pattern_takes_its_axis_from_the_temporary_axis_it_holds() {
+    let (mut bytes, axis_at) = temporary_axis_pattern(TEMPORARY_AXIS);
     let next = bytes.len();
-    bytes.extend([0xff, 0xff, 1, 0, 14, 0]);
-    bytes.extend(b"moDisplayDim_c");
+    bytes.extend([0xff, 0xff, 1, 0, 7, 0]);
+    bytes.extend(b"moICE_c");
     read_pattern(&bytes, "moCirPattern_c", |reader| {
         super::super::pattern::featpattern(reader).unwrap();
         assert_eq!(reader.p, next);
         assert_eq!(reader.pattern_seeds.len(), 1);
         assert_eq!(reader.pattern_seeds[0].seeds, vec![Some(7), None]);
-        assert_eq!(reader.pattern_seeds[0].axis, Some((axis, 0)));
+        assert_eq!(reader.pattern_seeds[0].axis, Some((TEMPORARY_AXIS, 0)));
         assert_eq!(reader.pattern_seeds[0].axis_reference, Some(axis_at));
         assert!(!reader.pattern_seeds[0].other_sources);
+    });
+}
+
+#[test]
+fn display_dimensions_and_the_end_block_can_follow_a_temporary_axis() {
+    let (mut bytes, axis_at) = temporary_axis_pattern(TEMPORARY_AXIS);
+    // A display dimension of `swVersion` 9000: 151 bytes, one identifier, 105
+    // bytes, an empty `CString`, 132 bytes and two null pointers.
+    bytes.extend([0xff, 0xff, 1, 0, 14, 0]);
+    bytes.extend(b"moDisplayDim_c");
+    bytes.extend([0; 151]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(7_u32.to_le_bytes());
+    bytes.extend([0; 105]);
+    bytes.extend([0xff, 0xfe, 0xff, 0]);
+    bytes.extend([0; 132]);
+    bytes.extend([0; 4]);
+    // The end block: u32 `0`, a byte `0`, `01 00 00`, no instance triples and
+    // no instances, then six f64.
+    bytes.extend([0, 0, 0, 0, 0, 1, 0, 0]);
+    bytes.extend(0_u32.to_le_bytes());
+    bytes.extend(0_u32.to_le_bytes());
+    for value in [0.0_f64, 0.0, 0.006, 0.0, 0.0, 0.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let next = bytes.len();
+    bytes.extend([0xff, 0xff, 1, 0, 7, 0]);
+    bytes.extend(b"moICE_c");
+    read_pattern(&bytes, "moCirPattern_c", |reader| {
+        super::super::pattern::featpattern(reader).unwrap();
+        assert_eq!(reader.p, next);
+        assert_eq!(reader.pattern_seeds[0].axis, Some((TEMPORARY_AXIS, 0)));
+        assert_eq!(reader.pattern_seeds[0].axis_reference, Some(axis_at));
     });
 }
 
@@ -463,16 +503,22 @@ fn a_flag_byte_other_than_one_stops_a_mirror_pattern_of_the_later_form() {
 }
 
 fn body_pattern_block(flag: u8, footer: &str) -> Vec<u8> {
+    body_pattern_block_with(&[flag], [u32::MAX, u32::MAX], footer)
+}
+
+/// A body pattern block whose rosters write `words` after their identifier and whose matrix
+/// index helper follows `flags`.
+fn body_pattern_block_with(flags: &[u8], words: [u32; 2], footer: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for value in [1_u32, 7, u32::MAX, 0, 0] {
+    for value in [1_u32, 7, words[0], 0, 0] {
         bytes.extend(value.to_le_bytes());
     }
-    bytes.push(flag);
+    bytes.extend(flags);
     bytes.extend(declaration("moMatrixIndexHelper_c"));
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(declaration("suUIntArray"));
     bytes.extend([0; 4 + 4 + 2]);
-    for value in [1_u32, 7, u32::MAX, 0, 0] {
+    for value in [1_u32, 7, words[1], 0, 0] {
         bytes.extend(value.to_le_bytes());
     }
     bytes.push(3);
@@ -497,6 +543,37 @@ fn a_body_pattern_reads_its_matrix_objects_before_the_fixed_block() {
     assert_eq!(block.helper_byte, Some(3));
     assert_eq!(reader.counter, 4);
     assert!(super::super::isclass(&reader, reader.p + block.length, &["suObList"]).unwrap());
+}
+
+#[test]
+fn a_body_pattern_roster_word_can_be_any_u32_and_its_helper_can_follow_u16_0_and_u32_1() {
+    let bytes = body_pattern_block_with(&[0, 0, 1, 0, 0, 0], [0, 0x000c_247c], "suObList");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let block = super::super::pattern::pattern_body_block(&mut reader, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(block.length, 228);
+    assert_eq!(block.helper_byte, Some(3));
+    assert_eq!(block.body_ids, Some(vec![V::from(7_u32)]));
+}
+
+#[test]
+fn a_circular_pattern_axis_reference_can_follow_without_its_u16_0() {
+    let read = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+        super::super::pattern::cirpattern_axis_lead(&reader)
+    };
+    assert_eq!(read(&declaration("moLineRef_w")), 0);
+    assert_eq!(
+        read(&[&[0, 0][..], &declaration("moLineRef_w")].concat()),
+        2
+    );
 }
 
 #[test]

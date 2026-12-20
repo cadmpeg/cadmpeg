@@ -70,6 +70,22 @@ fn reference_version(word: u32) -> bool {
     (REFERENCE_VERSION_MIN..=REFERENCE_VERSION_MAX).contains(&word) && word.is_multiple_of(100)
 }
 
+/// The zero bytes a reference's trailer writes before its version.
+const TRAILER_LEAD: usize = 8;
+/// The shorter zero runs that can stand before the trailer's version in place of those bytes.
+const SHORT_TRAILER_LEADS: [usize; 2] = [2, 4];
+
+/// The zero bytes of a reference's trailer at the reader's position: eight, or two or four when
+/// the version and four zero bytes follow them.
+fn trailer_lead(r: &Reader<'_>) -> Option<usize> {
+    if r.zeros(r.p, TRAILER_LEAD) {
+        return Some(TRAILER_LEAD);
+    }
+    SHORT_TRAILER_LEADS
+        .into_iter()
+        .find(|&z| r.zeros(r.p, z) && super::feature::isver(r, r.p + z) && r.zeros(r.p + z + 4, 4))
+}
+
 /// The zero bytes a reference can write between its trailer and its version.
 pub(crate) const VERSION_GAPS: [usize; 3] = [2, 4, 6];
 /// The zero bytes a reference can write between its trailer and its version besides those gaps.
@@ -264,7 +280,7 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         r.skip(4 + LAST_HOP_SEPARATOR.len());
         separated = true;
     }
-    if !r.zeros(r.p, 8) {
+    let Some(lead) = trailer_lead(r) else {
         // Below 10000 the entries end with four zero bytes; the structure after the reference
         // can begin with four more, which the eight-byte read above takes in.
         if !face && before_named_string(r) && r.zeros(r.p, 4) {
@@ -276,8 +292,8 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("cnt", V::from(cnt)), ("guid", V::None)]));
         }
         return Err(bad("trailer zeros"));
-    }
-    r.skip(8);
+    };
+    r.skip(lead);
     if let Some(gap) = VERSION_GAPS
         .into_iter()
         .chain([REFERENCE_LONG_VERSION_GAP])
@@ -508,6 +524,9 @@ pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>,
         .then_some((refs, q + PMARK_GUID_REFS_TAIL))
 }
 
+/// How far the words of a derived feature reference's feature can run before its `moFR_c`.
+const DERIVED_FIELDS_REACH: usize = 256;
+
 /// `moDerivedFeatRef_w`: a feature of the source part of a derived part, its `moFR_c`, a u32 and
 /// the feature's data object.
 pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
@@ -515,9 +534,19 @@ pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
     if r.ffs(r.p, 4) && isclass(r, r.p + 4, &["moFR_c"])? {
         // i32 `-1` after the feature's component.
         r.skip(4);
+    } else if let Some(at) = (r.p..r.p + DERIVED_FIELDS_REACH)
+        .find(|&q| r.ffs(q, 4) && isclass(r, q + 4, &["moFR_c"]).unwrap_or(false))
+        .filter(|&at| !(r.p..at).any(|q| objat(r, q)))
+    {
+        // The feature's words and handle block, which end with i32 `-1`, before its `moFR_c`.
+        r.p = at + 4;
     }
     let fr = r.ptr(Some(&["moFR_c"]))?;
     let word = r.u32()?;
+    if r.zeros(r.p, 2) && objat(r, r.p + 2) {
+        // u16 `0` before the feature's data object.
+        r.skip(2);
+    }
     let data = r.ptr(None)?;
     Ok(V::map([
         ("feature", V::from(feature)),

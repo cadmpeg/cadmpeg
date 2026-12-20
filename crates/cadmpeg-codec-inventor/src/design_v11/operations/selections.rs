@@ -21,10 +21,10 @@ use crate::sketch::read::{ReadEntity, ReadSketch};
 /// The sketches read from the part and their entities, and the arrangements
 /// built from them so far. Without a cache, each use builds its own.
 #[derive(Clone, Copy, Default)]
-pub(super) struct SketchData<'a> {
-    pub(super) sketches: &'a [ReadSketch],
-    pub(super) entities: &'a [ReadEntity],
-    pub(super) arrangements: Option<&'a regions::Arrangements>,
+pub(in crate::design_v11) struct SketchData<'a> {
+    pub(in crate::design_v11) sketches: &'a [ReadSketch],
+    pub(in crate::design_v11) entities: &'a [ReadEntity],
+    pub(in crate::design_v11) arrangements: Option<&'a regions::Arrangements>,
 }
 
 impl SketchData<'_> {
@@ -49,6 +49,24 @@ pub(super) fn picked(target: PickTarget) -> Picked {
         resolved: None,
         resolution: None,
     }
+}
+
+/// The input of a datum construction that picks another datum feature, with
+/// no determined role.
+pub(in crate::design_v11) fn datum_feature(
+    id: &cadmpeg_ir::design::ids::FeatureId,
+) -> Projected<cadmpeg_ir::design::construction::ConstructionInput> {
+    Ok(cadmpeg_ir::design::construction::ConstructionInput {
+        role: None,
+        reference: Some(cadmpeg_ir::design::construction::InputReference::Picks(
+            selection(vec![picked(PickTarget::Datum {
+                feature: id.clone(),
+                part: None,
+            })])?,
+        )),
+        value: None,
+        reversed: None,
+    })
 }
 
 pub(super) fn named(text: &str, within: Option<NativeOwner>) -> Projected<Picked> {
@@ -103,6 +121,17 @@ pub(super) fn source_pick(selector: u32) -> Picked {
         value: NativeNameValue::Integers(vec![i64::from(selector)]),
     });
     pick
+}
+
+/// The source selection of a sketch curve that a projection link names: the
+/// source index of the edge naming selector that names the model edge, keyed
+/// as the edge picks of feature operations key their selectors.
+pub(in crate::design_v11) fn projected_source(edge: u32) -> Projected<OrderedSelection> {
+    Ok(Selection {
+        at: Anchor::Input,
+        picks: Picks::Named(Members::new(vec![source_pick(edge)])?),
+        native: None,
+    })
 }
 
 /// The witness of an edge of the input state: its interior point, the carrier
@@ -216,7 +245,9 @@ pub(super) fn state_body(operand: Option<&BodyOperand>) -> Projected<OrderedSele
     }
 }
 
-pub(super) fn path_read(path: &crate::feature::operation::PathRead) -> Projected<OrderedSelection> {
+pub(in crate::design_v11) fn path_read(
+    path: &crate::feature::operation::PathRead,
+) -> Projected<OrderedSelection> {
     match path {
         crate::feature::operation::PathRead::Native(text) => native(text),
         crate::feature::operation::PathRead::Curves { curves, .. } => selection(
@@ -249,7 +280,7 @@ fn boundary_of(ids: &[SketchEntityId]) -> Vec<BoundaryUse> {
         .collect()
 }
 
-pub(super) fn state_profile(
+pub(in crate::design_v11) fn state_profile(
     read: Option<&ProfileRead>,
     data: SketchData<'_>,
 ) -> Projected<OrderedSelection> {

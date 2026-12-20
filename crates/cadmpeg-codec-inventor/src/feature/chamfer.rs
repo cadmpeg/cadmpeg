@@ -63,6 +63,8 @@ pub(crate) struct Operands<'a> {
     pub(crate) direct: bool,
     /// The slot-2 and slot-3 distances of a two-distance chamfer, in slot order.
     pub(crate) distances: Option<[PositiveLength; 2]>,
+    /// The slot-2 distance and slot-10 angle of a distance-angle chamfer.
+    pub(crate) distance_angle: Option<(PositiveLength, InteriorAngle)>,
     /// The face selector `source_index` of a support collection that holds one
     /// face item with one index reference.
     pub(crate) support: Option<u32>,
@@ -75,7 +77,7 @@ pub(crate) fn operands<'a>(
     angle: impl Fn(usize) -> Option<Angle>,
 ) -> Result<Operands<'a>, NativeReason> {
     let slots = source.properties.references();
-    // Segment major versions 10 and 13 store no slot-11 result collection.
+    // Segment major versions 10, 11, 12, and 13 store no slot-11 result collection.
     let minimum = if crate::pmdc::class_offsets::stores_class_offsets(source.save_version_major()) {
         11
     } else {
@@ -101,6 +103,7 @@ pub(crate) fn operands<'a>(
         .and_then(|value| PositiveLength::new(value.get()))
         .ok_or(NativeReason::Distance)?;
     let mut distances = None;
+    let mut distance_angle = None;
     let mut support = None;
     let size = if form == 0 {
         ChamferSize::Distance(distance)
@@ -138,6 +141,7 @@ pub(crate) fn operands<'a>(
             let angle = angle(10)
                 .and_then(|value| InteriorAngle::try_from(value).ok())
                 .ok_or(NativeReason::Angle)?;
+            distance_angle = Some((distance, angle));
             ChamferSize::Unread {
                 values: UnreadChamfer::DistanceAngle { distance, angle },
                 support: collection.id(),
@@ -176,6 +180,7 @@ pub(crate) fn operands<'a>(
         flip_direction: *flip_direction,
         direct: form == 0,
         distances,
+        distance_angle,
         support,
     })
 }

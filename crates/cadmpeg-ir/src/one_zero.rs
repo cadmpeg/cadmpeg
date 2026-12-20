@@ -123,6 +123,14 @@ impl<T: OneZero> OneZero for Vec<T> {
     }
 }
 
+impl<T: OneZero> OneZero for [T] {
+    fn one_zero(&mut self) {
+        for value in self {
+            value.one_zero();
+        }
+    }
+}
+
 impl<T: OneZero, const N: usize> OneZero for [T; N] {
     fn one_zero(&mut self) {
         for value in self {
@@ -135,6 +143,57 @@ impl<T: OneZero + ?Sized> OneZero for Box<T> {
     fn one_zero(&mut self) {
         (**self).one_zero();
     }
+}
+
+/// Normalizes floating-point `-0.0` across `ir` in parallel across arenas and chunks.
+pub(crate) fn one_zero_ir(ir: &mut crate::CadIr) {
+    let workers = cadmpeg_core::parallelism();
+    if workers <= 1 {
+        ir.one_zero();
+        return;
+    }
+    ir.tolerances.one_zero();
+    ir.design.names.one_zero();
+
+    let mut tasks: Vec<Box<dyn FnOnce() + Send + '_>> = Vec::new();
+    macro_rules! push_arenas {
+        ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {
+            $(
+                let chunk_size = if matches!(stringify!($field), "evaluations" | "states") {
+                    2
+                } else {
+                    512
+                };
+                if ir.$home.$field.len() < chunk_size {
+                    ir.$home.$field.one_zero();
+                } else {
+                    for chunk in ir.$home.$field.chunks_mut(chunk_size) {
+                        tasks.push(Box::new(move || chunk.one_zero()));
+                    }
+                }
+            )*
+        };
+    }
+    crate::document::every_arena_registry!(push_arenas);
+    if tasks.len() <= 1 {
+        for task in tasks {
+            task();
+        }
+        return;
+    }
+    let helpers = workers.min(tasks.len()) - 1;
+    let queue = std::sync::Mutex::new(tasks.into_iter());
+    let worker = || loop {
+        let next = queue
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next();
+        let Some(task) = next else {
+            break;
+        };
+        task();
+    };
+    cadmpeg_core::parallelism::join_pool(helpers, &worker, worker);
 }
 
 #[cfg(test)]

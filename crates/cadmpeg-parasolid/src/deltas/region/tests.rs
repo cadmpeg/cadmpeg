@@ -131,7 +131,7 @@ fn retained_fitting_and_shcs_bytes_keep_first_and_ordinary_region_fields() {
                         crate::records::instance::FieldValue::Pointer { target, .. } => {
                             Some(target.get())
                         }
-                        _ => unreachable!(),
+                        _ => panic!("unexpected branch"),
                     }
                 })
                 .collect();

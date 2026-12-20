@@ -91,7 +91,7 @@ fn output_directory(test_name: &str) -> PathBuf {
 fn set_parameter_sheet(ir: &mut cadmpeg_ir::CadIr) -> Dimension<Length> {
     let height = design::push_length::<Length>(ir, "Parameters", "Height", 10.0);
     let Dimension::Parameter(parameter_id) = &height else {
-        unreachable!("a test parameter has an identity")
+        panic!("a test parameter has an identity")
     };
     let sheet =
         SpreadsheetId::mint("synthetic:test:spreadsheet#parameters").expect("spreadsheet id");
@@ -167,7 +167,7 @@ fn add_rectangle(ir: &mut cadmpeg_ir::CadIr, name: &str, origin_x: f64, width: f
 fn add_pad(ir: &mut cadmpeg_ir::CadIr, name: &str, sketch: &str, depth: Dimension<Length>) {
     let mut extrude = design::extrusion(design::sketch_id(sketch), Boolean::NewBody, 10.0);
     let Some(Span::Between { end, .. }) = &mut extrude.span else {
-        unreachable!("test pad has a blind span")
+        panic!("test pad has a blind span")
     };
     **end = Limit::Amount(depth);
     design::push_feature(ir, name, FeatureOperation::Extrude(Box::new(extrude)));
@@ -779,7 +779,7 @@ fn negated_pad_preserves_the_sign_and_power_on_the_live_cell() {
     let text = "-($0 ^ 2) / 2[mm]";
     ir.design.parameters[0].definition = formula(text, &[&ir.design.parameters[1].id]);
     let Some(Span::Between { end, .. }) = &mut design::extrude(&mut ir, "Pad").span else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     **end = Limit::Amount(Dimension::Negated(height));
     let bytes = encoded(&ir);
@@ -808,7 +808,7 @@ fn foreign_settings_do_not_change_the_archive_or_losses_but_native_options_still
     let key = CodecName::new(&codec, "visible").unwrap();
     let flag = NativeOption::Bool(Dimension::Literal(false));
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     plane.mode = Some(SourceMode {
         codec,
@@ -818,7 +818,7 @@ fn foreign_settings_do_not_change_the_archive_or_losses_but_native_options_still
     });
     let base = super::super::parametric::plan(&ir).unwrap();
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     plane
         .mode
@@ -1136,7 +1136,7 @@ fn parametric_distance_requires_positive_literal_or_parameter() {
             let ParameterDefinition::Expression(Expression::Neutral(Neutral(node))) =
                 &mut parameter.definition
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             *node = ExprNode::Unary {
                 op: UnaryOp::Negate,
@@ -1268,7 +1268,7 @@ fn parametric_unread_support_reports_the_assumed_xy_plane() {
     };
     assert!(!has_assumption(&ir));
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     plane.inputs.push(ConstructionInput {
         role: None,
@@ -1282,7 +1282,7 @@ fn parametric_unread_support_reports_the_assumed_xy_plane() {
     });
     assert!(has_assumption(&ir));
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     plane.resolved = Some(frame_at_z(1.0));
     assert_unsupported(&ir);

@@ -2,6 +2,7 @@
 //! A complete base-schema node sequence with one node of each topology type.
 
 #![allow(missing_docs)]
+#![allow(clippy::unwrap_used)]
 /// One field value in base-schema order.
 #[derive(Clone)]
 pub enum F {

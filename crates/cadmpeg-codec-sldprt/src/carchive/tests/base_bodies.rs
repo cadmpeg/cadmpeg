@@ -127,6 +127,34 @@ fn base_body_head_list_values_survive_the_walk() {
     assert_eq!(body.properties["BaseBodyHead_M_1"], "19");
 }
 
+/// A base body whose head is followed by `zeros` zero bytes and the trailer, with no mark record.
+fn unmarked_base_body_stream(zeros: usize) -> Vec<u8> {
+    let class = "moBaseBody_c";
+    let mut rest = vec![0xff, 0xff, 0x01, 0x00];
+    rest.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+    rest.extend_from_slice(class.as_bytes());
+    rest.extend(feature_head("Base"));
+    rest.extend(base_body_head_bytes(&[]));
+    rest.extend(vec![0; zeros]);
+    rest.extend(cstring(""));
+    rest.extend_from_slice(&1_u32.to_le_bytes());
+    rest.extend(cstring("Body"));
+    stream(3, &rest)
+}
+
+#[test]
+fn a_base_body_can_write_64_zero_bytes_in_place_of_its_mark_record() {
+    let bytes = unmarked_base_body_stream(64);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned())]);
+    let walk = walk_with_known(&bytes, &known, 17000);
+    assert_eq!(walk.status, Status::End);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.properties["BaseBodyTrailerWord"], "1");
+    assert_eq!(body.properties["BaseBodyTrailerName"], "Body");
+    let walk = walk_with_known(&unmarked_base_body_stream(62), &known, 17000);
+    assert!(matches!(walk.status, Status::Stop(_)));
+}
+
 #[test]
 fn a_complete_body_head_survives_an_incomplete_trailer() {
     let mut bytes = base_body_stream(true);
@@ -253,6 +281,32 @@ fn a_short_block_tail_keeps_a_head_before_an_unread_mark() {
             .unwrap();
     assert_eq!(body.properties["BaseBodyHead_m"], "2");
     assert!(!body.properties.contains_key("BaseBodyTrailerWord"));
+}
+
+#[test]
+fn a_short_block_tail_whose_marker_opens_with_byte_one_locates_the_head() {
+    let mut bytes = short_base_body_stream(true);
+    let marker = imported_name_offset() + 2 + cstring("Base").len() + 19;
+    for (flag, read) in [(1, true), (2, false)] {
+        bytes[marker] = flag;
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let body = super::super::recover_base_body(
+            &ctx,
+            &bytes,
+            imported_name_offset(),
+            "Base",
+            Some(17000),
+        )
+        .unwrap()
+        .body;
+        assert_eq!(
+            body.map(|body| body.properties["BaseBodyHead_M_1"].clone()),
+            read.then(|| "19".to_owned()),
+            "{flag}"
+        );
+    }
 }
 
 #[test]
@@ -531,4 +585,34 @@ fn standalone_imported_depth_stops_charge_a_loss_and_keep_existing_fields() {
         }
         assert!(ctx.resource_refusal().is_none());
     }
+}
+
+#[test]
+fn a_base_body_whose_block_reaches_the_stream_end_has_no_head_or_tail() {
+    let class = "moBaseBody_c";
+    let mut rest = vec![0xff, 0xff, 0x01, 0x00];
+    rest.extend_from_slice(&u16::try_from(class.len()).unwrap().to_le_bytes());
+    rest.extend_from_slice(class.as_bytes());
+    rest.extend(feature_head("Base"));
+    let bytes = stream(3, &rest);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    let walk = walk_with_known(&bytes, &known, 17000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.base_bodies.len(), 1);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.name, "Base");
+    assert!(body.properties.is_empty());
+    assert!(!body.tail_unread);
+}
+
+#[test]
+fn a_base_body_whose_stream_ends_after_its_head_stops_with_an_unread_tail() {
+    let bytes = base_body_stream_with_parts(false, &[], false);
+    let known = BTreeMap::from([(1, NODE_NAME.to_owned()), (2, "moPMarkRecord_c".to_owned())]);
+    let walk = walk_with_known(&bytes, &known, 17000);
+    assert!(matches!(walk.status, Status::Stop(_)));
+    assert_eq!(walk.base_bodies.len(), 1);
+    let body = &walk.base_bodies[0];
+    assert_eq!(body.name, "Base");
+    assert!(body.tail_unread);
 }

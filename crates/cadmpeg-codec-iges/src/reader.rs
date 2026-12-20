@@ -1033,7 +1033,7 @@ pub(crate) fn decode_with_test_limits(
     struct LimitedCodec(DecodeLimits);
 
     impl CodecBackend for LimitedCodec {
-        const FORMAT: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
+        const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
         fn detect_impl(
             &self,
@@ -1048,7 +1048,7 @@ pub(crate) fn decode_with_test_limits(
             _ctx: &DecodeContext<'_>,
             _root: cadmpeg_core::decode::View<'_>,
         ) -> Result<cadmpeg_ir::ContainerSummary, CodecError> {
-            unreachable!("test backend is decode-only")
+            panic!("test backend is decode-only")
         }
 
         fn decode_impl(

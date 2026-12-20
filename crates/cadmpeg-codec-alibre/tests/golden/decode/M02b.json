@@ -7314,18 +7314,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.record-extensions-unprojected",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P03a: the extended entity base stores an integer in 103 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -7367,7 +7355,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P03a: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component P03a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -7380,18 +7368,6 @@
           }
         },
         "message": "component P03a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.record-extensions-unprojected",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P16a: the extended entity base stores an integer in 25 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
         "severity": "warning"
       },
       {
@@ -7439,7 +7415,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P16a: document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "component P16a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {

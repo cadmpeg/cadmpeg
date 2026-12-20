@@ -702,3 +702,60 @@ fn indexed_feature_objects_match_the_linear_scans() {
         assert_eq!(starts.end(start, PAYLOAD_LEN), linear);
     }
 }
+
+#[test]
+fn a_flat_sketch_repeated_with_each_state_takes_its_last_name() {
+    use super::FeatureObjectNames;
+    use crate::records::{Feature, FeatureInputName, FeatureSource, ObjectId};
+    use std::collections::{BTreeMap, HashSet};
+
+    let name = |index: u32, offset: u64, source: u32, value: &str| FeatureInputName {
+        id: format!("name#{index}"),
+        parent: "lane".into(),
+        ordinal: index,
+        offset,
+        object_id: ObjectId::from_value(source),
+        value: value.into(),
+    };
+    let feature = |id: &str, source: u32, value: &str| Feature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Sketch".into(),
+        tree_parent: None,
+        source_id: FeatureSource::try_from(source.to_string().as_str()).ok(),
+        ordinal: 0,
+        name: value.into(),
+        kind: "Sketch".into(),
+        input_class: Some("moProfileFeature_c".into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let names = [
+        name(0, 100, 7, "Bend-Lines2"),
+        name(1, 900, 7, "Bend-Lines2"),
+        name(2, 500, 7, "Bend-Lines2"),
+        name(3, 200, 8, "Other"),
+        name(4, 300, 8, "Renamed"),
+        name(5, 400, 9, "Single"),
+    ];
+    let names = FeatureObjectNames::new(&names);
+    let flat = HashSet::from(["flat", "split", "single"]);
+    let repeated = feature("flat", 7, "Bend-Lines2");
+    assert!(names.of(&repeated).is_none());
+    assert_eq!(names.of_flat_sketch(&repeated, &flat).unwrap().offset, 900);
+    assert!(names
+        .of_flat_sketch(&feature("not-flat", 7, "Bend-Lines2"), &flat)
+        .is_none());
+    assert!(names
+        .of_flat_sketch(&feature("flat", 7, "Another"), &flat)
+        .is_none());
+    assert!(names
+        .of_flat_sketch(&feature("split", 8, "Other"), &flat)
+        .is_none());
+    let single = feature("single", 9, "Single");
+    assert_eq!(names.of_flat_sketch(&single, &flat), names.of(&single));
+}

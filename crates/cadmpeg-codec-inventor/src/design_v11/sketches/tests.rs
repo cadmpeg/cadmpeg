@@ -77,6 +77,9 @@ fn fixture() -> Fixture {
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Sketch,
         },
         sketch: ReadSketch {
@@ -140,7 +143,9 @@ fn project_reads(
         sketches: vec![ir.sketch.clone()],
         partial_sketches: Vec::new(),
         entities: ir.entities.clone(),
+        open_entities: Vec::new(),
         constraints,
+        projected_edges: Vec::new(),
     };
     change(&mut sketches);
     let nodes = [ir.node.clone()];
@@ -228,6 +233,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
             native_ref: "inventor:pmdc:constraint#horizontal".into(),
         },
         &[],
+        &BTreeMap::new(),
         &BTreeMap::new(),
     );
     let constraint_id = constraint.design.id.clone();
@@ -843,6 +849,7 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
                 native_ref: format!("inventor:pmdc:constraint#{name}"),
             },
             &entities,
+            &BTreeMap::new(),
             &BTreeMap::new(),
         )
     };

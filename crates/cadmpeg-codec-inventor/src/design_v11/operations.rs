@@ -16,10 +16,10 @@ use crate::loss::InventorLossCode;
 
 mod body;
 mod recorded;
-mod selections;
+pub(super) mod selections;
 mod swept;
 
-pub(super) use selections::edge_witness;
+pub(super) use selections::{datum_feature, edge_witness, projected_source};
 
 /// The feature records that operations project from.
 #[derive(Clone, Copy)]
@@ -47,6 +47,7 @@ pub(super) fn project(
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
+    let curves = reads.sketches.curve_entities();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
     let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
     let property_records = properties;
@@ -86,7 +87,7 @@ pub(super) fn project(
             recorded,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
-                entities: &reads.sketches.entities,
+                entities: curves.as_ref(),
                 arrangements: Some(&arrangements),
             },
             reads.nodes,
@@ -301,6 +302,16 @@ pub(super) fn project(
                     pattern,
                     property_records,
                 ));
+                losses.extend(crate::feature::pattern::whole_length_assumed_loss(
+                    pattern,
+                    property_records,
+                ));
+            } else {
+                bind_circular_angle(
+                    &mut definition.operation,
+                    crate::feature::circpat::tail_slots(pattern),
+                    &binding,
+                );
             }
         }
         target.definition = definition;
@@ -521,15 +532,45 @@ fn bind_pattern_pitches(
         .zip(slots)
     {
         if let (Some(run), Some(id)) = (run, binding(slot)) {
-            if let Spacing::Pitch {
-                pitch: Some(pitch), ..
-            } = &mut run.run.spacing
-            {
-                *pitch = Dimension::Parameter(id);
+            match &mut run.run.spacing {
+                Spacing::Pitch {
+                    pitch: Some(pitch), ..
+                }
+                | Spacing::Span {
+                    span: Some(pitch), ..
+                } => *pitch = Dimension::Parameter(id),
+                _ => {}
             }
         }
     }
     true
+}
+
+/// Binds the angular run of a circular pattern to the first parameter its tail
+/// names. A whole-turn run states no angle dimension, so it keeps none.
+fn bind_circular_angle(
+    operation: &mut FeatureOperation,
+    mut slots: impl Iterator<Item = usize>,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
+) {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return;
+    };
+    let PatternLayout::Circular(layout) = &mut pattern.layout else {
+        return;
+    };
+    let Some(id) = slots.find_map(binding) else {
+        return;
+    };
+    match &mut layout.angular.spacing {
+        Spacing::Span {
+            span: Some(span), ..
+        } => *span = Dimension::Parameter(id),
+        Spacing::Pitch {
+            pitch: Some(pitch), ..
+        } => *pitch = Dimension::Parameter(id),
+        _ => {}
+    }
 }
 
 type Projected<T> = Result<T, &'static str>;

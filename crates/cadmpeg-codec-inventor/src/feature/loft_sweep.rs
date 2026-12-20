@@ -9,7 +9,8 @@ use super::{
     PmDcFeatureReferenceFamily, PmDcKernelEntityLink,
 };
 use crate::pmdc::{
-    content_header, type_id_string, Cursor, PmDcListMetadata, PmDcReference, PmDcReferenceList,
+    content_header, reference_list, type_id_string, Cursor, PmDcListMetadata, PmDcReference,
+    PmDcReferenceList,
 };
 
 pub(crate) mod controls;
@@ -56,6 +57,18 @@ pub(crate) fn retained_control_losses(
         )));
     }
     losses
+}
+
+/// A selection of a refused loft or sweep that the profile joins resolved.
+/// The design projection keys these reads by the id of the selection record
+/// that states them, and emits a read where the join holds.
+#[derive(Clone)]
+pub(crate) enum ResolvedSelection {
+    /// The sketch profile that the selection's keyed wire bounds.
+    Profile(super::maps::ProfileRead),
+    /// The path that the selection's keyed wire runs along: whole sketch
+    /// curves, or the stored straight wire edges.
+    Path(super::operation::PathRead),
 }
 
 /// The losses for sweeps whose path joins no sketch curve: the selected wire
@@ -120,6 +133,16 @@ pub(super) const SWEEP_ORIENTATION_TYPE: [u8; 16] = [
 ];
 pub(super) const SWEEP_SCALING_TYPE: [u8; 16] = [
     0xe2, 0x11, 0xb0, 0x5c, 0x3e, 0x46, 0x58, 0x3e, 0x92, 0x8a, 0x0c, 0xbf, 0x3a, 0x08, 0x58, 0x34,
+];
+/// The slot-8 operand of a loft that maps points by hand: a list of
+/// mapped-point records.
+pub(crate) const POINT_MAP_TYPE: [u8; 16] = [
+    0xf0, 0xfc, 0xb1, 0x04, 0xd6, 0x11, 0xef, 0x62, 0xd3, 0x97, 0x3a, 0xad, 0x7f, 0x7b, 0xbf, 0x66,
+];
+/// One mapped point of a loft point map: a sketch curve reference and an
+/// endpoint selector.
+pub(crate) const MAPPED_POINT_TYPE: [u8; 16] = [
+    0xc0, 0x8e, 0xf7, 0xcd, 0xd6, 0x11, 0x68, 0x89, 0xbe, 0xf1, 0x47, 0xad, 0x7f, 0x45, 0x82, 0x82,
 ];
 
 pub(super) fn parse_sections(
@@ -206,6 +229,46 @@ pub(super) fn parse_section(
             source_value,
             option,
         },
+    ))
+}
+
+/// Parses the slot-8 operand of a loft that maps points by hand: a
+/// type-2 reference list of mapped-point records.
+pub(super) fn parse_point_map(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let items = reference_list(&mut cursor, 2, "loft mapped-point list")?;
+    cursor.finish("loft mapped-point list")?;
+    Ok(property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::MappedPoints,
+            items,
+        },
+    ))
+}
+
+/// Parses one mapped point: a reference to a sketch curve record and an
+/// endpoint selector, 0 for the curve start and 1 for the curve end.
+pub(super) fn parse_mapped_point(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    let mut cursor = Cursor::new(source);
+    let header = content_header(&mut cursor, version)?;
+    let curve = cursor.reference("loft mapped-point curve")?;
+    let endpoint = cursor.f64("loft mapped-point endpoint")?;
+    cursor.finish("loft mapped point")?;
+    Ok(property(
+        version,
+        header,
+        PmDcFeaturePropertyKind::MappedPoint { curve, endpoint },
     ))
 }
 

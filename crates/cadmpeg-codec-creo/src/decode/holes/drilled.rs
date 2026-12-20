@@ -11,6 +11,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::container::ContainerScan;
 
+pub(in crate::decode) mod body;
 mod current_definitions;
 
 use super::super::feature_history::dimensions::feature_dimension_table_complete;

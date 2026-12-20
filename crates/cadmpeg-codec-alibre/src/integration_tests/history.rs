@@ -979,6 +979,7 @@ mod synthetic {
             solid_outputs: std::collections::BTreeSet::new(),
             indexed: std::collections::BTreeMap::new(),
             first_unread: None,
+            document_subtype: None,
             losses: Vec::new(),
             ..History::default()
         }
@@ -1516,6 +1517,78 @@ mod synthetic {
             .losses
             .iter()
             .any(|loss| loss.code == AlibreLossCode::HistoryOperationUnmapped.kind()));
+    }
+}
+
+/// The `subType` pair of the document profile of every corpus file: 1 in the
+/// `AD_PRT` files, 2 in the `AD_ASM` files, and 4 in `smp_box.AD_SMP`.
+#[test]
+fn corpus_profile_subtype_follows_the_document_extension() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    use crate::container::{AlibreContainer, STEP_STREAM};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/alibre");
+    let mut seen = std::collections::BTreeMap::<i64, usize>::new();
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        let expected = match path.extension().and_then(|ext| ext.to_str()) {
+            Some("AD_PRT") => 1,
+            Some("AD_ASM") => 2,
+            Some("AD_SMP") => 4,
+            _ => continue,
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+        let container = AlibreContainer::open(&ctx, root).unwrap();
+        let stream = container.stream(&ctx, STEP_STREAM).unwrap();
+        let part = crate::part21::parse(&ctx, stream.window()).unwrap();
+        assert_eq!(
+            crate::history::document_subtype(&part),
+            Some(expected),
+            "{}",
+            path.display()
+        );
+        *seen.entry(expected).or_default() += 1;
+    }
+    assert_eq!(seen.keys().copied().collect::<Vec<_>>(), [1, 2, 4]);
+}
+
+#[test]
+fn a_part_root_takes_its_kind_from_the_profile_subtype() {
+    use cadmpeg_ir::products::ProductDefinitionKind;
+
+    for (name, bytes) in [("box", BOX), ("smp_box", SMP_BOX), ("loft", LOFT)] {
+        let result = decode(bytes);
+        let root = result
+            .ir()
+            .model
+            .product_definitions
+            .iter()
+            .find(|definition| definition.is_root())
+            .unwrap();
+        assert_eq!(root.kind, Some(ProductDefinitionKind::Part), "{name}");
+    }
+}
+
+#[test]
+fn a_profile_subtype_outside_1_2_and_4_names_no_kind() {
+    use cadmpeg_ir::products::ProductDefinitionKind::{Assembly, Part};
+
+    for (document_subtype, kind) in [
+        (Some(1), Some(Part)),
+        (Some(4), Some(Part)),
+        (Some(2), Some(Assembly)),
+        (Some(3), None),
+        (None, None),
+    ] {
+        let history = crate::history::History {
+            document_subtype,
+            ..Default::default()
+        };
+        assert_eq!(history.document_kind(), kind);
     }
 }
 

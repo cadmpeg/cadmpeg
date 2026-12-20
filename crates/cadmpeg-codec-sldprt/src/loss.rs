@@ -913,6 +913,17 @@ pub(crate) enum SldprtLossCode {
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSeedsUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAxisUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternCountUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAngleUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSpacingNative,
+
     /// An extrusion has no resolved profile sketch or region selection.
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
@@ -1469,6 +1480,12 @@ impl SldprtLossCode {
             Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignPatternSeedsUnread => "design.pattern-seeds-unread",
+            Self::DesignPatternAxisUnread => "design.pattern-axis-unread",
+            Self::DesignPatternCountUnread => "design.pattern-count-unread",
+            Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
+            Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
+
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
@@ -1817,6 +1834,11 @@ impl SldprtLossCode {
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignFilletRadiusFromRemaining
@@ -2025,6 +2047,11 @@ impl SldprtLossCode {
             | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignFilletRadiusFromRemaining
@@ -2741,6 +2768,11 @@ mod tests {
                 "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
+                "design.pattern-seeds-unread",
+                "design.pattern-axis-unread",
+                "design.pattern-count-unread",
+                "design.pattern-angle-unread",
+                "design.pattern-spacing-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.fillet-radius-from-remaining",

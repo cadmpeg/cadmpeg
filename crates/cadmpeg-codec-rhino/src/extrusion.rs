@@ -1530,7 +1530,7 @@ pub(crate) mod tests {
             ..
         } = &mut off_plane
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         curve
             .try_map_control_points(|index, point| {

@@ -302,7 +302,7 @@ fn mapped_surface_offset() -> CadIr {
     let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
         ir.geometry.procedural_curves[0].definition()
     else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let context = family.context().clone();
     ir.geometry.procedural_curves[0].replace_definition(ProceduralCurveDefinition::SurfaceOffset(
@@ -505,7 +505,7 @@ fn surface_offset_support_constrains_the_embedded_base_curve() {
     let mut context_first = mapped_surface_offset();
     context_first.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::SurfaceOffset(definition_payload) = definition else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         let restored_cache = definition_payload.legacy_cache();
         *definition_payload =
@@ -553,7 +553,7 @@ fn surface_offset_support_constrains_the_embedded_base_curve() {
     let CurveGeometry::Solved(SolvedCurveGeometry::Line(line_curve)) =
         &mut ir.geometry.curves[1].geometry
     else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let direction = line_curve.direction();
     let mut origin = line_curve.origin().get();
@@ -592,7 +592,7 @@ fn untrimmed_pcurve_uses_a_vertex_derived_parameter_interval() {
 
     let mut mismatched = ir;
     let PcurveGeometry::Circle(circle_pcurve) = &mut mismatched.geometry.pcurves[0].geometry else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let center = circle_pcurve.center();
     let x_axis = circle_pcurve.x_axis();

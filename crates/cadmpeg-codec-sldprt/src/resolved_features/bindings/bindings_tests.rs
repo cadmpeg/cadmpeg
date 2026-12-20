@@ -270,6 +270,48 @@ fn circular_pattern_seed_binds_from_generated_identity_path() {
         ["seed-native"]
     );
     assert!(pattern.axes.is_empty());
+    let mut history = history;
+    let mut lane = lane;
+    let mut second = history.features[1].clone();
+    second.id = "second-seed".into();
+    second.source_id = FeatureSource::from_value(220);
+    second.name = "Seed2".into();
+    history.features.push(second);
+    let mut identity = lane.generated_surface_identities[0].clone();
+    identity.feature_source_id = 220_u32.try_into().unwrap();
+    identity.components[1].type_signature = signature(220, 2).into();
+    lane.generated_surface_identities.push(identity);
+    let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
+        std::slice::from_ref(&history),
+        std::slice::from_ref(&lane),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        operands["pattern-native"]
+            .seeds
+            .iter()
+            .map(|seed| seed.id.as_str())
+            .collect::<Vec<_>>(),
+        ["seed-native", "second-seed"]
+    );
+    let mut other_history = history.clone();
+    other_history.id = "other-history".into();
+    other_history.features.remove(0);
+    for feature in &mut other_history.features {
+        feature.parent = other_history.id.clone();
+        feature.id.push_str("-other");
+    }
+    let histories = [history, other_history];
+    let operands = crate::resolved_features::patterns::pattern_operands(
+        &[],
+        &histories,
+        std::slice::from_ref(&lane),
+        None,
+    )
+    .unwrap();
+    assert_eq!(operands["pattern-native"].seeds[0].id, "seed-native");
 }
 
 #[test]
@@ -754,6 +796,86 @@ fn detached_runs_after_the_first_dimension_handle_pair_where_only_with_them_the_
         .map(|entity| entity.feature_ref.as_deref())
         .collect::<Vec<_>>();
     assert_eq!(owners, [Some("first"), Some("first"), Some("second")]);
+}
+
+#[test]
+fn a_sketch_alias_owns_no_detached_run_where_the_other_owners_pair_with_the_runs() {
+    let history = |alias: &str| {
+        sketch_history(vec![
+            user_sketch("drawn", 3, 0, "Sketch1"),
+            user_sketch("alias", 5, 1, alias),
+        ])
+    };
+    let lane = || {
+        feature_input_lane(
+            CONFIG_LANE,
+            12_000,
+            vec![FeatureInputClass {
+                id: "handle".into(),
+                parent: CONFIG_LANE.into(),
+                ordinal: 0,
+                offset: 50,
+                name: "moFeatureDimHandle_c".into(),
+            }],
+            Vec::new(),
+            vec![
+                detached_point(CONFIG_LANE, "a", 100),
+                detached_point(CONFIG_LANE, "b", 200),
+            ],
+        )
+    };
+    let owners = |history: &FeatureHistory, bases: Vec<NativeFeature>| {
+        let mut history = history.clone();
+        let represented = bases
+            .iter()
+            .map(|base| base.id.clone())
+            .collect::<HashSet<_>>();
+        history.features.extend(bases);
+        let mut lane = lane();
+        bind_detached_legacy_sketch_objects(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            std::slice::from_ref(&history),
+            &represented,
+            &mut lane,
+        )
+        .unwrap();
+        lane.sketch_entities
+            .iter()
+            .map(|entity| entity.feature_ref.clone())
+            .collect::<Vec<_>>()
+    };
+    let base = |id: &str, source: u32| user_sketch(id, source, 2, "Sketch3");
+    let drawn = Some("drawn".to_owned());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![base("base", 4)]),
+        [drawn.clone(), drawn]
+    );
+    // A `<n>` name whose base is no sketch of the history is an owner.
+    assert_eq!(owners(&history("Sketch3<5>"), Vec::new()), [None, None]);
+    // A `<n>` name whose record differs from its base's is an owner.
+    let mut differing = base("base", 4);
+    differing.parameters.insert(
+        cadmpeg_core::text::NonBlankString::new("D1").unwrap(),
+        "0.01".into(),
+    );
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![differing]),
+        [None, None]
+    );
+    let mut reclassed = base("base", 4);
+    reclassed.input_class = Some("moSketch_c".into());
+    assert_eq!(
+        owners(&history("Sketch3<5>"), vec![reclassed]),
+        [None, None]
+    );
+    // A `<n>` name with more than one matching base is an owner.
+    assert_eq!(
+        owners(
+            &history("Sketch3<5>"),
+            vec![base("base", 4), base("second-base", 6)]
+        ),
+        [None, None]
+    );
 }
 
 #[test]

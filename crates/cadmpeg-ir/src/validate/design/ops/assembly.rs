@@ -383,6 +383,9 @@ pub(super) fn check_connectors(
             JointConnector::Axis(c) => {
                 c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
             }
+            JointConnector::Direction(c) => {
+                c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
+            }
             JointConnector::Point(c) => {
                 c.inputs.is_empty() && c.after.is_empty() && c.resolved.is_none()
             }
@@ -1350,6 +1353,7 @@ fn check_coupling_connectors(site: Site<'_, '_>, joint: &Joint, findings: &mut V
         JointConnector::Frame(c) => c.inputs.is_empty(),
         JointConnector::Plane(c) => c.inputs.is_empty(),
         JointConnector::Axis(c) => c.inputs.is_empty(),
+        JointConnector::Direction(c) => c.inputs.is_empty(),
         JointConnector::Point(c) => c.inputs.is_empty(),
         JointConnector::Entity(_) => false,
     });

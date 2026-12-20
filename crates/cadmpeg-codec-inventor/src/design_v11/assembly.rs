@@ -10,6 +10,9 @@ use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::CadIr;
 
+pub(crate) mod constraints;
+pub(crate) mod features;
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -30,7 +33,7 @@ pub(crate) fn project(
     Ok(())
 }
 
-/// Project an assembly history of sketches and work-plane datums. A history
+/// Project an assembly history of sketches and work-geometry datums. A history
 /// with other feature kinds needs assembly participants before its operations
 /// can be stated, so it remains for a later projection.
 pub(crate) fn stateless_history(
@@ -43,12 +46,16 @@ pub(crate) fn stateless_history(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<bool, CodecError> {
     use crate::feature::node::{Node, NodeKind, Nodes};
-    if reads
-        .nodes
-        .nodes
-        .iter()
-        .any(|node| !matches!(node.kind, NodeKind::Sketch | NodeKind::WorkPlane(_)))
-        || !results.is_empty()
+    if reads.nodes.nodes.iter().any(|node| {
+        !matches!(
+            node.kind,
+            NodeKind::Sketch
+                | NodeKind::WorkPlane(_)
+                | NodeKind::WorkAxis(_)
+                | NodeKind::WorkPoint(_)
+                | NodeKind::WorkFrame(_)
+        )
+    }) || !results.is_empty()
     {
         return Ok(false);
     }
@@ -78,6 +85,9 @@ pub(crate) fn stateless_history(
             placed: false,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Sketch,
         });
     }
@@ -139,7 +149,19 @@ pub(crate) fn stateless_history(
     super::parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(super::sketches::project(ctx, ir, reads)?);
     super::outputs::project(ir, results, bodies);
-    super::omissions::charge(ir, reads, results, bodies, &[], losses);
+    super::omissions::charge(
+        ir,
+        reads,
+        results,
+        bodies,
+        &[],
+        super::omissions::ResultKeys {
+            history: &[],
+            body_keys: &[],
+            sole_part_key: None,
+        },
+        losses,
+    );
     Ok(true)
 }
 
@@ -208,7 +230,8 @@ pub(crate) fn parameters(
 /// The design scope of the root assembly definition whose occurrences `grounded`
 /// names: those occurrences with their grounding, and as unproduced bodies the
 /// bodies of the definitions the scope spans (§5.1), which no member produces
-/// (§6.7). No grounded occurrence: no scope.
+/// (§6.7), and the instance bodies those definitions state (§5.5). No grounded
+/// occurrence: no scope.
 pub(crate) fn scope(
     ir: &CadIr,
     grounded: &BTreeSet<OccurrenceId>,
@@ -257,7 +280,15 @@ fn scope_for(
         .product_definitions
         .iter()
         .filter(|definition| spanned.contains(definition.id.as_str()))
-        .flat_map(|definition| definition.bodies.iter().cloned())
+        .flat_map(|definition| {
+            definition.bodies.iter().chain(
+                definition
+                    .instance_bodies
+                    .iter()
+                    .flat_map(|entry| entry.bodies.iter()),
+            )
+        })
+        .cloned()
         .collect::<BTreeSet<BodyId>>();
     Ok(Some(DesignScope {
         definition: root.id.clone(),
@@ -341,6 +372,7 @@ mod tests {
             },
             std::slice::from_ref(&curve),
             &BTreeMap::new(),
+            &BTreeMap::new(),
         );
         constraint.design.native_ref = None;
         let reads = SketchReads {
@@ -355,7 +387,9 @@ mod tests {
             }],
             partial_sketches: Vec::new(),
             entities: vec![curve],
+            open_entities: Vec::new(),
             constraints: vec![constraint],
+            projected_edges: Vec::new(),
         };
         let mut ir = crate::test_support::root_part_ir();
         ir.model.product_definitions[0].kind =
@@ -448,6 +482,9 @@ mod tests {
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::WorkPlane(Some(cadmpeg_ir::design::construction::PlaneValue {
                 origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("origin"),
@@ -575,6 +612,9 @@ mod tests {
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Feature("other".into()),
         };
         let nodes = [other.clone()];
@@ -814,6 +854,38 @@ mod tests {
             BTreeSet::from([body("embedded"), body("root")])
         );
     }
+
+    #[test]
+    fn instance_bodies_of_the_root_definition_are_unproduced() {
+        use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, StepRef};
+        use cadmpeg_ir::products::InstanceBodies;
+        let (mut ir, id) = document();
+        let body = |key: &str| BodyId::mint(format!("inventor:brep:body#{key}")).expect("body");
+        ir.model.product_definitions[0]
+            .instance_bodies
+            .push(InstanceBodies {
+                occurrence: OccurrencePath(vec![PathStep {
+                    occurrence: StepRef::Occurrence(id.clone()),
+                    configuration: None,
+                }]),
+                bodies: vec![body("changed")],
+            });
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        project(
+            &ctx,
+            &mut ir,
+            &mut decode_body(DecodeDepth::Design),
+            &grounded(&id),
+        )
+        .expect("projection");
+        assert_eq!(
+            ir.design.scopes[0].unproduced,
+            BTreeSet::from([body("changed")])
+        );
+    }
+
     #[test]
     fn a_spanned_body_dropped_from_unproduced_fails_native_validation() {
         let (mut ir, id) = document();

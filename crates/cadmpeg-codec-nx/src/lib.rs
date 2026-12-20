@@ -92,7 +92,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct NxCodec;
 
 impl CodecBackend for NxCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,

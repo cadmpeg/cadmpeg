@@ -1,17 +1,31 @@
 //! Imported base bodies: the `moBaseBody_c` head and trailer and the
 //! `moAtom_c` records its head lists.
 
+use std::collections::BTreeMap;
+
 use cadmpeg_core::decode::View;
 
 use super::super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::{bodyhead, feature, named, objat, FFFEFF, PMARK};
 
-/// `moBaseBody_c`: the feature, its body head, its `moPMarkRecord_c` and,
-/// when present, a `CString`, a u32 and the name, then the next object or
-/// u32 `0`.
+/// The zero bytes that a base body can write in place of its `moPMarkRecord_c` before its trailer.
+const BASE_BODY_UNMARKED_ZEROS: usize = 64;
+
+/// The body head fields of a `moBaseBody_c`, keyed by property name.
+type HeadFields = BTreeMap<String, String>;
+
+/// `moBaseBody_c`: the feature, its body head, its `moPMarkRecord_c` (or
+/// [`BASE_BODY_UNMARKED_ZEROS`] zero bytes before a trailer) and, when present,
+/// a `CString`, a u32 and the name, then the next object or u32 `0`.
 pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
-    let (owner, mut properties) = basebody_head(r)?;
-    let result = basebody_tail(r, &mut properties);
+    let (owner, head) = basebody_head(r)?;
+    let (properties, result) = match head {
+        Some(mut properties) => {
+            let result = basebody_tail(r, &mut properties);
+            (properties, result)
+        }
+        None => (BTreeMap::new(), Ok(V::None)),
+    };
     if let Some(name) = owner {
         r.base_bodies.push(super::super::super::reader::BaseBody {
             lane: String::new(),
@@ -24,19 +38,20 @@ pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
     result
 }
 
-pub(crate) fn basebody_head(
-    r: &mut Reader<'_>,
-) -> Res<(Option<String>, std::collections::BTreeMap<String, String>)> {
+/// The owner name and the body head fields; no head fields when the feature block reaches the
+/// stream end.
+pub(crate) fn basebody_head(r: &mut Reader<'_>) -> Res<(Option<String>, Option<HeadFields>)> {
     feature(r, "moBaseBody_c")?;
     let owner = r.open.last().and_then(|(_, at)| r.names.get(at)).cloned();
-    Ok((owner, basebody_head_fields(r)?))
+    if r.p == r.len() {
+        return Ok((owner, None));
+    }
+    Ok((owner, Some(basebody_head_fields(r)?)))
 }
 
-pub(crate) fn basebody_head_fields(
-    r: &mut Reader<'_>,
-) -> Res<std::collections::BTreeMap<String, String>> {
+pub(crate) fn basebody_head_fields(r: &mut Reader<'_>) -> Res<BTreeMap<String, String>> {
     let head = bodyhead(r, "moBaseBody_c")?;
-    let mut properties = std::collections::BTreeMap::new();
+    let mut properties = BTreeMap::new();
     for key in ["h", "n", "f", "m", "t", "g", "e", "x"] {
         if let Some(value) = head.get(key).as_int() {
             properties.insert(format!("BaseBodyHead_{key}"), value.to_string());
@@ -111,9 +126,14 @@ pub(crate) fn atom(r: &mut Reader<'_>) -> Res<V> {
 
 pub(crate) fn basebody_tail(
     r: &mut Reader<'_>,
-    properties: &mut std::collections::BTreeMap<String, String>,
+    properties: &mut BTreeMap<String, String>,
 ) -> Res<V> {
-    r.ptr(Some(PMARK))?;
+    if r.zeros(r.p, BASE_BODY_UNMARKED_ZEROS) && r.eq(r.p + BASE_BODY_UNMARKED_ZEROS, &FFFEFF) {
+        // Zero bytes in place of the mark record, then the trailer.
+        r.skip(BASE_BODY_UNMARKED_ZEROS);
+    } else {
+        r.ptr(Some(PMARK))?;
+    }
     let mut nm = V::None;
     if r.eq(r.p, &FFFEFF) {
         properties.insert("BaseBodyTrailerText".into(), r.cstring()?);

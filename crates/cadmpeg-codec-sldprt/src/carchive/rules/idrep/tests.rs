@@ -324,3 +324,46 @@ fn a_circular_identity_can_end_with_a_short_zero_before_the_next_hop() {
         }
     }
 }
+
+/// A declared identity `class` with its declared `moFR_c` frame, then a
+/// declared side-face identity it wraps, then the wrapper's `tail` words.
+fn wrapping_identity(class: &str, tail: &[u32]) -> Vec<u8> {
+    let mut bytes = declaration(class);
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    bytes.extend(declaration("moFromSktEntSurfIdRep_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    // The second `moFR_c` is a tag of the `moFR_c` class, map index 2.
+    bytes.extend_from_slice(&0x8002_u16.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&5_u32.to_le_bytes());
+    bytes.extend_from_slice(&13_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    for word in tail {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn punch_and_sculpt_edge_identities_wrap_a_hop_and_end_with_their_tail_words() {
+    for (class, tail) in [
+        ("moPunchSurfIdRep_c", vec![0xffff_fffe_u32]),
+        ("moRightSculptEdgeIdRep_c", vec![1, 470]),
+        ("moLeftSculptEdgeIdRep_c", vec![1, 470]),
+    ] {
+        let mut bytes = wrapping_identity(class, &tail);
+        let end = bytes.len();
+        bytes.extend_from_slice(&[0xaa, 0xaa]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let read = reader.ptr(None);
+        assert!(read.is_ok(), "{class}: {read:?}");
+        assert_eq!(reader.p, end, "{class}");
+    }
+}

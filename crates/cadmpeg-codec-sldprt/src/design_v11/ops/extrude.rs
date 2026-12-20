@@ -21,7 +21,7 @@ use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::swept::suppressed;
-use super::super::typed::{listed, profile_differs, profile_unchecked, sketch_empty};
+use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::swept::{source_boolean, Profiles, SourceBoolean};
@@ -174,11 +174,6 @@ impl Losses {
                 listed(self.cut_assumed.iter().map(|id| id.as_str().to_owned())),
             )));
         }
-        notes.extend(profile_differs(
-            SldprtLossCode::DesignExtrudeProfileDiffers,
-            "extrudes",
-            &self.profiles.differs,
-        ));
         let (empty, unchecked): (Vec<_>, Vec<_>) = self
             .profiles
             .unchecked
