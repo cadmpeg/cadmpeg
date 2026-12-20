@@ -15,7 +15,7 @@ use cadmpeg_registry::InputCatalog;
 use clap::{Args, Subcommand};
 use serde_json::{Map, Value};
 
-use super::item::ArenaTarget;
+use super::item::{did_you_mean, ArenaTarget, ParsedArena};
 use super::{cell, print_json};
 use crate::application::refusal::ApplicationError;
 
@@ -43,11 +43,19 @@ enum SchemaTarget {
         arena: Option<String>,
     },
     /// Infer arena fields from a CADIR document or a native CAD file.
+    #[command(group(
+        clap::ArgGroup::new("arena_input")
+            .args(["arena", "arena_flag"])
+            .required(false)
+    ))]
     File {
         /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
-        file: String,
+        file: std::path::PathBuf,
         /// Arena to describe.
         arena: Option<String>,
+        /// Arena to describe (same spelling as the positional ARENA argument).
+        #[arg(long = "arena", value_name = "ARENA")]
+        arena_flag: Option<String>,
         /// Native decode selection.
         #[command(flatten)]
         decode: super::load::QueryDecodeArgs,
@@ -101,8 +109,15 @@ pub(super) fn run(inputs: &InputCatalog, args: &SchemaArgs) -> Result<(), Applic
         Some(SchemaTarget::File {
             file,
             arena,
+            arena_flag,
             decode,
-        }) => super::schema_infer::run(inputs, file, arena.as_deref(), args.json, decode),
+        }) => super::schema_infer::run(
+            inputs,
+            file,
+            arena.as_deref().or(arena_flag.as_deref()),
+            args.json,
+            decode,
+        ),
         Some(SchemaTarget::Sidecar) => sidecar(args.json).map_err(ApplicationError::from),
     }
 }
@@ -129,15 +144,32 @@ fn compile_run(spec: Option<&str>, json: bool) -> Result<()> {
     match spec {
         None => listing(&homes, defs, json),
         Some(spec) => {
-            let target = ArenaTarget::parse(spec)?;
-            match &target {
-                ArenaTarget::Native { codec, arena } => bail!(
+            let known: Vec<String> = homes
+                .iter()
+                .flat_map(|(home, (properties, _))| {
+                    properties
+                        .keys()
+                        .map(move |arena| format!("{home}.{arena}"))
+                })
+                .collect();
+            match ParsedArena::parse(spec)? {
+                ParsedArena::Target(ArenaTarget::Native { codec, arena }) => bail!(
                     "native arena records are per-document. Infer their fields \
                      from a decoded CADIR file: `cadmpeg query schema file FILE \
                      native.{codec}.{arena}`"
                 ),
-                ArenaTarget::Neutral { home, arena } => {
-                    arena_table(&homes, *home, arena, defs, json)
+                ParsedArena::Target(ArenaTarget::Neutral { home, arena }) => {
+                    arena_table(&homes, home, &arena, &known, defs, json)
+                }
+                ParsedArena::UnknownBare(name) => {
+                    let hint = did_you_mean(&name, &known)
+                        .map(|suggestion| format!(" {suggestion};"))
+                        .unwrap_or_default();
+                    bail!(
+                        "unknown arena {name};{hint} the IR defines: {}; a document's \
+                         actual arenas come from `cadmpeg query counts FILE`",
+                        known.join(", ")
+                    );
                 }
             }
         }
@@ -200,6 +232,7 @@ fn arena_table(
     homes: &[(ArenaHome, HomeArenas<'_>)],
     home: ArenaHome,
     arena: &str,
+    known: &[String],
     defs: &Map<String, Value>,
     json: bool,
 ) -> Result<()> {
@@ -208,16 +241,12 @@ fn arena_table(
         .find(|(candidate, _)| *candidate == home)
         .and_then(|(_, (properties, _))| properties.get(arena));
     let Some(node) = node else {
-        let known: Vec<String> = homes
-            .iter()
-            .flat_map(|(home, (properties, _))| {
-                properties
-                    .keys()
-                    .map(move |arena| format!("{home}.{arena}"))
-            })
-            .collect();
+        let requested = format!("{home}.{arena}");
+        let hint = did_you_mean(&requested, known)
+            .map(|suggestion| format!(" {suggestion};"))
+            .unwrap_or_default();
         bail!(
-            "unknown {home} arena {arena:?}; the IR defines: {}; a document's \
+            "unknown {home} arena {arena:?};{hint} the IR defines: {}; a document's \
              actual arenas come from `cadmpeg query counts FILE`",
             known.join(", ")
         );
@@ -520,8 +549,9 @@ mod tests {
             "{arena}"
         );
         let file = message(&SchemaTarget::File {
-            file: "foo.json".to_owned(),
+            file: std::path::PathBuf::from("foo.json"),
             arena: None,
+            arena_flag: None,
             decode: crate::query::load::QueryDecodeArgs::DESKTOP,
         });
         assert!(

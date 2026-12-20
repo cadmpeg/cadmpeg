@@ -23,6 +23,7 @@ mod measure;
 #[cfg(all(feature = "fcstd", feature = "solidcraft"))]
 mod portable_pad;
 mod query;
+mod query_arena;
 mod query_fidelity;
 mod query_graph;
 mod query_group;

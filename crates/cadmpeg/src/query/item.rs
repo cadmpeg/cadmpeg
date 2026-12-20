@@ -20,7 +20,7 @@ use serde::de::{DeserializeSeed, Error as _, IgnoredAny, MapAccess, SeqAccess, V
 use serde::{Deserialize, Deserializer};
 use serde_json::value::RawValue;
 
-use super::document::{RecordArgs, RecordSelection};
+use super::document::{ArenaSelection, RecordSelection};
 use super::output::{Output, OutputArgs};
 use super::print_json;
 use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveError};
@@ -30,14 +30,9 @@ use crate::selection::{ambiguous_message, miss_id_message, resolve_one, ResolveE
 pub(crate) struct ItemArgs {
     /// CADIR document, native CAD file, or `-` for a JSON artifact on standard input.
     file: std::path::PathBuf,
-    /// Arena address: `<home>.<arena>` with home `geometry`, `model`,
-    /// `design`, or `process`, `native.<codec>.<arena>`, or bare `<arena>` as
-    /// shorthand for the arena in its home. Same dotted names as
-    /// `query counts --json`.
-    arena: String,
-    /// Which records of the arena to print.
+    /// Arena address, optional record IDs, `--head`, and `--all`.
     #[command(flatten)]
-    records: RecordArgs,
+    selection: ItemSelection,
     /// Keep records where PATH equals VALUE.
     ///
     /// Repeat to require every predicate. `null`, `true`, `false`, and a finite
@@ -55,6 +50,47 @@ pub(crate) struct ItemArgs {
     decode: super::load::QueryDecodeArgs,
 }
 
+#[derive(Debug)]
+struct ItemSelection {
+    arena: ArenaSelection,
+    all: bool,
+}
+
+impl clap::Args for ItemSelection {
+    fn augment_args(command: clap::Command) -> clap::Command {
+        ArenaSelection::augment_args(command).arg(
+            clap::Arg::new("all")
+                .long("all")
+                .help("Print every record in the arena (conflicts with --head and record IDs).")
+                .action(clap::ArgAction::SetTrue)
+                .conflicts_with("head"),
+        )
+    }
+
+    fn augment_args_for_update(command: clap::Command) -> clap::Command {
+        Self::augment_args(command)
+    }
+}
+
+impl clap::FromArgMatches for ItemSelection {
+    fn from_arg_matches(matches: &clap::ArgMatches) -> Result<Self, clap::Error> {
+        let arena = ArenaSelection::from_arg_matches(matches)?;
+        let all = matches.get_flag("all");
+        if all && !arena.ids.is_empty() {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                "the argument '--all' cannot be used with record IDs",
+            ));
+        }
+        Ok(Self { arena, all })
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &clap::ArgMatches) -> Result<(), clap::Error> {
+        *self = Self::from_arg_matches(matches)?;
+        Ok(())
+    }
+}
+
 /// Where the requested arena lives in the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ArenaTarget {
@@ -62,33 +98,50 @@ pub(super) enum ArenaTarget {
     Native { codec: String, arena: String },
 }
 
-impl ArenaTarget {
+/// Result of parsing an arena address before inspecting a document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum ParsedArena {
+    Target(ArenaTarget),
+    UnknownBare(String),
+}
+
+impl ParsedArena {
     pub(super) fn parse(spec: &str) -> Result<Self> {
+        if spec.is_empty() {
+            bail!(unaddressable(spec));
+        }
         if !spec.contains('.') {
-            return Ok(Self::Neutral {
-                home: ArenaName::parse(spec).map_or(ArenaHome::Model, ArenaName::home),
-                arena: spec.to_owned(),
-            });
+            let homes = bare_arena_homes(spec);
+            return match homes.as_slice() {
+                [home] => Ok(Self::Target(ArenaTarget::Neutral {
+                    home: *home,
+                    arena: spec.to_owned(),
+                })),
+                [] => Ok(Self::UnknownBare(spec.to_owned())),
+                _ => bail!(ambiguous_arena_message(spec, &homes)),
+            };
         }
         let parts: Vec<&str> = spec.split('.').collect();
         match parts.as_slice() {
             [home, arena] if !arena.is_empty() => match ArenaHome::parse(home) {
-                Some(home) => Ok(Self::Neutral {
+                Some(home) => Ok(Self::Target(ArenaTarget::Neutral {
                     home,
                     arena: (*arena).to_owned(),
-                }),
+                })),
                 None => bail!(unaddressable(spec)),
             },
             ["native", codec, arena] if !codec.is_empty() && !arena.is_empty() => {
-                Ok(Self::Native {
+                Ok(Self::Target(ArenaTarget::Native {
                     codec: (*codec).to_owned(),
                     arena: (*arena).to_owned(),
-                })
+                }))
             }
             _ => bail!(unaddressable(spec)),
         }
     }
+}
 
+impl ArenaTarget {
     pub(super) fn dotted(&self) -> String {
         match self {
             Self::Neutral { home, arena } => format!("{home}.{arena}"),
@@ -97,13 +150,70 @@ impl ArenaTarget {
     }
 }
 
+fn bare_arena_homes(spec: &str) -> Vec<ArenaHome> {
+    let mut homes: Vec<ArenaHome> = ArenaName::ALL
+        .iter()
+        .copied()
+        .filter(|name| name.key() == spec)
+        .map(ArenaName::home)
+        .collect();
+    if spec == "names" && !homes.contains(&ArenaHome::Design) {
+        homes.push(ArenaHome::Design);
+    }
+    homes
+}
+
+fn ambiguous_arena_message(spec: &str, homes: &[ArenaHome]) -> String {
+    let options: Vec<String> = homes.iter().map(|home| format!("{home}.{spec}")).collect();
+    format!(
+        "arena name {spec:?} is ambiguous; specify one of: {}",
+        options.join(", ")
+    )
+}
+
 fn unaddressable(spec: &str) -> String {
     format!(
         "arena name {spec:?} is not addressable; use `<home>.<arena>` with home \
-         `geometry`, `model`, `design`, or `process`, `native.<codec>.<arena>`, or a \
-         bare `<arena>` shorthand for the arena in its home (same names as \
-         `cadmpeg query counts --json`)"
+         `geometry`, `model`, `design`, or `process` (e.g. `geometry.faces`, \
+         `design.features`), `native.<codec>.<arena>` (e.g. `native.step.unknowns`), \
+         or a unique bare `<arena>` name (e.g. `faces`, `sketches`, `names`); \
+         run `cadmpeg query counts FILE` for addressable arenas"
     )
+}
+
+fn last_segment(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+pub(super) fn did_you_mean(requested: &str, addressable: &[String]) -> Option<String> {
+    let needle = last_segment(requested).to_ascii_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let exact: Vec<&str> = addressable
+        .iter()
+        .map(String::as_str)
+        .filter(|candidate| last_segment(candidate).to_ascii_lowercase() == needle)
+        .take(crate::selection::SHOWN)
+        .collect();
+    let matches = if !exact.is_empty() || needle.len() < 3 {
+        exact
+    } else {
+        addressable
+            .iter()
+            .map(String::as_str)
+            .filter(|candidate| {
+                let cand = last_segment(candidate).to_ascii_lowercase();
+                cand.contains(&needle) || (cand.len() >= 3 && needle.contains(&cand))
+            })
+            .take(crate::selection::SHOWN)
+            .collect()
+    };
+    if matches.is_empty() {
+        None
+    } else {
+        Some(format!("did you mean: {}?", matches.join(", ")))
+    }
 }
 
 /// Dotted object-key path (`kind`, `surface.kind`).
@@ -266,7 +376,7 @@ fn numbers_equal(left: &serde_json::Number, right: &serde_json::Number) -> bool 
 }
 
 struct Capture<'a, 'de> {
-    target: &'a ArenaTarget,
+    target: Option<&'a ArenaTarget>,
     addressable: Vec<String>,
     found: bool,
     where_clauses: &'a [WhereClause],
@@ -360,6 +470,7 @@ enum Kept<'a, 'de> {
     Head {
         limit: usize,
         records: Vec<&'de RawValue>,
+        skipped: u64,
     },
     Ids {
         requests: &'a [String],
@@ -395,39 +506,67 @@ pub(super) fn run(
     project(args, &bytes).map_err(crate::application::refusal::ApplicationError::from)
 }
 
+struct SelectOutcome {
+    values: Vec<serde_json::Value>,
+    errors: Vec<String>,
+    arena: String,
+    skipped: u64,
+}
+
 fn project(args: &ItemArgs, bytes: &[u8]) -> Result<()> {
     let output = args.output.mode();
-    let (values, errors) = select(args, bytes)?;
-    if !errors.is_empty() && (output == Output::Json || values.is_empty()) {
-        bail!("{}", errors.join("\n"));
+    let outcome = select(args, bytes)?;
+    if !outcome.errors.is_empty() && (output == Output::Json || outcome.values.is_empty()) {
+        bail!("{}", outcome.errors.join("\n"));
     }
-    match (emit_values("item", output, &values), errors.is_empty()) {
+    let emit_result = emit_values("item", output, &outcome.values);
+    if emit_result.is_ok()
+        && args.selection.arena.ids.is_empty()
+        && args.where_clauses.is_empty()
+        && args.selection.arena.head.is_none()
+        && !args.selection.all
+        && outcome.skipped > 0
+    {
+        let shown = cadmpeg_core::decode::u64_from_index(outcome.values.len());
+        eprintln!(
+            "showing {shown} of {} records in {}; pass --head N or --all to show more",
+            shown + outcome.skipped,
+            outcome.arena
+        );
+    }
+    match (emit_result, outcome.errors.is_empty()) {
         (Ok(()), true) => Ok(()),
-        (Ok(()), false) => bail!("{}", errors.join("\n")),
+        (Ok(()), false) => bail!("{}", outcome.errors.join("\n")),
         (Err(err), true) => Err(err),
-        (Err(err), false) => bail!("{err}\n{}", errors.join("\n")),
+        (Err(err), false) => bail!("{err}\n{}", outcome.errors.join("\n")),
     }
 }
 
-fn select(args: &ItemArgs, bytes: &[u8]) -> Result<(Vec<serde_json::Value>, Vec<String>)> {
-    let target = ArenaTarget::parse(&args.arena)?;
+fn select(args: &ItemArgs, bytes: &[u8]) -> Result<SelectOutcome> {
+    let parsed = ParsedArena::parse(&args.selection.arena.arena)?;
     let text = std::str::from_utf8(bytes)
         .with_context(|| format!("{} is not valid UTF-8", args.file.display()))?;
+    let target = match &parsed {
+        ParsedArena::Target(target) => Some(target),
+        ParsedArena::UnknownBare(_) => None,
+    };
+    let default_head = if args.selection.all || !args.where_clauses.is_empty() {
+        usize::MAX
+    } else {
+        1
+    };
 
     let mut capture = Capture {
-        target: &target,
+        target,
         found: false,
         addressable: Vec::new(),
         where_clauses: &args.where_clauses,
         paths: PathCheck::new(args.where_clauses.iter().map(WhereClause::path)),
-        kept: match args.records.selection(if args.where_clauses.is_empty() {
-            1
-        } else {
-            usize::MAX
-        }) {
+        kept: match args.selection.arena.selection(default_head) {
             RecordSelection::Head(limit) => Kept::Head {
                 limit,
                 records: Vec::new(),
+                skipped: 0,
             },
             RecordSelection::Ids(requests) => Kept::Ids {
                 requests,
@@ -444,26 +583,48 @@ fn select(args: &ItemArgs, bytes: &[u8]) -> Result<(Vec<serde_json::Value>, Vec<
     .deserialize(&mut serde_json::Deserializer::from_str(text))
     .with_context(|| format!("parsing the CADIR document {}", args.file.display()))?;
 
+    let requested = match &parsed {
+        ParsedArena::Target(target) => target.dotted(),
+        ParsedArena::UnknownBare(name) => name.clone(),
+    };
     if !capture.found {
-        bail!("{}", unknown_arena_message(&target, &capture.addressable));
+        bail!(
+            "{}",
+            unknown_arena_message(&requested, &capture.addressable)
+        );
     }
-    capture.paths.finish(&target.dotted())?;
+    capture.paths.finish(&requested)?;
 
     match capture.kept {
-        Kept::Head { records, .. } => Ok((parse_kept(&records)?, Vec::new())),
+        Kept::Head {
+            records, skipped, ..
+        } => Ok(SelectOutcome {
+            values: parse_kept(&records)?,
+            errors: Vec::new(),
+            arena: requested,
+            skipped,
+        }),
         Kept::Ids {
             requests,
             matched,
             all_ids,
             entry_count,
-        } => resolve_ids(
-            requests,
-            &matched,
-            &all_ids,
-            entry_count,
-            &target.dotted(),
-            &args.where_clauses,
-        ),
+        } => {
+            let (values, errors) = resolve_ids(
+                requests,
+                &matched,
+                &all_ids,
+                entry_count,
+                &requested,
+                &args.where_clauses,
+            )?;
+            Ok(SelectOutcome {
+                values,
+                errors,
+                arena: requested,
+                skipped: 0,
+            })
+        }
     }
 }
 
@@ -554,17 +715,18 @@ pub(super) fn emit_values(
     Ok(())
 }
 
-pub(super) fn unknown_arena_message(target: &ArenaTarget, addressable: &[String]) -> String {
+pub(super) fn unknown_arena_message(requested: &str, addressable: &[String]) -> String {
     let list = if addressable.is_empty() {
         "(none — this document has no array arenas)".to_owned()
     } else {
         addressable.join(", ")
     };
+    let hint = did_you_mean(requested, addressable)
+        .map(|suggestion| format!(" {suggestion};"))
+        .unwrap_or_default();
     format!(
-        "unknown arena {}; addressable arenas in this document: {}; run \
-         `cadmpeg query counts FILE` for entries per arena",
-        target.dotted(),
-        list
+        "unknown arena {requested};{hint} addressable arenas in this document: {list}; run \
+         `cadmpeg query counts FILE` for entries per arena"
     )
 }
 
@@ -819,7 +981,7 @@ impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        if self.arena != *self.capture.target {
+        if self.capture.target != Some(&self.arena) {
             while seq.next_element::<IgnoredAny>()?.is_some() {}
             self.capture.addressable.push(self.arena.dotted());
             return Ok(());
@@ -833,7 +995,11 @@ impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
         } = &mut *self.capture;
         let where_clauses = *where_clauses;
         match kept {
-            Kept::Head { limit, records } => {
+            Kept::Head {
+                limit,
+                records,
+                skipped,
+            } => {
                 while records.len() < *limit {
                     let Some(raw) = seq.next_element::<&RawValue>()? else {
                         return Ok(());
@@ -849,7 +1015,9 @@ impl<'de> Visitor<'de> for ArenaValue<'_, '_, 'de> {
                         records.push(raw);
                     }
                 }
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    *skipped += 1;
+                }
             }
             Kept::Ids {
                 requests,
@@ -915,32 +1083,91 @@ mod tests {
     use cadmpeg_ir::ArenaHome;
     use clap::Parser;
 
-    use super::{field_cell, ArenaTarget};
+    use super::{did_you_mean, field_cell, ArenaTarget, ParsedArena};
 
     #[test]
     fn arena_target_parses_shorthand_and_dotted() {
         assert_eq!(
-            ArenaTarget::parse("faces").unwrap(),
-            ArenaTarget::Neutral {
+            ParsedArena::parse("faces").unwrap(),
+            ParsedArena::Target(ArenaTarget::Neutral {
                 home: ArenaHome::Geometry,
                 arena: "faces".to_owned(),
-            }
+            })
         );
         assert_eq!(
-            ArenaTarget::parse("features").unwrap(),
-            ArenaTarget::Neutral {
+            ParsedArena::parse("occurrences").unwrap(),
+            ParsedArena::Target(ArenaTarget::Neutral {
                 home: ArenaHome::Model,
-                arena: "features".to_owned(),
-            }
+                arena: "occurrences".to_owned(),
+            })
         );
-        assert!(ArenaTarget::parse("topology.faces").is_err());
-        match ArenaTarget::parse("native.creo.curve_parameters").unwrap() {
-            ArenaTarget::Native { codec, arena } => {
+        assert_eq!(
+            ParsedArena::parse("sketches").unwrap(),
+            ParsedArena::Target(ArenaTarget::Neutral {
+                home: ArenaHome::Design,
+                arena: "sketches".to_owned(),
+            })
+        );
+        assert_eq!(
+            ParsedArena::parse("setups").unwrap(),
+            ParsedArena::Target(ArenaTarget::Neutral {
+                home: ArenaHome::Process,
+                arena: "setups".to_owned(),
+            })
+        );
+        assert_eq!(
+            ParsedArena::parse("names").unwrap(),
+            ParsedArena::Target(ArenaTarget::Neutral {
+                home: ArenaHome::Design,
+                arena: "names".to_owned(),
+            })
+        );
+        for name in ["features", "parameters", "programs"] {
+            let err = ParsedArena::parse(name).unwrap_err().to_string();
+            assert!(
+                err.contains("ambiguous")
+                    && err.contains(&format!("design.{name}"))
+                    && err.contains(&format!("process.{name}")),
+                "{name}: {err}"
+            );
+        }
+        assert_eq!(
+            ParsedArena::parse("bogus").unwrap(),
+            ParsedArena::UnknownBare("bogus".to_owned())
+        );
+        let bad = ParsedArena::parse("topology.faces")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            bad.contains("geometry.faces") && bad.contains("native.step.unknowns"),
+            "{bad}"
+        );
+        assert!(ParsedArena::parse("").is_err());
+        match ParsedArena::parse("native.creo.curve_parameters").unwrap() {
+            ParsedArena::Target(ArenaTarget::Native { codec, arena }) => {
                 assert_eq!(codec, "creo");
                 assert_eq!(arena, "curve_parameters");
             }
-            ArenaTarget::Neutral { .. } => panic!("expected native"),
+            other => panic!("expected native, got {other:?}"),
         }
+        assert_eq!(
+            did_you_mean(
+                "unknowns",
+                &[
+                    "geometry.faces".to_owned(),
+                    "native.rhino.unknowns".to_owned(),
+                ]
+            ),
+            Some("did you mean: native.rhino.unknowns?".to_owned())
+        );
+        assert_eq!(
+            did_you_mean("model.names", &["design.names".to_owned()]),
+            Some("did you mean: design.names?".to_owned())
+        );
+        assert_eq!(
+            did_you_mean("model.bogus", &["design.features".to_owned()]),
+            None
+        );
     }
 
     #[test]
@@ -1094,9 +1321,9 @@ mod tests {
         ];
         for (extra, expected) in cases {
             let args = item_args(&extra);
-            let (values, errors) = super::select(&args, &bytes).expect("select");
-            assert!(errors.is_empty(), "{extra:?} {errors:?}");
-            assert_eq!(ids_of(&values), expected, "{extra:?}");
+            let outcome = super::select(&args, &bytes).expect("select");
+            assert!(outcome.errors.is_empty(), "{extra:?} {:?}", outcome.errors);
+            assert_eq!(ids_of(&outcome.values), expected, "{extra:?}");
         }
     }
 
@@ -1133,13 +1360,13 @@ mod tests {
             .collect();
         let bytes = document(&rows);
         let args = item_args(&["--where", "kind=cylinder", "--head", "2"]);
-        let (values, errors) = super::select(&args, &bytes).expect("select");
-        assert!(errors.is_empty(), "{errors:?}");
-        assert_eq!(ids_of(&values), ["r8", "r9"]);
+        let outcome = super::select(&args, &bytes).expect("select");
+        assert!(outcome.errors.is_empty(), "{:?}", outcome.errors);
+        assert_eq!(ids_of(&outcome.values), ["r8", "r9"]);
 
         let every = item_args(&["--where", "kind=cylinder"]);
-        let (values, _) = super::select(&every, &bytes).expect("select");
-        assert_eq!(ids_of(&values), ["r8", "r9"]);
+        let outcome = super::select(&every, &bytes).expect("select");
+        assert_eq!(ids_of(&outcome.values), ["r8", "r9"]);
     }
 
     #[test]
@@ -1149,15 +1376,22 @@ mod tests {
             {"id": "f2", "kind": "plane"}
         ]));
         let args = item_args(&["f1", "f2", "--where", "kind=plane"]);
-        let (values, errors) = super::select(&args, &bytes).expect("select");
-        assert_eq!(ids_of(&values), ["f2"]);
-        assert_eq!(errors, ["record f1 in model.rows does not match --where"]);
+        let outcome = super::select(&args, &bytes).expect("select");
+        assert_eq!(ids_of(&outcome.values), ["f2"]);
+        assert_eq!(
+            outcome.errors,
+            ["record f1 in model.rows does not match --where"]
+        );
 
         let missing = item_args(&["gone", "--where", "kind=plane"]);
-        let (values, errors) = super::select(&missing, &bytes).expect("select");
-        assert!(values.is_empty());
-        assert!(errors[0].contains("no record in model.rows"), "{errors:?}");
-        assert!(!errors[0].contains("does not match --where"));
+        let outcome = super::select(&missing, &bytes).expect("select");
+        assert!(outcome.values.is_empty());
+        assert!(
+            outcome.errors[0].contains("no record in model.rows"),
+            "{:?}",
+            outcome.errors
+        );
+        assert!(!outcome.errors[0].contains("does not match --where"));
     }
 
     #[test]
@@ -1167,8 +1401,12 @@ mod tests {
             {"id": "bb:1", "kind": "cylinder"}
         ]));
         let args = item_args(&["1", "--where", "kind=plane"]);
-        let (values, errors) = super::select(&args, &bytes).expect("select");
-        assert!(values.is_empty());
-        assert!(errors[0].contains("ambiguous id suffix"), "{errors:?}");
+        let outcome = super::select(&args, &bytes).expect("select");
+        assert!(outcome.values.is_empty());
+        assert!(
+            outcome.errors[0].contains("ambiguous id suffix"),
+            "{:?}",
+            outcome.errors
+        );
     }
 }
