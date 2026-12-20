@@ -197,11 +197,7 @@ fn properties(bytes: &mut [u8], name: &str, report: &mut ScrubReport) -> Option<
                 5 | 7 | 20 | 21 | 64 => 8,
                 30 | 31 => {
                     let count = word(value, typed::LEN)?;
-                    let width = if kind == 31 || codepage == 1200 {
-                        2
-                    } else {
-                        1
-                    };
+                    let width = if kind == 31 || codepage == 1200 { 2 } else { 1 };
                     let length = count.checked_mul(width)?;
                     if count == 0 {
                         return None;
