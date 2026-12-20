@@ -276,10 +276,9 @@ fn decode_counted_point_table(source: &[u8], token: usize) -> Option<Vec<[u32; 3
     let count = read_counted(source, &mut position)?;
     let secondary = read_counted(source, &mut position)?;
     // Mode 0 stores one control byte per four entries. A count that cannot
-    // fit that lane in the unread suffix is not a table, and it also rejects
-    // a widened count that would scan past the input.
-    let unread = source.len().saturating_sub(position);
-    let control_bytes = count.checked_add(3).map_or(usize::MAX, |value| value / 4);
+    // fit that lane in the unread suffix is not a table.
+    let unread = source.len().checked_sub(position)?;
+    let control_bytes = count.checked_add(3).map(|value| value / 4)?;
     if count == 0 || secondary > count || control_bytes > unread {
         return None;
     }

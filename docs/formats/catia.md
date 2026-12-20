@@ -351,16 +351,16 @@ The walk is complete when its first-occurrence population equals the vertex-tabl
 
 #### 5.4.2 Indexed visualization-point allocation
 
-The visualization lane can store a trim-handle-indexed coordinate table:
+The visualization lane can store a trim-handle-indexed coordinate table. The wide form is:
 
 ```text
-ff ff 02 00 01
-entry_count      count()
-secondary_count  count()
+ff ff 02 00 01 ff
+entry_count:u32le
+ff secondary_count:u32le
 00 00 00 mode:u8
 ```
 
-`count(x)` is one byte, or `ff` followed by `x` as `u32le`. The [layout table](../layouts/catia.md) records the wide form of this header (`indexed_visualization_point_header`), in which both counts and the following scalar count use the `ff` form. It also records the raw XYZ row (`indexed_visualization_point_row`) and the mode-zero scalar prefix (`indexed_visualization_scalar_prefix`).
+`count(x)` is one byte, or `ff` followed by `x` as `u32le`. `entry_count` and `secondary_count` each use `count()`. The diagram is that wide form. The [layout table](../layouts/catia.md) records it as `indexed_visualization_point_header`, the raw XYZ row as `indexed_visualization_point_row`, and the mode-zero scalar prefix as `indexed_visualization_scalar_prefix`.
 
 A mode-0 table can replace `00 00 00 mode` with an attribute prefix:
 
@@ -378,9 +378,12 @@ Mode `0` compresses repeated coordinate prefixes:
 
 ```text
 control:u8[ceil(entry_count / 4)]
-scalar_count  count()
+ff
+scalar_count:u32le
 scalar:f32le[scalar_count]
 ```
+
+The scalar count uses `count()` as well. The wide form is `ff` followed by `scalar_count:u32le`. A one-byte scalar count occupies that place by itself.
 
 Each control byte contains four two-bit codes from least-significant to most-significant bits. Codes reconstruct each table row from the preceding row:
 
