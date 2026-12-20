@@ -144,6 +144,7 @@ fn cube_with_a_zero_area_shell() -> CadIr {
         surface,
         sense: Sense::Forward,
         loops: FaceLoops::unspecified(vec![loop_id]),
+        non_boundary_wires: Vec::new(),
         name: None,
         color: None,
         tolerance: None,
