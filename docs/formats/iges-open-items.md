@@ -51,7 +51,7 @@ from a conformant file.
 
 **Question.** Which committed fixtures establish the Binary representation envelope?
 
-**Known.** The golden harness pins `FIXTURE_EXTENSION=igs` only (`golden_tests.rs:23`). No committed fixture exercises the Binary Flag, section, control-byte, or null-padding envelope. Binary coverage is unit tests in `binary.rs` only. `format-support.md` calls the Binary representation structurally validated.
+**Known.** The golden harness pins `FIXTURE_EXTENSION=igs` only (`golden_tests.rs:24`). No committed fixture exercises the Binary Flag, section, control-byte, or null-padding envelope. Binary coverage is unit tests in `binary.rs` only. `format-support.md` calls the Binary representation structurally validated.
 
 **Need.** Binary producer files or generated Binary fixtures must establish the envelope before the validated claim is settled.
 
@@ -63,7 +63,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a Directory interpretation field is unreadable?
 
-**Known.** The decoder charges `iges/directory.metadata-unreadable` when line font, level, view, label display, line weight, color, or subscript is unreadable (`directory.rs:271`). Interpretation fields and exact source cards remain available for a specimen.
+**Known.** The decoder charges `iges/directory.metadata-unreadable` when line font, level, view, label display, line weight, color, or subscript is unreadable (`directory.rs:273`). Interpretation fields and exact source cards remain available for a specimen.
 
 **Need.** Producer documentation or controlled files must establish whether an unreadable field means a default, a null, or a refusal.
 
@@ -75,7 +75,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a boundary parameter curve leaves the finite parameter domain of its support surface?
 
-**Known.** The decoder charges `iges/topology.boundary-pcurve-outside-support-domain` on both paths (`trimming.rs:2644,2657`). An authoritative pcurve outside the declared support bounds fails the boundary. An alternate pcurve outside the bounds retains the model-space curve.
+**Known.** The decoder charges `iges/topology.boundary-pcurve-outside-support-domain` on both paths (`trimming.rs:2864,2878`). An authoritative pcurve outside the declared support bounds fails the boundary. An alternate pcurve outside the bounds retains the model-space curve.
 
 **Need.** Producer files with out-of-domain pcurves must establish the correct disposition for each path.
 
@@ -93,7 +93,7 @@ from a conformant file.
 
 **Question.** What output and nesting limits bound product occurrence expansion?
 
-**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated` (`reader.rs:507`). It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated` (`reader.rs:516`).
+**Known.** The decoder stops expansion at a configured output limit and charges `iges/occurrence.expansion-output-truncated` (`reader.rs:804`). It stops at a configured nesting-depth limit and charges `iges/occurrence.expansion-depth-truncated` (`reader.rs:813`).
 
 **Need.** The largest honest product structure in producer files must establish limits that admit it, or a source rule must bound nesting.
 
@@ -101,7 +101,7 @@ from a conformant file.
 
 **Question.** What disposition applies when a Type 422 attribute table instance states a count that no row grid supports?
 
-**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` and skips the attribute rows (`reader.rs:577`). `iges.md` states the Type 322 and Type 422 layout.
+**Known.** The decoder charges `iges/parameter.attribute-table-count-unstatable` and skips the attribute rows (`reader.rs:874`). `iges.md` states the Type 322 and Type 422 layout.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
@@ -127,7 +127,7 @@ from a conformant file.
 
 **Question.** Which procedural definitions reduce to solved carriers, and which refuse the write?
 
-**Known.** The semantic writer reduces procedural surface and curve definitions to writable solved carriers and charges `iges/geometry.procedural-reduced` (`writer.rs:1118`).
+**Known.** The semantic writer reduces procedural surface and curve definitions to writable solved carriers and charges `iges/geometry.procedural-reduced` (`writer.rs:1709`).
 
 **Need.** Neutral documents with procedural definitions must establish the reduction boundary.
 
@@ -159,7 +159,7 @@ from a conformant file.
 
 **Question.** Which support and free geometry does the semantic writer withhold on the topology path?
 
-**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:581`). It withholds unowned free vertices and charges `iges/writer.free-geometry-omitted` (`writer.rs:496`). It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:2407,2413`). `iges.md` states the withheld-parent rule.
+**Known.** The writer withholds a standalone edge whose curve is support geometry and charges `iges/writer.support-edge-not-represented` (`writer.rs:1086`). It withholds unowned free vertices and free geometry that cannot be written and charges `iges/writer.free-geometry-omitted` (`writer.rs:788,1136,1372,2941,3701`, `writer/degrade.rs:139,174`). It withholds free edges and curves that duplicate a written carrier and charges `iges/writer.duplicate-carrier-omitted` (`writer.rs:3119,3125`). `iges.md` states the withheld-parent rule.
 
 **Need.** Topology-path writes must establish which support and free geometry is withheld and which is written.
 
@@ -167,7 +167,7 @@ from a conformant file.
 
 **Question.** Which body presentation has no Directory representation?
 
-**Known.** The writer charges `iges/writer.body-name-not-represented` when a body name cannot encode as a Type 406 Form 15 name (`writer.rs:289`). It charges `iges/writer.body-color-not-represented` when a free-geometry body has no owning Directory Entry for color (`writer.rs:452`). It charges `iges/writer.body-opacity-not-represented` when Directory color cannot carry opacity (`writer.rs:323`). It charges `iges/writer.body-visibility-not-represented` when a free-geometry body has no single Directory Entry for visibility (`writer.rs:459`).
+**Known.** The writer charges `iges/writer.body-name-not-represented` when a body name cannot encode as a Type 406 Form 15 name (`writer/dispositions/presentation.rs:101`). It charges `iges/writer.body-color-not-represented` when a free-geometry body has no owning Directory Entry for color (`writer.rs:744`) or when a trimmed-surface face carries its own color instead of the body color (`writer/dispositions/presentation.rs:110`). It charges `iges/writer.body-opacity-not-represented` when Directory color cannot carry opacity (`writer/dispositions/presentation.rs:117`). It charges `iges/writer.body-visibility-not-represented` when a free-geometry body has no single Directory Entry for visibility (`writer.rs:751`).
 
 **Need.** Body presentation variants must establish the encoding for each case or the refusal condition.
 
@@ -183,7 +183,7 @@ from a conformant file.
 
 **Question.** What pins writer output for targets other than IGES 5.3?
 
-**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:81-90`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
+**Known.** The encode golden decodes each fixture and re-encodes through the semantic writer with an explicit IGES 5.3 target only (`golden_tests.rs:87-92`). Targets 4.0, 5.0, 5.1, and 5.2 have no encode golden. `iges.md` states all five target profiles.
 
 **Need.** Encode goldens for the remaining targets, or a settled statement that the 5.3 golden pins the shared writer path, must establish coverage.
 

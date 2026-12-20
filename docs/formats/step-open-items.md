@@ -25,9 +25,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Known.** `step.md` §6 lists the supported schema identifiers through AP242
 Edition 3 (`{ 1 0 10303 442 4 1 4 }`).
-`crates/cadmpeg-codec-step/src/options.rs:61-71` defines `StepSchema` through
+`crates/cadmpeg-codec-step/src/options.rs:73-86` defines `StepSchema` through
 `Ap242Edition3` with no Edition 4 variant, and
-`crates/cadmpeg-codec-step/src/dialect.rs:247-256` maps the Edition 1
+`crates/cadmpeg-codec-step/src/dialect.rs:252-261` maps the Edition 1
 through 3 object identifiers and the ISO/TS 10303-442:2018 identifier
 (`442 2`, as Edition 2) to rows. An Edition 4 declaration
 (`{ 1 0 10303 442 7 1 4 }`) therefore classifies as `Unknown` and is read
@@ -103,7 +103,7 @@ transfer when its supplied `ref_direction` is parallel or anti-parallel to its
 reference direction that is parallel to the axis. `step.md` §8 instead defines
 a salvage rule: the decoder reports `geometry.placement-reference-inferred`,
 discards the supplied reference direction, and constructs the default
-orthogonal reference. `crates/cadmpeg-codec-step/src/reader/geometry.rs:777-814`
+orthogonal reference. `crates/cadmpeg-codec-step/src/reader/geometry.rs:920-948`
 implements that rule and inserts the resulting placement into the ordinary
 placement map. Geometry and transformations that reference it then consume the
 fabricated frame as their carrier.
@@ -121,7 +121,7 @@ consumer cannot mistake for the placement declared by the source.
 
 **Known.** A trim select can contain parameter values, Cartesian points, or
 both, and `master_representation` identifies the preferred representation.
-`crates/cadmpeg-codec-step/src/reader/geometry.rs:4133-4178` uses the requested
+`crates/cadmpeg-codec-step/src/reader/geometry.rs:4604-4653` uses the requested
 form when it is present. When it is absent, the decoder evaluates the other
 form and uses that result as the trim endpoint. It reports the substitution in
 a document warning, but the resulting neutral curve carries no per-curve
@@ -138,11 +138,11 @@ to a document warning.
 **Question.** What does a vertex position state for a vertex off its edge's
 carrier?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:195-232` measures
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:193-315` measures
 each edge vertex against its circular carrier. When the miss exceeds the
 document accuracy, the decoder derives the arc parameter range from the
-carrier's closed form, transfers the vertex as authored, loosens the edge
-tolerance to cover the miss, and reports
+carrier's closed form, transfers the vertex as authored, sets the edge
+tolerance to `tolerance + worst` (line 300), and reports
 `geometry.edge-vertex-off-carrier`. Which value is authoritative, and whether
 the loosened tolerance counts as an edge-tolerance source, stays open.
 
@@ -164,26 +164,26 @@ or refuses the disagreeing edge.
 **Question.** Which channel gives the verification status of one admitted
 pcurve relation?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3109-3113`
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3823`
 records each admitted relation,
-`crates/cadmpeg-codec-step/src/reader/topology.rs:3518` attaches the collected
-relations to the committed body,
 `crates/cadmpeg-codec-step/src/reader/topology/admissions.rs:27-36` formats the
 one document warning that names the first 8
 (`PCURVE_UNPROVED_NOTE_EXEMPLARS`,
 `crates/cadmpeg-codec-step/src/reader/topology/admissions.rs:13`), and
-`crates/cadmpeg-codec-step/src/reader/topology.rs:710` reports it. That warning
-is the only record of admitted relations. The exactness map (`crates/cadmpeg-ir/src/annotations.rs:20-35`) is
-the per-entity trust channel, and it uses a globally unique entity identity as
-its key. A pcurve relation is a `PcurveUse` field of a `Coedge`
-(`crates/cadmpeg-ir/src/topology.rs:644-661`); the map keys entities, so one
+`crates/cadmpeg-codec-step/src/reader/topology.rs:912` reports it. That warning
+is the only record of admitted relations. The exactness map (`crates/cadmpeg-ir/src/annotations.rs:25-50`) is
+the per-entity trust channel, and it uses an `AnnotationKey` (top-level entity
+identity, or evaluation/process delta record identity) as its key. A pcurve
+relation is a `PcurveUse` field of a `Coedge`
+(`crates/cadmpeg-ir/src/topology.rs:1016`); the map keys entities, so one
 relation stays keyless. `Exactness`
-(`crates/cadmpeg-ir/src/provenance.rs:614-623`) holds `ByteExact`, `Derived`,
+(`crates/cadmpeg-ir/src/provenance.rs:427-437`) holds `ByteExact`, `Derived`,
 `Inferred`, and `Unknown`. An admitted relation transfers the source value as-is with its global
-invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-ir/src/draft.rs:403-411`)
-writes an entity value only. The STEP reader leaves exactness at default:
-`crates/cadmpeg-codec-step/src/reader/mod.rs:341` builds
-`SourceFidelity::default()`.
+invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-ir/src/draft.rs:502-509`)
+writes an entity value only. `crates/cadmpeg-codec-step/src/reader/mod.rs:610-618`
+builds `SourceFidelity::new(decode_digest)` and records `Exactness::Derived`
+for `csg.value.derived` entities only; admitted pcurve relations carry no
+exactness entry.
 
 **Need.** A consumer that repairs or reviews one coedge must know whether its
 pcurve relation holds an unproved invariant. The document warning gives a count
@@ -199,9 +199,9 @@ shell uses its edge more than twice?
 **Known.** `step.md` §8 states that recoverable non-manifold incidence remains
 attached and is reported; that rule covers the decode graph, not the emitted
 STEP text. The writer instead splits the edge:
-`crates/cadmpeg-codec-step/src/export.rs:2815-2864` assigns the coedges of an
+`crates/cadmpeg-codec-step/src/export/parallel.rs:2097-2145` assigns the coedges of an
 edge used more than twice to forward and reversed use pairs
-(`crates/cadmpeg-codec-step/src/export/non_manifold.rs:14-43`, in
+(`crates/cadmpeg-codec-step/src/export/non_manifold.rs:14-58`, in
 `radial_next` ring order when the ring walk visits exactly them, else in the
 given order) and writes each pair as its own `EDGE_CURVE`. This split, its
 pairing order, and the identity of the emitted copies are unspecified;
@@ -218,7 +218,7 @@ form stays traceable to its source edge.
 **Question.** Where does a wire-shell free vertex go when no STEP edge can
 carry it?
 
-**Known.** `crates/cadmpeg-codec-step/src/export.rs:2367-2377` reports
+**Known.** `crates/cadmpeg-codec-step/src/export.rs:3984-3993` reports
 `topology.wire-shell-free-vertices` for each free vertex of an emitted wire
 shell and writes only the shell's wire edges. `step.md` §8 gives the decode
 ownership of wire shells. The export rule for vertices outside every emitted
@@ -236,22 +236,23 @@ consumer knows the emitted shell is not the complete neutral shell.
 **Question.** Which channel reports a linear uncertainty measure that does not
 resolve, when the document projection transfers a value?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:3979-4047` counts
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4371-4489` counts
 each `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` measure that does not resolve. A
 measure does not resolve when its record is absent, when it holds no number,
 when it holds no unit reference, when its unit is not a length unit and not a
 plane-angle unit, or when its scaled value is not finite or is not more than
-zero. `crates/cadmpeg-codec-step/src/reader/geometry.rs:4064-4106` adds these
+zero. `linear_uncertainty` (`crates/cadmpeg-codec-step/src/reader/geometry.rs:4448-4489`) adds these
 counts across all contexts and gives `LinearUncertainty::Value`, `Empty`, or
 `Ambiguous`. Only `Empty` and `Ambiguous` keep the count.
-`crates/cadmpeg-codec-step/src/reader/geometry.rs:571-595` reports
+`crates/cadmpeg-codec-step/src/reader/geometry.rs:648-666` reports
 `geometry.uncertainty-length-unresolved` for `Empty`.
-`crates/cadmpeg-codec-step/src/reader/topology/tolerances.rs` reports
-`geometry.uncertainty-length-ambiguous` for `Ambiguous` when the count is
-positive, and names the count in the note. The `Value`
-arm writes `ir.tolerances.linear` and reports nothing. `step.md` §8 "CADIR decision:
-`Tolerances.linear` is the document projection of the" gives the same rule: it
-asks for a note only when no candidate resolves.
+`crates/cadmpeg-codec-step/src/reader/topology/tolerances.rs:210` reports
+`geometry.uncertainty-length-ambiguous` for `Ambiguous` when a value is not
+carried or the unresolved count is positive, and names the count in the note. The `Value`
+arm writes `ir.tolerances.linear` and reports nothing. `step.md` §8 "CADIR decision: `Tolerances.linear` is the document projection of the"
+states the same rule: it emits `geometry.uncertainty-length-unresolved` when no
+candidate resolves, and `geometry.uncertainty-length-ambiguous` when multiple
+distinct values exist and a value is not carried or a measure is unresolved.
 
 **Need.** A measure that does not resolve is a candidate that cannot compete.
 One distinct resolved value therefore does not show that the contexts agree. A
@@ -275,13 +276,13 @@ dropped measure needs no record.
 relation: its style takes" gives the override precedence. In a complex instance,
 each simple record holds the attributes of its own entity type only.
 `OVER_RIDING_STYLED_ITEM` gives one attribute of its own, so its partial holds
-one parameter. `crates/cadmpeg-codec-step/src/reader/presentation.rs:982-996`
+one parameter. `crates/cadmpeg-codec-step/src/reader/presentation.rs:1111-1126`
 reads the target from position `len - 2` and the style set from position
 `len - 3` of that partial. Both positions are absent when the partial holds one
 parameter, and the `?` operator then gives `None` for the full function, so the
 `STYLED_ITEM` branch at
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:997-1010` does not run.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:231-244` collects only the
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1127-1139` does not run.
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:301-327` collects only the
 records that give parts, and then makes the set of overridden records from that
 collection. A complex `OVER_RIDING_STYLED_ITEM` is therefore absent from both
 sets: its style does not apply, its `over_ridden_style` is not marked, and the
@@ -309,10 +310,10 @@ that is finite and outside `0..=1`?
 **Known.** `step.md` §8 "CADIR decision: if a malformed rendering record contains
 multiple finite" makes more than one finite value a conflict that omits
 transparency and records `presentation.surface-transparency-conflict`.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1526-1549` admits
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1671-1698` admits
 values that `Fraction` accepts, so a value outside `0..=1` stays out of the
 candidates.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1551-1559` counts what
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1699-1708` counts what
 remains. A record with two finite values, of which one is outside the range,
 therefore keeps one candidate and applies it, and no conflict loss is reported. A
 record with one finite value outside the range keeps no candidate, so the
@@ -337,9 +338,10 @@ surface-side applicability. It defines no precedence between valid styles on
 opposite sides. `step.md` §8 instead defines a scalar projection that ranks
 `.BOTH.` before `.POSITIVE.` before `.NEGATIVE.` because one neutral surface
 color cannot express two sided appearances.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1562-1595` and
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1314-1322` define and
-apply that rank. A lower-ranked valid appearance remains in retained source data and
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1256` and
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1711-1740` define that
+rank, and `crates/cadmpeg-codec-step/src/reader/presentation.rs:1550-1615`
+applies it. A lower-ranked valid appearance remains in retained source data and
 appearance bindings, but the ordinary scalar surface color presents the
 higher-ranked branch as the surface appearance.
 
@@ -373,7 +375,7 @@ for this malformed case.
 **Question.** Which neutral layer member does the writer drop when no STEP
 record can carry it, and where is that decision recorded?
 
-**Known.** `crates/cadmpeg-codec-step/src/export.rs:1270-1297` maps each layer
+**Known.** `crates/cadmpeg-codec-step/src/export.rs:2204-2218` maps each layer
 item to writable STEP references. Items with no carrier increment an
 `unsupported` count; when that count is more than zero the writer reports
 `layer.item-without-carrier` with the layer name and the dropped count, and

@@ -82,7 +82,7 @@ Need: Build an asymmetric profile and a path with bends in two planes. Save each
 
 Conflict: Different frame rules can rotate an asymmetric section about the path tangent.
 
-Note: The decoder maps the plain form to a sweep operation.
+Note: The decoder maps the plain form to a sweep operation. Values of `profileControl` other than `NONE` and `keepProfileOrientation: true` keep the feature native with `sweep.not-supported`.
 
 ## ONSHAPE-008 — Offset plane direction and alignment controls
 
@@ -106,13 +106,13 @@ Need: Build offset planes on planar faces with each orientation value, attach as
 
 Conflict: Reversing the support normal changes the offset side. The surface normal and orientation value leave the in-plane axis unresolved.
 
-Note: A face-supported offset plane resolves its origin and normal when a sketch on the plane stores an attachment whose normal, taken as the support normal, places the plane at the signed offset from the face. The decoder takes the stored x axis of that sketch as the in-plane axis and charges `plane.in-plane-axis-assumed`. Otherwise the feature stays Native with `plane.not-supported`.
+Note: A face-supported offset plane resolves its origin and normal when a sketch on the plane stores an attachment whose normal, taken as the support normal, places the plane at the signed offset from the face. The decoder takes the stored x axis of that sketch as the in-plane axis and charges `plane.in-plane-axis-assumed`. Otherwise the feature stays Native with `plane.not-supported`. A `CURVE_POINT` plane at the end of a helix uses the same sketch x-axis assumption and charges `onshape/plane.in-plane-axis-assumed`.
 
 ## ONSHAPE-040 — Face sketch attachment sense against face orientation
 
 Question: Does the sign of the `sketchMatrix` normal of a face sketch follow the rollback face `orientation` value?
 
-Known: The `sketchMatrix` normal is collinear with the face surface normal and its sign is stored. The face `orientation` value is stored as `true` or `false`. The decoder takes the stored matrix normal as the attachment sense for either orientation value.
+Known: The `sketchMatrix` normal is collinear with the face surface normal and its sign is stored. The face `orientation` value is stored as `true` or `false`. The decoder takes the stored matrix normal as the attachment sense for either orientation value. Body-face extrusions (`extrude.face-orientation-assumed`) and Part Studio rollback evaluations (`history.evaluation-face-sense-assumed`) assume that `orientation: false` reverses the surface normal and `orientation: true` keeps it.
 
 Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal sign with the surface normal and the orientation value.
 
@@ -185,7 +185,7 @@ Note: The decoder keeps both features as dependencies when the named feature is 
 
 Question: How do unresolved REST lookup paths select table entries for V2 and V3 hole definitions?
 
-Known: The hole feature stores `isV2` and `holeVersion`. The standard library selects versioned rows such as `styleV2`, `endStyleV2`, `holeDiameterV2`, `holeDiameterV3`, `tapDrillDiameterV2` and `tapDrillDiameterV3`. ANSI and ISO tables carry separate lookup paths for clearance, threaded and thread-class controls. A path selects an entry from a standard and style.
+Known: The hole feature stores `isV2` and `holeVersion`. The standard library selects versioned rows such as `styleV2`, `endStyleV2`, `holeDiameterV2`, `holeDiameterV3`, `tapDrillDiameterV2` and `tapDrillDiameterV3`. ANSI and ISO tables carry separate lookup paths for clearance, threaded and thread-class controls. A path selects an entry from a standard and style. A V3 marker with V2 rows uses the V2 dimensions; a V3 dimension row keeps the operation unresolved with `hole.version-unsupported`.
 
 Need: The lookup path encoding and table entries for paths that omit resolved dimensions, and the geometry semantics of V3-specific rows.
 
@@ -197,7 +197,7 @@ Known: A feature input selection can name a rollback face by its deterministic i
 
 Need: Save a cylindrical face and compare its rollback surface fields to establish the cylinder axis field. Establish the reference direction of a plane or cylinder, the cone, sphere and torus fields, and the face trim domains on the rollback body-details response, with their frames in a Part Studio.
 
-Note: The decoder assumes that `axis` gives the cylinder direction and charges `topology.cylinder-axis-assumed`.
+Note: The decoder assumes that `axis` gives the cylinder direction and charges `topology.cylinder-axis-assumed`. A cylinder surface without `axis` charges `topology.cylinder-axis-missing` and omits the witness direction. Other surface types omit the witness with no loss.
 
 ## ONSHAPE-033 — Centered pattern counts
 

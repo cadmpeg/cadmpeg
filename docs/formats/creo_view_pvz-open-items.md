@@ -178,7 +178,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What does the `orientation` byte of a coedge record mean?
 
-**Known.** `creo_view_pvz.md` §8.12, §8.17, and §8.18. The byte does not equal the curve sense derived from the endpoints. In a loop of three or more coedges on a face that is not a B-spline face, the byte is 1 when the edge curve runs along the stored coedge order (§8.18) and 0 when it runs against it. On a B-spline face the byte is 0 or 1 in both cases.
+**Known.** `creo_view_pvz.md` §8.12, §8.17, and §8.18. The byte does not equal the curve sense derived from the endpoints. In a loop of three or more coedges on a face that is not a B-spline face, the byte is 1 when the edge curve runs along the stored coedge order (§8.18) and 0 when it runs against it. On a B-spline face the byte is 0 or 1 in both cases. `brep/resolve.rs:208-218` uses the byte only as a tie-breaker when junction gaps tie, treating 1 as the edge curve running along the stored order.
 
 **Need.** We must know whether it gives the loop direction or the face side.
 
@@ -262,7 +262,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must know the space to find the edge of a singular use in a stream with composite edges. A stream that has both a composite edge record and a singular-use record can show it.
 
-**Conflict.** `brep/records.rs:369-374` reads every singular-use edge index in the coedge index space unconditionally. No test covers a stream with both a composite edge record and a singular-use record.
+**Conflict.** `brep/records.rs:376-383` reads every singular-use edge index in the coedge index space unconditionally (`brep/records.rs:369-375` resolves coedges). No test covers a stream with both a composite edge record and a singular-use record.
 
 ### PVZ-41. Face records without a loop
 
@@ -286,7 +286,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** What does each surface `flags` bit other than `0x80`, `0x08`, and `0x10`, each `marker` bit other than bit 0, and each edge-curve and pcurve `flags` bit other than `0x08` mean, and must a decoder that sees one transfer, reject, or report the record?
 
-**Known.** `brep/records.rs:514-517` masks only `SURFACE_U_RANGE` (`0x80`) and `SURFACE_V_RANGE` (bit 0), with the B-spline periodic bits `0x08` and `0x10` read separately. `read_curve` masks only `CURVE_RANGE` (`0x08`). Every remaining bit passes silently; the decoder records nothing.
+**Known.** `brep/records.rs:523-524` masks only `SURFACE_U_RANGE` (`0x80`) and `SURFACE_V_RANGE` (bit 0), with the B-spline periodic bits `0x08` and `0x10` read separately at lines 564-567. `read_curve` masks only `CURVE_RANGE` (`0x08`) at line 738. Every remaining bit passes silently; the decoder records nothing.
 
 **Need.** An unknown bit can change the parameterisation or the sense (PVZ-18, PVZ-19). Silent acceptance risks undetected wrong geometry. We must decide the transfer, reject, or report rule before reading a record that sets such a bit.
 
@@ -306,7 +306,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which stored placements violate the §3.10 mutually perpendicular, equal-length, right-handed invariant, and what transform must a decoder apply to them?
 
-**Known.** `creo_view_pvz.md` §3.10 states the invariant as fact: the three basis vectors have one common length and form a right-handed set. `model.rs:311-316` keeps a violating basis as a general affine transform and reports the loss `StructurePlacementNotSimilarity`.
+**Known.** `creo_view_pvz.md` §3.10 states the invariant as fact: the three basis vectors have one common length and form a right-handed set. `model.rs:277-280` keeps a violating basis (classified by `placement()` at lines 414-445) as a general affine transform and reports the loss `StructurePlacementNotSimilarity` at lines 357-362.
 
 **Need.** We must know whether a producer writes such bases and what semantics they carry before accepting affine transfer. A general affine placement can shear geometry.
 
@@ -316,7 +316,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which appearance values can lie outside their range, and which definitions use the ten-value and six-value palette entries?
 
-**Known.** `model.rs:494-499` drops appearance values outside their range with the loss `AttributeAppearanceColorRejected`. PVZ-07 leaves the semantics of the structure-level palette entries and their definition use open.
+**Known.** `model.rs:621-673` drops appearance values outside their range (rejection at lines 631-633 and 655) and reports the loss `AttributeAppearanceColorRejected` at lines 566-571. PVZ-07 leaves the semantics of the structure-level palette entries and their definition use open.
 
 **Need.** We must join palette entries to definitions before deciding between rejection and clamping, keeping per-member appearance rejection distinct from structure-level palette overrides.
 

@@ -15,21 +15,6 @@ When an item is resolved, delete it in the same change that writes the answer in
 the specification. Do not keep a Resolved part. Neutral projection limits are
 listed in [the coverage document](freecad_fcstd-coverage.md).
 
-## TD-01. Three-point angle selector without custom labels
-
-**Question.** Which `Type` selector identifies a three-point angle without a `CustomEnumList`?
-
-**Known.** Without custom labels, selectors 0, 1, 2, 4, 5, and 6 identify distance,
-horizontal distance, vertical distance, radius, diameter, and angle. A
-`CustomEnumList` supplies ordered category labels indexed by the selector and
-has precedence over these defaults.
-
-**Need.** A stored three-point angle without a `CustomEnumList` and its selected `Integer`.
-
-**Conflict.** None.
-
-**Note.** The `Angle3Pt` custom label already identifies the three-point category. That labeled case is settled; only the stored selector without a `CustomEnumList` remains open.
-
 ## TD-03. Arc sweep and center-line adjustment
 
 **Question.** How do the cosmetic arc sweep fields and the center-line shift, rotation, extension,
@@ -50,7 +35,7 @@ independently.
 
 **Need.** A source rule or a specimen with placement uses near the allowance must settle the expansion order and the truncation point. Until then the neutral tessellation set is an implementation-capped selection.
 
-**Note.** QA sweep location: `crates/cadmpeg-codec-freecad/src/application_geometry/mesh_placement.rs:191-204`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
+**Note.** QA sweep location: `crates/cadmpeg-codec-freecad/src/application_geometry/mesh_placement.rs:19,111-113,211-221`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
 ## TD-06. Location identity expansion under the term and work caps
 
@@ -60,7 +45,7 @@ independently.
 
 **Need.** A source rule or a specimen with deep location chains near either cap must settle the reduction order and the truncation point. Until then the neutral occurrence set is an implementation-capped selection.
 
-**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:57-90` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:136-148`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
+**Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
 ## REV-01. Midplane with a nonzero revolution Type
 

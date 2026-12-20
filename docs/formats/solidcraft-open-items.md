@@ -46,7 +46,7 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** What neutral form do these have: a mirror that joins its copies, a path pattern whose copies turn with the path, a sweep held by a direction or by rails, a loft whose rails stretch it, and a coil on a sketch profile?
 
-**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it. A sweep carries its orientation (perpendicular or parallel), twist, and end scale. A loft carries its rails with the default fit.
+**Known.** Each is a native operation. A pattern about a model face, edge, or construction axis uses the axis stored with it; a path pattern with `flip` or `orient` true stays native. A sweep carries its orientation (perpendicular or parallel), twist, and end scale; a sweep with `guide`, `taper`, `thin`, or non-empty `rails` stays native. A loft carries its rails with the default fit; a loft with `guides`, `centerline`, `start`, `end`, or `rail_fit` other than `scale` stays native.
 
 **Need.** A design for each form, read against the neutral operation, to fix the operand and direction conventions.
 
@@ -84,6 +84,6 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** How should the decoder record exactness and transfer losses for defaults synthesized while upgrading an earlier format, and for stored-name upgrade steps that are not applied?
 
-**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`), `participants` set to `["*"]` on non-sketch features in component designs before format 5, and format-3 body look records with name `"Custom"` and opacity `1.0`. Those upgraded fields currently enter the neutral IR without `Inferred` exactness notes or migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
+**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`), `participants` set to `["*"]` on non-sketch features in component designs before format 5, format-3 body look records with name `"Custom"` and opacity `1.0`, and `through_all_by_direction` set to `true` on `extrude` features with `through_all: true` and no `to` target before format 52. Those upgraded fields currently enter the neutral IR without `Inferred` exactness notes or migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
 
 **Need.** Exactness annotations or migration loss codes for synthesized upgrade defaults, and a specification decision on whether stored-name upgrade marks belong in decoded native selections.

@@ -182,9 +182,7 @@ that both declare. A direct stream whose schema number is below 13006 frames
 to its terminator under the base-11004 lists, and one whose schema number is
 from 30100 to 32001 frames to its terminator under the schema-30100 lists. A
 schema-16100 stream frames to its terminator under the base-13006 lists with
-the schema-30100 LIST list. The schema-30100 ASSEMBLY list inserts pointers
-`mesh` 1006 and `polyline` 1008 after `point` and appends pointer
-`mesh_offset_data` 206. A direct schema-26105 stream that transmits several
+the schema-30100 LIST list. A direct schema-26105 stream that transmits several
 bodies starts with a type-176 node of u32 `n_entries`, u32
 `index_map_offset`, pointers `next_block` 176 and `reference` 1001, and a
 variable pointer array `entries` 1001. The entries name the BODY nodes of the
@@ -237,12 +235,13 @@ chord-rule parameters of the chart points, the TRIMMED_CURVE `parm_1` and
 parameter outside the chart's domain as a chart parameter plus whole periods
 of the domain width?
 
-**Known.** A TRIMMED_CURVE whose interval crosses the seam of a closed chart
-states one parameter past an end of the chart domain, and its stored point
-lies near the chart at that parameter less the domain width. The decoder
-reduces such a parameter by whole periods of the domain width and admits the
-wrapper when each stored point lies within `chordal_error` of the chart there
-and the wrapper spans at most one period. Other seam-crossing wrappers miss
+**Known.** A TRIMMED_CURVE whose interval crosses the seam of a closed
+non-periodic degree-1 polynomial chart states one parameter past an end of the
+chart domain, and its stored point lies near the chart at that parameter less
+the domain width. The decoder reduces such a parameter by whole periods of the
+domain width and admits the wrapper when the chart end poles coincide within
+`1e-8` m, each stored point lies within the larger of `chordal_error` and
+`1e-8` m of the chart there, and the wrapper spans at most one period. Other seam-crossing wrappers miss
 the chart at the reduced parameter by up to 3 % of the domain width, which is
 the parameter difference of the item "Native parameter of an `xyz3` chart
 point". The decoder does not admit those wrappers, and their edges keep an

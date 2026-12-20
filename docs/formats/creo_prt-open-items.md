@@ -119,7 +119,7 @@ or scalar roles in other fields.
 **Question.** Which complete encodings, numeric values, and state transitions
 apply to the remaining positional plane-envelope and bounded outline forms?
 
-**Known.** `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars, the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
+**Known.** `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
 `73` and `bb` mappings to IEEE high words `3f e8` and `bf e8`. Those two
 mappings do not define every scalar prefix or every envelope field.
 
@@ -430,13 +430,13 @@ nonzero finite endpoints or complete cap charts are promoted.
 
 **Need.** A native instance with independently known element-tree values must establish set-array boundaries, the shape-option selector, radius-entry order, governing-point references, and the two leg grammars.
 
-### GS-22. Native fillet spline values and instance chart
+### GS-22. Remaining fillet spline forms and unvalidated instances
 
-**Question.** Which complete direct and shared field trees define numeric fillet spline values, parameter domains and instance charts?
+**Question.** Which complete grammars define `shrsrf_data` shared-reference fillets, `offset_type` values other than `0`, `tan_cond` values outside `{0, 3, 4}`, and non-orthogonal or unvalidated fillet spline instances?
 
-**Known.** `creo_prt.md` §3.2 defines the published three-spline carrier equation and independent contour roles. A direct body bounds three arrays of 25 interpolation points, two endpoint tangents per spline, and byte-identical strictly increasing parameter arrays. The center and tangent bodies have no complete numeric projection. Both the signed-coordinate and sign-cleared rivals violate unit-tangent and perpendicular-radius invariants. A shared-form prefix can start with `shrsrf_data`; such a prefix does not prove a complete shared-reference join or the absence of later fields. A native face can have a closed four-edge cycle and an unknown carrier.
+**Known.** `creo_prt.md` §3.2 defines the rolling-ball three-spline carrier equation (`pnt_spline`, `ctr_spline`, `tan_spline`, `par_v_0`, `par_v_1`) and decodes both named `srf_prim_ptr(fillet_srf)` prototypes and positional type-41 (`0x29`) rows with `offset_type = 0` and `tan_cond` in `{0, 3, 4}` into NURBS carriers (`crates/cadmpeg-codec-creo/src/surface/fillet.rs`). Scalar tokens use `0x00..=0xdf`, `0xe4..=0xe7` repeat runs, `0xea`/`0xec`/`0xed`/`0xee`, `0xa4 -> 0xbfc0`, and optional `0xfc <n>` count overrides (inheriting `n` from the preceding `fillet_srf` instance when omitted). Validation requires strictly increasing matching station parameters, nonzero radial length, and unit tangents perpendicular to the radial vectors. `shrsrf_data` shared-reference targets, nonzero `offset_type`, and other `tan_cond` values remain unresolved.
 
-**Need.** Establish the complete positional scalar lanes and direct/shared ownership from native numeric evidence or a controlled asymmetric Toolkit oracle. Resolve the unique instance chart, reflection and domain before constructing the fillet. Do not select signs from continuity or a mirror-symmetric STEP fit.
+**Need.** Obtain controlled asymmetric examples for `shrsrf_data`, nonzero `offset_type`, and `tan_cond` outside `{0, 3, 4}` to establish their complete field framing, reference target ownership, and carrier equations.
 
 ### GS-23. Round carrier ownership and generated-entry extents
 
@@ -549,12 +549,17 @@ from bounded source fields and independent carrier or vertex constraints.
 ### GS-32. Other extrusion-family side-row carriers
 
 **Question.** Which complete profile, direction, and chart production defines a
-`0x2a` side row outside the admitted `tab_cyl` forms?
+`0x2a` side row outside the admitted `tab_cyl` and positional `ruled_srf`
+`arc_z` forms?
 
-**Known.** The surface row retains its family discriminator, feature owner,
-successor, and bounded positional body. Incident curve headers connect the
-side-face uses to placed planar caps and adjacent side-face uses. The cap
-frames and face references establish the incident face graph.
+**Known.** `creo_prt.md` §3.2 admits linear-extrusion `tab_cyl` directrix frames
+(`00 0c 9a`) and positional `ruled_srf` replays carrying a twelve-slot
+`local_sys`, a finite `height`, and two `arc_z` (`type = 15`) rail records
+(`crates/cadmpeg-codec-creo/src/surface/ruled_arc_z.rs`). Other `0x2a` surface
+rows retain their family discriminator, feature owner, successor, and bounded
+positional body. Incident curve headers connect the side-face uses to placed
+planar caps and adjacent side-face uses. The cap frames and face references
+establish the incident face graph.
 
 **Need.** Determine the scalar extent, profile carrier, direction binding, and
 both parameter senses from the owning row and prototype fields.
@@ -613,26 +618,27 @@ vertices and midpoints.
 **Need.** Establish carrier and branch selection for other cone chart paths
 and face pairs through independent chart and topology witnesses.
 
-### GS-38. Type-26 row forms and direct torus replay radii
+### GS-38. Remaining type-26 positional row forms
 
-**Question.** Which local-system grammar follows the envelope-closing `e3` of
-a type-26 positional row that the inline-carrier form, the
-local-system-suffix form, and the direct torus replay all reject, and which
-radius forms does the direct torus replay store?
+**Question.** Which local-system and radius grammar follows the
+envelope-closing `e3` of a type-26 positional row that the inline-carrier form,
+the local-system-suffix form, and the placement-complete positional
+torus/sphere form all reject?
 
-**Known.** `creo_prt.md` places a type-26 positional row through three forms:
-the positional row with an inline carrier, the local-system-suffix form, and
-the direct torus replay. The carrier path of the two inline forms and the
-prototype-minor-radius replay read `radius1 radius2` in the type-26
-radius-slot lane, where `0d` is one quarter and `2d <tail7>`
-reconstructs `40 <tail7>`. The direct replay has a fixed envelope image and a
-five-coordinate radius proof. It reads its radii in the positional row lane,
-where `0d` is negative one, and requires a positive major radius. Its
-positional local-system lane reads `e4` as one.
+**Known.** `creo_prt.md` §3.3 places a type-26 positional row through the
+inline-carrier form, the local-system-suffix form, and the placement-complete
+positional torus/sphere form (`decode_positional_torus_frame`,
+`crates/cadmpeg-codec-creo/src/surface.rs:6644-6679`). The placement-complete
+form matches a unique envelope-closing `e3` followed by a twelve-slot local
+system (first-coordinate lane before positional row lane, with `41 <tail7>`
+reconstructing `bf <tail7>`) and two terminal radius slots in the type-26
+radius-slot lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`,
+`crates/cadmpeg-codec-creo/src/scalar.rs:1005-1015`). It accepts
+`major_radius >= 0.0` (sphere when `0`, torus when positive) and
+`minor_radius > 0.0`.
 
-**Need.** Type-26 positional rows that all three forms reject, and direct
-replay rows with `0d`, `2d`, or zero radii, each with an independently known
-center and radii.
+**Need.** Type-26 positional rows that all three forms reject, with
+independently known center, axis, and radii.
 
 ## 3. Section solving and feature placement
 
@@ -1027,7 +1033,7 @@ selecting a section or a history state by order.
 
 **Question.** Which complete PSB compound-entry grammar binds each class-911 dimension definition to its current outer feature key, including entries whose declared array count differs from the ordinary keyed-entry count?
 
-**Known.** The first-header and complete-footer entry grammar in `creo_prt.md` binds one physical three-row table to its current key within one `AllFeatur` stream and one `FeatDefs` section. Unsupported heads still delimit a preceding entry. Other first-header or footer forms, multiple current streams, and non-unique closure remain outside that grammar. The optional `feat_id / ref_model_info` replay-source reference is a separate identity. A copied replay can retain an older source while belonging to a different current key. A complete three-row table still requires the recipe-selected external-ID/type roles. Equal envelopes, names, ordinals, or dimension tuples elsewhere do not establish that owner. A blind depth proved equal to the owned cylinder's axial span ends at its shoulder; the conical point extends beyond it. This independently earns `depth_to_tip = false` only with the cylinder-span and angle evidence.
+**Known.** The first-header and complete-footer entry grammar in `creo_prt.md` binds one physical three-row table to its current key within one `AllFeatur` stream and one `FeatDefs` section. Unsupported heads still delimit a preceding entry. Other first-header or footer forms, multiple current streams, and non-unique closure remain outside that grammar. The optional `feat_id / ref_model_info` replay-source reference is a separate identity. A copied replay can retain an older source while belonging to a different current key. A complete three-row table still requires the recipe-selected external-ID/type roles. Equal envelopes, names, ordinals, or dimension tuples elsewhere do not establish that owner. A blind depth proved equal to the owned cylinder's axial span ends at its shoulder; the conical point extends beyond it. This independently earns `depth_to_tip = false` only with the cylinder-span and angle evidence. When a simple-drilled feature has no complete dimension tuple, `creo_prt.md` §6 derives bore diameter, shoulder depth, included point angle, entry, and start face from its two cylinder and two cone carriers.
 
 **Need.** The parser must retain complete current-entry bounds and bind exactly one eligible table before model projection. Unknown compound/replay boundaries must abstain. A missing or invalid owned table must not borrow another feature's equal-radius/depth tuple. Schema-class identity and internal replay-source IDs do not provide a current outer-entry binding. Raw model-unit values and Native unit labels need an explicit conversion contract. Different point-angle controls and envelope-free negatives must preserve both the ownership and Shoulder/Tip boundary.
 
@@ -1035,7 +1041,7 @@ selecting a section or a history state by order.
 
 **Question.** Which complete feature-owned parameter grammar binds the independent counterbore and countersink additions when entry-profile or transition topology is unavailable?
 
-**Known.** Class-911 `feat_type_ptr.form` distinguishes straight/extruded construction from sketched/revolved construction. It does not declare the detailed entry treatment. `draft_choice` and `misc_choice` are separate fields; a bit position without the complete enclosing production does not identify an entry treatment. Generated conical bottom geometry alone does not identify a countersink. A positively owned entry profile can distinguish a planar shoulder from a conical entry transition.
+**Known.** Class-911 `feat_type_ptr.form` distinguishes straight/extruded construction from sketched/revolved construction. It does not declare the detailed entry treatment. `draft_choice` and `misc_choice` are separate fields; a bit position without the complete enclosing production does not identify an entry treatment. Generated conical bottom geometry alone does not identify a countersink. A positively owned entry profile can distinguish a planar shoulder from a conical entry transition. When both cylinders of a counterbore each carry two type-0 circular boundaries on axis-normal planes, `creo_prt.md` §6 selects the unique shared plane as the shoulder plane.
 
 **Need.** Bind the complete current feature parameter production and its source profile before interpreting packed choices. Preserve counterbore and countersink evidence independently. Bound each outer keyed definition before the next owner; a named sketch prototype boundary does not define the owner interval. Unresolved operands or ambiguous entry transitions must remain unresolved.
 
@@ -1372,8 +1378,12 @@ solid-root `next_geom_ptr` chain can cross disconnected shell components.
 Legacy `frst_geom_ptr` is separate from the quilt discriminator. Modern
 `body_array` rows distinguish `body_id` from their first material-geometry
 reference. In ND layouts, the `srf_array` row owner (`list_id`, `list_type`)
-assigns each visible face to its body (`creo_prt.md` §3 and §5). An unmaterialized next target prevents a complete roster; equal
-opaque body-ID images alone do not establish a general multibody grammar.
+assigns each visible face to its body (`creo_prt.md` §3 and §5); grouping
+considers admitted faces that are not active-datum rows without a visible row,
+keeps quilt-only or null-owned components native, and leaves mixed
+body/non-body visible ownership unresolved. An unmaterialized next target
+prevents a complete roster; equal opaque body-ID images alone do not establish
+a general multibody grammar.
 
 **Need.** Parse and bind complete body/root records, every unique chain target,
 and the same-model material regime before assigning shells. Preserve missing
@@ -1897,7 +1907,7 @@ equals `name`.
 **Question.** What grammar does a `tha_ref` value other than the null `e1`
 use, and what does it reference?
 
-**Known.** `creo_prt.md` §9 defines the null `tha_ref` value.
+**Known.** `creo_prt.md` §9 defines the null `tha_ref` value (`e1`) and notes that saved assemblies can omit the named `tha_ref` field or the positional null byte (`crates/cadmpeg-codec-creo/src/assembly.rs:304-306, 337-339`).
 
 **Need.** A row with another value ends the component table.
 

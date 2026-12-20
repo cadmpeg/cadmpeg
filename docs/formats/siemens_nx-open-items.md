@@ -169,7 +169,7 @@ with the schema token of its Parasolid streams.
 
 **Question.** Can one `UG_PART/UG_PART` payload hold both clear sections and text-wrapped sections, and where does a clear section end when a text-wrapped section follows it?
 
-**Known.** `siemens_nx.md` §2.4 "The sections after the UGII prefix are clear sections or text-wrapped sections." defines both forms. A clear section ends at the next complete transmit header or at the stream boundary. The decoder reads the text-wrapped sections of a payload only when the payload holds no clear section.
+**Known.** `siemens_nx.md` §2.4 "The sections after the UGII prefix are clear sections or text-wrapped sections." defines both forms. A clear section ends at the next complete transmit header or at the stream boundary. The decoder reads the text-wrapped sections of a payload only when the payload holds no clear section, and reads zlib members only when the payload holds neither clear nor text-wrapped sections.
 
 **Need.** We must know the section boundary to extract every stream of a payload that holds both forms without one section's bytes containing another.
 
@@ -778,14 +778,6 @@ assigns control geometry, continuity, or terminal semantics.
 
 **Need.** We must add golden fixtures to lock the admitted framing and to measure coverage-floor progress for these families.
 
-### OM-65. Skipped golden fixture-export test
-
-**Question.** Which tests are skipped by default, and what does each skip hide?
-
-**Known.** `golden_tests.rs:1018` marks `export_golden_fixture_inputs` `#[ignore]`; it writes code-built fixtures only when `CADMPEG_NX_FIXTURE_DIR` is set. It is the single `#[ignore]` in that file.
-
-**Need.** We must keep an inventory of skipped tests so a passing suite reads as a bounded proof.
-
 ### OM-66. Current body set beside plain cached-body images
 
 **Question.** Which serialized relation selects the current bodies of a part whose partition and plain cached-body streams both carry bodies?
@@ -895,7 +887,7 @@ establish that instance-level relation.
 
 **Question.** How does each Parasolid SDL/TYSA attribute instance assign its referenced value records to the fields declared by its type-79 class definition?
 
-**Known.** `siemens_nx.md` §9.4 "A shell, face, loop, edge, FIN, or vertex topology record with one uniquely resolved" and `siemens_nx.md` §9.4 "When a value resolves without a unique declared-field assignment, its neutral" define attribute-class declarations, type-81 class selection, referenced value records, topology ownership, and neutral source-attribute names. The declaration includes ordered field type codes such as those for `SDL/TYSA_DENSITY` and `SDL/TYSA_BLEND_ID`. The specification assigns the two fields of `SDL/TYSA_DENSITY` by name. Every other class falls back to the zero-based declared field ordinal and declared field code.
+**Known.** `siemens_nx.md` §9.4 "A shell, face, loop, edge, FIN, or vertex topology record with one uniquely resolved" and `siemens_nx.md` §9.4 "When a value resolves without a unique declared-field assignment, its neutral" define attribute-class declarations, type-81 class selection, referenced value records, topology ownership, and neutral source-attribute names. The declaration includes ordered field type codes such as those for `SDL/TYSA_DENSITY` and `SDL/TYSA_BLEND_ID`. Without a resolved type-99 field-name list, the decoder assigns `SDL/TYSA_DENSITY` fields zero and one the names `density` and `units`, and every other class falls back to `field{i}` using its zero-based declared field ordinal.
 
 **Need.** We must know the assignment to transfer class-specific material and topology attributes with semantic field names.
 

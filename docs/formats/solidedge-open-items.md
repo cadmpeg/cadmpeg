@@ -12,7 +12,7 @@
 
 **Question.** Which outer version fields govern document streams?
 
-**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The embedded kernel token selects the Parasolid grammar.
+**Known.** The root contains `Versions`, `DocVersion2`, and `BuildVersions`. The decoder does not read those streams; only the embedded kernel token selects the Parasolid grammar.
 
 **Need.** Save a part after a change to the document version setting. Compare the outer version record fields and the document stream forms to establish version admission rules.
 
@@ -88,9 +88,9 @@ Save a document with one feature suppressed, move the rollback position, then sa
 
 **Question.** Which class relationship does the finite declaration relation word select?
 
-**Known.** The declaration has a sequential index, marker `1`, and a relation word that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading. Older-release documents store finite relation words in about one declaration in twenty-three. In assembly documents the word is finite on the `JAsmRefPlane` and `ReferencePlaneObject` declarations once the document holds a user reference plane, and `0xFFFF` before; a second plane, another template or an added face style leaves it unchanged. Its value there equals the index of the `Style Manager` declaration. That declaration has the same index in documents from every assembly and weldment template of one release, so the saves do not separate a declaration index from a fixed code.
+**Known.** The declaration has a sequential index, marker `1`, and a relation word (`u16` at offset 22) that is `0xFFFF` or finite. Both forms have the same name and trailing-text boundaries. Compact links retain their declaration-index reading, and the class rule (§3.3) does not use the relation word. The decoder reads declarations with a finite relation word and charges `feature.type-relation-unread`. Older-release documents store finite relation words in about one declaration in twenty-three. In assembly documents the word is `0x000E` on the `JAsmRefPlane` and `ReferencePlaneObject` declarations once the document holds a user reference plane (including an assembly without a layout or mirror), and `0xFFFF` before; a second plane, a distance change, another template, or an added face style leaves it unchanged. Its value there equals the index of the `Style Manager` declaration. That declaration has the same index in documents from every assembly and weldment template of one release, so the saves do not separate a declaration index from a fixed code.
 
-**Need.** A document from another release whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index.
+**Need.** A document from another release whose `Style Manager` declaration has another index, with and without a user reference plane. Compare the relation word with that index. Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields.
 
 ### DR-1021. Thin wall faces after the first
 
@@ -226,14 +226,6 @@ the opaque prefix and name-extension fields.
 **Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 4 links to `CLSID_JAssemblyCopyReference`; the word at relative offset 8 links to its `JAsmRefPlane` (§9.16). The plane link changes with the selected plane.
 
 **Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
-
-### DR-1101. Declaration link word
-
-**Question.** What does the `u16` at offset 22 of a type table declaration state?
-
-**Known.** The declaration word at offset 22 is `0x000E` for `ReferencePlaneObject` and `JAsmRefPlane` in an assembly with user reference planes, including an assembly without a layout or mirror. It stays constant when plane count or distance changes. Both declarations carry `0xFFFF` with only base planes. The GUIDs and both text fields stay constant. The class rule (§3.3) does not use the declaration word.
-
-**Need.** Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields. Determine whether the word identifies a compact record or another table.
 
 ### DR-1034. Flange constants and options
 
