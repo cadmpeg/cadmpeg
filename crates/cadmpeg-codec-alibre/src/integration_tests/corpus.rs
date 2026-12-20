@@ -83,3 +83,59 @@ fn every_corpus_file_validates_without_errors() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// The streams that `alibre/source.streams-undecoded` names for a corpus file.
+fn undecoded_streams(result: &DecodeResult) -> Vec<String> {
+    result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::AlibreLossCode::SourceStreamsUndecoded.kind())
+        .flat_map(|loss| {
+            let list = loss
+                .message
+                .strip_prefix("streams without a decoder: ")
+                .unwrap_or_default();
+            list.split(';')
+                .next()
+                .unwrap_or_default()
+                .split(", ")
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// `GLOBAL_PARAMETER_DATA_CACHE`, `CUSTOM_ITEM_PROP_DATA`,
+/// `STANDARD_DESIGN_PROP_DATA`, `EXTERNAL_THREAD_OPERATIONS_DATA`, and the
+/// 20-byte `HOLE_OPERATIONS_DATA` store one constant form in every corpus
+/// file that carries them. The decode names the 362-byte hole stream of
+/// `box_hole.AD_PRT` and `P03a.AD_PRT` and keeps naming `PROP_DATA`,
+/// `VERSION`, and `LIGHT_CONFIGURATION_DATA`.
+#[test]
+fn empty_auxiliary_streams_are_not_charged() {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/alibre");
+    let empty = [
+        "GLOBAL_PARAMETER_DATA_CACHE",
+        "CUSTOM_ITEM_PROP_DATA",
+        "STANDARD_DESIGN_PROP_DATA",
+        "EXTERNAL_THREAD_OPERATIONS_DATA",
+    ];
+    for path in corpus_files(&directory) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let bytes = std::fs::read(&path).unwrap();
+        let named = undecoded_streams(&decode_beside(&bytes, &directory));
+        for stream in empty {
+            assert!(!named.iter().any(|n| n == stream), "{name}: {stream}");
+        }
+        let populated_hole = name == "box_hole.AD_PRT" || name == "P03a.AD_PRT";
+        assert_eq!(
+            named.iter().any(|n| n == "HOLE_OPERATIONS_DATA"),
+            populated_hole,
+            "{name}: {named:?}"
+        );
+        for stream in ["PROP_DATA", "VERSION", "LIGHT_CONFIGURATION_DATA"] {
+            assert!(named.iter().any(|n| n == stream), "{name}: {stream}");
+        }
+    }
+}
