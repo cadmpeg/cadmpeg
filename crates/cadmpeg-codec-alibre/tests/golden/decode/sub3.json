@@ -5648,15 +5648,14 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "unverified",
-                        "using": "save-format-217"
+                        "kind": "admitted"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-binary-other"
+                      "dialect": "acis:save-format-33"
                     }
                   ],
                   "primary": {
@@ -5702,15 +5701,14 @@
                   "extra": [
                     {
                       "admission": {
-                        "kind": "unverified",
-                        "using": "save-format-217"
+                        "kind": "admitted"
                       },
                       "declared": {
                         "reference_width": "4",
                         "save_format_major": "33",
                         "save_format_minor": "0"
                       },
-                      "dialect": "acis:save-format-binary-other"
+                      "dialect": "acis:save-format-33"
                     }
                   ],
                   "primary": {
@@ -6185,18 +6183,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_box: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.dimension-annotation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -6227,18 +6213,6 @@
           }
         },
         "message": "component asm_cylinder: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_cylinder: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -7279,7 +7253,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "762f0ad01dec7f4c385603f0fdc9fb7dc10af992ed652e82dc7b15ffe2b594d6",
+    "content_digest": "565cbe1e8428796ab806aacfda2dd48ff8041352d36472cc7d379b7d3430ff48",
     "decode_digest": "00ce2719cd98942ccd85a72a548125189f93c01d44edd24f3d88e1b212e33ef3",
     "file_digests": {},
     "retained_records": {},
