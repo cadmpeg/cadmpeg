@@ -1478,9 +1478,17 @@ fn verify_explicit_angle(
     let from = placed_direction_of(from)?;
     let to = placed_direction_of(to)?;
     let about = placed_direction_of(about)?;
-    let Some(held) = signed_angle(from, to, about) else {
+    if [from, to, about]
+        .into_iter()
+        .any(|v| placed_norm(v).is_none())
+    {
         return Err(not_satisfied(
             "a placed direction is zero or not finite".to_owned(),
+        ));
+    }
+    let Some(held) = signed_angle(from, to, about) else {
+        return Err(not_satisfied(
+            "a placed direction is parallel to the reference axis".to_owned(),
         ));
     };
     let gap = circular_gap(held, value);

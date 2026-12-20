@@ -787,28 +787,25 @@ fn parse_occurrence_record<'a>(
         let mut header = parse_extended_header(cursor, save_year)?;
         if header.state[1] == 0 {
             let checkpoint = cursor.view;
-            match parse_name_block(ctx, cursor) {
-                Ok(name) => {
+            // A name block is followed by an extended header whose second
+            // state word is 1. Bytes that are not both are the no-section
+            // trailer, whose prefix also reads as a name block's first words.
+            match parse_name_block(ctx, cursor).and_then(|name| {
+                let next = parse_extended_header(cursor, save_year)?;
+                Ok((name, next))
+            }) {
+                Ok((name, next)) if next.state[1] == 1 => {
                     header_name = Some(name);
-                    header = parse_extended_header(cursor, save_year)?;
-                    if header.state[1] != 1 {
-                        return Err(CodecError::Malformed(
+                    header = next;
+                }
+                read => {
+                    let name_error = read.err().unwrap_or_else(|| {
+                        CodecError::Malformed(
                             "UFRxDoc occurrence name block is followed by a second name block"
                                 .into(),
-                        ));
-                    }
-                }
-                Err(name_error) => {
+                        )
+                    });
                     cursor.view = checkpoint;
-                    // The no-section trailer can match a name block through its
-                    // two zero state words. Once the block has matched through
-                    // its `1, 2, 2, 1` words, a later mismatch is the block's own
-                    // error and ends the table.
-                    let matched_prefix = name_block_matches_through_state_words(cursor);
-                    cursor.view = checkpoint;
-                    if matched_prefix {
-                        return Err(name_error);
-                    }
                     if parse_no_section_trailer(ctx, cursor).is_err() {
                         return Err(name_error);
                     }
@@ -852,32 +849,6 @@ fn parse_occurrence_record<'a>(
         component_name: join.component_name.into_value(),
         source: record,
     })
-}
-
-/// Whether the following bytes match a name block through its `1, 2, 2, 1`
-/// state words. A mismatch at or before those words can still be the
-/// no-section trailer: an empty trailer text and a zero first word of the next
-/// record also read as the block's two zero state words.
-fn name_block_matches_through_state_words(cursor: &mut Cursor<'_>) -> bool {
-    for _ in 0..3 {
-        if cursor.u16("occurrence name block padding").ok() != Some(0) {
-            return false;
-        }
-    }
-    if cursor.u32("occurrence name block marker").ok() != Some(u32::MAX) {
-        return false;
-    }
-    for _ in 0..2 {
-        if cursor.u32("occurrence name block state").ok() != Some(0) {
-            return false;
-        }
-    }
-    if cursor.u8("occurrence name block state").ok() != Some(0) {
-        return false;
-    }
-    [1, 2, 2, 1]
-        .into_iter()
-        .all(|expected| cursor.u32("occurrence name block state").ok() == Some(expected))
 }
 
 /// The name block between the two extended headers of one record.
@@ -2760,7 +2731,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_block_may_not_be_followed_by_a_second_name_block() {
+    fn a_name_block_followed_by_a_second_name_block_is_not_stated() {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 3);
         push_u32(&mut bytes, 0);
@@ -2774,7 +2745,7 @@ mod tests {
         push_extended_header(&mut bytes, 2, [0, 0, 0]);
         let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
         assert!(table.stopped);
-        assert!(table.names.is_empty());
+        assert_eq!(table.names, [None]);
     }
 
     #[test]
@@ -2810,7 +2781,7 @@ mod tests {
     }
 
     #[test]
-    fn a_name_block_past_its_state_words_is_not_a_trailer() {
+    fn a_name_block_with_an_unreadable_name_is_not_stated() {
         let mut bytes = table_with_name_block(3, 2025);
         let marker = bytes
             .windows(2)
@@ -2822,8 +2793,7 @@ mod tests {
         bytes[length..length + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         let table = parse_table(&bytes, 2025).expect("a bad record ends the table");
         assert!(table.stopped);
-        assert!(table.names.is_empty());
-        assert_eq!(table.end, 8);
+        assert_eq!(table.names, [None]);
     }
 
     #[test]
@@ -2842,14 +2812,18 @@ mod tests {
         push_u32(&mut bytes, u32::MAX);
         push_utf16(&mut bytes, "");
         bytes.push(0);
-        let end = bytes.len();
-        // The next record starts with `reference_id` 0, so the trailer and the
-        // next four bytes read as a name block's two zero state words.
-        push_u32(&mut bytes, 0);
-        let table = parse_table(&bytes, 2023).expect("a bad later record ends the table");
-        assert_eq!(table.ids, [9]);
-        assert_eq!(table.names, [None]);
-        assert_eq!(table.end, end);
+        // The next record has `reference_id` 0 and the words `1, 2, 2, 1`, so
+        // the trailer and that record's first twenty bytes match a name block
+        // through its state words.
+        let next = bytes.len();
+        push_named_occurrence(&mut bytes, 28, 2023, (1, 2, "A"), None);
+        bytes[next..next + 4].copy_from_slice(&0_u32.to_le_bytes());
+        bytes[next + 12..next + 16].copy_from_slice(&2_u32.to_le_bytes());
+        let table = parse_table(&bytes, 2023).expect("the table parses");
+        assert!(!table.stopped);
+        assert_eq!(table.ids, [9, 1]);
+        assert_eq!(table.names, [None, None]);
+        assert_eq!(table.end, bytes.len());
     }
 
     #[test]
