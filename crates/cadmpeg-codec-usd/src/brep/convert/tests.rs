@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod seam_turns;
+mod seamless_bands;
+
 use super::{
     elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project,
     projected_nurbs_pcurve, projected_pcurve, revolved, surface_domain, surface_point, traced,
@@ -614,4 +617,35 @@ fn a_guide_a_period_outside_a_periodic_surface_projects_inside_its_domain() {
             "{angle} outside the edge"
         );
     }
+}
+
+#[test]
+fn project_recovers_from_singular_boundary_partial() {
+    // Quadratic surface S(u, v) = (u, v^2, 0): repeated v-pole at v = 0 makes
+    // the exact analytical v-partial vanish at v = 0 (determinant == 0), while
+    // the secant fallback steps off the boundary and converges to the target.
+    let surface = NurbsSurfaceRecord {
+        u_order: 2,
+        v_order: 3,
+        u_count: 2,
+        v_count: 3,
+        u_knots: vec![0.0, 0.0, 1.0, 1.0],
+        v_knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        points: vec![
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ],
+        weights: vec![1.0; 6],
+        u_form: Form::Open,
+        v_form: Form::Open,
+    };
+    let target = [0.5, 0.25, 0.0];
+    let uv = project(&surface, target, [0.5, 0.0]).expect("secant fallback recovers from pole");
+    let got = surface_point(&surface, uv).expect("surface point");
+    let err = super::sub(got, target);
+    assert!(super::dot(err, err).sqrt() < 1e-9, "got {got:?}, uv={uv:?}");
 }

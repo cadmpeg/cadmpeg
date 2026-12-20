@@ -316,6 +316,7 @@ fn project_read_with_loss(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            built: None,
             sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
@@ -338,6 +339,7 @@ fn project_read_with_loss(
             length_unit: Some(UnitSymbol::Mm),
             length_places: None,
             bound: std::mem::take(&mut typed.bound),
+            conic_ratio: std::mem::take(&mut typed.conic_ratio),
             measured: std::mem::take(&mut typed.measured),
             driven: std::mem::take(&mut typed.references),
             manager: std::collections::HashMap::new(),
@@ -390,12 +392,12 @@ fn an_extrude_picks_its_whole_sketch() {
     let sketch = read.sketches[0].id.clone();
     assert_eq!(targets(&extrude), vec![PickTarget::Sketch(sketch)]);
     assert!(
-        typed.state_construction.is_none(),
+        typed.state_construction.is_empty(),
         "{:?}",
         typed.state_construction
     );
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -437,8 +439,7 @@ fn a_curve_of_state_zero_is_construction() {
         targets(&extrude),
         vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
-    let note = typed
-        .state_construction
+    let note = crate::design_v11::typed::state_construction(&typed.state_construction)
         .expect("the construction reading is reported");
     assert_eq!(
         note.code,
@@ -446,7 +447,7 @@ fn a_curve_of_state_zero_is_construction() {
     );
     assert!(note.message.contains(entity("diagonal").as_str()));
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -525,7 +526,7 @@ fn a_sketch_whose_regions_are_the_stored_profile_charges_nothing() {
     set_read_profiles(&mut read, PROFILE);
     let (_, typed) = project_read(&mut ir, &read, &HashSet::new());
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -551,11 +552,9 @@ fn a_line_closing_a_c_ring_charges_an_extra_region() {
         targets(&extrude),
         vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
-    let note = noted(
-        &typed.operations,
-        SldprtLossCode::DesignExtrudeProfileDiffers,
-    )
-    .expect("the difference from the stored profile is reported");
+    let notes = typed.operation_notes();
+    let note = noted(&notes, SldprtLossCode::DesignExtrudeProfileDiffers)
+        .expect("the difference from the stored profile is reported");
     assert_eq!(
         note.code,
         SldprtLossCode::DesignExtrudeProfileDiffers.kind()
@@ -595,15 +594,13 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
         .unwrap();
     assert_eq!(l2.construction, None);
     assert!(
-        typed.state_construction.is_none(),
+        typed.state_construction.is_empty(),
         "{:?}",
         typed.state_construction
     );
-    let note = noted(
-        &typed.operations,
-        SldprtLossCode::DesignExtrudeProfileDiffers,
-    )
-    .expect("the difference from the stored profile is reported");
+    let notes = typed.operation_notes();
+    let note = noted(&notes, SldprtLossCode::DesignExtrudeProfileDiffers)
+        .expect("the difference from the stored profile is reported");
     assert!(
         note.message
             .contains("(extra region outside the stored profile; missing region, the pick leaves out a region of the stored profile)"),
@@ -624,7 +621,7 @@ fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
         vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -674,6 +671,47 @@ fn an_extrude_whose_sketch_holds_no_profile_curve_is_reported_empty() {
         SldprtLossCode::DesignExtrudeProfileUnchecked
     )
     .is_none());
+    assert!(noted(&typed.operations, SldprtLossCode::SketchRecordsUnread).is_none());
+}
+
+/// The feature picks a sketch the read states no entity of, whose records
+/// the decoder read as none: the note names the sketch beside the feature
+/// that picks it, with what the sketch object gives of it.
+#[test]
+fn a_picked_sketch_that_holds_no_entity_charges_its_unread_records() {
+    let (mut ir, mut read) = read_fixture(10.0);
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    set_read_profiles(&mut read, &[]);
+    let (_, typed) = project_read(&mut ir, &read, &HashSet::new());
+    let sketch = read.sketches[0].id.clone();
+    let note = noted(&typed.operations, SldprtLossCode::SketchRecordsUnread)
+        .expect("the unread records of the picked sketch are reported");
+    assert_eq!(note.code, SldprtLossCode::SketchRecordsUnread.kind());
+    assert_eq!(note.severity, cadmpeg_ir::report::Severity::Warning);
+    let boss = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Boss"))
+        .unwrap();
+    assert!(
+        note.message
+            .starts_with("1 sketch that an extrude or a revolve picks holds no entity"),
+        "{}",
+        note.message
+    );
+    assert!(
+        note.message.contains(
+            "no curve record of the sketch object gives a curve or a point of the sketch, \
+             so the curves the pick takes are unread"
+        ),
+        "{}",
+        note.message
+    );
+    assert!(note.message.contains(sketch.as_str()), "{}", note.message);
+    assert!(note.message.contains(boss.id.as_str()), "{}", note.message);
+    assert!(note.message.contains("\"Boss\""), "{}", note.message);
 }
 
 #[test]

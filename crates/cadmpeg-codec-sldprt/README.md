@@ -1,6 +1,6 @@
 # cadmpeg-codec-sldprt
 
-Reads SolidWorks part files (`.sldprt`) and the component structure of assembly files (`.sldasm`) into [`cadmpeg-ir`][ir], and writes supported IR edits back to `.sldprt`.
+`cadmpeg-codec-sldprt` reads SolidWorks part files (`.sldprt`) and the component structure of assembly files (`.sldasm`) into [`cadmpeg-ir`][ir], and writes supported IR edits back to `.sldprt`.
 
 Transferred domains include B-rep topology, analytic and NURBS geometry, display meshes, appearances, selected document attributes, Keywords XML feature history, and ResolvedFeatures sketch records.
 
@@ -98,14 +98,14 @@ Edits are computed by diffing `design` against the decoded retained source:
 | Parameter expression (literal, single reference, or SolidWorks text) | Keywords text, feature-input scalar, PMI dimension |
 | Feature name | Keywords record, serialized object name, parameter references |
 | Feature suppression | Keywords record |
-| Cleared extrusion reversal | End-spec word in each lane, `Reverse` property |
+| Cleared extrusion reversal | Reversal flag in each feature-input lane's end-spec record and the history record's `Reverse` property |
 | Planar sketch curve | Parasolid stream of the feature-input lane |
 | Spatial sketch curve | Feature-input point record |
 | Configuration name | Keywords record, document XML |
 | Parameter value in a configuration | Scalar in the configuration's lane |
 | Active configuration | Document XML |
 
-Each edit writes whole or drops with `export:edit.dropped`. Dependent parameter values update alongside their upstream edit. Because the writer has no modeling kernel, edits that affect solid geometry write over the stored B-rep and mark the affected configuration `swConfigurationNeedsUpdate="YES"`, reporting `export:evaluation.stale`.
+Each edit either applies atomically or is dropped with `export:edit.dropped`. Dependent parameter values update alongside their upstream edit. Because the writer has no modeling kernel, geometry-affecting edits retain the stored B-rep without regenerating it, mark the affected configuration `swConfigurationNeedsUpdate="YES"`, and report `export:evaluation.stale`.
 
 Before writing, the encoder decodes the candidate output once to confirm every applied edit round-trips cleanly. If both patching and synthesis fail, the encoder emits the original bytes and reports error-level `export:edit.dropped` losses. Pass `--reject-lossy=export` in the CLI to refuse lossy fallbacks.
 
@@ -124,7 +124,7 @@ The native block envelope supports up to 65,535 members and 32-bit offsets; valu
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 SolidWorks, Parasolid, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 

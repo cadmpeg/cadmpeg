@@ -6,9 +6,12 @@ use cadmpeg_core::decode::View;
 use super::super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::{bodyhead, feature, named, objat, FFFEFF, PMARK};
 
-/// `moBaseBody_c`: the feature, its body head, its `moPMarkRecord_c` and,
-/// when present, a `CString`, a u32 and the name, then the next object or
-/// u32 `0`.
+/// The zero bytes that a base body can write in place of its `moPMarkRecord_c` before its trailer.
+const BASE_BODY_UNMARKED_ZEROS: usize = 64;
+
+/// `moBaseBody_c`: the feature, its body head, its `moPMarkRecord_c` (or
+/// [`BASE_BODY_UNMARKED_ZEROS`] zero bytes before a trailer) and, when present,
+/// a `CString`, a u32 and the name, then the next object or u32 `0`.
 pub(crate) fn basebody(r: &mut Reader<'_>) -> Res<V> {
     let (owner, mut properties) = basebody_head(r)?;
     let result = basebody_tail(r, &mut properties);
@@ -113,7 +116,12 @@ pub(crate) fn basebody_tail(
     r: &mut Reader<'_>,
     properties: &mut std::collections::BTreeMap<String, String>,
 ) -> Res<V> {
-    r.ptr(Some(PMARK))?;
+    if r.zeros(r.p, BASE_BODY_UNMARKED_ZEROS) && r.eq(r.p + BASE_BODY_UNMARKED_ZEROS, &FFFEFF) {
+        // Zero bytes in place of the mark record, then the trailer.
+        r.skip(BASE_BODY_UNMARKED_ZEROS);
+    } else {
+        r.ptr(Some(PMARK))?;
+    }
     let mut nm = V::None;
     if r.eq(r.p, &FFFEFF) {
         properties.insert("BaseBodyTrailerText".into(), r.cstring()?);

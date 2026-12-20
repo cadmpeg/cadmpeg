@@ -1009,10 +1009,16 @@ fn free_curve_decodes_with_its_layer_and_display_and_rewrites() {
         .iter()
         .any(|appearance| appearance.id == binding.appearance && appearance.base_color.is_some()));
 
-    let (_, losses) = write(decoded).expect("the writer omits the display it cannot write");
-    for arena in ["presentation_layers", "appearance_bindings", "appearances"] {
+    let (_, losses) = write(decoded).expect("the writer omits layers it cannot write");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains("model arena `presentation_layers`")),
+        "{losses:#?}"
+    );
+    for arena in ["appearance_bindings", "appearances"] {
         assert!(
-            losses
+            !losses
                 .iter()
                 .any(|loss| loss.message.contains(&format!("model arena `{arena}`"))),
             "{arena}: {losses:#?}"

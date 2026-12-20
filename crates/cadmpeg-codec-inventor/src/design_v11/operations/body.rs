@@ -14,11 +14,20 @@ pub(super) fn split(
     tools: new::SplitTool,
     kept: Option<new::Kept<Dimension<bool>>>,
 ) -> FeatureOperation {
+    split_with_method(targets, tools, Some(new::SplitMethod::Intersect), kept)
+}
+
+pub(super) fn split_with_method(
+    targets: cadmpeg_ir::design::selection::SetSelection,
+    tools: new::SplitTool,
+    method: Option<new::SplitMethod>,
+    kept: Option<new::Kept<Dimension<bool>>>,
+) -> FeatureOperation {
     FeatureOperation::Split(Box::new(new::Split {
         mode: new::SplitMode::ByTools {
             targets: Some(targets),
             tools,
-            method: Some(new::SplitMethod::Intersect),
+            method,
             kept,
         },
         native_options: BTreeMap::default(),

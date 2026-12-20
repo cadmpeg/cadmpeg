@@ -9,6 +9,8 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::test_support::indexed_header;
 use cadmpeg_core::decode::u64_from_index;
 
+mod stored_flags;
+
 fn loft_prefix(operation_offset: usize, standard: bool, three_flags: bool) -> Vec<u8> {
     let mut bytes = Vec::new();
     indexed_header(&mut bytes, *b"449", 20);
@@ -65,6 +67,8 @@ fn assert_loft_operation(bytes: &[u8], offset: u64) {
                 reference_target: None,
                 section_records: Vec::new(),
                 rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
             }
         )
     );
@@ -111,6 +115,8 @@ fn standard_loft_reads_marked_group_reference() {
             reference_target: Some(16015),
             section_records: Vec::new(),
             rail_groups: Vec::new(),
+            closed_flag: None,
+            solid_flag: None,
         }
     );
     let loss = loft_reference_loss(&loft_scope(), &construction).expect("reference loss");
@@ -120,7 +126,7 @@ fn standard_loft_reads_marked_group_reference() {
     );
     assert_eq!(
         loss.message,
-        "Loft scope generated:loft#20 stores a non-null marked reference with target 16015 at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses closed false, ruled false, and linearize false."
+        "Loft scope generated:loft#20 stores a non-null marked reference with target 16015 at prefix offset 33; the Loft setting it selects is unresolved (DR-268), and a Loft projected from the scope uses ruled false and linearize false and takes closed from its closed flag."
     );
 
     let scope = DesignParameterScope::empty(
@@ -172,6 +178,8 @@ fn three_flag_standard_loft_with_zero_byte_33_reads_operation_at_28() {
                     reference_target: None,
                     section_records: Vec::new(),
                     rail_groups: Vec::new(),
+                    closed_flag: None,
+                    solid_flag: None,
                 }
             )
         );
@@ -295,6 +303,7 @@ fn loft_scope_with_members(members: Vec<u32>) -> DesignParameterScope {
     );
     scope
         .try_edit(|draft| {
+            draft.reference_count_offset = 240;
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(members);
             draft.layout_fixture_references();
             draft.paired_byte_offset = draft.paired_byte_offset.max(draft.kind_offset + 96);
@@ -459,6 +468,7 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
                         offset: 1_148_853,
                     }
                 ),
+                solid_flag: None,
             }
         )
     );
@@ -538,6 +548,7 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
                 record_indexes: vec![91, 92],
                 value_offsets: value_offsets.clone(),
                 orientation: None,
+                solid_flag: None,
             }
         )
     );
@@ -741,7 +752,7 @@ fn six_lane_sweep_scope() -> DesignParameterScope {
         .try_edit(|draft| {
             draft.byte_offset = 200;
             draft.frame_length = 523;
-            draft.reference_count_offset = draft.byte_offset + 9;
+            draft.reference_count_offset = draft.byte_offset + 250;
             draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
             draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
                 1, 2, 3, 4, 5, 6, 7, 91, 92, 93, 94, 95, 96,
@@ -982,4 +993,44 @@ fn six_lane_sweep_reads_its_section_orientation_after_the_operation() {
     let mut prologue = standard(2);
     prologue.push((152, 1));
     assert_eq!(six_lane_sweep_orientation(&prologue), None);
+}
+
+#[test]
+fn to_object_revolve_retains_non_final_inline_scope_reference() {
+    use crate::layout::marked_to_object_revolve_prologue as layout;
+
+    let members = vec![31, 40, 44, 53, 57, 60, 65, 70];
+    let scope = typed_revolve_scope(397, members);
+    let owners = [typed_revolve_owner(TYPED_REVOLVE_ANGLE_OWNER, 0, 0.0)];
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"334", 30);
+    bytes.resize(layout::OWNER_REFERENCE, 0);
+    bytes[layout::MARKER] = 1;
+    bytes[layout::OPERATION..layout::OPERATION + 4].copy_from_slice(&4u32.to_le_bytes());
+    bytes[layout::EXTENT_KIND..layout::EXTENT_KIND + 4].copy_from_slice(&1u32.to_le_bytes());
+    bytes[layout::SOLID] = 1;
+    push_reference(&mut bytes, u64::from(TYPED_REVOLVE_ANGLE_OWNER), false);
+    push_reference(&mut bytes, 44, false);
+    bytes.push(0);
+    let reference_at = bytes.len();
+    push_reference(&mut bytes, 60, false);
+    push_reference(&mut bytes, 65, false);
+    let construction = super::to_object_revolve_construction(&bytes, &scope, &owners, 0)
+        .expect("to-object Revolve with an ordered scope reference");
+    let crate::records::feature::path_features::DesignRevolveTravel::ToTargets(targets) =
+        construction.travel
+    else {
+        panic!("to-object travel");
+    };
+    assert_eq!(targets.side_one.value, 65);
+    assert!(targets.side_two.is_none());
+    assert_eq!(construction.operation, DesignExtrudeOperation::NewBody);
+    assert_eq!(
+        super::referenced_revolve_reference_loss(&bytes, &scope, &construction)
+            .unwrap()
+            .code,
+        crate::loss::F3dLossCode::FeatureRevolveLayoutAssumed.kind()
+    );
+    bytes[reference_at + 1..reference_at + 5].copy_from_slice(&99u32.to_le_bytes());
+    assert!(super::to_object_revolve_construction(&bytes, &scope, &owners, 0).is_none());
 }

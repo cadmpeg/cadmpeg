@@ -776,7 +776,10 @@ pub(crate) fn write_semantic_with_records(
         .flat_map(|native| &native.feature_input_lanes)
         .map(|lane| (lane.id.as_str(), lane))
         .collect::<HashMap<_, _>>();
-    for lane in native.iter().flat_map(|native| &native.feature_input_lanes) {
+    let lanes = native
+        .as_ref()
+        .map_or(&[][..], |native| native.feature_input_lanes.as_slice());
+    for lane in lanes {
         let section = lane_section(lane, annotations);
         let histories = native
             .as_ref()
@@ -789,6 +792,7 @@ pub(crate) fn write_semantic_with_records(
                 lane,
                 source_lanes.get(lane.id.as_str()).copied(),
                 histories,
+                lanes,
                 &renames,
                 ctx,
                 ir.tolerances.linear,
@@ -2538,11 +2542,12 @@ fn lane_section(lane: &crate::records::FeatureInputLane, annotations: &Annotatio
 /// same id in the decoded source, is the decoder's reading of its own bytes,
 /// so nothing in it is edited: it is written as stored, with the renamed
 /// object names spliced in. Every other lane is checked against its payload
-/// first.
+/// and the lanes `beside` it first.
 fn lane_payload(
     lane: &crate::records::FeatureInputLane,
     stored: Option<&crate::records::FeatureInputLane>,
     histories: &[crate::records::FeatureHistory],
+    beside: &[crate::records::FeatureInputLane],
     renames: &[patch::FeatureInputRename],
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
@@ -2552,7 +2557,7 @@ fn lane_payload(
         splice_renamed_names(lane, &mut payload, renames)?;
         return Ok(payload);
     }
-    resolved_feature_payload(lane, histories, renames, ctx, linear)
+    resolved_feature_payload(lane, histories, beside, renames, ctx, linear)
 }
 
 /// The bytes written for one feature-input lane.
@@ -2561,10 +2566,12 @@ fn lane_payload(
 /// lane is written as it stands. `renames` carries the write-side object-name
 /// changes that `synchronize_feature_input_names` derived from the neutral
 /// feature names; `splice_renamed_names` writes each one into the emitted
-/// payload. `linear` is the document's linear tolerance.
+/// payload. The sketches that the lanes `beside` represent own no detached
+/// run of `lane`. `linear` is the document's linear tolerance.
 fn resolved_feature_payload(
     lane: &crate::records::FeatureInputLane,
     histories: &[crate::records::FeatureHistory],
+    beside: &[crate::records::FeatureInputLane],
     renames: &[patch::FeatureInputRename],
     ctx: &DecodeContext<'_>,
     linear: cadmpeg_ir::scalar::PositiveLength,
@@ -2635,10 +2642,11 @@ fn resolved_feature_payload(
         &expected_lane.scalars,
         &expected_lane.classes,
     )?;
-    crate::resolved_features::bindings::bind_scalar_operands(
+    crate::resolved_features::bindings::bind_scalar_operands_beside(
         ctx,
         histories,
         std::slice::from_mut(&mut expected_lane),
+        beside,
         linear,
     )?;
     if !crate::resolved_features::scalars::scalar_indices_match(

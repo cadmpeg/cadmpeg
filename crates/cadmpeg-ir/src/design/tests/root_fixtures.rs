@@ -409,6 +409,7 @@ pub(super) fn feature_operations() -> Vec<FeatureOperation> {
         },
         FeatureOperation::Native {
             kind: crate::codec_name!("nx:untrim"),
+            marker: None,
             native_options: native_options(),
             source_settings: NativeOptions::new(),
         },

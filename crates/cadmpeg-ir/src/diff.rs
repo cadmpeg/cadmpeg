@@ -8,7 +8,7 @@
 //! tolerance and its caveats, including that the relation is not transitive:
 //! every verdict here concerns exactly the two documents passed in.
 //!
-//! The comparison covers fragment, tolerances, up axis, scope, every geometry,
+//! The comparison covers fragment, tolerances, up axis, scope, omitted products, every geometry,
 //! model, design, process, and native arena, and
 //! [`crate::document::SourceMeta`] — the source format id, all dialect layers,
 //! and its attributes, where a codec records the program version, the object
@@ -24,7 +24,7 @@ use std::ops::Deref;
 
 use crate::compare::{floats_agree, values_agree};
 use crate::document::ArenaName;
-use cadmpeg_core::decode::ContentScope;
+use cadmpeg_core::decode::{ContentScope, Omissions};
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::text::NonBlankString;
 
@@ -315,6 +315,8 @@ pub struct IrDiff {
     /// `(left, right)` scopes, present only when the two documents hold
     /// different classes.
     pub scope_change: Option<(ContentScope, ContentScope)>,
+    /// The two sets of omitted products, present when they differ.
+    pub omitted_change: Option<(Omissions, Omissions)>,
     /// `(left, right)` fragment flags, present when they differ.
     pub fragment_change: Option<(bool, bool)>,
     /// Source-metadata changes, including the informational digest section.
@@ -324,12 +326,13 @@ pub struct IrDiff {
 }
 
 impl IrDiff {
-    /// Returns `true` when neither fragment, tolerances, up axis, scope, source metadata, nor
+    /// Returns `true` when neither fragment, tolerances, up axis, scope, omissions, source metadata, nor
     /// any arena differ.
     pub fn is_empty(&self) -> bool {
         self.tolerance_change.is_none()
             && self.up_axis_change.is_none()
             && self.scope_change.is_none()
+            && self.omitted_change.is_none()
             && self.fragment_change.is_none()
             && self.source.is_empty()
             && self.per_arena.iter().all(|arena| {
@@ -357,6 +360,14 @@ struct IrDiffWriteWire<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     scope_change: &'a Option<(ContentScope, ContentScope)>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(
+            with = "Option<(Vec<cadmpeg_core::decode::Omitted>, Vec<cadmpeg_core::decode::Omitted>)>"
+        )
+    )]
+    omitted_change: &'a Option<(Omissions, Omissions)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     fragment_change: &'a Option<(bool, bool)>,
     source: &'a SourceDiff,
     per_arena: &'a [ArenaDiff],
@@ -369,6 +380,7 @@ impl Serialize for IrDiff {
             tolerance_change: &self.tolerance_change,
             up_axis_change: &self.up_axis_change,
             scope_change: &self.scope_change,
+            omitted_change: &self.omitted_change,
             fragment_change: &self.fragment_change,
             source: &self.source,
             per_arena: &self.per_arena,
@@ -621,6 +633,8 @@ pub fn diff(left: &CadIr, right: &CadIr) -> IrDiff {
         tolerance_change,
         up_axis_change,
         scope_change,
+        omitted_change: (left.omitted() != right.omitted())
+            .then(|| (left.omitted().clone(), right.omitted().clone())),
         fragment_change: (left.fragment != right.fragment)
             .then_some((left.fragment, right.fragment)),
         source: diff_source(left, right),
@@ -635,6 +649,27 @@ mod tests {
 
     use super::diff;
     use crate::examples::unit_cube;
+
+    #[test]
+    fn an_omitted_product_differs_from_an_empty_product() {
+        let full = crate::CadIr::empty();
+        let mut partial = full.clone();
+        partial
+            .omitted_mut()
+            .insert(cadmpeg_core::decode::Product::ModelingHistory);
+        let change = diff(&full, &partial);
+        assert!(!change.is_empty());
+        assert_eq!(
+            json::to_value(&change).unwrap()["omitted_change"],
+            cadmpeg_core::json!([[], ["modeling_history"]])
+        );
+        let same = diff(&partial, &partial);
+        assert!(same.is_empty());
+        assert!(json::to_value(&same)
+            .unwrap()
+            .get("omitted_change")
+            .is_none());
+    }
 
     #[test]
     fn detects_changes_in_all_document_dimensions() {

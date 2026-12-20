@@ -1645,3 +1645,21 @@ fn a_selection_two_objects_claim_belongs_to_the_object_that_contains_it() {
         ]
     );
 }
+
+#[test]
+fn inline_surface_components_reject_vector_and_class_markers() {
+    let mut mid_marker = COMPACT_EDGE_VECTOR_MARKER.to_vec();
+    mid_marker.extend_from_slice(&[0x00, 0x00, 0x1d, 0x81, 0x00, 0x00, 0x1f, 0x81]);
+    assert!(
+        crate::resolved_features::selections::inline_surface_reference_at(&mid_marker, 8).is_none()
+    );
+
+    let mut shifted_class = vec![0x00];
+    shifted_class.extend_from_slice(CLASS_MARKER);
+    shifted_class.extend_from_slice(&[0x13, 0x00]);
+    shifted_class.extend_from_slice(b"moSimpleSurfIdRep_c");
+    assert!(
+        crate::resolved_features::selections::inline_surface_reference_at(&shifted_class, 0)
+            .is_none()
+    );
+}

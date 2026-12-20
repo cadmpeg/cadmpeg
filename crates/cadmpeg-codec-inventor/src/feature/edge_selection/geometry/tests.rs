@@ -110,18 +110,20 @@ fn missing_or_changed_endpoint_revisions_do_not_supply_history_geometry() {
     records.pop();
     assert!(sample(&records).is_none());
     let mut records = fixture();
-    let tokens = std::sync::Arc::make_mut(&mut records[4].tokens);
-    tokens[3] = Token::Position([12.0, 0.0, 0.0]);
+    records[4].tokens.with_mut(|tokens| {
+        tokens[3] = Token::Position([12.0, 0.0, 0.0]);
+    });
     assert!(sample(&records).is_none());
 }
 
 #[test]
 fn reversed_carrier_uses_its_stored_parameterization() {
     let mut records = fixture();
-    let tokens = std::sync::Arc::make_mut(&mut records[0].tokens);
-    tokens[4] = Token::Double(-1.0);
-    tokens[6] = Token::Double(-5.0);
-    tokens[9] = Token::True;
+    records[0].tokens.with_mut(|tokens| {
+        tokens[4] = Token::Double(-1.0);
+        tokens[6] = Token::Double(-5.0);
+        tokens[9] = Token::True;
+    });
     let value = sample(&records).expect("reversed");
     assert_eq!(value.interior.as_raw(), &Point3::new(70.0, 0.0, 0.0));
     assert_eq!(value.tangent.as_raw(), &Vector3::new(-1.0, 0.0, 0.0));
@@ -294,6 +296,11 @@ fn same_direction(actual: &Vector3, x: f64, y: f64, z: f64) -> bool {
 }
 
 fn revision_of(records: &[Record]) -> Option<EdgeGeometry> {
+    sampled(records).map(|(geometry, _)| geometry)
+}
+
+/// The revision geometry and whether it samples a fitted approximation.
+fn sampled(records: &[Record]) -> Option<(EdgeGeometry, bool)> {
     let by_index = records
         .iter()
         .map(|r| (i64::try_from(r.index).expect("index"), r))
@@ -456,7 +463,9 @@ fn ellipse_revisions_that_the_vertices_do_not_prove_stay_unresolved() {
     assert!(revision_of(&ellipse_records(&spec)).is_none());
     // A carrier with subset flags or another record family.
     let mut records = ellipse_records(&arc());
-    std::sync::Arc::make_mut(&mut records[5].tokens)[7] = Token::True;
+    records[5].tokens.with_mut(|tokens| {
+        tokens[7] = Token::True;
+    });
     assert!(revision_of(&records).is_none());
     let mut records = ellipse_records(&arc());
     records[5].name = "intcurve".into();
@@ -550,8 +559,9 @@ fn ellipse_range_endpoints_bound_the_carrier_parameter_of_the_edge() {
 /// and tolerant with these three tolerance slots in centimetres.
 fn tolerant_start(offset_cm: f64, slots: Option<[f64; 3]>) -> Vec<Record> {
     let mut records = bounded_arc(false, &[Token::False, Token::False]);
-    let tokens = std::sync::Arc::make_mut(&mut records[3].tokens);
-    tokens[3] = Token::Position([3.0 + offset_cm, 2.0, 3.0]);
+    records[3].tokens.with_mut(|tokens| {
+        tokens[3] = Token::Position([3.0 + offset_cm, 2.0, 3.0]);
+    });
     if let Some(slots) = slots {
         records[1].name = "tvertex".into();
         let mut tokens = records[1].tokens.to_vec();
@@ -815,7 +825,8 @@ fn spline_revision_refuses_unproven_carriers() {
     refuses(&|spec| spec.range = [1.0, 1.0]);
     // A reversed edge whose negated range leaves the domain.
     refuses(&|spec| spec.edge_reversed = true);
-    // A procedural construction or an approximate cache.
+    // A procedural construction without a positive fit tolerance, and an
+    // exact cache with one.
     refuses(&|spec| spec.construction = "off_int_cur");
     refuses(&|spec| spec.fit = Some(1.0e-4));
     // No stored fit tolerance.
@@ -829,4 +840,37 @@ fn spline_revision_refuses_unproven_carriers() {
     refuses(&|spec| {
         spec.poles.pop();
     });
+}
+
+#[test]
+fn a_fitted_procedural_cache_samples_its_approximation_within_the_fit_tolerance() {
+    // The stored fit tolerance is in centimetres: 1e-4 cm is 1e-3 mm.
+    let fitted = |fit: f64, offset: f64| {
+        let mut spec = quadratic([0.5, 1.5]);
+        spec.construction = "off_int_cur";
+        spec.fit = Some(fit);
+        spec.start[0] += offset;
+        sampled(&spline_records(&spec))
+    };
+    let (value, flag) = fitted(1.0e-4, 0.0).expect("fitted cache");
+    assert!(flag);
+    assert_spline_geometry(
+        &value,
+        quadratic_point(0.5),
+        quadratic_point(1.5),
+        quadratic_point(1.0),
+        quadratic_derivative(1.0),
+    );
+    // A vertex 5e-4 mm from the approximation is within the fit tolerance; a
+    // vertex 2e-3 mm from it is not.
+    assert!(fitted(1.0e-4, 5.0e-5).is_some());
+    assert!(fitted(1.0e-4, 2.0e-4).is_none());
+    for fit in [0.0, -1.0e-4, f64::NAN, f64::INFINITY] {
+        assert!(fitted(fit, 0.0).is_none(), "fit {fit}");
+    }
+    // An exact cache is not a fitted approximation.
+    assert_eq!(
+        sampled(&spline_records(&quadratic([0.5, 1.5]))).map(|(_, flag)| flag),
+        Some(false)
+    );
 }

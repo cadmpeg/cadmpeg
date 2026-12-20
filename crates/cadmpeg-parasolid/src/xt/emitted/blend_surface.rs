@@ -99,41 +99,47 @@ pub(crate) struct BlendCache {
     pub(crate) fit_tolerance: f64,
 }
 
-/// Points along one boundary edge: its parameter range, the whole period of
-/// a closed conic edge that states no range, or the span between the edge's
-/// `ends` on a line edge that states no range.
-pub(crate) fn edge_samples(
+/// Sample each boundary edge once. Only points on an edge with its own
+/// span take part in the coverage check. A line bounded by its vertices
+/// alone still contributes to the stretch of spine to fit.
+pub(crate) fn sample_edge(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
     range: Option<[f64; 2]>,
     ends: Option<[Point3; 2]>,
-) -> Result<Vec<Point3>, CodecError> {
-    let range = match (range, curve, ends) {
-        (Some(range), _, _) => range,
+    boundary: &mut Vec<Point3>,
+    covered: &mut Vec<Point3>,
+) -> Result<(), CodecError> {
+    let (range, stated) = match (range, curve, ends) {
+        (Some(range), _, _) => (range, true),
         (
             None,
             CurveGeometry::Solved(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)),
             _,
-        ) => [0.0, TAU],
+        ) => ([0.0, TAU], true),
         (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), Some(ends)) => {
             let origin = line.origin().get();
             let direction = *line.direction().as_raw();
-            ends.map(|end| {
+            let span = ends.map(|end| {
                 (end.x - origin.x) * direction.x
                     + (end.y - origin.y) * direction.y
                     + (end.z - origin.z) * direction.z
-            })
+            });
+            (span, false)
         }
-        (None, _, _) => return Ok(Vec::new()),
+        (None, _, _) => return Ok(()),
     };
-    let mut points = Vec::with_capacity(EDGE_SAMPLES + 1);
+    let start = boundary.len();
     for index in 0..=EDGE_SAMPLES {
         let fraction = fraction_of(index, EDGE_SAMPLES);
         if let Some(point) = evaluate::curve_point(ctx, curve, lerp(range, fraction))? {
-            points.push(point.get());
+            boundary.push(point.get());
         }
     }
-    Ok(points)
+    if stated {
+        covered.extend_from_slice(&boundary[start..]);
+    }
+    Ok(())
 }
 
 /// A cache solved from the blend's own data.
@@ -239,10 +245,10 @@ pub(crate) fn vertex_miss(
     let Some(spine) = Spine::new(ctx, spine)? else {
         return Ok(None);
     };
-    let Some((_, extent)) = projections(ctx, &spine, vertices)? else {
+    let Some((parameters, extent)) = projections(ctx, &spine, vertices)? else {
         return Ok(None);
     };
-    largest_miss(ctx, cache, &spine, extent, vertices).map(Some)
+    largest_miss(ctx, cache, &spine, extent, vertices, Some(&parameters)).map(Some)
 }
 
 /// Whether every point lies within `allowed` of `cache`, or `None` when one
@@ -264,9 +270,10 @@ pub(crate) fn covers(
     let Some((parameters, extent)) = projections(ctx, &spine, points)? else {
         return Ok(None);
     };
+    let mut preferred_seed = 0_usize;
     for (point, parameter) in points.iter().zip(parameters) {
         let along = spine.within(parameter, extent);
-        if point_miss(ctx, cache, *point, along, allowed)? > allowed {
+        if point_miss_hinted(ctx, cache, *point, along, allowed, &mut preferred_seed)? > allowed {
             return Ok(Some(false));
         }
     }
@@ -306,8 +313,9 @@ fn passes_through(
     extent: [f64; 2],
     vertices: &[Point3],
 ) -> Result<bool, CodecError> {
-    let miss = largest_miss(ctx, cache, spine, extent, vertices)?;
-    Ok(miss <= cache.fit_tolerance + VERTEX_ALLOWANCE)
+    let threshold = cache.fit_tolerance + VERTEX_ALLOWANCE;
+    let miss = largest_miss_within(ctx, cache, spine, extent, vertices, None, Some(threshold))?;
+    Ok(miss <= threshold)
 }
 
 /// The largest distance of a vertex from `cache`.
@@ -317,36 +325,65 @@ fn largest_miss(
     spine: &Spine<'_>,
     extent: [f64; 2],
     vertices: &[Point3],
+    projected: Option<&[f64]>,
 ) -> Result<f64, CodecError> {
+    largest_miss_within(ctx, cache, spine, extent, vertices, projected, None)
+}
+
+fn largest_miss_within(
+    ctx: &DecodeContext<'_>,
+    cache: &BlendCache,
+    spine: &Spine<'_>,
+    extent: [f64; 2],
+    vertices: &[Point3],
+    projected: Option<&[f64]>,
+    stop_above: Option<f64>,
+) -> Result<f64, CodecError> {
+    let enough = stop_above.unwrap_or(f64::NEG_INFINITY);
     let mut largest: f64 = 0.0;
-    for vertex in vertices {
-        let point = to3(*vertex);
-        let along = spine
-            .project(ctx, point)?
-            .map_or(lerp(extent, 0.5), |parameter| {
-                spine.within(parameter, extent)
-            });
-        largest = largest.max(point_miss(ctx, cache, *vertex, along, f64::NEG_INFINITY)?);
+    let mut preferred_seed = 0_usize;
+    for (index, vertex) in vertices.iter().enumerate() {
+        let parameter = match projected {
+            Some(parameters) => Some(parameters[index]),
+            None => spine.project(ctx, to3(*vertex))?,
+        };
+        let along = parameter.map_or(lerp(extent, 0.5), |value| spine.within(value, extent));
+        let miss = point_miss_hinted(ctx, cache, *vertex, along, enough, &mut preferred_seed)?;
+        largest = largest.max(miss);
+        if let Some(threshold) = stop_above {
+            if miss > threshold {
+                break;
+            }
+        }
     }
     Ok(largest)
 }
 
 /// The distance of `vertex` from `cache`, searched from the spine parameter
 /// `along`; the search ends once a foot lies within `enough`.
-fn point_miss(
+fn point_miss_hinted(
     ctx: &DecodeContext<'_>,
     cache: &BlendCache,
     vertex: Point3,
     along: f64,
     enough: f64,
+    preferred_seed: &mut usize,
 ) -> Result<f64, CodecError> {
     let point = to3(vertex);
-    let seeds = VERTEX_SEEDS_V
-        .map(|across| Some(Point2::new(along, across)))
-        .into_iter()
-        .chain([None]);
+    let first = (*preferred_seed).min(VERTEX_SEEDS_V.len() - 1);
+    let mut order = [None; 4];
+    let mut pos = 0_usize;
+    order[pos] = Some((Some(first), Some(Point2::new(along, VERTEX_SEEDS_V[first]))));
+    pos += 1;
+    for (idx, &across) in VERTEX_SEEDS_V.iter().enumerate() {
+        if idx != first {
+            order[pos] = Some((Some(idx), Some(Point2::new(along, across))));
+            pos += 1;
+        }
+    }
+    order[pos] = Some((None, None));
     let mut nearest = f64::INFINITY;
-    for seed in seeds {
+    for (seed_idx, seed) in order.into_iter().flatten() {
         let Some(parameters) =
             evaluate::nurbs_surface_parameter_near_point(ctx, &cache.surface, vertex, seed)?
         else {
@@ -356,8 +393,12 @@ fn point_miss(
         if let Some(foot) =
             evaluate::nurbs_surface_point(ctx, &cache.surface, parameters.u, parameters.v)?
         {
-            nearest = nearest.min(norm(sub(to3(foot.get()), point)));
+            let distance = norm(sub(to3(foot.get()), point));
+            nearest = nearest.min(distance);
             if nearest <= enough {
+                if let Some(idx) = seed_idx {
+                    *preferred_seed = idx;
+                }
                 break;
             }
         }
@@ -561,17 +602,32 @@ impl<'a> Spine<'a> {
             high = high.min(last);
         }
         let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+        // One probe survives each golden-section step. Recompute both
+        // parameters as before, since rounding can move the surviving one.
+        let mut kept = None;
         for _ in 0..PROJECTION_STEPS {
             let left = high - ratio * (high - low);
             let right = low + ratio * (high - low);
-            let (Some(at_left), Some(at_right)) = (self.point(ctx, left)?, self.point(ctx, right)?)
-            else {
+            if left == low && right == high {
+                break;
+            }
+            let distance = |parameter: f64| {
+                if let Some((bits, distance)) = kept {
+                    if parameter.to_bits() == bits {
+                        return Ok(Some(distance));
+                    }
+                }
+                Ok::<_, CodecError>(self.point(ctx, parameter)?.map(|at| norm(sub(at, point))))
+            };
+            let (Some(at_left), Some(at_right)) = (distance(left)?, distance(right)?) else {
                 return Ok(None);
             };
-            if norm(sub(at_left, point)) <= norm(sub(at_right, point)) {
+            if at_left <= at_right {
                 high = right;
+                kept = Some((left.to_bits(), at_left));
             } else {
                 low = left;
+                kept = Some((right.to_bits(), at_right));
             }
         }
         let parameter = 0.5 * (low + high);
@@ -927,16 +983,20 @@ fn foot(
     center: Vec3,
     seed: Option<Point2>,
 ) -> Result<Option<(Vec3, Option<Point2>)>, CodecError> {
+    if distance == 0.0 {
+        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = support {
+            let point = Point3::new(center[0], center[1], center[2]);
+            return Ok(evaluate::nurbs_surface_parameter_and_point_near_point(
+                ctx, nurbs, point, seed,
+            )?
+            .map(|(parameters, contact)| (to3(contact.get()), Some(parameters.get()))));
+        }
+    }
     let Some((parameters, seed)) = foot_parameters(ctx, support, center, seed)? else {
         return Ok(None);
     };
     if distance == 0.0 {
-        let contact = match support {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                evaluate::nurbs_surface_point(ctx, nurbs, parameters.u, parameters.v)?
-            }
-            _ => evaluate::surface_point(ctx, support, parameters.u, parameters.v)?,
-        };
+        let contact = evaluate::surface_point(ctx, support, parameters.u, parameters.v)?;
         return Ok(contact.map(|contact| (to3(contact.get()), seed)));
     }
     let Some(partials) = evaluate::surface_partials(ctx, support, parameters.u, parameters.v)?

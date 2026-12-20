@@ -329,7 +329,7 @@ fn every_prologue_field_and_reference_slot_refuses_another_value() {
         case("zero flags", |f| f.zero_flags = [0, 1, 0]);
         case("nonzero owner", |f| f.owner_value = 1.0);
         case("axis reference", |f| f.axis_reference = 99);
-        case("final reference", |f| f.final_reference = OWNER);
+        case("final reference", |f| f.final_reference = 99);
         case("frame length", |f| f.extra_padding = 1);
         case("reference count", |f| f.extra_references = true);
         case("operation", |f| {

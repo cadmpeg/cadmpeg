@@ -1,8 +1,8 @@
 # cadmpeg-codec-ironcad
 
-Read-only decoder for IronCAD scene files (`.ics`) into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-ironcad` decodes IronCAD scene files (`.ics`) into [`cadmpeg-ir`][ir] (read-only).
 
-Detects IronCAD `.ics` compound containers, enumerates streams, inflates framed payloads, extracts ACIS and Parasolid kernel records from `Brep Data`, decodes part bodies into neutral B-rep topology and geometry, and places parts into the scene as product occurrences.
+The codec detects IronCAD `.ics` compound containers, enumerates streams, inflates framed payloads, extracts ACIS and Parasolid kernel records from `Brep Data`, decodes part bodies into neutral B-rep topology and geometry, and places parts into the scene as product occurrences.
 
 <!-- generated: capability ironcad -->
 
@@ -48,7 +48,7 @@ Inspect `decoded.report().losses` before consuming geometry. Use `IronCadCodec.i
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 IronCAD, Parasolid, Spatial ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 

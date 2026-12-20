@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
+    Helper, Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
 };
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -19,9 +19,13 @@ use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputLane, FeatureSource, SketchInputEntity,
     SketchInputKind, SketchInputLink, SketchInputLinks, SketchRelationKind,
 };
+use crate::resolved_features::sketch_lists::{
+    ARC_POINTS_DO_NOT_DEFINE_CIRCLE, CURVE_RECORD_NOT_LISTED,
+};
 use crate::test_support::sketch_records::{
     framed_line_sketch, framed_line_sketch_with_states, sketch_record_head,
 };
+use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 
 fn input_marker(
     id: &str,
@@ -84,6 +88,44 @@ fn projection(
     markers: Vec<SketchInputEntity>,
     payload: Vec<u8>,
 ) -> (Vec<Sketch>, Vec<SketchEntity>, HeldMarkerGeometry) {
+    charged_projection(markers, payload, &mut Vec::new())
+}
+
+/// [`projection`] with the losses the projection charges into `losses`.
+fn charged_projection(
+    markers: Vec<SketchInputEntity>,
+    payload: Vec<u8>,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> (Vec<Sketch>, Vec<SketchEntity>, HeldMarkerGeometry) {
+    lanes_projection(&[test_lane("lane", markers, payload)], losses)
+}
+
+/// A lane `id` that holds `payload` and `markers`.
+fn test_lane(id: &str, markers: Vec<SketchInputEntity>, payload: Vec<u8>) -> FeatureInputLane {
+    FeatureInputLane {
+        id: id.into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: Vec::new(),
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: markers,
+    }
+}
+
+/// What `project_marker_backed_sketches` emits for one sketch feature over
+/// `lanes`, with its losses into `losses`.
+fn lanes_projection(
+    lanes: &[FeatureInputLane],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> (Vec<Sketch>, Vec<SketchEntity>, HeldMarkerGeometry) {
     let histories = vec![FeatureHistory {
         id: "history".into(),
         part_name: None,
@@ -114,25 +156,8 @@ fn projection(
         suppressed: false,
         native_ref: "feature-native".into(),
         role: Role::Sketch(None),
-        component: None,
         references: Vec::new(),
         repeats: None,
-    }];
-    let lanes = vec![FeatureInputLane {
-        id: "lane".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: Vec::new(),
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: markers,
     }];
     let mut sketches = Vec::new();
     let mut entities = Vec::new();
@@ -151,13 +176,14 @@ fn projection(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut held,
+            texts: &mut Vec::new(),
         },
         crate::resolved_features::profiles::MarkerSources {
             histories: &histories,
-            lanes: &lanes,
+            lanes,
             solid: &crate::resolved_features::stream_readings::SolidEdges::default(),
         },
-        &mut Vec::new(),
+        losses,
     )
     .expect("marker profile projection fits service policy");
     (sketches, entities, held)
@@ -200,13 +226,15 @@ fn a_line_or_circle_marker_without_coordinates_keeps_its_role_and_identity() {
         native_kind(&entities[curve]),
         Some("sldprt:line-or-circle-handle")
     );
-    assert_eq!(losses.len(), 1);
     assert_eq!(
-        losses[0].code,
-        SldprtLossCode::SketchHandleUnresolved.kind()
+        entities[curve].helper,
+        Some(Helper::Unlisted),
+        "a curve handle whose slot holds no curve record states no curve of the sketch"
     );
-    assert!(losses[0].message.contains(entities[curve].id().as_str()));
-    assert!(losses[0].message.contains("line-or-circle handle curve"));
+    assert!(
+        losses.is_empty(),
+        "the handle states no curve, so the sketch leaves it out with its helpers: {losses:?}"
+    );
 }
 
 #[test]
@@ -310,7 +338,7 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
 
     // The end lies 1e-12 mm from the start: distinct when read, one point at
     // the sketch quantum, so center and endpoints define no minor arc.
-    let (mut entities, held) = projected_entities(
+    let (entities, held) = projected_entities(
         markers(),
         inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
     );
@@ -326,6 +354,23 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
     assert_eq!(held_arc.native_ref.as_deref(), Some("arc"));
     let id = held_arc.id().clone();
 
+    // The sketch's curve lists hold no curve at the handle's slot, so the
+    // handle states no curve of the sketch and its entity leaves with the
+    // helpers.
+    assert_eq!(
+        held.unresolved_reasons.get("arc").copied(),
+        Some(CURVE_RECORD_NOT_LISTED)
+    );
+
+    // A slot whose record is listed and whose points define no minor arc: the
+    // handle keeps its marker role and charges. The verdict is an input of
+    // `finalize_unread_marker_entities`.
+    let (mut entities, mut held) = projected_entities(
+        markers(),
+        inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.001, 1.0e-15]),
+    );
+    held.unresolved_reasons
+        .insert("arc".to_owned(), ARC_POINTS_DO_NOT_DEFINE_CIRCLE);
     let mut losses = Vec::new();
     finalize_unread_marker_entities(&mut entities, held, &mut losses);
     let arc = entities
@@ -335,6 +380,7 @@ fn an_inline_arc_whose_read_points_define_no_minor_arc_keeps_its_handle() {
 
     assert_eq!(entities[arc].id(), &id);
     assert_eq!(native_kind(&entities[arc]), Some("sldprt:arc-handle"));
+    assert_eq!(entities[arc].helper, None);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -365,7 +411,6 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
                 center: Some(64),
                 construction: Some(false),
                 outside_profile: false,
-                index_basis_loss: None,
             },
             |offset| (offset == 64).then(|| "stored-center".to_owned()),
             vec![SldprtLossCode::SketchArcRecordOffChord.note("off chord")],
@@ -407,7 +452,6 @@ fn a_placeholder_with_held_record_geometry_takes_it_without_a_loss() {
                 center: None,
                 construction: Some(true),
                 outside_profile: false,
-                index_basis_loss: None,
             },
             |_| None,
             Vec::new(),
@@ -446,7 +490,6 @@ fn a_placeholder_with_held_state_zero_record_geometry_is_outside_the_profile() {
                 center: None,
                 construction: Some(false),
                 outside_profile: true,
-                index_basis_loss: None,
             },
             |_| None,
             Vec::new(),
@@ -787,6 +830,85 @@ fn a_line_of_state_zero_is_read_and_joins_no_profile() {
     assert_eq!(members, sides);
 }
 
+/// A packed selector-5 line inside a closed profile is not a loop member.
+/// `state_at_52` is the u32 at marker +52. Where the projection emits the
+/// line, a solid extrude leaves it out and charges
+/// `design.sketch-helper-left-out`.
+fn assert_packed_selector_five_line_is_absent(state_at_52: u32) {
+    let (mut payload, points, lines) =
+        framed_line_sketch(&SQUARE, &[(0, 1, 4), (1, 2, 4), (2, 3, 4), (3, 0, 4)]);
+    let packed = u64::try_from(payload.len()).unwrap();
+    let at = payload.len();
+    payload.resize(at + 76 + 5, 0);
+    payload[at..at + 5].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    payload[at + 5..at + 13].fill(0xff);
+    payload[at + 19..at + 25].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x01, 0x00]);
+    payload[at + 29] = 5;
+    payload[at + 40..at + 48].copy_from_slice(&1.0f64.to_le_bytes());
+    payload[at + 48..at + 50].copy_from_slice(&0u16.to_le_bytes());
+    payload[at + 50..at + 52].copy_from_slice(&2u16.to_le_bytes());
+    payload[at + 52..at + 56].copy_from_slice(&state_at_52.to_le_bytes());
+    payload[at + 56..at + 64].copy_from_slice(&(-1.0f64).to_le_bytes());
+    payload[at + 66..at + 68].copy_from_slice(&1u16.to_le_bytes());
+    payload[at + 72..at + 76].copy_from_slice(&3u32.to_le_bytes());
+    payload[at + 76..].copy_from_slice(&[0xff, 0xff, 0x07, 0x00, 0x01]);
+    let mut markers = corner_markers(&points);
+    markers.push(marker_at(
+        "packed",
+        4,
+        packed,
+        SketchInputKind::LineOrCircle,
+        None,
+    ));
+    let (sketches, entities, _) = projection(markers, payload);
+    let [sketch] = sketches.as_slice() else {
+        panic!("one sketch: {sketches:?}");
+    };
+    let profiles = sketch.profiles.iter().collect::<Vec<_>>();
+    let [profile] = profiles.as_slice() else {
+        panic!("one profile: {profiles:?}");
+    };
+    let mut members = profile
+        .iter()
+        .map(|entity_use| entity_use.entity.clone())
+        .collect::<Vec<_>>();
+    members.sort();
+    let mut sides = lines
+        .iter()
+        .map(|&offset| record_entity(&entities, offset).id().clone())
+        .collect::<Vec<_>>();
+    sides.sort();
+    assert_eq!(members, sides);
+    let packed_entity = entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some("packed"))
+        .expect("the selector-5 line is projected");
+    assert_eq!(packed_entity.helper, Some(Helper::Stated));
+    assert!(!members.contains(packed_entity.id()));
+    let (remaining, picks, note) =
+        crate::design_v11::solid_extrude_leaves_unprofiled_helpers(sketch, &entities);
+    assert!(!remaining.contains(packed_entity.id()));
+    let mut picks = picks;
+    picks.sort();
+    assert_eq!(picks, sides);
+    let note = note.expect("a projected helper leaves the extrude");
+    assert_eq!(note.code, SldprtLossCode::DesignSketchHelperLeftOut.kind());
+}
+
+/// Selector-5 with u32 `0` at marker +52 stays out of the closed profile.
+#[test]
+fn a_packed_selector_five_line_is_absent_from_a_closed_extrude() {
+    assert_packed_selector_five_line_is_absent(0);
+}
+
+/// The same selector-5 helper with u32 `1` at marker +52 is still not a
+/// profile member. A solid extrude leaves it out and charges
+/// `design.sketch-helper-left-out`.
+#[test]
+fn a_packed_selector_five_line_of_profile_state_is_absent_from_a_closed_extrude() {
+    assert_packed_selector_five_line_is_absent(1);
+}
+
 /// A marker that the marker layouts skip, here one whose u32 at +17 holds a
 /// relation code, is admitted when its record is a curve record that reads,
 /// and takes the record's line.
@@ -852,8 +974,11 @@ fn a_skipped_marker_whose_record_then_gives_no_entity_is_named() {
     assert!(loss.message.contains("no point or curve"));
 }
 
+/// `docs/formats/sldprt.md` §2.3: the entity list confirms that a curve record
+/// on locus `05 00 01 00` places its ends and centre by point-record position,
+/// so the projection of such a record charges nothing.
 #[test]
-fn geometry_locus_arc_projection_reports_its_point_record_index_basis() {
+fn geometry_locus_arc_projection_charges_nothing() {
     for end in [1u16, 2] {
         let (mut payload, points, arc) = sensed_arc_sketch();
         let offset = usize::try_from(arc).unwrap();
@@ -890,15 +1015,7 @@ fn geometry_locus_arc_projection_reports_its_point_record_index_basis() {
             (1, SketchGeometryDefinition::Circle { .. })
                 | (2, SketchGeometryDefinition::Arc { .. })
         ));
-        assert_eq!(
-            losses
-                .iter()
-                .filter(
-                    |loss| loss.code == SldprtLossCode::SketchPointRecordIndexBasisAssumed.kind()
-                )
-                .count(),
-            1
-        );
+        assert!(losses.is_empty(), "{losses:?}");
     }
 }
 
@@ -1092,4 +1209,412 @@ fn an_unbound_sketch_feature_reads_eight_open_drawn_lines() {
         8
     );
     assert!(entities.iter().all(|entity| entity.native_ref.is_some()));
+}
+
+#[test]
+fn a_text_origin_keeps_the_sketch_and_its_local_point_without_placement() {
+    let mut payload = [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, 0.0]
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>();
+    payload.extend_from_slice(&[0; 18]);
+    payload[1..5].copy_from_slice(&[0xff, 0xfe, 0xff, 4]);
+    for (index, unit) in "Axis".encode_utf16().enumerate() {
+        payload[5 + index * 2..7 + index * 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    let (sketches, entities, _) = projection(
+        vec![input_marker(
+            "point",
+            0,
+            SketchInputKind::Point,
+            Some([0.001, 0.002]),
+        )],
+        payload,
+    );
+    assert_eq!(sketches.len(), 1);
+    assert!(sketches[0].resolved_placement().is_none());
+    assert_eq!(entities.len(), 1);
+    let SketchGeometryDefinition::Point { position } = entities[0].geometry.definition() else {
+        panic!("the point marker keeps its geometry");
+    };
+    assert_eq!(*position, Point2::new(1.0, 2.0));
+}
+
+/// The quadratic spline from (0, 0) to (20, 0) mm whose middle control
+/// point is (10, 20) mm.
+fn spline_geometry() -> SketchGeometry {
+    let points = [[0.0, 0.0], [10.0, 20.0], [20.0, 0.0]]
+        .map(|[u, v]| Point2::new(u, v))
+        .to_vec();
+    SketchGeometry::nurbs(
+        PcurveNurbs::new(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            PcurveNurbsPoles::Polynomial { points },
+            false,
+        )
+        .unwrap(),
+    )
+}
+
+fn line_geometry(start: [f64; 2], end: [f64; 2]) -> SketchGeometry {
+    SketchGeometry::try_from(SketchGeometryDefinition::Line {
+        start: Point2::new(start[0], start[1]),
+        end: Point2::new(end[0], end[1]),
+    })
+    .unwrap()
+}
+
+/// The first and last control points of a clamped curve, or the ends of a
+/// line.
+fn ends_of(geometry: &SketchGeometry) -> [Point2; 2] {
+    match geometry.definition() {
+        SketchGeometryDefinition::Line { start, end } => [start.get(), end.get()],
+        SketchGeometryDefinition::Nurbs { curve } => {
+            let poles = curve.control_points();
+            [poles[0].get(), poles[poles.len() - 1].get()]
+        }
+        other => panic!("no ends for {other:?}"),
+    }
+}
+
+/// `docs/formats/sldprt.md` §2: a marker takes its geometry from its curve
+/// record ahead of the other readings. A line that a later reading gives a
+/// marker whose record is a spline that reads gives way to the spline where
+/// the line joins the spline's endpoint point records, with no loss. A line
+/// that runs from the spline's end to its start takes the spline reversed
+/// and keeps its own end records, so that the triangle loop the line closed
+/// still closes. A line between other points stays and charges
+/// `sketch.arc-record-conflict`.
+#[test]
+fn a_spline_record_that_reads_replaces_the_line_between_its_ends() {
+    let mut joined = entity("joined", line_geometry([20.0, 0.0], [0.0, 0.0]));
+    joined.endpoint_refs = vec!["point-30".into(), "point-10".into()];
+    let mut entities = vec![
+        joined,
+        entity("apart", line_geometry([0.0, 0.0], [30.0, 0.0])),
+        entity("leg-a", line_geometry([0.0, 0.0], [10.0, -10.0])),
+        entity("leg-b", line_geometry([10.0, -10.0], [20.0, 0.0])),
+    ];
+    let mut held = HeldMarkerGeometry::default();
+    for marker in ["marker-joined", "marker-apart"] {
+        let record = ListedEntity {
+            geometry: spline_geometry(),
+            endpoints: Some([10, 30]),
+            center: None,
+            construction: Some(false),
+            outside_profile: false,
+        };
+        let spline =
+            HeldListedEntity::new(record, |offset| Some(format!("point-{offset}")), Vec::new());
+        let ends = [Point2::new(0.0, 0.0), Point2::new(20.0, 0.0)];
+        held.splines.insert(marker.into(), (spline, ends));
+        held.unchecked
+            .insert(marker.into(), ChordConflict::Unchecked);
+    }
+    let mut losses = Vec::new();
+    finalize_unread_marker_entities(&mut entities, held, &mut losses);
+
+    assert!(matches!(
+        entities[0].geometry.definition(),
+        SketchGeometryDefinition::Nurbs { .. }
+    ));
+    assert_eq!(entities[0].endpoint_refs, ["point-30", "point-10"]);
+    let loop_ends = [0, 2, 3].map(|index| ends_of(&entities[index].geometry));
+    for (index, [_, end]) in loop_ends.iter().enumerate() {
+        let next = loop_ends[(index + 1) % loop_ends.len()][0];
+        assert!(
+            (end.u - next.u).hypot(end.v - next.v) <= 1.0e-12,
+            "the loop breaks after use {index}: {loop_ends:?}"
+        );
+    }
+    assert!(matches!(
+        entities[1].geometry.definition(),
+        SketchGeometryDefinition::Line { .. }
+    ));
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert_eq!(
+        losses[0].code,
+        SldprtLossCode::SketchArcRecordConflict.kind()
+    );
+    assert!(losses[0].message.contains("marker-apart"));
+}
+
+/// The marker pass reads a marker on a spline record that reads as the
+/// spline, and holds for that marker the spline with its ends in the
+/// marker sketch's millimetres and its end records in the lane's marker-id
+/// scheme. Finalize then gives that spline to a line that a later reading
+/// leaves on the marker between those ends.
+#[test]
+fn the_marker_pass_holds_the_spline_of_a_spline_marker() {
+    let (payload, points, spline) = framed_spline_sketch();
+    let mut markers = points
+        .iter()
+        .zip([[0.0, 0.0], [0.01, 0.01], [0.02, 0.0]])
+        .enumerate()
+        .map(|(index, (&offset, coordinates))| {
+            marker_at(
+                &format!("synthetic:test:id#point-{index}"),
+                u32::try_from(index).unwrap(),
+                u64::try_from(offset).unwrap(),
+                SketchInputKind::Point,
+                Some(coordinates),
+            )
+        })
+        .collect::<Vec<_>>();
+    let spline_marker = "synthetic:test:id#spline";
+    markers.push(marker_at(
+        spline_marker,
+        3,
+        u64::try_from(spline).unwrap(),
+        SketchInputKind::LineOrCircle,
+        None,
+    ));
+    let (_, mut entities, held) = projection(markers, payload);
+    let read = entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some(spline_marker))
+        .expect("the spline marker is projected");
+    assert!(matches!(
+        read.geometry.definition(),
+        SketchGeometryDefinition::Nurbs { .. }
+    ));
+    let (spline_read, ends) = held.splines.get(spline_marker).expect("the spline is held");
+    assert_eq!(
+        spline_read.endpoint_refs,
+        ["synthetic:test:id#point-0", "synthetic:test:id#point-2"]
+    );
+    for (end, expected) in ends.iter().zip([[0.0, 0.0], [20.0, 0.0]]) {
+        assert!((end.u - expected[0]).hypot(end.v - expected[1]) <= 1.0e-9);
+    }
+    let held_spline = spline_read.record.geometry.clone();
+    let line = entities
+        .iter_mut()
+        .find(|entity| entity.native_ref.as_deref() == Some(spline_marker))
+        .unwrap();
+    line.geometry = line_geometry([0.0, 0.0], [20.0, 0.0]);
+    let id = line.id().clone();
+    let mut losses = Vec::new();
+    finalize_unread_marker_entities(&mut entities, held, &mut losses);
+    let replaced = entities.iter().find(|entity| *entity.id() == id).unwrap();
+    assert_eq!(replaced.geometry, held_spline);
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != SldprtLossCode::SketchArcRecordConflict.kind()));
+}
+
+/// Three point records, then a quadratic spline record through them (fit
+/// points 0, 1 and 2, control points (0, 0), (0.01, 0.02) and (0.02, 0) m,
+/// knots 0, 0, 0, 1, 1, 1) in the form `docs/formats/sldprt.md` §2.3 states;
+/// the offsets of the point records and of the spline record.
+fn framed_spline_sketch() -> (Vec<u8>, [usize; 3], usize) {
+    let mut payload = vec![0; 7];
+    payload.extend_from_slice(&3u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 6]);
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    let mut points = [0; 3];
+    for (at, [u, v]) in points
+        .iter_mut()
+        .zip([[0.0f64, 0.0f64], [0.01, 0.01], [0.02, 0.0]])
+    {
+        *at = payload.len();
+        sketch_record_head(&mut payload);
+        payload.extend_from_slice(&0x1eu16.to_le_bytes());
+        payload.extend_from_slice(&u.to_le_bytes());
+        payload.extend_from_slice(&v.to_le_bytes());
+        payload.extend_from_slice(&[0; 10]);
+        payload.extend_from_slice(&(-2i32).to_le_bytes());
+        payload.extend_from_slice(&[0; 46]);
+    }
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    let spline = payload.len();
+    sketch_record_head(&mut payload);
+    payload[spline + 29..spline + 31].copy_from_slice(&1u16.to_le_bytes());
+    payload.extend_from_slice(&0u16.to_le_bytes());
+    payload.extend_from_slice(&2u16.to_le_bytes());
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&(-1.0f64).to_le_bytes());
+    payload.extend_from_slice(&2i32.to_le_bytes());
+    payload.extend_from_slice(&3u16.to_le_bytes());
+    let name = b"cptsSplineList_c";
+    payload.extend_from_slice(&[0xff, 0xff]);
+    payload.extend_from_slice(&1u16.to_le_bytes());
+    payload.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    payload.extend_from_slice(name);
+    payload.extend_from_slice(&3u16.to_le_bytes());
+    for index in 0u16..3 {
+        payload.extend_from_slice(&0x8305u16.to_le_bytes());
+        payload.extend_from_slice(&index.to_le_bytes());
+        payload.extend_from_slice(&(-1i32).to_le_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes());
+    }
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&(-1000.0f64).to_le_bytes());
+    payload.extend_from_slice(&(-1000.0f64).to_le_bytes());
+    payload.extend_from_slice(&[0; 8]);
+    payload.extend_from_slice(&9u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 50]);
+    let knots = [0.0f64, 0.0, 0.0, 1.0, 1.0, 1.0];
+    payload.extend_from_slice(&u32::try_from(knots.len()).unwrap().to_le_bytes());
+    for knot in knots {
+        payload.extend_from_slice(&knot.to_le_bytes());
+    }
+    let poles = [[0.0f64, 0.0, 0.0], [0.01, 0.02, 0.0], [0.02, 0.0, 0.0]];
+    payload.extend_from_slice(&u32::try_from(poles.len()).unwrap().to_le_bytes());
+    for coordinate in poles.into_iter().flatten() {
+        payload.extend_from_slice(&coordinate.to_le_bytes());
+    }
+    payload.extend_from_slice(&0u32.to_le_bytes());
+    payload.extend_from_slice(&[0; 10]);
+    (payload, points, spline)
+}
+
+/// `docs/formats/sldprt.md` §2: every curve record of a framed `sgSketch`
+/// object that a feature object holds is read, also where no marker stands
+/// on it. A feature object whose only marker gives no entity keeps the
+/// spline its record reads, and charges no unread curve record.
+#[test]
+fn a_sketch_without_entity_markers_keeps_the_curve_its_record_reads() {
+    let (payload, _, spline) = framed_spline_sketch();
+    let relation = marker_at(
+        "relation",
+        0,
+        0,
+        SketchInputKind::Relation(SketchRelationKind::Vertical),
+        None,
+    );
+    let mut losses = Vec::new();
+    let (sketches, entities, _) = charged_projection(vec![relation], payload, &mut losses);
+    assert_eq!(sketches.len(), 1);
+    let [curve] = entities.as_slice() else {
+        panic!("the sketch holds {entities:?}");
+    };
+    assert!(curve.id().as_str().ends_with(&format!(":record:{spline}")));
+    let SketchGeometryDefinition::Nurbs { curve } = curve.geometry.definition() else {
+        panic!(
+            "the spline record reads as {:?}",
+            curve.geometry.definition()
+        );
+    };
+    assert_eq!(curve.degree(), 2);
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != SldprtLossCode::SketchCurveRecordUnread.kind()));
+}
+
+/// The guard of a feature object whose markers give no entity: where the
+/// feature's markers stand in another lane, the lane without them binds the
+/// feature to no sketch of records alone, and the lane with them reads its
+/// markers.
+#[test]
+fn a_lane_without_the_features_markers_binds_no_sketch_of_records() {
+    let (spline_payload, _, _) = framed_spline_sketch();
+    let mut records_lane = test_lane("lane-a", Vec::new(), spline_payload);
+    records_lane.names = vec![crate::records::FeatureInputName {
+        id: "name".into(),
+        parent: "lane-a".into(),
+        ordinal: 0,
+        offset: 0,
+        object_id: None,
+        value: "generated-profile".into(),
+    }];
+    let points = [[0.0, 0.0], [0.01, 0.0]];
+    let (payload, point_offsets, line_offsets) = framed_line_sketch(&points, &[(0, 1, 4)]);
+    let mut markers = point_offsets
+        .iter()
+        .zip(points)
+        .enumerate()
+        .map(|(index, (&offset, coordinates))| {
+            marker_at(
+                &format!("synthetic:test:id#point-{index}"),
+                u32::try_from(index).unwrap(),
+                offset,
+                SketchInputKind::Point,
+                Some(coordinates),
+            )
+        })
+        .collect::<Vec<_>>();
+    markers.push(marker_at(
+        "synthetic:test:id#line",
+        2,
+        line_offsets[0],
+        SketchInputKind::LineOrCircle,
+        None,
+    ));
+    let marker_lane = test_lane("lane-b", markers, payload);
+    let (sketches, entities, _) = lanes_projection(&[records_lane, marker_lane], &mut Vec::new());
+    assert!(
+        sketches
+            .iter()
+            .all(|sketch| !sketch.id.as_str().contains("lane-a")),
+        "{sketches:?}"
+    );
+    assert!(entities.iter().any(|entity| {
+        entity.native_ref.as_deref() == Some("synthetic:test:id#line")
+            && matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. }
+            )
+    }));
+}
+
+/// A relation marker in the lane without the feature's geometry markers does
+/// not bind a sketch of records. The geometry markers in the other lane do.
+#[test]
+fn a_relation_marker_does_not_bind_a_sketch_of_records_beside_geometry() {
+    let (spline_payload, _, _) = framed_spline_sketch();
+    let relation = marker_at(
+        "relation",
+        0,
+        0,
+        SketchInputKind::Relation(SketchRelationKind::Vertical),
+        None,
+    );
+    let mut records_lane = test_lane("lane-a", vec![relation], spline_payload);
+    records_lane.names = vec![crate::records::FeatureInputName {
+        id: "name".into(),
+        parent: "lane-a".into(),
+        ordinal: 0,
+        offset: 0,
+        object_id: None,
+        value: "generated-profile".into(),
+    }];
+    let points = [[0.0, 0.0], [0.01, 0.0]];
+    let (payload, point_offsets, line_offsets) = framed_line_sketch(&points, &[(0, 1, 4)]);
+    let mut markers = point_offsets
+        .iter()
+        .zip(points)
+        .enumerate()
+        .map(|(index, (&offset, coordinates))| {
+            marker_at(
+                &format!("synthetic:test:id#point-{index}"),
+                u32::try_from(index).unwrap(),
+                offset,
+                SketchInputKind::Point,
+                Some(coordinates),
+            )
+        })
+        .collect::<Vec<_>>();
+    markers.push(marker_at(
+        "synthetic:test:id#line",
+        2,
+        line_offsets[0],
+        SketchInputKind::LineOrCircle,
+        None,
+    ));
+    let marker_lane = test_lane("lane-b", markers, payload);
+    let (sketches, entities, _) = lanes_projection(&[records_lane, marker_lane], &mut Vec::new());
+    assert!(
+        sketches
+            .iter()
+            .all(|sketch| !sketch.id.as_str().contains("lane-a")),
+        "{sketches:?}"
+    );
+    assert!(entities.iter().any(|entity| {
+        entity.native_ref.as_deref() == Some("synthetic:test:id#line")
+            && matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. }
+            )
+    }));
 }

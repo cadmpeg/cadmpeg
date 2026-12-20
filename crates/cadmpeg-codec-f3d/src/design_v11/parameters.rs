@@ -7,12 +7,9 @@
 //! feature with no timeline item, a parameter with a blank name, and a
 //! parameter of a document with no scope of its own are no parameters of the
 //! design, and one loss per class names them. Its value is the number its
-//! record stores, in canonical units. An expression that is one number with a unit,
-//! or a bare number of a dimensionless parameter, is a `Neutral` literal in
-//! the unit the text states, and a name of one parameter alone is a `Neutral`
-//! reference. Any other text is a `Source` expression in the
-//! `Fusion` dialect whose names of the parameters it reads are reference
-//! tokens. The parameter of a driven dimension is `Driven`. Its value is the
+//! record stores, in canonical units. Typed Fusion arithmetic becomes a
+//! neutral tree. Other expressions keep the source text and each resolved
+//! reference. The parameter of a driven dimension is `Driven`. Its value is the
 //! measured value its dimension frame stores, and it has none where no frame
 //! states one; its record stores the value of its literal, which can differ
 //! (f3d.md §3.1, "Sketch dimensions"), and the source setting `f3d:literal`
@@ -21,17 +18,16 @@
 //! diameter presentation for its bound parameter. Other diameter and radius
 //! presentations stay in the parameter's `display`.
 
+pub(crate) mod formula;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{
-    Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
-};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
+use cadmpeg_ir::design::expr::{Node, UnaryOp};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -197,10 +193,6 @@ pub(crate) fn project(
             )));
         }
     }
-    let names = scoped
-        .iter()
-        .map(|(parameter, ..)| (&parameter.id, parameter.name.as_str()))
-        .collect::<HashMap<_, _>>();
     let moved = |parameter: &Parameter| {
         parameter
             .owner
@@ -230,17 +222,45 @@ pub(crate) fn project(
         })
         .map(|(key, _)| key)
         .collect::<BTreeSet<_>>();
-    scoped
+    let mut records = scoped
         .iter()
         .map(|(parameter, scope, owner, name)| {
-            let mut record = record(parameter, (*scope).clone(), *owner, name.clone(), &names);
+            let mut record = record(parameter, (*scope).clone(), *owner, name.clone());
             record.position = owner
                 .filter(|owner| !moved(parameter) && listed.contains(&(*scope, *owner)))
                 .and_then(|_| places.get(&parameter.record))
                 .map(|place| place.ordinal);
             record
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let by_id = records
+        .iter()
+        .map(|record| (&record.id, record))
+        .collect::<HashMap<_, _>>();
+    let definitions = scoped
+        .iter()
+        .zip(&records)
+        .map(|((parameter, ..), record)| {
+            if parameter.driven.is_some() {
+                return ParameterDefinition::Driven;
+            }
+            let vocabulary = formula::Vocabulary::new(
+                parameter
+                    .dependencies
+                    .iter()
+                    .filter_map(|id| by_id.get(id).copied()),
+            );
+            ParameterDefinition::Expression(vocabulary.bound(
+                &parameter.expression,
+                record,
+                &parameter.dependencies,
+            ))
+        })
+        .collect::<Vec<_>>();
+    for (record, definition) in records.iter_mut().zip(definitions) {
+        record.definition = definition;
+    }
+    records
 }
 
 fn record(
@@ -248,7 +268,6 @@ fn record(
     scope: ProductDefinitionId,
     owner: Option<&FeatureId>,
     name: NonBlankString,
-    names: &HashMap<&ParameterId, &str>,
 ) -> DesignParameter {
     let (kind, unit, value) = match &parameter.value {
         Value::Text(text) => (
@@ -275,26 +294,19 @@ fn record(
         }
     };
     let mut source_settings = NativeOptions::new();
-    let (definition, value) = if let Some(driven) = parameter.driven {
+    let value = if let Some(driven) = parameter.driven {
         if let Some(literal) = NonBlankString::new(parameter.expression.clone()) {
             source_settings.insert(
                 cadmpeg_ir::codec_name!("f3d:literal"),
                 NativeOption::Text(Dimension::Literal(literal)),
             );
         }
-        let measured = driven
+        driven
             .measured
             .and_then(FiniteReal::new)
-            .map(ParameterValue::Number);
-        (ParameterDefinition::Driven, measured)
+            .map(ParameterValue::Number)
     } else {
-        let vocabulary = parameter
-            .dependencies
-            .iter()
-            .filter_map(|id| Some((*names.get(id)?, id)))
-            .collect::<HashMap<_, _>>();
-        let expression = expression(&parameter.expression, Some(&kind), &vocabulary);
-        (ParameterDefinition::Expression(expression), value)
+        value
     };
     if let Some(role) = parameter.role.clone().and_then(NonBlankString::new) {
         source_settings.insert(
@@ -310,7 +322,7 @@ fn record(
         name: Some(name),
         kind: Some(kind),
         unit,
-        definition,
+        definition: ParameterDefinition::Unset,
         value,
         display: parameter.display.map(|display| match display {
             Display::Diameter => DimensionDisplay::Diameter,
@@ -325,7 +337,7 @@ fn record(
     }
 }
 
-fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
+pub(super) fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
     let Node::Number { ref unit, .. } =
         cadmpeg_ir::design::expr::parse::<ParameterRef>(&format!("1[{text}]"), &[], &[]).ok()?
     else {
@@ -343,39 +355,6 @@ fn parse_unit(text: &str) -> Option<(Unit, Quantity)> {
         quantity.time = quantity.time.checked_add(base.time.checked_mul(power)?)?;
     }
     Some((unit.clone(), quantity))
-}
-
-/// The expression `text` states for a parameter of `kind`, whose names in
-/// `vocabulary` are references to those parameters. One of no stated kind has
-/// no neutral expression.
-pub(crate) fn expression(
-    text: &str,
-    kind: Option<&ValueKind>,
-    vocabulary: &HashMap<&str, &ParameterId>,
-) -> Expression {
-    if let Some(node) = literal(text, kind) {
-        return Expression::Neutral(Neutral(node));
-    }
-    match <[_; 1]>::try_from(tokens(text, vocabulary)) {
-        Ok([ExpressionToken::Reference(reference)]) if kind.is_some() => {
-            Expression::Neutral(Neutral(Node::Reference(reference)))
-        }
-        Ok([ExpressionToken::Reference(_)]) => Expression::Source {
-            dialect: ExpressionDialect::Fusion,
-            tokens: vec![ExpressionToken::Text(text.to_owned())],
-            unplaced: Vec::new(),
-        },
-        Ok(token) => Expression::Source {
-            dialect: ExpressionDialect::Fusion,
-            tokens: token.into(),
-            unplaced: Vec::new(),
-        },
-        Err(tokens) => Expression::Source {
-            dialect: ExpressionDialect::Fusion,
-            tokens,
-            unplaced: Vec::new(),
-        },
-    }
 }
 
 /// The literal `text` states, where it is one number with a unit of the
@@ -423,46 +402,4 @@ pub(crate) fn literal(text: &str, kind: Option<&ValueKind>) -> Option<Node<Param
     } else {
         number
     })
-}
-
-/// The tokens of an expression's source text, each name of a parameter it
-/// reads a reference token.
-pub(crate) fn tokens(
-    text: &str,
-    references: &HashMap<&str, &ParameterId>,
-) -> Vec<ExpressionToken<ParameterRef>> {
-    let mut tokens = Vec::new();
-    let mut plain = String::new();
-    let mut rest = text;
-    while let Some(character) = rest.chars().next() {
-        let starts_name = (character.is_alphabetic() || character == '_')
-            && !plain.chars().last().is_some_and(|previous| {
-                previous.is_alphanumeric() || matches!(previous, '_' | '.')
-            });
-        if starts_name {
-            let end = rest
-                .find(|next: char| !(next.is_alphanumeric() || next == '_'))
-                .unwrap_or(rest.len());
-            let name = &rest[..end];
-            if let Some(id) = references.get(name) {
-                if !plain.is_empty() {
-                    tokens.push(ExpressionToken::Text(std::mem::take(&mut plain)));
-                }
-                tokens.push(ExpressionToken::Reference(ParameterRef {
-                    target: RefTarget::Parameter((*id).clone()),
-                    through: None,
-                }));
-            } else {
-                plain.push_str(name);
-            }
-            rest = &rest[end..];
-        } else {
-            plain.push(character);
-            rest = &rest[character.len_utf8()..];
-        }
-    }
-    if !plain.is_empty() {
-        tokens.push(ExpressionToken::Text(plain));
-    }
-    tokens
 }

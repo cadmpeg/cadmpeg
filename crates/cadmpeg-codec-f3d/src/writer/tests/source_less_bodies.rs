@@ -545,11 +545,12 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
-#[test]
-fn generated_source_less_writes_typed_asm_history_graph() {
+/// A decoded document keeps the state headers of its ASM history; the
+/// source image holds its bulletin boards and history records.
+fn source_less_with_history() -> (Vec<u8>, cadmpeg_ir::document::CadIr) {
     let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
     let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
         .expect("generated history decode");
     let (mut source_less, _, _) = decoded.into_parts();
     source_less.source = None;
@@ -560,7 +561,53 @@ fn generated_source_less_writes_typed_asm_history_graph() {
             &[],
         )
         .unwrap();
+    (source, source_less)
+}
+
+/// `ir` with the bulletin boards and history records the archive `source`
+/// holds for its ASM histories.
+fn with_supplied_children(source: &[u8], ir: &mut cadmpeg_ir::document::CadIr) {
+    let histories = crate::test_support::history::with_state_children(source, ir);
+    f3d_native_mut(ir).asm_histories = histories;
+}
+
+#[test]
+fn generated_source_less_drops_an_asm_history_without_its_records() {
+    let (_, source_less) = source_less_with_history();
+    assert!(f3d_native(&source_less).asm_histories[0].holds_state_headers_only());
+    crate::test_support::assert_written_with_loss(
+        &source_less,
+        None,
+        "export/native.records-omitted",
+        "whose bulletin boards and records were not retained",
+    );
+}
+
+#[test]
+fn generated_write_restores_asm_history_records_from_the_source_image() {
+    let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(&source), &DecodeOptions::default())
+        .expect("generated history decode");
+    let restored = crate::test_support::with_decode_context(|ctx| {
+        crate::writer::target::with_history_children(
+            ctx,
+            EncodeInput::new(decoded.ir(), Some(decoded.source_fidelity())),
+        )
+    })
+    .expect("the source image reads")
+    .expect("the document holds no history record");
+    let expected = crate::test_support::history::with_state_children(&source, decoded.ir());
+    assert_eq!(f3d_native(&restored).asm_histories, expected);
+    assert!(!expected[0].holds_state_headers_only());
+}
+
+#[test]
+fn generated_source_less_writes_typed_asm_history_graph() {
+    let (source, mut source_less) = source_less_with_history();
+    with_supplied_children(&source, &mut source_less);
     let expected = f3d_native(&source_less).asm_histories[0].clone();
+    assert!(!expected.holds_state_headers_only());
 
     let mut encoded = Vec::new();
     F3dCodec
@@ -604,9 +651,11 @@ fn generated_source_less_writes_typed_asm_history_graph() {
         "head state_id == stream_size and nonnegative history_entry_count",
     );
     let round_trip = F3dCodec
-        .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&encoded), &DecodeOptions::default())
         .expect("source-less history round trip");
-    let actual = &f3d_native(round_trip.ir()).asm_histories[0];
+    let [actual] = crate::test_support::history::with_state_children(&encoded, round_trip.ir())
+        .try_into()
+        .unwrap();
     assert_eq!(actual.stream_size(), expected.stream_size());
     assert_eq!(actual.history_entry_count(), expected.history_entry_count());
     assert_eq!(actual.states().len(), expected.states().len());
@@ -619,19 +668,9 @@ fn generated_source_less_writes_typed_asm_history_graph() {
 
 #[test]
 fn generated_source_less_drops_lossy_asm_history_graphs() {
-    let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated history decode");
-    let mut orphaned = decoded.ir().clone();
-    orphaned.source = None;
-    orphaned
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let (source, mut supplied) = source_less_with_history();
+    with_supplied_children(&source, &mut supplied);
+    let mut orphaned = supplied.clone();
     let orphan = &mut orphaned
         .native
         .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
@@ -652,15 +691,7 @@ fn generated_source_less_drops_lossy_asm_history_graphs() {
         "orphaned or ambiguously parented records",
     );
 
-    let mut duplicate = decoded.ir().clone();
-    duplicate.source = None;
-    duplicate
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut duplicate = supplied.clone();
     let states = duplicate
         .native
         .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
@@ -675,15 +706,7 @@ fn generated_source_less_drops_lossy_asm_history_graphs() {
         "asm_delta_states contains duplicate record ids",
     );
 
-    let (mut broken_chain, _, _) = decoded.into_parts();
-    broken_chain.source = None;
-    broken_chain
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let mut broken_chain = supplied;
     f3d_native_mut(&mut broken_chain).asm_histories[0].states_mut()[0].next_ref = Some(99);
     crate::test_support::assert_written_with_loss(
         &broken_chain,
@@ -695,19 +718,8 @@ fn generated_source_less_drops_lossy_asm_history_graphs() {
 
 #[test]
 fn generated_source_less_drops_a_history_skipped_under_the_retained_allowance() {
-    let source = f3d_with_smbh(&synthetic_geometry_with_history_smbh());
-    let decoded = F3dCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .expect("generated history decode");
-    let (mut skipped, _, _) = decoded.into_parts();
-    skipped.source = None;
-    skipped
-        .set_native_unknowns(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            "f3d",
-            &[],
-        )
-        .unwrap();
+    let (source, mut skipped) = source_less_with_history();
+    with_supplied_children(&source, &mut skipped);
     f3d_native_mut(&mut skipped).asm_histories[0].binding_budget_exceeded = true;
     crate::test_support::assert_written_with_loss(
         &skipped,

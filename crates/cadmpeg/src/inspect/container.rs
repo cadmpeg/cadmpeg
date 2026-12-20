@@ -8,12 +8,27 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLim
 
 const CFB_MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 
-enum ContainerKind {
+/// ZIP or CFB, decided from the file prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ContainerKind {
+    /// OLE compound file.
     Cfb,
+    /// ZIP archive. Every byte string without the CFB prefix is read as ZIP.
     Zip,
 }
 
-fn detect(bytes: &[u8]) -> ContainerKind {
+impl ContainerKind {
+    /// Returns the report label for this container.
+    pub(super) const fn label(self) -> &'static str {
+        match self {
+            Self::Cfb => "cfb",
+            Self::Zip => "zip",
+        }
+    }
+}
+
+/// Classifies a container from its prefix.
+pub(super) fn detect(bytes: &[u8]) -> ContainerKind {
     if bytes.starts_with(&CFB_MAGIC) {
         ContainerKind::Cfb
     } else {
@@ -178,7 +193,7 @@ fn missing_member_message(snapshot: &ArchiveSnapshot<'_>, name: &str) -> String 
 /// Fusion `.f3d` entry names hold `[` and `]`, which a shell expands as a glob
 /// character class. Single quotes suppress every expansion, and an embedded
 /// single quote is closed, escaped, and reopened.
-fn shell_quote(name: &str) -> String {
+pub(super) fn shell_quote(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 2);
     out.push('\'');
     for c in name.chars() {

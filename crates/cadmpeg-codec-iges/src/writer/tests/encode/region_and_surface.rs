@@ -1234,3 +1234,132 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
         );
     }
 }
+
+/// The names of the faces of `ir`, sorted.
+fn face_names(ir: &CadIr) -> Vec<String> {
+    let mut names = ir
+        .geometry
+        .faces
+        .iter()
+        .filter_map(|face| face.name.clone())
+        .collect::<Vec<_>>();
+    names.sort();
+    names
+}
+
+#[test]
+fn synthesized_solid_round_trips_a_face_name() {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some("BORE FACE".into());
+    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
+        .expect("synthesis");
+    assert!(!generated.losses.iter().any(|loss| {
+        loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind()
+    }));
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    assert_eq!(face_names(round_trip.ir()), ["BORE FACE"]);
+}
+
+#[test]
+fn a_face_name_that_no_name_property_encodes_is_charged() {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some("TAB\tFACE".into());
+    let face = ir.geometry.faces[0].id.as_str().to_owned();
+    let (generated, _) = crate::writer::tests::synthesis_and_dispositions(&ir, IgesVersion::V5_3)
+        .expect("synthesis");
+    let charged = generated
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::IgesLossCode::WriterFaceNameNotRepresented.kind())
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        charged,
+        [format!(
+            "IGES face name \"TAB\\tFACE\" cannot be encoded as a Type 406 Form 15 name: {face}"
+        )]
+    );
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    assert!(face_names(round_trip.ir()).is_empty());
+}
+
+/// The trimmed Directory labels of the Type 510 entities of `ir`.
+fn face_labels(ir: &CadIr) -> Vec<String> {
+    ir.native.namespace("iges").expect("IGES native").arenas()["entities"]
+        .iter()
+        .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(510))
+        .map(|record| {
+            let bytes =
+                crate::test_support::native_bytes(&record.field("label").expect("Directory label"));
+            String::from_utf8(bytes)
+                .expect("ASCII label")
+                .trim()
+                .to_owned()
+        })
+        .collect()
+}
+
+/// The distinct Type 510 labels, sorted, and the face names that a write of
+/// the void solid whose first face is named `name` reads back with. An
+/// unnamed face takes the label `FACE`.
+fn written_face(name: &str) -> (Vec<String>, Vec<String>) {
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(explicit_void_solid_file().0),
+            &DecodeOptions::default(),
+        )
+        .expect("source solid");
+    let mut ir = decoded.ir().clone();
+    ir.geometry.faces[0].name = Some(name.into());
+    let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    let round_trip = IgesCodec
+        .decode(&mut Cursor::new(generated.bytes), &DecodeOptions::default())
+        .expect("generated IGES decodes");
+    let mut labels = face_labels(round_trip.ir());
+    labels.sort();
+    labels.dedup();
+    (labels, face_names(round_trip.ir()))
+}
+
+#[test]
+fn a_short_face_name_is_also_the_face_label() {
+    assert_eq!(
+        written_face("SHORT"),
+        (
+            vec!["FACE".to_owned(), "SHORT".to_owned()],
+            vec!["SHORT".to_owned()]
+        )
+    );
+}
+
+#[test]
+fn a_face_name_longer_than_a_label_writes_no_label() {
+    assert_eq!(
+        written_face("NINE CHAR"),
+        (vec!["FACE".to_owned()], vec!["NINE CHAR".to_owned()])
+    );
+}
+
+#[test]
+fn a_face_name_with_a_leading_space_writes_no_label() {
+    assert_eq!(
+        written_face(" LEAD"),
+        (vec!["FACE".to_owned()], vec![" LEAD".to_owned()])
+    );
+}

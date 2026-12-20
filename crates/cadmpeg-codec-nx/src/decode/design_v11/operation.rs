@@ -390,6 +390,8 @@ pub(super) fn state(
         Definition::Pattern => unresolved(OperationFamily::Pattern),
         Definition::Revolve => unresolved(OperationFamily::Revolve),
         Definition::Sweep => unresolved(OperationFamily::Sweep),
+        Definition::RuledSurface => unresolved(OperationFamily::ImplicitSweep),
+        Definition::BoundedPlane => unresolved(OperationFamily::Patch),
         Definition::Hole(value) => Stated::partly_read(hole::state(value)),
         Definition::HistoryNode | Definition::TopologyOptimization | Definition::Native { .. } => {
             Stated::read(native(&operation.label)?)
@@ -401,6 +403,7 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("nx"), kind)
             .ok_or_else(|| CodecError::malformed("NX design operation kind is blank"))?,
+        marker: None,
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })
@@ -484,6 +487,7 @@ fn pick(name: &str) -> Option<Picked> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     })
 }
 

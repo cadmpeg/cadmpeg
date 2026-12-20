@@ -139,7 +139,7 @@ fn blend_cache(body: &[u8]) -> DecodedBlend {
         .cache_fit_tolerance()
         .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
     assert_eq!(cached, fit_tolerance.is_some());
-    let (losses, mut approximate): (Vec<_>, Vec<_>) = result
+    let (declared, mut approximate): (Vec<_>, Vec<_>) = result
         .report()
         .losses
         .iter()
@@ -148,10 +148,16 @@ fn blend_cache(body: &[u8]) -> DecodedBlend {
                 && loss.message.contains("blend")
         })
         .partition(|loss| loss.message.starts_with("1 fitted blend surface(s)"));
-    assert_eq!(losses.len(), usize::from(cached));
+    // A cache at the linear resolution is exact at that resolution and adds no
+    // count (`sldprt.md` §7.4).
+    let coarse = fit_tolerance.is_some_and(|tolerance| {
+        tolerance > cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+    });
+    assert_eq!(declared.len(), usize::from(coarse));
     assert!(approximate.len() <= usize::from(cached), "{approximate:?}");
-    if let Some(tolerance) = fit_tolerance {
-        assert_eq!(losses[0].message, format!(
+    if coarse {
+        let tolerance = fit_tolerance.expect("a declared cache states its tolerance");
+        assert_eq!(declared[0].message, format!(
             "1 fitted blend surface(s) use approximate carriers; largest fit tolerance {tolerance} mm."
         ));
     }
@@ -218,7 +224,18 @@ fn a_blend_cache_within_the_vertex_floor_is_kept_with_its_miss() {
         .expect("a 0.5 um miss is the same branch");
     assert!(fit_tolerance >= 4.0e-4, "{fit_tolerance}");
     assert!(fit_tolerance <= 6.0e-4, "{fit_tolerance}");
-    assert_eq!(blend.approximate, None, "a 0.5 um miss is within 1e-3 mm");
+    let message = blend.approximate.expect("the boundary miss is reported");
+    let deviation: f64 = message
+        .split("misses a face vertex by ")
+        .nth(1)
+        .unwrap()
+        .split(" mm")
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((deviation - 5.0e-4).abs() <= 1.0e-9);
+    assert!(message.contains("boundary check tolerance"), "{message}");
 }
 
 #[test]

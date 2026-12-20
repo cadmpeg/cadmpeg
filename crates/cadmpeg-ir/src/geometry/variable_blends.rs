@@ -217,8 +217,15 @@ pub enum VariableBlendValuePayload<R = f64, V = Vector3, P = Point3> {
         radius: R,
         /// Scalar function whose first coordinate is radius in document units.
         function: PcurveGeometry,
-        /// Numeric or symbolic terminal value.
-        terminal: VariableBlendTerminal<R>,
+        /// Numeric or symbolic terminal value. Absent when the payload ends
+        /// at its function and the next token is the enclosing record's
+        /// cross-section selector.
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_terminal"
+        )]
+        terminal: Option<VariableBlendTerminal<R>>,
     },
     /// Constant law followed by a recursive chamfer value.
     Constant {
@@ -556,6 +563,11 @@ pub struct VariableBlendConstruction<R = f64, V = Vector3, P = Point3> {
     pub post_pcurve: Option<PcurveGeometry>,
 }
 
+cadmpeg_core::named_optional_field!(
+    deserialize_terminal<R>,
+    VariableBlendTerminal<R>,
+    "terminal"
+);
 cadmpeg_core::named_optional_field!(
     deserialize_radius<R, V, P>,
     Box<VariableBlendValue<R, V, P>>,

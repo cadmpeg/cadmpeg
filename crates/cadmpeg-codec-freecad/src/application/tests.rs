@@ -160,7 +160,7 @@ fn absent_object_data_keeps_empty_ranges_and_digest() {
     assert_eq!(records[0]["byte_end"], 0);
     assert_eq!(records[0]["byte_len"], 0);
     assert_eq!(records[0]["sha256"], cadmpeg_ir::hash::sha256_hex(&[]));
-    assert!(super::matches_native(
+    assert!(super::matches_native::<crate::native::EntryRecord>(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &namespace,
         &objects,

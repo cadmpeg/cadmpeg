@@ -20,6 +20,7 @@ pub(crate) mod flange;
 pub(crate) mod fold;
 pub(super) mod inputs;
 pub(crate) mod operands;
+pub(super) mod plate_inputs;
 pub(crate) mod projection;
 pub(crate) mod refusal;
 pub(crate) mod style;
@@ -104,8 +105,8 @@ pub(crate) enum SheetMetalProperty {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extension: Option<PmDcReference>,
     },
-    /// The attachment control of a contour flange: the extended attachment
-    /// fields followed by one raw byte.
+    /// The attachment control of a contour flange: the attachment fields, an
+    /// optional extension reference, and one raw byte.
     ContourAttachment {
         control: PmDcReference,
         thickness: PmDcReference,
@@ -118,7 +119,8 @@ pub(crate) enum SheetMetalProperty {
         first_option: PmDcReference,
         states: NativeBytes<[u8; 3]>,
         second_option: PmDcReference,
-        extension: PmDcReference,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extension: Option<PmDcReference>,
         value: u8,
     },
     Corner {
@@ -325,7 +327,11 @@ fn parse_contour_attachment(
         states,
         second_option,
     } = attachment_fields(&mut cursor)?;
-    let extension = cursor.reference("contour attachment extension")?;
+    let extension = if cursor.remaining() == 5 {
+        Some(cursor.reference("contour attachment extension")?)
+    } else {
+        None
+    };
     let value = cursor.u8("contour attachment value")?;
     cursor.finish("sheet-metal contour attachment")?;
     Ok(property(
@@ -642,20 +648,23 @@ impl SheetMetalProperty {
                 second_option,
                 extension,
                 ..
-            } => vec![
-                *control,
-                *thickness,
-                *first_mode,
-                directions[0],
-                directions[1],
-                *radius,
-                *second_mode,
-                *relief_width,
-                *minimum_remnant,
-                *first_option,
-                *second_option,
-                *extension,
-            ],
+            } => {
+                let mut refs = vec![
+                    *control,
+                    *thickness,
+                    *first_mode,
+                    directions[0],
+                    directions[1],
+                    *radius,
+                    *second_mode,
+                    *relief_width,
+                    *minimum_remnant,
+                    *first_option,
+                    *second_option,
+                ];
+                refs.extend(extension);
+                refs
+            }
             Self::Corner {
                 control,
                 gap,
@@ -730,9 +739,14 @@ pub(crate) fn valid_references<'a>(
                 &ATTACHMENT_REFERENCES
             },
         ),
-        SheetMetalProperty::ContourAttachment { .. } => {
-            (CONTOUR_ATTACHMENT_TYPE, &ATTACHMENT_EXTENDED_REFERENCES)
-        }
+        SheetMetalProperty::ContourAttachment { extension, .. } => (
+            CONTOUR_ATTACHMENT_TYPE,
+            if extension.is_some() {
+                &ATTACHMENT_EXTENDED_REFERENCES
+            } else {
+                &ATTACHMENT_REFERENCES
+            },
+        ),
         SheetMetalProperty::Corner { .. } => (CORNER_TYPE, &CORNER_REFERENCES),
         SheetMetalProperty::Relief { .. } => (RELIEF_TYPE, &RELIEF_REFERENCES),
         SheetMetalProperty::Transition { .. } => (TRANSITION_TYPE, &TRANSITION_REFERENCES),
@@ -1104,6 +1118,29 @@ pub(crate) fn retained_control_losses(
     use crate::loss::InventorLossCode;
     nodes.stated().flat_map(|(node, operation)| {
         let (code, controls) = match operation {
+            Operation::WallWithUnreadAttachment { profile, side, .. } => {
+                let mut losses = vec![
+                    InventorLossCode::FeatureSheetMetalAttachmentUnresolved.note(format!(
+                        "Projected {} with its profile and thickness; the joining edge and attachment controls remain in native records.", node.id
+                    )),
+                ];
+                if matches!(profile, super::maps::ProfileRead::Native(_)) {
+                    losses.push(InventorLossCode::FeatureSheetMetalProfileUnresolved.note(format!(
+                        "Projected {} with a native reference to its profile selection or consumed sketch; the closed profile remains unresolved.", node.id
+                    )));
+                }
+                if side.is_none() {
+                    losses.push(InventorLossCode::FeatureSheetMetalThicknessSideUnresolved.note(format!(
+                        "Projected {} with its thickness; the thickness-side control has no mapped direction and remains in native records.", node.id
+                    )));
+                }
+                return losses;
+            }
+            Operation::BendWithUnreadLine { .. } => {
+                return vec![InventorLossCode::FeatureSheetMetalBendLineUnresolved.note(format!(
+                    "Projected {} with its inside radius; the developed line, angle, fixed side, relief, transition, and attachment controls remain in native records.", node.id
+                ))];
+            }
             Operation::AttachedPlate { .. } => (
                 InventorLossCode::FeatureSheetMetalAttachmentControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, plate scalar, relief Boolean, and transition Boolean",
@@ -1112,8 +1149,8 @@ pub(crate) fn retained_control_losses(
                 InventorLossCode::FeatureSheetMetalBendControlsRetained,
                 "plate slot-0 construction wire, plate slot-1 direction, attachment control, type-9 first and second modes, direction references, first and second options, state bytes, optional extension state, bend scalar and state, slot-10 Boolean, relief Boolean, and transition Boolean",
             ),
-            Operation::Contour { .. } => {
-                return vec![
+            Operation::Contour { profile, attachment, .. } => {
+                let mut losses = vec![
                     InventorLossCode::FeatureSheetMetalContourControlsRetained.note(format!(
                         "Projected {} with the type-9 attachment modes, second attachment direction, attachment Booleans and state bytes, relief, transition, corner control, plate-side enumeration, and the bend and corner records retained in its native records; the neutral factor stays unresolved.",
                         node.id
@@ -1123,6 +1160,19 @@ pub(crate) fn retained_control_losses(
                         node.id
                     )),
                 ];
+                if attachment.is_some() {
+                    losses.push(
+                        InventorLossCode::FeatureSheetMetalContourPositionUnresolved.note(format!(
+                            "Projected {} with its selected input edges, profile, thickness, and inside radius; width, signed setback, and travel controls remain in native records.", node.id
+                        )),
+                    );
+                    if matches!(profile, super::maps::ProfileRead::Native(_)) {
+                        losses.push(InventorLossCode::FeatureSheetMetalProfileUnresolved.note(format!(
+                            "Projected {} with its native profile selection; the sketch-curve path remains unresolved.", node.id
+                        )));
+                    }
+                }
+                return losses;
             }
             Operation::Unfold { .. } => {
                 return vec![InventorLossCode::FeatureSheetMetalFoldControlsRetained.note(format!(

@@ -228,7 +228,7 @@ fn form_partial_owned_list_and_complete_body_keep_both_members_and_conflicts() {
                 ctx,
                 scan,
                 source,
-                (&types, &serializers),
+                (&types, &serializers, &[]),
                 (&mut facts, &mut groups),
                 Some(ordinary),
                 &mut Vec::new(),

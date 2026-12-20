@@ -264,6 +264,7 @@ fn normal_and_split_edges_keep_the_coedge_interval_until_spline_emission() {
             crate::test_support::write_context(),
         )
         .unwrap();
+        builder.precompute_tables(1).unwrap();
         if split {
             let shells = ir
                 .geometry
@@ -507,6 +508,7 @@ fn spline_pcurve_uses_the_active_edge_interval_at_a_tolerant_vertex() {
             crate::test_support::write_context(),
         )
         .unwrap();
+        builder.precompute_tables(1).unwrap();
         assert!(builder
             .emit_coedge_edge(&ir.geometry.coedges[index])
             .is_some());
@@ -592,6 +594,7 @@ fn reflected_conic_emission_uses_a_rational_spline() {
         crate::test_support::write_context(),
     )
     .unwrap();
+    builder.precompute_tables(1).unwrap();
     for coedge in ir.geometry.coedges.iter().filter(|c| c.edge == edge_id) {
         let (start, end) = builder
             .coedge_pcurve_ends(coedge.id.as_str())

@@ -2,11 +2,11 @@
 //! Face and edge operand candidate binding.
 
 use super::face_sources::{indexed_operand_recipes, referenced_operand_faces};
-use crate::design::decode::dimension_frames::bind_recipe_reference_candidates;
-use crate::design::decode::sketch::{indexed_record_header_at, next_indexed_record_offset};
+use crate::design::decode::dimension_frames::RecipeTags;
 use crate::layout::{
     indexed_design_record_header as indexed_header, sketch_profile_text_selection as text_selection,
 };
+use crate::metastream::{indexed_record_header_at, next_indexed_record_offset};
 use crate::records::recipes::ConstructionRecipe;
 use crate::records::sketch_links::PersistentSubentityTag;
 use crate::records::topology::edge_identity::DesignEdgeOperand;
@@ -22,11 +22,15 @@ pub(crate) fn bind_face_operand_candidates(
 ) {
     use cadmpeg_ir::attributes::AttributeTarget;
 
+    if operands.is_empty() {
+        return;
+    }
+    let tags = RecipeTags::new(tags);
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
         operand.alternate_selector_candidate_faces.clear();
         for reference in &mut operand.recipe_references {
-            bind_recipe_reference_candidates(reference, tags, Some(&operand.id));
+            tags.bind(reference, &operand.id);
         }
         let Some(design_reference) = recipes
             .get(operand.recipe_id.as_str())
@@ -37,10 +41,10 @@ pub(crate) fn bind_face_operand_candidates(
             continue;
         };
         operand.candidate_faces.clear();
-        for tag in tags.iter().filter(|tag| {
-            tag.design_references.contains(&design_reference)
-                && crate::ids::same_native_occurrence(&tag.id, &operand.id)
-        }) {
+        for tag in tags
+            .matching(design_reference)
+            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
+        {
             if let AttributeTarget::Face(face) = &tag.target {
                 operand.candidate_faces.push(face.clone());
             }
@@ -79,11 +83,15 @@ pub(crate) fn bind_edge_operand_candidates(
     recipes: &[ConstructionRecipe],
     tags: &[PersistentSubentityTag],
 ) {
+    if operands.is_empty() {
+        return;
+    }
+    let tags = RecipeTags::new(tags);
     let recipes = indexed_operand_recipes(recipes);
     for operand in operands {
         operand.candidate_faces.clear();
         for reference in &mut operand.recipe_references {
-            bind_recipe_reference_candidates(reference, tags, Some(&operand.id));
+            tags.bind(reference, &operand.id);
         }
         let Some(design_reference) = recipes
             .get(operand.recipe_id.as_str())
@@ -93,10 +101,10 @@ pub(crate) fn bind_edge_operand_candidates(
         else {
             continue;
         };
-        for tag in tags.iter().filter(|tag| {
-            tag.design_references.contains(&design_reference)
-                && crate::ids::same_native_occurrence(&tag.id, &operand.id)
-        }) {
+        for tag in tags
+            .matching(design_reference)
+            .filter(|tag| crate::ids::same_native_occurrence(&tag.id, &operand.id))
+        {
             if let cadmpeg_ir::attributes::AttributeTarget::Face(face) = &tag.target {
                 operand.candidate_faces.push(face.clone());
             }
@@ -110,17 +118,15 @@ pub(crate) fn bind_edge_operand_candidates(
 
 pub(crate) fn edge_operand_candidate_faces(
     design_reference: i64,
-    tags: &[PersistentSubentityTag],
+    tags: &RecipeTags<'_>,
     owner_id: Option<&str>,
 ) -> Vec<cadmpeg_ir::ids::FaceId> {
     use cadmpeg_ir::attributes::AttributeTarget;
 
     let mut faces = tags
-        .iter()
+        .matching(design_reference)
         .filter(|tag| {
-            tag.design_references.contains(&design_reference)
-                && owner_id
-                    .is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
+            owner_id.is_none_or(|owner_id| crate::ids::same_native_occurrence(&tag.id, owner_id))
         })
         .filter_map(|tag| match &tag.target {
             AttributeTarget::Face(id) => Some(id.clone()),

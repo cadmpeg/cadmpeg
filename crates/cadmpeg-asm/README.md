@@ -1,8 +1,8 @@
 # cadmpeg-asm
 
-Shared parser, record framer, B-rep decoder, and writer primitives for Autodesk ShapeManager (ASM) and Spatial ACIS model streams.
+`cadmpeg-asm` provides shared parser, record framer, B-rep decoder, and writer primitives for Autodesk ShapeManager (ASM) and Spatial ACIS model streams.
 
-Reads ASM (`BinaryFile4`/`BinaryFile8`) and ACIS (`ACIS BinaryFile`) headers, frames binary SAB and text SAT/SMT token streams, locates solved-vs-history boundaries, decodes B-rep topology and cached/procedural NURBS into [`cadmpeg-ir`][ir], and supports in-place payload location for patching.
+The crate reads ASM (`BinaryFile4`/`BinaryFile8`) and ACIS (`ACIS BinaryFile`) headers, frames binary SAB and text SAT/SMT token streams, locates solved-vs-history boundaries, decodes B-rep topology and cached/procedural NURBS into [`cadmpeg-ir`][ir], and supports in-place payload location for patching.
 
 ## Install
 
@@ -65,7 +65,7 @@ fn main() {
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 Autodesk, ShapeManager, Spatial ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 

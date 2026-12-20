@@ -417,8 +417,18 @@ impl<Q: Bound> Walk for Span<Q> {
                 end.walk(into)?;
                 Ok(())
             }
-            Self::Symmetric { amount, measure: _ } => {
-                into.operand(amount.as_ref(), "Span::Symmetric.amount")
+            Self::Symmetric {
+                amount,
+                measure: _,
+                limit,
+            } => {
+                if let Some(limit) = limit {
+                    limit.walk(into)?;
+                    amount.walk(into)?;
+                    Ok(())
+                } else {
+                    into.operand(amount.as_ref(), "Span::Symmetric.amount")
+                }
             }
         }
     }

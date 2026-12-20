@@ -166,6 +166,61 @@ fn a_vertex_whose_point_the_decoder_computed_keeps_its_tolerance() {
     assert_eq!(ir, before);
 }
 
+/// The unit cube with corner 0 off each of its three edges' start by
+/// (0.02, 0.02, 0.02), each curve's `curve_field` and each edge's
+/// `edge_field` marked derived.
+fn cube_with_derived_fields(curve_field: &str, edge_field: &str) -> (CadIr, Annotations) {
+    let ir = cube_with_corner_at(0, Point3::new(-0.02, -0.02, -0.02));
+    let mut builder = AnnotationBuilder::new();
+    for curve in &ir.geometry.curves {
+        builder.derived(&curve.id, curve_field).unwrap();
+    }
+    for edge in &ir.geometry.edges {
+        builder.derived(&edge.id, edge_field).unwrap();
+    }
+    (ir, builder.build())
+}
+
+#[test]
+fn a_converted_line_direction_and_edge_range_leave_their_records_measured() {
+    // The decoder normalized each line's stored direction and mapped each
+    // edge's range onto the line: both records were read, so corner 0 states
+    // its distance from its edges' ends.
+    let (mut ir, mut annotations) =
+        cube_with_derived_fields("geometry.value.direction", "carrier.param_range");
+    let [widened] = &widen(&mut ir, &mut annotations, &DecodePolicy::default())[..] else {
+        panic!("one loss");
+    };
+    assert!(
+        widened.message.starts_with("widened 1 vertex tolerance(s)"),
+        "{}",
+        widened.message
+    );
+    let expected = 0.02 * 3.0_f64.sqrt();
+    let stated = vertex_tolerance(&ir.geometry, 0).unwrap();
+    assert!(
+        (stated - expected).abs() <= 16.0 * f64::EPSILON * expected,
+        "{stated}"
+    );
+}
+
+#[test]
+fn a_curve_whose_geometry_the_decoder_computed_keeps_its_vertices_tolerances() {
+    // A derived whole geometry, or a derived line origin, states a carrier
+    // the decoder computed: no vertex is measured against it.
+    for curve_field in ["geometry", "geometry.value.origin"] {
+        let (mut ir, mut annotations) =
+            cube_with_derived_fields(curve_field, "carrier.param_range");
+        let before = ir.clone();
+        assert_eq!(
+            widen(&mut ir, &mut annotations, &DecodePolicy::default()),
+            [],
+            "{curve_field}"
+        );
+        assert_eq!(ir, before, "{curve_field}");
+    }
+}
+
 /// The unit cube with corner 0 at `position`, each edge's curve marked
 /// computed, and on the face in the plane through the origin normal to
 /// `axis` a line

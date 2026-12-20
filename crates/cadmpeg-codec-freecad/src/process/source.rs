@@ -55,7 +55,7 @@ pub(super) struct Graph<'a> {
     /// Each object by its label, where no other object has the label.
     labels: HashMap<&'a str, Option<&'a ObjectRecord>>,
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
-    entries: &'a [EntryRecord],
+    entries: &'a [EntryRecord<'a>],
     /// The feature or container of each object, by the object's key.
     design: HashMap<String, NativeOwner>,
 }
@@ -65,7 +65,7 @@ impl<'a> Graph<'a> {
         ir: &CadIr,
         objects: &'a [ObjectRecord],
         properties: &'a [PropertyRecord],
-        entries: &'a [EntryRecord],
+        entries: &'a [EntryRecord<'a>],
     ) -> Self {
         let mut graph = Self {
             objects: HashMap::new(),

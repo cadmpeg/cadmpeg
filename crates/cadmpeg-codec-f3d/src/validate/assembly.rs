@@ -108,7 +108,8 @@ pub(super) fn rigid_group_members_link(
     stream_types: &std::collections::HashMap<u64, (&str, u32)>,
 ) -> bool {
     if rigid_as_built && alignment.form.is_some() {
-        let Some(layout) = design::assembly::RigidGroupLayout::for_scope(scope) else {
+        let Some(layout) = records::feature::scope_layout::RigidGroupLayout::for_scope(scope)
+        else {
             return false;
         };
         Some(layout.members) == alignment.additional_members.len().checked_add(2)
@@ -145,6 +146,7 @@ pub(super) fn as_built_operand_frame_link(
     if design::assembly::rigid_as_built_scope(scope)
         || design::assembly::compact_placement_as_built_scope(scope)
         || design::assembly::wide_as_built_scope(scope)
+        || design::decode::scopes::assembly_v3::registered(scope, stream_types)
     {
         let Some(layout) = as_built_locator_layout(scope, path, stream_types) else {
             return false;
@@ -203,7 +205,9 @@ pub(super) fn as_built_locator_layout(
         .get(&u64::from(link.locator_record_index))
         .copied();
     let length = usize::try_from(path.byte_offset().checked_sub(link.locator_byte_offset)?).ok()?;
-    if design::assembly::wide_as_built_scope(scope) {
+    if design::assembly::wide_as_built_scope(scope)
+        || design::decode::scopes::assembly_v3::registered(scope, stream_types)
+    {
         design::assembly::RigidGroupLocatorLayout::admit_assemble(registered, length)
     } else if design::assembly::compact_placement_as_built_scope(scope) {
         design::assembly::RigidGroupLocatorLayout::admit_compact_as_built(registered, length)
@@ -243,6 +247,7 @@ pub(super) fn valid_assembly_operand_path_link(
     let (locator_length, scope_backlink, wrapper_reference) = if compact_as_built
         || design::assembly::rigid_as_built_scope(scope)
         || design::assembly::wide_as_built_scope(scope)
+        || design::decode::scopes::assembly_v3::registered(scope, stream_types)
     {
         let Some(layout) = as_built_locator_layout(scope, path, stream_types) else {
             return false;
@@ -317,6 +322,10 @@ pub(super) fn valid_assembly_operand_path_link(
                 .checked_add(2)
                 .zip(link.locator_record_index.checked_add(65))
                 .is_some_and(|(first, last)| (first..=last).contains(&link.wrapper_record_index))
+        } else if design::decode::scopes::assembly_v3::registered(scope, stream_types) {
+            typed_path_record_count(path, stream_types)
+                .and_then(|count| link.locator_record_index.checked_add(1)?.checked_add(count))
+                == Some(link.wrapper_record_index)
         } else {
             link.locator_record_index.checked_add(2) == Some(link.wrapper_record_index)
         }
@@ -325,6 +334,35 @@ pub(super) fn valid_assembly_operand_path_link(
         && link.wrapper_reference_offset == wrapper_reference_offset
         && link.wrapper_byte_offset > path.byte_offset()
         && link.path_reference_offset == path_reference_offset
+}
+
+/// The number of typed path records that `path` joins after its locator:
+/// each stores four identity GUIDs. A path that stores at most four identity
+/// GUIDs counts as one record. Every record of a path over more than one
+/// record is a version-4 typed path record.
+fn typed_path_record_count(
+    path: &records::feature::assembly::DesignAssemblyOperandPath,
+    stream_types: &std::collections::HashMap<u64, (&str, u32)>,
+) -> Option<u32> {
+    let identities = path.identity_guids().len();
+    if identities <= 4 {
+        return Some(1);
+    }
+    let count = u32::try_from(identities / 4).ok()?;
+    (1..=count)
+        .all(|ordinal| {
+            path.link()
+                .locator_record_index
+                .checked_add(ordinal)
+                .and_then(|index| stream_types.get(&u64::from(index)))
+                .is_some_and(|(guid, version)| {
+                    *version == 4
+                        && guid.eq_ignore_ascii_case(
+                            records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID,
+                        )
+                })
+        })
+        .then_some(count)
 }
 
 pub(super) fn valid_class_363_operand_path_link(

@@ -836,6 +836,10 @@ fn unequal_axis_distances_reject_contradicting_parameter_bindings() {
             assert_eq!(constraints.len(), 1);
             assert_eq!(losses.len(), usize::from(contradicts));
             if contradicts {
+                assert_eq!(
+                    losses[0].code,
+                    crate::loss::CreoLossCode::SectionDimensionBindingContradiction.kind()
+                );
                 assert!(matches!(
                     &constraints[0].0.kind,
                     SectionRelationKind::Native {

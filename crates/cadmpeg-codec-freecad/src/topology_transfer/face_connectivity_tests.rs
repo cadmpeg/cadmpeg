@@ -2,7 +2,7 @@
 //! Face connectivity: the shell partition of faces that share an edge or
 //! vertex.
 
-use std::collections::HashSet;
+use super::HashSet;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -11,11 +11,13 @@ use crate::topology_transfer::connected_components;
 #[test]
 fn face_connectivity_partitions_transitively_without_reordering() {
     let sets = [
-        HashSet::from(["edge-a".to_owned()]),
-        HashSet::from(["edge-b".to_owned()]),
-        HashSet::from(["edge-a".to_owned(), "edge-c".to_owned()]),
-        HashSet::from(["edge-c".to_owned()]),
-        HashSet::new(),
+        ["edge-a".to_owned()].into_iter().collect::<HashSet<_>>(),
+        ["edge-b".to_owned()].into_iter().collect::<HashSet<_>>(),
+        ["edge-a".to_owned(), "edge-c".to_owned()]
+            .into_iter()
+            .collect::<HashSet<_>>(),
+        ["edge-c".to_owned()].into_iter().collect::<HashSet<_>>(),
+        HashSet::default(),
     ];
 
     let arena = DecodeArena::new();
@@ -96,7 +98,9 @@ fn mesh_scale_face_connectivity_is_linear() {
     const FACES: usize = 1 << 17;
     let sets = (0..FACES)
         .map(|face| {
-            let mut keys = HashSet::from([format!("edge:{face}"), format!("edge:{}", face + 2)]);
+            let mut keys = [format!("edge:{face}"), format!("edge:{}", face + 2)]
+                .into_iter()
+                .collect::<HashSet<_>>();
             if face % 4 < 2 {
                 keys.insert(format!("vertex:hub-{}", face % 2));
             }

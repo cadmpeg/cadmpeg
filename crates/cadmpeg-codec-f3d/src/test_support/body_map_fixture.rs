@@ -209,7 +209,7 @@ fn empty_model_maps_archive(
             &[21],
         ),
         (
-            crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
             "",
             0,
             DESIGN_MODULE_BODY,

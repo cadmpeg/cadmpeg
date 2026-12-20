@@ -609,18 +609,20 @@ fn isocurve_range_uses_monotone_varying_surface_coordinate() {
         class_21_suffix_scalar: None,
         lifted_endpoints: None,
     };
-    assert_eq!(
-        isocurve_endpoint_parameters(&pcurve, [0.25, 0.75]),
-        Some([50.0 / 11.0, 82.0 / 11.0])
+    let range = isocurve_endpoint_parameters(&pcurve, [0.25, 0.75]).expect("increasing range");
+    assert!(
+        (range[0] - 50.0 / 11.0).abs() < 1.0e-12 && (range[1] - 82.0 / 11.0).abs() < 1.0e-12,
+        "{range:?}"
     );
 
     let decreasing = B5Pcurve {
         control_points: pcurve.control_points.iter().copied().rev().collect(),
         ..pcurve.clone()
     };
-    assert_eq!(
-        isocurve_endpoint_parameters(&decreasing, [0.25, 0.75]),
-        Some([82.0 / 11.0, 50.0 / 11.0])
+    let range = isocurve_endpoint_parameters(&decreasing, [0.25, 0.75]).expect("decreasing range");
+    assert!(
+        (range[0] - 82.0 / 11.0).abs() < 1.0e-12 && (range[1] - 50.0 / 11.0).abs() < 1.0e-12,
+        "{range:?}"
     );
 
     let turnback = B5Pcurve {

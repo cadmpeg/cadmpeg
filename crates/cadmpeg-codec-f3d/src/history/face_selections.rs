@@ -2,7 +2,7 @@
 //! Feature face selections, entity face groups, and hole face selections.
 
 use super::binding_histories::history_state_indexes;
-use super::history_states::{
+use crate::history_records::states::{
     bound_history_state_pair, effective_scope_previous_history_state_id, history_state_pair,
     unique_history_state_pair,
 };

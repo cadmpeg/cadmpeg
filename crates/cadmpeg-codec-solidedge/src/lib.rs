@@ -10,25 +10,38 @@
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solid-edge-par-psm-and-asm)).
 //! <!-- /generated: capability solidedge -->
 
+mod assembly;
 mod brep;
 mod chart;
 mod construction;
+mod construction_features;
 mod container;
 mod decode;
 mod dialect;
+mod dimension;
+mod drawing;
+mod dressup;
 mod extents;
+mod family;
 mod features;
 mod geometry;
+mod helix;
 mod intersection;
 mod isocurve;
 mod layout;
+mod lofts;
 mod loss;
 mod partition;
 mod parts_lite;
+mod patterns;
+mod proxy;
 mod psm;
+mod reference_planes;
 mod settings;
+mod sheet_metal;
 mod sketches;
 mod sp_curve;
+mod sweeps;
 mod trace;
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -68,3 +81,5 @@ impl CodecBackend for SolidEdgeCodec {
 mod integration_tests;
 #[cfg(test)]
 mod test_support;
+
+mod scale;

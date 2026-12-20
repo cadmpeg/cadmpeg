@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use std::collections::{HashMap, HashSet};
+use super::{HashMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceDimension, ResourceLimit, WorkBudget};
@@ -49,9 +49,9 @@ impl Locations {
             .max(MAX_TOPOLOGY_LOCATION_WORK);
         let mut result = Self {
             identities: Vec::new(),
-            interned: HashMap::new(),
+            interned: HashMap::default(),
             source: Vec::new(),
-            products: HashMap::new(),
+            products: HashMap::default(),
             work: WorkBudget::new(allowance),
         };
         for identity in tables.location_identities(ctx)? {

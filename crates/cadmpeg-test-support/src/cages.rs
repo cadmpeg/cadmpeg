@@ -58,8 +58,9 @@ pub fn push_cage(ir: &mut CadIr, codec: &str, cage: cadmpeg_ir::subd::SubdCage) 
     CageBody { subd, body }
 }
 
-/// Asserts that one loss of `report` names the cage and its body, and that
-/// the census counts `written` records under `key`.
+/// Asserts that one loss of `report` names the cage body and either names
+/// the cage or omits the whole `subds` arena, and that the census counts
+/// `written` records under `key`.
 ///
 /// # Panics
 ///
@@ -67,7 +68,10 @@ pub fn push_cage(ir: &mut CadIr, codec: &str, cage: cadmpeg_ir::subd::SubdCage) 
 pub fn assert_cage_body_dropped(report: &ExportReport, cage: &CageBody, key: &str, written: usize) {
     assert!(
         report.losses.iter().any(|loss| {
-            loss.message.contains(cage.subd.as_str()) && loss.message.contains(cage.body.as_str())
+            loss.message.contains(cage.body.as_str())
+                && (loss.message.contains(cage.subd.as_str())
+                    || (loss.code.local_code() == "arena.omitted"
+                        && loss.message.contains("arena `subds`")))
         }),
         "a loss names {} and {}: {:#?}",
         cage.subd,

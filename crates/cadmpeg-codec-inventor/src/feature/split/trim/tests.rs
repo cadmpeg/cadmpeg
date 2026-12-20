@@ -28,6 +28,7 @@ fn admit(
                 .find(|p| p.identity.record_ordinal + 1 == index)
         },
         |_| None,
+        |_| None,
     )
 }
 
@@ -50,9 +51,16 @@ fn surface_trim_keeps_its_side_native_and_uses_the_input_body_as_result() {
         ..ProjectionIndex::default()
     };
     let mut losses = Vec::new();
-    let result = split::project(&ctx, &source, &index, &History::default(), &mut losses)
-        .expect("projection")
-        .expect("projected trim");
+    let result = split::project(
+        &ctx,
+        &source,
+        None,
+        &index,
+        &History::default(),
+        &mut losses,
+    )
+    .expect("projection")
+    .expect("projected trim");
     let operations = index.operations.borrow();
     let Operation::Trim {
         targets,

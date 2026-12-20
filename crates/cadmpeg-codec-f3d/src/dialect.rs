@@ -32,11 +32,8 @@
 //! structural: a manifest whose bytes do not fit the anchors is refused by
 //! `crate::manifest::parse_top_level`, and no version is on an allowlist.
 //!
-use cadmpeg_core::dialect::{
-    Admission, DialectId, DialectLayers, DialectMatch, Grammar, LayerInstance,
-};
+use cadmpeg_core::dialect::{Admission, DialectId, DialectLayers, DialectMatch, Grammar};
 use cadmpeg_core::target::TargetDescriptor;
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -179,63 +176,6 @@ impl F3dDialect {
         }
         .with_declared(declared)
     }
-}
-
-/// Classify the document and every kernel carrier without refusing on a layer
-/// identity collision. Returns the layer set and any recoverable
-/// classification loss.
-pub(crate) fn classify_layers(
-    scan: &crate::container::ContainerScan<'_>,
-) -> Result<(DialectLayers, Vec<LossNote>), CodecError> {
-    let primary = scan.kind.dialect().clone();
-    let mut layers = DialectLayers::of(primary);
-    let mut losses = Vec::new();
-    let mut add_layer = |layer: DialectMatch| {
-        if let Err(cadmpeg_core::dialect::DuplicateDialectLayer(rejected)) = layers.insert(layer) {
-            let format = rejected.format();
-            let instance = rejected.instance().unwrap_or("unidentified");
-            losses.push(F3dLossCode::DialectLayerCollision.note(
-                format!("the document produced a duplicate {format} dialect layer at instance {instance}; the later layer was omitted"),
-            ));
-        }
-    };
-    let instance = if scan.breps.len() + crate::container::text_brep_names(scan).count() > 1 {
-        LayerInstance::Tagged
-    } else {
-        LayerInstance::Sole
-    };
-    for brep in &scan.breps {
-        let header = brep.kernel.as_ref().map_or(
-            cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
-            crate::container::KernelFraming::as_header_ref,
-        );
-        add_layer(cadmpeg_asm::dialect::classify_layer(
-            header, &brep.name, instance,
-        )?);
-    }
-    for name in crate::container::text_brep_names(scan) {
-        let matched = match scan.text_breps.get(name) {
-            Some(crate::container::TextBrepFraming::Parsed(stream)) => {
-                let header = stream.header.as_kernel_header();
-                let reference = match stream.terminator {
-                    cadmpeg_asm::sat::Terminator::Asm => {
-                        cadmpeg_asm::dialect::KernelHeaderRef::TextAsm(&header)
-                    }
-                    cadmpeg_asm::sat::Terminator::Acis => {
-                        cadmpeg_asm::dialect::KernelHeaderRef::TextAcis(&header)
-                    }
-                };
-                cadmpeg_asm::dialect::classify_layer(reference, name, instance)?
-            }
-            _ => cadmpeg_asm::dialect::classify_layer(
-                cadmpeg_asm::dialect::KernelHeaderRef::Unknown,
-                name,
-                instance,
-            )?,
-        };
-        add_layer(matched);
-    }
-    Ok((layers, losses))
 }
 
 /// Dialect-derived losses implied by a report's final classified layers.

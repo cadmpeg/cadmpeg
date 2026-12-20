@@ -5,6 +5,7 @@ use super::identity::RecordedValue;
 use super::mesh::DesignRelaxedGuidText;
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(deserialize_design_id, String, "design_id");
@@ -273,6 +274,22 @@ pub(crate) struct ConstructionRecipeSelector {
     pub(crate) value: u32,
     /// Byte offset of `value`.
     pub(crate) byte_offset: u64,
+}
+
+/// Proven origin and unit direction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DesignAxis {
+    pub(crate) origin: FinitePoint3,
+    pub(crate) direction: UnitVector3,
+}
+
+impl DesignAxis {
+    pub(crate) fn from_parts(origin: FinitePoint3, direction: FiniteVector3) -> Option<Self> {
+        Some(Self {
+            origin,
+            direction: UnitVector3::normalized(direction.get())?,
+        })
+    }
 }
 
 #[cfg(test)]

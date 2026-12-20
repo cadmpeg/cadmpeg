@@ -623,7 +623,7 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
     let kind = |index: usize| features[index]["definition"]["operation"]["kind"].clone();
     assert_eq!(kind(2), "split");
     assert_eq!(kind(3), "split");
-    assert_eq!(kind(4), "native");
+    assert_eq!(kind(4), "split");
     assert_eq!(kind(5), "native");
     let split_body = &features[2]["definition"]["operation"]["value"]["mode"];
     assert_eq!(split_body["targets"]["picks"]["kind"], "unread");
@@ -632,9 +632,15 @@ fn a_split_by_a_construction_plane_maps_to_the_neutral_split() {
         .to_string()
         .contains("solidcraft:design:feature#2"));
     assert_eq!(
-        features[3]["definition"]["operation"]["value"]["mode"]["tools"]["kind"],
-        "plane"
+        features[3]["definition"]["operation"]["value"]["mode"]["targets"]["picks"]["kind"],
+        "unread"
     );
+    let origin_split = &features[4]["definition"]["operation"]["value"]["mode"];
+    assert_eq!(origin_split["tools"]["kind"], "plane");
+    assert_eq!(origin_split["tools"]["inputs"].as_array().unwrap().len(), 1);
+    assert!(origin_split["tools"]["inputs"]
+        .to_string()
+        .contains("xy_plane"));
 }
 
 #[test]
@@ -1159,6 +1165,7 @@ fn body_and_face_looks_colour_the_cached_body() {
     assert!((density - 1.2e-6).abs() < 1e-18, "{density}");
 }
 
+mod parameters;
 mod suppressed_body;
 
 mod replay {
@@ -1168,22 +1175,22 @@ mod replay {
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::design::dimension::RefTarget;
     use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
-    use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+    use cadmpeg_ir::design::parameter::ParameterDefinition;
     use cadmpeg_test_support::EditableDecodeResult;
 
+    use super::parameters::expressions;
     use crate::test_support::{box_document, container, CACHED_DESIGN};
     use crate::SolidcraftCodec;
 
-    fn full() -> DecodeOptions {
+    pub(super) fn full() -> DecodeOptions {
         DecodeOptions {
             demand: DecodeDepth::Design.into(),
             ..DecodeOptions::default()
         }
     }
 
-    fn replayed(bytes: &[u8], request: TargetRequest<'_>) -> Vec<u8> {
+    pub(super) fn replayed(bytes: &[u8], request: TargetRequest<'_>) -> Vec<u8> {
         let decoded = EditableDecodeResult::from(
             SolidcraftCodec
                 .decode(&mut Cursor::new(bytes), &full())
@@ -1407,41 +1414,6 @@ mod replay {
         let mut out = Vec::new();
         plan.write_to(&mut out).unwrap();
         out
-    }
-
-    fn expressions(bytes: &[u8]) -> Vec<(String, String)> {
-        let decoded = EditableDecodeResult::from(
-            SolidcraftCodec
-                .decode(&mut Cursor::new(bytes), &full())
-                .unwrap(),
-        );
-        let parameters = &decoded.ir().design.parameters;
-        let name = |parameter: &DesignParameter| parameter.name.as_ref().unwrap().to_string();
-        parameters
-            .iter()
-            .map(|parameter| {
-                let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
-                    &parameter.definition
-                else {
-                    panic!("a document parameter keeps its source expression");
-                };
-                let text = tokens
-                    .iter()
-                    .map(|token| match token {
-                        ExpressionToken::Text(text) => text.clone(),
-                        ExpressionToken::Reference(reference) => name(
-                            parameters
-                                .iter()
-                                .find(|other| {
-                                    reference.target == RefTarget::Parameter(other.id.clone())
-                                })
-                                .unwrap(),
-                        ),
-                    })
-                    .collect();
-                (name(parameter), text)
-            })
-            .collect()
     }
 
     #[test]
@@ -1989,4 +1961,6 @@ fn generated_primitive_keeps_its_parameter_binding() {
     assert_eq!(result["features"][0]["length"], "w");
 }
 
+mod live_chain;
+mod sketch_constructs;
 pub(crate) mod sketch_writer;

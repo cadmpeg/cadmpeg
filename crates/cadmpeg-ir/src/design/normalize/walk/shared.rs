@@ -356,7 +356,8 @@ impl<Q> Walk for Span<Q> {
             Self::Symmetric {
                 amount: _,
                 measure: _,
-            } => Ok(()),
+                limit,
+            } => limit.walk(into),
         }
     }
 }

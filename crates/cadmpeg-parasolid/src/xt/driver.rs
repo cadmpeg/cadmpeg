@@ -10,21 +10,20 @@
 //! and names no host format.
 
 use crate::xt::project::RingPartners;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{ArenaClass, DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::{
-    blends::BlendCrossSection, blends::BlendRadiusLaw, blends::BlendSupport,
-    intersection_curves::IntcurveSupportContext, pcurve::Pcurve,
-    procedural_curves::ProceduralCurveDefinition, procedural_surfaces::ProceduralSurfaceDefinition,
-    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    blends::BlendCrossSection, blends::BlendRadiusLaw, intersection_curves::IntcurveSupportContext,
+    pcurve::Pcurve, procedural_curves::ProceduralCurveDefinition,
+    procedural_surfaces::ProceduralSurfaceDefinition, Curve, CurveGeometry, ProceduralCurve,
+    ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, CurveId, FaceId, Identity, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
+    BodyId, CurveId, Identity, PcurveId, PointId, ProceduralCurveId, ProceduralSurfaceId,
     SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
@@ -47,27 +46,28 @@ use crate::xt::carrier::intersection::{
     AbsentLimit, IntersectionCurve, SupportUv, SupportUvLane, UnchartedIntersection,
 };
 use crate::xt::carrier::mesh;
-use crate::xt::carrier::nurbs::{CarrierRefusal, Parsed, UnresolvedControls};
+use crate::xt::carrier::nurbs::{CarrierRefusal, UnresolvedControls};
 use crate::xt::carrier::offset::{
     first_surface_positions, intersection_side, normalize_pcurve_parameters,
     normalize_pcurve_parameters_by, saved_offset_carriers, SupportParameterMap,
     SupportParameterMaps,
 };
 use crate::xt::carrier::pcurves::{
-    attach_deferred_fin_pcurves_with_budget,
-    complete_intersection_pcurves_from_opposite_charts_with_budget,
-    completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes,
+    attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
+    complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
+    completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes_with_workers,
     transfer_budget_exhausted, EndpointWitnesses, IntersectionEntityStarts,
     IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
 use crate::xt::carrier::polyline;
 use crate::xt::carrier::support_uv::{
     assign_ext11_support_uv_with_index,
-    attach_completed_intersection_pcurves_for_model_with_budget,
-    attach_completed_intersection_pcurves_for_stream_with_budget,
-    complete_ext11_support_uv_with_budget, complete_parameterization_equivalent_support_uv,
+    attach_completed_intersection_pcurves_for_model_with_budget_and_workers,
+    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers,
+    complete_ext11_support_uv_with_budget_and_workers,
+    complete_parameterization_equivalent_support_uv,
     complete_support_uv_with_budget_and_endpoint_witnesses,
-    invalidate_inconsistent_support_uv_with_validated_lanes_and_status, linear_knots,
+    invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers, linear_knots,
     support_uv_budget_exhausted, support_uv_completion_budget_limit,
     validate_serialized_support_uv_with_index, validated_support_uv_endpoint_witnesses,
     CompletionLedger, IntersectionCompletionSource, LaneAttemptLog, PendingExt11SupportUv,
@@ -91,14 +91,14 @@ use crate::xt::project::{
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
     ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
     prune_unreferenced_unknown_carriers, resolve_offsets, retain_live_unknown_links,
-    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, DerivedBodyKind,
-    OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection, TopologyStream,
-    UnresolvedTopologyStream, XtProjectionHost,
+    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, ChainCutLoops,
+    DerivedBodyKind, OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection,
+    TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{CompositeCurve, Graph, Node, OffsetSurface};
 use crate::xt::transfer::coedge_curve::{attach_coedge_curves, stream_coedge_curves};
-use crate::xt::transfer::extras::primary_extras;
+use crate::xt::transfer::extras::extras_from_records;
 use crate::xt::transfer::wire::{attach_wire_topology, stream_wire};
 use crate::xt::{project, XtDecode, XtKind, XtRefused, XtStream};
 
@@ -278,11 +278,24 @@ pub trait XtHostHooks {
         true
     }
 
+    /// Whether lane completion (`complete_stream_lanes`) can be skipped once
+    /// topology projection has populated the body kinds in `bodies`.
+    fn skip_lane_completion_for_bodies(&self, _bodies: &[cadmpeg_ir::topology::Body]) -> bool {
+        false
+    }
+
     /// Whether a FACE that names no LOOP and does not cover a whole closed
     /// surface is given up, and whether the faces of a SHELL that reaches no
     /// stored BODY record join one derived body, region, and shell
     /// hierarchy.
     fn requires_stored_ownership(&self) -> bool {
+        false
+    }
+
+    /// Whether a FACE keeps the loops before a LOOP that is missing, that names
+    /// no FACE, or that another FACE owns. The chain still fails, and the
+    /// missing, unowned, or foreign LOOP is not invented.
+    fn keeps_loops_before_chain_cut(&self) -> bool {
         false
     }
 
@@ -309,6 +322,25 @@ pub trait XtHostHooks {
         _stream: &XtStream<'_>,
     ) -> Option<cadmpeg_ir::StreamName> {
         None
+    }
+
+    /// Reserve worker threads for intersection-curve scanning while a caller
+    /// shares a state-replay worker budget.
+    fn fit_workers(
+        &self,
+        _requested: usize,
+    ) -> Option<crate::xt::emitted::replay_solves::FitWorkers<'_>> {
+        None
+    }
+
+    /// Borrow the cross-state solve memo when decoding multiple states.
+    fn replay_solves(&self) -> Option<&crate::xt::emitted::replay_solves::ReplaySolves> {
+        None
+    }
+
+    /// Whether this decode retains per-entity provenance annotations.
+    fn record_provenance(&self) -> bool {
+        true
     }
 }
 
@@ -366,7 +398,8 @@ fn apply_stored_body_kinds(
     streams: &[XtStream<'_>],
     host: &XtHost<'_>,
 ) -> Result<(), CodecError> {
-    let mut stored = BTreeMap::new();
+    let mut stored: HashMap<BodyId, BodyKind, cadmpeg_ir::index::FastBuildHasher> =
+        HashMap::default();
     for (si, stream) in streams.iter().enumerate() {
         if stream.kind == XtKind::Preview {
             continue;
@@ -416,11 +449,11 @@ fn classify_shell_roles(
     {
         return Ok(());
     }
-    let body_kinds: BTreeMap<&BodyId, BodyKind> = ir
+    let body_kinds: HashMap<&str, BodyKind, cadmpeg_ir::index::FastBuildHasher> = ir
         .geometry
         .bodies
         .iter()
-        .map(|body| (&body.id, body.kind))
+        .map(|body| (body.id.as_str(), body.kind))
         .collect();
     let mut evidence = Vec::new();
     for (si, stream) in streams.iter().enumerate() {
@@ -438,7 +471,7 @@ fn classify_shell_roles(
                 host.profiles.identity.kind(XtIdentityKind::Body),
                 node.xmt(),
             )?;
-            let Some(kind) = body_kinds.get(&id) else {
+            let Some(kind) = body_kinds.get(id.as_str()) else {
                 continue;
             };
             let stored = graph
@@ -452,6 +485,7 @@ fn classify_shell_roles(
             evidence.push((scope, shell_evidence(graph, &kinds)));
         }
     }
+    let mut reported = BTreeSet::new();
     for (scope, evidence) in evidence {
         let unresolved = classify_native_shells(
             &mut ir.geometry.regions,
@@ -462,6 +496,16 @@ fn classify_shell_roles(
         )?;
         for (region, proven) in unresolved {
             host.hooks.shell_roles_unresolved(&region, &proven);
+            reported.insert(region);
+        }
+    }
+    for region in &ir.geometry.regions {
+        if matches!(
+            region.unstated,
+            Some(cadmpeg_ir::topology::RegionUnstated::Unclassified { .. })
+        ) && !reported.contains(&region.id)
+        {
+            host.hooks.shell_roles_unresolved(&region.id, &[]);
         }
     }
     Ok(())
@@ -531,6 +575,8 @@ struct DecodeState {
     /// tolerance each EDGE record states.
     chart_edges: BTreeMap<cadmpeg_ir::ids::EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
     completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders,
+    blend_boundaries: BlendBoundaries,
+    record_provenance: bool,
 }
 
 /// The host facts and per-stream values every phase of one stream reads.
@@ -611,9 +657,38 @@ pub fn decode(
     streams: &[XtStream<'_>],
     host: &mut XtHost<'_>,
 ) -> Result<Result<XtDecode, XtRefused>, CodecError> {
+    let parsed = ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
+    decode_parsed(ctx, streams, host, parsed)
+}
+
+/// Decode a replayed partition from its checked record sequence.
+///
+/// # Errors
+///
+/// Returns the same refusals as [`decode`], or a malformed input error if
+/// the records belong to a different stream.
+pub fn decode_partition<'a>(
+    ctx: &DecodeContext<'_>,
+    stream: &XtStream<'a>,
+    records: crate::records::PrimaryRecords<'a>,
+    host: &mut XtHost<'_>,
+) -> Result<Result<XtDecode, XtRefused>, CodecError> {
+    if stream.kind != XtKind::Partition || !std::ptr::eq(stream.bytes, records.source()) {
+        return Err(CodecError::malformed(
+            "XT records do not frame this partition",
+        ));
+    }
+    let parsed = ParsedStreams::partition(records, host.profile, host.hooks.absent_limit())?;
+    decode_parsed(ctx, std::slice::from_ref(stream), host, parsed)
+}
+
+fn decode_parsed<'a>(
+    ctx: &DecodeContext<'_>,
+    streams: &[XtStream<'a>],
+    host: &mut XtHost<'_>,
+    mut parsed: ParsedStreams<'a>,
+) -> Result<Result<XtDecode, XtRefused>, CodecError> {
     let mut body_node_ids = BTreeMap::new();
-    let mut parsed =
-        ParsedStreams::parse_reading(streams, host.profile, host.hooks.absent_limit())?;
     let primary_facts: Vec<XtLoss> = parsed.primary_facts();
     let mut state = DecodeState {
         ir: CadIr::empty(),
@@ -633,7 +708,9 @@ pub fn decode(
         model_endpoint_witnesses: EndpointWitnesses::new(),
         support_uv_lane_geometry_exhausted: false,
         chart_edges: BTreeMap::new(),
+        blend_boundaries: BlendBoundaries::default(),
         completed_rail_orders: crate::xt::carrier::blend::CompletedRailOrders::default(),
+        record_provenance: host.hooks.record_provenance(),
     };
     let part_streams = part_streams(host, streams)?;
     give_up_unread(
@@ -677,6 +754,11 @@ pub fn decode(
             dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
+            chain_cut_loops: if host.hooks.keeps_loops_before_chain_cut() {
+                ChainCutLoops::Keep
+            } else {
+                ChainCutLoops::Drop
+            },
         };
         for (si, stream) in streams.iter().enumerate() {
             if stream.kind == XtKind::Preview {
@@ -868,12 +950,15 @@ fn retain_unselected_stream(
         stream.bytes,
         None,
     )?;
-    annotations.note(
-        unknown.id(),
-        &host.container_stream,
-        cadmpeg_core::decode::u64_from_index(stream.origin.offset),
-        Some(stream.kind.label()),
-    );
+    let record_provenance = state.record_provenance;
+    if record_provenance {
+        annotations.note(
+            unknown.id(),
+            &host.container_stream,
+            cadmpeg_core::decode::u64_from_index(stream.origin.offset),
+            Some(stream.kind.label()),
+        );
+    }
     write_exactness(
         annotations,
         projection,
@@ -912,19 +997,19 @@ fn decode_stream(
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&state.ir.geometry);
     let mut intersection_index = IntersectionIncidenceIndex::default();
-    let Parsed {
-        surfaces: nurbs_surfaces,
-        curves: nurbs_curves,
-        pcurves: nurbs_pcurves,
-        refusals: nurbs_refusals,
-        unresolved_controls,
-    } = parsed.parse_nurbs(pass.si, pass.host.profile);
+    let parsed_nurbs = match pass.host.hooks.replay_solves() {
+        Some(solves) => {
+            let key = parsed_nurbs_cache_key(pass.view, pass.host);
+            solves.parsed_nurbs(ctx, key, || parsed.parse_nurbs(pass.si, pass.host.profile))
+        }
+        None => std::sync::Arc::new(parsed.parse_nurbs(pass.si, pass.host.profile)),
+    };
     let refused_carriers = give_up_refused_carriers(
         ctx,
         state,
         pass,
         part_stream,
-        (&nurbs_refusals, &unresolved_controls),
+        (&parsed_nurbs.refusals, &parsed_nurbs.unresolved_controls),
     )?;
     state
         .completion_streams
@@ -936,7 +1021,7 @@ fn decode_stream(
     // The model is accumulated across streams. Completion must not retry
     // unresolved curves that an earlier stream already admitted.
     let procedural_start = state.ir.geometry.procedural_curves.len();
-    emit_points_and_surfaces(state, pass, &mut carriers, nurbs_surfaces)?;
+    emit_points_and_surfaces(state, pass, &mut carriers, &parsed_nurbs.surfaces)?;
     let saved_offset_carriers = saved_offset_carriers(
         &state.ir,
         &pass.view.graph,
@@ -966,7 +1051,13 @@ fn decode_stream(
         &carriers.pending_blend_supports,
         &carriers.surfaces_by_xmt,
     );
-    emit_curves(state, pass, &mut carriers, nurbs_curves, nurbs_pcurves)?;
+    emit_curves(
+        state,
+        pass,
+        &mut carriers,
+        &parsed_nurbs.curves,
+        &parsed_nurbs.pcurves,
+    )?;
     let intersections = scan_intersections(state, pass, &carriers, budgets)?;
     emit_intersections(
         state,
@@ -1003,6 +1094,16 @@ fn decode_stream(
     settle_stream_carriers(state, pass, &mut carriers, &mut intersection_index)?;
     let stated_lanes =
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(&state.ir, procedural_start);
+    // An EDGE runs against a type-59 BLEND_BOUND curve whose common-header
+    // sense is `-` (§5.3), as it does against any other curve.
+    if let Some(primary) = parsed.primary(pass.si) {
+        carriers.reversed_curves.extend(
+            primary
+                .nodes()
+                .filter(|node| node.kind() == 59 && node.char("sense") == Some(b'-'))
+                .map(|node| node.index()),
+        );
+    }
     let (topology_projection, intersection_starts) = project_stream_topology(
         ctx,
         state,
@@ -1012,15 +1113,24 @@ fn decode_stream(
         &mut intersection_index,
         (&refused_carriers, part_stream, procedural_start),
     )?;
-    complete_stream_lanes(
-        ctx,
-        state,
-        pass,
-        &carriers,
-        budgets,
-        topology_projection,
-        (intersection_starts, &stated_lanes),
-    )?;
+    if !pass
+        .host
+        .hooks
+        .skip_lane_completion_for_bodies(&state.ir.geometry.bodies)
+    {
+        complete_stream_lanes(
+            ctx,
+            state,
+            pass,
+            &carriers,
+            budgets,
+            topology_projection,
+            (intersection_starts, &stated_lanes),
+        )?;
+    }
+    if let Some(primary) = parsed.primary(pass.si) {
+        collect_blend_boundaries(state, pass, &carriers, primary)?;
+    }
     retain_stream_record(state, pass, first_surface, first_curve)?;
     // A lane the stream's later passes completed copies to a
     // parameterization-equivalent side.
@@ -1038,6 +1148,203 @@ fn decode_stream(
         |_| Ok(Ok::<(), std::convert::Infallible>(())),
     )?
     .unwrap_or_else(|never| match never {});
+    Ok(())
+}
+
+fn blend_boundary_curve(
+    geometry: &SurfaceGeometry,
+    boundary: u16,
+) -> Option<cadmpeg_ir::geometry::nurbs::NurbsCurve> {
+    use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+
+    let SolvedSurfaceGeometry::Nurbs(surface) = geometry.solved()? else {
+        return None;
+    };
+    let v = match boundary {
+        0 => 0,
+        1 => surface.v_count().checked_sub(1)?,
+        _ => return None,
+    };
+    let multiplicity = usize::try_from(surface.v_degree()).ok()?.checked_add(1)?;
+    let knots = surface.v_knots().as_slice();
+    if surface.v_periodic()
+        || !knots.get(..multiplicity)?.iter().all(|k| *k == 0.0)
+        || !knots
+            .get(knots.len().checked_sub(multiplicity)?..)?
+            .iter()
+            .all(|k| *k == 1.0)
+    {
+        return None;
+    }
+    let points = (0..surface.u_count())
+        .map(|u| surface.pole(u, v))
+        .collect::<Option<Vec<_>>>()?;
+    let weights = if surface.weight(0, v).is_some() {
+        Some(
+            (0..surface.u_count())
+                .map(|u| surface.weight(u, v))
+                .collect::<Option<Vec<_>>>()?,
+        )
+    } else {
+        None
+    };
+    let poles = NurbsPoles3::from_checked_lanes(points, weights).ok()?;
+    NurbsCurve::new(
+        surface.u_degree(),
+        surface.u_knots().clone(),
+        poles,
+        surface.u_periodic(),
+    )
+    .ok()
+}
+
+/// Blend boundaries waiting for the host's solved-cache completion pass.
+#[derive(Debug, Default)]
+pub struct BlendBoundaries(Vec<PendingBlendBoundary>);
+
+#[derive(Debug)]
+struct PendingBlendBoundary {
+    surface: Option<SurfaceId>,
+    curve: CurveId,
+    boundary: Option<u16>,
+    source: StreamHandle,
+    offset: usize,
+    retained_stream: UnknownId,
+}
+
+fn collect_blend_boundaries(
+    state: &mut DecodeState,
+    pass: &StreamPass<'_, '_>,
+    carriers: &StreamCarriers,
+    primary: &crate::records::PrimaryRecords<'_>,
+) -> Result<(), CodecError> {
+    let host = pass.host;
+    for bound in primary.nodes().filter(|node| node.kind() == 59) {
+        let surface = bound
+            .pointer("blend")
+            .filter(|xmt| {
+                pass.view
+                    .blend_surfaces
+                    .iter()
+                    .any(|blend| blend.xmt == *xmt)
+            })
+            .and_then(|xmt| carriers.surfaces_by_xmt.get(&xmt))
+            .cloned();
+        let curve = pass.scope.id_from_display_kind(
+            host.profiles.identity.kind(XtIdentityKind::UnresolvedCurve),
+            format_args!("unknown-{}", bound.index()),
+        )?;
+        let retained_stream = pass.container_scope.id_from_display_kind(
+            host.profiles.identity.kind(XtIdentityKind::RetainedStream),
+            pass.ordinal,
+        )?;
+        state.blend_boundaries.0.push(PendingBlendBoundary {
+            surface,
+            curve,
+            boundary: bound.short("boundary"),
+            source: pass.source_stream.clone(),
+            offset: bound.range().start,
+            retained_stream,
+        });
+    }
+    Ok(())
+}
+
+/// Transfer blend boundaries after the host has completed its blend caches.
+pub fn complete_blend_boundaries(
+    ctx: &DecodeContext<'_>,
+    decode: &mut XtDecode,
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
+
+    if decode.blend_boundaries.0.is_empty() {
+        return Ok(());
+    }
+    let mut consumers = BTreeSet::new();
+    let mut collect = |id: &str| {
+        consumers.insert(id.to_owned());
+        Ok(())
+    };
+    let geometry = &decode.ir.geometry;
+    geometry
+        .edges
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .coedges
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .pcurves
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .surfaces
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .procedural_curves
+        .visit_identity_references(ctx, &mut collect)?;
+    geometry
+        .procedural_surfaces
+        .visit_identity_references(ctx, &mut collect)?;
+    for curve in &geometry.curves {
+        curve
+            .geometry
+            .visit_identity_references(ctx, &mut collect)?;
+    }
+    let surfaces: BTreeMap<_, _> = decode
+        .ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| (&surface.id, &surface.geometry))
+        .collect();
+    let mut curves: BTreeMap<_, _> = decode
+        .ir
+        .geometry
+        .curves
+        .iter_mut()
+        .map(|curve| (curve.id.clone(), curve))
+        .collect();
+    let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut decode.annotations));
+    for bound in std::mem::take(&mut decode.blend_boundaries).0 {
+        if !consumers.contains(bound.curve.as_str()) {
+            continue;
+        }
+        let Some(carrier) = curves.get_mut(&bound.curve) else {
+            continue;
+        };
+        if !matches!(
+            carrier.geometry.solved(),
+            Some(SolvedCurveGeometry::Unknown { .. })
+        ) {
+            continue;
+        }
+        let geometry = bound
+            .surface
+            .as_ref()
+            .and_then(|id| surfaces.get(id))
+            .zip(bound.boundary)
+            .and_then(|(geometry, boundary)| blend_boundary_curve(geometry, boundary));
+        let Some(geometry) = geometry else {
+            continue;
+        };
+        annotations.note(
+            &bound.curve,
+            &bound.source,
+            cadmpeg_core::decode::u64_from_index(bound.offset),
+            Some("BLEND_BOUND"),
+        );
+        annotations.exactness(
+            &bound.curve,
+            crate::xt::policy::XtExactness::Derived.into_ir(),
+        );
+        for record in &mut decode.unknowns {
+            if record.id() == &bound.retained_stream {
+                record.links_mut().push(bound.curve.as_str().to_owned());
+            }
+        }
+        carrier.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry));
+        decode.stats.counts.nurbs_curves += 1;
+    }
+    decode.annotations = annotations.build();
     Ok(())
 }
 
@@ -1125,12 +1432,13 @@ fn emit_points_and_surfaces(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    nurbs_surfaces: Vec<crate::xt::carrier::nurbs::Surface>,
+    nurbs_surfaces: &[crate::xt::carrier::nurbs::Surface],
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
         annotations,
         counts,
+        record_provenance,
         ..
     } = state;
     let host = pass.host;
@@ -1219,7 +1527,7 @@ fn emit_points_and_surfaces(
         });
         surfaces_by_xmt.insert(node.xmt(), id);
     }
-    for (fi, surf) in nurbs_surfaces.into_iter().enumerate() {
+    for (fi, surf) in nurbs_surfaces.iter().enumerate() {
         counts.nurbs_surfaces += 1;
         let id: SurfaceId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::NurbsSurface),
@@ -1227,21 +1535,23 @@ fn emit_points_and_surfaces(
                 .identity
                 .carrier_key(fi, graph.at_pos(surf.pos).map(Node::xmt)),
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(surf.pos),
-            Some(
-                host.profiles
-                    .annotation
-                    .label(XtAnnotationSite::NurbsSurface),
-            ),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(surf.pos),
+                Some(
+                    host.profiles
+                        .annotation
+                        .label(XtAnnotationSite::NurbsSurface),
+                ),
+            );
+        }
         write_fields(annotations, projection, XtProjectionSite::NurbsSurface, &id)?;
 
         ir.geometry.surfaces.push(Surface {
             id: id.clone(),
-            geometry: surf.geometry,
+            geometry: surf.geometry.clone(),
             source_object: None,
         });
         if let Some(node) = graph.at_pos(surf.pos) {
@@ -1418,14 +1728,15 @@ fn emit_curves(
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
-    nurbs_curves: Vec<crate::xt::carrier::nurbs::Curve>,
-    nurbs_pcurves: Vec<crate::xt::carrier::nurbs::Pcurve>,
+    nurbs_curves: &[crate::xt::carrier::nurbs::Curve],
+    nurbs_pcurves: &[crate::xt::carrier::nurbs::Pcurve],
 ) -> Result<(), CodecError> {
     let DecodeState {
         ir,
         annotations,
         counts,
         native_facts,
+        record_provenance,
         ..
     } = state;
     let si = pass.si;
@@ -1484,7 +1795,7 @@ fn emit_curves(
         });
         curves_by_xmt.insert(node.xmt(), id);
     }
-    for (ci, crv) in nurbs_curves.into_iter().enumerate() {
+    for (ci, crv) in nurbs_curves.iter().enumerate() {
         counts.nurbs_curves += 1;
         let id: CurveId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::NurbsCurve),
@@ -1492,18 +1803,20 @@ fn emit_curves(
                 .identity
                 .carrier_key(ci, graph.at_pos(crv.pos).map(Node::xmt)),
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(crv.pos),
-            Some(host.profiles.annotation.label(XtAnnotationSite::NurbsCurve)),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(crv.pos),
+                Some(host.profiles.annotation.label(XtAnnotationSite::NurbsCurve)),
+            );
+        }
         write_fields(annotations, projection, XtProjectionSite::NurbsCurve, &id)?;
 
         ir.geometry.curves.push(Curve {
             parameter_range: None,
             id: id.clone(),
-            geometry: crv.geometry,
+            geometry: crv.geometry.clone(),
             source_object: None,
         });
         if let Some(node) = graph.at_pos(crv.pos) {
@@ -1511,7 +1824,11 @@ fn emit_curves(
         }
     }
 
-    let polylines = polyline::parse(view.source);
+    let polylines = view
+        .primary
+        .as_ref()
+        .map(polyline::parse)
+        .unwrap_or_default();
     for refusal in polylines.refusals {
         native_facts.push(XtLoss::CarrierPolylineNotTransferred {
             stream: si,
@@ -1530,12 +1847,14 @@ fn emit_curves(
             host.profiles.identity.kind(XtIdentityKind::PolylineCurve),
             curve.xmt,
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(curve.pos),
-            Some(host.profiles.annotation.label(XtAnnotationSite::Polyline)),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(curve.pos),
+                Some(host.profiles.annotation.label(XtAnnotationSite::Polyline)),
+            );
+        }
         write_fields(
             annotations,
             projection,
@@ -1567,24 +1886,26 @@ fn emit_curves(
         counts.polyline_curves += 1;
     }
 
-    for (pi, pcurve) in nurbs_pcurves.into_iter().enumerate() {
+    for (pi, pcurve) in nurbs_pcurves.iter().enumerate() {
         let id: PcurveId = scope.id_from_display_kind(
             host.profiles.identity.kind(XtIdentityKind::NurbsPcurve),
             host.profiles
                 .identity
                 .carrier_key(pi, graph.at_pos(pcurve.pos).map(Node::xmt)),
         )?;
-        annotations.note(
-            &id,
-            source_stream,
-            cadmpeg_core::decode::u64_from_index(pcurve.pos),
-            Some(host.profiles.annotation.label(XtAnnotationSite::BCurve2d)),
-        );
+        if *record_provenance {
+            annotations.note(
+                &id,
+                source_stream,
+                cadmpeg_core::decode::u64_from_index(pcurve.pos),
+                Some(host.profiles.annotation.label(XtAnnotationSite::BCurve2d)),
+            );
+        }
         write_fields(annotations, projection, XtProjectionSite::Pcurve, &id)?;
 
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
-            geometry: pcurve.geometry,
+            geometry: pcurve.geometry.clone(),
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
         if let Some(node) = graph.at_pos(pcurve.pos) {
@@ -1649,67 +1970,162 @@ fn scan_intersections(
         uncharted_intersections.insert(curve.xmt, curve);
     }
     let intersection_support_uv = {
+        let solves = pass.host.hooks.replay_solves();
+        let _digest_scope = crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+            &ir.geometry.surfaces,
+        );
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        intersection_constructions
-            .iter()
-            .map(
-                |construction| -> Result<Option<_>, cadmpeg_core::CodecError> {
-                    // A chart with a null chordal error states no bound for its
-                    // support parameters, so no support pcurve derives from it.
-                    let Some((charted, fit_tolerance)) = charted_intersections
-                        .get(&construction.xmt)
-                        .and_then(|charted| Some((charted, charted.fit_tolerance?.get())))
-                    else {
-                        return Ok(None);
-                    };
-                    let mut support_uv = validate_serialized_support_uv_with_index(
-                        &model_index,
-                        &crate::xt::carrier::support_uv::SerializedSupportUvFit {
-                            surfaces_by_xmt,
-                            supports: [Some(charted.primary_support), charted.secondary_support],
-                            points: &charted.samples.points(),
-                            fit_tolerance,
-                            lanes: &charted.support_uv,
-                        },
-                        serialized_support_uv_geometry_budget,
-                    )?;
-                    if let Some(ext_support_uv) = assign_ext11_support_uv_with_index(
-                        &model_index,
-                        &crate::xt::carrier::support_uv::SerializedSupportUvFit {
-                            surfaces_by_xmt,
-                            supports: [Some(charted.primary_support), charted.secondary_support],
-                            points: &charted.samples.points(),
-                            fit_tolerance,
-                            lanes: &charted.ext_support_uv,
-                        },
-                        serialized_support_uv_geometry_budget,
-                    )? {
-                        for side in 0..2 {
-                            if support_uv[side].is_none() {
-                                support_uv[side] = ext_support_uv[side]
-                                    .as_ref()
-                                    .map(|lane| {
-                                        SupportUvLane::from_checked(
-                                            lane.as_slice().to_vec(),
-                                            lane.as_slice().len(),
-                                        )
-                                        .ok_or_else(|| {
-                                            CodecError::malformed("copied support-UV lane count")
-                                        })
+        let eval_one = |construction: &crate::xt::topology::CompositeCurve,
+                        geometry_budget: &GeometryWorkBudget<'_>|
+         -> Result<Option<(u32, SupportUv)>, cadmpeg_core::CodecError> {
+            // A chart with a null chordal error states no bound for its
+            // support parameters, so no support pcurve derives from it.
+            let Some((charted, fit_tolerance)) = charted_intersections
+                .get(&construction.xmt)
+                .and_then(|charted| Some((charted, charted.fit_tolerance?.get())))
+            else {
+                return Ok(None);
+            };
+            let memo_key = solves.and_then(|_| {
+                support_uv_validation_memo_key(
+                    &model_index,
+                    surfaces_by_xmt,
+                    charted,
+                    fit_tolerance,
+                    ir.tolerances.linear.get(),
+                )
+            });
+            if let (Some(solves), Some(key)) = (solves, memo_key.as_ref()) {
+                if let Some((cached_uv, work_used)) =
+                    solves.lookup_intersection_support_uv(geometry_budget.ctx, key, |work_used| {
+                        !geometry_budget.exhausted() && work_used <= geometry_budget.remaining()
+                    })
+                {
+                    let charged = geometry_budget.charge_by(work_used);
+                    debug_assert!(charged);
+                    return Ok(Some((construction.xmt, cached_uv)));
+                }
+            }
+            let eval_uncached = || -> Result<(SupportUv, bool), cadmpeg_core::CodecError> {
+                let mut support_uv = validate_serialized_support_uv_with_index(
+                    &model_index,
+                    &crate::xt::carrier::support_uv::SerializedSupportUvFit {
+                        surfaces_by_xmt,
+                        supports: [Some(charted.primary_support), charted.secondary_support],
+                        points: &charted.samples.points(),
+                        fit_tolerance,
+                        lanes: &charted.support_uv,
+                    },
+                    geometry_budget,
+                )?;
+                if let Some(ext_support_uv) = assign_ext11_support_uv_with_index(
+                    &model_index,
+                    &crate::xt::carrier::support_uv::SerializedSupportUvFit {
+                        surfaces_by_xmt,
+                        supports: [Some(charted.primary_support), charted.secondary_support],
+                        points: &charted.samples.points(),
+                        fit_tolerance,
+                        lanes: &charted.ext_support_uv,
+                    },
+                    geometry_budget,
+                )? {
+                    for side in 0..2 {
+                        if support_uv[side].is_none() {
+                            support_uv[side] = ext_support_uv[side]
+                                .as_ref()
+                                .map(|lane| {
+                                    SupportUvLane::from_checked(
+                                        lane.as_slice().to_vec(),
+                                        lane.as_slice().len(),
+                                    )
+                                    .ok_or_else(|| {
+                                        CodecError::malformed("copied support-UV lane count")
                                     })
-                                    .transpose()?;
-                            }
+                                })
+                                .transpose()?;
                         }
                     }
-                    Ok(Some((construction.xmt, support_uv)))
-                },
-            )
-            .try_fold(BTreeMap::new(), |mut values, admitted| {
-                if let Some((xmt, support_uv)) = admitted? {
+                }
+                Ok((support_uv, geometry_budget.exhausted()))
+            };
+            let support_uv = if let (Some(solves), Some(key)) = (solves, memo_key) {
+                let before = geometry_budget.consumed();
+                let (result, trace) = geometry_budget.ctx.record_trace(eval_uncached);
+                let (support_uv, exhausted) = result?;
+                if !exhausted {
+                    if let Some(work_used) = geometry_budget.consumed().checked_sub(before) {
+                        solves.store_intersection_support_uv(
+                            geometry_budget.ctx,
+                            key,
+                            (support_uv.clone(), work_used),
+                            trace,
+                        );
+                    }
+                }
+                support_uv
+            } else {
+                eval_uncached()?.0
+            };
+            Ok(Some((construction.xmt, support_uv)))
+        };
+        let mut values = BTreeMap::new();
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| pass.host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count())
+            .min(intersection_constructions.len());
+        let start_serial = if workers > 1
+            && intersection_constructions.len() >= 16
+            && !serialized_support_uv_geometry_budget.exhausted()
+        {
+            let ctx = serialized_support_uv_geometry_budget.ctx;
+            let remaining = serialized_support_uv_geometry_budget.remaining();
+            let forks = ctx.fork_each(workers, &intersection_constructions, |fork_ctx, item| {
+                let _worker_digest_scope =
+                    crate::xt::emitted::replay_solves::SurfaceDigestScope::for_surfaces(
+                        &ir.geometry.surfaces,
+                    );
+                let fork_budget = GeometryWorkBudget::from_context(fork_ctx, remaining);
+                let result = eval_one(item, &fork_budget).ok()?;
+                if fork_budget.exhausted()
+                    || !fork_budget.take_blend_section_orders_assumed().is_empty()
+                    || !fork_budget.take_blend_section_orders_read().is_empty()
+                {
+                    return None;
+                }
+                Some((result, fork_budget.consumed()))
+            });
+            let mut committed = 0usize;
+            for fork in forks {
+                let work_used = fork.value.1;
+                if serialized_support_uv_geometry_budget.exhausted()
+                    || work_used > serialized_support_uv_geometry_budget.remaining()
+                    || !ctx.commit_fork(&fork)
+                    || !serialized_support_uv_geometry_budget.charge_by(work_used)
+                {
+                    break;
+                }
+                if let Some((xmt, support_uv)) = fork.value.0 {
                     values.insert(xmt, support_uv);
                 }
-                Ok::<_, cadmpeg_core::CodecError>(values)
-            })?
+                committed += 1;
+            }
+            committed
+        } else {
+            0
+        };
+        for construction in &intersection_constructions[start_serial..] {
+            if let Some((xmt, support_uv)) =
+                eval_one(construction, serialized_support_uv_geometry_budget)?
+            {
+                values.insert(xmt, support_uv);
+            }
+        }
+        values
     };
     Ok(StreamIntersections {
         constructions: intersection_constructions,
@@ -2306,7 +2722,11 @@ fn emit_meshes(
     let StreamCarriers {
         surfaces_by_xmt, ..
     } = carriers;
-    let meshes = mesh::parse(view.source, stream.mesh_file);
+    let meshes = view
+        .primary
+        .as_ref()
+        .map(|records| mesh::parse(records, stream.mesh_file))
+        .unwrap_or_default();
     for refusal in meshes.refusals {
         native_facts.push(XtLoss::CarrierMeshNotTransferred {
             stream: si,
@@ -2532,14 +2952,21 @@ fn project_stream_topology(
     adaptive_geometry_budget.clear_blend_frame_cache();
     completion_geometry_budget.clear_blend_frame_cache();
     let framed: BTreeSet<u32> = if projection_host.stored_ownership {
-        crate::records::PrimaryRecords::read(view.source)
-            .ok()
-            .flatten()
+        view.primary
+            .as_ref()
             .map(|records| records.nodes().map(|node| node.index()).collect())
             .unwrap_or_default()
     } else {
         BTreeSet::new()
     };
+    let max_workers = cadmpeg_core::parallelism();
+    let emit_permit = max_workers
+        .checked_sub(1)
+        .filter(|&extra| extra > 0)
+        .and_then(|extra| pass.host.hooks.fit_workers(extra));
+    let emit_workers = emit_permit
+        .as_ref()
+        .map_or(max_workers, |permit| 1 + permit.count());
     let topology_projection = emit_topology(
         ctx,
         ir,
@@ -2569,6 +2996,7 @@ fn project_stream_topology(
             adaptive_geometry: adaptive_geometry_budget,
             completion_geometry: completion_geometry_budget,
             fin_pcurve_check: fin_pcurve_check_budget,
+            workers: emit_workers,
         },
         TopologyLosses {
             issues: projection_issues,
@@ -2576,6 +3004,7 @@ fn project_stream_topology(
             part_stream,
         },
     )?;
+    drop(emit_permit);
     // Topology completion adds incidence and pcurve carriers, but does
     // not change surface or model-curve geometry. Keep its successful
     // blend-geometry certificates for support validation and attachment.
@@ -2633,15 +3062,29 @@ fn complete_stream_lanes(
         completion_ledger,
         ..
     } = budgets;
-    let support_uv_validation = invalidate_inconsistent_support_uv_with_validated_lanes_and_status(
-        ctx,
-        ir,
-        pending_ext11_support_uv,
-        validated_support_uv_lanes,
-        support_uv_validation_budget,
-        completion_geometry_budget,
-        Some(SupportUvLaneWork::default()),
-    )?;
+    let max_workers = cadmpeg_core::parallelism();
+    let acquire_lane_workers = || {
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| pass.host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count());
+        (permit, workers)
+    };
+    let (permit, lane_workers) = acquire_lane_workers();
+    let support_uv_validation =
+        invalidate_inconsistent_support_uv_with_validated_lanes_and_status_with_workers(
+            ctx,
+            ir,
+            pending_ext11_support_uv,
+            validated_support_uv_lanes,
+            support_uv_validation_budget,
+            completion_geometry_budget,
+            (Some(SupportUvLaneWork::default()), lane_workers),
+        )?;
+    drop(permit);
     *support_uv_lane_geometry_exhausted |= support_uv_validation.lane_geometry_exhausted;
     let newly_validated_endpoint_witnesses = support_uv_validation.endpoint_witnesses;
     serialized_support_uv_geometry_budget.clear_blend_frame_cache();
@@ -2649,11 +3092,14 @@ fn complete_stream_lanes(
         ir,
         intersection_starts.procedural_curves,
     );
-    complete_ext11_support_uv_with_budget(
+    let (permit, lane_workers) = acquire_lane_workers();
+    complete_ext11_support_uv_with_budget_and_workers(
         ir,
         pending_ext11_support_uv,
         serialized_support_uv_geometry_budget,
+        lane_workers,
     )?;
+    drop(permit);
     let mut stated_lanes = stated_lanes.clone();
     stated_lanes.extend(
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(
@@ -2667,28 +3113,36 @@ fn complete_stream_lanes(
     complete_parameterization_equivalent_support_uv(ir)?;
     let mut completed_endpoint_witnesses = BTreeMap::new();
     let derive_lanes = projection_host.derive_intersection_lanes;
-    *support_uv_lane_geometry_exhausted |= derive_lanes
-        && complete_support_uv_with_budget_and_endpoint_witnesses(
-            ir,
-            pending_ext11_support_uv,
-            (support_budget, support_uv_geometry_budget),
-            (coupled_support_budget, coupled_support_uv_geometry_budget),
-            SupportUvCompletionScope {
-                raises: completion_ledger,
-                endpoint_witnesses: &mut completed_endpoint_witnesses,
-                lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
-            },
-        )?;
+    if derive_lanes {
+        let (permit, lane_workers) = acquire_lane_workers();
+        *support_uv_lane_geometry_exhausted |=
+            complete_support_uv_with_budget_and_endpoint_witnesses(
+                ir,
+                pending_ext11_support_uv,
+                (support_budget, support_uv_geometry_budget),
+                (coupled_support_budget, coupled_support_uv_geometry_budget),
+                SupportUvCompletionScope {
+                    raises: completion_ledger,
+                    endpoint_witnesses: &mut completed_endpoint_witnesses,
+                    lane_work: crate::xt::carrier::support_uv::SupportUvLaneWork::default(),
+                    workers: lane_workers,
+                },
+            )?;
+        drop(permit);
+    }
     // A lane whose chart route failed takes its opposite completed lane
     // as the transfer source; a chart-completed lane is not transferred.
     completion_geometry_budget.clear_blend_frame_cache();
     if derive_lanes {
-        complete_intersection_pcurves_from_opposite_charts_with_budget(
+        let (permit, lane_workers) = acquire_lane_workers();
+        complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers(
             ir,
             (intersection_starts.procedural_curves, completion_ledger),
             transfer_budget,
             completion_geometry_budget,
+            lane_workers,
         )?;
+        drop(permit);
     }
     let mut validated_endpoint_witnesses = topology_projection.endpoint_witnesses;
     extend_endpoint_witnesses(
@@ -2719,11 +3173,18 @@ fn complete_stream_lanes(
     );
     copy_endpoint_witnesses(model_endpoint_witnesses, &validated_endpoint_witnesses);
     fin_pcurve_check_budget.clear_blend_frame_cache();
-    let deferred_fins = attach_deferred_fin_pcurves_with_budget(
+    let (permit, mut lane_workers) = acquire_lane_workers();
+    if topology_projection.deferred_fin_pcurves.len() >= 64 && lane_workers < 4 {
+        lane_workers = cadmpeg_core::parallelism().min(4);
+    }
+    let deferred_fins = attach_deferred_fin_pcurves_with_budget_and_workers_and_solves(
         ir,
         &topology_projection.deferred_fin_pcurves,
         fin_pcurve_check_budget,
+        lane_workers,
+        pass.host.hooks.replay_solves(),
     )?;
+    drop(permit);
     if deferred_fins.assumed > 0 {
         native_facts.push(XtLoss::FinPcurveIncidenceAssumed {
             stream: si,
@@ -2779,7 +3240,8 @@ fn complete_stream_lanes(
             count: assumed_section_orders.len(),
         });
     }
-    attach_completed_intersection_pcurves_for_stream_with_budget(
+    let (permit, lane_workers) = acquire_lane_workers();
+    attach_completed_intersection_pcurves_for_stream_with_budget_and_workers(
         ir,
         crate::xt::carrier::support_uv::IntersectionStream {
             graph,
@@ -2793,7 +3255,9 @@ fn complete_stream_lanes(
         },
         annotations,
         attachment_geometry_budget,
+        lane_workers,
     )?;
+    drop(permit);
     let completion_budgets = [
         adaptive_geometry_budget,
         completion_geometry_budget,
@@ -2863,12 +3327,15 @@ fn retain_stream_record(
     for curve in &ir.geometry.curves[first_curve..] {
         unknown.links_mut().push(curve.id.as_str().to_owned());
     }
-    annotations.note(
-        unknown.id(),
-        &host.container_stream,
-        cadmpeg_core::decode::u64_from_index(stream.origin.offset),
-        Some(stream.kind.label()),
-    );
+    let record_provenance = state.record_provenance;
+    if record_provenance {
+        annotations.note(
+            unknown.id(),
+            &host.container_stream,
+            cadmpeg_core::decode::u64_from_index(stream.origin.offset),
+            Some(stream.kind.label()),
+        );
+    }
     write_exactness(
         annotations,
         projection,
@@ -2929,19 +3396,42 @@ fn complete_model_lanes(
             procedural_start: 0,
             profiles: host.profiles,
         };
-        attach_completed_intersection_pcurves_for_model_with_budget(
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count());
+        attach_completed_intersection_pcurves_for_model_with_budget_and_workers(
             ir,
             std::slice::from_ref(&source),
             annotations,
             (model_endpoint_witnesses, completion_ledger),
             attachment_geometry_budget,
+            workers,
         )?;
+        drop(permit);
     }
-    let unverified = raise_cache_tolerances_for_completed_lanes(
+    let (raise_permit, raise_workers) = {
+        let max_workers = cadmpeg_core::parallelism();
+        let permit = max_workers
+            .checked_sub(1)
+            .filter(|&extra| extra > 0)
+            .and_then(|extra| host.hooks.fit_workers(extra));
+        let workers = permit
+            .as_ref()
+            .map_or(max_workers, |permit| 1 + permit.count());
+        (permit, workers)
+    };
+    let unverified = raise_cache_tolerances_for_completed_lanes_with_workers(
         ir,
         completion_ledger,
         completion_geometry_budget,
+        raise_workers,
     )?;
+    drop(raise_permit);
     if unverified > 0 {
         native_facts.push(XtLoss::IntersectionCacheToleranceUnverified { count: unverified });
     }
@@ -2984,6 +3474,8 @@ fn finish_decode(
         support_uv_lane_geometry_exhausted,
         chart_edges,
         completed_rail_orders,
+        blend_boundaries,
+        record_provenance,
     } = state;
     let DecodeBudgets {
         transfer_limit,
@@ -3035,7 +3527,7 @@ fn finish_decode(
     host.hooks.extract_native(ctx, parsed)?;
     host.hooks.apply_body_selection(&mut ir)?;
     native_facts.extend(state_held_body_tolerances(&mut ir, &stored_resolutions));
-    classify_body_kinds(&mut ir)?;
+    classify_body_kinds(&mut ir);
     for (id, source) in derived_bodies {
         if let DerivedBodyKind::Agreed(kind) = source {
             if let Some(body) = ir.geometry.bodies.iter_mut().find(|body| body.id == id) {
@@ -3069,18 +3561,23 @@ fn finish_decode(
             dummy_fin_end: host.hooks.dummy_fin_end(),
             derive_intersection_lanes: host.hooks.derive_intersection_lanes(),
             stored_ownership: host.hooks.requires_stored_ownership(),
+            chain_cut_loops: if host.hooks.keeps_loops_before_chain_cut() {
+                ChainCutLoops::Keep
+            } else {
+                ChainCutLoops::Drop
+            },
         };
         finalize_point_topology(&mut ir, &mut annotations, &projection_host)?;
     }
-    let mut referenced_pcurves: BTreeSet<PcurveId> = BTreeSet::new();
-    for coedge in &ir.geometry.coedges {
-        for pcurve in &coedge.pcurves {
-            referenced_pcurves.insert(pcurve.pcurve.clone());
-        }
-    }
+    let referenced_pcurves: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+        .geometry
+        .coedges
+        .iter()
+        .flat_map(|coedge| coedge.pcurves.iter().map(|pcurve| pcurve.pcurve.as_str()))
+        .collect();
     ir.geometry
         .pcurves
-        .retain(|pcurve| referenced_pcurves.contains(&pcurve.id));
+        .retain(|pcurve| referenced_pcurves.contains(pcurve.id.as_str()));
     {
         let fallback_projection = ParasolidProjectionPolicy::new(host.profiles);
         let projection: &dyn EmittedProjectionHost = match host.hooks.projection() {
@@ -3089,12 +3586,20 @@ fn finish_decode(
         };
         retain_live_unknown_links(&ir, &mut unknowns, &mut annotations, projection)?;
     }
-    let annotations = annotations.build();
-    let stated_faces: BTreeSet<&FaceId> = ir.geometry.faces.iter().map(|face| &face.id).collect();
+    let mut annotations = annotations.build();
+    if !record_provenance {
+        annotations.provenance.clear();
+    }
+    let stated_faces: HashSet<&str, cadmpeg_ir::index::FastBuildHasher> = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.as_str())
+        .collect();
     projection_issues.retain(|issue| {
         issue
             .partial_face()
-            .is_none_or(|face| stated_faces.contains(face))
+            .is_none_or(|face| stated_faces.contains(face.as_str()))
     });
     let completion = CompletionBudgetStatus {
         pcurves: PcurveCompletionStatus {
@@ -3127,7 +3632,7 @@ fn finish_decode(
         adaptive_geometry_exhausted: adaptive_geometry_budget.exhausted(),
         lane_attempts,
     };
-    Ok(Ok(XtDecode {
+    let mut decoded = XtDecode {
         ir,
         annotations,
         unknowns,
@@ -3144,7 +3649,12 @@ fn finish_decode(
         parts: Some(parts),
         chart_edges,
         completed_rail_orders,
-    }))
+        blend_boundaries,
+    };
+    if !host.hooks.completes_boundaries() {
+        complete_blend_boundaries(ctx, &mut decoded)?;
+    }
+    Ok(Ok(decoded))
 }
 
 /// States the document tolerances of `ir` from the `res_linear` its held
@@ -3245,7 +3755,10 @@ fn transfer_stream_extras(
     let mut wires = Vec::new();
     let mut local_curves = Vec::new();
     for (si, ordinal, source_stream) in streams {
-        let extras = primary_extras(parsed.stream(*si).source);
+        let extras = parsed
+            .primary(*si)
+            .map(extras_from_records)
+            .unwrap_or_default();
         attach_faceless_solid_regions(ir, profiles, *ordinal, &extras.faceless_solid_regions)?;
         if let Some(wire) = stream_wire(parsed, *si, *ordinal, &extras, profiles, layout)? {
             wires.push((source_stream.clone(), wire));
@@ -3324,13 +3837,12 @@ fn attach_blend_supports(
             let mut supports = definition_payload.supports().clone();
             for (side, support) in supports.iter_mut().enumerate() {
                 if support.is_none() {
-                    *support =
-                        surfaces_by_xmt
-                            .get(&support_xmts[side])
-                            .map(|surface| BlendSupport {
-                                surface: surface.clone(),
-                                reversed: offsets[side].is_sign_negative(),
-                            });
+                    *support = surfaces_by_xmt.get(&support_xmts[side]).map(|surface| {
+                        crate::xt::carrier::blend::support_from_offset(
+                            surface.clone(),
+                            offsets[side],
+                        )
+                    });
                 }
             }
             definition_payload.set_supports(supports);
@@ -3538,14 +4050,22 @@ fn bind_trims_and_surface_curves(
     bindings: &mut CarrierBindings<'_>,
     pass: SupportPass,
 ) {
-    let curve_indices: BTreeMap<CurveId, usize> = ir
+    let curve_indices: std::collections::HashMap<
+        CurveId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .curves
         .iter()
         .enumerate()
         .map(|(index, curve)| (curve.id.clone(), index))
         .collect();
-    let surface_indices: BTreeMap<SurfaceId, usize> = ir
+    let surface_indices: std::collections::HashMap<
+        SurfaceId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .surfaces
         .iter()
@@ -3553,7 +4073,11 @@ fn bind_trims_and_surface_curves(
         .map(|(index, surface)| (surface.id.clone(), index))
         .collect();
     let parameter_maps = SupportParameterMaps::default();
-    let pcurve_indices: BTreeMap<PcurveId, usize> = ir
+    let pcurve_indices: std::collections::HashMap<
+        PcurveId,
+        usize,
+        cadmpeg_ir::index::FastBuildHasher,
+    > = ir
         .geometry
         .pcurves
         .iter()
@@ -3571,7 +4095,9 @@ fn bind_trims_and_surface_curves(
                     .and_then(|index| ir.geometry.curves.get(*index))
                     .and_then(|curve| {
                         let geometry = match curve.geometry.solved() {
-                            Some(cache) => {
+                            Some(cache)
+                                if matches!(curve.geometry, CurveGeometry::Procedural { .. }) =>
+                            {
                                 std::borrow::Cow::Owned(CurveGeometry::Solved(cache.clone()))
                             }
                             _ => std::borrow::Cow::Borrowed(&curve.geometry),
@@ -3704,3 +4230,100 @@ fn bind_trims_and_surface_curves(
 
 #[cfg(test)]
 mod tests;
+
+fn parsed_nurbs_cache_key(
+    view: &crate::xt::graph::StreamView<'_>,
+    host: &XtHost<'_>,
+) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
+    use crate::xt::emitted::replay_solves::{CompactInputKey, KeySink};
+    let primary = view.primary.as_ref().filter(|p| p.is_terminated())?;
+    let nurbs = primary.nurbs_records();
+    let mut key = CompactInputKey::default();
+    key.text(host.part_codec)?;
+    let layout = host.profile.nurbs();
+    key.add(
+        [
+            cadmpeg_core::decode::u64_from_index(layout.surface_u_periodic),
+            cadmpeg_core::decode::u64_from_index(layout.surface_v_periodic),
+            cadmpeg_core::decode::u64_from_index(layout.surface_u_degree),
+            cadmpeg_core::decode::u64_from_index(layout.surface_v_degree),
+            cadmpeg_core::decode::u64_from_index(layout.surface_u_pole_count),
+            cadmpeg_core::decode::u64_from_index(layout.surface_v_pole_count),
+            cadmpeg_core::decode::u64_from_index(layout.surface_short_probe),
+            u64::from(layout.surface_payload_tag),
+        ]
+        .into_iter(),
+    )?;
+    for node in nurbs.nodes() {
+        let range = node.range();
+        let bytes = view.source.get(range.clone())?;
+        key.add(
+            [
+                u64::from(node.kind()),
+                u64::from(node.index()),
+                cadmpeg_core::decode::u64_from_index(range.start),
+                cadmpeg_core::decode::u64_from_index(bytes.len()),
+            ]
+            .into_iter(),
+        )?;
+        for chunk in bytes.chunks(8) {
+            let mut buf = [0_u8; 8];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            // endian-exception: reconstructed-scalar
+            key.add([u64::from_le_bytes(buf)].into_iter())?;
+        }
+    }
+    Some(key)
+}
+
+fn support_uv_validation_memo_key(
+    model_index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surfaces_by_xmt: &BTreeMap<u32, SurfaceId>,
+    charted: &IntersectionCurve,
+    fit_tolerance: f64,
+    linear_tolerance: f64,
+) -> Option<crate::xt::emitted::replay_solves::CompactInputKey> {
+    use crate::xt::emitted::replay_solves::CompactInputKey;
+    let mut key = CompactInputKey::default();
+    key.numbers(&[fit_tolerance, linear_tolerance])?;
+    for support_xmt in [
+        Some(u32::from(charted.primary_support)),
+        charted.secondary_support.map(u32::from),
+    ] {
+        match support_xmt {
+            Some(xmt) => {
+                key.add([1].into_iter())?;
+                let Some(surface_id) = surfaces_by_xmt.get(&xmt) else {
+                    key.add([0].into_iter())?;
+                    continue;
+                };
+                let Some(surface) =
+                    model_index.surfaces(surface_id.as_str(), cadmpeg_ir::index::StandardIndex)
+                else {
+                    key.add([1].into_iter())?;
+                    continue;
+                };
+                key.add([2].into_iter())?;
+                key.surface_geometry(&surface.geometry)?;
+            }
+            None => key.add([0].into_iter())?,
+        }
+    }
+    let points = charted.samples.points();
+    key.points(&points)?;
+    for lanes in [&charted.support_uv, &charted.ext_support_uv] {
+        for lane in lanes {
+            match lane {
+                Some(lane) => {
+                    let slice = lane.as_slice();
+                    key.add([1, cadmpeg_core::decode::u64_from_index(slice.len())].into_iter())?;
+                    for pair in slice {
+                        key.numbers(&pair.get())?;
+                    }
+                }
+                None => key.add([0].into_iter())?,
+            }
+        }
+    }
+    Some(key)
+}

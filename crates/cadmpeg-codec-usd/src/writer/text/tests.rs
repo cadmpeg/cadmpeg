@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    asset, cut_links, float, floats, identifier, point32, quoted, real, real32, Emitter, Names,
+    asset, cut_links, float, floats, identifier, point32, quoted, real, real32, Constant, Emitter,
+    Integers, Names, Reals, FLOATS, POINTS,
 };
 
 #[test]
@@ -200,4 +201,262 @@ fn with_no_prim_left_out_the_text_stays() {
     assert_eq!(cut.text, text);
     assert!(cut.needing.is_empty());
     assert!(cut.links.is_empty());
+}
+
+#[test]
+fn numeric_chunks_keep_line_breaks_separators_and_order() {
+    let count = super::FORMAT_WINDOW * super::VALUES_PER_CHUNK;
+    let items: Vec<u32> = (0..=u32::try_from(count).unwrap()).collect();
+    let texts: Vec<_> = items.iter().map(u32::to_string).collect();
+    for end in [count, count + 1] {
+        let mut expected = Emitter::default();
+        let mut actual = Emitter::default();
+        expected.array("int[] indices", &texts[..end], " (");
+        actual.values("int[] indices", &items[..end], " (", &super::Integers);
+        assert_eq!(actual.finish().text, expected.finish().text);
+    }
+}
+
+#[test]
+fn a_point_past_range_in_a_later_chunk_removes_its_prim() {
+    let mut points = vec![[0.0; 3]; super::FORMAT_WINDOW * super::VALUES_PER_CHUNK];
+    points[super::VALUES_PER_CHUNK][2] = f64::MAX;
+    let mut emitter = Emitter::default();
+    emitter.name_next("Mesh");
+    emitter.line("def Mesh \"Mesh\"");
+    emitter.open();
+    emitter.values("point3f[] points", &points, "", &super::POINTS);
+    emitter.close();
+    let finished = emitter.finish();
+    assert!(finished.text.is_empty());
+    assert_eq!(finished.prims, ["/Mesh"]);
+}
+
+/// Writes one prim whose attributes hold `reals` under each format.
+fn formats(emitter: &mut Emitter, reals: &[f64]) {
+    let triples: Vec<[f64; 3]> = reals
+        .chunks_exact(3)
+        .map(|chunk| [chunk[0], chunk[1], chunk[2]])
+        .collect();
+    let integers: Vec<u32> = reals
+        .iter()
+        .map(|value| u32::try_from(value.to_bits() % (1 << 31)).unwrap())
+        .collect();
+    let pairs: Vec<[u32; 2]> = integers
+        .chunks_exact(2)
+        .map(|chunk| [chunk[0], chunk[1]])
+        .collect();
+    emitter.line("#usda 1.0");
+    emitter.line("def Xform \"A\"");
+    emitter.open();
+    emitter.values("double[] reals", reals, "", &Reals);
+    emitter.values("double3[] tuples", &triples, "", &Reals);
+    emitter.values("point3f[] points", &triples, "", &POINTS);
+    emitter.values("normal3f[] normals", &triples, " (", &FLOATS);
+    emitter.line("    interpolation = \"vertex\"");
+    emitter.line(")");
+    emitter.values("uint[] integers", &integers, "", &Integers);
+    emitter.values("int2[] pairs", &pairs, "", &Integers);
+    emitter.values("int[] counts", &pairs, "", &Constant(3));
+    emitter.close();
+}
+
+/// The name and typed value of each attribute of the one prim of `layer`.
+fn typed_attributes(
+    layer: &crate::text::syntax::Layer,
+) -> Vec<(String, crate::text::value::Typed)> {
+    use crate::text::syntax::{AttributeField, AttributeValue, PropertySpec};
+    layer.prims[0]
+        .body
+        .properties
+        .iter()
+        .map(|property| {
+            let PropertySpec::Attribute(attribute) = property else {
+                panic!("{property:?}");
+            };
+            let AttributeField::Default(AttributeValue::Value(value)) = &attribute.field else {
+                panic!("{attribute:?}");
+            };
+            let typed = crate::text::value::typed(value, &attribute.type_name, attribute.array)
+                .expect("typed");
+            (attribute.name.clone(), typed)
+        })
+        .collect()
+}
+
+#[test]
+fn held_numbers_type_as_the_text_written_for_them() {
+    let mut reals = vec![
+        0.0,
+        -0.0,
+        1.0,
+        -3.0,
+        0.1,
+        1.0 / 3.0,
+        1e-5,
+        9.999e-6,
+        1e15,
+        999_999_999_999_999.0,
+        -2.5e-7,
+        123_456.789,
+        16_777_217.0,
+        3.4e38,
+        1e-40,
+    ];
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    while reals.len() < 3000 {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let exponent = (state >> 52) % 160;
+        let value = f64::from_bits((state & 0x800f_ffff_ffff_ffff) | ((exponent + 943) << 52));
+        reals.push(value);
+    }
+    let mut text = Emitter::default();
+    formats(&mut text, &reals);
+    let text = text.finish();
+    assert!(text.stored.is_empty());
+    let mut holding = Emitter::holding();
+    formats(&mut holding, &reals);
+    let held = holding.finish();
+    assert_eq!(held.stored.len(), 7);
+    assert!(held.text.len() * 50 < text.text.len());
+    let (from_text, from_held) = crate::test_support::with_context(text.text.as_bytes(), |ctx| {
+        let from_text =
+            crate::text::grammar::parse_layer(ctx, text.text.as_bytes()).expect("parse");
+        let from_held =
+            crate::text::grammar::parse_written_layer(ctx, held.text.as_bytes(), held.stored)
+                .expect("parse");
+        (from_text, from_held)
+    });
+    assert_eq!(typed_attributes(&from_held), typed_attributes(&from_text));
+}
+
+#[test]
+fn an_array_with_a_value_past_range_is_written_as_text() {
+    let mut holding = Emitter::holding();
+    holding.name_next("Mesh");
+    holding.line("def Mesh \"Mesh\"");
+    holding.open();
+    holding.values("point3f[] points", &[[0.0, 0.0, f64::MAX]], "", &POINTS);
+    holding.values("double[] reals", &[f64::NAN], "", &Reals);
+    holding.close();
+    let finished = holding.finish();
+    assert!(finished.stored.is_empty());
+    assert_eq!(finished.prims, ["/Mesh"]);
+}
+
+#[test]
+fn prepared_arrays_take_their_parent_indentation_and_held_indices() {
+    let properties = |out: &mut Emitter| {
+        out.values("int[] counts", &[0; 19], "", &Constant(3));
+        out.values("int[] indices", &[4, 5, 6], "", &Integers);
+    };
+    for holding in [false, true] {
+        let write = |prepare| {
+            let mut layer = if holding {
+                Emitter::holding()
+            } else {
+                Emitter::default()
+            };
+            layer.open();
+            properties(&mut layer);
+            layer.open();
+            if prepare {
+                layer.append(Emitter::properties(holding, properties).unwrap());
+            } else {
+                properties(&mut layer);
+            }
+            layer.close();
+            layer.close();
+            layer.finish()
+        };
+        let (direct, prepared) = (write(false), write(true));
+        assert_eq!(direct.text, prepared.text);
+        assert_eq!(direct.stored.len(), prepared.stored.len());
+    }
+}
+
+#[test]
+fn chunked_depth_aware_emitter_byte_identical() {
+    let payload: Vec<[f64; 3]> = (0..1024)
+        .map(|i| [f64::from(i) * 0.1, f64::from(i) * 0.2, 1.5])
+        .collect();
+    let indices: Vec<u32> = (0..3072).collect();
+    let write_props = |out: &mut Emitter, include_past_range: bool| {
+        out.values("int[] faceVertexIndices", &indices, "", &Integers);
+        out.values("point3f[] points", &payload, "", &POINTS);
+        if include_past_range {
+            out.values("float3[] bad", &[[f64::MAX, 0.0, 0.0]], "", &FLOATS);
+        }
+    };
+
+    for holding in [false, true] {
+        for emit_depth in [1_usize, 2, 3] {
+            for prep_depth in [0_usize, 1, 2, 3] {
+                let mut direct = if holding {
+                    Emitter::holding()
+                } else {
+                    Emitter::default()
+                };
+                for _ in 0..emit_depth {
+                    direct.open();
+                }
+                write_props(&mut direct, false);
+                for _ in 0..emit_depth {
+                    direct.close();
+                }
+                let direct_finished = direct.finish();
+
+                let mut chunked = if holding {
+                    Emitter::holding()
+                } else {
+                    Emitter::default()
+                };
+                for _ in 0..emit_depth {
+                    chunked.open();
+                }
+                let props = Emitter::properties_at_depth(prep_depth, holding, |out| {
+                    write_props(out, false);
+                })
+                .expect("finite properties");
+                chunked.append(props);
+                for _ in 0..emit_depth {
+                    chunked.close();
+                }
+                let chunked_finished = chunked.finish();
+
+                assert_eq!(
+                    chunked_finished.text, direct_finished.text,
+                    "mismatch for holding={holding}, emit_depth={emit_depth}, prep_depth={prep_depth}"
+                );
+                assert_eq!(chunked_finished.stored.len(), direct_finished.stored.len());
+                assert_eq!(chunked_finished.rounded, direct_finished.rounded);
+            }
+        }
+
+        assert!(Emitter::properties_at_depth(2, holding, |out| {
+            write_props(out, true);
+        })
+        .is_none());
+    }
+
+    // Exercise multi-chunk flush (> 8 MiB) and past-range prim truncation across chunk boundary.
+    let mut big = Emitter::default();
+    let big_line = "x".repeat(64 * 1024);
+    for _ in 0..140 {
+        big.line(&big_line);
+    }
+    big.name_next("BadPrim");
+    big.line("def Mesh \"BadPrim\"");
+    big.open();
+    for _ in 0..140 {
+        big.line(&big_line);
+    }
+    big.values("point3f[] points", &[[0.0, 0.0, f64::MAX]], "", &POINTS);
+    big.close();
+    let big_finished = big.finish();
+    assert_eq!(big_finished.prims, ["/BadPrim"]);
+    assert!(!big_finished.text.contains("BadPrim"));
+    assert_eq!(big_finished.text.matches(&big_line).count(), 140);
 }

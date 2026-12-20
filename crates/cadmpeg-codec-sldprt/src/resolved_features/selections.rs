@@ -1,7 +1,7 @@
 //! Compact body, edge and surface selection decoding.
 
 use super::component_paths::{
-    component_path_input_features, component_path_terminal_feature,
+    component_path_consumer, component_path_input_features, component_path_terminal_feature,
     surface_selection_producer_features,
 };
 use super::endpoints::{
@@ -44,10 +44,12 @@ use crate::layout::{
     component_face_nested_reference_prefix as nested_face,
     component_face_shell_extended_operation_prefix as extended_shell_face,
     component_face_shell_operation_prefix as shell_face,
+    component_profile_source_placements as placement,
     component_source_three_handle_record as three, component_source_two_handle_record as two,
     cosmetic_thread_component_edge_wrapper_prefix as component_edge,
     cosmetic_thread_repeated_edge_ref_prefix as repeated_edge_ref,
     sweep_component_profile_extended_prefix as sweep_profile,
+    sweep_section_source_prefix as section,
 };
 use crate::records::ObjectId;
 use cadmpeg_core::decode::u64_from_index;
@@ -277,12 +279,12 @@ fn compact_body_state_ids(payload: &[u8], start: usize, end: usize, token: u16) 
 pub(crate) fn compact_edge_reference_list_for_feature(
     payload: &[u8],
     offset: usize,
-    feature_kind: &str,
+    variable_fillet: bool,
 ) -> Option<Vec<Vec<FeatureInputComponentPathEntry>>> {
     if let Some(references) = compact_component_reference_list_at(payload, offset) {
         return Some(references);
     }
-    if !feature_kind.eq_ignore_ascii_case("VarFillet") {
+    if !variable_fillet {
         return None;
     }
     let count = offset
@@ -360,6 +362,7 @@ pub(super) fn compact_edge_selections(
         selections.extend(interval);
         selections.sort_unstable_by_key(|left| left.0);
         selections.dedup_by_key(|selection| selection.0);
+        let consumer_source = unique_consumer_source(&selection_features, &feature.id);
         let mut feature_selections = Vec::new();
         for (offset, local_edge_ids) in selections {
             let owner_features = owner_features
@@ -367,9 +370,12 @@ pub(super) fn compact_edge_selections(
             let references = compact_edge_reference_list_for_feature(
                 &lane.native_payload,
                 offset,
-                &feature.kind,
+                crate::history::project::modify::variable_fillet(feature),
             )
             .unwrap_or_default();
+            if bounds_a_consumer_face(&references, consumer_source) {
+                continue;
+            }
             // Keep the established component projection separate from the
             // reference-list projection.  A vertex-bearing multi-hop
             // reference is excluded as a whole from `components`; its
@@ -420,6 +426,36 @@ pub(super) fn compact_edge_selections(
         }
     }
     Ok(result)
+}
+
+/// The native object id of the feature `consumer`, where no other feature of
+/// `features` carries it.
+fn unique_consumer_source(features: &FeatureSources<'_>, consumer: &str) -> Option<u32> {
+    let source = component_path_consumer(features, consumer)?.source_value()?;
+    let mut carriers = features
+        .iter()
+        .filter(|feature| feature.source_value() == Some(source));
+    carriers.next()?;
+    carriers.next().is_none().then_some(source)
+}
+
+/// Whether the first hop of the first or the second reference of `references`,
+/// the two faces that bound the edge, has the producer `consumer`: the edge
+/// lies on a face that the consuming feature made, so it is no operand of the
+/// feature.
+fn bounds_a_consumer_face(
+    references: &[Vec<FeatureInputComponentPathEntry>],
+    consumer: Option<u32>,
+) -> bool {
+    consumer.is_some()
+        && references.iter().take(2).any(|reference| {
+            reference.first().and_then(|hop| {
+                View::u32_le_at(
+                    hop.type_signature.as_ref(),
+                    crate::layout::component_edge_type_signature::NATIVE_FEATURE_OBJECT_ID,
+                )
+            }) == consumer
+        })
 }
 
 fn fillet_edge_roster_end(lane: &FeatureInputLane, start: usize, end: usize) -> Option<usize> {
@@ -578,6 +614,12 @@ pub(super) fn compact_surface_selections(
             .and_then(|(next, _, _)| usize::try_from(next.offset).ok())
             .unwrap_or(lane.native_payload.len());
         let candidates = match kind {
+            // A conversion writes its fixed face after its bend objects.
+            _ if feature.input_class.as_deref() == Some(super::conversions::CONVERT_CLASS) => {
+                super::conversions::fixed_face(ctx, histories, lane, feature)?
+                    .into_iter()
+                    .collect()
+            }
             NativeClassKind::Thicken => {
                 let mut candidates = Vec::new();
                 if let (Some(token), Some(scan_end)) = (surface_token, end.checked_sub(105)) {
@@ -612,7 +654,7 @@ pub(super) fn compact_surface_selections(
                                 offset,
                                 end,
                             )? {
-                                Some((marker, _)) => Some(marker),
+                                Some((marker, _, _)) => Some(marker),
                                 None => compact_extrusion_offset_from_face_at(
                                     ctx,
                                     &lane.native_payload,
@@ -839,7 +881,7 @@ fn compact_extrusion_endpoint_selector_for_marker(
     marker: usize,
 ) -> Result<Option<u32>, CodecError> {
     for body in start..end {
-        let Some((candidate, kind)) = compact_extrusion_to_vertex_at(ctx, payload, body, end)?
+        let Some((candidate, kind, _)) = compact_extrusion_to_vertex_at(ctx, payload, body, end)?
         else {
             continue;
         };
@@ -2337,6 +2379,20 @@ fn inline_surface_components_at(
     payload: &[u8],
     offset: usize,
 ) -> Option<impl Iterator<Item = Option<FeatureInputComponentPathEntry>> + '_> {
+    if payload.get(offset..offset + COMPACT_EDGE_VECTOR_MARKER.len())
+        == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
+        || offset.checked_sub(8).is_some_and(|start| {
+            payload.get(start..start + COMPACT_EDGE_VECTOR_MARKER.len())
+                == Some(COMPACT_EDGE_VECTOR_MARKER.as_slice())
+        })
+        || payload.get(offset..offset + 16).is_some_and(|window| {
+            window
+                .windows(CLASS_MARKER.len())
+                .any(|w| w == CLASS_MARKER)
+        })
+    {
+        return None;
+    }
     let prefix: [u8; 4] = payload.get(offset..offset + 4)?.try_into().ok()?;
     let family = View::u16_le_at(&prefix, 0)?;
     let variant = View::u16_le_at(&prefix, 2)?;
@@ -2824,7 +2880,7 @@ pub(super) fn variable_fillet_control_references(
     lane: &FeatureInputLane,
     object_end: usize,
 ) -> Option<Vec<VariableFilletControl>> {
-    if !feature.kind.eq_ignore_ascii_case("VarFillet") {
+    if !crate::history::project::modify::variable_fillet(feature) {
         return None;
     }
     let object_start =
@@ -3478,20 +3534,31 @@ pub(super) fn read_compact_body_ids(bytes: &[u8]) -> Vec<u32> {
     result
 }
 
+/// The ten-byte child prefix of a compact component-profile child.
+const COMPACT_CHILD_PREFIX: &[u8] = &[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0];
+
 pub(super) fn compact_general_curve_ref_at(payload: &[u8], offset: usize) -> bool {
     payload.get(offset + 2..offset + 4) == Some(&[0; 2])
-        && payload.get(offset + 6..offset + 16) == Some(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0])
+        && payload.get(offset + 6..offset + 16) == Some(COMPACT_CHILD_PREFIX)
 }
 
 pub(super) fn compact_profile_general_curve_ref_at(payload: &[u8], offset: usize) -> bool {
     payload.get(offset..offset + 6) == Some(&[1, 0, 0xdd, 0x94, 0xdf, 0x94])
-        && payload.get(offset + 6..offset + 16) == Some(&[0x2b, 0x80, 0x02, 0, 0, 0, 0, 0, 0, 0])
+        && payload.get(offset + 6..offset + 16) == Some(COMPACT_CHILD_PREFIX)
+}
+
+/// Whether the ten-byte child prefix at `prefix` is a compact
+/// component-profile child prefix.
+pub(super) fn compact_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
+    payload.get(prefix..prefix + 10) == Some(COMPACT_CHILD_PREFIX)
 }
 
 /// The ten-byte child prefix after a component-source class declaration.
 pub(super) fn component_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
-    View::u16_le_at(payload, prefix).is_some_and(is_class_token)
-        && payload.get(prefix + 2..prefix + 10) == Some(&[0x02, 0, 0, 0, 0, 0, 0, 0])
+    let kind = prefix + placement::CHILD_KIND;
+    View::u16_le_at(payload, prefix + placement::CLASS_TOKEN).is_some_and(is_class_token)
+        && payload.get(kind..kind + placement::CHILD_KIND_VALUE.len())
+            == Some(placement::CHILD_KIND_VALUE.as_slice())
 }
 
 pub(super) fn declared_general_curve_profile_prefix(
@@ -3508,6 +3575,18 @@ pub(super) fn declared_general_curve_profile_prefix(
 }
 
 fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usize)> {
+    component_source_record_matching(payload, source, |reference| {
+        matches!(reference, 0 | u32::MAX)
+    })
+}
+
+/// The source ID and end of the complete component source record at `source`
+/// whose reference word `accepts` allows.
+fn component_source_record_matching(
+    payload: &[u8],
+    source: usize,
+    accepts: impl Fn(u32) -> bool,
+) -> Option<(u32, usize)> {
     const HANDLE: &[u8] = &[0xc7, 0xcf, 0xff, 0xff];
     let id = View::u32_le_at(payload, source + two::FEATURE_ID)?;
     let stamp = View::u32_le_at(payload, source + two::STAMP)?;
@@ -3519,7 +3598,7 @@ fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usi
         && stamp != 0
         && zero_at(two::ZERO_AFTER_STAMP_WORD)
         && zero_at(two::ZERO_AFTER_KIND)
-        && matches!(reference, 0 | u32::MAX)
+        && accepts(reference)
         && zero_at(two::ZERO_AFTER_REFERENCE)
         && handle_at(two::FIRST_HANDLE)
         && handle_at(two::SECOND_HANDLE);
@@ -3532,24 +3611,88 @@ fn component_source_record_at(payload: &[u8], source: usize) -> Option<(u32, usi
     (header && (two_handles || three_handles)).then_some((id, source + len))
 }
 
+/// The source ID that a sweep cross-section states after its child prefix at
+/// `prefix`, and whether its reference word holds a feature identifier.
+pub(super) fn sweep_section_source_at(payload: &[u8], prefix: usize) -> Option<(u32, bool)> {
+    if let Some(source) = component_profile_source_at(payload, prefix) {
+        return Some((source, false));
+    }
+    identified_section_source(payload, prefix).map(|source| (source, true))
+}
+
+/// Whether the child prefix at `prefix` holds a lane-local class token and the
+/// child kind byte of a sweep cross-section prefix.
+fn section_child_prefix_at(payload: &[u8], prefix: usize) -> bool {
+    let kind = prefix + section::CHILD_KIND;
+    View::u16_le_at(payload, prefix + section::CLASS_TOKEN).is_some_and(is_class_token)
+        && payload.get(kind..kind + section::CHILD_KIND_VALUE.len())
+            == Some(section::CHILD_KIND_VALUE.as_slice())
+}
+
+/// The source ID of a sweep cross-section whose child prefix at `prefix`
+/// stores the zero block and schema word of the feature-identifier form, and
+/// whose source record at prefix +45 holds a feature identifier in its
+/// reference word (open item DI-127).
+fn identified_section_source(payload: &[u8], prefix: usize) -> Option<u32> {
+    let frame = payload.get(prefix..prefix.checked_add(section::LEN)?)?;
+    if !section_child_prefix_at(payload, prefix)
+        || frame[section::ZERO_BLOCK..section::SCHEMA_WORD] != section::ZERO_BLOCK_VALUE
+        || frame[section::ZERO_RUN..] != section::ZERO_RUN_VALUE
+        || View::u32_le_at(frame, section::SCHEMA_WORD)? == 0
+    {
+        return None;
+    }
+    component_source_record_matching(payload, prefix.checked_add(section::LEN)?, |reference| {
+        reference != 0 && reference != u32::MAX
+    })
+    .map(|(source, _)| source)
+}
+
+/// Whether the ten-byte child prefix at `prefix` carries a complete sweep
+/// section source record whose reference word holds a feature identifier, with
+/// no class declaration before it (open item DI-127).
+pub(super) fn identified_section_prefix_at(payload: &[u8], prefix: usize) -> bool {
+    identified_section_source(payload, prefix).is_some()
+}
+
 pub(super) fn component_profile_source_at(payload: &[u8], prefix: usize) -> Option<u32> {
     component_profile_record_at(payload, prefix).map(|(source, _)| source)
 }
 
 pub(super) fn component_profile_record_at(payload: &[u8], prefix: usize) -> Option<(u32, usize)> {
+    component_profile_placed_record_at(payload, prefix).map(|(source, end, _)| (source, end))
+}
+
+/// The component source record after the child prefix at `prefix`: its source
+/// ID, the offset after it, and its placement from the prefix.
+pub(super) fn component_profile_placed_record_at(
+    payload: &[u8],
+    prefix: usize,
+) -> Option<(u32, usize, usize)> {
     if !component_child_prefix_at(payload, prefix) {
         return None;
     }
-    let placements: &[usize] = if payload.get(prefix + 45..prefix + 61) == Some(&[0xff; 16]) {
-        &[69, 81]
+    let sentinel = prefix + sweep_profile::REFERENCE_SENTINEL;
+    let placements: &[usize] = if payload
+        .get(sentinel..sentinel + sweep_profile::REFERENCE_SENTINEL_VALUE.len())
+        == Some(sweep_profile::REFERENCE_SENTINEL_VALUE.as_slice())
+    {
+        &[placement::EXTENDED_SOURCE, placement::LATE_EXTENDED_SOURCE]
     } else {
-        &[45]
+        &[placement::SHORT_SOURCE, placement::SOURCE]
     };
-    let mut sources = placements
-        .iter()
-        .filter_map(|placement| component_source_record_at(payload, prefix + placement));
+    let mut sources = placements.iter().filter_map(|&at| {
+        component_source_record_at(payload, prefix + at).map(|(source, end)| (source, end, at))
+    });
     let source = sources.next()?;
     sources.next().is_none().then_some(source)
+}
+
+/// Whether the child prefix at `prefix` places its one complete source record
+/// at prefix +41.
+pub(super) fn short_component_source_at(payload: &[u8], prefix: usize) -> bool {
+    component_profile_placed_record_at(payload, prefix)
+        .is_some_and(|(_, _, at)| at == placement::SHORT_SOURCE)
 }
 
 pub(super) fn component_profile_path_record_at(

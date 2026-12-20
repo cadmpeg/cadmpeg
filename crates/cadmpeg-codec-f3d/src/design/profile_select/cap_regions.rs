@@ -430,6 +430,65 @@ pub(super) fn ring_bounds(ring: &[Point2]) -> Option<Aabb2> {
     Some(bounds)
 }
 
+/// Consecutive edges grouped by their vertical extent. The first edge of
+/// each group starts at the previous group's last vertex, including at the seam.
+struct ScanRing<'a> {
+    vertices: &'a [Point2],
+    bounds: Aabb2,
+    bands: Vec<(f64, f64)>,
+}
+
+impl<'a> ScanRing<'a> {
+    const EDGES_PER_BAND: usize = 16;
+
+    fn new(vertices: &'a [Point2]) -> Self {
+        let mut previous = vertices.last().map_or(0.0, |point| point.v);
+        let bands = vertices
+            .chunks(Self::EDGES_PER_BAND)
+            .map(|chunk| {
+                let mut low = previous;
+                let mut high = previous;
+                for point in chunk {
+                    low = low.min(point.v);
+                    high = high.max(point.v);
+                    previous = point.v;
+                }
+                (low, high)
+            })
+            .collect();
+        Self {
+            vertices,
+            bounds: ring_bounds(vertices).unwrap_or(Aabb2::EMPTY),
+            bands,
+        }
+    }
+
+    fn visit_row(&self, row: f64, mut visit: impl FnMut(Point2, Point2)) {
+        let Some(&last) = self.vertices.last() else {
+            return;
+        };
+        let mut start = last;
+        for (chunk, &(low, high)) in self.vertices.chunks(Self::EDGES_PER_BAND).zip(&self.bands) {
+            if row < low || row > high {
+                start = chunk[chunk.len() - 1];
+                continue;
+            }
+            for &end in chunk {
+                visit(start, end);
+                start = end;
+            }
+        }
+    }
+
+    fn contains(&self, point: Point2) -> bool {
+        let mut inside = false;
+        self.visit_row(point.v, |start, end| {
+            inside ^= crate::design::geometry::ray_crosses(point, start, end);
+        });
+        inside
+    }
+}
+
 /// One planar cap: its loops as closed frame polylines, the proven
 /// pieces they are drawn from, and the loop vertices.
 pub(super) struct Cap {
@@ -2036,6 +2095,40 @@ fn sample_points(
     regions: &[AtomicSketchRegion],
     tolerance: f64,
 ) -> Option<Vec<(Point2, Vec<usize>)>> {
+    struct SegAabb {
+        a: Point2,
+        b: Point2,
+        min_u: f64,
+        max_u: f64,
+        min_v: f64,
+        max_v: f64,
+    }
+    #[inline]
+    fn point_segment_distance_sq_fast(point: Point2, seg: &SegAabb) -> Option<f64> {
+        const SAFE_BOUND: f64 = 1.0e100;
+        const SAFE_MIN_LEN_SQ: f64 = 1.0e-100;
+        let dx = seg.b.u - seg.a.u;
+        let dy = seg.b.v - seg.a.v;
+        let px = point.u - seg.a.u;
+        let py = point.v - seg.a.v;
+        if dx.abs() < SAFE_BOUND
+            && dy.abs() < SAFE_BOUND
+            && px.abs() < SAFE_BOUND
+            && py.abs() < SAFE_BOUND
+        {
+            let len_sq = dx * dx + dy * dy;
+            if len_sq > SAFE_MIN_LEN_SQ {
+                let t = ((px * dx + py * dy) / len_sq).clamp(0.0, 1.0);
+                let rx = px - t * dx;
+                let ry = py - t * dy;
+                let dist_sq = rx * rx + ry * ry;
+                if dist_sq == 0.0 || (dist_sq > SAFE_MIN_LEN_SQ && dist_sq.is_finite()) {
+                    return Some(dist_sq);
+                }
+            }
+        }
+        None
+    }
     let areas: Vec<f64> = regions
         .iter()
         .map(|region| polygon_area(&region.polyline).abs())
@@ -2044,22 +2137,26 @@ fn sample_points(
         .iter()
         .map(|region| ring_bounds(&region.polyline).unwrap_or(Aabb2::EMPTY))
         .collect();
-    let inside = |inner: &[Point2], outer: &[Point2]| {
+    let inside = |inner: &[Point2], outer: &ScanRing<'_>| {
         inner
             .iter()
-            .all(|p| point_in_polygon(*p, outer) || clearance(*p, outer) <= tolerance)
+            .all(|p| outer.contains(*p) || clearance(*p, outer.vertices) <= tolerance)
             && inner
                 .iter()
-                .any(|p| point_in_polygon(*p, outer) && clearance(*p, outer) > tolerance)
+                .any(|p| outer.contains(*p) && clearance(*p, outer.vertices) > tolerance)
     };
     let mut contained: Vec<Vec<usize>> = vec![Vec::new(); regions.len()];
     for (outer, region) in regions.iter().enumerate() {
         let outer_expanded = boxes[outer].expanded(tolerance);
+        let mut ring = None;
         for (inner, other) in regions.iter().enumerate() {
             if inner != outer
                 && areas[inner] < areas[outer]
                 && outer_expanded.contains_box(boxes[inner])
-                && inside(&other.polyline, &region.polyline)
+                && inside(
+                    &other.polyline,
+                    ring.get_or_insert_with(|| ScanRing::new(&region.polyline)),
+                )
             {
                 contained[outer].push(inner);
             }
@@ -2091,34 +2188,61 @@ fn sample_points(
         let ring_boxes: Vec<Aabb2> = std::iter::once(outer_box)
             .chain(nested.iter().map(|inner| boxes[*inner]))
             .collect();
+        let ring_segs: Vec<Vec<SegAabb>> = rings
+            .iter()
+            .map(|ring| {
+                let len = ring.len();
+                (0..len)
+                    .map(|segment| {
+                        let a = ring[segment];
+                        let b = ring[(segment + 1) % len];
+                        SegAabb {
+                            a,
+                            b,
+                            min_u: a.u.min(b.u),
+                            max_u: a.u.max(b.u),
+                            min_v: a.v.min(b.v),
+                            max_v: a.v.max(b.v),
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
         let mut best: Option<(Point2, f64)> = None;
         let mut nearest = 0;
         let consider_interior =
             |best: &mut Option<(Point2, f64)>, nearest: &mut usize, point: Point2| {
                 let floor = best.map(|(_, most)| most);
                 let mut room = f64::INFINITY;
-                for (order, (ring, ring_box)) in rings.iter().zip(&ring_boxes).enumerate() {
+                let mut room_sq = f64::INFINITY;
+                for (order, (segs, ring_box)) in ring_segs.iter().zip(&ring_boxes).enumerate() {
                     if order > 0 && ring_box.distance_to_point(point) >= room {
                         continue;
                     }
                     let start = if order == 0 { *nearest } else { 0 };
-                    let ring_len = ring.len();
+                    let ring_len = segs.len();
                     for step in 0..ring_len {
                         let segment = (start + step) % ring_len;
-                        let a = ring[segment];
-                        let b = ring[(segment + 1) % ring_len];
-                        // Quick axis-aligned lower bound before projecting onto the segment.
-                        let seg_min_u = a.u.min(b.u);
-                        let seg_max_u = a.u.max(b.u);
-                        if point.u + room <= seg_min_u || point.u - room >= seg_max_u {
+                        let seg = &segs[segment];
+                        if point.u + room <= seg.min_u
+                            || point.u - room >= seg.max_u
+                            || point.v + room <= seg.min_v
+                            || point.v - room >= seg.max_v
+                        {
                             continue;
                         }
-                        let seg_min_v = a.v.min(b.v);
-                        let seg_max_v = a.v.max(b.v);
-                        if point.v + room <= seg_min_v || point.v - room >= seg_max_v {
-                            continue;
+                        if room_sq.is_finite() {
+                            if let Some(dist_sq) = point_segment_distance_sq_fast(point, seg) {
+                                if dist_sq > room_sq * (1.0 + 8.0 * f64::EPSILON) {
+                                    continue;
+                                }
+                            }
                         }
-                        room = room.min(point_segment_distance(point, (a, b)));
+                        let dist = point_segment_distance(point, (seg.a, seg.b));
+                        if dist < room {
+                            room = dist;
+                            room_sq = dist * dist;
+                        }
                         if floor.is_some_and(|most| room <= most) {
                             if order == 0 {
                                 *nearest = segment;

@@ -138,7 +138,8 @@ pub(crate) fn stateless_history(
     projected_scope.unproduced = scope.unproduced;
     super::parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(super::sketches::project(ctx, ir, reads)?);
-    super::omissions::charge(ir, reads, results, bodies, losses);
+    super::outputs::project(ir, results, bodies);
+    super::omissions::charge(ir, reads, results, bodies, &[], losses);
     Ok(true)
 }
 

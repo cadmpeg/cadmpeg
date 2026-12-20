@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 
 use crate::feature::node::{Node, NodeKind, Nodes};
 use cadmpeg_asm::kernel_header::RefWidth;
@@ -24,7 +23,7 @@ fn record(name: &str, tokens: Vec<Token>) -> Record {
     Record {
         index: 0,
         name: name.to_owned(),
-        tokens: Arc::from(tokens),
+        tokens: tokens.into(),
         offset: 0,
         len: 0,
     }
@@ -623,6 +622,7 @@ fn base_record() -> crate::feature::operation::Operation {
 fn extrude_record() -> crate::feature::operation::Operation {
     use crate::feature::operation::{BodyBoolean, Extent, ExtrudeOrigin, Side, Termination};
     crate::feature::operation::Operation::Extrude {
+        profile_normal: None,
         profile: crate::feature::maps::ProfileRead::Native("profile".to_owned()),
         direction: cadmpeg_ir::units::UnitVector3::Z_AXIS,
         origin: ExtrudeOrigin::ProfilePlane,

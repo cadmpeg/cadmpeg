@@ -292,3 +292,62 @@ fn three_coincident_loci_are_restated_by_their_shared_point() {
     project_read(&mut ir, &read, &HashSet::new());
     assert_eq!(design_entity(&ir, &entity("b")).roles.len(), 3);
 }
+
+#[test]
+fn duplicate_corner_point_prefers_stated_endpoint_of_both_lines() {
+    use cadmpeg_ir::math::Point2;
+
+    let (mut ir, mut read) = read_fixture(10.0);
+    let extra = entity("duplicate-corner");
+    read.sketch_entities.push(
+        SketchEntity::new(
+            extra.clone(),
+            read.sketches[0].id.clone(),
+            SketchGeometryDefinition::Point {
+                position: Point2::new(50.0, 0.0),
+            }
+            .try_into()
+            .unwrap(),
+        )
+        .with_native_ref(Some("synthetic:test:record#duplicate-b".to_owned())),
+    );
+    project_read(&mut ir, &read, &HashSet::new());
+    let stated = design_entity(&ir, &entity("b"));
+    assert_eq!(
+        stated.roles,
+        [
+            EntityRole {
+                of: entity("l0"),
+                role: DefiningRole::End,
+            },
+            EntityRole {
+                of: entity("l1"),
+                role: DefiningRole::Start,
+            },
+        ]
+    );
+    assert!(design_entity(&ir, &extra).roles.is_empty());
+}
+
+#[test]
+fn duplicate_corner_point_sharing_stated_record_remains_ambiguous() {
+    use cadmpeg_ir::math::Point2;
+
+    let (mut ir, mut read) = read_fixture(10.0);
+    let ambiguous = entity("ambiguous-corner");
+    read.sketch_entities.push(
+        SketchEntity::new(
+            ambiguous.clone(),
+            read.sketches[0].id.clone(),
+            SketchGeometryDefinition::Point {
+                position: Point2::new(50.0, 0.0),
+            }
+            .try_into()
+            .unwrap(),
+        )
+        .with_native_ref(Some("synthetic:test:record#b".to_owned())),
+    );
+    project_read(&mut ir, &read, &HashSet::new());
+    assert!(design_entity(&ir, &entity("b")).roles.is_empty());
+    assert!(design_entity(&ir, &ambiguous).roles.is_empty());
+}

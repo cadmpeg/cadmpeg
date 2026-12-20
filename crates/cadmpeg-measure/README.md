@@ -1,10 +1,10 @@
 # cadmpeg-measure
 
-Geometric measurement and model-space comparison for decoded [`cadmpeg-ir`][ir] models.
+`cadmpeg-measure` provides geometric measurement and model-space comparison for decoded [`cadmpeg-ir`][ir] models.
 
-Computes carrier parameters, trimmed surface areas, boundary and seam lengths, bounding boxes, closed-body volumes, centroids, second moments of volume, mass properties, and orientation checks across bodies, faces, edges, surfaces, and assembly occurrences.
+It computes carrier parameters, trimmed surface areas, boundary and seam lengths, bounding boxes, closed-body volumes, centroids, second moments of volume, mass properties, and orientation checks across bodies, faces, edges, surfaces, and assembly occurrences.
 
-Every reported quantity carries a unit, evaluation method, numeric error bound, and model uncertainty, or an unavailable status with a pinned reason code and category. The full contract is specified in [docs/measurement.md][measurement].
+Every reported quantity includes a unit, evaluation method, numeric error bound, and model uncertainty, or an unavailable status with a pinned reason code and category. The full contract is defined in [docs/measurement.md][measurement].
 
 ## Install
 
@@ -56,7 +56,7 @@ Measurement acts as an independent oracle on decoded output. Decoders and encode
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 [architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
 [docs]: https://docs.rs/cadmpeg-measure

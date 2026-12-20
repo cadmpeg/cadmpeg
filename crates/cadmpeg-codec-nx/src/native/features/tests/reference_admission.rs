@@ -13,11 +13,13 @@ use crate::native::features::construction_records::feature_point_construction_sc
 use crate::native::features::construction_records::feature_projected_curve_construction_payloads;
 use crate::native::features::construction_records::feature_projected_curve_construction_strings;
 use crate::native::features::construction_records::feature_projected_curve_references;
+use crate::native::features::construction_records::feature_skin_parameter_classes;
 use crate::native::features::construction_records::feature_studio_post_branch_references;
 use crate::native::features::construction_records::feature_surface_construction_references;
 use crate::native::features::construction_records::feature_swp104_leading_branches;
 use crate::native::features::construction_records::feature_swp104_parameter_classes;
 use crate::native::features::construction_records::feature_thru_curve_construction_envelopes;
+use crate::native::features::construction_records::skin_parameter_class;
 use crate::native::features::construction_records::swp104_parameter_class;
 use crate::native::features::draft::feature_draft_construction_binary32_lanes;
 use crate::native::features::draft::feature_draft_construction_binary64_lanes;
@@ -648,4 +650,77 @@ fn swp104_class_needs_the_profile_class_and_names_declared_once() {
         "UGS::CM_profile",
     ]);
     assert_eq!(swp104_parameter_class(&repeated, index(1), index(3)), None);
+}
+
+#[test]
+fn skin_class_requires_names_declared_once() {
+    let declare = |names: &[&'static str]| {
+        names
+            .iter()
+            .enumerate()
+            .map(|(offset, name)| crate::om::TypeDefinition {
+                offset,
+                name,
+                registry_tail: &[],
+            })
+            .collect::<Vec<_>>()
+    };
+    let index = |value| std::num::NonZeroU8::new(value).expect("one-based index");
+    let classes = declare(&[
+        "UGS::FF_SWEPT_PARMS",
+        "UGS::FF_RULED_PARMS",
+        "UGS::FF_BOUNDED_PLANE_PARMS",
+    ]);
+    assert_eq!(
+        skin_parameter_class(&classes, index(1)),
+        Some("UGS::FF_SWEPT_PARMS")
+    );
+    assert_eq!(
+        skin_parameter_class(&classes, index(2)),
+        Some("UGS::FF_RULED_PARMS")
+    );
+    assert_eq!(
+        skin_parameter_class(&classes, index(3)),
+        Some("UGS::FF_BOUNDED_PLANE_PARMS")
+    );
+    assert_eq!(skin_parameter_class(&classes, index(4)), None);
+
+    let repeated = declare(&["UGS::FF_SWEPT_PARMS", "UGS::FF_SWEPT_PARMS"]);
+    assert_eq!(skin_parameter_class(&repeated, index(1)), None);
+    assert_eq!(skin_parameter_class(&repeated, index(2)), None);
+}
+
+#[test]
+fn skin_record_names_its_parameter_class_by_operation() {
+    let part = crate::test_support::test_om::composed_feature_history_payload_with_classes(
+        &[
+            (&[0xff; 4], "SKIN", vec![3, 0, 0, 1, 0]),
+            (&[0xff; 4], "SKIN", vec![4, 0, 0, 1, 0]),
+            (&[0xff; 4], "SKIN", vec![5, 0, 0, 1, 0]),
+            (&[0xff; 4], "SKIN", vec![9, 0, 0, 1, 0]),
+            (&[0xff; 4], "SKIN", vec![3, 0, 0, 0, 0]),
+        ],
+        &[
+            "UGS::FF_SWEPT_PARMS",
+            "UGS::FF_RULED_PARMS",
+            "UGS::FF_BOUNDED_PLANE_PARMS",
+        ],
+        &[],
+    );
+    let file =
+        crate::test_support::test_prt::prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", part)]);
+    let container = crate::container::scan_bytes(file).expect("synthetic SKIN container");
+    let labels = feature_operation_labels(&container).expect("SKIN labels");
+    let classes = feature_skin_parameter_classes(&container).expect("SKIN classes");
+    assert_eq!(
+        classes.into_iter().collect::<Vec<_>>(),
+        [
+            (labels[0].id.clone(), "UGS::FF_SWEPT_PARMS".to_owned()),
+            (labels[1].id.clone(), "UGS::FF_RULED_PARMS".to_owned()),
+            (
+                labels[2].id.clone(),
+                "UGS::FF_BOUNDED_PLANE_PARMS".to_owned(),
+            ),
+        ]
+    );
 }

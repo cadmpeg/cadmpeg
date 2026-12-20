@@ -285,7 +285,7 @@ impl Serialize for DesignVisualToken {
 impl TryFrom<String> for DesignVisualToken {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        crate::design::presentation::visual_token(&value)
+        crate::records::presentation::visual_token(&value)
             .ok_or("visual_guid must be a complete visual token")?;
         cadmpeg_ir::ids::IdentityKey::try_new(value)
             .map(Self)

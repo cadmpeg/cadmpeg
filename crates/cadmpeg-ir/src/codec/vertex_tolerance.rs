@@ -8,7 +8,10 @@
 //! allowance states its `tolerance` as its largest distance from the
 //! positions compared with it. Only records the decoder read are measured: a
 //! record whose annotations mark it computed (any exactness but byte-exact,
-//! other than its `tolerance`) is not. A vertex is left as stored where a
+//! other than its `tolerance`) is not. A derived unit direction of a solved
+//! carrier's frame or a derived edge parameter range states a kernel
+//! convention the decoder converted on a record it read, and leaves the
+//! record measured. A vertex is left as stored where a
 //! missing position lies more than twice as far from it as the carrier
 //! itself does, or where that carrier distance cannot be measured: there a
 //! range is off, not the vertex.
@@ -58,7 +61,8 @@ use crate::scalar::PositiveLength;
 use crate::topology::{IncreasingParameterInterval, Vertex};
 use crate::validate::design::resolved::visit::StateView;
 use crate::validate::geometry_consistency::{
-    pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons, VertexComparison,
+    compared_chunks, pcurve_image_comparisons, ComparedCarrier, CurveEndComparisons,
+    VertexComparison,
 };
 use crate::validate::process::evaluations::visit_resolved_states;
 use crate::CadIr;
@@ -112,23 +116,47 @@ fn widen_measuring(
     policy: &DecodePolicy,
     measured: Measured,
 ) -> Vec<LossNote> {
+    widen_on(
+        ir,
+        annotations,
+        policy,
+        measured,
+        cadmpeg_core::parallelism(),
+    )
+}
+
+fn widen_on(
+    ir: &mut CadIr,
+    annotations: &mut Annotations,
+    policy: &DecodePolicy,
+    measured: Measured,
+    workers: usize,
+) -> Vec<LossNote> {
     let arena = DecodeArena::new();
     let read = |key: &str| !computed(annotations, key);
-    let mut stored = HashMap::new();
     let measured = DecodeContext::from_root_bytes_limit(&[], &arena, policy)
         .map_err(CodecError::from)
         .and_then(|(ctx, _)| {
-            let mut distances = CarrierDistances::default();
-            let first = measure(&ctx, ir, &read, &mut distances)?;
-            let current = settle(ir.geometry.vertices.len(), first, |widened| {
-                raise(&mut ir.geometry, widened, &mut stored);
-                measure(&ctx, ir, &read, &mut distances)
-            })?;
+            let current = settle_whole(&ctx, ir, &read, workers)?;
             let mut states = StateWidening::new(&current.widened, measured);
-            let stopped = visit_resolved_states(&ctx, ir, &mut |state| {
-                states.measure(&ctx, ir, &read, &state)
-            })
-            .err();
+            let parallel = workers > 1
+                && !cfg!(target_arch = "wasm32")
+                && ir.design.evaluations.len() + ir.process.states.len() > 1;
+            let stopped = if parallel
+                && ctx
+                    .try_transaction(&DecodeArena::new(), |local| {
+                        states.measure_batches(local, ir, annotations, workers)
+                    })
+                    .is_ok()
+            {
+                None
+            } else {
+                states = StateWidening::new(&current.widened, measured);
+                visit_resolved_states(&ctx, ir, &mut |state| {
+                    states.measure(&ctx, ir, &read, &state, workers)
+                })
+                .err()
+            };
             let unresolved = unresolved(ir, |id| {
                 states.measured_states.contains(id) || states.unsettled.contains(id)
             });
@@ -142,11 +170,6 @@ fn widen_measuring(
     let (current, deltas, stopped, unresolved, unsettled) = match measured {
         Ok(measured) => measured,
         Err(error) => {
-            for vertex in &mut ir.geometry.vertices {
-                if let Some(&tolerance) = stored.get(vertex.id.as_str()) {
-                    vertex.tolerance = tolerance;
-                }
-            }
             return vec![DecodeLossCode::VertexToleranceUnmeasured.note(format!(
                 "the decode wrapper's vertex tolerance pass stopped ({error}), so it widened no \
                  vertex tolerance"
@@ -176,12 +199,7 @@ fn widen_measuring(
             continue;
         };
         builder.derived_field(&vertex.id, TOLERANCE);
-        let before = stored
-            .get(vertex.id.as_str())
-            .copied()
-            .unwrap_or(vertex.tolerance)
-            .unwrap_or(linear)
-            .get();
+        let before = vertex.tolerance.unwrap_or(linear).get();
         vertex.tolerance = Some(tolerance);
         largest = largest.max(tolerance.get() - before);
         widened.push(vertex.id.as_str().to_owned());
@@ -288,6 +306,37 @@ struct StateWidening<'w> {
     widened: Vec<DeltaWidening>,
 }
 
+/// A comparison region detached before the forest walk undoes its delta.
+struct PendingState {
+    alone: CadIr,
+    excluded: HashSet<String, FastBuildHasher>,
+    sources: HashMap<String, String, FastBuildHasher>,
+    bases: Vec<usize>,
+    changed: Option<BTreeSet<String>>,
+}
+
+impl PendingState {
+    fn run(&self, ctx: &DecodeContext<'_>, workers: usize) -> Result<Settled, ResourceLimit> {
+        let read = |id: &str| !self.excluded.contains(id);
+        let Some(changed) = &self.changed else {
+            return settle_whole(ctx, &self.alone, &read, workers);
+        };
+        let mut widened = measure(
+            ctx,
+            &ModelIndex::new_model_only(&self.alone),
+            &BTreeMap::new(),
+            &read,
+            &mut CarrierDistances::default(),
+            workers,
+        )?;
+        widened.retain(|id, _| changed.contains(id));
+        Ok(Settled {
+            settled: widened.is_empty(),
+            widened,
+        })
+    }
+}
+
 impl<'w> StateWidening<'w> {
     fn new(current: &'w BTreeMap<String, f64>, measured: Measured) -> Self {
         Self {
@@ -298,6 +347,152 @@ impl<'w> StateWidening<'w> {
             unsettled: BTreeSet::new(),
             widened: Vec::new(),
         }
+    }
+
+    /// Resolve deltas once in forest order. Measure independent roots and
+    /// successive regions together, assuming that pending bases settle.
+    /// A region that needs adjacent records must resume on the live walk,
+    /// so discard the transaction and let the serial visitor expand it.
+    fn measure_batches(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+        annotations: &Annotations,
+        workers: usize,
+    ) -> Result<(), ()> {
+        let mut jobs = Vec::new();
+        let mut pending = Vec::new();
+        let mut records = 0;
+        let mut retry = false;
+        visit_resolved_states(ctx, ir, &mut |state| {
+            if retry {
+                return Ok(());
+            }
+            let base = state.bases().next().is_some_and(|base| {
+                self.measured_states.contains(base) || pending.iter().any(|id| id == base)
+            });
+            let changed = match (self.measured, base) {
+                (Measured::Region, true) => state.changed_vertices(ctx)?,
+                _ => None,
+            };
+            let (topology, changed) = match changed {
+                Some(ids) => match state.compared(ctx, &ids)? {
+                    Some(region) => (region, Some(ids.into_iter().map(str::to_owned).collect())),
+                    None => (state.whole(), None),
+                },
+                None => (state.whole(), None),
+            };
+            let alone = self.alone(ir, &state, topology);
+            let mut excluded = HashSet::default();
+            let mut sources = HashMap::default();
+            let geometry = &alone.geometry;
+            if !annotations.exactness().is_empty() {
+                for id in geometry.identities() {
+                    let blocked = match state.source(id) {
+                        Some(holder) => computed(annotations, &format!("{holder} {id}")),
+                        None => computed(annotations, id),
+                    };
+                    if blocked {
+                        excluded.insert(id.to_owned());
+                    }
+                }
+            }
+            for vertex in &geometry.vertices {
+                let id = vertex.id.as_str();
+                if let Some(holder) = state.source(id) {
+                    sources.insert(id.to_owned(), holder.to_owned());
+                }
+            }
+            records += geometry.edges.len() + geometry.coedges.len() + geometry.vertices.len();
+            jobs.push(PendingState {
+                alone,
+                excluded,
+                sources,
+                bases: state.pending_bases(&pending),
+                changed,
+            });
+            pending.push(state.holder.to_owned());
+            if jobs.len() >= workers || records >= 32768 {
+                retry = !self.commit_batch(ctx, workers, &pending, &mut jobs)?;
+                pending.clear();
+                records = 0;
+            }
+            Ok(())
+        })
+        .map_err(|_| ())?;
+        if retry
+            || !self
+                .commit_batch(ctx, workers, &pending, &mut jobs)
+                .map_err(|_| ())?
+        {
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn commit_batch(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        workers: usize,
+        pending: &[String],
+        jobs: &mut Vec<PendingState>,
+    ) -> Result<bool, ResourceLimit> {
+        let mut forks = if jobs.len() > 1 {
+            ctx.fork_each(workers, jobs, |local, job| job.run(local, 1).ok())
+        } else {
+            Vec::new()
+        }
+        .into_iter();
+        let mut serial = false;
+        for (holder, mut job) in pending.iter().zip(jobs.drain(..)) {
+            let mut stale = false;
+            if !job.bases.is_empty() && !self.by_state.is_empty() {
+                for vertex in &mut job.alone.geometry.vertices {
+                    let id = vertex.id.as_str();
+                    let source = job.sources.get(id);
+                    if source == Some(holder) {
+                        continue;
+                    }
+                    let Some(raised) = self.by_state.get(id) else {
+                        continue;
+                    };
+                    for &at in &job.bases {
+                        if let Some((_, tolerance)) =
+                            raised.iter().find(|(base, _)| base == &pending[at])
+                        {
+                            stale |= vertex.tolerance != Some(*tolerance);
+                            vertex.tolerance = Some(*tolerance);
+                            break;
+                        }
+                        if source == Some(&pending[at]) {
+                            break;
+                        }
+                    }
+                }
+            }
+            let settled = match forks.next() {
+                Some(fork) if !serial && !stale && ctx.commit_fork(&fork) => fork.value,
+                _ => {
+                    serial |= !stale;
+                    job.run(ctx, workers)?
+                }
+            };
+            if !settled.settled {
+                return Ok(false);
+            }
+            self.record(
+                holder,
+                &job.alone.tolerances,
+                job.alone.geometry,
+                &settled,
+                |id| {
+                    job.sources
+                        .get(id)
+                        .map_or_else(|| id.to_owned(), |source| format!("{source} {id}"))
+                },
+            );
+        }
+        Ok(true)
     }
 
     /// The tolerance that the vertex `id`, which the delta of `source` holds
@@ -336,6 +531,7 @@ impl<'w> StateWidening<'w> {
         ir: &CadIr,
         read: &dyn Fn(&str) -> bool,
         state: &StateView<'_, '_>,
+        workers: usize,
     ) -> Result<(), ResourceLimit> {
         let key = |id: &str| match state.source(id) {
             Some(holder) => format!("{holder} {id}"),
@@ -351,20 +547,32 @@ impl<'w> StateWidening<'w> {
             _ => None,
         };
         let measured = match changed {
-            Some(vertices) => self.measure_changed(ctx, ir, &read, state, vertices)?,
+            Some(vertices) => self.measure_changed(ctx, ir, &read, state, vertices, workers)?,
             None => None,
         };
-        let Some((geometry, settled, stored)) = (match measured {
+        let Some((geometry, settled)) = (match measured {
             Some(measured) => Some(measured),
-            None => self.measure_whole(ctx, ir, &read, state)?,
+            None => self.measure_whole(ctx, ir, &read, state, workers)?,
         }) else {
             self.measured_states.insert(state.holder.to_owned());
             return Ok(());
         };
+        self.record(state.holder, &ir.tolerances, geometry, &settled, key);
+        Ok(())
+    }
+
+    fn record(
+        &mut self,
+        holder: &str,
+        tolerances: &crate::units::Tolerances,
+        geometry: Topology,
+        settled: &Settled,
+        key: impl Fn(&str) -> String,
+    ) {
         if settled.settled {
-            self.measured_states.insert(state.holder.to_owned());
+            self.measured_states.insert(holder.to_owned());
         } else {
-            self.unsettled.insert(state.holder.to_owned());
+            self.unsettled.insert(holder.to_owned());
         }
         for vertex in geometry.vertices {
             let Some(tolerance) = settled
@@ -375,18 +583,13 @@ impl<'w> StateWidening<'w> {
             else {
                 continue;
             };
-            let before = stored
-                .get(vertex.id.as_str())
-                .copied()
-                .unwrap_or(vertex.tolerance)
-                .unwrap_or(ir.tolerances.linear)
-                .get();
+            let before = vertex.tolerance.unwrap_or(tolerances.linear).get();
             self.by_state
                 .entry(vertex.id.as_str().to_owned())
                 .or_default()
-                .push((state.holder.to_owned(), tolerance));
+                .push((holder.to_owned(), tolerance));
             self.widened.push(DeltaWidening {
-                holder: state.holder.to_owned(),
+                holder: holder.to_owned(),
                 source: key(vertex.id.as_str()),
                 vertex: Vertex {
                     tolerance: Some(tolerance),
@@ -395,7 +598,6 @@ impl<'w> StateWidening<'w> {
                 increase: tolerance.get() - before,
             });
         }
-        Ok(())
     }
 
     /// Measures every record of the state; `None` where it holds no vertex.
@@ -405,19 +607,14 @@ impl<'w> StateWidening<'w> {
         ir: &CadIr,
         read: &dyn Fn(&str) -> bool,
         state: &StateView<'_, '_>,
+        workers: usize,
     ) -> Result<Option<StateMeasure>, ResourceLimit> {
-        let mut alone = self.alone(ir, state, state.whole());
+        let alone = self.alone(ir, state, state.whole());
         if alone.geometry.vertices.is_empty() {
             return Ok(None);
         }
-        let mut stored = HashMap::new();
-        let mut distances = CarrierDistances::default();
-        let first = measure(ctx, &alone, read, &mut distances)?;
-        let settled = settle(alone.geometry.vertices.len(), first, |widened| {
-            raise(&mut alone.geometry, widened, &mut stored);
-            measure(ctx, &alone, read, &mut distances)
-        })?;
-        Ok(Some((alone.geometry, settled, stored)))
+        let settled = settle_whole(ctx, &alone, read, workers)?;
+        Ok(Some((alone.geometry, settled)))
     }
 
     /// Measures the comparisons ending at `vertices`, the vertices whose
@@ -433,14 +630,14 @@ impl<'w> StateWidening<'w> {
         read: &dyn Fn(&str) -> bool,
         state: &StateView<'_, 'a>,
         mut vertices: BTreeSet<&'a str>,
+        workers: usize,
     ) -> Result<Option<StateMeasure>, ResourceLimit> {
-        let mut stored = HashMap::new();
         if vertices.is_empty() {
             let settled = Settled {
                 widened: BTreeMap::new(),
                 settled: true,
             };
-            return Ok(Some((Topology::default(), settled, stored)));
+            return Ok(Some((Topology::default(), settled)));
         }
         let mut geometry = Topology::default();
         let mut measure_at = |vertices: &BTreeSet<&'a str>,
@@ -449,9 +646,16 @@ impl<'w> StateWidening<'w> {
             let Some(topology) = state.compared(ctx, vertices)? else {
                 return Ok(None);
             };
-            let mut alone = self.alone(ir, state, topology);
-            raise(&mut alone.geometry, widened, &mut stored);
-            let mut measured = measure(ctx, &alone, read, &mut CarrierDistances::default())?;
+            let alone = self.alone(ir, state, topology);
+            let index = ModelIndex::new_model_only(&alone);
+            let mut measured = measure(
+                ctx,
+                &index,
+                widened,
+                read,
+                &mut CarrierDistances::default(),
+                workers,
+            )?;
             measured.retain(|vertex, _| vertices.contains(vertex.as_str()));
             geometry = alone.geometry;
             Ok(Some(measured))
@@ -472,7 +676,7 @@ impl<'w> StateWidening<'w> {
             unreadable = measured.is_none();
             Ok(measured.unwrap_or_default())
         })?;
-        Ok((!unreadable).then_some((geometry, settled, stored)))
+        Ok((!unreadable).then_some((geometry, settled)))
     }
 
     /// `topology` as the geometry of a document of its own, each vertex at
@@ -492,10 +696,8 @@ impl<'w> StateWidening<'w> {
     }
 }
 
-/// A measured resolved state: its measured geometry at the widened
-/// tolerances, what settling stated, and the tolerance each raised vertex
-/// held before.
-type StateMeasure = (Topology, Settled, HashMap<String, Option<PositiveLength>>);
+/// The geometry with inherited tolerances, and its own widenings.
+type StateMeasure = (Topology, Settled);
 
 /// The tolerances that measuring one geometry until a measure widens none
 /// states.
@@ -546,27 +748,18 @@ fn settle(
     }
 }
 
-/// Raises the tolerance of each vertex of `geometry` that `widened` holds to
-/// its widened value, and keeps in `stored` the tolerance each raised vertex
-/// held before its first raise.
-fn raise(
-    geometry: &mut Topology,
-    widened: &BTreeMap<String, f64>,
-    stored: &mut HashMap<String, Option<PositiveLength>>,
-) {
-    for vertex in &mut geometry.vertices {
-        let Some(tolerance) = widened
-            .get(vertex.id.as_str())
-            .copied()
-            .and_then(PositiveLength::new)
-        else {
-            continue;
-        };
-        stored
-            .entry(vertex.id.as_str().to_owned())
-            .or_insert(vertex.tolerance);
-        vertex.tolerance = Some(tolerance);
-    }
+fn settle_whole(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    read: &dyn Fn(&str) -> bool,
+    workers: usize,
+) -> Result<Settled, ResourceLimit> {
+    let index = ModelIndex::new_model_only(ir);
+    let mut distances = CarrierDistances::default();
+    let mut run = |widened: &BTreeMap<String, f64>| {
+        measure(ctx, &index, widened, read, &mut distances, workers)
+    };
+    settle(ir.geometry.vertices.len(), run(&BTreeMap::new())?, run)
 }
 
 /// States `vertex` in the delta of the evaluation or process state `holder`:
@@ -610,14 +803,38 @@ fn write_into_delta(ir: &mut CadIr, holder: &str, vertex: Vertex) -> Option<(Ann
 /// The annotated field of a vertex's tolerance.
 const TOLERANCE: FieldName = FieldName::from_static("tolerance");
 
-/// Whether the annotations mark the record computed rather than read.
+/// The fields whose `derived` mark states a kernel convention the decoder
+/// converted on a record it read: a unit direction of a solved carrier's
+/// frame, which a decoder normalizes from the vector it reads, and an edge's
+/// parameter range, which a decoder maps onto the carrier's parameterization.
+/// Neither moves a position the carrier evaluates, and a range that is off
+/// is the carrier-distance case, which leaves the vertex as stored.
+const CONVERTED: [&str; 7] = [
+    "geometry.value.direction",
+    "geometry.value.axis",
+    "geometry.value.ref_direction",
+    "geometry.value.major_direction",
+    "geometry.value.normal",
+    "geometry.value.u_axis",
+    "carrier.param_range",
+];
+
+/// Whether the annotations mark the record computed rather than read: the
+/// record is not byte-exact, or a field other than its `tolerance` is not,
+/// other than a [`CONVERTED`] field that is derived.
 fn computed(annotations: &Annotations, id: &str) -> bool {
     annotations.exactness().get(id).is_some_and(|note| {
         note.entity() != Exactness::ByteExact
             || note
                 .fields()
                 .iter()
-                .any(|(field, exactness)| *field != TOLERANCE && *exactness != Exactness::ByteExact)
+                .any(|(field, exactness)| match exactness {
+                    Exactness::ByteExact => false,
+                    Exactness::Derived => {
+                        *field != TOLERANCE && !CONVERTED.contains(&field.as_str())
+                    }
+                    Exactness::Inferred | Exactness::Unknown => *field != TOLERANCE,
+                })
     })
 }
 
@@ -646,13 +863,15 @@ impl From<ComparedCarrier<'_>> for CarrierAddress {
 /// The tolerance each vertex of `ir`'s geometry states after one measure,
 /// for the vertices it widens, measuring only between the records `read`
 /// admits. `distances` holds the distances of earlier measures of `ir`.
-fn measure(
+fn measure<'ir>(
     ctx: &DecodeContext<'_>,
-    ir: &CadIr,
+    index: &ModelIndex<'ir>,
+    widened: &BTreeMap<String, f64>,
     read: &dyn Fn(&str) -> bool,
     distances: &mut CarrierDistances,
+    workers: usize,
 ) -> Result<BTreeMap<String, f64>, ResourceLimit> {
-    let index = ModelIndex::new_model_only(ir);
+    let ir = index.ir();
     // Each vertex read from the source, with its position.
     let mut vertices: HashMap<&str, Point3, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(ir.geometry.vertices.len(), FastBuildHasher::default());
@@ -666,22 +885,12 @@ fn measure(
                 Some((vertex.id.as_str(), *position))
             }),
     );
-    let mut comparisons: Vec<VertexComparison<'_>> = Vec::new();
-    let curve_ends = CurveEndComparisons::new(&index);
-    for edge in &ir.geometry.edges {
-        comparisons.extend(curve_ends.edge(ctx, edge)?);
-    }
-    for coedge in &ir.geometry.coedges {
-        comparisons.extend(curve_ends.coedge(ctx, coedge)?);
-    }
-    pcurve_image_comparisons(ctx, &index, &ModelEvaluationPass::new(), |comparison| {
-        comparisons.push(comparison);
-    })?;
+    let curve_ends = CurveEndComparisons::new(index, widened);
     let mut largest: BTreeMap<&str, f64> = BTreeMap::new();
     let mut misses: BTreeMap<&str, Vec<(f64, ComparedCarrier<'_>)>> = BTreeMap::new();
-    for comparison in &comparisons {
-        if !read(comparison.subject) || !comparison.records.iter().all(|record| read(record)) {
-            continue;
+    let mut collect = |comparison: VertexComparison<'ir>| {
+        if !read(comparison.subject) || !comparison.records.iter().all(read) {
+            return;
         }
         for end in &comparison.ends {
             if !vertices.contains_key(end.vertex) || !end.distance.is_finite() {
@@ -696,36 +905,98 @@ fn measure(
                     .push((end.distance, comparison.carrier));
             }
         }
-    }
+    };
+    compared_chunks(
+        ctx,
+        workers,
+        &ir.geometry.edges,
+        256,
+        |ctx, edges, found| {
+            for edge in edges {
+                found.extend(curve_ends.edge(ctx, edge)?);
+            }
+            Ok::<_, ResourceLimit>(())
+        },
+        |found| found.into_iter().for_each(&mut collect),
+    )?;
+    compared_chunks(
+        ctx,
+        workers,
+        &ir.geometry.coedges,
+        256,
+        |ctx, coedges, found| {
+            for coedge in coedges {
+                found.extend(curve_ends.coedge(ctx, coedge)?);
+            }
+            Ok::<_, ResourceLimit>(())
+        },
+        |found| found.into_iter().for_each(&mut collect),
+    )?;
+    pcurve_image_comparisons(
+        ctx,
+        index,
+        &ModelEvaluationPass::new(),
+        widened,
+        workers,
+        collect,
+    )?;
+
     let mut tolerances = BTreeMap::new();
-    'vertices: for (vertex, misses) in misses {
-        let Some(&position) = vertices.get(vertex) else {
-            continue;
-        };
-        let known = distances.0.entry(vertex.to_owned()).or_default();
-        for &(distance, carrier) in &misses {
-            let address = CarrierAddress::from(carrier);
-            let carrier = match known.iter().find(|(seen, _)| *seen == address) {
-                Some(&(_, measure)) => measure,
-                None => {
-                    let measure = match carrier {
-                        ComparedCarrier::Curve(curve) => curve_distance(ctx, curve, position)?,
-                        ComparedCarrier::Surface(surface) => {
-                            surface_distance(ctx, surface, position)?
+    let misses: Vec<_> = misses
+        .into_iter()
+        .map(|(vertex, missed)| {
+            (
+                vertex,
+                missed,
+                distances.0.remove(vertex).unwrap_or_default(),
+            )
+        })
+        .collect();
+    compared_chunks(
+        ctx,
+        workers,
+        &misses,
+        16,
+        |ctx, chunk, found| {
+            for (vertex, missed, cached) in chunk {
+                let position = vertices[vertex];
+                let mut known = cached.clone();
+                let mut near = true;
+                for &(distance, carrier) in missed {
+                    let address = CarrierAddress::from(carrier);
+                    let carrier = match known.iter().find(|(seen, _)| *seen == address) {
+                        Some(&(_, measure)) => measure,
+                        None => {
+                            let measure = match carrier {
+                                ComparedCarrier::Curve(curve) => {
+                                    curve_distance(ctx, curve, position)?
+                                }
+                                ComparedCarrier::Surface(surface) => {
+                                    surface_distance(ctx, surface, position)?
+                                }
+                            };
+                            known.push((address, measure));
+                            measure
                         }
                     };
-                    known.push((address, measure));
-                    measure
+                    if carrier.is_none_or(|carrier| distance > CARRIER_DISTANCE_FACTOR * carrier) {
+                        near = false;
+                        break;
+                    }
                 }
-            };
-            if carrier.is_none_or(|carrier| distance > CARRIER_DISTANCE_FACTOR * carrier) {
-                continue 'vertices;
+                found.push((*vertex, known, near));
             }
-        }
-        if let Some(&tolerance) = largest.get(vertex) {
-            tolerances.insert(vertex.to_owned(), tolerance);
-        }
-    }
+            Ok::<_, ResourceLimit>(())
+        },
+        |found| {
+            for (vertex, known, near) in found {
+                distances.0.insert(vertex.to_owned(), known);
+                if near {
+                    tolerances.insert(vertex.to_owned(), largest[vertex]);
+                }
+            }
+        },
+    )?;
     Ok(tolerances)
 }
 
@@ -871,3 +1142,67 @@ fn line_distance(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    use crate::validate::design::fixture::{document, id};
+
+    #[test]
+    fn ordered_widening_preserves_refusals_and_inherited_tolerances() {
+        let mut ir = document();
+        let mut moved = ir.geometry.points[0].clone();
+        let p = moved.position().get();
+        moved.set_position(
+            crate::units::FinitePoint3::new(Point3::new(p.x - 0.02, p.y - 0.02, p.z - 0.02))
+                .unwrap(),
+        );
+        let root = ir.design.evaluations[0].clone();
+        ir.design.evaluations = (0..6)
+            .map(|i| {
+                let mut state = root.clone();
+                state.id = id("evaluation", &format!("state-{i}"));
+                let content = state.content.as_mut().unwrap();
+                content.delta.records.points = vec![moved.clone()];
+                if i % 2 == 1 {
+                    content.base = crate::design::evaluation::StateBase::Evaluation(id(
+                        "evaluation",
+                        &format!("state-{}", i - 1),
+                    ));
+                }
+                state
+            })
+            .collect();
+        let edges = ir.geometry.edges.clone();
+        for _ in 0..24 {
+            ir.geometry.edges.extend_from_slice(&edges);
+        }
+        let run = |workers, depth| {
+            let mut policy = DecodePolicy::default();
+            policy.limits.max_recursion_depth = depth;
+            let mut annotations = Annotations::default();
+            let mut model = ir.clone();
+            let losses = widen_on(
+                &mut model,
+                &mut annotations,
+                &policy,
+                Measured::Region,
+                workers,
+            );
+            (model, annotations, losses)
+        };
+        for depth in [0, 1, 256] {
+            let serial = run(1, depth);
+            assert_eq!(serial, run(4, depth));
+            let expected = if depth == 256 {
+                DecodeLossCode::VertexToleranceWidened
+            } else {
+                DecodeLossCode::VertexToleranceUnmeasured
+            };
+            assert!(serial
+                .2
+                .iter()
+                .any(|loss| loss.code == expected.note("").code));
+        }
+    }
+}

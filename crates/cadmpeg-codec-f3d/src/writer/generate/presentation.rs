@@ -10,11 +10,11 @@ use sha2::{Digest, Sha256};
 use crate::design::body::{
     BODY_MAP_CARRIER_BASE_TYPE_GUID, BODY_MAP_CARRIER_TYPE_GUID, BODY_MAP_CARRIER_TYPE_VERSION,
 };
-use crate::design::presentation::{
-    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
-};
 use crate::native::F3dNative;
 use crate::records::entity_header::{SegmentType, DESIGN_MODULE_BODY, DESIGN_MODULE_FUSION};
+use crate::records::presentation::{
+    BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION,
+};
 
 use super::attributes::{source_less_body_key, AttributeIndex};
 
@@ -595,19 +595,19 @@ mod tests {
             "f3d:generated/MetaStream.dat:design-type#0".into(),
             crate::records::entity_header::SegmentTypeData {
                 byte_offset: 0,
-                type_guid: crate::design::presentation::BROWSER_NODE_TYPE_GUID
+                type_guid: crate::records::presentation::BROWSER_NODE_TYPE_GUID
                     .to_owned()
                     .try_into()
                     .expect("type GUID"),
                 type_guid_offset: 0,
                 base_type_guid: crate::records::entity_header::BaseTypeGuid::Guid {
-                    value: crate::design::presentation::BROWSER_NODE_BASE_TYPE_GUID
+                    value: crate::records::presentation::BROWSER_NODE_BASE_TYPE_GUID
                         .to_owned()
                         .try_into()
                         .expect("base GUID"),
                     offset: 0,
                 },
-                version: crate::design::presentation::BROWSER_NODE_TYPE_VERSION,
+                version: crate::records::presentation::BROWSER_NODE_TYPE_VERSION,
                 version_offset: 0,
                 module: crate::records::entity_header::DESIGN_MODULE_FUSION.into(),
                 entities: crate::records::identity::ReferenceRun::located(
@@ -814,7 +814,7 @@ mod tests {
                 design_type
                     .type_guid
                     .as_str()
-                    .eq_ignore_ascii_case(crate::design::presentation::BROWSER_NODE_TYPE_GUID)
+                    .eq_ignore_ascii_case(crate::records::presentation::BROWSER_NODE_TYPE_GUID)
             })
             .expect("browser-node type registration");
         assert_eq!(node_type.entity_ids, [u64::from(node.record_index)]);

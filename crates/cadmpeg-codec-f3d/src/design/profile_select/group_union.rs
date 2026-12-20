@@ -32,8 +32,8 @@ pub(super) fn remove_union_first_region(
     if further.len() < 2 {
         return None;
     }
-    let first = outer_without_holes(regions.get(group_start)?)?;
-    let mut remaining = union_outer_uses(further)?;
+    let first = trimmed_uses(regions.get(group_start)?)?;
+    let mut remaining = union_trimmed_uses(further)?;
     if remaining.len() != first.len() {
         return None;
     }
@@ -73,7 +73,7 @@ pub(super) fn further_regions_compose_first(
     if distinct.len() < 2 || first.is_empty() {
         return Ok(false);
     }
-    let Some(remaining) = union_outer_uses(&distinct) else {
+    let Some(remaining) = union_trimmed_uses(&distinct) else {
         return Ok(false);
     };
     if remaining.is_empty()
@@ -135,13 +135,13 @@ pub(super) fn further_loop_regions_compose_first(
     summed == expected
 }
 
-/// The directed outer intervals of `regions` that remain after opposite uses
-/// of the same curve interval cancel. `None` when a region has holes.
-fn union_outer_uses(regions: &[SketchProfileRegion]) -> Option<Vec<&SketchProfileBoundaryUse>> {
+/// The directed boundary intervals (outer and hole boundaries) of `regions`
+/// that remain after opposite uses of the same curve interval cancel. `None`
+/// when any region is not a trimmed boundary region.
+fn union_trimmed_uses(regions: &[SketchProfileRegion]) -> Option<Vec<&SketchProfileBoundaryUse>> {
     let mut remaining: Vec<&SketchProfileBoundaryUse> = Vec::new();
     for region in regions {
-        let outer = outer_without_holes(region)?;
-        for use_ in outer {
+        for use_ in trimmed_uses(region)? {
             if let Some(opposite) = remaining.iter().position(|other| {
                 other.entity == use_.entity
                     && other.parameter_range == use_.parameter_range
@@ -156,13 +156,18 @@ fn union_outer_uses(regions: &[SketchProfileRegion]) -> Option<Vec<&SketchProfil
     Some(remaining)
 }
 
-fn outer_without_holes(region: &SketchProfileRegion) -> Option<&[SketchProfileBoundaryUse]> {
+fn trimmed_uses(region: &SketchProfileRegion) -> Option<Vec<&SketchProfileBoundaryUse>> {
     match region {
         SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,
-        } if hole_boundaries.is_empty() => Some(outer_boundary),
-        _ => None,
+        } => Some(
+            outer_boundary
+                .iter()
+                .chain(hole_boundaries.iter().flatten())
+                .collect(),
+        ),
+        SketchProfileRegion::Loops { .. } => None,
     }
 }
 

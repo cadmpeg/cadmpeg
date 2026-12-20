@@ -125,7 +125,7 @@ struct Held<'a> {
 /// construction rules, and the rules of the feature vocabulary.
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
-    records: std::rc::Rc<records::DesignRecords<'a>>,
+    records: std::sync::Arc<records::DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
@@ -146,7 +146,13 @@ pub(super) fn check_design<'a>(
     containers::check_containers(records, findings);
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
     evaluations::check_current_geometry(records, findings);
-    resolved::check_resolved_states(ctx, records, ids, cadmpeg_core::parallelism(), findings)?;
+    resolved::check_resolved_states(
+        ctx,
+        records,
+        ids,
+        cadmpeg_core::parallelism().min(4),
+        findings,
+    )?;
     configurations::check_configurations(records, findings);
     ops::check_operations(records, findings);
     overrides::check(records, findings);

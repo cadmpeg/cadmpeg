@@ -143,9 +143,11 @@ fn a_face_subset_of_a_brep_array_binds_its_faces() {
     assert_eq!(faces(&crate::test_support::decode(&written)), 6);
 }
 
-/// A generated mesh binds face materials while the stored display mesh is omitted.
+/// A mesh from the document binds the material of each face that a triangle
+/// group names to that group's triangles, in a `materialBind` subset; the
+/// group's face identity stays a loss.
 #[test]
-fn a_generated_mesh_binds_face_materials() {
+fn a_face_named_by_a_triangle_group_binds_its_material_to_the_group() {
     use cadmpeg_ir::tessellation::TessellationTriangleGroup;
     let text = std::fs::read_to_string(format!(
         "{}/tests/golden/fixtures/brep_array_box.usda",
@@ -183,14 +185,28 @@ fn a_generated_mesh_binds_face_materials() {
         .with_triangle_groups(groups)
         .expect("a partition");
     let (written, report) = encode(&ir);
-    // The BrepArray before the mesh has face subsets of the same names.
+    // The mesh's subsets: the BrepArray before it has face subsets of the same names.
     let mesh_prim = &written[written.find("def Mesh").expect("the mesh")..];
-    assert!(mesh_prim.contains("def GeomSubset \"Other\""));
-    assert!(mesh_prim.contains("def GeomSubset \"Box_face_1_material\""));
+    let indices = |name: &str| -> Vec<u32> {
+        let at = mesh_prim
+            .find(&format!("def GeomSubset \"{name}\""))
+            .unwrap_or_else(|| panic!("no {name} subset:\n{written}"));
+        let rest = &mesh_prim[at..];
+        let body = &rest[rest.find("int[] indices = [").unwrap() + 17..];
+        body[..body.find(']').unwrap()]
+            .split(',')
+            .filter_map(|value| value.trim().parse().ok())
+            .collect()
+    };
+    assert_eq!(indices("Other"), (0..half).collect::<Vec<_>>());
+    assert_eq!(
+        indices("Box_face_1_material"),
+        (half..count).collect::<Vec<_>>()
+    );
     assert!(report
         .losses
         .iter()
-        .any(|loss| loss.code == crate::loss::UsdLossCode::ExportDisplayMeshNotWritten.kind()));
+        .any(|loss| loss.code == crate::loss::UsdLossCode::ExportGroupFaceNotWritten.kind()));
 }
 
 /// A material bound to a `NurbsPatch` binds to its occurrence.

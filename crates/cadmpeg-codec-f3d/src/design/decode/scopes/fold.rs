@@ -3,9 +3,9 @@ use super::sheet_metal_rule::{
     linked_settings_rule, local, rule_values, typed, Types, SETTINGS_GUID, UNFOLD_GUID,
 };
 use crate::bytes::lp_utf16_bounded;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::layout::sheet_metal_fold_scope_prefix as prefix;
 use crate::layout::sheet_metal_unfold_refold_group as group_layout;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };

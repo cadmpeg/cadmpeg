@@ -15,6 +15,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::Revolve;
+use cadmpeg_ir::design::options::LoopNesting;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
@@ -109,8 +110,8 @@ pub(super) fn plan<'a>(
         preceding,
         region: ProfileRegion { loops, open_curve },
         linear,
-    } = rows.profiled(&revolve.profile)?;
-    if revolve.loops.is_some() || revolve.fit.is_some() {
+    } = rows.profiled(&revolve.profile, revolve.loops)?;
+    if !matches!(revolve.loops, None | Some(LoopNesting::EveryLevel)) || revolve.fit.is_some() {
         return Err("its profile states a loop nesting or a fit, which the writer does not write");
     }
     let construction = revolve.axis.as_ref().ok_or("its axis is not established")?;

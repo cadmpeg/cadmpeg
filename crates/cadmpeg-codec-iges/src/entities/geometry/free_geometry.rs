@@ -54,6 +54,7 @@ pub(super) fn retain_independent(
             .get(id)
             .and_then(|edge| edge.curve())
             .and_then(|curve| sequences.curve(curve))
+            .filter(|sequence| !sequences.is_consumed_dependency(*sequence))
             .and_then(|sequence| entries.get(&sequence))
             .is_some_and(|entry| {
                 !matches!(

@@ -21,7 +21,9 @@ use crate::loss::IgesLossCode;
 use crate::writer::Synthesis;
 
 /// One loss for each written body whose name a Type 406 Form 15 cannot
-/// state, for each body whose colour the entities of its faces do not state,
+/// state, for each named face that a Type 143 or 144 writes or whose name a
+/// Type 406 Form 15 cannot state, for each body whose colour the entities of
+/// its faces do not state,
 /// and for each other body and each face whose colour a written Directory
 /// entry states without its opacity.
 pub(in crate::writer) fn losses(
@@ -117,6 +119,35 @@ pub(in crate::writer) fn losses(
                 body.id
             )));
         }
+    }
+    let mut named_faces = BTreeMap::<&str, &str>::new();
+    for presented in synthesis.presented.values() {
+        let Some((face, name)) = presented
+            .face
+            .as_ref()
+            .and_then(|face| faces.get(face.as_str()).copied())
+            .and_then(|face| Some((face, face.name.as_deref()?)))
+        else {
+            continue;
+        };
+        let reason = if presented.body.is_some() {
+            "is not written, since the Type 143 or 144 that writes the face states the name of its sheet body"
+        } else if crate::writer::writable_name(name) {
+            continue;
+        } else {
+            "cannot be encoded as a Type 406 Form 15 name"
+        };
+        named_faces.entry(face.id.as_str()).or_insert(reason);
+    }
+    for (face, reason) in named_faces {
+        let name = faces
+            .get(face)
+            .and_then(|face| face.name.as_deref())
+            .unwrap_or_default();
+        losses.push(
+            IgesLossCode::WriterFaceNameNotRepresented
+                .note(format!("IGES face name {name:?} {reason}: {face}")),
+        );
     }
     for face in face_colors.iter().filter_map(|id| faces.get(id)) {
         if let Some(alpha) = opacity(face.color) {

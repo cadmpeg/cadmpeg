@@ -131,8 +131,13 @@ fn an_open_edge_just_beyond_the_allowance_keeps_the_feet_and_both_charges() {
         .expect("the edge is written with a range")
         .get();
     assert!(start.abs() < EPS_PARAMETER && (end - 10.0).abs() < EPS_PARAMETER);
-    // The charge is true: the output's own validation reports the edge.
-    assert_ne!(edge_errors(&decoded, 0), Vec::<String>::new());
+    // The charge is true: the output stores the vertex off its edge's end,
+    // and reading it back states that gap as the vertex's tolerance.
+    let tolerance = decoded.geometry.vertices[1]
+        .tolerance
+        .expect("the read-back vertex states its gap")
+        .get();
+    assert!((tolerance - 0.02).abs() < 1.0e-9, "{tolerance}");
 }
 
 #[test]

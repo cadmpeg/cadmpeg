@@ -2,22 +2,30 @@
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
 mod cam;
+mod classless_history;
 mod construction_order;
-mod scan;
 mod sheet_metal;
 
 mod assembly_replay;
 mod assumed_schema;
+mod blend_boundaries;
+mod blend_edge_geometry;
 mod component_mirrors;
+mod configuration_body;
 mod encode_sets;
 mod extrude_direction;
+mod extrude_start_block;
+mod extrude_start_offset;
+mod extrude_to_vertex;
 mod extrusion_block_74;
 mod mesh_bodies;
 mod native_skeleton;
 mod part_tolerances;
+mod projection_audit;
 mod root_definition;
 mod saved_cadir;
 mod scalar_relation_values;
+mod sketch_helpers;
 mod sketch_parabola;
 mod sweep_path_section;
 mod swift_nominal;
@@ -927,6 +935,8 @@ fn reused_tag_conflict_withholds_the_persistent_join() {
         loss_codes(&conflicted)
     );
 }
+
+mod parameter_display_values;
 
 mod principal_plane_frames;
 
