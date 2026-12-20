@@ -443,7 +443,11 @@ current levels require those matrices and representative fixtures.
   first knot remains part of the conversion even for code one. Arc scans
   charge the work budget.
   Unknown arc numbers, missing representations, repeated entries, and
-  out-of-span values leave the binding unresolved. Paired analytic line/plane-jet supports use
+  out-of-span values leave the binding unresolved. A bound that does not
+  name the loop occurrence pcurve leaves that occurrence's parameter
+  direction unresolved and does not reject the graph. An entry that names
+  a reached pcurve with an unknown arc, a repeated entry, or an out-of-span
+  value rejects the graph. Paired analytic line/plane-jet supports use
   the line's full affine UV map and owning carrier chart for the physical
   circle branch; negative slopes and nonzero offsets remain intact.
 - E5 curve-support sides admit direct p-curves and finite acyclic chains of
@@ -826,7 +830,7 @@ E5 NURBS current-limit programs admit the identity parameterization with disable
 
 Complete E5 `0x00aa` and `0x00e7` NURBS cores retain their complete current-limit programs in `e5_nurbs_limit_programs`. Each entry keeps its physical offset, frame length, persistent record ID, complete class word and payload-relative trailer offset. Binary64 fields use raw integer bits. Unsupported affine and extrapolation controls remain stored without geometric admission. Equal persistent IDs at distinct physical offsets remain separate records.
 
-E5 curve supports retain complete mode-0, derived mode-1, affine mode-3 and sampled mode-5 programs in `e5_curve_supports`, indexed by physical source offset and persistent record identity. A class-`0xc0` record uses the header range as its useful reference interval. The graph and Native arena share one parser. Unknown modes and malformed tails remain in the original bounded source payload. Accuracy, fit tolerance, fixed limits, active limits and both sampled lanes remain distinct. The reference facet supplies an exact lifted curve or its parametric surface-curve construction. A two-surface neutral context requires normalized line pcurves with independently affine lifts to the same ordered locus; endpoint agreement and sampled correspondence sites do not establish that map. The source co-facet and complete correspondence remain in Native data.
+E5 curve supports retain complete mode-0, derived mode-1, affine mode-3 and sampled mode-5 programs in `e5_curve_supports`, indexed by physical source offset and persistent record identity. A class-`0xc0` record uses the header range as its useful reference interval. A two-reference class-`0xbf` record uses those class-`0xc0` productions. The header after the counted references is `81 mode 00` or `01 00 00 00 mode 00`. The graph and Native arena share one parser. Unknown modes and malformed tails remain in the original bounded source payload. Accuracy, fit tolerance, fixed limits, active limits and both sampled lanes remain distinct. The reference facet supplies an exact lifted curve or its parametric surface-curve construction. A two-surface neutral context requires normalized line pcurves with independently affine lifts to the same ordered locus; endpoint agreement and sampled correspondence sites do not establish that map. The source co-facet and complete correspondence remain in Native data.
 
 Indexed visualization coordinates bind width-three trim endpoints to counted coordinate rows by exact binary32 coordinate equality. Header counts and the mode-0 scalar count use `count()`. A mode-0 table may follow an attribute prefix of one or two finite binary32 words per entry; those words are not coordinates. Several tokens may occur. The wide header binds when it is unique. Otherwise the decoder binds when every exact table whose terminal handles select every coordinate row selects the same endpoint pairs. Multiple trim handles can bind one logical vertex. Complete admission requires every coordinate row to be selected; coordinate rank does not bind endpoints.
 

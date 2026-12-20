@@ -28,7 +28,7 @@ pub(super) fn derive(
     for span in crate::container::all_e5_record_spans(bytes) {
         let frame = &bytes[span.clone()];
         let class = frame[3];
-        if !matches!(class, 0xc0 | 0xc1) {
+        if !matches!(class, 0xbf..=0xc1) {
             continue;
         }
         let Some(support) = support::parse(class, &frame[13..]) else {

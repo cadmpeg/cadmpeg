@@ -34,8 +34,8 @@ pub(crate) struct E5Topology {
     /// Class-`0x0e` parameter-bound records reached from the result body,
     /// keyed by `record_id`.
     pub(super) bounds: BTreeMap<u32, E5Bounds>,
-    /// Class-`0xc0` and `0xc1` curve-support records reached from the result
-    /// body, keyed by `record_id`.
+    /// Class-`0xc0`, `0xbf`, and `0xc1` curve-support records reached from the
+    /// result body, keyed by `record_id`.
     pub(super) curve_supports: BTreeMap<u32, E5CurveSupport>,
     /// Sorted, deduplicated `record_id`s of every class-`0xfe` vertex record
     /// referenced as an edge endpoint.
@@ -497,7 +497,7 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
                 pcurves.insert(support_id, parse_pcurve(record)?);
                 continue;
             }
-            if !matches!(record.class, 0xc0 | 0xc1) {
+            if !matches!(record.class, 0xbf..=0xc1) {
                 return None;
             }
             let value = super::support::parse(record.class, record.payload)?;
@@ -569,19 +569,28 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
                     {
                         return None;
                     }
-                    if [edge.parameter_start, edge.parameter_end]
-                        .iter()
-                        .any(|bound_ref| !bounds.contains_key(bound_ref))
-                        || [edge.parameter_start, edge.parameter_end]
+                    for bound_ref in [edge.parameter_start, edge.parameter_end] {
+                        let record = bounds.get(&bound_ref)?;
+                        let names_occurrence = record
+                            .entries
                             .iter()
-                            .any(|bound_ref| {
-                                bound_representation_parameter(
-                                    &bounds, &pcurves, *bound_ref, *pcurve_id,
+                            .any(|entry| entry.representation == *pcurve_id);
+                        if names_occurrence {
+                            bound_representation_parameter(
+                                &bounds, &pcurves, bound_ref, *pcurve_id,
+                            )?;
+                        } else if record.entries.iter().any(|entry| {
+                            pcurves.contains_key(&entry.representation)
+                                && bound_representation_parameter(
+                                    &bounds,
+                                    &pcurves,
+                                    bound_ref,
+                                    entry.representation,
                                 )
                                 .is_none()
-                            })
-                    {
-                        return None;
+                        }) {
+                            return None;
+                        }
                     }
                     let support = curve_supports.get(&edge.support)?;
                     for reference in support.pcurves() {
@@ -2105,6 +2114,36 @@ mod tests {
         kind13_line[line + 2] = 0x13;
         let kind13_line = parse_topology(&kind13_line).expect("kind-13 line pcurve");
         assert!(kind13_line.pcurves.contains_key(&100));
+        let mut support_bound = bytes.clone();
+        let bound = support_bound
+            .windows(4)
+            .position(|window| window == [0xe5, 0x0d, 0x03, 0x0e])
+            .expect("bound record");
+        let payload = bound + 13;
+        assert_eq!(support_bound[payload], 0x83);
+        let support_id = 200_u16.to_le_bytes();
+        let child = 101_u16.to_le_bytes();
+        for (index, word) in [support_id, child, support_id].iter().enumerate() {
+            let at = payload + 1 + index * 3;
+            assert_eq!(support_bound[at], 0x18);
+            support_bound[at + 1..at + 3].copy_from_slice(word);
+        }
+        let named_support =
+            parse_topology(&support_bound).expect("a support-named bound still closes");
+        assert_eq!(named_support.faces.len(), 1);
+        let code_at = payload + 31;
+        support_bound[code_at..code_at + 4].copy_from_slice(&2_u32.to_le_bytes());
+        assert!(parse_topology(&support_bound).is_none());
+        let mut class_bf = bytes.clone();
+        let mut index = 0;
+        while index + 4 <= class_bf.len() {
+            if class_bf[index..index + 4] == [0xe5, 0x0d, 0x03, 0xc1] {
+                class_bf[index + 3] = 0xbf;
+            }
+            index += 1;
+        }
+        let class_bf = parse_topology(&class_bf).expect("class bf uses the c0 productions");
+        assert_eq!(class_bf.curve_supports.len(), 2);
         for (offset, sign) in [(16, -1_i16), (20, 1_i16)] {
             let mut unknown = bytes.clone();
             unknown[root + offset..root + offset + 2].copy_from_slice(&sign.to_le_bytes());

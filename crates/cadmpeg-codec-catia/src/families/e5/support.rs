@@ -217,8 +217,33 @@ fn sample_lane(view: &mut View<'_>, count: usize) -> Option<Vec<FiniteReal>> {
     Some(values)
 }
 
+/// Read `81 mode 00` or `01 00 00 00 mode 00`. Both carry the same mode and separator.
+fn support_header(payload: &[u8], position: &mut usize) -> Option<u8> {
+    let bytes = payload.get(*position..)?;
+    if bytes.len() >= 6 && bytes[0] == 0x01 && bytes[1..4] == [0, 0, 0] && bytes[5] == 0 {
+        let mode = bytes[4];
+        *position += 6;
+        return Some(mode);
+    }
+    if bytes.len() >= 3 && bytes[0] == 0x81 && bytes[2] == 0 {
+        let mode = bytes[1];
+        *position += 3;
+        return Some(mode);
+    }
+    None
+}
+
 /// Admit the complete payload. Unknown or malformed modes remain native-only.
 pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
+    // A two-reference class-`0xbf` record uses the class-`0xc0` productions.
+    let class = if class == 0xbf {
+        if payload.first() != Some(&0x82) {
+            return None;
+        }
+        0xc0
+    } else {
+        class
+    };
     let count: u8 = match (class, payload.first().copied()) {
         (0xc0, Some(0x81)) => 1,
         (0xc0 | 0xc1, Some(0x82)) => 2,
@@ -230,14 +255,9 @@ pub(crate) fn parse(class: u8, payload: &[u8]) -> Option<E5CurveSupport> {
         let value = crate::wire::tokens::object_ref(payload, &mut position, false)?;
         *curve = value;
     }
+    let mode = support_header(payload, &mut position)?;
     let mut view = View::over_retained(payload);
-    if view.seek(position).is_none() || view.u8() != Some(0x81) {
-        return None;
-    }
-    let mode = view.u8()?;
-    if view.u8() != Some(0) {
-        return None;
-    }
+    view.seek(position)?;
     let reference_range = range(&mut view)?;
     if count == 1 {
         if mode != 0
