@@ -369,6 +369,9 @@ pub(crate) enum StepLossCode {
     FaceNoWritableBounds,
     /// A face was omitted because one of its bounds could not be written.
     FaceIncompleteBounds,
+    /// A face was omitted because each of its loops runs one seam edge out
+    /// and back on one parameter-space curve and encloses no area.
+    FaceZeroAreaOmitted,
     /// A face's implicit outer boundary has no STEP bound.
     FaceImplicitOuterBoundUnwritable,
     /// A loop was omitted because its record is missing.
@@ -678,6 +681,7 @@ impl StepLossCode {
             Self::FaceOmittedUnclassifiedLoop => "topology.face-omitted-unclassified-loop",
             Self::FaceNoWritableBounds => "topology.face-no-writable-bounds",
             Self::FaceIncompleteBounds => "topology.face-incomplete-bounds",
+            Self::FaceZeroAreaOmitted => "topology.face-zero-area-omitted",
             Self::FaceImplicitOuterBoundUnwritable => {
                 "topology.face-implicit-outer-bound-unwritable"
             }
@@ -898,6 +902,7 @@ impl StepLossCode {
             | Self::FaceOmittedInnerLoop
             | Self::FaceNoWritableBounds
             | Self::FaceIncompleteBounds
+            | Self::FaceZeroAreaOmitted
             | Self::FaceImplicitOuterBoundUnwritable
             | Self::LoopRecordMissing
             | Self::LoopVertexMissing
@@ -1225,6 +1230,7 @@ mod tests {
                 "topology.face-omitted-unclassified-loop",
                 "topology.face-no-writable-bounds",
                 "topology.face-incomplete-bounds",
+                "topology.face-zero-area-omitted",
                 "topology.face-implicit-outer-bound-unwritable",
                 "topology.loop-record-missing",
                 "topology.loop-vertex-missing",

@@ -835,20 +835,13 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             .map_err(CodecError::malformed)?;
         if shape.kind() == TextShapeKind::Shell {
             let mut face_uses = Vec::new();
-            let mut omitted = false;
             for child in shape
                 .children
                 .iter()
                 .filter(|child| self.tables.tshapes[child.shape - 1].kind() == TextShapeKind::Face)
             {
-                if self.omits_zero_area_face(child, transform)? {
-                    omitted = true;
-                } else {
-                    face_uses.push(child);
-                }
-            }
-            if omitted && face_uses.is_empty() {
-                return Ok(Vec::new());
+                self.note_zero_area_face(child, transform)?;
+                face_uses.push(child);
             }
             let components = self.face_components(ctx, &face_uses, transform)?;
             let mut shell_ids = Vec::new();
@@ -903,9 +896,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     orientation: TextOrientation::Forward,
                     location: 0.into(),
                 };
-                if self.omits_zero_area_face(&shape_use, transform)? {
-                    return Ok(Vec::new());
-                }
+                self.note_zero_area_face(&shape_use, transform)?;
                 if let Some(face) = self.append_face(
                     ir,
                     &shell_id,
@@ -1783,12 +1774,12 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         Ok(id)
     }
 
-    /// Omit a face that encloses no (u, v) area, with its loss.
-    fn omits_zero_area_face(
+    /// Charge the loss for a face that encloses no (u, v) area.
+    fn note_zero_area_face(
         &mut self,
         face_use: &TextShapeUse,
         parent: Located,
-    ) -> Result<bool, CodecError> {
+    ) -> Result<(), CodecError> {
         let face_transform = self.compose(parent, self.location(face_use.location)?)?;
         let face = self.shape(face_use.shape)?;
         let TextTShapeGeometry::Face {
@@ -1797,18 +1788,16 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             ..
         } = face.geometry
         else {
-            return Ok(false);
+            return Ok(());
         };
         let surface_transform = self.compose(face_transform, self.location(location)?)?;
-        if !self.encloses_no_area(face, face_transform, surface, surface_transform)? {
-            return Ok(false);
+        if self.encloses_no_area(face, face_transform, surface, surface_transform)? {
+            self.losses.push(FreecadLossCode::TopologyZeroAreaSeamFace.note(format!(
+                "payload {} face shape {} runs each boundary wire out and back along one seam edge on one parameter-space curve, so it encloses no (u, v) area: the face is kept as stored",
+                self.payload.id, face_use.shape,
+            )));
         }
-        self.losses
-            .push(FreecadLossCode::TopologyZeroAreaFaceOmitted.note(format!(
-            "payload {} face shape {} runs each boundary wire out and back along one seam edge on one parameter-space curve, so it encloses no (u, v) area: the face is omitted",
-            self.payload.id, face_use.shape,
-        )));
-        Ok(true)
+        Ok(())
     }
 
     /// Whether each boundary wire of a face uses one edge forward and reversed,

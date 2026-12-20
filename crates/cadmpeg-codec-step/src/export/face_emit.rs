@@ -966,6 +966,17 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         return None;
     }
 
+    if outer_bound.is_none() && encloses_no_area(s.tables(), face) {
+        s.topology_relation_loss(
+            format!("face:{face_id}:zero-area"),
+            StepLossCode::FaceZeroAreaOmitted,
+            format!(
+                "face {face_id} was omitted because each of its loops runs one seam edge out and back on one parameter-space curve, so the face encloses no area"
+            ),
+        );
+        return None;
+    }
+
     let spindle_bound = match &outer_bound {
         Some(OuterBound::Closed(bound)) => match bound.as_ref() {
             closed_surfaces::ClosedBound::Spindle(spindle) => Some(spindle.clone()),
@@ -1112,6 +1123,50 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     });
     s.insert_face(face_id, advanced_face);
     Some(advanced_face)
+}
+
+/// Whether every loop of `face` is one edge used forward and reversed whose
+/// two coedges carry equal parameter-space curves.
+fn encloses_no_area(tables: &ModelTables<'_>, face: &Face) -> bool {
+    let Some(loops) = face.loops.boundary() else {
+        return false;
+    };
+    let mut any = false;
+    for loop_id in loops.iter() {
+        let Some(loop_) = tables.loops.get(loop_id.as_str()) else {
+            return false;
+        };
+        let [first, second] = loop_.coedges() else {
+            return false;
+        };
+        let (Some(first), Some(second)) = (
+            tables.coedges.get(first.as_str()),
+            tables.coedges.get(second.as_str()),
+        ) else {
+            return false;
+        };
+        if first.edge != second.edge || first.sense == second.sense {
+            return false;
+        }
+        let ([first_use], [second_use]) = (first.pcurves.as_slice(), second.pcurves.as_slice())
+        else {
+            return false;
+        };
+        if first_use.parameter_range != second_use.parameter_range {
+            return false;
+        }
+        let (Some(first_curve), Some(second_curve)) = (
+            tables.pcurves.get(first_use.pcurve.as_str()),
+            tables.pcurves.get(second_use.pcurve.as_str()),
+        ) else {
+            return false;
+        };
+        if first_curve.geometry != second_curve.geometry {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 fn emit_loop_with<'a, S: EmitStore<'a>>(

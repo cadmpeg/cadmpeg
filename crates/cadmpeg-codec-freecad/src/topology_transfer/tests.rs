@@ -1175,7 +1175,7 @@ So 1001000 +2 0 *
 }
 
 #[test]
-pub(crate) fn omits_a_seam_face_whose_two_pcurves_coincide() {
+pub(crate) fn keeps_a_seam_face_whose_two_pcurves_coincide_with_a_loss() {
     let document = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
 <ObjectData Count="1"><Object name="Shape"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Shape.brp"/></Property></Properties></Object></ObjectData>
@@ -1208,9 +1208,9 @@ Co 1001000 +2 0 *
     let result = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("zero-area seam face");
-    assert_eq!(result.ir().geometry.faces.len(), 1);
-    assert!(result.ir().geometry.coedges.is_empty());
-    let code = crate::loss::FreecadLossCode::TopologyZeroAreaFaceOmitted
+    assert_eq!(result.ir().geometry.faces.len(), 2);
+    assert_eq!(result.ir().geometry.coedges.len(), 2);
+    let code = crate::loss::FreecadLossCode::TopologyZeroAreaSeamFace
         .note("")
         .code;
     let losses: Vec<_> = result
