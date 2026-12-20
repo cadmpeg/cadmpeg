@@ -160,7 +160,7 @@ pub(crate) enum CatiaLossCode {
     TopologyE5GraphUnclosed,
     /// Two class-`0x01` bodies share the longest face roster (E5-12).
     TopologyE5StageTie,
-    /// A class-`0xd4` or class-`0xf4` face uses the surface named by its carrier reference.
+    /// A class-`0xf4` face uses the surface named by its carrier reference.
     /// The record stores no evaluated offset, and the face is transferred on that surface.
     GeometryE5ReferencedCarrier,
     /// Complete B5 topology transfers under an inferred face-orientation and body-kind gauge.

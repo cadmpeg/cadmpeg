@@ -554,6 +554,14 @@ different, independently constrained orientation route.
 
 **Need.** A save whose stored mesh distinguishes a corner patch from a shorter sphere chart.
 
+### E5-14. Class-`0xd4` surface references
+
+**Question.** Does a result face whose surface is a class-`0xd4` record lie on the class-`0xe7` surface that record names?
+
+**Known.** `catia.md` §9 reads a class-`0xd4` record as one restricted reference to a class-`0xe7` surface with no offset. The form holds on every record seen, but those records come from at most two design groups, so the result-body walk does not resolve a face through it.
+
+**Need.** Class-`0xd4` faces from a third design group whose vertices or stored mesh lie on the named surface.
+
 ## 7. Container and route selection
 
 ### CN-01. CATProduct, CATShape, and CGR decode path

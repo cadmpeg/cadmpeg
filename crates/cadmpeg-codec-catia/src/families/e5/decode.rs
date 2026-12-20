@@ -348,7 +348,7 @@ parameter_range: None,
                 .is_some_and(|topology| referenced_carrier_face(stream, topology))
             {
                 losses.push(CatiaLossCode::GeometryE5ReferencedCarrier.note(
-                    "a class-0xd4 or class-0xf4 face uses the surface named by its carrier reference"
+                    "a class-0xf4 face uses the surface named by its carrier reference"
                         .to_string(),
                 ));
             }
@@ -466,7 +466,7 @@ fn referenced_carrier_face(
         .map(|face| face.record_id)
         .collect::<HashSet<_>>();
     crate::families::e5::graph::face_surface_references(stream).any(|(face, surface)| {
-        result_faces.contains(&face) && matches!(class_of.get(&surface).copied(), Some(0xd4 | 0xf4))
+        result_faces.contains(&face) && matches!(class_of.get(&surface).copied(), Some(0xf4))
     })
 }
 

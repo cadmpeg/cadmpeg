@@ -709,8 +709,8 @@ pub(crate) fn parse_e5_fillet_wrapper(payload: &[u8]) -> Option<E5FilletWrapper>
     })
 }
 
-/// Wrapper record id to the direct carrier it names, for classes `0xf1`,
-/// `0xd4`, and the five-reference `0xf4` form.
+/// Wrapper record id to the direct carrier it names, for class `0xf1` and the
+/// five-reference `0xf4` form.
 pub(crate) fn e5_carrier_aliases(bytes: &[u8]) -> HashMap<u32, u32> {
     let records = records(bytes).collect::<Vec<_>>();
     let mut by_id = HashMap::new();
@@ -725,7 +725,7 @@ pub(crate) fn e5_carrier_aliases(bytes: &[u8]) -> HashMap<u32, u32> {
 fn carrier_aliases(records: &[Record<'_>], by_id: &HashMap<u32, &Record<'_>>) -> HashMap<u32, u32> {
     let mut aliases = HashMap::new();
     for record in records {
-        if !matches!(record.class, 0xf1 | 0xd4 | 0xf4) {
+        if !matches!(record.class, 0xf1 | 0xf4) {
             continue;
         }
         if let Some(carrier) = resolves_to_carrier(by_id, record.id) {
@@ -782,15 +782,6 @@ fn referenced_carrier(record: &Record<'_>, by_id: &HashMap<u32, &Record<'_>>) ->
                 _ => return None,
             };
             (target.class == expected).then_some(parsed.references[0])
-        }
-        0xd4 => {
-            let mut position = 0;
-            let id = wire::tokens::object_ref(record.payload, &mut position, false)?;
-            if position != record.payload.len() {
-                return None;
-            }
-            let target = *by_id.get(&id)?;
-            (target.class == 0xe7).then_some(id)
         }
         0xf4 => {
             if record.payload.first() != Some(&0x85) {
@@ -3076,23 +3067,11 @@ mod tests {
     }
 
     #[test]
-    fn referenced_nurbs_alias_requires_class_e7() {
-        let mut admitted = Vec::new();
-        push_carrier(&mut admitted, 0xe7, 1);
-        append_e5_record(&mut admitted, 0xd4, 9, &[0x81]);
-        let aliases = super::e5_carrier_aliases(&admitted);
-        assert_eq!(aliases.get(&9), Some(&1));
-        assert_eq!(aliases.len(), 1);
-
-        let mut wrong_class = Vec::new();
-        push_carrier(&mut wrong_class, 0xc9, 1);
-        append_e5_record(&mut wrong_class, 0xd4, 9, &[0x81]);
-        assert!(super::e5_carrier_aliases(&wrong_class).is_empty());
-
-        let mut extra = Vec::new();
-        push_carrier(&mut extra, 0xe7, 1);
-        append_e5_record(&mut extra, 0xd4, 9, &[0x81, 0x00]);
-        assert!(super::e5_carrier_aliases(&extra).is_empty());
+    fn referenced_nurbs_record_is_not_a_carrier_alias() {
+        let mut bytes = Vec::new();
+        push_carrier(&mut bytes, 0xe7, 1);
+        append_e5_record(&mut bytes, 0xd4, 9, &[0x81]);
+        assert!(super::e5_carrier_aliases(&bytes).is_empty());
     }
 
     #[test]
