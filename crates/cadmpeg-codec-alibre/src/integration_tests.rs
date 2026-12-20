@@ -435,6 +435,10 @@ fn a_loft_keeps_its_spline_faces_as_cached_ruled_surfaces() {
     let result = decode(LOFT);
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.procedural_surfaces.len(), 4);
+    assert!(
+        !loss_kinds(&result)
+            .contains(&AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.kind())
+    );
     assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryProceduralSurfaceUntyped.kind()));
     assert!(!result.ir().geometry.pcurves.is_empty());
     assert_eq!(
@@ -561,6 +565,10 @@ fn variable_fillet_pcurves_follow_their_edges_on_the_step_twin_face() {
     let result = decode(include_bytes!(
         "../../../corpus/alibre/varfillet_revolve.AD_PRT"
     ));
+    assert!(
+        loss_kinds(&result)
+            .contains(&AlibreLossCode::GeometryProceduralSurfaceFieldsUnprojected.kind())
+    );
     assert!(!loss_kinds(&result).contains(&AlibreLossCode::GeometryPcurveUndecoded.kind()));
     let twin = cadmpeg_codec_step::StepCodec::default()
         .decode(

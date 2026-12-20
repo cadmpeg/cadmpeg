@@ -1317,6 +1317,7 @@ fn zero_revision_variable_blend(
             },
             Some(fit_tolerance),
         )
+        .with_unprojected_native_fields()
     });
     Some(Ok(ParsedVariableBlend {
         surface,

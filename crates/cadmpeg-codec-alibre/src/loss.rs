@@ -26,6 +26,8 @@ pub(crate) enum AlibreLossCode {
     GeometryFramedWithoutCarriers,
     /// A face rests on a procedural surface construction without a decoded carrier.
     GeometryProceduralSurfaceUntyped,
+    /// A blend construction has native fields with no neutral projection.
+    GeometryProceduralSurfaceFieldsUnprojected,
     /// A coedge names a pcurve record with no decodable 2D carrier.
     GeometryPcurveUndecoded,
     /// A helix curve record stores the zero vector as its axis; the axis is
@@ -144,6 +146,9 @@ impl AlibreLossCode {
             Self::ContainerNoncanonical => "container.noncanonical",
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
+            Self::GeometryProceduralSurfaceFieldsUnprojected => {
+                "geometry.procedural-surface-fields-unprojected"
+            }
             Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
             Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::HeaderScaleUnverified => "header.scale-unverified",
@@ -210,6 +215,7 @@ impl AlibreLossCode {
             Self::GeometryFramedWithoutCarriers | Self::HeaderScaleUnverified => Severity::Blocking,
             Self::ContainerNoncanonical
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryPcurveUndecoded
             | Self::GeometryHelixAxisAssumed
             | Self::HeaderToleranceUnresolved
@@ -271,6 +277,7 @@ impl AlibreLossCode {
         match self {
             Self::GeometryFramedWithoutCarriers
             | Self::GeometryProceduralSurfaceUntyped
+            | Self::GeometryProceduralSurfaceFieldsUnprojected
             | Self::GeometryPcurveUndecoded
             | Self::HeaderToleranceUnresolved
             | Self::VertexToleranceUnresolved
