@@ -1089,6 +1089,7 @@ impl<'a> Builder<'a> {
             implicit_outer_bounds: FastMap::default(),
             seam_rings: FastMap::default(),
             collapsed_curveless_coedges: BTreeSet::new(),
+            zero_area_faces: BTreeSet::new(),
             omitted_prototype_bodies: FastSet::default(),
             precomputed_directed_ranges: FastMap::default(),
         };
@@ -1234,6 +1235,7 @@ impl<'a> Builder<'a> {
         self.tables.collapsed_curveless_coedges = self
             .tables
             .collapsed_curveless_coedges_parallel(self.context, workers, &support_feet)?;
+        self.tables.zero_area_faces = self.tables.find_zero_area_faces();
         Ok(())
     }
 
@@ -2866,7 +2868,7 @@ impl<'a> Builder<'a> {
             self.split_non_manifold_edges(shells);
         }
         let outer = self.emit_shell_serial(outer_id.as_str(), closed, false);
-        if outer.is_none() {
+        if outer.is_none() && !self.is_zero_area_shell(outer_id.as_str()) {
             self.topology_relation_loss(
                 format!("region:{}:outer-shell:{}", region.id, outer_id),
                 StepLossCode::RegionNoWritableOuterShell,
@@ -2881,7 +2883,7 @@ impl<'a> Builder<'a> {
         for sid in void_ids {
             if let Some(void) = self.emit_shell_serial(sid.as_str(), closed, void_reversed) {
                 voids.push(void);
-            } else {
+            } else if !self.is_zero_area_shell(sid.as_str()) {
                 self.topology_relation_loss(
                     format!("region:{}:void-shell:{}", region.id, sid),
                     StepLossCode::RegionOmittedVoidShell,
@@ -2895,7 +2897,7 @@ impl<'a> Builder<'a> {
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == void_ids.len()
+            && voids.len() == self.written_void_count(void_ids)
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
@@ -2998,6 +3000,7 @@ impl<'a> Builder<'a> {
             .stated_shell_faces(&shell.id)
             .iter()
             .map(|f| f.id.as_str())
+            .filter(|face| !self.is_zero_area_face(face))
             .collect();
         let mut face_refs = Vec::with_capacity(face_ids.len());
         let prior_losses = self.topology_relation_losses.len();
@@ -3057,7 +3060,10 @@ impl<'a> Builder<'a> {
                             .children
                             .stated_shell_faces(&shell.id)
                             .iter()
-                            .all(|face| self.face_step_refs.contains_key(face.id.as_str()))
+                            .all(|face| {
+                                self.face_step_refs.contains_key(face.id.as_str())
+                                    || self.is_zero_area_face(face.id.as_str())
+                            })
                 })
             })
         {
@@ -3087,6 +3093,9 @@ impl<'a> Builder<'a> {
             }
             for face in self.children.stated_shell_faces(&shell.id) {
                 let face_id = &face.id;
+                if self.is_zero_area_face(face_id.as_str()) {
+                    continue;
+                }
                 for loop_id in face.loops.stated() {
                     let Some(lp) = self.loops.get(loop_id.as_str()) else {
                         continue;
@@ -5154,6 +5163,24 @@ impl Builder<'_> {
                         .map(String::as_str)
                         .collect::<Vec<_>>()
                         .join(", ")
+                ),
+            );
+        }
+        if !self.tables.zero_area_faces.is_empty() {
+            let faces = self
+                .tables
+                .zero_area_faces
+                .iter()
+                .copied()
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.loss(
+                StepLossCode::FaceZeroAreaOmitted,
+                format!(
+                    "{} face(s) were omitted because each of their loops runs one seam edge \
+                     out and back on one parameter-space curve, so the face encloses no area; \
+                     their topology remains in the IR: {faces}",
+                    self.tables.zero_area_faces.len(),
                 ),
             );
         }
