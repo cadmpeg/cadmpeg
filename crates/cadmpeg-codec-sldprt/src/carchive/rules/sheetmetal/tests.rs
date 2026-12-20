@@ -152,8 +152,32 @@ fn a_fold_sketch_transform_can_end_at_the_stream_end() {
     bytes.extend(unit_component());
     put_f64s(&mut bytes, &[0.99, -0.02, 0.0, 0.11]);
     let (result, end) = read_object(&bytes, Some(18000), super::foldsketchxform);
-    assert!(result.is_ok(), "{result:?}");
+    let value = result.expect("transform");
     assert_eq!(end, bytes.len());
+    assert!(
+        matches!(value.get("tail"), crate::carchive::reader::V::Bytes(tail) if tail.len() == 32)
+    );
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = crate::carchive::reader::Reader::new(
+        &ctx,
+        &bytes,
+        0,
+        std::collections::HashMap::from([(1, Arc::<str>::from("moNodeName_c"))]),
+        2,
+        Some(18000),
+    );
+    super::foldsketchxform(&mut reader).expect("transform");
+    assert_eq!(reader.layout_assumptions.len(), 1);
+    // A unit component cut off before its last twenty bytes: an error, not a stream end.
+    let mut truncated = 1_u16.to_le_bytes().to_vec();
+    truncated.extend([0; 6]);
+    truncated.extend(unit_component());
+    truncated.truncate(truncated.len() - 20);
+    assert!(read_object(&truncated, Some(18000), super::foldsketchxform)
+        .0
+        .is_err());
     let mut bare = 1_u16.to_le_bytes().to_vec();
     put_f64s(&mut bare, &[0.99, -0.02, 0.0, 0.11]);
     assert!(read_object(&bare, Some(18000), super::foldsketchxform)

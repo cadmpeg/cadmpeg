@@ -251,10 +251,21 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
     }
     let count = r.u16()?;
     let mut objects = Vec::new();
+    let mut tail = V::None;
     loop {
         let Some(next) = next_object_within(r, r.p, FOLD_XFORM_REACH)? else {
-            if !objects.is_empty() && r.len() - r.p <= FOLD_XFORM_REACH {
+            if !objects.is_empty()
+                && r.len()
+                    .checked_sub(r.p)
+                    .is_some_and(|rest| rest <= FOLD_XFORM_REACH)
+            {
                 // The last object's values reach the stream's end.
+                let at = r.p;
+                tail = V::Bytes(r.slice(at, r.len() - at).to_vec());
+                r.layout_assumptions.push(format!(
+                    "fold sketch transform at {at}: assume its last object's values reach the \
+                     stream's end"
+                ));
                 r.p = r.len();
                 break;
             }
@@ -277,6 +288,7 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::map([
         ("count", V::from(count)),
         ("objects", V::List(objects)),
+        ("tail", tail),
     ]))
 }
 
@@ -375,6 +387,11 @@ fn fold_after_mark(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
         out.set("edge", V::from(r.ptr(Some(&["moCompEdge_c"]))?));
         if let Some(z) = unfold_value_lead(r) {
             // Zero bytes after the edge before the unfold's value.
+            r.layout_assumptions.push(format!(
+                "unfold value at {}: assume {z} zero bytes stand before the f64 that the next \
+                 object follows",
+                r.p
+            ));
             r.skip(z);
         }
         out.set("value", V::from(r.f64()?));
