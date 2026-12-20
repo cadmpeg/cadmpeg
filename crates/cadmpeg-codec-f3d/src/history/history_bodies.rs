@@ -109,22 +109,23 @@ pub(crate) fn derived_base_snapshots(
         }) else {
             continue;
         };
-        let bytes = scan.entry_bytes(&facts.name)?;
         let feature = crate::record_ids::neutral_feature_id(scope);
         let read = kinds.len();
-        read_kinds(
-            ctx,
-            bytes,
-            history,
-            &[Want {
-                feature: &feature,
-                state: current,
-                slot,
-            }],
-            &mut kinds,
-            &work,
-            losses,
-        )?;
+        scan.with_entry_bytes(&facts.name, |bytes| {
+            read_kinds(
+                ctx,
+                bytes,
+                history,
+                &[Want {
+                    feature: &feature,
+                    state: current,
+                    slot,
+                }],
+                &mut kinds,
+                &work,
+                losses,
+            )
+        })?;
         if kinds.len() > read {
             if let Some(source) = &mut scope.derived_base_source {
                 source.snapshot = Some(DesignDerivedBaseSnapshot { body_slot: slot });

@@ -461,16 +461,19 @@ pub(crate) fn restore_state_children(
         let Some(stream) = history_stream(&history.id) else {
             continue;
         };
-        let Some(bytes) = scan
-            .entry_view(stream)
-            .map(cadmpeg_core::decode::View::window)
+        let Some(children) =
+            scan.try_with_entry_bytes(stream, |bytes| {
+                match decode_state_children(ctx, bytes, stream) {
+                    Ok(children) => Ok(children),
+                    Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => Err(error),
+                    Err(_) => Ok(None),
+                }
+            })?
         else {
             continue;
         };
-        let children = match decode_state_children(ctx, bytes, stream) {
-            Ok(Some(children)) => children,
-            Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => return Err(error),
-            Ok(None) | Err(_) => continue,
+        let Some(children) = children else {
+            continue;
         };
         if children.len() != history.states().len()
             || children
