@@ -312,7 +312,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             let start = r.p;
             r.skip(4);
             let component = r.ptr(None)?;
-            let Some(next) = super::next_named_object(r, r.p, PLANE_REF_GEOMETRY_REACH)? else {
+            let Some(next) = named_object_after_values(r, r.p, PLANE_REF_GEOMETRY_REACH)? else {
                 return Err(bad(format!(
                     "plane by references: component tail at {start}"
                 )));
@@ -439,6 +439,23 @@ fn byref_tail_at(r: &Reader<'_>, at: usize) -> Option<usize> {
 /// The f64 values at the end of a plane by references.
 /// How far a plane tail's copy of the face geometry can run.
 const PLANE_REF_GEOMETRY_REACH: usize = 2048;
+
+/// The first named object within `reach` bytes of `from`. The values before it can hold the bytes
+/// of a known class tag, which no object of the values opens and which this search passes.
+fn named_object_after_values(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
+    let limit = from + reach;
+    let mut at = from;
+    while at < limit {
+        let Some(found) = super::next_object_within(r, at, limit - at)? else {
+            return Ok(None);
+        };
+        if super::next_named_object(r, found, 1)?.is_some() {
+            return Ok(Some(found));
+        }
+        at = found + 1;
+    }
+    Ok(None)
+}
 const PLANE_REF_TAIL_VALUES: usize = 7;
 
 /// The bytes after those values before the next object.
@@ -957,3 +974,6 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::map([("values", list(v)), ("planes", list(planes))]))
 }
+
+#[cfg(test)]
+mod tests;
