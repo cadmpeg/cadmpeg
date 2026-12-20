@@ -925,6 +925,8 @@ pub enum JointConnector {
     Plane(Construction<kinds::Plane>),
     /// An axis.
     Axis(Construction<kinds::Axis>),
+    /// A direction.
+    Direction(Construction<kinds::Direction>),
     /// A point.
     Point(Construction<kinds::Point>),
     /// The picked entity itself: a face whose surface the relation uses, the

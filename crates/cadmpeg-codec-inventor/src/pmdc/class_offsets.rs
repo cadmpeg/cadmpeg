@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Class-offset words of `PmDc` records in segment major versions 10 and 13.
+//! Class-offset words of `PmDc` and `PmBRep` records in segment major
+//! versions 10, 11, 12, and 13.
 //!
-//! In these versions each class layer of a `PmDc` record stores a u32 word
+//! In these versions each class layer of a record stores a u32 word
 //! whose value is its own payload offset. The words occupy fixed positions of
 //! each record type. Without the words, the records of the types in
 //! [`LAYOUTS`] have the grammar of segment major version 15. Section 12 of
@@ -13,7 +14,7 @@ use cadmpeg_core::CodecError;
 /// Whether `PmDc` records of segment major version `version` store
 /// class-offset words.
 pub(crate) const fn stores_class_offsets(version: u8) -> bool {
-    matches!(version, 10 | 13)
+    matches!(version, 10..=13)
 }
 
 /// The class-offset word positions of one record type.
@@ -49,8 +50,18 @@ const fn nibble(digit: u8) -> u8 {
     }
 }
 
-const BOTH: &[u8] = &[10, 13];
+const BOTH: &[u8] = &[10, 12, 13];
+/// Rows whose word positions hold in versions 10, 11, 12, and 13.
+const BOTH_11: &[u8] = &[10, 11, 12, 13];
+/// Rows whose word positions hold in versions 10 and 13 but have no evidence
+/// in version 12.
+const BOTH_NO_12: &[u8] = &[10, 13];
 const V10: &[u8] = &[10];
+/// Rows whose word positions hold in versions 10 and 12.
+const V10_V12: &[u8] = &[10, 12];
+/// The model-root row whose word positions hold in versions 11 and 12.
+const V11_V12: &[u8] = &[11, 12];
+const V12_V13: &[u8] = &[12, 13];
 const V13: &[u8] = &[13];
 
 /// Content-header words: after `header_id` and after `flags`.
@@ -104,16 +115,21 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     // before the final u32.
     layout(
         "914d8790d011f8d10008cabc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 38, 42],
         &[8],
     ),
     // Feature label: after `header_id`, after `values`, and after `next`.
-    layout("2ba4482bd2115864600074b79b49ebb0", BOTH, &[6, 18, 34], &[]),
+    layout(
+        "2ba4482bd2115864600074b79b49ebb0",
+        BOTH_11,
+        &[6, 18, 34],
+        &[],
+    ),
     // End of features.
     layout(
         "24fd418fd211ac6e00082aab32a3dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 38, 42],
         &[],
     ),
@@ -125,30 +141,35 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     layout("3200aa7dd2112b836000f3a89dccefb0", BOTH, ENUMERATION, &[]),
     layout("7339fdce7a4e4011bee343897908ba92", BOTH, ENUMERATION, &[]),
     layout("4a374949d211001d00083bab1b14dc09", BOTH, ENUMERATION, &[]),
-    layout("2788f278c54dd7be4313b3986039b52e", V13, ENUMERATION, &[]),
+    layout(
+        "2788f278c54dd7be4313b3986039b52e",
+        V12_V13,
+        ENUMERATION,
+        &[],
+    ),
     // Body-reference property.
     layout(
         "474d8790d011f8d10008cabc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34],
         &[],
     ),
     // Work plane, work axis, work point.
     layout(
         "42df52ced011d0d20008ccbc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34, 38, 46, 58, 62],
         &[],
     ),
     layout(
         "896cf08ed1113c0460007cb801f31bb0",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34, 38, 46, 58, 70],
         &[],
     ),
     layout(
         "3edf52ced011d0d20008ccbc0663dc09",
-        BOTH,
+        BOTH_11,
         &[6, 18, 30, 34, 38, 46, 58],
         &[],
     ),
@@ -178,7 +199,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[],
     ),
     // Kernel-entity link: one word after `header_id`.
-    layout("21750fccd1112780e38619962259017a", BOTH, &[6], &[]),
+    layout("21750fccd1112780e38619962259017a", BOTH_11, &[6], &[]),
     // Base units: millimetre, inch, degree, grad.
     layout(
         "bc204162d2119b0b60006ab760fec3b0",
@@ -188,7 +209,7 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     ),
     layout(
         "f679a7f8d2118f09c0005a9a2378d04f",
-        BOTH,
+        BOTH_NO_12,
         &[6, 10, 30, 34],
         &[],
     ),
@@ -207,12 +228,17 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     // Dimensionless base unit: the base-unit word positions.
     layout(
         "23009d5fd2118e09c0005a9a2378d04f",
-        V10,
+        V10_V12,
         &[6, 10, 30, 34],
         &[],
     ),
     // Unitless base unit: no word after `factor`.
-    layout("22009d5fd2118e09c0005a9a2378d04f", V10, &[6, 10, 30], &[]),
+    layout(
+        "22009d5fd2118e09c0005a9a2378d04f",
+        V10_V12,
+        &[6, 10, 30],
+        &[],
+    ),
     // Unit definition: after `header_id` and after the numerator array marker.
     layout("fd79a7f8d2118f09c0005a9a2378d04f", BOTH, &[6, 10], &[]),
     // Parameter: three layer words before `name`, and one word after `name`.
@@ -235,36 +261,43 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[28],
     ),
     // RDx variable: one word after `name`.
-    layout("dfd51dbbd1116e72000817bd0663dc09", BOTH, PROPERTY, &[12]),
+    layout("dfd51dbbd1116e72000817bd0663dc09", BOTH_11, PROPERTY, &[12]),
     // Value and parameter-reference expressions.
     layout("047aa7f8d2118f09c0005a9a2378d04f", BOTH, EXPRESSION, &[]),
-    layout("057aa7f8d2118f09c0005a9a2378d04f", V10, EXPRESSION, &[]),
+    layout("057aa7f8d2118f09c0005a9a2378d04f", V10_V12, EXPRESSION, &[]),
     // Unary minus, multiplication and division expressions.
     layout(
         "0c7aa7f8d2118f09c0005a9a2378d04f",
-        V10,
+        V10_V12,
         UNARY_EXPRESSION,
         &[],
     ),
     layout(
         "087aa7f8d2118f09c0005a9a2378d04f",
-        V10,
+        V10_V12,
         BINARY_EXPRESSION,
         &[],
     ),
     layout(
         "097aa7f8d2118f09c0005a9a2378d04f",
-        V10,
+        V10_V12,
         BINARY_EXPRESSION,
         &[],
     ),
     // Model root and parameter table. The segment-major-10 model root has its
-    // own field layout after the words are removed.
+    // own field layout after the words are removed, and so has the
+    // segment-major-12 model root, whose trailing word distances differ.
     layout(
         "164d8790d011f8d10008cabc0663dc09",
         V13,
         &[6, 18],
         &[106, 94, 74, 50],
+    ),
+    layout(
+        "164d8790d011f8d10008cabc0663dc09",
+        V11_V12,
+        &[6, 18],
+        &[170, 162, 142, 54],
     ),
     layout(
         "164d8790d011f8d10008cabc0663dc09",
@@ -328,9 +361,14 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
         &[6, 18, 30, 34],
         &[],
     ),
-    layout("634d8790d011f8d10008cabc0663dc09", BOTH, &[6, 18], &[]),
+    layout("634d8790d011f8d10008cabc0663dc09", BOTH_11, &[6, 18], &[]),
     // Polygon: the planar-entity word positions.
-    layout("384853529f445255e1e1dab410eb06c4", V10, SKETCH_ENTITY, &[]),
+    layout(
+        "384853529f445255e1e1dab410eb06c4",
+        V10_V12,
+        SKETCH_ENTITY,
+        &[],
+    ),
     // Sketch constraints: coincident, parallel, perpendicular, tangent,
     // horizontal, vertical, circle center, equal radius, radius, diameter,
     // midpoint, and angle.
@@ -347,11 +385,11 @@ const LAYOUTS: &[ClassOffsetLayout] = &[
     layout("bf70e821d011d0d20008ccbc0663dc09", BOTH, CONSTRAINT, &[]),
     layout("100a0d59d111cae680006fb1e13554c7", BOTH, CONSTRAINT, &[]),
     // Fix, symmetric, equal length, equal distance, and polygon relation.
-    layout("b07b170fd11196e680006fb1e13554c7", V10, CONSTRAINT, &[]),
+    layout("b07b170fd11196e680006fb1e13554c7", V10_V12, CONSTRAINT, &[]),
     layout("107cdd0dd1119ce680006fb1e13554c7", V10, CONSTRAINT, &[]),
-    layout("e0c281c6d11110e680006eb1e13554c7", V10, CONSTRAINT, &[]),
+    layout("e0c281c6d11110e680006eb1e13554c7", V10_V12, CONSTRAINT, &[]),
     layout("bc144b4ed211fea4600010b38932edb0", V10, CONSTRAINT, &[]),
-    layout("1f89dbfbd84778b6b0967285c7ec8bb9", V10, CONSTRAINT, &[]),
+    layout("1f89dbfbd84778b6b0967285c7ec8bb9", V10_V12, CONSTRAINT, &[]),
     // Horizontal and vertical distance: one more word before the parameter
     // reference.
     layout("00c0ac00d1115fe0800066b1e13554c7", V10, CONSTRAINT, &[24]),

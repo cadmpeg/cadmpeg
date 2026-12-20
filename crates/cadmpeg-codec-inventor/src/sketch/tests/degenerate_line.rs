@@ -27,7 +27,7 @@ fn collapse_first_side(inventory: &mut SketchInventory) {
     let index = first_side(inventory);
     crate::test_support::sketch_curves::edit_entity(&mut inventory.entities[index], |payload| {
         let PmDcSketchEntityKind::Line { points, .. } = &mut payload.kind else {
-            unreachable!("square side")
+            panic!("square side")
         };
         let (marker, metadata, mut references) = points.clone().into_parts();
         references[1] = references[0];
@@ -108,7 +108,7 @@ fn the_predicate_compares_the_resolved_positions_of_the_endpoints() {
     let (inventory, _) = closed_square_inventory();
     let line = &inventory.entities[first_side(&inventory)];
     let PmDcSketchEntityKind::Line { points, .. } = &line.kind else {
-        unreachable!("square side")
+        panic!("square side")
     };
     assert_ne!(
         points.references()[0].index(),
@@ -139,7 +139,7 @@ fn endpoints_that_differ_by_rounding_are_one_position() {
     let (inventory, _) = closed_square_inventory();
     let line = &inventory.entities[first_side(&inventory)];
     let PmDcSketchEntityKind::Line { points, .. } = &line.kind else {
-        unreachable!("square side")
+        panic!("square side")
     };
     let first = points.references()[0].index();
     let base = 3.0_f64;
@@ -187,7 +187,7 @@ fn a_block_line_whose_endpoints_differ_by_rounding_stays_native() {
         .expect("line end point");
     crate::test_support::sketch_curves::edit_entity(end, |payload| {
         let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
-            unreachable!("generated point")
+            panic!("generated point")
         };
         *position = [real(1.0 + f64::EPSILON), real(0.0)];
     });

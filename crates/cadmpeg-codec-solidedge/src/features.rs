@@ -3,6 +3,8 @@
 //! projected as one timeline of features that state their operation family
 //! and no operands.
 
+mod part_copy;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::container::DocStreams;
@@ -381,9 +383,13 @@ fn function_family(function: &str) -> Option<OperationFamily> {
         "JMRoundFunction" => OperationFamily::Fillet,
         "JMChamferFunction" => OperationFamily::Chamfer,
         "JMThinwallAssocFunctionNew" => OperationFamily::Shell,
-        "JMBaseTabFunction" | "JMFlangeFunction" | "JMMultiFlangeFunction" => {
-            OperationFamily::SheetMetal
-        }
+        "JMBaseTabFunction"
+        | "JMFlangeFunction"
+        | "JMMultiFlangeFunction"
+        | "JMBaseContourFlangeFunction"
+        | "JMHemAssocFunction"
+        | "JMUnfoldFunction"
+        | "JMRefoldFunction" => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -392,7 +398,9 @@ fn function_family(function: &str) -> Option<OperationFamily> {
 fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
     let family = match kind {
         Kind::Group => Some(OperationFamily::Pattern),
+        Kind::Other(class) if class == "CLSID_JProfile" => Some(OperationFamily::Sketch),
         Kind::Function(Some(function)) => function_family(function),
+        Kind::Other(class) if class == "ReferencePlaneObject" => Some(OperationFamily::Datum),
         Kind::Function(None) | Kind::Other(_) => None,
         Kind::Folder(_) | Kind::Unreadable => return None,
     };
@@ -482,7 +490,7 @@ fn timeline(
             continue;
         }
         let (operation, unmapped) = operation(&entry.kind)?;
-        if let Some(name) = unmapped {
+        if let Some(name) = unmapped.filter(|name| name != "JMPartCopyFunction") {
             losses.push(SolidEdgeLossCode::FeatureKindUnknown.note(format!(
                 "feature object {:#x} is of kind {name}, which has no operation family; it is \
                  stated as a native operation",
@@ -989,17 +997,24 @@ pub(crate) fn project<'a>(
     ir.design.containers.push(container);
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
+    part_copy::project(ctx, snapshot, &cluster, &types, &listed, ir, losses)?;
     crate::extents::project(&cluster, &types, &listed, ir, losses);
     crate::sweeps::project(&cluster, &types, &listed, ir, losses);
     crate::helix::project(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::project_base_tabs(&cluster, &types, &listed, ir, losses);
     crate::sheet_metal::flange::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::hem::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::contour::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::unfold::project(&cluster, &types, &listed, ir, losses);
+    crate::sheet_metal::corner::project(&cluster, &types, &listed, ir, losses);
     crate::lofts::project(&cluster, &types, &listed, ir, losses);
     crate::extents::create_first_body(&listed, ir);
     crate::dressup::project(&cluster, &types, &listed, ir, losses);
+    crate::construction_features::project(&cluster, &types, &listed, ir, losses);
+    crate::reference_planes::project(&cluster, &types, &listed, ir, losses);
     crate::scale::project(&cluster, &types, &listed, body_keys, ir, losses);
     crate::patterns::project(&cluster, &types, &listed, ir, losses);
-    crate::sketches::name_untyped_profiles(&listed, ir);
+    crate::sketches::name_untyped_profiles(&cluster, &types, &listed, ir);
     let pending = ir
         .design
         .features

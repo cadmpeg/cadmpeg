@@ -10,8 +10,8 @@ use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_curve::{
     decode_embedded_surface_with_ranges, decode_par_int_cur_isoline,
     embedded_base_curve_resolving_refs, embedded_support, embedded_surface,
-    embedded_surface_with_ranges, optional_embedded_surface_with_bounds, par_int_cur_isoline,
-    EmbeddedSupport,
+    embedded_surface_with_ranges, nurbs_curve_parameter_domain,
+    optional_embedded_surface_with_bounds, par_int_cur_isoline, EmbeddedSupport,
 };
 use crate::nurbs::proc_surface::{
     decode_nullable_embedded_pcurve, nullable_embedded_pcurve, revision_surface_tail,
@@ -82,7 +82,18 @@ pub(super) fn cyl_spl_sur(
         let directrix = embedded_base_curve_resolving_refs(&mut cur, table)?;
         let start = cur.take_optional_range_value()?.value();
         let end = cur.take_optional_range_value()?.value();
-        let interval = [start?, end?];
+        let interval = match (start, end) {
+            (Some(start), Some(end)) => [start, end],
+            (None, None) => {
+                let [low, high] = nurbs_curve_parameter_domain(&directrix)?;
+                if directrix_sense {
+                    [-high, -low]
+                } else {
+                    [low, high]
+                }
+            }
+            _ => return None,
+        };
         let direction = cur.take_vector3()?;
         let native_position = cur.take_position()?;
         let RevisionSurfaceTail {

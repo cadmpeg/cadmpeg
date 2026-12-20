@@ -137,3 +137,62 @@ fn a_sketch_tail_body_above_the_expansion_allowance_is_not_read_again() {
     assert!(matches!(&outcome, Err(Stop::Refused(_))), "{outcome:?}");
     assert!(assumptions.is_empty(), "{assumptions:?}");
 }
+
+/// The end that a sketch tail at the start of `bytes` takes as one that a relation's dimension
+/// holds, with `owner` open.
+fn relation_sketch_end(bytes: &[u8], owner: &str) -> Option<usize> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = reader_over(&ctx, bytes);
+    reader.open.push((owner.into(), 0));
+    super::super::relation_sketch_end(&reader)
+}
+
+/// `zeros` zero bytes, then a relation dimension's words with first word `first`: eight zero
+/// bytes, four u32 and three i32 `-12345`.
+fn relation_words(zeros: usize, first: u32) -> Vec<u8> {
+    let mut bytes = vec![0; zeros];
+    put_u32(&mut bytes, first);
+    bytes.extend_from_slice(&[0; 8]);
+    for word in [0x730, 0, 0x413, 0] {
+        put_u32(&mut bytes, word);
+    }
+    for _ in 0..3 {
+        bytes.extend_from_slice(&(-12345_i32).to_le_bytes());
+    }
+    bytes
+}
+
+#[test]
+fn a_relation_dimension_sketch_ends_before_the_dimension_words() {
+    for first in [7, 0x2b] {
+        let bytes = relation_words(20, first);
+        assert_eq!(relation_sketch_end(&bytes, "moRelDimension_c"), Some(0));
+    }
+}
+
+#[test]
+fn a_relation_dimension_sketch_can_end_inside_the_dimension_words() {
+    let bytes = relation_words(0, 0x2b);
+    let inside = &bytes[8..];
+    assert_eq!(relation_sketch_end(inside, "moRelDimension_c"), Some(0));
+}
+
+#[test]
+fn a_sketch_outside_a_relation_dimension_does_not_end_at_such_words() {
+    let bytes = relation_words(20, 0x2b);
+    assert_eq!(relation_sketch_end(&bytes, "moProfileFeature_c"), None);
+}
+
+#[test]
+fn a_relation_dimension_sketch_with_an_object_or_a_body_before_the_run_does_not_end() {
+    let mut declared = crate::test_support::carchive::declaration("moCompFace_c");
+    declared.extend(relation_words(4, 0x2b));
+    assert_eq!(relation_sketch_end(&declared, "moRelDimension_c"), None);
+    let mut body = vec![
+        0, 0x40, 0x10, 0, 0, 0, 0x3b, 0x10, 0, 0, 0x78, 0x9c, 0xed, 0x5d,
+    ];
+    body.extend(relation_words(4, 0x2b));
+    assert_eq!(relation_sketch_end(&body, "moRelDimension_c"), None);
+}

@@ -858,7 +858,7 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
                     0 => origin.x = coordinate,
                     1 => origin.y = coordinate,
                     2 => origin.z = coordinate,
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 }
                 *surface =
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(origin, *normal, *u_axis)
@@ -943,7 +943,7 @@ fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) =
             &mut intermediate_surface.geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let origin = plane_surface.origin();
         let normal = plane_surface.frame().axis().as_raw();

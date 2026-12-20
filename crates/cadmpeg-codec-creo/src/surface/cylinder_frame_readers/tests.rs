@@ -324,3 +324,11 @@ fn numerical_followup_radial_sample_must_match_encoded_radius() {
         }
     }
 }
+
+#[test]
+fn coordinate_axis_admission_requires_an_exact_coordinate_axis() {
+    assert_eq!(super::exact_coordinate_axis([-1.0, 0.0, 0.0]), Some(0));
+    assert_eq!(super::exact_coordinate_axis([0.0, 1.0, 0.0]), Some(1));
+    assert_eq!(super::exact_coordinate_axis([-1.0, -1.0e-15, 0.0]), None);
+    assert_eq!(super::exact_coordinate_axis([0.5, 0.5, 0.707]), None);
+}

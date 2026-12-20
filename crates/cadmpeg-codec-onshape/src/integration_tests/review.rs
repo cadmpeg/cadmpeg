@@ -503,7 +503,7 @@ fn blind_holes_require_drill_point_and_depth_reference_and_read_thread_facts() {
                         .unwrap()
                         .remove("modeled");
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         let result = decode(&bytes);
@@ -875,7 +875,7 @@ fn rollback_boundary_rows_are_admitted_before_topology_or_step_construction() {
     let error = codec.decode_impl(&ctx, root).unwrap_err();
     assert!(matches!(error, CodecError::ResourceLimit(_)));
     let CodecError::ResourceLimit(limit) = &error else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(
         limit.dimension,
@@ -984,7 +984,7 @@ fn opaque_additional_json_members_remain_bytes_and_empty_members_keep_their_loss
         })
         .unwrap();
     let cadmpeg_ir::assets::AssetContent::Embedded { data } = &asset.content else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(data.as_bytes(), b"opaque native payload");
     validate(result);
@@ -1125,7 +1125,7 @@ fn unreadable_hole_hands_and_drill_points_stay_unresolved() {
                     rows.retain(|p| p["parameterId"] != "tipAngle");
                     rows.push(json!({"parameterId":"tipAngleStyle","value":"CUSTOM"}));
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         let result = decode(&bytes);
@@ -1141,4 +1141,38 @@ fn unreadable_hole_hands_and_drill_points_stay_unresolved() {
         );
         validate(result);
     }
+}
+
+#[test]
+fn hole_start_face_keeps_the_rollback_surface_witness() {
+    let bytes = edit(&fixture("hole-forms"), |path, value| {
+        if path.ends_with("features.json") {
+            let parameters = value["features"][5]["parameters"].as_array_mut().unwrap();
+            parameters.retain(|p| {
+                p["parameterId"] != "startStyle" && p["parameterId"] != "startBoundEntity"
+            });
+            parameters.push(json!({"parameterId":"startStyle","value":"PLANE"}));
+            parameters.push(json!({"parameterId":"startBoundEntity","queries":[{"deterministicIds":["start-face"]}]}));
+        }
+    });
+    let bytes = crate::test_support::review::members(&bytes, |members| {
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            b"[5]".to_vec(),
+        );
+        let body = json!({"bodies":[{"id":"body","type":"SOLID","edges":[],"vertices":[],
+            "faces":[{"id":"start-face","loops":[],
+                "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.002},
+                "normal":{"x":0.0,"y":0.0,"z":1.0}}}]}]});
+        members.insert(
+            "partstudios/studio/bodydetails/5.json".into(),
+            serde_json::to_vec(&body).unwrap(),
+        );
+    });
+    let result = crate::test_support::review::decode(&bytes);
+    let operation = crate::test_support::review::design_operation(result.ir(), "Tapped");
+    let witness = &operation["value"]["start"]["picks"]["value"][0]["witness"];
+    assert_eq!(witness["point"], json!({"x":0.0,"y":0.0,"z":2.0}));
+    assert_eq!(witness["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    crate::test_support::review::validate(result);
 }

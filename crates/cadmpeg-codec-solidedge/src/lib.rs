@@ -14,6 +14,7 @@ mod assembly;
 mod brep;
 mod chart;
 mod construction;
+mod construction_features;
 mod container;
 mod decode;
 mod dialect;
@@ -35,6 +36,7 @@ mod parts_lite;
 mod patterns;
 mod proxy;
 mod psm;
+mod reference_planes;
 mod settings;
 mod sheet_metal;
 mod sketches;
@@ -52,7 +54,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct SolidEdgeCodec;
 
 impl CodecBackend for SolidEdgeCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

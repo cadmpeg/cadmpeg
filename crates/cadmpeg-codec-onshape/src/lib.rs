@@ -37,7 +37,7 @@ impl OnshapeCodec {
     }
 }
 impl CodecBackend for OnshapeCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
     fn detect_impl(
         &self,
         ctx: &DecodeContext<'_>,

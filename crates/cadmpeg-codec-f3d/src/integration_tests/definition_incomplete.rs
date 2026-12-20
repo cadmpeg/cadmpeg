@@ -70,7 +70,7 @@ fn a_combine_whose_picks_resolve_is_not_counted_incomplete() {
         assert!(combine.unstated.is_none());
         assert!(!operand_loss(&result, combine));
         let FeatureOperation::Combine(operation) = &combine.definition.operation else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         let target = operation.target.as_ref().expect("a target");
         assert!(resolved(target));

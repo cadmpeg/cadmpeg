@@ -103,6 +103,20 @@ fn an_input_written_in_place_leaves_the_flag_unread() {
 }
 
 #[test]
+fn a_tail_marker_that_opens_with_byte_one_frames_the_block() {
+    for (marker, flag) in [(1, Some(Flag::Suppressed)), (2, Some(Flag::Unread))] {
+        let mut bytes = object(Form::String, 9, (0, &[]), 1);
+        let at = bytes.len() - 6;
+        bytes[at] = marker;
+        assert_eq!(
+            flags(&lane(&[(9, bytes)]), None).get(&9).copied(),
+            flag,
+            "{marker}"
+        );
+    }
+}
+
+#[test]
 fn a_flag_other_than_zero_or_one_is_unread() {
     assert_eq!(flag_of(Form::String, (0, &[]), 2), Some(Flag::Unread));
 }

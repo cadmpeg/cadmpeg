@@ -89,7 +89,7 @@ pub(crate) enum AlibreLossCode {
     HistoryHolePositionUnresolved,
     /// The `STEP_DATA` stream holds no Alibre feature history.
     HistoryStreamUnread,
-    /// The document profile and presentation records of the stream carry no decoded content in the IR.
+    /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
     /// A parameter states an equation that the history does not translate, and keeps its value.
     HistoryParameterEquationUnmapped,

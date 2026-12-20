@@ -105,13 +105,11 @@ pub(crate) fn ordered_parameter_range(mut range: [f64; 2]) -> Option<[f64; 2]> {
     Some(range)
 }
 
-pub(super) fn vertex_point_positions(ir: &CadIr) -> Lookup<VertexId, Point3> {
+pub(super) fn vertex_point_positions(ir: &CadIr) -> Lookup<&VertexId, Point3> {
     let mut point_positions = Lookup::default();
     for point in &ir.geometry.points {
-        let point_key = &point.id;
-
         point_positions
-            .entry(point_key)
+            .entry(&point.id)
             .or_insert(point.position().get());
     }
     let mut vertices = Lookup::default();
@@ -119,22 +117,18 @@ pub(super) fn vertex_point_positions(ir: &CadIr) -> Lookup<VertexId, Point3> {
         let Some(position) = point_positions.get(&vertex.point).copied() else {
             continue;
         };
-        vertices.insert(vertex.id.clone(), position);
+        vertices.insert(&vertex.id, position);
     }
     vertices
 }
 
-pub(super) fn edge_indices_by_curve(ir: &CadIr) -> BTreeMap<CurveId, Vec<usize>> {
-    let mut indices = BTreeMap::new();
+pub(super) fn edge_indices_by_curve(ir: &CadIr) -> Lookup<&CurveId, Vec<usize>> {
+    let mut indices: Lookup<&CurveId, Vec<usize>> = Lookup::default();
     for (index, edge) in ir.geometry.edges.iter().enumerate() {
         let Some(curve) = edge.curve() else {
             continue;
         };
-        let curve_key = curve.clone();
-
-        let group = indices.entry(curve_key).or_insert_with(Vec::new);
-
-        group.push(index);
+        indices.entry(curve).or_default().push(index);
     }
     indices
 }
@@ -173,7 +167,7 @@ pub(crate) struct IntersectionIncidenceIndex {
     edge_curves: Lookup<EdgeId, (usize, usize)>,
     next_edge_index: usize,
     incident_surfaces: Vec<Vec<usize>>,
-    edge_surfaces: Vec<Lookup<usize, Vec<usize>>>,
+    edge_surfaces: Vec<Vec<(usize, Vec<usize>)>>,
     incident_pcurves: Lookup<(usize, usize), Vec<usize>>,
     procedural_by_curve: Vec<Vec<usize>>,
 }
@@ -187,7 +181,7 @@ impl IntersectionIncidenceIndex {
         self.curves.push(curve.clone());
         self.curve_ids.insert(curve.clone(), idx);
         self.incident_surfaces.push(Vec::new());
-        self.edge_surfaces.push(Lookup::default());
+        self.edge_surfaces.push(Vec::new());
         self.procedural_by_curve.push(Vec::new());
         idx
     }
@@ -290,9 +284,14 @@ impl IntersectionIncidenceIndex {
             else {
                 continue;
             };
-            let edge_surfaces = self.edge_surfaces[curve_idx].entry(edge_idx).or_default();
-            if !edge_surfaces.contains(&surface_idx) {
-                edge_surfaces.push(surface_idx);
+            let curve_edges = &mut self.edge_surfaces[curve_idx];
+            if let Some(pos) = curve_edges.iter().position(|(id, _)| *id == edge_idx) {
+                let edge_surfaces = &mut curve_edges[pos].1;
+                if !edge_surfaces.contains(&surface_idx) {
+                    edge_surfaces.push(surface_idx);
+                }
+            } else {
+                curve_edges.push((edge_idx, vec![surface_idx]));
             }
             let surfaces = &mut self.incident_surfaces[curve_idx];
             if !surfaces.contains(&surface_idx) {
@@ -375,7 +374,7 @@ impl IntersectionIncidenceIndex {
                             continue;
                         };
                         let mut common = candidates.into_iter().filter(|surface_idx| {
-                            edges.values().all(|set| set.contains(surface_idx))
+                            edges.iter().all(|(_, set)| set.contains(surface_idx))
                         });
                         let (Some(surface_idx), None) = (common.next(), common.next()) else {
                             continue;
@@ -1425,7 +1424,7 @@ fn lane_edge_contract(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     ir: &CadIr,
     owner: &CurveId,
-    edges_by_curve: &BTreeMap<CurveId, Vec<usize>>,
+    edges_by_curve: &Lookup<&CurveId, Vec<usize>>,
     fit_tolerance: Option<f64>,
 ) -> Result<Option<LaneEdgeContract>, cadmpeg_core::decode::ResourceLimit> {
     let Some([edge_index]) = edges_by_curve.get(owner).map(Vec::as_slice) else {
@@ -1796,7 +1795,7 @@ struct TransferPhase<'p, 'a> {
     ir: &'a CadIr,
     index: &'p cadmpeg_ir::index::ModelIndex<'a>,
     edge_tolerances: &'p BTreeMap<CurveId, f64>,
-    edges_by_curve: Option<&'p BTreeMap<CurveId, Vec<usize>>>,
+    edges_by_curve: Option<&'p Lookup<&'p CurveId, Vec<usize>>>,
 }
 
 /// One opposite-chart transfer candidate: the chart side it completes,
@@ -2613,7 +2612,8 @@ pub(crate) fn check_fin_endpoints_with_workers<T: Sync>(
 }
 
 struct ExactBoundary<'a> {
-    id: &'a ProceduralCurveId,
+    procedural_index: usize,
+    edge_index: usize,
     owner: &'a CurveId,
     supports: [&'a SurfaceId; 2],
     endpoints: [Point3; 2],
@@ -2777,16 +2777,16 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
     let vertex_points = vertex_point_positions(ir);
     let edges_by_curve = edge_indices_by_curve(ir);
-    let mut procedural_indices = Lookup::<ProceduralCurveId, usize>::default();
-    for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
-        let procedural_key = procedural.id.clone();
-
-        procedural_indices.entry(procedural_key).or_insert(index);
-    }
     let mut tasks = Vec::new();
     let owners = ir.geometry.procedural_curve_owners();
     let mut replacements = Vec::new();
-    for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
+    for (procedural_index, procedural) in ir
+        .geometry
+        .procedural_curves
+        .iter()
+        .enumerate()
+        .skip(procedural_start)
+    {
         let Some(owner) = owners.get(procedural.id.as_str()) else {
             continue;
         };
@@ -2868,7 +2868,8 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
             _ => continue,
         };
         tasks.push(ExactBoundary {
-            id: &procedural.id,
+            procedural_index,
+            edge_index: *edge_index,
             owner,
             supports,
             endpoints,
@@ -2902,22 +2903,22 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
         |replacements, task, result| {
             if let Some(pcurves) = result {
                 replacements.push((
-                    task.id.clone(),
+                    task.procedural_index,
+                    task.edge_index,
                     pcurves,
                     cadmpeg_ir::geometry::legacy_cache::FitTolerance::from(task.tolerance),
                     curve_is_cache_backed_with_index(&model_index, task.owner),
-                    task.owner.clone(),
                     task.range,
                 ));
             }
         },
     )?;
     drop(model_index);
-    let mut bounded_tolerant_curves = Vec::new();
-    for (procedural_id, pcurves, tolerance, cache_backed, curve, range) in replacements {
-        let Some(procedural_index) = procedural_indices.get(&procedural_id).copied() else {
-            continue;
-        };
+    drop(edges_by_curve);
+    drop(vertex_points);
+    drop(owners);
+    let mut bounded_tolerant_edges = Vec::new();
+    for (procedural_index, edge_index, pcurves, tolerance, cache_backed, range) in replacements {
         let Some(procedural) = ir.geometry.procedural_curves.get_mut(procedural_index) else {
             continue;
         };
@@ -2953,17 +2954,11 @@ pub(crate) fn complete_exact_boundary_intersection_pcurves_with_budget_and_worke
             raises.require(&procedural.id, tolerance);
         }
         if let Some(range) = tolerant_range {
-            bounded_tolerant_curves.push((curve, range));
+            bounded_tolerant_edges.push((edge_index, range));
         }
     }
-    for (curve, range) in bounded_tolerant_curves {
-        let Some(edge_indices) = edges_by_curve.get(&curve) else {
-            continue;
-        };
-        let [edge_index] = edge_indices.as_slice() else {
-            continue;
-        };
-        if let Some(edge) = ir.geometry.edges.get_mut(*edge_index) {
+    for (edge_index, range) in bounded_tolerant_edges {
+        if let Some(edge) = ir.geometry.edges.get_mut(edge_index) {
             edge.set_param_range(Some(cadmpeg_ir::topology::ParameterInterval::from(range)));
             annotations
                 .derived(&edge.id, "param_range")

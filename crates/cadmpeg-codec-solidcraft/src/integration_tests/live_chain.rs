@@ -91,7 +91,7 @@ fn set_method(ir: &mut CadIr, method: Option<PatternMethod>) {
         .find(|feature| matches!(feature.definition.operation, FeatureOperation::Pattern(_)))
         .expect("pattern");
     let FeatureOperation::Pattern(pattern) = &mut feature.definition.operation else {
-        unreachable!("pattern");
+        panic!("pattern");
     };
     let PatternSeeds::Features { method: slot, .. } = &mut pattern.seeds else {
         panic!("pattern seeds are not features");

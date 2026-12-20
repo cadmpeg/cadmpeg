@@ -1,23 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The v11 history of an Inventor part.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::Construction;
+use cadmpeg_ir::design::construction::{Construction, ConstructionInput};
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus, StateBase};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::CadIr;
 
+use crate::feature::history::WorkGeometryHolder;
 use crate::feature::node::{Node, NodeKind, Nodes};
 use crate::feature::operation::Operation;
 use crate::loss::InventorLossCode;
@@ -36,6 +39,8 @@ pub(crate) mod outputs;
 mod parameters;
 pub(crate) mod sheet_metal;
 mod sketches;
+pub(crate) mod step_effects;
+mod sweep;
 
 /// The native records the parameters of a part project from.
 #[derive(Clone, Copy, Default)]
@@ -63,20 +68,41 @@ impl Reads<'static> {
     };
 }
 
+/// The feature and spatial-sketch inventories of one design segment.
+#[derive(Clone, Copy)]
+pub(crate) struct Inventories<'a> {
+    pub(crate) features: &'a crate::feature::FeatureInventory,
+    pub(crate) spatial: &'a crate::sketch::spatial::Inventory,
+}
+
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    features: &crate::feature::FeatureInventory,
+    inventories: Inventories<'_>,
     records: ParameterRecords<'_>,
     reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<
+        String,
+        crate::feature::loft_sweep::ResolvedSelection,
+    >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
+    let Inventories { features, spatial } = inventories;
     let parameters = records.parameters;
     let has_rules = !features.sheet_metal_styles.is_empty();
     project_history(ctx, ir, reads, has_rules, losses)?;
     parameters::project(ctx, ir, reads.parameters, records)?;
     losses.extend(sketches::project(ctx, ir, reads)?);
-    finish(ctx, ir, features, parameters, reads, losses)
+    sketches::spatial::project(ctx, ir, spatial, features, reads.nodes, losses)?;
+    finish(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )
 }
 
 fn finish(
@@ -85,6 +111,10 @@ fn finish(
     features: &crate::feature::FeatureInventory,
     parameters: &[crate::design::PmDcParameter],
     reads: Reads<'_>,
+    selection_reads: &std::collections::BTreeMap<
+        String,
+        crate::feature::loft_sweep::ResolvedSelection,
+    >,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     sheet_metal::project(ctx, ir, features, parameters, reads.parameters, losses)?;
@@ -100,7 +130,24 @@ fn finish(
         reads,
         losses,
     )?;
-    loft::project(ctx, ir, features, parameters, reads.parameters, losses)?;
+    loft::project(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )?;
+    sweep::project(
+        ctx,
+        ir,
+        features,
+        parameters,
+        reads,
+        selection_reads,
+        losses,
+    )?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,
@@ -149,6 +196,63 @@ pub(crate) fn timeline_produces(ir: &CadIr, timeline: &Container) -> Result<bool
     Ok(false)
 }
 
+/// Resolve every evaluation once, walking each chain from its base outward.
+///
+/// [`CadIr::resolved_evaluation_state`](cadmpeg_ir::CadIr::resolved_evaluation_state)
+/// builds a session with no retained parent, so each call replays the chain
+/// from the current state. A history of length `n` then applies `O(n²)`
+/// deltas. One session keeps the parent, and resolving a state only after
+/// its base applies that state's own delta.
+pub(crate) fn for_each_resolved_evaluation(
+    ir: &CadIr,
+    limits: &cadmpeg_core::decode::ResourceLimits,
+    mut visit: impl FnMut(usize, Result<ResolvedState, StateResolutionError>),
+) {
+    let mut resolver = ir.evaluation_resolver();
+    let count = ir.design.evaluations.len();
+    let mut id_at = HashMap::with_capacity(count);
+    for (index, evaluation) in ir.design.evaluations.iter().enumerate() {
+        id_at.entry(evaluation.id.as_str()).or_insert(index);
+    }
+    let mut remaining: Vec<usize> = (0..count).collect();
+    let mut done = vec![false; ir.design.evaluations.len()];
+    loop {
+        let mut later = Vec::new();
+        let mut progressed = false;
+        for index in remaining.drain(..) {
+            let ready = match ir.design.evaluations[index]
+                .content
+                .as_ref()
+                .map(|content| &content.base)
+            {
+                Some(StateBase::Evaluation(base)) => {
+                    id_at.get(base.as_str()).is_some_and(|base| done[*base])
+                }
+                _ => true,
+            };
+            if !ready {
+                later.push(index);
+                continue;
+            }
+            let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
+            done[index] = true;
+            progressed = true;
+            visit(index, result);
+        }
+        if later.is_empty() {
+            break;
+        }
+        if !progressed {
+            for index in later {
+                let result = resolver.resolve(&ir.design.evaluations[index].id, limits);
+                visit(index, result);
+            }
+            break;
+        }
+        remaining = later;
+    }
+}
+
 /// Checks each part scope's states through the IR's checked state resolver:
 /// every current state and evaluation resolves, and the part owns every
 /// body of a current state's extent.
@@ -190,20 +294,25 @@ pub(crate) fn validate_states(
                 );
             }
         }
-        for evaluation in ir
-            .design
-            .evaluations
-            .iter()
-            .filter(|evaluation| evaluation.scope == scope.definition)
-        {
-            if let Err(error) = ir.resolved_evaluation_state(&evaluation.id, limits) {
-                fail(
-                    format!("Inventor v11 evaluation does not resolve: {error}"),
-                    Some(evaluation.id.as_str().to_owned()),
-                );
-            }
-        }
     }
+    for_each_resolved_evaluation(ir, limits, |index, result| {
+        let Err(error) = result else {
+            return;
+        };
+        let evaluation = &ir.design.evaluations[index];
+        if ir
+            .design
+            .scopes
+            .iter()
+            .all(|scope| scope.definition != evaluation.scope)
+        {
+            return;
+        }
+        fail(
+            format!("Inventor v11 evaluation does not resolve: {error}"),
+            Some(evaluation.id.as_str().to_owned()),
+        );
+    });
     findings
 }
 
@@ -313,13 +422,21 @@ fn project_history(
                 node.id
             )));
         }
+        if matches!(&node.kind, NodeKind::WorkFrame(Some(frame)) if !frame.is_orthonormal(&ir.tolerances))
+        {
+            losses.push(InventorLossCode::FeatureWorkFrameAxesNative.note(format!(
+                "User coordinate system {} {AXES_REFUSED}; it states no frame.",
+                node.id
+            )));
+        }
+        let operation = node_operation(node, reads.nodes, &ir.tolerances)?;
         ir.design.features.push(Feature {
             unstated: None,
             id: node.id.clone(),
             name: node.name.clone(),
             suppressed: node.suppressed.map(Dimension::Literal),
             definition: FeatureDefinition {
-                operation: node_operation(node, reads.nodes, &ir.tolerances)?,
+                operation,
                 assembly: None,
                 refine: None,
                 fuzzy_tolerance: None,
@@ -402,10 +519,58 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     })
 }
 
+/// The native options that state the folder holding a work-geometry datum
+/// and its shown state.
+fn holder_options(holder: WorkGeometryHolder, shown: Option<bool>) -> NativeOptions {
+    let mut options = match holder {
+        WorkGeometryHolder::User => BTreeMap::new(),
+        WorkGeometryHolder::OriginFolder => BTreeMap::from([(
+            cadmpeg_ir::codec_name!("inventor:origin_folder"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        )]),
+        WorkGeometryHolder::CoordinateSystem => BTreeMap::from([(
+            cadmpeg_ir::codec_name!("inventor:coordinate_system"),
+            NativeOption::Bool(Dimension::Literal(true)),
+        )]),
+    };
+    if let Some(shown) = shown {
+        options.insert(
+            cadmpeg_ir::codec_name!("inventor:work_item_shown"),
+            NativeOption::Bool(Dimension::Literal(shown)),
+        );
+    }
+    options
+}
+
+/// The construction inputs of a work item: a pick on each datum feature its
+/// label lists as the work geometry it is built from, with no determined role.
+fn work_inputs(
+    ids: &[cadmpeg_ir::design::ids::FeatureId],
+) -> Result<Vec<ConstructionInput>, CodecError> {
+    ids.iter()
+        .map(|id| operations::datum_feature(id).map_err(CodecError::malformed))
+        .collect()
+}
+
+/// A datum feature whose construction states its stored value, the work
+/// geometry its label lists as inputs, and its shown state.
+fn stored_datum(
+    element: DatumElement,
+    holder: WorkGeometryHolder,
+    shown: Option<bool>,
+) -> FeatureOperation {
+    FeatureOperation::Datum(Box::new(Datum {
+        element,
+        link: None,
+        native_options: holder_options(holder, shown),
+        source_settings: BTreeMap::default(),
+    }))
+}
+
 /// The operation of a history node that its own record states: a work plane,
-/// or the native family of a record without read operands. A sketch takes its
-/// statement from the sketch read, and a feature with an operation record from
-/// that record.
+/// work axis, work point, or user coordinate system, or the native family of
+/// a record without read operands. A sketch takes its statement from the
+/// sketch read, and a feature with an operation record from that record.
 fn node_operation(
     node: &Node,
     nodes: Nodes<'_>,
@@ -417,22 +582,58 @@ fn node_operation(
     }
     match &node.kind {
         NodeKind::Sketch => Ok(FeatureOperation::unresolved(OperationFamily::Sketch)),
-        NodeKind::WorkPlane(Some(plane)) if plane.is_orthonormal(tolerances) => {
-            Ok(FeatureOperation::Datum(Box::new(Datum {
-                element: DatumElement::Plane(Construction {
-                    inputs: Vec::new(),
-                    after: Vec::new(),
-                    solution: None,
-                    mode: None,
-                    resolved: Some(plane.clone()),
-                    resolved_in: BTreeMap::default(),
-                }),
-                link: None,
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
-            })))
-        }
+        NodeKind::WorkPlane(Some(plane)) if plane.is_orthonormal(tolerances) => Ok(stored_datum(
+            DatumElement::Plane(Construction {
+                inputs: work_inputs(&node.inputs)?,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(plane.clone()),
+                resolved_in: BTreeMap::default(),
+            }),
+            node.holder,
+            node.shown,
+        )),
         NodeKind::WorkPlane(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::WorkAxis(Some(axis)) => Ok(stored_datum(
+            DatumElement::Axis(Construction {
+                inputs: work_inputs(&node.inputs)?,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(axis.clone()),
+                resolved_in: BTreeMap::default(),
+            }),
+            node.holder,
+            node.shown,
+        )),
+        NodeKind::WorkAxis(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::WorkPoint(Some(point)) => Ok(stored_datum(
+            DatumElement::Points(vec![Construction {
+                inputs: work_inputs(&node.inputs)?,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(*point),
+                resolved_in: BTreeMap::default(),
+            }]),
+            node.holder,
+            node.shown,
+        )),
+        NodeKind::WorkPoint(None) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
+        NodeKind::WorkFrame(Some(frame)) if frame.is_orthonormal(tolerances) => Ok(stored_datum(
+            DatumElement::Frame(Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: Some(frame.clone()),
+                resolved_in: BTreeMap::default(),
+            }),
+            node.holder,
+            None,
+        )),
+        NodeKind::WorkFrame(_) => Ok(FeatureOperation::unresolved(OperationFamily::Datum)),
         NodeKind::Feature(family) if family == crate::feature::face_draft::KIND => {
             Ok(FeatureOperation::unresolved(OperationFamily::Draft))
         }

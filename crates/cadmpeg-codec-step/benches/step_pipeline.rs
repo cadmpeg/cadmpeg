@@ -1,6 +1,6 @@
 //! Release-mode scaling benchmark for the STEP pipeline.
 
-#![allow(clippy::expect_used)]
+#![allow(clippy::expect_used, clippy::panic)]
 
 use std::fmt::Write as _;
 use std::hint::black_box;
@@ -33,7 +33,7 @@ fn exchange(entity: &str) -> Vec<u8> {
             "opaque" => {
                 write!(source, "#{id}=OPAQUE_VALUE('x');").expect("writing to String cannot fail");
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
     source.push_str("ENDSEC;END-ISO-10303-21;");

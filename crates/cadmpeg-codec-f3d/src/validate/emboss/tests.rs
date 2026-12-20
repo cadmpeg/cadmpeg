@@ -373,7 +373,7 @@ fn counted_scope(
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
             let DesignScopePayload::Emboss(Some(construction)) = &mut draft.payload else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             construction.control_words = if one_word {
                 DesignEmbossControlWords::One([9])

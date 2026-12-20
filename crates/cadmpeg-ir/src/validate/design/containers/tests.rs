@@ -22,7 +22,7 @@ fn every_feature_and_container_is_a_member_exactly_once() {
     assert_finding(&ir, "is a member or scope root 2 times");
     let mut ir = document();
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.push(Member::Feature(feature("missing")));
     assert_finding(&ir, "which is no record of the design");
@@ -52,7 +52,7 @@ fn rollback_and_folders_stay_within_the_container() {
         rollback, folders, ..
     } = &mut ir.design.containers[0]
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *rollback = Some(Rollback::Before(Member::Feature(feature("missing"))));
     folders.push(Folder {
@@ -64,7 +64,7 @@ fn rollback_and_folders_stay_within_the_container() {
     assert_finding(&ir, "is no run of the container's 2 members");
     let mut ir = document();
     let Container::Ordered { folders, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     folders.push(Folder {
         name: None,
@@ -147,7 +147,7 @@ fn a_scope_holds_something() {
 fn an_unstated_container_and_a_marked_scope_state_no_order_and_no_current_state() {
     let mut ir = document();
     let Container::Ordered { id, members, .. } = &ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     ir.design.containers[0] = Container::Unstated {
         id: id.clone(),

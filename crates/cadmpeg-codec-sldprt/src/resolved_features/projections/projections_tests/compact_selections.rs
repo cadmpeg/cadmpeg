@@ -519,10 +519,10 @@ fn fillet_picking(
     use cadmpeg_ir::design::selection::{Members, Picks};
     let mut feature = design_fillet(true);
     let FeatureOperation::Fillet(fillet) = &mut feature.definition.operation else {
-        unreachable!("the fixture is a fillet");
+        panic!("the fixture is a fillet");
     };
     let FilletSet::Edges { edges, .. } = &mut fillet.sets[0] else {
-        unreachable!("the fixture rounds edges");
+        panic!("the fixture rounds edges");
     };
     edges.picks = Picks::Named(Members::new(picks).expect("distinct picks"));
     feature

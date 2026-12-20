@@ -144,6 +144,249 @@ fn kind(query: &Value, entity: &str, query_type: &str) -> Mapping<()> {
     Ok(())
 }
 
+/// Whether a trimmed conic edge lists one `INTERSECT` vertex only. A conic that one point cuts
+/// is one closed edge that starts and ends at that point, so the edge is the whole conic.
+fn whole_conic_edge(edge: &Value, native: &str) -> Mapping<bool> {
+    let Ok([data]) = rows(edge, "disambiguationData") else {
+        return Ok(false);
+    };
+    if text(data, "disambiguationType")? != "TOPOLOGY" {
+        return Ok(false);
+    }
+    let [pair] = rows(data, "entities")? else {
+        return Ok(false);
+    };
+    let Some([vertex, side]) = pair.as_array().map(Vec::as_slice) else {
+        return Ok(false);
+    };
+    if !matches!(side.as_i64(), Some(-1 | 1)) {
+        return Ok(false);
+    }
+    kind(vertex, "VERTEX", "INTERSECT")?;
+    Ok(operation(vertex, ".imprint")? == native && vertex.get("disambiguationData").is_none())
+}
+
+struct FaceRegion {
+    sketch: SketchId,
+    region: TrimmedRegion,
+    crossing_order_assumed: bool,
+    boundary_inferred: bool,
+}
+
+/// The region that one resolved face query describes by its directed boundary.
+fn face_region(
+    resolved: &Value,
+    inputs: &topology::Inputs<'_>,
+    sketches: &[SolvedSketch],
+    recovery: &mut Recovery,
+) -> Mapping<FaceRegion> {
+    if resolved.get("queryType").is_none() {
+        return Err(
+            "the sketch-region query is a script outside the query forms that this reader states"
+                .into(),
+        );
+    }
+    kind(resolved, "FACE", "IMPRINT")?;
+    let native = operation(resolved, ".imprint")?;
+    let sketch_id = id("sketch", native);
+    recovery.budget.work(sketches.len())?;
+    let Some(solved) = sketch::find(sketches, &sketch_id) else {
+        return Err("the selected sketch has no resolved geometry and plane".into());
+    };
+    let peers = sketch_tangent_peers(&sketch_id, sketches, &mut recovery.budget)?;
+    let [disambiguation] = rows(resolved, "disambiguationData")? else {
+        return Err("the sketch region has no unique boundary disambiguation".into());
+    };
+    if text(disambiguation, "disambiguationType")? != "TOPOLOGY" {
+        return Err("the sketch region has no topology boundary disambiguation".into());
+    }
+    let mut selected = BTreeSet::new();
+    let mut edges = Vec::new();
+    let mut joins: Vec<Option<[Join; 2]>> = Vec::new();
+    let mut outside = true;
+    let mut crossing_order_assumed = false;
+    let boundaries = rows(disambiguation, "entities")?;
+    let single_boundary = boundaries.len() == 1;
+    for boundary in boundaries {
+        let [edge, side] = boundary
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or("a sketch-region boundary is missing")?
+        else {
+            return Err("a sketch-region boundary has no directed edge".into());
+        };
+        if !matches!(side.as_i64(), Some(-1 | 1)) {
+            return Err("a sketch-region boundary has no resolved side".into());
+        }
+        kind(edge, "EDGE", "IMPRINT")?;
+        if operation(edge, ".imprint")? != native {
+            return Err("a sketch-region boundary belongs to another sketch".into());
+        }
+        let derived = edge
+            .get("derivedFrom")
+            .ok_or("a sketch-region edge has no source sketch entity")?;
+        kind(derived, "EDGE", "SKETCH_ENTITY")?;
+        if operation(derived, ".wireOp")? != native {
+            return Err("a sketch-region edge belongs to another sketch".into());
+        }
+        let source_id = text(derived, "sketchEntityId")?;
+        let entity_id = id("entity", &format!("{native}/{source_id}"));
+        recovery.budget.work(entity_count(sketches))?;
+        let solved_entity = solved
+            .entity(&entity_id)
+            .ok_or("a sketch-region boundary has no solved source curve")?;
+        if solved_entity.construction {
+            return Err("a sketch-region boundary selects construction geometry".into());
+        }
+        let curve = solved_entity.id.clone();
+        let mut entity = solved_entity.wire(&solved.id);
+        let curve_kind = entity
+            .pointer("/geometry/kind")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let is_line = curve_kind == "line";
+        let is_ellipse = curve_kind == "ellipse";
+        let has_trim = edge.get("disambiguationData").is_some()
+            && (is_line || !whole_conic_edge(edge, native)?);
+        outside &= (!has_trim || single_boundary)
+            && match curve_kind {
+                "circle" => true,
+                "ellipse" => entity
+                    .pointer("/geometry/bounds")
+                    .is_none_or(Value::is_null),
+                _ => false,
+            };
+        let conic_trim = if has_trim && !is_line {
+            let mut base = Edge::new(curve.clone(), &entity)?;
+            if let Some(edge_peers) = peers.get(&curve) {
+                base.tangent_peers.clone_from(edge_peers);
+            }
+            let env = ConicTrimEnv {
+                solved,
+                inputs,
+                peers: &peers,
+            };
+            let range = conic_interval(
+                edge,
+                native,
+                source_id,
+                &base,
+                &env,
+                &mut crossing_order_assumed,
+            )?;
+            if is_ellipse {
+                entity
+                    .get_mut("geometry")
+                    .and_then(Value::as_object_mut)
+                    .ok_or("the sketch-region ellipse geometry is missing")?
+                    .insert("bounds".to_owned(), json!(range));
+            }
+            Some(range)
+        } else {
+            None
+        };
+        let mut resolved = Edge::new(curve, &entity)?;
+        if let Some(edge_peers) = peers.get(&resolved.id) {
+            resolved.tangent_peers.clone_from(edge_peers);
+        }
+        let mut trim_joins = None;
+        if has_trim && is_line {
+            let trim = line_interval(
+                edge,
+                native,
+                source_id,
+                &resolved,
+                solved,
+                &peers,
+                &mut crossing_order_assumed,
+            )?;
+            resolved.trim_line(trim.range);
+            trim_joins = Some(trim.joins);
+        } else if let Some(range) = conic_trim {
+            if !is_ellipse {
+                resolved.trim_conic(range);
+            }
+        }
+        let clockwise = super::boolean_field(
+            inputs
+                .sketch_entity(native, source_id)?
+                .get("geometry")
+                .unwrap_or(&Value::Null),
+            "clockwise",
+        )?;
+        resolved.side =
+            side.as_i64().ok_or("boundary side is missing")? * if clockwise { -1 } else { 1 };
+        outside &= resolved.side == -1;
+        let key = (entity_id, resolved.range.map(f64::to_bits));
+        if !selected.insert(key) {
+            return Err("a sketch-region boundary repeats a source curve; its trimmed intervals are ambiguous".into());
+        }
+        edges.push(resolved);
+        joins.push(trim_joins);
+    }
+    if edges.is_empty() {
+        return Err("the sketch region has no resolved boundary edges".into());
+    }
+    let mut boundary_inferred = false;
+    if !outside {
+        boundary_inferred = close_boundary(
+            &mut edges,
+            &joins,
+            native,
+            solved,
+            &peers,
+            &mut recovery.budget,
+        )?;
+    }
+    let mut looped = None;
+    if !outside {
+        let walkable = !boundary_inferred && joins.iter().all(Option::is_none);
+        match loop_face(&edges, &joins, &sketch_id, sketches, recovery) {
+            Ok(Some(face)) => looped = Some(face),
+            Ok(None) => {
+                if walkable {
+                    boundary_inferred =
+                        walk_boundary(&mut edges, solved, &peers, &mut recovery.budget)?;
+                }
+            }
+            Err(reason) => {
+                let loops_refused = recovery
+                    .loops
+                    .get(&sketch_id[..])
+                    .is_some_and(Result::is_err);
+                if !(walkable
+                    && loops_refused
+                    && walk_boundary(&mut edges, solved, &peers, &mut recovery.budget)?)
+                {
+                    return Err(reason);
+                }
+                boundary_inferred = true;
+            }
+        }
+    }
+    attach_tangencies(&sketch_id, &mut edges, sketches, &mut recovery.budget)?;
+    let region = if outside {
+        exterior_region(&sketch_id, &edges, sketches, recovery)?
+    } else if let Some(face) = looped {
+        boundary_inferred = true;
+        face
+    } else {
+        recovery
+            .budget
+            .work(edges.len().checked_mul(edges.len()).ok_or(BUDGET_LOSS)?)?;
+        for edge in &edges {
+            recovery.budget.boundary(edge)?;
+        }
+        region(edges)?
+    };
+    Ok(FaceRegion {
+        sketch: solved.id.clone(),
+        region,
+        crossing_order_assumed,
+        boundary_inferred,
+    })
+}
+
 pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mapping<Profile> {
     let sketches = inputs.sketches.borrow();
     let mut recovery = inputs
@@ -155,11 +398,18 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
     let mut resolved_picks: BTreeMap<&str, TrimmedRegion> = BTreeMap::new();
     let mut assumed_crossing_picks = Vec::new();
     let mut inferred_boundary_picks = Vec::new();
+    let mut unread_alternates = Vec::new();
+    let mut undecoded = Vec::new();
+    let mut empty_queries = Vec::new();
     let mut faces = Vec::new();
     for source in queries {
         recovery.budget.work(1)?;
         let ids = rows(source, "deterministicIds")?;
         let leaves = query::resolved_leaves(source)?;
+        if let ([], [leaf]) = (ids, leaves.as_slice()) {
+            empty_queries.push(operation(leaf, ".imprint")?.to_owned());
+            continue;
+        }
         if ids.is_empty() || ids.len() != leaves.len() {
             return Err(
                 "a sketch-region query needs one boundary description per deterministic region"
@@ -174,173 +424,24 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
             .as_str()
             .filter(|s| !s.is_empty())
             .ok_or("a sketch-region id is missing")?;
-        kind(&resolved, "FACE", "IMPRINT")?;
-        let native = operation(&resolved, ".imprint")?;
-        let sketch_id = id("sketch", native);
-        recovery.budget.work(sketches.len())?;
-        let Some(solved) = sketch::find(&sketches, &sketch_id) else {
-            return Err("the selected sketch has no resolved geometry and plane".into());
+        let face = match face_region(&resolved, inputs, &sketches, &mut recovery) {
+            Ok(face) => face,
+            Err(reason) if reason != BUDGET_LOSS => {
+                undecoded.push((pick, reason));
+                continue;
+            }
+            Err(reason) => return Err(reason),
         };
-        if sketch.as_ref().is_some_and(|s| *s != solved.id) {
+        if sketch.as_ref().is_some_and(|s| *s != face.sketch) {
             return Err("regions from multiple sketches are not supported yet".into());
         }
-        sketch = Some(solved.id.clone());
-        let peers = sketch_tangent_peers(&sketch_id, &sketches, &mut recovery.budget)?;
-        let [disambiguation] = rows(&resolved, "disambiguationData")? else {
-            return Err("the sketch region has no unique boundary disambiguation".into());
-        };
-        if text(disambiguation, "disambiguationType")? != "TOPOLOGY" {
-            return Err("the sketch region has no topology boundary disambiguation".into());
-        }
-        let mut selected = BTreeSet::new();
-        let mut edges = Vec::new();
-        let mut joins: Vec<Option<[Join; 2]>> = Vec::new();
-        let mut outside = true;
-        let mut crossing_order_assumed = false;
-        let boundaries = rows(disambiguation, "entities")?;
-        let single_boundary = boundaries.len() == 1;
-        for boundary in boundaries {
-            let [edge, side] = boundary
-                .as_array()
-                .map(Vec::as_slice)
-                .ok_or("a sketch-region boundary is missing")?
-            else {
-                return Err("a sketch-region boundary has no directed edge".into());
-            };
-            if !matches!(side.as_i64(), Some(-1 | 1)) {
-                return Err("a sketch-region boundary has no resolved side".into());
-            }
-            kind(edge, "EDGE", "IMPRINT")?;
-            if operation(edge, ".imprint")? != native {
-                return Err("a sketch-region boundary belongs to another sketch".into());
-            }
-            let derived = edge
-                .get("derivedFrom")
-                .ok_or("a sketch-region edge has no source sketch entity")?;
-            kind(derived, "EDGE", "SKETCH_ENTITY")?;
-            if operation(derived, ".wireOp")? != native {
-                return Err("a sketch-region edge belongs to another sketch".into());
-            }
-            let source_id = text(derived, "sketchEntityId")?;
-            let entity_id = id("entity", &format!("{native}/{source_id}"));
-            recovery.budget.work(entity_count(&sketches))?;
-            let solved_entity = solved
-                .entity(&entity_id)
-                .ok_or("a sketch-region boundary has no solved source curve")?;
-            if solved_entity.construction {
-                return Err("a sketch-region boundary selects construction geometry".into());
-            }
-            let curve = solved_entity.id.clone();
-            let mut entity = solved_entity.wire(&solved.id);
-            let curve_kind = entity
-                .pointer("/geometry/kind")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            let is_line = curve_kind == "line";
-            let is_ellipse = curve_kind == "ellipse";
-            let has_trim = edge.get("disambiguationData").is_some();
-            outside &= (!has_trim || single_boundary)
-                && match curve_kind {
-                    "circle" => true,
-                    "ellipse" => entity
-                        .pointer("/geometry/bounds")
-                        .is_none_or(Value::is_null),
-                    _ => false,
-                };
-            let conic_trim = if has_trim && !is_line {
-                let mut base = Edge::new(curve.clone(), &entity)?;
-                if let Some(edge_peers) = peers.get(&curve) {
-                    base.tangent_peers.clone_from(edge_peers);
-                }
-                let env = ConicTrimEnv {
-                    solved,
-                    inputs,
-                    peers: &peers,
-                };
-                let range = conic_interval(
-                    edge,
-                    native,
-                    source_id,
-                    &base,
-                    &env,
-                    &mut crossing_order_assumed,
-                )?;
-                if is_ellipse {
-                    entity
-                        .get_mut("geometry")
-                        .and_then(Value::as_object_mut)
-                        .ok_or("the sketch-region ellipse geometry is missing")?
-                        .insert("bounds".to_owned(), json!(range));
-                }
-                Some(range)
-            } else {
-                None
-            };
-            let mut resolved = Edge::new(curve, &entity)?;
-            if let Some(edge_peers) = peers.get(&resolved.id) {
-                resolved.tangent_peers.clone_from(edge_peers);
-            }
-            let mut trim_joins = None;
-            if has_trim && is_line {
-                let trim = line_interval(
-                    edge,
-                    native,
-                    source_id,
-                    &resolved,
-                    solved,
-                    &peers,
-                    &mut crossing_order_assumed,
-                )?;
-                resolved.trim_line(trim.range);
-                trim_joins = Some(trim.joins);
-            } else if let Some(range) = conic_trim {
-                if !is_ellipse {
-                    resolved.trim_conic(range);
-                }
-            }
-            let clockwise = super::boolean_field(
-                inputs
-                    .sketch_entity(native, source_id)?
-                    .get("geometry")
-                    .unwrap_or(&Value::Null),
-                "clockwise",
-            )?;
-            resolved.side =
-                side.as_i64().ok_or("boundary side is missing")? * if clockwise { -1 } else { 1 };
-            outside &= resolved.side == -1;
-            let key = (entity_id, resolved.range.map(f64::to_bits));
-            if !selected.insert(key) {
-                return Err("a sketch-region boundary repeats a source curve; its trimmed intervals are ambiguous".into());
-            }
-            edges.push(resolved);
-            joins.push(trim_joins);
-        }
-        if edges.is_empty() {
-            return Err("the sketch region has no resolved boundary edges".into());
-        }
-        let mut boundary_inferred = false;
-        if !outside {
-            boundary_inferred = close_boundary(
-                &mut edges,
-                &joins,
-                native,
-                solved,
-                &peers,
-                &mut recovery.budget,
-            )?;
-        }
-        attach_tangencies(&sketch_id, &mut edges, &sketches, &mut recovery.budget)?;
-        let region = if outside {
-            exterior_region(&sketch_id, &edges, &sketches, &mut recovery)?
-        } else {
-            recovery
-                .budget
-                .work(edges.len().checked_mul(edges.len()).ok_or(BUDGET_LOSS)?)?;
-            for edge in &edges {
-                recovery.budget.boundary(edge)?;
-            }
-            region(edges)?
-        };
+        sketch = Some(face.sketch);
+        let FaceRegion {
+            region,
+            crossing_order_assumed,
+            boundary_inferred,
+            ..
+        } = face;
         if let Some(existing) = resolved_picks.get(pick) {
             if !same_region(existing, &region) {
                 return Err(
@@ -362,8 +463,32 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
         }
         regions.push(region);
     }
-    if !assumed_crossing_picks.is_empty() || !inferred_boundary_picks.is_empty() {
+    for (pick, reason) in undecoded {
+        if !resolved_picks.contains_key(pick) {
+            return Err(reason);
+        }
+        unread_alternates.push(pick.to_owned());
+    }
+    if !assumed_crossing_picks.is_empty()
+        || !inferred_boundary_picks.is_empty()
+        || !unread_alternates.is_empty()
+        || !empty_queries.is_empty()
+    {
         let mut sampling = inputs.sampling_report.borrow_mut();
+        for pick in unread_alternates {
+            sampling.push_coded(
+                &pick,
+                crate::loss::OnshapeLossCode::RegionAlternateUnread,
+                "the sketch-region id has a further description that this reader cannot state; the id names one face, so the description is not checked against the decoded region",
+            );
+        }
+        for subject in empty_queries {
+            sampling.push_coded(
+                &subject,
+                crate::loss::OnshapeLossCode::RegionQueryEmpty,
+                "the sketch-region query stores no deterministic id; it resolved to no face when the bundle was captured, so it selects no region",
+            );
+        }
         for pick in inferred_boundary_picks {
             sampling.push_coded(
                 &pick,
@@ -458,26 +583,7 @@ pub(super) fn filtered_profile(
             }
         }
     }
-    let mut containers: Vec<Vec<usize>> = topology.rings.iter().map(|_| Vec::new()).collect();
-    for (i, ring) in topology.rings.iter().enumerate() {
-        let point = ring.edges.first().ok_or("the sketch region is empty")?.0.a;
-        for (j, other) in topology.rings.iter().enumerate() {
-            if i == j {
-                continue;
-            }
-            budget.work(
-                ring.edges
-                    .len()
-                    .checked_mul(other.edges.len())
-                    .ok_or(BUDGET_LOSS)?,
-            )?;
-            admit_separate_rings(ring, other)?;
-            budget.work(other.edges.len())?;
-            if other.contains(point)? {
-                containers.get_mut(i).ok_or(BUDGET_LOSS)?.push(j);
-            }
-        }
-    }
+    let containers = ring_containers(topology, budget)?;
     if containers.iter().any(|c| c.len() > 1) {
         return Err(
             "filtered sketch regions nested more than one level are not supported yet".into(),
@@ -518,6 +624,157 @@ pub(super) fn filtered_profile(
         sketch: sketch.clone(),
         regions,
     })
+}
+
+/// The face that one untrimmed boundary edge names when that edge is a whole edge of a closed
+/// source loop, or the whole of a closed curve and the directed side lies inside the loop. The face is the loop less the loops
+/// directly inside it. A side outside the loop, a loop in a deeper nest, or an open divider that
+/// is not isolated names no face here.
+fn loop_face(
+    edges: &[Edge],
+    joins: &[Option<[Join; 2]>],
+    sketch: &str,
+    sketches: &[SolvedSketch],
+    recovery: &mut Recovery,
+) -> Mapping<Option<TrimmedRegion>> {
+    let ([edge], [None]) = (edges, joins) else {
+        return Ok(None);
+    };
+    let Recovery { budget, loops } = recovery;
+    let Ok(topology) = loops
+        .entry(sketch.to_owned())
+        .or_insert_with(|| source_loops(sketch, sketches, budget))
+        .as_ref()
+    else {
+        return Ok(None);
+    };
+    let mut holder = None;
+    for (index, ring) in topology.rings.iter().enumerate() {
+        budget.work(ring.edges.len())?;
+        for (member, reverse) in &ring.edges {
+            if member.id == edge.id && holder.replace((index, *reverse)).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    let Some((outer_index, ring_reverse)) = holder else {
+        if edge.closed {
+            return Ok(None);
+        }
+        return Err(
+            "the sketch-region query lists one untrimmed edge that lies on no closed source loop; the rest of its boundary is not among the sketch curves"
+                .into(),
+        );
+    };
+    let outer = topology.rings.get(outer_index).ok_or(BUDGET_LOSS)?;
+    let same_direction = (edge.side < 0) == ring_reverse;
+    if same_direction != outer.counterclockwise()? {
+        return Err("the directed sketch-region side lies outside its source loop".into());
+    }
+    let containers = ring_containers(topology, budget)?;
+    if containers.iter().any(|c| c.len() > 1) {
+        return Err(
+            "the sketch region has source loops nested more than one level inside its loop".into(),
+        );
+    }
+    let hole_rings: Vec<&Ring> = topology
+        .rings
+        .iter()
+        .zip(&containers)
+        .filter(|(_, held)| held.as_slice() == [outer_index])
+        .map(|(ring, _)| ring)
+        .collect();
+    for divider in &topology.open {
+        if !divider_clear(divider, topology, outer, &hole_rings, budget)? {
+            return Err("the sketch region has an unresolved open divider".into());
+        }
+    }
+    let mut holes = Vec::new();
+    for (j, hole) in topology.rings.iter().enumerate() {
+        budget.work(1)?;
+        if containers.get(j).ok_or(BUDGET_LOSS)?.as_slice() == [outer_index] {
+            for (member, _) in &hole.edges {
+                budget.boundary(member)?;
+            }
+            holes.push(hole.oriented(false)?);
+        }
+    }
+    for (member, _) in &outer.edges {
+        budget.boundary(member)?;
+    }
+    Ok(Some(TrimmedRegion {
+        outer: outer.oriented(true)?,
+        holes,
+    }))
+}
+
+/// Whether an open curve stays out of the face between `outer` and its `holes`: it touches no
+/// other sketch curve, or it is a line that meets the outer ring only at its own ends and lies
+/// outside it, or lies inside a hole.
+fn divider_clear(
+    divider: &Edge,
+    topology: &Loops,
+    outer: &Ring,
+    holes: &[&Ring],
+    budget: &mut Budget,
+) -> Mapping<bool> {
+    if isolated(divider, topology, budget)? {
+        return Ok(true);
+    }
+    if text(&divider.geometry, "kind")? != "line" {
+        return Ok(false);
+    }
+    let roundoff = boundary_roundoff(std::slice::from_ref(divider));
+    for ring in std::iter::once(outer).chain(holes.iter().copied()) {
+        for (edge, _) in &ring.edges {
+            budget.work(1)?;
+            for point in intersections(divider, edge)? {
+                if distance(point, divider.a) > roundoff && distance(point, divider.b) > roundoff {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    let middle = [
+        f64::midpoint(divider.a[0], divider.b[0]),
+        f64::midpoint(divider.a[1], divider.b[1]),
+    ];
+    budget.work(outer.edges.len())?;
+    if !outer.contains(middle)? {
+        return Ok(true);
+    }
+    for hole in holes {
+        budget.work(hole.edges.len())?;
+        if hole.contains(middle)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// For each source ring, the rings that contain it.
+fn ring_containers(topology: &Loops, budget: &mut Budget) -> Mapping<Vec<Vec<usize>>> {
+    let mut containers: Vec<Vec<usize>> = topology.rings.iter().map(|_| Vec::new()).collect();
+    for (i, ring) in topology.rings.iter().enumerate() {
+        let point = ring.edges.first().ok_or("the sketch region is empty")?.0.a;
+        for (j, other) in topology.rings.iter().enumerate() {
+            if i == j {
+                continue;
+            }
+            budget.work(
+                ring.edges
+                    .len()
+                    .checked_mul(other.edges.len())
+                    .ok_or(BUDGET_LOSS)?,
+            )?;
+            admit_separate_rings(ring, other)?;
+            budget.work(other.edges.len())?;
+            if other.contains(point)? {
+                containers.get_mut(i).ok_or(BUDGET_LOSS)?.push(j);
+            }
+        }
+    }
+    Ok(containers)
 }
 
 fn has_exterior_vertex(inner: &Ring, outer: &Ring, budget: &mut Budget) -> Mapping<bool> {
@@ -844,6 +1101,179 @@ fn close_boundary(
                     "a sketch curve crosses the closing curves of the directed sketch-region boundary"
                         .into(),
                 );
+            }
+        }
+    }
+    edges.extend(closing);
+    Ok(true)
+}
+
+/// Roundoff of the turn angle between two lines that leave one vertex.
+const TURN_ROUNDOFF: f64 = ROUNDOFF_FACTOR * f64::EPSILON;
+
+/// Closes a boundary that the pick lists only in part, with whole untrimmed lines, when the
+/// listed edges chain up to one open end and one open start. The walk leaves the open end along
+/// the sketch lines that meet there and keeps the region on the same side as the listed edges:
+/// at each vertex it takes the line that turns furthest toward that side. Lines that repeat
+/// another line through the same two vertices count once. It closes the boundary only when each
+/// vertex leaves exactly one such line, the walk reaches the open start, and no other curve
+/// crosses the walked lines.
+fn walk_boundary(
+    edges: &mut Vec<Edge>,
+    solved: &SolvedSketch,
+    peers: &BTreeMap<SketchEntityId, BTreeSet<SketchEntityId>>,
+    budget: &mut Budget,
+) -> Mapping<bool> {
+    let roundoff = boundary_roundoff(edges);
+    let mut last = Vec::new();
+    let mut first = Vec::new();
+    for (i, edge) in edges.iter().enumerate() {
+        if edge.closed || text(&edge.geometry, "kind")? != "line" {
+            return Ok(false);
+        }
+        let (start, end) = directed_ends(edge);
+        let others = || {
+            edges
+                .iter()
+                .enumerate()
+                .filter(move |(j, other)| *j != i && !other.closed)
+                .map(|(_, other)| directed_ends(other))
+        };
+        if !others().any(|(other_start, _)| distance(end, other_start) <= roundoff) {
+            last.push(i);
+        }
+        if !others().any(|(_, other_end)| distance(start, other_end) <= roundoff) {
+            first.push(i);
+        }
+    }
+    let ([last], [first]) = (last.as_slice(), first.as_slice()) else {
+        return Ok(false);
+    };
+    let target = directed_ends(&edges[*first]).0;
+    let (mut previous, mut at) = directed_ends(&edges[*last]);
+    let mut pool = Vec::new();
+    for entity in solved.all_entities().filter(|e| !e.construction) {
+        let Ok(mut line) = Edge::new(entity.id.clone(), &entity.wire(&solved.id)) else {
+            continue;
+        };
+        if line.closed {
+            continue;
+        }
+        if let Some(edge_peers) = peers.get(&line.id) {
+            line.tangent_peers.clone_from(edge_peers);
+        }
+        pool.push((entity, line));
+    }
+    budget.work(pool.len().checked_mul(pool.len()).ok_or(BUDGET_LOSS)?)?;
+    let listed: Vec<SketchEntityId> = edges.iter().map(|edge| edge.id.clone()).collect();
+    let heading = |from: [f64; 2], to: [f64; 2]| (to[1] - from[1]).atan2(to[0] - from[0]);
+    let mut walked: Vec<(&SolvedEntity, [f64; 2], [f64; 2])> = Vec::new();
+    for _ in 0..=pool.len() {
+        if distance(at, target) <= roundoff {
+            break;
+        }
+        let mut leaving: Vec<(f64, &SolvedEntity, [f64; 2])> = Vec::new();
+        for (entity, line) in &pool {
+            let far = if distance(line.a, at) <= roundoff {
+                line.b
+            } else if distance(line.b, at) <= roundoff {
+                line.a
+            } else {
+                continue;
+            };
+            if text(&line.geometry, "kind")? != "line" {
+                return Ok(false);
+            }
+            if distance(far, previous) <= roundoff || distance(far, at) <= roundoff {
+                continue;
+            }
+            let turn = (heading(at, previous) - heading(at, far)).rem_euclid(std::f64::consts::TAU);
+            if leaving.iter().any(|(other, _, other_far)| {
+                (other - turn).abs() <= TURN_ROUNDOFF && distance(*other_far, far) <= roundoff
+            }) {
+                continue;
+            }
+            if listed.contains(&line.id) {
+                return Ok(false);
+            }
+            leaving.push((turn, entity, far));
+        }
+        let Some(next) = leaving.iter().min_by(|a, b| a.0.total_cmp(&b.0)) else {
+            return Ok(false);
+        };
+        if leaving
+            .iter()
+            .any(|other| !std::ptr::eq(other, next) && (other.0 - next.0).abs() <= TURN_ROUNDOFF)
+        {
+            return Ok(false);
+        }
+        walked.push((next.1, at, next.2));
+        previous = at;
+        at = next.2;
+    }
+    if distance(at, target) > roundoff || walked.is_empty() {
+        return Ok(false);
+    }
+    let mut closing = Vec::with_capacity(walked.len());
+    for (entity, from, to) in &walked {
+        closing.push(closing_edge(entity, solved, peers, *from, *to)?);
+    }
+    let crossers: Vec<Edge> = solved
+        .all_entities()
+        .filter(|e| !e.construction && !closing.iter().any(|own| own.id == e.id))
+        .filter_map(|entity| Edge::new(entity.id.clone(), &entity.wire(&solved.id)).ok())
+        .collect();
+    budget.work(
+        crossers
+            .len()
+            .checked_mul(closing.len())
+            .ok_or(BUDGET_LOSS)?,
+    )?;
+    for segment in &closing {
+        for other in &crossers {
+            if crossed_inside(segment, other)? {
+                return Ok(false);
+            }
+        }
+    }
+    let boundary: Vec<([f64; 2], [f64; 2])> = edges
+        .iter()
+        .chain(&closing)
+        .map(|edge| (edge.a, edge.b))
+        .collect();
+    let on_boundary = |point: [f64; 2]| {
+        boundary.iter().any(|&(from, to)| {
+            let along = [to[0] - from[0], to[1] - from[1]];
+            let length = along[0].hypot(along[1]);
+            let gap = [point[0] - from[0], point[1] - from[1]];
+            let at = (gap[0] * along[0] + gap[1] * along[1]) / length;
+            (-roundoff..=length + roundoff).contains(&at)
+                && (gap[0] * along[1] - gap[1] * along[0]).abs() / length <= roundoff
+        })
+    };
+    let inside = |[x, y]: [f64; 2]| {
+        let mut inside = false;
+        for &(from, to) in &boundary {
+            if (from[1] > y) != (to[1] > y) {
+                let crossing = from[0] + (y - from[1]) * (to[0] - from[0]) / (to[1] - from[1]);
+                if crossing > x {
+                    inside = !inside;
+                }
+            }
+        }
+        inside
+    };
+    for entity in solved.all_entities().filter(|e| !e.construction) {
+        let Ok(curve) = Edge::new(entity.id.clone(), &entity.wire(&solved.id)) else {
+            continue;
+        };
+        if edges.iter().chain(&closing).any(|edge| edge.id == curve.id) {
+            continue;
+        }
+        budget.work(boundary.len())?;
+        for point in [curve.a, curve.b] {
+            if !on_boundary(point) && inside(point) {
+                return Ok(false);
             }
         }
     }

@@ -50,10 +50,17 @@ size = 16
 [[record.field]]
 name = "declared_size"
 offset = 0
-type = "u32"
+type = "u16"
 source = "spec"
-anchor = "The first header word is the little-endian u32 page size and equals `0x88`"
+anchor = "The first header word holds the page size in its low 16 bits"
 value = 0x88
+
+[[record.field]]
+name = "declared_size_high"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "its high 16 bits are `0` in current packages"
 
 [[record.field]]
 name = "word_1"

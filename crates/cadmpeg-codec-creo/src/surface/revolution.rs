@@ -206,11 +206,17 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
     let matrix = body.get(start..)?;
     let floating_prefix = revolution_frames::prefix(matrix, cache);
     let floating = floating_prefix.is_some();
-    let (slots, end) =
-        match floating_prefix.or_else(|| revolution_frames::cylinder_prefix(matrix, cache)) {
-            Some(frame) => frame.ok()?,
-            None => scalar::sheet_frames::plane_prefix_with_envelope(matrix, cache)?,
-        };
+    let explicit = floating_prefix.or_else(|| revolution_frames::cylinder_prefix(matrix, cache));
+    let (slots, end, plane_frames) = match explicit {
+        Some(frame) => {
+            let (slots, end) = frame.ok()?;
+            (slots, end, None)
+        }
+        None => {
+            let (frames, end) = scalar::sheet_frames::plane_rotation_candidates(matrix, cache)?;
+            (*frames.first()?, end, Some(frames))
+        }
+    };
     let (radius, mut close) = cylinder_radius(body, start + end, cache)?;
     if body.get(close) != Some(&psb::token::COMPOUND_CLOSE) {
         let (repeated_radius, end) = cylinder_radius(body, close, cache)?;
@@ -218,7 +224,35 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
         close = end;
     }
     (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-    let frame = bounded_frame(envelope, slots, radius);
+    let frame = match plane_frames {
+        None => bounded_frame(envelope, slots, radius),
+        Some(frames) => {
+            let mut selected: Option<super::PositionalCylinderFrame> = None;
+            let mut ambiguous = false;
+            for slots in frames {
+                let Some(candidate) = bounded_frame(envelope, slots, radius) else {
+                    continue;
+                };
+                match &selected {
+                    Some(previous)
+                        if previous.frame() != candidate.frame()
+                            || previous.parameter_bounds() != candidate.parameter_bounds()
+                            || previous.length() != candidate.length() =>
+                    {
+                        ambiguous = true;
+                        break;
+                    }
+                    Some(_) => {}
+                    None => selected = Some(candidate),
+                }
+            }
+            if ambiguous {
+                None
+            } else {
+                selected
+            }
+        }
+    };
     if !floating && frame.is_none() {
         return None;
     }

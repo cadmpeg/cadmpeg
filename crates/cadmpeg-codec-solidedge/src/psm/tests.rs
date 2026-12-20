@@ -241,3 +241,27 @@ fn finite_declaration_relation_preserves_suffix_and_compact_links() {
     bytes.push(0);
     assert!(TypeTable::parse(&bytes).is_none());
 }
+
+#[test]
+fn a_free_serial_of_another_cluster_is_not_a_deleted_object() {
+    let objects = [
+        Object {
+            id: 200,
+            form: 8,
+            flags: 0,
+            body: vec![],
+        },
+        Object {
+            id: 201,
+            form: u16::MAX,
+            flags: 0,
+            body: vec![],
+        },
+    ];
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    assert!(cluster.is_freed(201));
+    assert!(!cluster.is_freed(0x2000 + 201));
+    assert!(!cluster.is_freed(200));
+}

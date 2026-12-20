@@ -530,6 +530,7 @@ fn read_boolean<'a>(
                 | "offsetDistance"
                 | "oppositeDirection"
                 | "reFillet"
+                | "asVersion"
         ) {
             return Err(format!("Boolean parameter {key} is not supported yet"));
         }
@@ -567,8 +568,7 @@ fn read_boolean<'a>(
         let mut picked: Vec<BooleanBody<'a>> = Vec::new();
         for query in features::queries(feature, key)? {
             let ids = rows(query, "deterministicIds")?;
-            if query.get("queryString").is_some()
-                || ids.is_empty()
+            if ids.is_empty()
                 || query
                     .get("namespace")
                     .is_some_and(|namespace| namespace.as_str() != Some(""))

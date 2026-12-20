@@ -1545,6 +1545,33 @@ fn compact_extrusion_to_vertex_accepts_both_point_reference_forms() {
     );
     payload[18] = 3;
 
+    // The second-direction word can hold any defined termination code, which
+    // has no effect; an undefined word is not an end spec.
+    payload[22] = 3;
+    assert_eq!(
+        compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+            .expect("parse the compact extrusion termination at a vertex")
+            .map(|(found, ..)| found),
+        Some(marker)
+    );
+    for undefined in [7_u32, u32::MAX] {
+        payload[22..26].copy_from_slice(&undefined.to_le_bytes());
+        assert_eq!(
+            compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+                .expect("parse the compact extrusion termination at a vertex"),
+            None
+        );
+    }
+    payload[22..26].copy_from_slice(&3_u32.to_le_bytes());
+    payload[4] = 0;
+    assert_eq!(
+        compact_extrusion_to_vertex_at(&path_ctx, &payload, 0, payload.len())
+            .expect("parse the compact extrusion termination at a vertex"),
+        None
+    );
+    payload[4] = 1;
+    payload[22..26].copy_from_slice(&0_u32.to_le_bytes());
+
     // Variant B, edge endpoint reference.
     let mut payload = vec![0; 30];
     payload[..2].copy_from_slice(&[0x0c, 0x8e]);

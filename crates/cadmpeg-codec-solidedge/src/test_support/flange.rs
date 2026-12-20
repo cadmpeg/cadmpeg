@@ -60,6 +60,10 @@ pub(crate) struct FlangeSpec {
     pub(crate) side: f64,
     /// The material side: 1 inside, 2 outside, 9 bend outside.
     pub(crate) material_side: f64,
+    pub(crate) dimension_side: f64,
+    pub(crate) relief_extension: f64,
+    pub(crate) option_mask: f64,
+    pub(crate) corner_relief: f64,
     pub(crate) radius: f64,
     pub(crate) relief_width: f64,
     pub(crate) relief_length: f64,
@@ -94,6 +98,10 @@ impl Default for FlangeSpec {
             angle: std::f64::consts::FRAC_PI_2,
             side: 2.0,
             material_side: 1.0,
+            dimension_side: 98.0,
+            relief_extension: 44.0,
+            option_mask: 0.0,
+            corner_relief: 56.0,
             radius: 0.003,
             relief_width: 0.001,
             relief_length: 0.0,
@@ -237,6 +245,28 @@ pub(crate) fn flange_document(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)])
             Slot::Double(spec.side),
             &mut objects,
         );
+        put_slot(
+            &mut body,
+            end,
+            base,
+            268,
+            Slot::Double(spec.dimension_side),
+            &mut objects,
+        );
+        for (after, value) in [
+            (440, spec.relief_extension),
+            (460, spec.option_mask),
+            (524 + shift, spec.corner_relief),
+        ] {
+            put_slot(
+                &mut body,
+                end,
+                base,
+                after,
+                Slot::Double(value),
+                &mut objects,
+            );
+        }
         let radius = put_slot(
             &mut body,
             end,
@@ -261,7 +291,6 @@ pub(crate) fn flange_document(specs: &[FlangeSpec], streams: &[(&str, Vec<u8>)])
             Slot::Double(spec.relief_length),
             &mut objects,
         );
-        put_slot(&mut body, end, base, 440, Slot::Double(44.0), &mut objects);
         if shift == 24 {
             put_slot(
                 &mut body,
