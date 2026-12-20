@@ -24,6 +24,10 @@ const FLAT_PATTERN_DATA_FLAG: usize = 4;
 /// `moTemplateFlatPattern_c`, `moFlatPattern_c`.
 pub(crate) fn flatpattern(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moTemplateFlatPattern_c")?;
+    if r.p >= r.len() {
+        // The flat pattern's children reach the stream's end.
+        return Ok(n);
+    }
     if isclass(r, r.p + FLAT_PATTERN_MARK_AT, PMARK)? {
         r.skip(FLAT_PATTERN_MARK_AT);
         r.ptr(Some(PMARK))?;
@@ -249,6 +253,11 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
     let mut objects = Vec::new();
     loop {
         let Some(next) = next_object_within(r, r.p, FOLD_XFORM_REACH)? else {
+            if !objects.is_empty() && r.len() - r.p <= FOLD_XFORM_REACH {
+                // The last object's values reach the stream's end.
+                r.p = r.len();
+                break;
+            }
             return Err(bad(format!(
                 "fold sketch xform: no next object at +{}",
                 r.p
@@ -304,6 +313,11 @@ const UNFOLD_TRANSFORM_VALUES: usize = 16;
 pub(crate) fn fold(r: &mut Reader<'_>) -> Res<V> {
     let unfold = r.last_class().is_some_and(|c| &*c == "moUnFold_c");
     feature(r, "moFold_c")?;
+    if unmarked_fold_at(r)? {
+        // Sixty-four bytes in place of the mark record.
+        r.skip(fold_head::LEN + FOLD_UNMARKED_RECORD);
+        return fold_after_mark(r, unfold);
+    }
     if !isclass(r, r.p + fold_head::LEN, PMARK)? {
         return Err(bad("fold: no mark record after the head"));
     }
@@ -311,9 +325,33 @@ pub(crate) fn fold(r: &mut Reader<'_>) -> Res<V> {
     fold_own(r, unfold)
 }
 
+/// The bytes a fold can write in place of its mark record.
+const FOLD_UNMARKED_RECORD: usize = 64;
+/// The most identities a fold lists.
+const FOLD_IDENTITIES: u16 = 64;
+
+/// Whether a fold's head at the reader's position is followed by 64 bytes in place of its mark
+/// record: no mark record stands there, and the identity count, its identities and the fixed face
+/// (`moCompFace_c`) follow the 64 bytes.
+fn unmarked_fold_at(r: &Reader<'_>) -> Res<bool> {
+    let record = r.p + fold_head::LEN;
+    let ids_at = record + FOLD_UNMARKED_RECORD;
+    let Ok(count) = r.pu16(ids_at) else {
+        return Ok(false);
+    };
+    Ok(!isclass(r, record, PMARK)?
+        && (1..=FOLD_IDENTITIES).contains(&count)
+        && isclass(r, ids_at + 2 + 2 * usize::from(count), &["moCompFace_c"])?)
+}
+
 /// A fold's own bytes from its mark record on.
 pub(crate) fn fold_own(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
     r.ptr(Some(PMARK))?;
+    fold_after_mark(r, unfold)
+}
+
+/// A fold's own bytes after its mark record.
+fn fold_after_mark(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
     let count = r.u16()?;
     let mut identities = Vec::new();
     for _ in 0..count {
@@ -335,11 +373,28 @@ pub(crate) fn fold_own(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
     if unfold {
         out.set("transform", list(f64s(r, UNFOLD_TRANSFORM_VALUES)?));
         out.set("edge", V::from(r.ptr(Some(&["moCompEdge_c"]))?));
+        if let Some(z) = unfold_value_lead(r) {
+            // Zero bytes after the edge before the unfold's value.
+            r.skip(z);
+        }
         out.set("value", V::from(r.f64()?));
     } else {
         r.expect_zeros(2, "fold end u16 0")?;
     }
     Ok(out)
+}
+
+/// The most zero bytes between an unfold's edge and its value.
+const UNFOLD_VALUE_LEAD: usize = 96;
+
+/// The zero bytes at the reader's position before an unfold's value: a finite nonzero f64 that
+/// the next object follows at once.
+fn unfold_value_lead(r: &Reader<'_>) -> Option<usize> {
+    (1..=UNFOLD_VALUE_LEAD).find(|&z| {
+        r.zeros(r.p, z)
+            && r.pf64(r.p + z).is_ok_and(|v| v.is_finite() && v != 0.0)
+            && objat(r, r.p + z + 8)
+    })
 }
 
 /// `moFoldUpDownFeatXformData_c`.

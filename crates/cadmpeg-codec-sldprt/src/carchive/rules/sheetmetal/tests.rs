@@ -113,3 +113,83 @@ fn a_fold_flag_above_one_is_refused() {
     let (result, _) = read_object(&bytes, None, |r| super::fold_own(r, false));
     assert!(result.is_err());
 }
+
+/// A declared `moUnitComponent_c` and its 79-byte body.
+fn unit_component() -> Vec<u8> {
+    let mut bytes = crate::test_support::carchive::declaration("moUnitComponent_c");
+    bytes.extend([2, 0, 0, 0]);
+    bytes.extend([0; 39]);
+    bytes.extend([0xff; 16]);
+    bytes.extend([0; 20]);
+    bytes
+}
+
+#[test]
+fn an_unfold_value_can_follow_zero_bytes_after_its_edge() {
+    let with = |zeros: usize, value: f64| {
+        let mut bytes = vec![0; zeros];
+        put_f64s(&mut bytes, &[value]);
+        bytes.extend(crate::test_support::carchive::declaration(
+            "moFlatPattern_c",
+        ));
+        bytes
+    };
+    let lead = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        super::unfold_value_lead(&reader_over(&ctx, bytes))
+    };
+    assert_eq!(lead(&with(62, 0.0688)), Some(62));
+    assert_eq!(lead(&with(62, 0.0)), None);
+    assert_eq!(lead(&with(97, 0.0688)), None);
+}
+
+#[test]
+fn a_fold_sketch_transform_can_end_at_the_stream_end() {
+    let mut bytes = 1_u16.to_le_bytes().to_vec();
+    bytes.extend([0; 6]);
+    bytes.extend(unit_component());
+    put_f64s(&mut bytes, &[0.99, -0.02, 0.0, 0.11]);
+    let (result, end) = read_object(&bytes, Some(18000), super::foldsketchxform);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(end, bytes.len());
+    let mut bare = 1_u16.to_le_bytes().to_vec();
+    put_f64s(&mut bare, &[0.99, -0.02, 0.0, 0.11]);
+    assert!(read_object(&bare, Some(18000), super::foldsketchxform)
+        .0
+        .is_err());
+}
+
+#[test]
+fn a_flat_pattern_whose_children_reach_the_stream_end_ends_there() {
+    let mut bytes = crate::test_support::carchive::named_feature_object(true, true)[..34].to_vec();
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(unit_component());
+    let (result, end) = read_object(&bytes, Some(18000), super::flatpattern);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(end, bytes.len());
+}
+
+#[test]
+fn a_fold_can_write_64_bytes_in_place_of_its_mark_record() {
+    let with = |record: &[u8], count: u16| {
+        let mut bytes = vec![0; crate::layout::fold_head::LEN];
+        bytes.extend(record);
+        bytes.extend(count.to_le_bytes());
+        for id in 0..count {
+            bytes.extend(id.to_le_bytes());
+        }
+        bytes.extend(crate::test_support::carchive::declaration("moCompFace_c"));
+        bytes
+    };
+    let unmarked = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        super::unmarked_fold_at(&reader_over(&ctx, bytes)).expect("check")
+    };
+    assert!(unmarked(&with(&[0; 64], 2)));
+    assert!(!unmarked(&with(&[0; 64], 0)));
+    assert!(!unmarked(&with(&[0; 60], 2)));
+}
