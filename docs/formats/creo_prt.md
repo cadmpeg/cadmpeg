@@ -3211,7 +3211,10 @@ surfaces are available, corresponding model-space points must agree. In the lega
 in the available face chart; that path supplies one-sided, non-authoritative
 endpoint evidence. An angular-selected frame whose legacy production decodes
 identical scalar slots retains that one-sided endpoint evidence when angular
-chart admission fails; its model constraints remain withheld. Two agreeing
+chart admission fails; its model constraints remain withheld. An
+angular-selected frame whose other stored face reference is zero likewise
+retains the complete path in its one available face chart as one-sided,
+non-authoritative endpoint evidence, with its model constraints withheld. Two agreeing
 complete paths supply authoritative endpoint evidence. A nonperiodic spline
 sample marginally outside its stored parameter interval is evaluated with the
 polynomial of the adjacent boundary knot span. It is not clamped or rejected.

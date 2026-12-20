@@ -384,6 +384,11 @@ fn map_two_chart_endpoint_sets(
         [None, Some(second)] => Some(TwoChartEndpointSets::Second(second)),
         [None, None] => None,
     };
+    let single_stored_face = match endpoint_sets {
+        Some(TwoChartEndpointSets::First(_)) => pcurve.faces[1] == 0,
+        Some(TwoChartEndpointSets::Second(_)) => pcurve.faces[0] == 0,
+        _ => false,
+    };
     if scan
         .curves
         .angular_two_chart_curve_ids
@@ -392,6 +397,7 @@ fn map_two_chart_endpoint_sets(
             .curves
             .legacy_compatible_angular_curve_ids
             .contains(&pcurve.curve_id)
+        && !single_stored_face
         && !crate::decode::sweep::surfaces::admit_angular_constraints(
             ctx,
             scan,
@@ -3112,6 +3118,42 @@ mod tests {
             Some([[1.0, 2.0, 0.0], [3.0, 4.0, 0.0]])
         );
         assert_eq!(diagnostics.accepted_records, 1);
+    }
+
+    /// An angular-selected frame whose second stored face reference is zero
+    /// can still establish one-sided endpoint evidence from its only chart.
+    #[test]
+    fn single_face_angular_two_chart_retains_one_sided_endpoint_evidence() {
+        let (mut scan, ir) = one_plane_pcurve_fixture();
+        let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+        let mut samples = crate::curve::TwoChartPcurveSamples {
+            curve_id: 7,
+            faces: [10, 0],
+            samples: vec![
+                [[1.0, 0.0], [0.0, 0.0]],
+                [[0.0, 1.0], [0.0, 0.0]],
+                [[-1.0, 0.0], [0.0, 0.0]],
+            ],
+            offset: 0,
+        };
+        scan.curves.angular_two_chart_curve_ids.insert(7);
+        assert!(scan.curves.legacy_compatible_angular_curve_ids.is_empty());
+        let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
+        let mapped = crate::decode::with_service_context(|ctx| {
+            mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        })
+        .expect("map single-face angular chart");
+        assert_eq!(
+            mapped,
+            Some(TwoChartEndpointSets::First([[1.0, 0.0], [-1.0, 0.0]]))
+        );
+
+        samples.faces = [10, 11];
+        let mapped = crate::decode::with_service_context(|ctx| {
+            mapped_two_chart_endpoint_sets(ctx, &scan, &model_surfaces, &samples, &carriers)
+        })
+        .expect("map two-face angular chart");
+        assert!(mapped.is_none());
     }
 
     #[test]
