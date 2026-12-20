@@ -596,6 +596,14 @@ different, independently constrained orientation route.
 
 **Need.** A width-2 FBB-only specimen with non-`04` byte 2 or nonzero bytes 5–7 must establish the field roles and whether both tables require byte-for-byte equality or only equal family nibbles before widening the delimiter gate.
 
+### CN-07. Geometry with no selectable store and no coherent E5 walk
+
+**Question.** Where are the face and vertex tables when a part has no selectable nested stream store, no coherent E5 walk, and no recognized `a9 03` family?
+
+**Known.** `catia.md` §1 leaves that file `Unknown`. §3.2: catalog entry-0 value 94 names an embedded document and is not the stream store, and an owned store whose largest `MainDataStream` has an FBB run and admits no nested edge grammar is not selected. §3.3: an E5 candidate is coherent only when its range contains at least ten records in one declared-stride walk. Marker bytes below that threshold do not select an E5 range.
+
+**Need.** The stream that holds the boundary representation, or a rule that the part stores none.
+
 ## 8. Appearance
 
 ### AP-01. `SelectingFeatureForColorUuid` presentation target
@@ -673,6 +681,22 @@ stored endpoint relation.
 **Known.** `catia.md` §5.2 does not admit a topology spine without edge rows. On a regular-motif body that has an edge table, first-occurrence order allocates the vertex rows, and lexicographic row order does not bind endpoints.
 
 **Need.** One handle-to-row map must reproduce the stored trim frame on every in-pool chain and must close each face boundary before those handles select vertex coordinates.
+
+### SN-46. Inline point runs after an FBB group
+
+**Question.** Which face boundary does a counted table of `03 <n> 01` inline point runs describe?
+
+**Known.** `catia.md` §5.2. Each row is `03 <n:u8> 01` followed by `n` finite `xyz` binary32 points. One counted kind-`0x01` table, or a kind-`0x01` table and a kind-`0x02` table, can follow an FBB run. The standard delimiter `10 24 04 ff ff 00 00 00` closes each table, and a counted `01 06` vertex table follows the last delimiter. The standard and FBB-only grammars admit tag-`02` handle rows only. This row is not an edge-handle row, and a counted table of these rows is not the standard spine.
+
+**Need.** A boundary rule that closes each face from these point runs, or that binds the runs to the vertex table, and that emits a closed solid whose box and face count match the stored vertex table or the stored visualization mesh.
+
+### SN-47. One-byte edge tables outside the admitted framing
+
+**Question.** Which remaining one-table walks are standard edge tables?
+
+**Known.** `catia.md` §5.2 admits one width-1 kind-`0x01` table when the delimiter is `10 14 04 ff ff 00 00 00` or `10 24 04 ff ff 00 00 00`, that width is the only one whose walk closes, and the counted vertex table follows. Rows may be complete boundary runs or full-form rows. A width other than 1, a second width-1 scope, and a wide count that does not land on the delimiter are outside that form. Equal-largest FBB runs do not identify one governing face population.
+
+**Need.** A closed solid for one such framing, with the face count and the box matching the stored vertex table or the stored visualization mesh, before that framing is admitted.
 
 ### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
 

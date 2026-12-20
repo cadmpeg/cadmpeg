@@ -1207,18 +1207,21 @@ pub(crate) fn parse_standard_edge_tables_scoped(
     }
     let (rows, scopes, vertex_header, handle_width) =
         parse_edge_tables_scoped_at_with_width(bytes, position)?;
+    let one_byte_full_form = handle_width == 1
+        && vertex_header
+            .checked_sub(EDGE_DELIMITER.len())
+            .is_some_and(|start| {
+                let delimiter = bytes.get(start..vertex_header);
+                delimiter == Some(EDGE_DELIMITER.as_slice())
+                    || delimiter == Some(FAMILY_ONE_EDGE_DELIMITER.as_slice())
+            });
     (!rows.is_empty()
         && scopes.iter().all(|scope| *scope == 0)
         && (rows
             .iter()
             .all(|row| row.boundary_layout() == EdgeBoundaryLayout::CompleteBoundaryRun)
-            || (handle_width == 1
-                && vertex_header
-                    .checked_sub(EDGE_DELIMITER.len())
-                    .is_some_and(|start| {
-                        bytes.get(start..vertex_header) == Some(&FAMILY_ONE_EDGE_DELIMITER[..])
-                    }))))
-    .then_some((rows, scopes, vertex_header, handle_width))
+            || one_byte_full_form))
+        .then_some((rows, scopes, vertex_header, handle_width))
 }
 
 #[cfg(test)]
@@ -2299,6 +2302,38 @@ mod delimiter_tests {
             );
             assert!(parse_fbb_edge_tables_width(&bytes, 0, 1).is_none());
         }
+    }
+
+    #[test]
+    fn standard_delimiter_closes_one_byte_full_form_rows() {
+        for arity in [2, 3, 5] {
+            let bytes = table(1, &[1], 2, arity);
+            let (rows, scopes, vertex_header, width) =
+                parse_standard_edge_tables_scoped(&bytes, 0).expect("closed one-byte table");
+            assert_eq!(width, 1);
+            assert_eq!(scopes, [0]);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                rows[0].boundary_layout(),
+                if arity == 2 {
+                    EdgeBoundaryLayout::CompleteBoundaryRun
+                } else {
+                    EdgeBoundaryLayout::InteriorWithFlankingCorners
+                }
+            );
+            assert_eq!(
+                parse_vertex_table(&bytes, vertex_header),
+                Some(vec![[0.0; 3]])
+            );
+        }
+        assert!(parse_standard_edge_tables_scoped(&table(3, &[1], 2, 3), 0).is_none());
+        assert!(parse_standard_edge_tables_scoped(&table(1, &[1, 2], 2, 3), 0).is_none());
+        let mut points = vec![0x01, 0x01, 0x01, 0x03, 0x02, 0x01];
+        points.extend_from_slice(&[0; 24]);
+        points.extend_from_slice(&EDGE_DELIMITER);
+        points.extend_from_slice(&[0x01, 0x06, 0x01, 0x05, 0x08, 0x01]);
+        points.extend_from_slice(&[0; 12]);
+        assert!(parse_standard_edge_tables_scoped(&points, 0).is_none());
     }
 
     #[test]
