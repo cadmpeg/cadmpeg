@@ -437,6 +437,18 @@ impl LaneRefusals {
         )));
     }
 
+    pub(crate) fn push_surface_weight_grid_inferred(&mut self, source: usize) {
+        self.notes.push(crate::loss::CatiaLossCode::GeometrySurfaceWeightGridInferred.note(format!(
+            "Rational A5 surface at offset {source} uses an unmarked weight grid or terminal suffix 01 00 01 00 07 01."
+        )));
+    }
+
+    pub(crate) fn push_nurbs_degree4_interior_inferred(&mut self, source: usize) {
+        self.notes.push(crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred.note(format!(
+            "u32le A_34 surface at offset {source} expands a degree-4 multi-span axis with interior multiplicity 2."
+        )));
+    }
+
     pub(crate) fn push_plane_pcurve_projected(&mut self, source: usize, gap: f64) {
         self.notes.push(crate::loss::CatiaLossCode::GeometryPlanePcurveProjected.note(format!(
             "Projected the class-18 model curve at offset {source} onto its compatible plane. Positive rational weights bound the lift discrepancy by the largest control-point distance, {gap:.9} mm."

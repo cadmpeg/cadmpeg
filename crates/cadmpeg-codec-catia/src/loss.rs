@@ -100,6 +100,10 @@ pub(crate) enum CatiaLossCode {
     GeometryPlaneBoundsNotTransferred,
     /// Extended rational weight-row controls use an inferred expansion.
     GeometrySurfaceWeightsInferred,
+    /// A rational surface stores an unmarked weight grid or terminal suffix `01 00 01 00 07 01`.
+    GeometrySurfaceWeightGridInferred,
+    /// A degree-4 multi-span axis expands with interior multiplicity 2.
+    GeometryNurbsDegree4InteriorInferred,
     /// A model-space curve supplies a bounded plane projection.
     GeometryPlanePcurveProjected,
     /// A witnessed conic branch exceeds the incident face bounds.
@@ -321,6 +325,10 @@ impl CatiaLossCode {
             }
             Self::GeometryPlaneBoundsNotTransferred => "geometry.plane-bounds-not-transferred",
             Self::GeometrySurfaceWeightsInferred => "geometry.surface-weights-inferred",
+            Self::GeometrySurfaceWeightGridInferred => "geometry.surface-weight-grid-inferred",
+            Self::GeometryNurbsDegree4InteriorInferred => {
+                "geometry.nurbs-degree4-interior-inferred"
+            }
             Self::GeometryPlanePcurveProjected => "geometry.plane-pcurve-projected",
             Self::GeometrySheetSurfaceFitted => "geometry.sheet-surface-fitted",
             Self::GeometryRollingBallRailsAdjusted => "geometry.rolling-ball-rails-adjusted",
@@ -471,6 +479,8 @@ impl CatiaLossCode {
             | Self::GeometryRuledSheetExtended
             | Self::GeometryParameterMapAccuracyInferred
             | Self::GeometrySurfaceWeightsInferred
+            | Self::GeometrySurfaceWeightGridInferred
+            | Self::GeometryNurbsDegree4InteriorInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
             | Self::GeometryAntipodalSemicircleInferred
@@ -618,6 +628,8 @@ mod tests {
                 "geometry.surface-extrapolation-not-transferred",
                 "geometry.plane-bounds-not-transferred",
                 "geometry.surface-weights-inferred",
+                "geometry.surface-weight-grid-inferred",
+                "geometry.nurbs-degree4-interior-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
                 "geometry.antipodal-semicircle-inferred",

@@ -211,6 +211,7 @@ struct SurfaceTail {
     descriptors: Option<[(u32, Option<u32>); 2]>,
     continuation: Vec<f64>,
     flags: [u8; 3],
+    alternate_terminal: bool,
 }
 
 fn parse_surface_tail(data: &[u8], at: usize, end: usize, owned: bool) -> Option<usize> {
@@ -272,6 +273,7 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owned: bool) -> Option<Surfa
         continuation.push(value);
     }
     let suffix = &tail[continuation_end..];
+    let alternate_terminal = suffix == [0x01, 0x00, 0x01, 0x00, 0x07, 0x01];
     let fixed_suffix = fixed_surface_suffix(tail_len, flags, suffix, owned);
     let descriptors = if owned {
         Some(owned_surface_suffix(suffix)?)
@@ -285,6 +287,7 @@ fn surface_tail(data: &[u8], at: usize, end: usize, owned: bool) -> Option<Surfa
         descriptors,
         continuation,
         flags,
+        alternate_terminal,
     })
 }
 
@@ -294,7 +297,9 @@ fn fixed_surface_suffix(length: usize, flags: [u8; 3], suffix: &[u8], owned: boo
         (141, [0x01, 0x01, 0x01] | [0x05, 0x05, 0x01]) => {
             matches!(
                 suffix,
-                [0x01, 0x00, 0x01 | 0x09, 0x00, 0x07, 0x07] | [0x09, 0x00, 0x09, 0x00, 0x07, 0x07]
+                [0x01, 0x00, 0x01 | 0x09, 0x00, 0x07, 0x07]
+                    | [0x09, 0x00, 0x09, 0x00, 0x07, 0x07]
+                    | [0x01, 0x00, 0x01, 0x00, 0x07, 0x01]
             ) || owned
                 && matches!(
                     suffix,
@@ -2012,28 +2017,35 @@ fn a5_surface_with_offset(
         control_points.push(point);
         at += 24;
     }
-    let (weights, inferred_weights, tail) = match mode {
+    let (weights, inferred_weights, unmarked_weights, tail) = match mode {
         0x01 => {
             let Some(tail) = surface_tail(data, at, end, owned) else {
                 return Ok(None);
             };
-            (None, false, tail)
+            (None, false, false, tail)
         }
         0x05 => {
             let start = at;
             let decoded = a5_weights_rows(data, &mut at, u_count, v_count, end)
-                .and_then(|weights| Some((weights, surface_tail(data, at, end, owned)?)))
+                .and_then(|weights| Some((weights, surface_tail(data, at, end, owned)?, false)))
                 .or_else(|| {
                     let mut flat_at = start;
                     let weights = a5_weights_flat(data, &mut flat_at, u_count, v_count, end)?;
                     let tail = surface_tail(data, flat_at, end, owned)?;
                     at = flat_at;
-                    Some((weights, tail))
+                    Some((weights, tail, false))
+                })
+                .or_else(|| {
+                    let mut direct_at = start;
+                    let weights = a5_weights_direct(data, &mut direct_at, u_count, v_count, end)?;
+                    let tail = surface_tail(data, direct_at, end, owned)?;
+                    at = direct_at;
+                    Some((weights, tail, true))
                 });
-            let Some((weights, tail)) = decoded else {
+            let Some((weights, tail, unmarked)) = decoded else {
                 return Ok(None);
             };
-            (Some(weights.values), weights.inferred, tail)
+            (Some(weights.values), weights.inferred, unmarked, tail)
         }
         _ => return Ok(None),
     };
@@ -2102,6 +2114,9 @@ fn a5_surface_with_offset(
     }
     if geometry.is_some() && inferred_weights {
         refusal.push_surface_weights_inferred(source_offset);
+    }
+    if geometry.is_some() && (unmarked_weights || tail.alternate_terminal) {
+        refusal.push_surface_weight_grid_inferred(source_offset);
     }
     Ok(geometry.map(|geometry| FreeformSurface {
         pos: source_offset,
@@ -2536,6 +2551,33 @@ fn a5_weights(
     }
     *at = start;
     a5_weights_flat(bytes, at, rows, cols, end)
+}
+
+fn a5_weights_direct(
+    bytes: &[u8],
+    at: &mut usize,
+    rows: usize,
+    cols: usize,
+    end: usize,
+) -> Option<WeightProgram> {
+    let count = rows.checked_mul(cols)?;
+    let mut view = View::over_retained(bytes.get(*at..end)?);
+    if count.checked_mul(8)? > view.remaining() {
+        return None;
+    }
+    let mut weights = Vec::new();
+    for _ in 0..count {
+        let weight = view.f64_le()?;
+        if weight <= 0.0 {
+            return None;
+        }
+        weights.push(NonZeroReal::new(weight)?);
+    }
+    *at = end.checked_sub(view.remaining())?;
+    Some(WeightProgram {
+        values: weights,
+        inferred: false,
+    })
 }
 
 fn a5_weights_flat(

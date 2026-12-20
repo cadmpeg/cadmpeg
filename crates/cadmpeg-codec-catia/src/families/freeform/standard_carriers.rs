@@ -3086,7 +3086,13 @@ fn decode_u32_nurbs_curve(
         return Ok(None);
     };
     let mut view = View::over_retained(&payload);
-    let Some((degree, knots, pole_count)) = read_u32_nurbs_axis(ctx, &mut view)? else {
+    let Some(U32NurbsAxis {
+        degree,
+        knots,
+        pole_count,
+        ..
+    }) = read_u32_nurbs_axis(ctx, &mut view, false)?
+    else {
         return Ok(None);
     };
     let (Some(m0), Some(m1)) = (view.u8(), view.u8()) else {
@@ -3764,10 +3770,22 @@ pub(super) fn decode_u32_nurbs_surface(
         return Ok(None);
     };
     let mut view = View::over_retained(&payload);
-    let Some((u_degree, u_knots, u_count)) = read_u32_nurbs_axis(ctx, &mut view)? else {
+    let Some(U32NurbsAxis {
+        degree: u_degree,
+        knots: u_knots,
+        pole_count: u_count,
+        degree4_span: u_degree4,
+    }) = read_u32_nurbs_axis(ctx, &mut view, true)?
+    else {
         return Ok(None);
     };
-    let Some((v_degree, v_knots, v_count)) = read_u32_nurbs_axis(ctx, &mut view)? else {
+    let Some(U32NurbsAxis {
+        degree: v_degree,
+        knots: v_knots,
+        pole_count: v_count,
+        degree4_span: v_degree4,
+    }) = read_u32_nurbs_axis(ctx, &mut view, true)?
+    else {
         return Ok(None);
     };
     let (Some(m0), Some(m1)) = (view.u8(), view.u8()) else {
@@ -3909,16 +3927,27 @@ pub(super) fn decode_u32_nurbs_surface(
             record.byte_offset()
         ),
     );
+    if surface.is_some() && (u_degree4 || v_degree4) {
+        refusal.push_nurbs_degree4_interior_inferred(record.byte_offset());
+    }
     if surface.is_some() && parameters[..4] != full_limits {
         refusal.push_surface_parameters_not_transferred(record.byte_offset(), parameters);
     }
     Ok(surface)
 }
 
+struct U32NurbsAxis {
+    degree: u32,
+    knots: Vec<f64>,
+    pole_count: usize,
+    degree4_span: bool,
+}
+
 fn read_u32_nurbs_axis(
     ctx: &DecodeContext<'_>,
     view: &mut View<'_>,
-) -> Result<Option<(u32, Vec<f64>, usize)>, CodecError> {
+    degree4_c2: bool,
+) -> Result<Option<U32NurbsAxis>, CodecError> {
     let (Some(degree), Some(distinct_u32)) = (view.u32_le(), view.u32_le()) else {
         return Ok(None);
     };
@@ -3966,11 +3995,16 @@ fn read_u32_nurbs_axis(
     if !cadmpeg_ir::geometry::nurbs::knots_strictly_increasing(&distinct) {
         return Ok(None);
     }
+    let mut degree4_span = false;
     let multiplicities: Vec<usize> = match view.u8() {
         Some(0x01) => {
             let interior = match degree {
                 _ if distinct_count == 2 => 1usize,
                 1..=3 => 1usize,
+                4 if degree4_c2 => {
+                    degree4_span = true;
+                    2usize
+                }
                 5 => 3usize,
                 _ => return Ok(None),
             };
@@ -4026,7 +4060,12 @@ fn read_u32_nurbs_axis(
         knots[offset..offset + mult].fill(knot);
         offset += mult;
     }
-    Ok(Some((degree, knots, pole_count)))
+    Ok(Some(U32NurbsAxis {
+        degree,
+        knots,
+        pole_count,
+        degree4_span,
+    }))
 }
 
 /// General bitmask decoder for `b2 03 27` plane payloads.
@@ -4844,6 +4883,109 @@ mod tests {
                 .any(|note| note.code == expected_code),
             "sub-domain parameters [2, 8, 0, 5] must charge surface-parameters-not-transferred"
         );
+    }
+
+    #[test]
+    fn u32_a34_degree4_multispan_uses_interior_two_and_charges_a_loss() {
+        fn frame(v_knots: &[f64], v_poles: usize, explicit: Option<&[u32]>) -> Vec<u8> {
+            let mut payload = Vec::new();
+            payload.extend_from_slice(&5_u32.to_le_bytes());
+            payload.extend_from_slice(&2_u32.to_le_bytes());
+            payload.push(0x04);
+            for knot in [0.0_f64, 10.0] {
+                payload.extend_from_slice(&knot.to_le_bytes());
+            }
+            payload.push(0x01);
+            payload.extend_from_slice(&4_u32.to_le_bytes());
+            payload.extend_from_slice(
+                &u32::try_from(v_knots.len())
+                    .expect("knot count")
+                    .to_le_bytes(),
+            );
+            payload.push(0x04);
+            for knot in v_knots {
+                payload.extend_from_slice(&knot.to_le_bytes());
+            }
+            if let Some(multiplicities) = explicit {
+                payload.push(0x00);
+                for multiplicity in multiplicities {
+                    payload.extend_from_slice(&multiplicity.to_le_bytes());
+                }
+            } else {
+                payload.push(0x01);
+            }
+            payload.extend_from_slice(&[0x00, 0x00]);
+            for index in 0..6 * v_poles {
+                let u = f64::from(u32::try_from(index / v_poles).expect("u index"));
+                let v = f64::from(u32::try_from(index % v_poles).expect("v index"));
+                for value in [u, v, 0.0] {
+                    payload.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            for span in [1_u16, 1, 1, 2] {
+                payload.extend_from_slice(&span.to_le_bytes());
+            }
+            let v_max = *v_knots.last().expect("v knots");
+            for value in [0.0_f64, 10.0, 0.0, v_max, 1.0, 0.0, 1.0, 0.0] {
+                payload.extend_from_slice(&value.to_le_bytes());
+            }
+            payload.extend_from_slice(&[0x00; 76]);
+            payload.extend_from_slice(&[0xfe, 0xff, 0xfe, 0xff]);
+            let mut record = vec![0xa5, 0x03, 0x34];
+            record.extend_from_slice(
+                &u32::try_from(payload.len())
+                    .expect("payload length fits in u32")
+                    .to_le_bytes(),
+            );
+            record.push(0x05);
+            record.extend_from_slice(&payload);
+            record
+        }
+
+        fn decode(bytes: &[u8]) -> (Option<NurbsSurface>, crate::nurbs::LaneRefusals) {
+            let records = crate::wire::records::consolidated_records(bytes);
+            let arena = cadmpeg_core::decode::DecodeArena::new();
+            let policy = cadmpeg_core::decode::DecodePolicy::service();
+            let (ctx, _) =
+                cadmpeg_core::decode::DecodeContext::from_root_bytes(bytes, &arena, &policy)
+                    .expect("test context");
+            let mut refusal = crate::nurbs::LaneRefusals::new();
+            let surface =
+                super::decode_u32_nurbs_surface(&ctx, bytes, &[], &records[0], &mut refusal)
+                    .expect("no resource error");
+            (surface, refusal)
+        }
+
+        let (surface, mut refusal) = decode(&frame(&[0.0, 1.0, 3.0], 7, None));
+        let surface = surface.expect("degree-4 multi-span surface");
+        assert_eq!(surface.u_degree(), 5);
+        assert_eq!(surface.v_degree(), 4);
+        assert_eq!((surface.u_count(), surface.v_count()), (6, 7));
+        assert_eq!(
+            surface.v_knots().as_slice(),
+            &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 3.0, 3.0, 3.0, 3.0, 3.0]
+        );
+        let code = crate::loss::CatiaLossCode::GeometryNurbsDegree4InteriorInferred
+            .note("")
+            .code;
+        let notes = refusal.take_notes();
+        assert!(notes.iter().any(|note| note.code == code));
+        assert_eq!(notes.len(), 1);
+
+        let (single, mut single_refusal) = decode(&frame(&[0.0, 3.0], 5, None));
+        let single = single.expect("single-span degree-4 surface");
+        assert_eq!(single.v_count(), 5);
+        assert!(single_refusal.take_notes().is_empty());
+
+        let (clamped, mut clamped_refusal) = decode(&frame(&[0.0, 1.0, 3.0], 6, None));
+        assert!(clamped.is_none());
+        assert!(clamped_refusal.take_notes().is_empty());
+
+        let (explicit, mut explicit_refusal) =
+            decode(&frame(&[0.0, 1.0, 3.0], 7, Some(&[5, 2, 5])));
+        let explicit = explicit.expect("explicit degree-4 multiplicities");
+        assert_eq!(explicit.v_count(), 7);
+        assert!(explicit_refusal.take_notes().is_empty());
     }
 
     #[test]
