@@ -89,7 +89,7 @@ pub(crate) enum AlibreLossCode {
     HistoryHolePositionUnresolved,
     /// The `STEP_DATA` stream holds no Alibre feature history.
     HistoryStreamUnread,
-    /// The document profile and presentation records of the stream carry no decoded content in the IR.
+    /// The document profile pairs other than `subType`, and the presentation records of the stream, carry no decoded content in the IR.
     HistoryPresentationUnmapped,
     /// A parameter states an equation that the history does not translate, and keeps its value.
     HistoryParameterEquationUnmapped,
@@ -128,11 +128,11 @@ pub(crate) enum AlibreLossCode {
     AssemblyUnitUnverified,
     /// The origin datums of the assembly are missing or are not the standard frame at the origin.
     AssemblyDatumsUnread,
-    /// A component states document tolerances that differ from those of the assembly, which keeps its own.
+    /// A component states a tighter document tolerance than the assembly, which states the largest of its components.
     AssemblyMemberToleranceUnmerged,
     /// An assembly constraint states a joint that the decode cannot place: an operand names no frame that the decode establishes, or the solved placements do not hold the value of the mate.
     AssemblyConstraintUnresolved,
-    /// An assembly constraint states attributes that its joint does not carry.
+    /// An assembly constraint states a field that differs from the value of its mate class, which its joint does not carry.
     AssemblyConstraintFieldUnmapped,
 }
 }

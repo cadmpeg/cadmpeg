@@ -7982,12 +7982,44 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     })
 }
 
+fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(
+    body: &'a [u8],
+    count: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<ScalarTokenTable<'a>> {
+    let mut slots = Vec::new();
+    let mut cursor = 0;
+    let mut previous = None;
+    while cursor < body.len() && slots.len() < count {
+        let start = cursor;
+        let (value, repeat, next) = scalar::sweep::run(body, cursor, previous, cache)?;
+        if !value.is_finite() || slots.len().checked_add(repeat)? > count {
+            return None;
+        }
+        let raw = body.get(start..next)?;
+        for _ in 0..repeat {
+            slots.push((Some(value), raw));
+        }
+        previous = Some(value);
+        cursor = next;
+    }
+    (slots.len() == count).then_some(ScalarTokenTable {
+        slots,
+        consumed: cursor,
+    })
+}
+
 fn complete_plane_envelope_slots<'a>(
     body: &'a [u8],
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
-    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)?;
+    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)
+        .or_else(|| {
+            (count == 10).then(|| {
+                plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache)
+            })?
+        })?;
     // The helper states every other condition. This is the caller's own: the
     // envelope owns the whole body, so a table that stops short of its end
     // leaves bytes no slot accounts for.
