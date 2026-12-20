@@ -215,7 +215,7 @@ pub(crate) fn for_each_resolved_evaluation(
         id_at.entry(evaluation.id.as_str()).or_insert(index);
     }
     let mut remaining: Vec<usize> = (0..count).collect();
-    let mut done = vec![false; count];
+    let mut done = vec![false; ir.design.evaluations.len()];
     loop {
         let mut later = Vec::new();
         let mut progressed = false;
