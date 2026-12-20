@@ -6112,7 +6112,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -6213,18 +6213,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_box: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -6267,18 +6255,6 @@
           }
         },
         "message": "component sub3/asm_cylinder: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component sub3/asm_cylinder: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -7295,7 +7271,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "19129677baedf35ce4ae496506998587dbe9f545e73d947badbf02a6bcb29778",
+    "content_digest": "ff43d47df0147b3f5facbab44ec5b775c273cae5590ddc2acabaac70aa717b88",
     "decode_digest": "2f8cdd0f10a105ec65eb593271e7e56ee0fead0ea62c981892e622e2393a17e7",
     "file_digests": {},
     "retained_records": {},
