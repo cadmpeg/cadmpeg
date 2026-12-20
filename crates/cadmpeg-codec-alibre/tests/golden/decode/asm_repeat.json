@@ -2467,7 +2467,6 @@
               "alibre:m0@brep:entity#19"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#20"
@@ -2480,7 +2479,6 @@
               "alibre:m0@brep:entity#30"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#31"
@@ -2493,7 +2491,6 @@
               "alibre:m0@brep:entity#42"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#51"
@@ -2506,7 +2503,6 @@
               "alibre:m0@brep:entity#7"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#8"
@@ -2519,7 +2515,6 @@
               "alibre:m0@brep:entity#78"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#79"
@@ -2532,7 +2527,6 @@
               "alibre:m0@brep:entity#12"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#3",
           "surface": "alibre:m0@brep:entity#13"
@@ -2545,7 +2539,6 @@
               "alibre:m1@brep:entity#19"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m1@brep:entity#3",
           "surface": "alibre:m1@brep:entity#20"
@@ -2559,7 +2552,6 @@
               "alibre:m1@brep:entity#14"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m1@brep:entity#3",
           "surface": "alibre:m1@brep:entity#8"
@@ -2572,7 +2564,6 @@
               "alibre:m1@brep:entity#12"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m1@brep:entity#3",
           "surface": "alibre:m1@brep:entity#13"
@@ -3084,7 +3075,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -6040,7 +6031,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -6074,7 +6065,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
         "severity": "warning"
       },
       {
@@ -6086,7 +6077,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component asm_box: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_box: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -6129,24 +6120,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_box: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
           }
         },
-        "message": "component asm_cylinder: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component asm_cylinder: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -6183,18 +6162,6 @@
           }
         },
         "message": "component asm_cylinder: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component asm_cylinder: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -7211,7 +7178,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "1b0bde0a80c254855a8f69efcbbb6e24c0c502f015b0d03081be4863c4df5e7c",
+    "content_digest": "e3c86ea7b61cf1e15dc0444a58fb36278f462da3d81d9f7655f363eeed90d00f",
     "decode_digest": "8be82feb4cb270363c83a6234fe25f048cb12916fe92cd1876a8f0587b159c28",
     "file_digests": {},
     "retained_records": {},

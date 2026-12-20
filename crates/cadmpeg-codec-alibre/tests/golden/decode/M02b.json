@@ -3193,7 +3193,6 @@
               "alibre:m0@brep:entity#21"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#4",
           "surface": "alibre:m0@brep:entity#22"
@@ -3206,7 +3205,6 @@
               "alibre:m0@brep:entity#31"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#4",
           "surface": "alibre:m0@brep:entity#32"
@@ -3219,7 +3217,6 @@
               "alibre:m0@brep:entity#48"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#4",
           "surface": "alibre:m0@brep:entity#49"
@@ -3233,7 +3230,6 @@
               "alibre:m0@brep:entity#60"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#4",
           "surface": "alibre:m0@brep:entity#77"
@@ -3247,7 +3243,6 @@
               "alibre:m0@brep:entity#15"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0@brep:entity#4",
           "surface": "alibre:m0@brep:entity#9"
@@ -3260,7 +3255,6 @@
               "alibre:m0@brep:entity#13"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m0@brep:entity#4",
           "surface": "alibre:m0@brep:entity#14"
@@ -3274,7 +3268,6 @@
               "alibre:m0@brep:entity#69"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m0@brep:entity#4",
           "surface": "alibre:m0@brep:entity#71"
@@ -3287,7 +3280,6 @@
               "alibre:m1@brep:entity#19"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:m1@brep:entity#3",
           "surface": "alibre:m1@brep:entity#20"
@@ -3301,7 +3293,6 @@
               "alibre:m1@brep:entity#14"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m1@brep:entity#3",
           "surface": "alibre:m1@brep:entity#8"
@@ -3314,7 +3305,6 @@
               "alibre:m1@brep:entity#12"
             ]
           },
-          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:m1@brep:entity#3",
           "surface": "alibre:m1@brep:entity#13"
@@ -3919,7 +3909,7 @@
         }
       ]
     },
-    "ir_version": "12",
+    "ir_version": "11",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -7151,7 +7141,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -7185,19 +7175,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.constraint-field-unmapped",
-            "kind": "object_records_untransferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "2 constraint(s) state unmapped fields; mapped joints retain the logicals at attributes 3 to 6 and 8 as alibre:mate-logicals with unknown semantics; the joint omits attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #116 \"InsertMate\" states the logicals FTFFF",
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS; the component references of CONSTITUENTS repeat those of STEP_DATA",
         "severity": "warning"
       },
       {
@@ -7209,7 +7187,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P03a: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component P03a: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -7252,24 +7230,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P03a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
           }
         },
-        "message": "component P16a: streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "component P16a: streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -7306,18 +7272,6 @@
           }
         },
         "message": "component P16a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P16a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -8497,7 +8451,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "495511038dde937565f83aca5073b57eec8f3be241a90598cf6300bf773a1105",
+    "content_digest": "cdd207f5e8c98d2f98c9f79f6496a1d9ecd04cbd29d49b21b836992accb0c03d",
     "decode_digest": "6a371f3283b1d682938234521183a10af7dba505b1ad955df0917a2b0cc21314",
     "file_digests": {},
     "retained_records": {},

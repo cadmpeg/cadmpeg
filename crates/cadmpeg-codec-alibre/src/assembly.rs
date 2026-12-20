@@ -297,7 +297,13 @@ pub(crate) struct Target {
     /// The text of the `TOPOLOGYSIGNATURE` (attribute 1): the GUID of a datum
     /// of the component, or the face record of a face.
     pub(crate) signature: String,
+    /// The integers at attributes 2 to 5 of the operand, when the proxy
+    /// states four.
+    pub(crate) codes: Option<[i64; 4]>,
 }
+
+/// The integers at attributes 2 to 5 of an operand, in every specimen.
+const OPERAND_CODES: [i64; 4] = [0, 0, 3, 0];
 
 /// One `DESIGNMATING` and the mate operation it names.
 #[derive(Debug, Clone, PartialEq)]
@@ -313,6 +319,11 @@ pub(crate) struct Constraint {
     /// The logicals at attributes 3 to 6 and 8 of the operation, which the
     /// joint retains as native options.
     pub(crate) flags: [bool; 5],
+    /// The fields that differ from the values every specimen states for the
+    /// class: the logicals at attributes 3 to 6 and 8, the integers of the
+    /// operands, and attributes 10 to 12 of a distance or angle mate. Empty
+    /// when the constraint states the values of its class.
+    pub(crate) deviations: Vec<String>,
     /// The integer at attribute 7 when it is not the one the entity name
     /// states.
     pub(crate) odd_code: Option<i64>,
@@ -539,7 +550,15 @@ fn target(part: &Part21, id: u32) -> Option<Target> {
         .arg(0)?
         .as_str()?
         .to_owned();
-    Some(Target { member, signature })
+    let codes = (2..6)
+        .map(|index| proxy.arg(index).and_then(Value::as_int))
+        .collect::<Option<Vec<_>>>()
+        .and_then(|codes| <[i64; 4]>::try_from(codes).ok());
+    Some(Target {
+        member,
+        signature,
+        codes,
+    })
 }
 
 /// The mate that a `DESIGNMATING` names, or why it does not read.
@@ -618,6 +637,7 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
         ),
         MateKind::Coincident | MateKind::Concentric => None,
     };
+    let deviations = deviations(part, kind, operation, flags, &first, &others);
     Ok(Constraint {
         id,
         name,
@@ -625,9 +645,115 @@ fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
         first,
         others,
         flags,
+        deviations,
         odd_code,
         value,
     })
+}
+
+/// The fields of a mate that differ from the values the specimens state for
+/// its class.
+fn deviations(
+    part: &Part21,
+    kind: MateKind,
+    operation: &Instance,
+    flags: [bool; 5],
+    first: &Target,
+    others: &[Target],
+) -> Vec<String> {
+    let mut out = Vec::new();
+    // The logicals at attributes 3 to 6 and 8 are the same in every specimen
+    // of a class.
+    let usual = match kind {
+        MateKind::Concentric => [true, true, true, false, true],
+        MateKind::Coincident | MateKind::Distance => [false, true, false, false, false],
+        MateKind::Angle => [true, true, false, false, false],
+    };
+    for ((state, expected), index) in flags.iter().zip(usual).zip([3, 4, 5, 6, 8]) {
+        if *state != expected {
+            out.push(format!("attribute {index} is {}", logical(*state)));
+        }
+    }
+    for (position, operand) in std::iter::once(first).chain(others).enumerate() {
+        if operand.codes != Some(OPERAND_CODES) {
+            out.push(format!(
+                "operand {} states {:?} at attributes 2 to 5",
+                position + 1,
+                operand.codes
+            ));
+        }
+    }
+    let second_distance = |index: usize| {
+        operation
+            .arg(index)
+            .and_then(Value::as_ref)
+            .and_then(|parameter| part.of(parameter, "DOUBLEPARAMETER"))
+            .and_then(|parameter| parameter.arg(11))
+            .and_then(Value::as_real)
+    };
+    let x_vector = |index: usize| {
+        let record = operation
+            .arg(index)
+            .and_then(Value::as_ref)
+            .and_then(|id| part.of(id, "VECTOR"))?;
+        let direction = record
+            .arg(1)
+            .and_then(Value::as_ref)
+            .and_then(|id| vector(part, id, "DIRECTION"))?;
+        let length = record.arg(2).and_then(Value::as_real)?;
+        let unit_x = [1.0, 0.0, 0.0]
+            .iter()
+            .zip(direction)
+            .all(|(want, have)| (want - have).abs() <= ORIGIN_TOLERANCE);
+        Some(unit_x && (length - 1.0).abs() <= ORIGIN_TOLERANCE)
+    };
+    let shape = |ok: bool, index: usize, out: &mut Vec<String>| {
+        if !ok {
+            out.push(format!("attribute {index} is not the usual one"));
+        }
+    };
+    match kind {
+        MateKind::Distance => {
+            shape(
+                operation.arg(10).and_then(Value::as_logical) == Some(false),
+                10,
+                &mut out,
+            );
+            shape(
+                operation.arg(11).and_then(Value::as_int) == Some(2),
+                11,
+                &mut out,
+            );
+            shape(
+                second_distance(12).is_some_and(|value| value.abs() <= ORIGIN_TOLERANCE),
+                12,
+                &mut out,
+            );
+        }
+        MateKind::Angle => {
+            shape(x_vector(10) == Some(true), 10, &mut out);
+            shape(
+                operation.arg(11).and_then(Value::as_int) == Some(2),
+                11,
+                &mut out,
+            );
+            shape(operation.arg(12) == Some(&Value::Null), 12, &mut out);
+        }
+        MateKind::Coincident | MateKind::Concentric => {
+            if operation.args.len() > 9 {
+                out.push("the operation states attributes past 8".to_owned());
+            }
+        }
+    }
+    out
+}
+
+fn logical(state: bool) -> char {
+    if state {
+        'T'
+    } else {
+        'F'
+    }
 }
 
 /// The origin datums of a component: the entities that attribute 1 of its

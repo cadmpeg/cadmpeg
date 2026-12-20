@@ -185,7 +185,7 @@ pub(super) fn has_inline_floating_rotation_prefix(
     cache: &scalar::ScalarCache,
 ) -> bool {
     inline_matrix(body, cache)
-        .is_some_and(|matrix| revolution_frames::prefix(matrix, cache).is_some())
+        .is_some_and(|matrix| revolution_frames::cylinder_rotation_prefix(matrix, cache).is_some())
 }
 
 fn cylinder_radius(
@@ -193,10 +193,25 @@ fn cylinder_radius(
     offset: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<(f64, usize)> {
-    match body.get(offset)? {
-        0x2d => scalar::ieee8(body, offset, 0x40),
-        _ => scalar::decode_inline_surface_suffix_scalar(body, offset, cache),
-    }
+    let (value, end) = match *body.get(offset)? {
+        0x0e => (0.5, offset + 1),
+        0x0f => (1.0, offset + 1),
+        0x18 => (0.0, offset + 1),
+        0x2d => scalar::ieee8(body, offset, 0x40)?,
+        _ => {
+            if let Some(decoded) = scalar::decode_inline_surface_suffix_scalar(body, offset, cache)
+            {
+                decoded
+            } else {
+                let mut view = cadmpeg_core::decode::View::over_retained(body);
+                view.seek(offset)?;
+                let head = view.u8()?;
+                let value = crate::assembly::frame_scalar(head, &mut view)?;
+                (value, view.read_len())
+            }
+        }
+    };
+    (value.is_finite() && value > 0.0).then_some((value, end))
 }
 
 pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<InlineSurfaceBody> {
@@ -204,7 +219,7 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
     (body.get(envelope.end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let start = envelope.end + 1;
     let matrix = body.get(start..)?;
-    let floating_prefix = revolution_frames::prefix(matrix, cache);
+    let floating_prefix = revolution_frames::cylinder_rotation_prefix(matrix, cache);
     let floating = floating_prefix.is_some();
     let explicit = floating_prefix.or_else(|| revolution_frames::cylinder_prefix(matrix, cache));
     let (slots, end, plane_frames) = match explicit {
@@ -218,10 +233,16 @@ pub(super) fn inline_body(body: &[u8], cache: &scalar::ScalarCache) -> Option<In
         }
     };
     let (radius, mut close) = cylinder_radius(body, start + end, cache)?;
-    if body.get(close) != Some(&psb::token::COMPOUND_CLOSE) {
+    if !matches!(body.get(close), Some(&psb::token::COMPOUND_CLOSE | &0xe1)) {
         let (repeated_radius, end) = cylinder_radius(body, close, cache)?;
         (radius == repeated_radius).then_some(())?;
         close = end;
+    }
+    if body.get(close) == Some(&0xe1) {
+        close = close.checked_add(1)?;
+        if body.get(close) == Some(&psb::token::ENTITY_REF) {
+            close = psb::reference_id(body, close + 1).ok()?.1;
+        }
     }
     (body.get(close) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
     let frame = match plane_frames {
@@ -424,7 +445,7 @@ pub(super) fn named_frame(
     }))?;
     let field = prototype.field("local_sys")?;
     let body = field.body.strip_prefix(&[psb::token::SCALAR_BODY, 4, 3])?;
-    let floating = revolution_frames::prefix(body, cache).is_some();
+    let floating = revolution_frames::cylinder_rotation_prefix(body, cache).is_some();
     let decoded = revolution_frames::cylinder_prefix(body, cache)?;
     let admitted = (|| {
         let (slots, end) = decoded.ok()?;
@@ -590,5 +611,74 @@ mod tests {
         body.extend_from_slice(&[0x2f, 0x18, 0x00]);
         body.push(0xe3);
         assert!(inline_body(&body, &cache).is_none());
+    }
+
+    #[test]
+    fn rotation_cylinder_radius_and_trailer_use_the_frame_slot_lane() {
+        fn scalar(body: &mut Vec<u8>, value: f64) {
+            let raw = value.to_be_bytes();
+            body.push(if value < 0.0 { 0x46 } else { 0x2d });
+            body.extend_from_slice(&raw[1..]);
+        }
+        let cache = scalar::ScalarCache::default();
+        let lattice = [0x23, 0xe4, 0xf8, 0xb5, 0x88, 0xe3, 0x68, 0xf1];
+        assert_eq!(
+            cylinder_radius(&lattice, 0, &cache).map(|(value, end)| (value.to_bits(), end)),
+            Some((1.0e-5_f64.to_bits(), lattice.len()))
+        );
+        let dict = [0x52, 0x7a, 0xe1, 0x47, 0xae, 0x14, 0x7b];
+        let (value, end) = cylinder_radius(&dict, 0, &cache).expect("positive DICT radius");
+        assert!((value - 0.16).abs() < 1.0e-15);
+        assert_eq!(end, dict.len());
+        let short = [0x2f, 0x14, 0x00];
+        assert_eq!(cylinder_radius(&short, 0, &cache), Some((5.0, short.len())));
+
+        let prefix = || {
+            let mut body = vec![0x18];
+            scalar(&mut body, 2.0);
+            body.push(0x12);
+            scalar(&mut body, 3.0);
+            scalar(&mut body, 2.0);
+            body.push(0x18);
+            scalar(&mut body, -5.0);
+            scalar(&mut body, 3.0);
+            scalar(&mut body, 5.0);
+            body.extend_from_slice(&[0x18, 0xe3]);
+            body.extend_from_slice(&[0x18, 0xe4, 0x0f, 0x18, 0x0f, 0x18, 0x10, 0x18, 0xe4]);
+            body.extend_from_slice(&[0x18, 0x18, 0x18]);
+            body
+        };
+        for trailer in [&[0xe1, 0xe3][..], &[0xe1, 0xf7, 0x17, 0xe3][..]] {
+            let mut body = prefix();
+            body.extend_from_slice(&[0x2f, 0x14, 0x00]);
+            body.extend_from_slice(trailer);
+            let layout = inline_body(&body, &cache).expect("bounded cylinder with terminal marker");
+            assert_eq!(layout.terminal_close, Some(body.len() - 1));
+        }
+    }
+
+    #[test]
+    fn rotation_prefix_reads_41_as_a_negative_literal_in_the_origin() {
+        let cache = scalar::ScalarCache::default();
+        let mut matrix = vec![
+            0x0f, 0x32, 0, 0, 0, 0, 0, 0, 0, 0x18, 0x18, 0x10, 0x18, 0x18, 0x18, 0x10, 0x18, 0x18,
+        ];
+        matrix.push(0x41);
+        matrix.extend_from_slice(&0.5_f64.to_be_bytes()[1..]);
+        let (slots, end) = revolution_frames::prefix(&matrix, &cache)
+            .expect("plane rotation prefix")
+            .expect("valid plane frame");
+        assert_eq!(end, matrix.len());
+        assert_eq!(slots.get()[11], 0.5);
+        let (slots, end) = revolution_frames::cylinder_rotation_prefix(&matrix, &cache)
+            .expect("cylinder rotation prefix")
+            .expect("valid cylinder frame");
+        assert_eq!(end, matrix.len());
+        assert_eq!(slots.get()[11], -0.5);
+        let (slots, end) = revolution_frames::cylinder_prefix(&matrix, &cache)
+            .expect("complete rotation prefix")
+            .expect("valid frame");
+        assert_eq!(end, matrix.len());
+        assert_eq!(slots.get()[11], -0.5);
     }
 }

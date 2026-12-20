@@ -1191,7 +1191,9 @@ bytes `3c <tail7>`, `32 <tail7>` reconstructs `bc <tail7>`, and
 `41 <tail7>` reconstructs `bf <tail7>`. Each literal
 occupies one finite scalar slot and supplies the value used by following
 repeats. A bounded named cylinder placement pairs either literal with its
-complete ten-slot envelope. A named ten-slot envelope ends at its following
+complete ten-slot envelope. The inline rotation matrix and origin slots use the
+same literals; positional envelope scalars keep the signed first-coordinate
+lane, where `41 <tail7>` is positive. A named ten-slot envelope ends at its following
 `e0 00 srf_prim_ptr(cylinder) 00` named-prototype marker.
 
 An `e3` closes a positional envelope. Twelve finite scalar slots follow in
@@ -1200,10 +1202,13 @@ coordinates. The matrix columns are the radial reference, transverse
 direction, and signed axis. The direction and origin slots share the compact
 scalar stream; repetition carries across their boundary. The finite stored
 components of the transverse direction can differ from exact orthogonality
-by floating-point roundoff. One positive radius
-and `e3` complete the body. In this radius slot, `2d <tail7>` reconstructs
-IEEE-754 bytes `40 <tail7>`. A second radius slot may repeat the same value
-before the closing `e3`.
+by floating-point roundoff. One positive radius completes the body; it is followed by an optional
+terminal `e1`, an optional `f7 <canonical-reference>` linkage field, and `e3`.
+In this radius slot, `2d <tail7>` reconstructs IEEE-754 bytes `40 <tail7>`. The
+inline surface-suffix scalar lane runs first, with `0e` for one half and the
+other suffix scalar forms; the frame-slot scalar lane of §9.1 supplies only
+literals that lane declines. A second radius slot may repeat the same value
+before the terminal marker.
 
 An active-datum first cylinder stores the envelope before its named cylinder
 prototype. The unique prototype between that row header and the next row
@@ -2343,7 +2348,9 @@ Every literal replaces the preceding value. Repeats carry across domain-bound
 and corner-coordinate boundaries but cannot exceed the complete declared
 extent. Explicit scalars use the signed first-coordinate lane, including
 positive `2d`, negative `46`, and the positive DICT exponent lattice at every
-slot. The leading-compact and structural-prefix terminal nine-slot frames retain the
+slot. When that lane does not consume the ten slots, the angular-stream scalar
+production of §4.1.1 supplies them, including constant-replacement heads and
+counted `e7` repeats. The leading-compact and structural-prefix terminal nine-slot frames retain the
 surface-row literal grammar and its compact positive-half literal. Their
 structural prefixes are not scalar values. In the two corner triples of the
 structural-prefix terminal frame, the eight-byte world-coordinate forms take
@@ -3400,13 +3407,16 @@ In an ND layout, faces whose surface rows have a null owner are outside material
 body boundaries. The remaining surface-row owners give the body grouping when
 the selected count does not equal the admitted component count or a component
 has no admitted face or solved edge. A component is owned by a body when each
-of its remaining faces has one visible row and every such row names that body.
-A component is unowned when none of its faces has a visible row; it is not a
-body, and its references remain native. Owned components that name one body
-form that body.
-The grouping requires at least one owning body, no more owning bodies than the
-selected count, and an admitted face or solved edge in each body. A component
-that is neither owned nor unowned leaves body ownership unresolved.
+of its admitted faces that is not an active-datum surface has one visible row
+and every such row names that body; active-datum faces have no visible row and
+do not constrain the owner. A component whose admitted faces name only quilt or
+null owners remains native and its admitted face identifiers are reported as
+unowned. A component is unowned when none of its faces has a visible row; it is
+not a body, and its references remain native. A component that mixes body-owned
+and non-body-owned visible rows, or whose admitted face misses a visible row,
+leaves body ownership unresolved. Owned components that name one body form that
+body. The grouping requires at least one owning body, no more owning bodies
+than the selected count, and an admitted face or solved edge in each body.
 
 ND layouts share `var_arr`, `segtab`, `order_table`, `ent_tab`, and `vert_tab`, joined by `ext_id`.
 
