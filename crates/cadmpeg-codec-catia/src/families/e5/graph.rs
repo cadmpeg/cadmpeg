@@ -412,20 +412,6 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
                 pcurves.insert(record.id, pcurve);
             }
         }
-        for pcurve in pcurves.values() {
-            let surface = match pcurve {
-                E5Pcurve::Line { surface, .. }
-                | E5Pcurve::Circle { surface, .. }
-                | E5Pcurve::Jet { surface, .. }
-                | E5Pcurve::Nurbs { surface, .. } => *surface,
-            };
-            if !by_id
-                .get(&surface)
-                .is_some_and(|record| is_surface_carrier_class(record.class))
-            {
-                return None;
-            }
-        }
         let mut bounds = BTreeMap::new();
         let mut curve_supports = BTreeMap::new();
         let mut loops = HashMap::new();
@@ -477,12 +463,7 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
         let mut closed_curve_supports = HashSet::new();
         let mut reachable_edges = HashSet::new();
         for face in raw_faces {
-            if !by_id
-                .get(&face.surface)
-                .is_some_and(|record| is_surface_carrier_class(record.class))
-            {
-                return None;
-            }
+            resolves_to_carrier(&by_id, face.surface)?;
             let mut resolved_loops = Vec::new();
             for (loop_position, loop_id) in face.loops.into_iter().enumerate() {
                 let raw = loops.get(&loop_id)?;
@@ -655,8 +636,139 @@ pub(in crate::families) fn face_surface_references(
         })
 }
 
-fn is_surface_carrier_class(class: u8) -> bool {
-    matches!(class, 0xc8 | 0xc9 | 0xca | 0xcc | 0xe7)
+fn is_direct_surface_carrier(class: u8) -> bool {
+    matches!(class, 0xc8 | 0xc9 | 0xca | 0xcc | 0xcb | 0xe7)
+}
+
+/// Parsed class-`0xf1` wrapper: five references and the interpreted tail words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct E5FilletWrapper {
+    /// References in serialized order. The first names the underlying carrier.
+    pub(crate) references: [u32; 5],
+    /// Tail kind. `1` cylinder, `2` torus, `3` sphere, `4` rolling-ball jet.
+    pub(crate) kind: u16,
+    /// Stored flag word.
+    pub(crate) flag: u16,
+    /// Construction scalar. Kinds 1–3 store the carrier radius.
+    pub(crate) scalar: f64,
+    /// First bounding-surface sense.
+    pub(crate) sense0: i16,
+    /// Second bounding-surface sense.
+    pub(crate) sense1: i16,
+}
+
+/// Read a class-`0xf1` payload: five restricted references and a 28-byte tail.
+pub(crate) fn parse_e5_fillet_wrapper(payload: &[u8]) -> Option<E5FilletWrapper> {
+    use crate::layout::e5_fillet_wrapper_tail as tail;
+    use crate::wire::bytes::f64_le;
+    if payload.first() != Some(&0x85) {
+        return None;
+    }
+    let mut next = 1;
+    let mut references = [0u32; 5];
+    for reference in &mut references {
+        *reference = wire::tokens::object_ref(payload, &mut next, false)?;
+    }
+    let bytes = payload.get(next..)?;
+    if bytes.len() != tail::LEN {
+        return None;
+    }
+    let _extra = f64_le(bytes, tail::EXTRA)?;
+    let _mark0 = View::i16_le_at(bytes, tail::MARK0)?;
+    let _mark1 = View::i16_le_at(bytes, tail::MARK1)?;
+    Some(E5FilletWrapper {
+        references,
+        kind: View::u16_le_at(bytes, tail::KIND)?,
+        flag: View::u16_le_at(bytes, tail::FLAG)?,
+        scalar: f64_le(bytes, tail::SCALAR)?.get(),
+        sense0: View::i16_le_at(bytes, tail::SENSE0)?,
+        sense1: View::i16_le_at(bytes, tail::SENSE1)?,
+    })
+}
+
+/// Wrapper record id to the direct carrier it names, for classes `0xf1`,
+/// `0xd4`, and the five-reference `0xf4` form.
+pub(crate) fn e5_carrier_aliases(bytes: &[u8]) -> HashMap<u32, u32> {
+    let records = records(bytes).collect::<Vec<_>>();
+    let mut by_id = HashMap::new();
+    for record in &records {
+        if by_id.insert(record.id, record).is_some() {
+            return HashMap::new();
+        }
+    }
+    let mut aliases = HashMap::new();
+    for record in &records {
+        if !matches!(record.class, 0xf1 | 0xd4 | 0xf4) {
+            continue;
+        }
+        if let Some(carrier) = resolves_to_carrier(&by_id, record.id) {
+            if record.class == 0xf4
+                && !matches!(
+                    by_id.get(&carrier).map(|target| target.class),
+                    Some(0xc8 | 0xca)
+                )
+            {
+                continue;
+            }
+            aliases.insert(record.id, carrier);
+        }
+    }
+    aliases
+}
+
+fn resolves_to_carrier(by_id: &HashMap<u32, &Record<'_>>, id: u32) -> Option<u32> {
+    let mut current = id;
+    let mut seen = HashSet::new();
+    loop {
+        if !seen.insert(current) {
+            return None;
+        }
+        let record = *by_id.get(&current)?;
+        if is_direct_surface_carrier(record.class) {
+            return Some(current);
+        }
+        current = referenced_carrier(record, by_id)?;
+    }
+}
+
+fn referenced_carrier(record: &Record<'_>, by_id: &HashMap<u32, &Record<'_>>) -> Option<u32> {
+    match record.class {
+        0xf1 => {
+            let parsed = parse_e5_fillet_wrapper(record.payload)?;
+            let target = *by_id.get(&parsed.references[0])?;
+            let expected = match parsed.kind {
+                1 => 0xc9,
+                2 => 0xcc,
+                3 => 0xcb,
+                _ => return None,
+            };
+            (target.class == expected).then_some(parsed.references[0])
+        }
+        0xd4 => {
+            let mut position = 0;
+            let id = wire::tokens::object_ref(record.payload, &mut position, false)?;
+            if position != record.payload.len() {
+                return None;
+            }
+            let target = *by_id.get(&id)?;
+            (target.class == 0xe7).then_some(id)
+        }
+        0xf4 => {
+            if record.payload.first() != Some(&0x85) {
+                return None;
+            }
+            let mut position = 1;
+            let mut references = [0u32; 5];
+            for reference in &mut references {
+                *reference = wire::tokens::object_ref(record.payload, &mut position, false)?;
+            }
+            if record.payload.len() != position + 9 {
+                return None;
+            }
+            Some(references[0])
+        }
+        _ => None,
+    }
 }
 
 /// Checks that a curve-support side resolves to a direct p-curve or to a
@@ -2486,5 +2598,94 @@ mod tests {
         assert_eq!(a.references, b.references);
         assert_ne!(a.allocation_terminal, b.allocation_terminal);
         assert_eq!(super::parse_edge(&first), super::parse_edge(&second));
+    }
+
+    fn push_carrier(bytes: &mut Vec<u8>, class: u8, id: u32) {
+        append_e5_record(bytes, class, id, &[0x80]);
+    }
+
+    fn push_fillet(bytes: &mut Vec<u8>, id: u32, kind: u16, references: [u32; 5]) {
+        let mut payload = vec![0x85];
+        for reference in references {
+            let reference = u8::try_from(reference).expect("fixture reference fits one byte");
+            payload.push(reference + 0x80);
+        }
+        let mut tail = [0_u8; 28];
+        tail[..2].copy_from_slice(&kind.to_le_bytes());
+        payload.extend_from_slice(&tail);
+        append_e5_record(bytes, 0xf1, id, &payload);
+    }
+
+    #[test]
+    fn fillet_kind_selects_the_named_carrier_class() {
+        let mut bytes = Vec::new();
+        push_carrier(&mut bytes, 0xc9, 2);
+        push_fillet(&mut bytes, 10, 1, [2, 3, 4, 5, 6]);
+        let aliases = super::e5_carrier_aliases(&bytes);
+        assert_eq!(aliases.get(&10), Some(&2));
+        assert_eq!(aliases.len(), 1);
+    }
+
+    #[test]
+    fn fillet_kind_refuses_a_different_carrier_class() {
+        let mut bytes = Vec::new();
+        push_carrier(&mut bytes, 0xcc, 2);
+        push_fillet(&mut bytes, 10, 1, [2, 3, 4, 5, 6]);
+        assert!(super::e5_carrier_aliases(&bytes).is_empty());
+    }
+
+    #[test]
+    fn fillet_kind_four_is_not_a_carrier_join() {
+        let mut bytes = Vec::new();
+        push_carrier(&mut bytes, 0xd8, 2);
+        push_fillet(&mut bytes, 10, 4, [2, 3, 4, 5, 6]);
+        assert!(super::e5_carrier_aliases(&bytes).is_empty());
+    }
+
+    #[test]
+    fn referenced_nurbs_alias_requires_class_e7() {
+        let mut admitted = Vec::new();
+        push_carrier(&mut admitted, 0xe7, 1);
+        append_e5_record(&mut admitted, 0xd4, 9, &[0x81]);
+        let aliases = super::e5_carrier_aliases(&admitted);
+        assert_eq!(aliases.get(&9), Some(&1));
+        assert_eq!(aliases.len(), 1);
+
+        let mut wrong_class = Vec::new();
+        push_carrier(&mut wrong_class, 0xc9, 1);
+        append_e5_record(&mut wrong_class, 0xd4, 9, &[0x81]);
+        assert!(super::e5_carrier_aliases(&wrong_class).is_empty());
+
+        let mut extra = Vec::new();
+        push_carrier(&mut extra, 0xe7, 1);
+        append_e5_record(&mut extra, 0xd4, 9, &[0x81, 0x00]);
+        assert!(super::e5_carrier_aliases(&extra).is_empty());
+    }
+
+    #[test]
+    fn five_reference_analytic_alias_requires_a_direct_carrier() {
+        let mut admitted = vec![0x85, 0x81, 0x82, 0x83, 0x84, 0x85];
+        admitted.extend_from_slice(&[0; 9]);
+        let mut bytes = Vec::new();
+        push_carrier(&mut bytes, 0xc8, 1);
+        append_e5_record(&mut bytes, 0xf4, 9, &admitted);
+        let aliases = super::e5_carrier_aliases(&bytes);
+        assert_eq!(aliases.get(&9), Some(&1));
+        assert_eq!(aliases.len(), 1);
+
+        let mut one_reference = Vec::new();
+        push_carrier(&mut one_reference, 0xc8, 1);
+        append_e5_record(&mut one_reference, 0xf4, 9, &[0x81]);
+        assert!(super::e5_carrier_aliases(&one_reference).is_empty());
+
+        let mut unresolved = Vec::new();
+        push_carrier(&mut unresolved, 0xf3, 1);
+        append_e5_record(&mut unresolved, 0xf4, 9, &admitted);
+        assert!(super::e5_carrier_aliases(&unresolved).is_empty());
+
+        let mut cylinder = Vec::new();
+        push_carrier(&mut cylinder, 0xc9, 1);
+        append_e5_record(&mut cylinder, 0xf4, 9, &admitted);
+        assert!(super::e5_carrier_aliases(&cylinder).is_empty());
     }
 }

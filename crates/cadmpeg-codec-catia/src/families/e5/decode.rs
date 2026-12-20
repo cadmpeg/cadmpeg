@@ -110,6 +110,7 @@ pub(in crate::families) fn try_decode_e5(
             };
         }
         let topology = crate::families::e5::graph::parse_topology(stream);
+        let carrier_aliases = crate::families::e5::graph::e5_carrier_aliases(stream);
         let vertex_count = if let Some(topology) = topology.as_ref() {
             topology.vertex_refs.len()
         } else {
@@ -128,7 +129,13 @@ pub(in crate::families) fn try_decode_e5(
                 (roster, false)
             } else {
                 match topology.as_ref() {
-                    Some(topology) => match derive_e5_vertices(ctx, topology, &surfaces, refusal) {
+                    Some(topology) => match derive_e5_vertices(
+                        ctx,
+                        topology,
+                        &surfaces,
+                        &carrier_aliases,
+                        refusal,
+                    ) {
                         Ok(Some(derived)) => {
                             let mut points = Vec::new();
                             for point in derived {
@@ -147,7 +154,14 @@ pub(in crate::families) fn try_decode_e5(
             }
         };
         if let Some(topology) = &topology {
-            if let Err(error) = append_e5_planes(ctx, stream, topology, &points, &mut surfaces) {
+            if let Err(error) = append_e5_planes(
+                ctx,
+                stream,
+                topology,
+                &points,
+                &carrier_aliases,
+                &mut surfaces,
+            ) {
                 return Some(Err(error));
             }
         }
@@ -275,13 +289,16 @@ parameter_range: None,
             for curve in &original_curves {
                 topology_annotations.remove_entity(curve.id.as_str());
             }
-            let transferred = match transfer_e5_topology(ctx,
-(&mut topology_ir, &mut topology_annotations),
-topology,
-&surfaces,
-refusal,
-&mut admission,
-&mut unused_surfaces) {
+            let transferred = match transfer_e5_topology(
+                ctx,
+                (&mut topology_ir, &mut topology_annotations),
+                topology,
+                &surfaces,
+                &carrier_aliases,
+                refusal,
+                &mut admission,
+                &mut unused_surfaces,
+            ) {
                 Ok(transferred) => transferred,
                 Err(error) => return Some(Err(error)),
             };
@@ -324,6 +341,16 @@ refusal,
             }
         }
         let mut losses = Vec::new();
+        if topology_transferred
+            && topology
+                .as_ref()
+                .is_some_and(|topology| referenced_carrier_face(stream, topology))
+        {
+            losses.push(CatiaLossCode::GeometryE5ReferencedCarrier.note(
+                "a class-0xd4 or class-0xf4 face uses the surface named by its carrier reference"
+                    .to_string(),
+            ));
+        }
         if !topology_transferred {
             if topology.is_none() && crate::families::e5::graph::e5_stage_tie(stream) {
                 losses.push(CatiaLossCode::TopologyE5StageTie.note(
@@ -393,16 +420,51 @@ fn e5_source_ordinal(id: &str) -> (bool, usize) {
     }
 }
 
+fn bind_carrier_aliases<T: Clone>(map: &mut HashMap<u32, T>, aliases: &HashMap<u32, u32>) {
+    let bound = aliases
+        .iter()
+        .filter_map(|(wrapper, carrier)| map.get(carrier).cloned().map(|value| (*wrapper, value)))
+        .collect::<Vec<_>>();
+    for (wrapper, value) in bound {
+        map.entry(wrapper).or_insert(value);
+    }
+}
+
+fn referenced_carrier_face(
+    stream: &[u8],
+    topology: &crate::families::e5::graph::E5Topology,
+) -> bool {
+    let mut class_of = HashMap::new();
+    for span in crate::container::all_e5_record_spans(stream) {
+        let Some(class) = stream.get(span.start + 3).copied() else {
+            continue;
+        };
+        let Some(id_bytes) = stream.get(span.start + 9..span.start + 13) else {
+            continue;
+        };
+        let Ok(id_bytes) = <[u8; 4]>::try_from(id_bytes) else {
+            continue;
+        };
+        class_of.insert(u32::from_le_bytes(id_bytes), class);
+    }
+    topology
+        .faces
+        .iter()
+        .any(|face| matches!(class_of.get(&face.surface).copied(), Some(0xd4 | 0xf4)))
+}
+
 fn derive_e5_vertices(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     topology: &crate::families::e5::graph::E5Topology,
     surfaces: &[crate::families::e5::records::E5Surface],
+    aliases: &HashMap<u32, u32>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<Vec<Point3>>, cadmpeg_core::CodecError> {
     let mut surface_for_ref = HashMap::new();
     for surface in surfaces {
         surface_for_ref.insert(surface.record_id, surface);
     }
+    bind_carrier_aliases(&mut surface_for_ref, aliases);
     let mut candidates = HashMap::<u32, Vec<Point3>>::new();
     for face in &topology.faces {
         for loop_ in &face.loops {
@@ -472,6 +534,7 @@ fn append_e5_planes(
     stream: &[u8],
     topology: &crate::families::e5::graph::E5Topology,
     points: &[FinitePoint3],
+    aliases: &HashMap<u32, u32>,
     surfaces: &mut Vec<crate::families::e5::records::E5Surface>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut carrier_axes = HashMap::new();
@@ -498,11 +561,10 @@ fn append_e5_planes(
     for plane in crate::families::e5::records::e5_planes(stream) {
         let mut normal: Option<Vector3> = None;
         let mut consistent = true;
-        for face in topology
-            .faces
-            .iter()
-            .filter(|face| face.surface == plane.record_id)
-        {
+        for face in topology.faces.iter().filter(|face| {
+            face.surface == plane.record_id
+                || aliases.get(&face.surface).copied() == Some(plane.record_id)
+        }) {
             for loop_ in &face.loops {
                 for member in &loop_.members {
                     let Some(edge) = topology.edges.get(&member.edge_use) else {
@@ -527,7 +589,8 @@ fn append_e5_planes(
                         {
                             continue;
                         }
-                        let Some(&candidate) = carrier_axes.get(surface) else {
+                        let carrier_id = aliases.get(surface).copied().unwrap_or(*surface);
+                        let Some(&candidate) = carrier_axes.get(&carrier_id) else {
                             continue;
                         };
                         let candidate = canonical_direction(candidate);
@@ -551,6 +614,7 @@ fn append_e5_planes(
             topology,
             points,
             expected_normal,
+            aliases,
         )?
         else {
             continue;
@@ -597,6 +661,7 @@ fn solve_e5_plane_frame(
     topology: &crate::families::e5::graph::E5Topology,
     points: &[FinitePoint3],
     expected_normal: Option<Vector3>,
+    aliases: &HashMap<u32, u32>,
 ) -> Result<Option<(UnitVector3, UnitVector3, [FiniteReal; 2])>, cadmpeg_core::CodecError> {
     if topology.vertex_refs.len() != points.len() {
         return Ok(None);
@@ -611,11 +676,9 @@ fn solve_e5_plane_frame(
         point_by_ref.insert(reference, point);
     }
     let mut segments = Vec::new();
-    for face in topology
-        .faces
-        .iter()
-        .filter(|face| face.surface == surface_ref)
-    {
+    for face in topology.faces.iter().filter(|face| {
+        face.surface == surface_ref || aliases.get(&face.surface).copied() == Some(surface_ref)
+    }) {
         for loop_ in &face.loops {
             for member in &loop_.members {
                 let pcurve_ref = member.pcurve;
@@ -1185,6 +1248,7 @@ struct E5Ownership {
     face_shell: HashMap<u32, ShellId>,
 }
 
+#[allow(clippy::too_many_arguments)] // One argument is the wrapper-to-carrier map.
 fn transfer_e5_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     (ir, annotations): (
@@ -1193,6 +1257,7 @@ fn transfer_e5_topology(
     ),
     topology: &crate::families::e5::graph::E5Topology,
     decoded_surfaces: &[crate::families::e5::records::E5Surface],
+    aliases: &HashMap<u32, u32>,
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
     unused_surfaces: &mut Vec<Surface>,
@@ -1222,6 +1287,7 @@ fn transfer_e5_topology(
             ),
         );
     }
+    bind_carrier_aliases(&mut surface_for_ref, aliases);
     let mut vertex_for_ref = HashMap::new();
     for (index, reference) in topology.vertex_refs.iter().copied().enumerate() {
         vertex_for_ref.insert(
@@ -3617,7 +3683,15 @@ mod route_tests {
         };
 
         let (normal, u_axis, uv_scale) = crate::test_support::with_service_context(|ctx| {
-            solve_e5_plane_frame(ctx, 100, point([0.0, 0.0, 0.0]), &topology, &points, None)
+            solve_e5_plane_frame(
+                ctx,
+                100,
+                point([0.0, 0.0, 0.0]),
+                &topology,
+                &points,
+                None,
+                &std::collections::HashMap::new(),
+            )
         })
         .expect("solve E5 plane frame")
         .expect("17-segment plane frame");
@@ -3632,6 +3706,7 @@ mod route_tests {
                 &topology,
                 &points,
                 Some(Vector3::new(f64::NAN, 0.0, 1.0)),
+                &std::collections::HashMap::new(),
             ))
             .expect("solve E5 plane frame")
             .is_none()
@@ -3707,7 +3782,15 @@ mod route_tests {
             point([0.0, -1.0, 0.0]),
         ];
         let (normal, u_axis, uv_scale) = crate::test_support::with_service_context(|ctx| {
-            solve_e5_plane_frame(ctx, 100, point([0.0, 0.0, 0.0]), &topology, &points, None)
+            solve_e5_plane_frame(
+                ctx,
+                100,
+                point([0.0, 0.0, 0.0]),
+                &topology,
+                &points,
+                None,
+                &std::collections::HashMap::new(),
+            )
         })
         .expect("solve E5 plane frame")
         .expect("negative native chart frame");
@@ -4384,6 +4467,7 @@ mod route_tests {
                 (&mut ir, &mut annotations),
                 &topology,
                 &[surface],
+                &std::collections::HashMap::new(),
                 &mut crate::nurbs::LaneRefusals::new(),
                 &mut admission,
                 &mut Vec::new()

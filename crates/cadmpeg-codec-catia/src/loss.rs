@@ -156,6 +156,9 @@ pub(crate) enum CatiaLossCode {
     TopologyE5GraphUnclosed,
     /// Two class-`0x01` bodies share the longest face roster (E5-12).
     TopologyE5StageTie,
+    /// A class-`0xd4` or class-`0xf4` face uses the surface named by its carrier reference.
+    /// The record stores no evaluated offset, and the face is transferred on that surface.
+    GeometryE5ReferencedCarrier,
     /// Complete B5 topology transfers under an inferred face-orientation and body-kind gauge.
     TopologyB5GaugeSubstituted,
     /// Object-stream graph exceeded the bounded work slice.
@@ -352,6 +355,7 @@ impl CatiaLossCode {
             Self::TopologySheetComponentsInferred => "topology.sheet-components-inferred",
             Self::TopologyE5GraphUnclosed => "topology.e5-graph-unclosed",
             Self::TopologyE5StageTie => "topology.e5-stage-tie",
+            Self::GeometryE5ReferencedCarrier => "geometry.e5-referenced-carrier",
             Self::TopologyB5GaugeSubstituted => "topology.b5-gauge-substituted",
             Self::TopologyObjectStreamWorkSliceExhausted => {
                 "topology.object-stream-work-slice-exhausted"
@@ -480,7 +484,8 @@ impl CatiaLossCode {
             | Self::GeometryPlaneNormalInferred
             | Self::GeometrySheetSurfaceFitted
             | Self::GeometryRollingBallRailsAdjusted
-            | Self::GeometryPlanarCircleVertexRefined => LossTaxonomy::GeometryAgreementSampled,
+            | Self::GeometryPlanarCircleVertexRefined
+            | Self::GeometryE5ReferencedCarrier => LossTaxonomy::GeometryAgreementSampled,
             Self::GeometrySurfaceParametersNotTransferred
             | Self::GeometrySurfaceExtrapolationNotTransferred
             | Self::GeometryPlaneBoundsNotTransferred
@@ -650,6 +655,7 @@ mod tests {
                 "topology.planar-boundary-bounded",
                 "topology.e5-graph-unclosed",
                 "topology.e5-stage-tie",
+                "geometry.e5-referenced-carrier",
                 "topology.b5-gauge-substituted",
                 "topology.object-stream-work-slice-exhausted",
                 "topology.b5-graph-unclosed",

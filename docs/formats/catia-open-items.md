@@ -546,6 +546,14 @@ different, independently constrained orientation route.
 
 **Need.** Two saves of one part. One save stores two longest class-`0x01` rosters that are one shape under renumbered face records. One save stores two longest rosters that are different shapes. Compare each roster with the stored visualization face groups of that save.
 
+### E5-13. Class-`0xcb` records other than the 153-byte sphere
+
+**Question.** What does a class-`0xcb` record of length 145 store?
+
+**Known.** `catia.md` §9 reads a class-`0xcb` record of length 153 as a sphere. A record of length 145 does not satisfy that sphere chart, so the decoder leaves it unread.
+
+**Need.** A save whose stored mesh distinguishes a corner patch from a shorter sphere chart.
+
 ## 7. Container and route selection
 
 ### CN-01. CATProduct, CATShape, and CGR decode path

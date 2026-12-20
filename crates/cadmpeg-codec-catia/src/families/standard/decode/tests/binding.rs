@@ -822,7 +822,7 @@ fn unknown_surface_membership_stays_open_but_nurbs_membership_is_geometric() {
 fn standard_freeform_face_uses_exact_e5_surface_wrapper_identity() {
     let mut stream = e5_torus_stream();
     let mut wrapper = vec![0x85, 0x80, 0x81, 0x82, 0x83, 0x84];
-    wrapper.extend_from_slice(&[0; 38]);
+    wrapper.extend_from_slice(&[0; 28]);
     append_e5_record(&mut stream, 0xf1, 8, &wrapper);
     append_e5_record(&mut stream, 0x00, 7, &[0x82, 0x88, 0x89, 1, 0]);
 
@@ -866,7 +866,7 @@ fn standard_freeform_face_uses_exact_e5_surface_wrapper_identity() {
 fn standard_freeform_face_uses_exact_e5_d8_rolling_ball_identity() {
     let mut stream = e5_d8_rolling_ball_stream();
     let mut wrapper = vec![0x85, 0xaa, 0x81, 0x82, 0x83, 0x84];
-    wrapper.extend_from_slice(&[0; 38]);
+    wrapper.extend_from_slice(&[0; 28]);
     append_e5_record(&mut stream, 0xf1, 8, &wrapper);
     append_e5_record(&mut stream, 0x00, 7, &[0x82, 0x88, 0x89, 1, 0]);
 
@@ -1649,7 +1649,7 @@ fn owner_carrier_helper_preserves_session_depth_refusal() {
 fn freeform_e5_carrier_ids_resolve_a_record_to_its_wrapped_surface() {
     let mut stream = e5_torus_stream();
     let mut wrapper = vec![0x85, 0xaa, 0x81, 0x82, 0x83, 0x84];
-    wrapper.extend_from_slice(&[0; 38]);
+    wrapper.extend_from_slice(&[0; 28]);
     append_e5_record(&mut stream, 0xf1, 8, &wrapper);
     append_e5_record(&mut stream, 0x00, 7, &[0x82, 0x88, 0x89, 1, 0]);
     assert_eq!(standard_freeform_e5_carrier_ids(&stream).get(&7), Some(&42));
