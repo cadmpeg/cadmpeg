@@ -161,6 +161,7 @@ pub(crate) fn apply(
     ir: &mut CadIr,
     kind: V5DocumentKind,
     data: &[u8],
+    own_name: Option<&str>,
     references: &[ExternalReference],
 ) -> Result<ProductAdmission, CodecError> {
     if !admits(kind) {
@@ -177,7 +178,7 @@ pub(crate) fn apply(
     {
         return Ok(ProductAdmission::Unread);
     }
-    emit(ctx, ir, &structure, references)?;
+    emit(ctx, ir, &structure, own_name, references)?;
     Ok(ProductAdmission::Transferred {
         placed: !structure.instances.is_empty(),
     })
@@ -412,6 +413,7 @@ fn emit(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     structure: &Structure,
+    own_name: Option<&str>,
     references: &[ExternalReference],
 ) -> Result<(), CodecError> {
     let mut prototypes = BTreeMap::<String, ProductDefinitionId>::new();
@@ -429,11 +431,11 @@ fn emit(
                 );
                 let mut definition = ProductDefinition::new(
                     id.clone(),
-                    Storage::External(linked_document(&instance.part_number, references)),
+                    Storage::External(linked_document(&instance.part_number, own_name, references)),
                 );
                 definition.part_number = NonBlankString::new(instance.part_number.clone())
                     .map(|value| value.as_str().to_owned());
-                definition.kind = linked_kind(&instance.part_number, references);
+                definition.kind = linked_kind(&instance.part_number, own_name, references);
                 prototypes.insert(stem(&instance.part_number), id.clone());
                 ir.model.product_definitions.push(definition);
                 id
@@ -460,10 +462,12 @@ fn emit(
         return Ok(());
     };
     root.kind = Some(ProductDefinitionKind::Assembly);
-    root.source_name.clone_from(&structure.root_name);
-    if let Some(own) = references.first() {
+    if structure.root_name.is_some() {
+        root.source_name.clone_from(&structure.root_name);
+    }
+    if let Some(own) = own_name {
         if let Storage::File { document, .. } = &mut root.storage {
-            document.path = NonBlankString::new(own.target.clone());
+            document.path = NonBlankString::new(own);
         }
     }
     root.occurrences.extend(occurrence_ids);
@@ -472,13 +476,17 @@ fn emit(
 
 /// The external document an instance's part number names.
 ///
-/// The first storage-property target is the file's own name and is never the
-/// path. A stem is a document identity, not a path.
-fn linked_document(part_number: &str, references: &[ExternalReference]) -> ExternalDocument {
-    let own = references.first().map(|reference| stem(&reference.target));
+/// The file's own save-time name is never the path. A stem is a document
+/// identity, not a path.
+fn linked_document(
+    part_number: &str,
+    own_name: Option<&str>,
+    references: &[ExternalReference],
+) -> ExternalDocument {
+    let own = own_name.map(stem);
     let wanted = stem(part_number);
     let mut path = None;
-    for reference in references.iter().skip(1) {
+    for reference in references {
         let target = stem(&reference.target);
         if target == wanted && own.as_ref() != Some(&target) {
             path = Some(reference.target.clone());
@@ -501,9 +509,10 @@ fn linked_document(part_number: &str, references: &[ExternalReference]) -> Exter
 
 fn linked_kind(
     part_number: &str,
+    own_name: Option<&str>,
     references: &[ExternalReference],
 ) -> Option<ProductDefinitionKind> {
-    linked_document(part_number, references)
+    linked_document(part_number, own_name, references)
         .path
         .as_ref()
         .and_then(|path| definition_kind(path.as_str()))

@@ -128,23 +128,24 @@ fn a_dotted_name_without_an_adjacent_stem_uses_its_stem() {
 
 #[test]
 fn the_files_own_storage_name_is_not_a_prototype_path() {
+    let own_name = Some("Housing.CATProduct");
     let references = [
         ExternalReference {
             offset: 0,
-            target: "Housing.CATProduct".to_owned(),
+            target: "Bolt.CATPart".to_owned(),
         },
         ExternalReference {
             offset: 1,
-            target: "Bolt.CATPart".to_owned(),
+            target: "Housing.CATProduct".to_owned(),
         },
     ];
-    let own = linked_document("Housing", &references);
+    let own = linked_document("Housing", own_name, &references);
     assert!(own.path.is_none());
     assert_eq!(own.document_id.unwrap().as_str(), "Housing");
-    let child = linked_document("Bolt", &references);
+    let child = linked_document("Bolt", own_name, &references);
     assert_eq!(child.path.unwrap().as_str(), "Bolt.CATPart");
     assert_eq!(child.document_id.unwrap().as_str(), "Bolt");
-    let stem_only = linked_document("Plate", &references);
+    let stem_only = linked_document("Plate", own_name, &references);
     assert!(stem_only.path.is_none());
     assert_eq!(stem_only.document_id.unwrap().as_str(), "Plate");
 }

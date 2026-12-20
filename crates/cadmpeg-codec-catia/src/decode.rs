@@ -4157,6 +4157,7 @@ fn decode_result(
             &mut ir,
             scan.document_kind,
             &scan.data,
+            scan.document_name.as_deref(),
             &scan.external_references,
         )?
     };
