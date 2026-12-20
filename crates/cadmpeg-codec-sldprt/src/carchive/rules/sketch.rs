@@ -8011,13 +8011,6 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
     }
     r.expect_zeros(4, "comp profile u32 0")?;
     r.u32()?;
-    if let Some(next) = comp_profile_id_end(r, r.p) {
-        // Twelve zero bytes, i32 `-1` and a u32 identifier, then values up to the next object.
-        r.skip(COMP_PROFILE_ID_LEAD + 4);
-        let id = r.u32()?;
-        r.p = next;
-        return Ok(V::map([("fid", V::from(fid)), ("id", V::from(id))]));
-    }
     let handle_point = r.p + COMP_PROFILE_HANDLE_POINT;
     if r.zeros(r.p, 12)
         && r.ffs(r.p + 12, 4)
@@ -8109,6 +8102,13 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
             ("point", point),
             ("word", V::from(word)),
         ]));
+    }
+    if let Some(next) = comp_profile_id_end(r, r.p) {
+        // Twelve zero bytes, i32 `-1` and a u32 identifier, then values up to the next object.
+        r.skip(COMP_PROFILE_ID_LEAD + 4);
+        let id = r.u32()?;
+        r.p = next;
+        return Ok(V::map([("fid", V::from(fid)), ("id", V::from(id))]));
     }
     let mut tail = vec![0xff; 8];
     tail.extend_from_slice(&[0; 6]);

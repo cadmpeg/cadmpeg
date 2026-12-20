@@ -1734,3 +1734,70 @@ fn a_point_handle_in_a_framed_block_ends_at_its_point() {
         assert!(!super::framed_values_after_point(r, 0));
     });
 }
+
+/// A `moCompProfile_c` body up to its handle block's version: a declared unit component, the
+/// feature number, a time stamp, three i32 `-12345`, u32 `0` and the version; then `ending`.
+fn comp_profile(ending: &[u8]) -> Vec<u8> {
+    let mut bytes = declaration("moUnitComponent_c");
+    bytes.extend_from_slice(&[2, 0, 0, 0]);
+    bytes.extend_from_slice(&[0; 39]);
+    bytes.extend_from_slice(&[0xff; 16]);
+    bytes.extend_from_slice(&[0; 20]);
+    put_u32(&mut bytes, 0x12c5);
+    put_u32(&mut bytes, 0x8d25_8fe3);
+    bytes.extend_from_slice(&M12345);
+    put_u32(&mut bytes, 0);
+    put_u32(&mut bytes, 0x4a38);
+    bytes.extend_from_slice(ending);
+    bytes
+}
+
+/// Reads a component profile from `bytes`; returns its value and where the read ended.
+fn read_comp_profile(bytes: &[u8]) -> (V, usize) {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(19000));
+    let value = super::compprofile(&mut reader).expect("component profile");
+    (value, reader.p)
+}
+
+/// Twelve zero bytes, i32 `-1` and the identifier `0x12c5`.
+fn id_lead() -> Vec<u8> {
+    let mut bytes = vec![0; 12];
+    bytes.extend_from_slice(&[0xff; 4]);
+    put_u32(&mut bytes, 0x12c5);
+    bytes
+}
+
+#[test]
+fn a_component_profile_handle_point_keeps_its_point_before_the_identifier_form() {
+    let mut ending = id_lead();
+    ending.extend_from_slice(&[0, 0]);
+    put_f64s(&mut ending, &[0.1]);
+    ending.extend_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x02, 0x00, 0x6d, 0x6f]);
+    put_f64s(&mut ending, &[0.0]);
+    let bytes = comp_profile(&ending);
+    let end = bytes.len();
+    let bytes = [bytes, declaration("moCompEdge_c")].concat();
+    let (value, at) = read_comp_profile(&bytes);
+    assert!(value.get("point").as_list().is_some(), "{value:?}");
+    assert_eq!(at, end);
+}
+
+#[test]
+fn a_component_profile_can_end_with_its_identifier_and_values() {
+    let mut values = Vec::new();
+    put_f64s(&mut values, &[0.00025, 0.5, 0.0015, 0.0015]);
+    for word in [1, 0, 1, 1, 2, 2] {
+        put_u32(&mut values, word);
+    }
+    for tail in [Vec::new(), values] {
+        let bytes = comp_profile(&[id_lead(), tail].concat());
+        let end = bytes.len();
+        let bytes = [bytes, declaration("moCompEdge_c")].concat();
+        let (value, at) = read_comp_profile(&bytes);
+        assert_eq!(value.get("id"), &V::Int(0x12c5));
+        assert_eq!(at, end);
+    }
+}
