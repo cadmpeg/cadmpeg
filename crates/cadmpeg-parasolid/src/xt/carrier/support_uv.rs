@@ -2156,11 +2156,11 @@ const SPECULATIVE_LANES_PER_WORKER: usize = 32;
 struct WaveModel<'w, 'i> {
     ir: &'w CadIr,
     index: &'w cadmpeg_ir::index::ModelIndex<'i>,
-    edges_by_curve: std::sync::OnceLock<BTreeMap<CurveId, Vec<usize>>>,
+    edges_by_curve: std::sync::OnceLock<HashMap<&'w CurveId, Vec<usize>, FastBuildHasher>>,
 }
 
-impl WaveModel<'_, '_> {
-    fn edges_by_curve(&self) -> &BTreeMap<CurveId, Vec<usize>> {
+impl<'w> WaveModel<'w, '_> {
+    fn edges_by_curve(&self) -> &HashMap<&'w CurveId, Vec<usize>, FastBuildHasher> {
         self.edges_by_curve
             .get_or_init(|| super::pcurves::edge_indices_by_curve(self.ir))
     }
@@ -3590,7 +3590,7 @@ fn lane_reaches_edge_vertices(
     support: (&CurveId, &SurfaceId, &SurfaceGeometry),
     lane: &[Point2],
     fit_tolerance: f64,
-    edges_by_curve: &BTreeMap<CurveId, Vec<usize>>,
+    edges_by_curve: &HashMap<&CurveId, Vec<usize>, FastBuildHasher>,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<bool, cadmpeg_core::CodecError> {
     let (owner, surface, geometry) = support;
@@ -3740,7 +3740,7 @@ fn chart_samples_off_edges(
     owner: &CurveId,
     (parameters, points): (&[f64], &[Point3]),
     tolerance: f64,
-    edges_by_curve: &BTreeMap<CurveId, Vec<usize>>,
+    edges_by_curve: &HashMap<&CurveId, Vec<usize>, FastBuildHasher>,
 ) -> Result<Vec<bool>, cadmpeg_core::decode::ResourceLimit> {
     let edge_indices = edges_by_curve.get(owner).map_or(&[][..], Vec::as_slice);
     let mut off_edge = vec![!edge_indices.is_empty(); points.len()];
