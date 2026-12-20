@@ -73,6 +73,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PUSH_BASE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
@@ -81,7 +82,15 @@ jobs:
           set -euo pipefail
           mode=()
           case "$EVENT" in
-            pull_request) base="$PR_BASE" ;;
+            pull_request)
+              if [ -n "$PR_HEAD" ] && [ "$(git rev-parse --verify --quiet HEAD^2 || true)" = "$PR_HEAD" ]; then
+                base="$(git rev-parse --verify HEAD^1)"
+                echo "Using PR merge parent HEAD^1 ($base)"
+              else
+                base="$PR_BASE"
+                echo "Using PR_BASE ($base)"
+              fi
+              ;;
             schedule)
               passed="$(gh api "repos/$REPOSITORY/actions/runs?head_sha=$SHA&event=schedule&status=success" \
                 --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")] | length')"
@@ -109,7 +118,7 @@ jobs:
             *) base="" ;;
           esac
           if [ -n "$base" ] && [ "$base" != 0000000000000000000000000000000000000000 ] \
-              && git fetch --no-tags --depth=1 origin "$base"; then
+              && { git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base"; }; then
             python3 scripts/ci_scope.py --base "$base" "${mode[@]}" --github-output "$GITHUB_OUTPUT"
           else
             python3 scripts/ci_scope.py --full --github-output "$GITHUB_OUTPUT"
@@ -484,7 +493,7 @@ jobs:
       - name: Fuzz crate tests
         # These tests cover the seed generators. The nightly run catches a
         # reader change that stops a seed reaching its decoder.
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: cargo test -q --manifest-path crates/cadmpeg-fuzz/Cargo.toml
 
   # Verifies the declared MSRV floor (Cargo.toml rust-version). The toolchain
