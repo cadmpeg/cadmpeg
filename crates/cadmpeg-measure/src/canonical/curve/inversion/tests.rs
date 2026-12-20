@@ -217,3 +217,38 @@ fn a_periodic_upper_seed_keeps_the_stateless_witness_at_depth_one() {
         }
     });
 }
+
+#[test]
+fn translated_rational_curve_matches_reference_parameter_bits() {
+    let curve = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![
+            Point3::new(1_000_000.0, 0.0, 0.0),
+            Point3::new(1_000_001.0, 0.0, 0.0),
+        ],
+        Some(vec![1.3, 1.7]),
+        false,
+    )
+    .unwrap();
+    let geometry = SolvedCurveGeometry::Nurbs(curve.clone());
+    let mut inverter = CurveInverter::new(&geometry).unwrap();
+    with_policy(DecodePolicy::service(), |ctx| {
+        let on_curve = nurbs_curve_point_at(ctx, &curve, 0.25).unwrap().get();
+        let off_curve = Point3::new(1_000_000.5, 5.0, 0.0);
+        for target in [on_curve, off_curve] {
+            for seed in [0.0, 0.5, 1.0] {
+                let expected =
+                    nurbs_curve_parameter_near_point(ctx, &curve, target, FIT_TOLERANCE, seed)
+                        .unwrap();
+                let actual = inverter
+                    .parameter(ctx, target, FIT_TOLERANCE, seed)
+                    .unwrap();
+                assert_eq!(
+                    actual.map(|v| v.get().to_bits()),
+                    expected.map(|v| v.get().to_bits())
+                );
+            }
+        }
+    });
+}
