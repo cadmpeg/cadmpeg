@@ -411,6 +411,7 @@
         "e5_curve_supports": [],
         "e5_edges": [],
         "e5_nurbs_limit_programs": [],
+        "e5_surface_wrappers": [],
         "entity_records": [],
         "external_references": [],
         "feature_containers": [],

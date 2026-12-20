@@ -153,6 +153,7 @@ const _: () = assert!(
 const EPS_CURRENT_LIMIT_DOMAIN: f64 = 1.0e-9;
 const E5_D8_ARC_TOLERANCE: f64 = 1e-8;
 const E5_D8_RADIUS_TOLERANCE: f64 = 1e-8;
+const SPHERE_CHART_RELATIVE: f64 = 1e-8;
 
 fn e5_records(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
     crate::container::all_e5_record_spans(data).filter_map(|range| {
@@ -875,9 +876,9 @@ fn radius_scaled_right_handed(
     radius: f64,
 ) -> bool {
     let length = |row: [f64; 3]| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
-    if !relative_close(length(axis_u), radius, 1e-8)
-        || !relative_close(length(axis_v), radius, 1e-8)
-        || !relative_close(length(axis_w), radius, 1e-8)
+    if !relative_close(length(axis_u), radius, SPHERE_CHART_RELATIVE)
+        || !relative_close(length(axis_v), radius, SPHERE_CHART_RELATIVE)
+        || !relative_close(length(axis_w), radius, SPHERE_CHART_RELATIVE)
     {
         return false;
     }
@@ -885,9 +886,9 @@ fn radius_scaled_right_handed(
         left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
     };
     let squared = radius * radius;
-    if dot(axis_u, axis_v).abs() > 1e-8 * squared
-        || dot(axis_v, axis_w).abs() > 1e-8 * squared
-        || dot(axis_w, axis_u).abs() > 1e-8 * squared
+    if dot(axis_u, axis_v).abs() > SPHERE_CHART_RELATIVE * squared
+        || dot(axis_v, axis_w).abs() > SPHERE_CHART_RELATIVE * squared
+        || dot(axis_w, axis_u).abs() > SPHERE_CHART_RELATIVE * squared
     {
         return false;
     }
@@ -897,9 +898,9 @@ fn radius_scaled_right_handed(
         axis_u[0] * axis_v[1] - axis_u[1] * axis_v[0],
     ];
     let expected = [axis_w[0] * radius, axis_w[1] * radius, axis_w[2] * radius];
-    relative_close(cross[0], expected[0], 1e-8)
-        && relative_close(cross[1], expected[1], 1e-8)
-        && relative_close(cross[2], expected[2], 1e-8)
+    relative_close(cross[0], expected[0], SPHERE_CHART_RELATIVE)
+        && relative_close(cross[1], expected[1], SPHERE_CHART_RELATIVE)
+        && relative_close(cross[2], expected[2], SPHERE_CHART_RELATIVE)
 }
 
 fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
@@ -933,11 +934,11 @@ fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteR
     if !(azimuth[0] < azimuth[1] && latitude[0] < latitude[1]) {
         return None;
     }
-    if !relative_close(construction, radius, 1e-8) {
+    if !relative_close(construction, radius, SPHERE_CHART_RELATIVE) {
         return None;
     }
     let chart = radius * ((azimuth[0] + azimuth[1]) * 0.5 - std::f64::consts::PI);
-    if !relative_close(chart_origin, chart, 1e-8) {
+    if !relative_close(chart_origin, chart, SPHERE_CHART_RELATIVE) {
         return None;
     }
     let pole = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(

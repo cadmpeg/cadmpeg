@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! E5-stream decode route: analytic carriers, plane fitting, and topology transfer.
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 
 type E5PcurveLiftOutput =
     Result<Option<(PcurveGeometry, [f64; 2], [Point3; 2])>, cadmpeg_core::CodecError>;
@@ -293,8 +293,7 @@ parameter_range: None,
                 ctx,
                 (&mut topology_ir, &mut topology_annotations),
                 topology,
-                &surfaces,
-                &carrier_aliases,
+                (&surfaces, &carrier_aliases),
                 refusal,
                 &mut admission,
                 &mut unused_surfaces,
@@ -434,18 +433,19 @@ fn referenced_carrier_face(
     stream: &[u8],
     topology: &crate::families::e5::graph::E5Topology,
 ) -> bool {
+    use crate::layout::e5_record_frame as header;
     let mut class_of = HashMap::new();
     for span in crate::container::all_e5_record_spans(stream) {
-        let Some(class) = stream.get(span.start + 3).copied() else {
+        let Some(frame) = stream.get(span) else {
             continue;
         };
-        let Some(id_bytes) = stream.get(span.start + 9..span.start + 13) else {
+        let Some(&class) = frame.get(header::CLASS) else {
             continue;
         };
-        let Ok(id_bytes) = <[u8; 4]>::try_from(id_bytes) else {
+        let Some(id) = View::u32_le_at(frame, header::RECORD_ID) else {
             continue;
         };
-        class_of.insert(u32::from_le_bytes(id_bytes), class);
+        class_of.insert(id, class);
     }
     topology
         .faces
@@ -1248,7 +1248,6 @@ struct E5Ownership {
     face_shell: HashMap<u32, ShellId>,
 }
 
-#[allow(clippy::too_many_arguments)] // One argument is the wrapper-to-carrier map.
 fn transfer_e5_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     (ir, annotations): (
@@ -1256,8 +1255,10 @@ fn transfer_e5_topology(
         &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     ),
     topology: &crate::families::e5::graph::E5Topology,
-    decoded_surfaces: &[crate::families::e5::records::E5Surface],
-    aliases: &HashMap<u32, u32>,
+    (decoded_surfaces, aliases): (
+        &[crate::families::e5::records::E5Surface],
+        &HashMap<u32, u32>,
+    ),
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
     unused_surfaces: &mut Vec<Surface>,
@@ -4466,8 +4467,7 @@ mod route_tests {
                 ctx,
                 (&mut ir, &mut annotations),
                 &topology,
-                &[surface],
-                &std::collections::HashMap::new(),
+                (&[surface], &std::collections::HashMap::new()),
                 &mut crate::nurbs::LaneRefusals::new(),
                 &mut admission,
                 &mut Vec::new()
