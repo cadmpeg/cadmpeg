@@ -104,7 +104,7 @@ pub(crate) fn plane_carrier(
 /// when `wall_face` is set. `vertex_miss` lifts one face vertex off the blend,
 /// in metres.
 pub(crate) fn blend_on_swept_wall_body(wall_face: bool, vertex_miss: f64) -> Vec<u8> {
-    swept_wall_blend(wall_face, vertex_miss, 0.1, false)
+    swept_wall_blend(wall_face, vertex_miss, 0.1, false, None)
 }
 
 /// The [`blend_on_swept_wall_body`] with its wall face, its blend radius
@@ -112,7 +112,18 @@ pub(crate) fn blend_on_swept_wall_body(wall_face: bool, vertex_miss: f64) -> Vec
 /// `charted` is set, on an intersection chart of the planes `z = 0.1` and
 /// `x = 0.1`.
 pub(crate) fn blend_on_swept_wall_body_along(signed_radius: f64, charted: bool) -> Vec<u8> {
-    swept_wall_blend(true, 0.0, signed_radius, charted)
+    swept_wall_blend(true, 0.0, signed_radius, charted, None)
+}
+
+/// A solved blend fixture whose third EDGE names a `BLEND_BOUND`.
+pub(crate) fn blend_bound_edge_body(boundary: u16) -> Vec<u8> {
+    blend_bound_edge_body_with_sense(boundary, b'+')
+}
+
+/// The [`blend_bound_edge_body`] with the `BLEND_BOUND` common-header
+/// `sense` byte.
+pub(crate) fn blend_bound_edge_body_with_sense(boundary: u16, sense: u8) -> Vec<u8> {
+    swept_wall_blend(true, 0.0, 0.1, false, Some((boundary, sense)))
 }
 
 fn swept_wall_blend(
@@ -120,14 +131,16 @@ fn swept_wall_blend(
     vertex_miss: f64,
     signed_radius: f64,
     charted: bool,
+    boundary: Option<(u16, u8)>,
 ) -> Vec<u8> {
     let (floor, wall, wall_profile, spine, blend) = (181, 190, 191, 183, 180);
     let mut nodes = XtNodes::new();
-    owned_triangle_on(
+    owned_triangle_on_curves(
         &mut nodes,
         0,
         [[0.1, 0.0, 0.0], [0.0, 0.0, 0.1], [0.1, 1.0, -vertex_miss]],
         blend,
+        [70, 71, if boundary.is_some() { 195 } else { 72 }],
     );
     if wall_face {
         owned_triangle_on(
@@ -164,6 +177,25 @@ fn swept_wall_blend(
             .limit(188, b'L', [0.1, 1.0, 0.1]);
     } else {
         nodes.line(spine, [0.1, 0.0, 0.1], [0.0, 1.0, 0.0]);
+    }
+    if let Some((boundary, sense)) = boundary {
+        use cadmpeg_parasolid::test_support::sequence::{sequence_of, F};
+        let (records, start) = sequence_of(&[(
+            59,
+            195,
+            vec![
+                F::I(0),
+                F::P(1),
+                F::P(1),
+                F::P(1),
+                F::P(1),
+                F::P(1),
+                F::C(sense),
+                F::S(boundary),
+                F::P(blend),
+            ],
+        )]);
+        nodes.raw(&records[start..records.len() - 4]);
     }
     nodes.stream_body()
 }
@@ -1029,6 +1061,22 @@ pub(crate) fn owned_triangle_on(
     points: [[f64; 3]; 3],
     surface: u16,
 ) {
+    owned_triangle_on_curves(
+        nodes,
+        base,
+        points,
+        surface,
+        [base + 70, base + 71, base + 72],
+    );
+}
+
+fn owned_triangle_on_curves(
+    nodes: &mut XtNodes,
+    base: u16,
+    points: [[f64; 3]; 3],
+    surface: u16,
+    curves: [u16; 3],
+) {
     let body = 900 + base;
     nodes
         .body(body, 1, body + 1, body + 2)
@@ -1048,13 +1096,15 @@ pub(crate) fn owned_triangle_on(
                 base + 40 + i,
                 true,
             )
-            .edge(base + 40 + i, base + 30 + i, base + 70 + i)
+            .edge(base + 40 + i, base + 30 + i, curves[usize::from(i)])
             .vertex(base + 50 + i, base + 30 + (i + 2) % 3, base + 60 + i)
             .point(base + 60 + i, points[usize::from(i)]);
         let [from, to] = [points[usize::from(i)], points[usize::from((i + 1) % 3)]];
         let chord = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
         let length = chord.iter().map(|value| value * value).sum::<f64>().sqrt();
-        nodes.line(base + 70 + i, from, chord.map(|value| value / length));
+        if curves[usize::from(i)] == base + 70 + i {
+            nodes.line(base + 70 + i, from, chord.map(|value| value / length));
+        }
     }
 }
 /// The [`Triangle`] at base 10 and `(x, 0, 0)` on the untyped surface 999,

@@ -450,6 +450,8 @@ Reference identifiers use a narrower grammar in `crv_array` suffixes, DEPDB suff
 
 `srf_array` row fields use the compact integers of the first table, and a `c0..df` head starts the packed tier of §3.
 
+Curve-row linkage links (§4.1) have a separate link lane. In addition to the two compact-integer tiers above, a `<compact-link>` accepts the packed `c0..df XX YY` form (3 bytes, value `((head - 0xc0) << 16) | (XX << 8) | YY`), the extended `ea XX YY ZZ` form (4 bytes), and the extended `eb XX YY ZZ WW` form (5 bytes). These extended forms are valid only in that linkage lane and are not generic compact integers. The linkage check uses only the extent of each link; the value bytes of the `ea` and `eb` forms are opaque linkage identifiers (GS-39). A linkage `<count>` after `f8` is a compact integer from the first table.
+
 In `segtab`, `order_table`, and `ent_tab`, bytes `c0..ff` are single-byte null sentinels. `f6` does not begin a two-byte compact integer in those lanes.
 
 ### 2.2 Structural tokens
@@ -2910,10 +2912,13 @@ are references, not curve parameters.
 
 After `e3`, a row can carry array-item linkage before its row terminator. The
 linkage consists, in order, of an optional `f7 <compact-link>`, an optional
-`f8 <count> <count compact-links>`, and zero through four terminal compact
-links. A final row can then carry `e1 e0 00` or
-`e1 f5 05 f6 e0 00` before the next namespace boundary. Array-item linkage
-does not extend the parameter body.
+`f8 <count> <count compact-links>` where `<count>` is a standard §2.1 compact
+integer, and zero through four terminal compact links. A `<compact-link>` is a
+§2.1 compact integer, the packed `c0..df XX YY` form (3 bytes), the extended
+`ea XX YY ZZ` form (4 bytes), or the extended `eb XX YY ZZ WW` form (5 bytes);
+only its extent bounds the linkage and its value is not interpreted here. A
+final row can then carry `e1 e0 00` or `e1 f5 05 f6 e0 00` before the next
+namespace boundary. Array-item linkage does not extend the parameter body.
 
 A suffix candidate is a sequence of four canonical topology reference
 identifiers followed by two generic compact reference-geometry values that

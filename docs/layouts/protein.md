@@ -29,7 +29,8 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `declared_size` | `u32` | little | spec | The first header word is the little-endian u32 page size and equals `0x88` · value `136` |
+| 0 | 2 | `declared_size` | `u16` | little | spec | The first header word holds the page size in its low 16 bits · value `136` |
+| 2 | 2 | `declared_size_high` | `u16` | little | spec | its high 16 bits are `0` in current packages |
 | 4 | 4 | `word_1` | `i32` | little | spec | Bytes 4 through 11 hold two little-endian i32 words, each `-1` · value `-1` |
 | 8 | 4 | `word_2` | `i32` | little | spec | Bytes 4 through 11 hold two little-endian i32 words, each `-1` · value `-1` |
 | 12 | 4 | `word_3` | `u32` | little | spec | Bytes 12 through 15 hold the little-endian u32 `0` · value `0` |

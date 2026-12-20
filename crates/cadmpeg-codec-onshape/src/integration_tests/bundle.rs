@@ -1309,6 +1309,7 @@ fn thin_extrusions_refuse_unscoped_design_construction() {
                         .find(|p| p["parameterId"] == "entities")
                         .unwrap()["parameterId"] = json!("wallShape");
                     params.push(json!({"parameterId":"entities","queries":[]}));
+                    params.push(json!({"parameterId":"domain","value":"MODEL"}));
                     params.extend([
                         json!({"parameterId":"midplane","value":midplane}),
                         json!({"parameterId":"flipWall","value":flip}),

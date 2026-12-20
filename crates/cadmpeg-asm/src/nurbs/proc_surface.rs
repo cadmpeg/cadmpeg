@@ -25,7 +25,7 @@ use cadmpeg_ir::geometry::revision_forms::{
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveI64;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use cadmpeg_ir::units::UnitVector3;
 use std::num::NonZeroI64;
 
@@ -200,6 +200,8 @@ pub enum DecodedProceduralSurfaceDefinition {
     ScaledCompoundLoft(Box<EmbeddedScaledCompoundLoft>),
     /// Native skinned surface graph with embedded carriers.
     Skin(Box<EmbeddedSkinSurface>),
+    /// Revision-integer `skin_spl_sur` graph. The three-enum form is `Skin`.
+    RevisionSkin(Box<EmbeddedRevisionSkin>),
     /// Native recursive law-surface graph.
     Law(Box<EmbeddedLawSurface>),
     /// Native curve-network surface graph with embedded carriers.
@@ -356,6 +358,10 @@ impl DecodedProceduralSurfaceDefinition {
                 .and_then(|construction| construction.cache.fit_tolerance())
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
             Self::VariableBlend(construction) => construction
+                .cache
+                .fit_tolerance()
+                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+            Self::RevisionSkin(construction) => construction
                 .cache
                 .fit_tolerance()
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
@@ -1423,6 +1429,68 @@ pub struct EmbeddedSkinSurface {
     pub discontinuities: [Vec<f64>; 6],
     /// The boolean serialized after the discontinuity arrays.
     pub discontinuity_flag: bool,
+}
+
+/// One profile member of a revision-integer `skin_spl_sur` section.
+#[derive(Clone)]
+pub struct EmbeddedRevisionSkinMember {
+    /// Native member type integer.
+    pub type_code: i64,
+    /// Embedded profile curve.
+    pub curve: NurbsCurve,
+    /// Radian interval of an elliptical profile when both values are present.
+    /// Parameter 0 is the major-axis end. The positive sense is the cross
+    /// product of the ellipse normal and the major axis.
+    pub endpoints: [Option<f64>; 2],
+    /// Boolean serialized after the null pcurve sentinel.
+    pub first_flag: bool,
+    /// ASM integer, present only when the stream save format carries it.
+    pub asm_extension: Option<i64>,
+    /// Revision constraint subdata.
+    pub subdata: cadmpeg_ir::geometry::lofts::LoftSubdata,
+    /// Optional vector selected by a boolean. Retained as stored. Not an
+    /// input of the ruled blend.
+    pub vector: Option<Vector3>,
+}
+
+/// One section of a revision-integer `skin_spl_sur` record.
+#[derive(Clone)]
+pub struct EmbeddedRevisionSkinEntry {
+    /// Five raw doubles at the start of the section.
+    pub scalars: [f64; 5],
+    /// Profile members, in stream order.
+    pub members: Vec<EmbeddedRevisionSkinMember>,
+    /// Path curve, absent for `null_curve`.
+    pub path: Option<NurbsCurve>,
+    /// Optional endpoints of `path`. Both absent when the path is null.
+    pub path_endpoints: [Option<f64>; 2],
+    /// Auxiliary curve blocks after the path.
+    pub auxiliaries: Vec<NurbsCurve>,
+    /// Integer serialized after the auxiliary curves.
+    pub flag: i64,
+    /// Vector serialized after the flag. Not a length-bearing direction.
+    pub vector: Vector3,
+    /// Double serialized after the vector. Not a length.
+    pub scalar: f64,
+}
+
+/// Revision-integer `skin_spl_sur` before stable IR ids are assigned.
+#[derive(Clone)]
+pub struct EmbeddedRevisionSkin {
+    /// Serializer revision integer.
+    pub revision: i64,
+    /// Three booleans following the revision integer.
+    pub flags: [bool; 3],
+    /// Sections, in stream order.
+    pub entries: Vec<EmbeddedRevisionSkinEntry>,
+    /// Integer serialized after the sections.
+    pub closing: i64,
+    /// Shared revision-gated surface tail, solved-cache form.
+    pub cache: RevisionCacheForm<RevisionSurfaceParameterization<FiniteReal>>,
+    /// Six discontinuity arrays from the shared tail.
+    pub discontinuities: [Vec<f64>; 6],
+    /// Boolean terminating the shared tail.
+    pub tail_flag: bool,
 }
 
 /// Embedded native net surface before stable IR ids are assigned.
@@ -2846,14 +2914,198 @@ fn law_formula_resolving(
     }))
 }
 
+fn revision_skin_curve(
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+) -> Option<(NurbsCurve, [Option<f64>; 2])> {
+    let curve = embedded_base_curve_resolving_refs(cur, table)?;
+    let endpoints = [
+        cur.take_optional_range_value()?.value(),
+        cur.take_optional_range_value()?.value(),
+    ];
+    Some((curve, endpoints))
+}
+
+fn revision_skin_member(
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+    asm_extension_present: bool,
+) -> Option<EmbeddedRevisionSkinMember> {
+    let type_code = cur.take_long()?;
+    let (curve, endpoints) = revision_skin_curve(cur, table)?;
+    if cur.take_ident() != Some("null_surface") {
+        return None;
+    }
+    if cur.take_ident() != Some("nullbs") {
+        return None;
+    }
+    let first_flag = cur.take_bool()?;
+    let asm_extension = if asm_extension_present {
+        Some(cur.take_long()?)
+    } else {
+        None
+    };
+    let subdata = loft_subdata_form(cur, true)?;
+    let vector = if cur.take_bool()? {
+        let value = cur.take_vector3()?;
+        Some(Vector3::new(value[0], value[1], value[2]))
+    } else {
+        None
+    };
+    Some(EmbeddedRevisionSkinMember {
+        type_code,
+        curve,
+        endpoints,
+        first_flag,
+        asm_extension,
+        subdata,
+        vector,
+    })
+}
+
+fn revision_skin_entry(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+    asm_extension_present: bool,
+) -> Option<Result<EmbeddedRevisionSkinEntry, cadmpeg_core::CodecError>> {
+    let scalars = [
+        cur.take_f64()?,
+        cur.take_f64()?,
+        cur.take_f64()?,
+        cur.take_f64()?,
+        cur.take_f64()?,
+    ];
+    let member_count = usize::try_from(cur.take_long()?).ok()?;
+    if member_count == 0 {
+        return None;
+    }
+    let member_count = bounded_len(
+        cadmpeg_core::decode::u64_from_index(member_count),
+        1,
+        cur.rest().len(),
+    )?;
+    let mut members = Vec::new();
+    for _ in 0..member_count {
+        members.push(revision_skin_member(cur, table, asm_extension_present)?);
+    }
+    let saved = cur.pos();
+    let (path, path_endpoints) = if cur.take_ident() == Some("null_curve") {
+        (None, [None, None])
+    } else {
+        cur.set_pos(saved);
+        let (curve, endpoints) = revision_skin_curve(cur, table)?;
+        (Some(curve), endpoints)
+    };
+    let auxiliary_count = usize::try_from(cur.take_long()?).ok()?;
+    let auxiliary_count = bounded_len(
+        cadmpeg_core::decode::u64_from_index(auxiliary_count),
+        1,
+        cur.rest().len(),
+    )?;
+    let mut auxiliaries = Vec::new();
+    for _ in 0..auxiliary_count {
+        let (auxiliary, auxiliary_end) = curve_block(cur.toks(), cur.pos())?;
+        cur.set_pos(auxiliary_end);
+        auxiliaries.push(auxiliary);
+    }
+    let flag = cur.take_long()?;
+    let vector = cur.take_vector3()?;
+    let scalar = cur.take_f64()?;
+    // Only `null_law` is admitted, so the formula is read and not kept.
+    match law_formula(ctx, cur)? {
+        Ok(EmbeddedLawFormula::Null) => {}
+        Ok(_) => return None,
+        Err(error) => return Some(Err(error)),
+    }
+    if !matches!(cur.take_ident(), Some("null_pcurve" | "nullbs")) {
+        return None;
+    }
+    Some(Ok(EmbeddedRevisionSkinEntry {
+        scalars,
+        members,
+        path,
+        path_endpoints,
+        auxiliaries,
+        flag,
+        vector: Vector3::new(vector[0], vector[1], vector[2]),
+        scalar,
+    }))
+}
+
+/// Revision-integer `skin_spl_sur`: the long after the name, three booleans,
+/// counted sections, one closing integer, and the shared surface tail.
+///
+/// A support other than `null_surface`, a member pcurve other than `nullbs`,
+/// a formula other than `null_law`, a trailing pcurve other than `null_pcurve`
+/// or `nullbs`, or a tail other than the solved-cache form stays unparsed.
+fn revision_skin_spl_sur(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    cur: &mut Cur<'_>,
+    table: &SubtypeTable,
+) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
+    let revision = cur.take_long()?;
+    let flags = [cur.take_bool()?, cur.take_bool()?, cur.take_bool()?];
+    let count = usize::try_from(cur.take_long()?).ok()?;
+    if count == 0 {
+        return None;
+    }
+    let count = bounded_len(
+        cadmpeg_core::decode::u64_from_index(count),
+        1,
+        cur.rest().len(),
+    )?;
+    let asm_extension_present = revision_loft_carries_asm_extension(table);
+    let mut entries = Vec::new();
+    for _ in 0..count {
+        entries.push(propagate_resource!(revision_skin_entry(
+            ctx,
+            cur,
+            table,
+            asm_extension_present,
+        )?));
+    }
+    let closing = cur.take_long()?;
+    let RevisionSurfaceTail {
+        cache,
+        discontinuities,
+        tail_flag,
+    } = revision_surface_tail(cur)?;
+    let cache = match cache.into_form()? {
+        RevisionCacheForm::SolvedCache { fit_tolerance } => {
+            RevisionCacheForm::<RevisionSurfaceParameterization<FiniteReal>>::SolvedCache {
+                fit_tolerance,
+            }
+        }
+        RevisionCacheForm::Parameterization(_) => return None,
+    };
+    cur.at_scope_end().then_some(())?;
+    Some(Ok(DecodedProceduralSurface::revision(
+        DecodedProceduralSurfaceDefinition::RevisionSkin(Box::new(EmbeddedRevisionSkin {
+            revision,
+            flags,
+            entries,
+            closing,
+            cache,
+            discontinuities,
+            tail_flag,
+        })),
+    )))
+}
+
 fn skin_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
+    resolver: Option<&SubtypeTable>,
 ) -> Option<Result<DecodedProceduralSurface, cadmpeg_core::CodecError>> {
     let names = ["skin_spl_sur", "skinsur"];
     let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
     let span = toks::subtype_span(toks, start)?.tokens();
     let mut cur = Cur::at(span, 2);
+    if matches!(cur.peek(), Some(Token::Long(_))) {
+        let table = resolver?;
+        return revision_skin_spl_sur(ctx, &mut cur, table);
+    }
     let surface_boolean = cur.take_enum()?;
     let surface_normal = cur.take_enum()?;
     let surface_direction = cur.take_enum()?;
@@ -4887,7 +5139,7 @@ fn procedural_resolving_refs(
             })
             .or_else(|| {
                 (present & B_SKIN != 0)
-                    .then(|| skin_spl_sur(ctx, toks))
+                    .then(|| skin_spl_sur(ctx, toks, Some(table)))
                     .flatten()
             })
             .or_else(|| {
@@ -5343,6 +5595,160 @@ mod tests {
             procedural_surface_resolving_refs(&zero_ctx, &unbalanced, &table)
                 .expect("refusal")
                 .is_err()
+        );
+    }
+
+    fn revision_skin_tokens(asm_extension: bool) -> Vec<Token> {
+        let mut tokens = vec![
+            Token::SubtypeOpen,
+            Token::Ident("skin_spl_sur".into()),
+            Token::Long(21301),
+            Token::False,
+            Token::False,
+            Token::False,
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Double(2.0),
+            Token::Double(3.0),
+            Token::Double(4.0),
+            Token::Double(5.0),
+            Token::Long(1),
+            Token::Long(1),
+        ];
+        tokens.extend(minimal_curve_toks());
+        tokens.extend([
+            Token::False,
+            Token::False,
+            Token::Ident("null_surface".into()),
+            Token::Ident("nullbs".into()),
+            Token::False,
+        ]);
+        if asm_extension {
+            tokens.push(Token::Long(-1));
+        }
+        tokens.extend([
+            Token::Long(213),
+            Token::Long(1),
+            Token::Long(0),
+            Token::Double(0.0),
+            Token::Double(1.0),
+            Token::Double(0.0),
+            Token::Double(0.0),
+            Token::False,
+            Token::Ident("null_curve".into()),
+            Token::Long(0),
+            Token::Long(-1),
+            Token::Vector3([0.0, 0.0, 1.0]),
+            Token::Double(0.25),
+            Token::Str("null_law".into()),
+            Token::Ident("null_pcurve".into()),
+            Token::Long(0),
+            Token::Enum(0),
+        ]);
+        tokens.extend(minimal_surface_toks());
+        tokens.push(Token::Double(0.001));
+        for _ in 0..6 {
+            tokens.push(Token::Long(0));
+        }
+        tokens.extend([Token::False, Token::SubtypeClose]);
+        tokens
+    }
+
+    #[test]
+    fn revision_skin_follows_the_save_format_asm_gate() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_recursion_depth = 8;
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("test ctx");
+        let later = SubtypeTable::from_records(&[]).with_save_format_version(Some(23000));
+        let earlier = SubtypeTable::from_records(&[]).with_save_format_version(Some(22600));
+
+        let with_extension = revision_skin_tokens(true);
+        let decoded = procedural_surface_resolving_refs(&ctx, &with_extension, &later)
+            .expect("revision skin candidate")
+            .expect("revision skin decodes");
+        assert!(decoded.legacy_cache_fit_tolerance().is_none());
+        assert_eq!(
+            decoded.cache_fit_tolerance(),
+            Some(0.001 * crate::nurbs::reader::LEN_TO_MM)
+        );
+        let DecodedProceduralSurfaceDefinition::RevisionSkin(construction) = decoded.definition()
+        else {
+            panic!("revision skin definition");
+        };
+        assert_eq!(construction.revision, 21301);
+        assert_eq!(construction.flags, [false, false, false]);
+        assert_eq!(construction.closing, 0);
+        assert_eq!(construction.entries.len(), 1);
+        let entry = &construction.entries[0];
+        assert_eq!(entry.scalars, [1.0, 2.0, 3.0, 4.0, 5.0]);
+        assert!(entry.path.is_none());
+        assert_eq!(entry.flag, -1);
+        assert_eq!(entry.scalar, 0.25);
+        assert_eq!(entry.members.len(), 1);
+        assert_eq!(entry.members[0].asm_extension, Some(-1));
+        assert_eq!(entry.members[0].type_code, 1);
+        assert!(entry.members[0].vector.is_none());
+
+        let without_extension = revision_skin_tokens(false);
+        let earlier_decoded = procedural_surface_resolving_refs(&ctx, &without_extension, &earlier)
+            .expect("earlier revision skin candidate")
+            .expect("earlier revision skin decodes");
+        let DecodedProceduralSurfaceDefinition::RevisionSkin(construction) =
+            earlier_decoded.definition()
+        else {
+            panic!("earlier revision skin definition");
+        };
+        assert_eq!(construction.entries[0].members[0].asm_extension, None);
+
+        assert!(
+            procedural_surface_resolving_refs(&ctx, &without_extension, &later).is_none(),
+            "a later save format requires the ASM integer"
+        );
+        assert!(
+            procedural_surface_resolving_refs(&ctx, &with_extension, &earlier).is_none(),
+            "an earlier save format has no ASM integer"
+        );
+
+        let mut extra = with_extension;
+        extra.insert(extra.len() - 1, Token::Long(1));
+        assert!(procedural_surface_resolving_refs(&ctx, &extra, &later).is_none());
+    }
+
+    #[test]
+    fn revision_skin_member_endpoints_are_stored_radians() {
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let mut policy = cadmpeg_core::decode::DecodePolicy::default();
+        policy.limits.max_recursion_depth = 8;
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("test ctx");
+        let table = SubtypeTable::from_records(&[]).with_save_format_version(Some(23000));
+        let mut tokens = revision_skin_tokens(true);
+        let after_curve = 14 + minimal_curve_toks().len();
+        assert_eq!(
+            tokens[after_curve..after_curve + 2],
+            [Token::False, Token::False]
+        );
+        tokens.splice(
+            after_curve..after_curve + 2,
+            [
+                Token::True,
+                Token::Double(0.5),
+                Token::True,
+                Token::Double(2.0),
+            ],
+        );
+        let decoded = procedural_surface_resolving_refs(&ctx, &tokens, &table)
+            .expect("revision skin candidate")
+            .expect("revision skin decodes");
+        let DecodedProceduralSurfaceDefinition::RevisionSkin(construction) = decoded.definition()
+        else {
+            panic!("revision skin definition");
+        };
+        assert_eq!(
+            construction.entries[0].members[0].endpoints,
+            [Some(0.5), Some(2.0)]
         );
     }
 }

@@ -443,6 +443,7 @@ anchor = "The `u32`\nat object offset 8 is the member count `c`."
 
 [[record]]
 name = "profile"
+note = "A navigator profile uses the same frame and member-list fields as a consumed profile; trailing bytes are not interpreted."
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
 section = "5.1"
@@ -3864,6 +3865,170 @@ source = "spec"
 anchor = "and 522 select construction parents."
 
 [[record]]
+name = "bsp_curve_2d"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/sketches.rs"
+section = "5.2"
+anchor = "A member of class `CLSID_JBspCurve2d` is a spline curve."
+size = 42
+
+[[record.gap]]
+offset = 0
+size = 18
+note = "§5.2 states no field before the pole count."
+
+[[record.field]]
+name = "pole_count"
+offset = 18
+type = "u32"
+source = "spec"
+anchor = "The `u32` at object offset 18 is the pole count `n`."
+
+[[record.gap]]
+offset = 22
+size = 4
+note = "§5.2 states no field between the pole count and the first pole."
+
+[[record.field]]
+name = "first_pole_x"
+offset = 26
+type = "f64"
+source = "spec"
+anchor = "The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame."
+
+[[record.field]]
+name = "first_pole_y"
+offset = 34
+type = "f64"
+source = "spec"
+anchor = "The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame."
+
+[[record]]
+name = "part_copy"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_copy.rs"
+section = "6.6"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+size = 520
+note = "Offsets start after the counted function name and its zero byte."
+
+[[record.gap]]
+offset = 0
+size = 68
+note = "Unstated bytes."
+
+[[record.field]]
+name = "source"
+offset = 68
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 72
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_1"
+offset = 96
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 100
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_2"
+offset = 124
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 128
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_3"
+offset = 152
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 156
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "optional_plane"
+offset = 180
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 184
+size = 24
+note = "Unstated bytes."
+
+[[record.field]]
+name = "double_4"
+offset = 208
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 212
+size = 52
+note = "Unstated bytes."
+
+[[record.field]]
+name = "plane"
+offset = 264
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record.gap]]
+offset = 268
+size = 248
+note = "Unstated bytes."
+
+[[record.field]]
+name = "second_source"
+offset = 516
+type = "u32"
+source = "spec"
+anchor = "Each slot below is a little-endian `u32` object identifier"
+
+[[record]]
+name = "part_reference"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features/part_copy.rs"
+section = "6.6"
+anchor = "A `CLSID_JMPartReference` names a `CLSID_JSite`"
+size = 32
+
+[[record.gap]]
+offset = 0
+size = 28
+note = "Unstated prefix."
+
+[[record.field]]
+name = "site"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "with the `u32` at object offset 28."
+
+[[record]]
 name = "fast_mirror_slots"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/patterns.rs"
@@ -4273,6 +4438,80 @@ offset = 109
 type = "f64"
 source = "spec"
 anchor = "base plus 101 and 109"
+
+[[record]]
+name = "drawing_note_text"
+kind = "byte"
+size = 28
+section = "14.7"
+anchor = "Offsets in this section are object offsets."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "The object frame."
+
+[[record.field]]
+name = "x"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "Two `f64` at object offsets 8 and 16 are the x and y of the text box"
+
+[[record.field]]
+name = "y"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "Two `f64` at object offsets 8 and 16 are the x and y of the text box"
+
+[[record.field]]
+name = "count"
+offset = 24
+type = "u32"
+source = "spec"
+anchor = "The `u32` at offset 24 is the count of UTF-16LE code units"
+
+[[record]]
+name = "drawing_balloon_text"
+kind = "byte"
+size = 67
+section = "14.7"
+anchor = "Offsets in this section are object offsets."
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.gap]]
+offset = 0
+size = 65
+note = "Annotation prefix is unresolved."
+
+[[record.field]]
+name = "count"
+offset = 65
+type = "u16"
+source = "spec"
+anchor = "The `u16` at offset 65 is its count of UTF-16LE code units"
+
+[[record]]
+name = "drawing_background_wrapper"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+section = "14.7"
+anchor = "A background wrapper stores its sheet reference at object offset 8."
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "PSM object frame."
+
+[[record.field]]
+name = "sheet"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "A background wrapper stores its sheet reference at object offset 8."
 
 [[record]]
 name = "assembly_planar_short"

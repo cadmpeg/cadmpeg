@@ -109,6 +109,8 @@ pub(super) struct Sources<'a> {
     pub(super) unidentified: Vec<(usize, &'a Value)>,
     /// Variable names that became ambiguous at a given timeline slot.
     pub(super) ambiguous_variables: BTreeMap<String, Option<usize>>,
+    /// The row of each variable the captured local variable table names once.
+    pub(super) variable_rows: BTreeMap<String, usize>,
     /// External Variable Studios registered for `RefTarget::External`.
     pub(super) external_variable_studios: Vec<super::variables::ExternalVariableStudio>,
 }
@@ -350,6 +352,7 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("revolutions", "Turns", Count),
             ("helicalPitch", "Pitch", Length),
             ("height", "Height", Length),
+            ("startAngle", "StartAngle", Angle),
         ],
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),

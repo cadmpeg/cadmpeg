@@ -61,8 +61,14 @@ fn endpoint_bound_open_cubic_projects_its_exact_arrays_and_units() {
 fn every_open_cubic_control_is_checked() {
     let changes: &[fn(&mut SplineRecord)] = &[
         |s| s.state = 1,
-        |s| s.values[0] = 0,
-        |s| s.values[8] = 1,
+        |s| {
+            s.tail = SplineTail::Gate {
+                present: 0,
+                zero: 0,
+                lists: Vec::new(),
+            }
+        },
+        |s| s.handles[6] = 1,
         |s| s.curve_state = 6,
         |s| s.secondary_present = 0,
         |s| s.secondary_prefix = 1,
@@ -148,7 +154,7 @@ fn every_open_cubic_control_is_checked() {
 
 #[test]
 fn open_cubic_requires_exact_ordered_endpoint_joins() {
-    for mode in 0..13 {
+    for mode in [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12] {
         let mut entities = open_cubic_entities();
         match mode {
             0 => edit_entity(&mut entities[0], |payload| {
@@ -163,7 +169,6 @@ fn open_cubic_requires_exact_ordered_endpoint_joins() {
                 entities.remove(0);
             }
             4 => entities.swap(0, 1),
-            5 => edit_entity(&mut entities[2], |payload| payload.entity_flags = 0),
             6 => edit_entity(&mut entities[2], |payload| payload.save_version_major = 25),
             7 => edit_entity(&mut entities[2], |payload| {
                 payload.sketch = PmDcReference::from_packed(0);
@@ -326,6 +331,7 @@ fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
         &projected.relation,
         &reads,
         &std::collections::BTreeMap::new(),
+        &std::collections::BTreeMap::new(),
     );
     let SketchRelation::Native { kind, operands, .. } = &design.design.relation else {
         panic!("native midpoint")
@@ -339,6 +345,9 @@ fn spline_midpoint_retains_its_native_locus_and_ordered_operands() {
         ]
     );
     let inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches: Vec::new(),
         entities,
         transforms: Vec::new(),

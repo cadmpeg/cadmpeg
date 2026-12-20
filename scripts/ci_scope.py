@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shutil
 import subprocess
 import tomllib
 
@@ -22,7 +23,7 @@ import tomllib
 # New tools remain unclassified until their build inputs have been reviewed.
 PYTHON_ONLY = {
     'check-codec-facade.py', 'check-deny-census.py', 'check-dialect-support.py',
-    'check-dialects.py', 'check-doc-anchors.py', 'check-fuzz-seeds.py',
+    'check-dialects.py', 'check-doc-anchors.py', 'check-fmt.py', 'check-fuzz-seeds.py',
     'check-resource-caps.py',
     'check-source-policy.py', 'check-rust-policy.py', 'census-panic-calls.py', 'dialect_support_data.py',
     'render-format-support.py', 'generate-annex-a.py',
@@ -60,15 +61,37 @@ SIBLING = re.compile(r'"(\.\./[^"]*)"')
 def readers(root: Path, members: tuple[tuple[str, str], ...]) -> dict[str, frozenset[str]]:
     """Map each repository path that a package's Rust source embeds or reads to the packages."""
     found: dict[str, set[str]] = {}
+    rg = shutil.which('rg')
+    rg_hits: set[Path] | None = None
+    if rg is not None and len(members) >= 8:
+        dirs = [str(root / directory) for directory, _ in members if (root / directory).is_dir()]
+        if dirs:
+            result = subprocess.run(
+                [rg, '--no-config', '-l', '-0', '-g', '*.rs', '-e', r'include_(?:str|bytes)!|\.\./', *dirs],
+                capture_output=True, text=True, errors='replace',
+            )
+            if result.returncode in (0, 1):
+                rg_hits = {Path(entry).resolve() for entry in result.stdout.split('\0') if entry}
     for directory, name in members:
         manifest_dir = root / directory
-        for source in sorted(manifest_dir.rglob('*.rs')):
+        if rg_hits is not None:
+            resolved_dir = manifest_dir.resolve()
+            sources = sorted(path for path in rg_hits if resolved_dir in path.parents)
+        else:
+            sources = sorted(manifest_dir.rglob('*.rs'))
+        for source in sources:
             text = source.read_text(errors='replace')
+            has_include = 'include_' in text
+            has_sibling = '../' in text
+            if not has_include and not has_sibling:
+                continue
             targets = [os.path.normpath(f'{manifest_dir}{literal}' if manifest_relative
                                         else source.parent / literal)
-                       for manifest_relative, literal in INCLUDE.findall(text)]
-            targets += [os.path.normpath(manifest_dir / literal)
-                        for literal in SIBLING.findall(INCLUDE.sub('', text))]
+                       for manifest_relative, literal in INCLUDE.findall(text)] if has_include else []
+            if has_sibling:
+                rest = INCLUDE.sub('', text) if has_include else text
+                targets += [os.path.normpath(manifest_dir / literal)
+                            for literal in SIBLING.findall(rest)]
             for target in map(Path, targets):
                 if target.is_relative_to(root) and not manifest_dir.is_relative_to(target):
                     found.setdefault(target.relative_to(root).as_posix(), set()).add(name)

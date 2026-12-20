@@ -752,3 +752,183 @@ fn sweep_path_can_join_edges_from_two_sketches() {
     );
     review::validate(result);
 }
+
+/// A helix on the cylindrical face `barrel`: axis along z through the origin, radius 3 mm,
+/// between z = 2 mm and z = 12 mm.
+fn helix_face_bundle(hand: &str, reverse: bool, revolutions: &str) -> Vec<u8> {
+    let point = |x: f64, y: f64, z: f64| json!({"x": x, "y": y, "z": z});
+    review::edit(&helix_bundle("TURNS", false, "CW"), |path, value| {
+        if path.ends_with("bodydetails/2.json") {
+            let ring = |id: &str, z: f64| {
+                json!({"id": id, "curve": {"type": "CIRCLE", "origin": point(0.0, 0.0, z)},
+                    "geometry": {"startPoint": point(0.003, 0.0, z), "endPoint": point(0.003, 0.0, z)}})
+            };
+            let body = &mut value["bodies"][0];
+            body["edges"] = json!([ring("ring-low", 0.002), ring("ring-high", 0.012)]);
+            body["faces"] = json!([{"id": "barrel",
+                "surface": {"type": "CYLINDER", "origin": point(0.0, 0.0, 0.002),
+                    "axis": point(0.0, 0.0, 1.0), "radius": 0.003},
+                "loops": [{"coedges": [
+                    {"edgeId": "ring-low", "orientation": true},
+                    {"edgeId": "ring-high", "orientation": true}]}]}]);
+        }
+        if path.ends_with("/features.json") {
+            value["features"][2]["parameters"] = json!([
+                {"parameterId": "helixType", "value": "TURNS"},
+                {"parameterId": "entities", "queries": [{"deterministicIds": ["barrel"]}]},
+                {"parameterId": "handedness", "value": hand},
+                {"parameterId": "helicalPitch", "expression": "25 mm"},
+                {"parameterId": "revolutions", "expression": revolutions},
+                {"parameterId": "startAngle", "expression": "0 degree"},
+                {"parameterId": "oppositeDirection", "value": reverse}
+            ]);
+        }
+    })
+}
+
+#[test]
+fn a_helix_on_a_cylindrical_face_takes_its_axis_radius_and_height_from_the_face() {
+    for (reverse, z, origin_z, start) in [
+        (false, 1.0, 2.0, [0.0, -3.0, 2.0]),
+        (true, -1.0, 12.0, [0.0, -3.0, 12.0]),
+    ] {
+        let result = review::decode(&helix_face_bundle("CW", reverse, "2"));
+        let op = review::design_operation(result.ir(), "swept-body");
+        assert_eq!(op["kind"], "helical_sweep", "{:?}", result.report().losses);
+        let helix = &op["value"]["helix"];
+        assert_eq!(helix["hand"]["value"], "right");
+        let frame = &helix["placement"]["resolved"];
+        assert_eq!(frame["origin"], json!({"x": 0.0, "y": 0.0, "z": origin_z}));
+        assert_eq!(frame["z_axis"], json!({"x": 0.0, "y": 0.0, "z": z}));
+        let law = &helix["shape"]["value"]["law"];
+        assert_eq!(law["kind"], "height_turns");
+        assert!((law["value"]["height"]["value"].as_f64().unwrap() - 10.0).abs() < 1e-9);
+        assert!((law["value"]["turns"]["value"].as_f64().unwrap() - 2.0).abs() < 1e-9);
+        let begin = &helix["start"]["resolved"];
+        for (axis, expected) in ["x", "y", "z"].into_iter().zip(start) {
+            assert!(
+                (begin[axis].as_f64().unwrap() - expected).abs() < 1e-9,
+                "{axis}"
+            );
+        }
+        assert!(
+            result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| OnshapeLossCode::HelixFaceFrameAssumed.matches(loss)),
+            "{:?}",
+            result.report().losses
+        );
+        review::validate(result);
+    }
+}
+
+#[test]
+fn a_helix_on_a_face_refuses_a_start_angle_and_a_type_other_than_turns() {
+    for (key, value) in [
+        ("startAngle", json!("30 degree")),
+        ("helixType", json!("PITCH")),
+    ] {
+        let bytes = review::edit(&helix_face_bundle("CW", false, "2"), |path, source| {
+            if path.ends_with("/features.json") {
+                let parameters = source["features"][2]["parameters"].as_array_mut().unwrap();
+                let row = parameters
+                    .iter_mut()
+                    .find(|p| p["parameterId"] == key)
+                    .unwrap();
+                if key == "helixType" {
+                    row["value"] = value.clone();
+                } else {
+                    row["expression"] = value.clone();
+                }
+            }
+        });
+        let result = review::decode(&bytes);
+        assert_ne!(
+            review::design_operation(result.ir(), "swept-body")["kind"],
+            "helical_sweep",
+            "{key}"
+        );
+        review::validate(result);
+    }
+}
+
+/// A helix on a cylindrical face with one turn, then a `CURVE_POINT` plane at its end vertex
+/// and a sketch on the plane. The sketch stores its attachment frame `origin`, in millimetres.
+fn helix_plane_bundle(origin: [f64; 3]) -> Vec<u8> {
+    let turn = std::f64::consts::TAU * 3.0;
+    let length = turn.hypot(10.0);
+    let normal = [turn / length, 0.0, 10.0 / length];
+    let metres = |v: [f64; 3]| json!({"x": v[0] / 1000.0, "y": v[1] / 1000.0, "z": v[2] / 1000.0});
+    review::edit(&helix_face_bundle("CW", false, "1"), |path, value| {
+        if !path.ends_with("/features.json") {
+            return;
+        }
+        let mut sketch = value["features"][0].clone();
+        sketch["featureId"] = json!("plane-sketch");
+        sketch["name"] = json!("Plane sketch");
+        sketch["constraints"] = json!([]);
+        sketch["parameters"] = json!([{"parameterId": "sketchPlane", "queries": [
+            {"queryString": "query=dummyQuery(id+\"cplane.planeOp\",EntityType.FACE);"}]}]);
+        sketch["plane"] = json!({"origin": metres(origin),
+            "normal": json!({"x": normal[0], "y": normal[1], "z": normal[2]}),
+            "x": json!({"x": 0.0, "y": 1.0, "z": 0.0})});
+        let plane = json!({"featureId": "cplane", "featureType": "cPlane", "name": "Plane",
+            "parameters": [
+                {"parameterId": "cplaneType", "value": "CURVE_POINT"},
+                {"parameterId": "entities", "queries": [
+                    {"queryString": "query=dummyQuery(id+\"helix.opHelix\",EntityType.VERTEX,1.0);",
+                     "deterministicIds": ["end"]},
+                    {"queryString": "query=dummyQuery(id+\"helix.opHelix\",EntityType.EDGE);",
+                     "deterministicIds": ["curve"]}]}]});
+        let features = value["features"].as_array_mut().unwrap();
+        features.push(plane);
+        features.push(sketch);
+        value["rollbackIndex"] = json!(features.len());
+    })
+}
+
+fn plane_datum(ir: &cadmpeg_ir::CadIr) -> Value {
+    review::design_operation(ir, "cplane")["value"]["element"]["value"].clone()
+}
+
+#[test]
+fn a_curve_point_plane_at_a_helix_end_takes_the_frame_that_a_sketch_on_it_stores() {
+    let result = review::decode(&helix_plane_bundle([0.0, -3.0, 12.0]));
+    let plane = plane_datum(result.ir());
+    let relations: Vec<_> = plane["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["role"]["relation"]["kind"].clone())
+        .collect();
+    assert_eq!(relations, [json!("perpendicular"), json!("coincident")]);
+    let origin = &plane["resolved"]["origin"];
+    for (axis, expected) in ["x", "y", "z"].into_iter().zip([0.0, -3.0, 12.0]) {
+        assert!(
+            (origin[axis].as_f64().unwrap() - expected).abs() < 1e-9,
+            "{axis}"
+        );
+    }
+    assert!(axis_assumed(&result), "{:?}", result.report().losses);
+    review::validate(result);
+}
+
+fn axis_assumed(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
+    result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::PlaneAxisAssumed.matches(loss))
+}
+
+#[test]
+fn a_curve_point_plane_off_the_helix_end_has_no_plane_value() {
+    let result = review::decode(&helix_plane_bundle([0.0, -3.0, 13.0]));
+    let plane = plane_datum(result.ir());
+    assert_eq!(plane["inputs"].as_array().unwrap().len(), 2);
+    assert!(plane["resolved"].is_null(), "{plane}");
+    assert!(!axis_assumed(&result), "{:?}", result.report().losses);
+    review::validate(result);
+}

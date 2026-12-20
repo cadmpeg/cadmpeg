@@ -132,6 +132,44 @@ fn present_scope(feature: &Value, key: &str) -> Reading<bool> {
     }
 }
 
+pub(super) fn body_face_profile(feature: &Value, key: &str) -> Reading<bool> {
+    if !rows(feature, "parameters")?
+        .iter()
+        .any(|p| p.get("parameterId").and_then(Value::as_str) == Some(key))
+    {
+        return Ok(false);
+    }
+    let queries = rows(parameter(feature, key)?, "queries")?;
+    Ok(!queries.is_empty()
+        && queries.iter().all(|query| {
+            query
+                .get("queryString")
+                .and_then(Value::as_str)
+                .is_some_and(|script| {
+                    ["CAP_FACE", "SWEPT_FACE", "SPLIT"]
+                        .iter()
+                        .any(|form| script.contains(form))
+                        && script.contains("makeQuery")
+                        && !script.contains("SKETCH_REGION")
+                })
+        }))
+}
+
+pub(super) fn face_profile(
+    feature: &Value,
+    ordinal: usize,
+    inputs: &topology::Inputs<'_>,
+) -> Reading<()> {
+    let state = load(inputs, ordinal, feature)?;
+    let faces = state
+        .selection(feature, "entities", topology::OperandKind::Face)
+        .map_err(|refusal| Refusal::new(Cause::BodyFaceProfile, refusal.reason))?;
+    state
+        .require_profile_plane(&faces)
+        .map_err(|reason| Refusal::new(Cause::BodyFaceProfile, reason))?;
+    Ok(())
+}
+
 pub(super) fn profile(
     feature: &Value,
     key: &str,
@@ -579,6 +617,9 @@ pub(super) fn validate_dependencies(
     report: &mut Report,
     name: &str,
 ) -> Reading<ValidatedDependencies> {
+    let body_faces = matches!(operation, Operation::Extrude { .. })
+        && value(source, "bodyType") != Some("THIN")
+        && body_face_profile(source, "entities")?;
     let mut superseded = 0usize;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
@@ -651,6 +692,7 @@ pub(super) fn validate_dependencies(
             Operation::Hole => key == "scope" || key == hole_profile,
             Operation::StoredGeometry
             | Operation::Variable
+            | Operation::Helix
             | Operation::Cut
             | Operation::Native => false,
         };
@@ -670,6 +712,7 @@ pub(super) fn validate_dependencies(
                         push_unique(&mut identities.operation_ids, full);
                         let native = full
                             .strip_suffix(".wireOp")
+                            .or_else(|| full.strip_suffix(".opHelix"))
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
@@ -724,6 +767,9 @@ pub(super) fn validate_dependencies(
                 }
                 (Operation::Fillet { .. } | Operation::Chamfer { .. }, "entities") => {
                     Some(topology::OperandKind::Edge)
+                }
+                (Operation::Extrude { .. }, "entities") if body_faces => {
+                    Some(topology::OperandKind::Face)
                 }
                 (Operation::Shell, "entities") => Some(topology::OperandKind::Face),
                 (Operation::Revolve, "axis")
@@ -849,6 +895,13 @@ pub(super) fn validate_dependencies(
                 reference(&producer)?;
             }
         }
+    }
+    if body_faces {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::ExtrudeFaceOrientationAssumed,
+            "assumed that face orientation true keeps the surface normal and false reverses it",
+        );
     }
     if superseded > 0 {
         report.push_coded(
@@ -1116,9 +1169,22 @@ pub(super) fn map(
             if !matches!(value(feature, "bodyType"), Some("SOLID" | "THIN")) {
                 return Err("non-solid extrudes are not supported yet".into());
             }
-            let profile = profile(feature, if thin { "wallShape" } else { "entities" }, inputs)?;
+            let face_profile = !thin && body_face_profile(feature, "entities")?;
+            let profile = if face_profile {
+                self::face_profile(feature, ordinal, inputs)?;
+                None
+            } else {
+                Some(profile(
+                    feature,
+                    if thin { "wallShape" } else { "entities" },
+                    inputs,
+                )?)
+            };
             let profile = if thin {
-                Profile::Entities(super::thin::profile(profile, &inputs.sketches.borrow())?)
+                Some(Profile::Entities(super::thin::profile(
+                    profile.ok_or("thin profile is missing")?,
+                    &inputs.sketches.borrow(),
+                )?))
             } else {
                 profile
             };
@@ -1148,7 +1214,13 @@ pub(super) fn map(
                             .into());
                     }
                     let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
-                    let face = state.next_face(feature, &profile, &inputs.sketches.borrow())?;
+                    let face = state.next_face(
+                        feature,
+                        profile
+                            .as_ref()
+                            .ok_or("UP_TO_NEXT from a body face is not supported yet")?,
+                        &inputs.sketches.borrow(),
+                    )?;
                     state.require_planes(&face)?;
                     End::Face(face)
                 }
@@ -1175,6 +1247,7 @@ pub(super) fn map(
             Ok(Operation::Extrude { end })
         }
         "sweep" => super::sweep::map(feature, inputs),
+        "helix" => Ok(Operation::Helix),
         "revolve" => {
             if value(feature, "bodyType") != Some("SOLID") {
                 return Err("non-solid revolves are not supported yet".into());

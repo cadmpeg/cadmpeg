@@ -6,7 +6,8 @@ use super::feature::{feature, isclass, lists_lead, objat, EF, FILLET_END, PMARK,
 use crate::layout::chamfer_surface_identity_lead as identity;
 
 /// The bytes before a chamfer's edge: `00 00`, a flag byte and `0a 01`; a zero byte and `0a 01`;
-/// [`CHAMFER_EDGE_LEAD`], with or without a leading u16 `0`; or none.
+/// [`CHAMFER_EDGE_LEAD`], with or without a leading u16 `0`; none; or a u32 from `1` to
+/// [`CHAMFER_WORD_LEAD_MAX`] and four zero bytes before an edge, face or loop.
 fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
     Ok(
         if r.eq(r.p, &[0, 0])
@@ -26,6 +27,13 @@ fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
             Some(2 + CHAMFER_EDGE_LEAD.len())
         } else if isclass(r, r.p, EF)? {
             Some(0)
+        } else if r
+            .pu32(r.p)
+            .is_ok_and(|word| (1..=CHAMFER_WORD_LEAD_MAX).contains(&word))
+            && r.zeros(r.p + 4, 4)
+            && isclass(r, r.p + 8, CHAMFER_WORD_LEAD_CLASSES)?
+        {
+            Some(8)
         } else {
             None
         },
@@ -83,6 +91,14 @@ const CHAMFER_END_ZEROS_SHORT: usize = 62;
 const CHAMFER_SHORT_TAIL: usize = 5;
 /// The largest u32 a chamfer writes before its end block.
 const CHAMFER_END_WORD_MAX: u32 = 2;
+/// The largest u32 before the four zero bytes of a chamfer's word lead.
+const CHAMFER_WORD_LEAD_MAX: u32 = 4;
+/// The classes that a chamfer's word lead can stand before.
+const CHAMFER_WORD_LEAD_CLASSES: &[&str] = &["moCompEdge_c", "moCompFace_c", "moCompLoop_c"];
+/// The bytes of the head of a chamfer's end block.
+const CHAMFER_END_HEAD: usize = 26;
+/// The zero bytes after a chamfer's end block, before the next object.
+const CHAMFER_END_TAILS: [usize; 2] = [6, 10];
 /// The most zero bytes that a chamfer writes before a chamfered edge.
 const CHAMFER_EDGE_ZEROS_MAX: usize = 64;
 
@@ -189,6 +205,11 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
             r.ptr(None)?;
             displays(r, &mut dims)?;
         }
+        if display_group(r)? {
+            // A u32, four zero bytes and display objects, then a further group of edges.
+            r.skip(8);
+            displays(r, &mut dims)?;
+        }
         match edge_lead(r, &mut runs)? {
             Some(next) if next > 0 => pre = next,
             _ => break,
@@ -198,6 +219,15 @@ pub(crate) fn chamfer(r: &mut Reader<'_>) -> Res<V> {
     let word = end(r)?;
     n.set("word", V::from(word));
     Ok(n)
+}
+
+/// Whether a u32 from `1` to [`CHAMFER_END_WORD_MAX`], four zero bytes and a display object stand
+/// at the read position.
+fn display_group(r: &Reader<'_>) -> Res<bool> {
+    Ok(r.pu32(r.p)
+        .is_ok_and(|word| (1..=CHAMFER_END_WORD_MAX).contains(&word))
+        && r.zeros(r.p + 4, 4)
+        && isclass(r, r.p + 8, DISPLAY)?)
 }
 
 /// The end of a chamfer after its last edge: a zero run, a little-endian u32 from `1` to
@@ -223,7 +253,14 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
             return Ok(word);
         }
     }
-    if !r.eq(r.p, &[6, 0, 0, 0, 0, 0]) || !r.zeros(r.p + 26, 14) {
+    if r.eq(r.p, &[6, 0, 0, 0, 0, 0]) && isclass(r, r.p + CHAMFER_END_HEAD, DISPLAY)? {
+        // The head of the end block, then the chamfer's display objects.
+        r.skip(CHAMFER_END_HEAD);
+        let mut dims = Vec::new();
+        displays(r, &mut dims)?;
+        return Ok(word);
+    }
+    if !r.eq(r.p, &[6, 0, 0, 0, 0, 0]) || !r.zeros(r.p + CHAMFER_END_HEAD, 14) {
         return Err(bad(format!("chamfer end block at +{}", r.p)));
     }
     r.skip(40);
@@ -242,8 +279,11 @@ fn end(r: &mut Reader<'_>) -> Res<u32> {
         }
         return Err(bad(format!("chamfer short end tail at +{}", r.p)));
     }
-    if r.zeros(r.p, 6) && objat(r, r.p + 6) {
-        r.skip(6);
+    if let Some(zeros) = CHAMFER_END_TAILS
+        .into_iter()
+        .find(|&zeros| r.zeros(r.p, zeros) && objat(r, r.p + zeros))
+    {
+        r.skip(zeros);
         return Ok(word);
     }
     r.expect_bytes(&[1, 0, 0, 0, 0, 1], "chamfer 1 0 1")?;

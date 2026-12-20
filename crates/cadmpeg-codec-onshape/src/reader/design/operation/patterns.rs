@@ -183,7 +183,16 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         )
     };
     let axis = features::load(context.topology, source.ordinal, source.record)?
-        .axis(source.record, direction)?;
+        .axis(source.record, direction)
+        .map_err(|refusal| {
+            super::Refusal::new(
+                refusal.cause,
+                format!(
+                    "{direction} pick does not resolve to a direction: {}",
+                    refusal.reason
+                ),
+            )
+        })?;
     source.usage.account(&[direction]);
     let resolved = FiniteVector3::new(axis.direction.into())
         .and_then(UnitVector3::normalized_nonzero)
@@ -249,7 +258,10 @@ pub(super) fn feature_seeds(
         let id = cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
             .map_err(|_| "instanceFunction has an invalid feature id")?;
         if !context.seeds.contains(id.as_str()) {
-            return Err("instanceFunction selects a feature outside the preceding timeline".into());
+            return Err(format!(
+                "instanceFunction seed {native} is outside the preceding timeline"
+            )
+            .into());
         }
         selected.push(pick(PickTarget::FeatureResult(id)));
     }

@@ -141,11 +141,12 @@ Map. Typed values have `typeName` and `value`. A Map value is an array of typed
 carry their payload in `value`.
 
 The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
-`createdBy`, `variables` and `sketchPlanes`. Each entity has `ids` and
+`featureCreations`, `variables` and `sketchPlanes`. Each entity has `ids` and
 `entityType` (`BODY`, `FACE`, `EDGE` or `VERTEX`). Optional fields carry `box`,
 `point`, `plane`, `surface`, `curve` and the body `name`. Coordinates use metres.
-`createdBy` maps feature identities to final entity identities from the
-created-by query. `variables` maps variable names to values. `sketchPlanes`
+`featureCreations` maps feature identities to final entity identities from the
+created-by query. A snapshot without `featureCreations` uses the earlier table
+name `createdBy` for the same map. `variables` maps variable names to values. `sketchPlanes`
 maps feature identities to owner sketch planes, with origin, normal and x axis.
 The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology
@@ -533,7 +534,17 @@ perpendicular to the selected line through the selected point.
 `THREE_POINT` defines incidence with three selected points.
 `MID_PLANE` defines the plane midway between two selected planes.
 `CURVE_POINT` defines a plane perpendicular to a selected curve at a
-selected point. `angle` is an angle quantity; its default is zero degrees.
+selected point. When the curve and the end vertex (`dummyParameter` `1`) are
+the `opHelix` edge and vertex of an earlier helix, the decoder states the plane
+as a datum whose inputs are the perpendicular edge and the coincident vertex.
+It states the plane value only when a sketch on the plane stores an attachment
+frame that contains the computed helix end point, with a normal along the
+computed end tangent. The helix curve is a fitted spline, so the normal agrees
+with the analytic tangent within a cosine deficit of `1e-6` and the origin lies
+in the plane within `1e-3` mm. The in-plane axis is the stored sketch x axis.
+The stored attachment does not prove that axis is the datum plane's own
+in-plane axis, so the decoder charges `onshape/plane.in-plane-axis-assumed`.
+Otherwise the datum has no resolved plane value. `angle` is an angle quantity; its default is zero degrees.
 `flipNormal` and `flipAlignment` default to false.
 `width`, `height` and `size` are display length quantities; `width` and `height`
 default to 0.15 metres. They size the displayed plane and do not change its
@@ -549,7 +560,9 @@ query lists. `hasTwist` and `hasScale` enable twist and scale controls.
 `turns`, `angle`, and `pitch` store twist quantities; `scaleFactor` stores the
 scale quantity. `trimEnds` stores a Boolean end-trim control.
 `pathOppositeDirection` reverses path travel; `extendToFullPath` extends
-travel to the full path. A typed design sweep with a scale control states the
+travel to the full path. `keepProfileOrientation` stores a Boolean; `false`
+adds no control, and `true` retains the native form. `asVersion` names the
+FeatureScript version and has no geometric effect. A typed design sweep with a scale control states the
 scale as a linear ramp from unity to the stored end scale, and charges
 `sweep.scale-interpolation-assumed`. A sketch-edge path query has `queryType:
 "SKETCH_ENTITY"`, `historyType: "CREATION"`, `entityType: "EDGE"`, one
@@ -1054,6 +1067,9 @@ feature. `fullFeaturePattern: false` selects only its new geometry; the reader
 decodes whole-feature copies and charges `history.parameter-not-projected` for
 the parameter. Feature seeds select results of preceding timeline features.
 
+An unresolved linear pattern seed names its feature id. An unresolved linear
+pattern direction names its parameter.
+
 A linear pattern stores `directionOne`, `distance`, and `instanceCount`.
 Older stored features use `direction` for the first direction.
 When both parameters are present, `directionOne` selects the first direction.
@@ -1239,9 +1255,30 @@ viewed from the start along the advance axis; it maps to IR `Hand::Right`.
 helix advances along its placement z axis.
 A following solid sweep can use this helix with its selected profile.
 The design IR stores the two driven quantities in the helical sweep law.
-The standalone feature retains its native parameters because the IR has
-no standalone helix operation. Surface and circle axes, angle starts,
-endpoint limits, radius changes, and round-up flags retain native forms.
+A standalone `helix` feature is a curve feature with a helix definition.
+Surface and circle axis types, angle starts, endpoint limits, radius changes,
+and round-up flags retain native forms.
+
+A `helix` record with no `axisType` and an `entities` query list selects a
+cylindrical face as its axis. `helixType=TURNS` stores `revolutions`;
+`helicalPitch` is also stored and states no value of the helix. The helix
+radius is the face radius, and its height is the axial extent of the face
+boundary edges. The helix starts at the end of that extent that lies lowest
+along the advance direction and advances along the stored face axis;
+`oppositeDirection` reverses the advance direction and moves the start to the
+other end. `startAngle` must equal zero; the zero-angle direction is the cross
+product of the world axis with the lowest axis component (the first on a tie)
+and the stored face axis. `handedness` keeps the meaning that is stated above.
+The decoder stores the height as a literal and charges
+`history.helix-face-frame-assumed`, because the stored data does not state the
+advance direction or the zero-angle direction. Other `helixType` values and a
+`startAngle` other than zero retain native forms.
+
+The path of a helix sweep is the helix edge. A path query
+`dummyQuery(id+"<helix>.opHelix",EntityType.EDGE)` selects it, as does the
+`CREATED_BY` form with operation `<helix>.wireOp`. A plain `dummyQuery` has an
+optional third numeric argument, which the reader keeps as `dummyParameter`;
+the vertex at the end of a helix has the value `1`.
 
 ## Sheet-metal controls
 
@@ -1380,8 +1417,21 @@ and no other sketch curve has an end point inside the closed boundary. The
 reader records `sketch.region-boundary-inferred`. A walk through an arc,
 through a listed line, or into a dead end leaves the boundary open.
 
-A query string that is a script outside the stated query forms, such as a
-face of an earlier body, refuses with its own reason.
+A solid extrude can select planar faces of an earlier body. `makeQuery`
+scripts with `CAP_FACE`, `SWEPT_FACE`, or `SPLIT` select the stored
+`deterministicIds` in the rollback state before the extrude. Each face pick
+keeps the rollback producer as its dependency. The positive direction is the
+oriented face normal, not the sketch normal. `oppositeDirection` reverses it.
+The decoder assumes that face-level `orientation: true` keeps the surface
+normal and `false` reverses it. It records `extrude.face-orientation-assumed`;
+the sign relation remains open in ONSHAPE-040. The native face profile keeps
+this orientation under rebuild. Missing ids, non-planar faces, and faces
+outside one plane refuse with `extrude.body-face-unsupported`. A face without
+its stored face orientation also refuses. `UP_TO_NEXT` from a body face still refuses.
+When `hasExtrudeDirection` is true, the direction stays unresolved and the
+reader records a parameter loss. Thin extrudes use `wallShape`; an empty
+inactive `entities` query list does not select a body-face profile.
+Other scripts outside the stated query forms refuse with their own reason.
 
 Source loops can tie: more than two non-construction curves end at one
 vertex, as where rectangles share a corner and overlap along a line. The
@@ -1415,3 +1465,16 @@ or `external.member-missing`), projecting `RefTarget::External` against a
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable
 forward reference.
+
+The Part Studio table lists the variables that `assignVariable` features
+assign and the variables that no feature assigns. `position` of a variable
+with no owner is its row in that table. An assigned variable that the table
+does not list, or that two features assign, has no `position`. Without a
+captured table, `position` of an assigned variable is the position of its
+feature in the history.
+
+### Malformed history records
+
+A `booleanScope` whose `queries` value is not a list stays native and charges
+`onshape/history.scope-malformed`. The reader does not select a default body
+scope for it.

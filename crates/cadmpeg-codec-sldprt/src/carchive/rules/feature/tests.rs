@@ -1860,9 +1860,11 @@ mod end_point_handle;
 mod favourite_view;
 mod flat_pattern;
 mod folder_own_bytes;
+mod framed_identity;
 mod helix;
 mod hem;
 mod hem_bend;
+mod plane_component_tail;
 mod plane_geometry;
 mod radius_dimension;
 mod reference_dimension;
@@ -1872,6 +1874,7 @@ mod shell;
 mod spatial_dimension_handle;
 mod spatial_profile;
 mod suppression_flag;
+mod thread_end;
 
 mod bounding_box_bodies;
 mod header_forms;
@@ -1920,6 +1923,7 @@ fn a_detail_folder_with_another_u16_before_the_object_is_refused() {
 }
 
 mod block_tail;
+mod derived_part;
 mod pattern;
 mod radius_object;
 mod reference_point_data;

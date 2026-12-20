@@ -3,9 +3,10 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::{
-    feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
+    f64s, feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
     BLOB_MARK, FRAME_REACH, PMARK,
 };
+use crate::layout::fold_head;
 
 /// The zero bytes before a flat pattern's component list after its feature component.
 const FLAT_PATTERN_COMPONENTS_LEAD: usize = 6;
@@ -292,6 +293,53 @@ pub(crate) fn foldxformproperty(r: &mut Reader<'_>) -> Res<V> {
         ("second", V::Str(second)),
         ("tail", V::Bytes(tail)),
     ]))
+}
+
+/// The f64 values of an unfold's transform (a 4 by 4 matrix).
+const UNFOLD_TRANSFORM_VALUES: usize = 16;
+
+/// `moFold_c`, `moUnFold_c`: the feature, 58 bytes, a mark record, a u16-counted list of u16
+/// identities, the fixed face, u16 `0`, a u32 flag and the feature component. An unfold then
+/// writes a transform (sixteen f64), an edge and an f64; a fold writes u16 `0`.
+pub(crate) fn fold(r: &mut Reader<'_>) -> Res<V> {
+    let unfold = r.last_class().is_some_and(|c| &*c == "moUnFold_c");
+    feature(r, "moFold_c")?;
+    if !isclass(r, r.p + fold_head::LEN, PMARK)? {
+        return Err(bad("fold: no mark record after the head"));
+    }
+    r.skip(fold_head::LEN);
+    fold_own(r, unfold)
+}
+
+/// A fold's own bytes from its mark record on.
+pub(crate) fn fold_own(r: &mut Reader<'_>, unfold: bool) -> Res<V> {
+    r.ptr(Some(PMARK))?;
+    let count = r.u16()?;
+    let mut identities = Vec::new();
+    for _ in 0..count {
+        identities.push(V::from(r.u16()?));
+    }
+    let face = r.ptr(Some(&["moCompFace_c"]))?;
+    r.expect_zeros(2, "fold u16 0")?;
+    let flag = r.u32()?;
+    if flag > 1 {
+        return Err(bad(format!("fold flag {flag}")));
+    }
+    let component = r.ptr(Some(&["moCompFeature_c"]))?;
+    let mut out = V::map([
+        ("identities", V::List(identities)),
+        ("face", V::from(face)),
+        ("flag", V::from(flag)),
+        ("component", V::from(component)),
+    ]);
+    if unfold {
+        out.set("transform", list(f64s(r, UNFOLD_TRANSFORM_VALUES)?));
+        out.set("edge", V::from(r.ptr(Some(&["moCompEdge_c"]))?));
+        out.set("value", V::from(r.f64()?));
+    } else {
+        r.expect_zeros(2, "fold end u16 0")?;
+    }
+    Ok(out)
 }
 
 /// `moFoldUpDownFeatXformData_c`.

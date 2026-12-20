@@ -6,6 +6,8 @@ cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
+    ExtrudeBodyFaceUnsupported,
+    ExtrudeFaceOrientationAssumed,
     HistoryNotSupported,
     HoleVersionUnsupported,
     ModifyFilletNative,
@@ -54,11 +56,13 @@ pub(super) enum OnshapeLossCode {
     FilletEndRadiusAssumed,
     FilletCrossSectionAssumed,
     SplitSideAssumed,
+    HelixFaceFrameAssumed,
     ParameterExpressionText,
     EmptyMember,
     SketchGeometryNotSupported,
     SnapshotUnreadable,
     SnapshotInputStateAssumed,
+    ScopeMalformed,
     RecordMalformed,
     MemberUnreadable,
     EdgeGeometryUnsampled,
@@ -85,6 +89,8 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
+            Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
@@ -134,11 +140,13 @@ impl OnshapeLossCode {
             Self::FilletEndRadiusAssumed => "history.fillet-end-radius-assumed",
             Self::FilletCrossSectionAssumed => "history.fillet-cross-section-assumed",
             Self::SplitSideAssumed => "history.split-side-assumed",
+            Self::HelixFaceFrameAssumed => "history.helix-face-frame-assumed",
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
             Self::SketchGeometryNotSupported => "sketch.geometry-not-supported",
             Self::SnapshotUnreadable => "snapshot.unreadable",
             Self::SnapshotInputStateAssumed => "snapshot.input-state-assumed",
+            Self::ScopeMalformed => "history.scope-malformed",
             Self::RecordMalformed => "record.malformed",
             Self::MemberUnreadable => "member.unreadable",
             Self::CylinderAxisAssumed => "topology.cylinder-axis-assumed",
@@ -198,6 +206,14 @@ mod tests {
     #[test]
     fn external_loss_codes_are_pinned() {
         assert_eq!(
+            OnshapeLossCode::ExtrudeFaceOrientationAssumed.code(),
+            "extrude.face-orientation-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExtrudeBodyFaceUnsupported.code(),
+            "extrude.body-face-unsupported"
+        );
+        assert_eq!(
             OnshapeLossCode::ExternalMemberMissing.code(),
             "external.member-missing"
         );
@@ -212,6 +228,10 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::RegionQueryEmpty.code(),
             "sketch.region-query-empty"
+        );
+        assert_eq!(
+            OnshapeLossCode::HelixFaceFrameAssumed.code(),
+            "history.helix-face-frame-assumed"
         );
     }
 }

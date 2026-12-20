@@ -281,6 +281,17 @@ fn read<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
 ) -> Result<(FeatureOperation, Option<Assumption>), Fallback> {
+    if let Ok(scope) = features::parameter(source.record, "booleanScope") {
+        if crate::reader::rows(scope, "queries").is_err() {
+            return Err(Fallback {
+                operation: native(source, source.stored()),
+                refusal: Some(Box::new((
+                    Refusal::form("booleanScope queries is malformed"),
+                    OnshapeLossCode::ScopeMalformed,
+                ))),
+            });
+        }
+    }
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)
@@ -330,7 +341,23 @@ fn read<'a>(
                 });
             }
             Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
-                Some(planes::project(source, context))
+                let assumed = matches!(&source.read, Read::Plane(plane) if plane.axis_assumed);
+                return planes::project(source, context)
+                    .map(|operation| {
+                        let framed = matches!(
+                            &operation,
+                            FeatureOperation::Datum(datum) if matches!(
+                                &datum.element,
+                                DatumElement::Plane(plane) if plane.resolved.is_some()
+                            )
+                        );
+                        let loss = (assumed && framed).then_some((
+                            OnshapeLossCode::PlaneAxisAssumed,
+                            crate::reader::planes::HELIX_END_AXIS_ASSUMED,
+                        ));
+                        (operation, loss)
+                    })
+                    .map_err(|refusal| unresolved(source, refusal));
             }
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
             Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
@@ -380,8 +407,13 @@ fn read<'a>(
                     })
                     .map_err(|refusal| unresolved(source, refusal));
             }
-            Some("helix") => Some(helix::standalone(source, context)),
-            Some("sweep") => Some(sweep(source, context)),
+            Some("helix") => {
+                return helix::standalone(source, context)
+                    .map_err(|refusal| unresolved(source, refusal));
+            }
+            Some("sweep") => {
+                return sweep(source, context).map_err(|refusal| unresolved(source, refusal));
+            }
             Some("loft") => Some(loft(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
             Some("offsetSurface") => Some(surface::offset(source, context)),
@@ -490,7 +522,9 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
+    let code = if refusal.cause == Cause::BodyFaceProfile {
+        OnshapeLossCode::ExtrudeBodyFaceUnsupported
+    } else if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
     } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
         OnshapeLossCode::HoleVersionUnsupported
@@ -558,6 +592,23 @@ fn source_profile(
     key: &'static str,
     context: &Context<'_, '_>,
 ) -> Reading<cadmpeg_ir::design::selection::OrderedSelection> {
+    if source
+        .record
+        .get("featureType")
+        .and_then(serde_json::Value::as_str)
+        == Some("extrude")
+        && key == "entities"
+        && features::body_face_profile(source.record, key)?
+    {
+        if source.tag("endBound") == Some("UP_TO_NEXT") {
+            return Err(Refusal::new(
+                Cause::BodyFaceProfile,
+                "UP_TO_NEXT from a body face is not supported yet",
+            ));
+        }
+        features::face_profile(source.record, source.ordinal, context.topology)?;
+        return picks::face_profile(source, context);
+    }
     let profile = features::profile(source.record, key, context.topology)?;
     let picks = picks::profile(&profile, context)?;
     source.usage.account(&[key]);
@@ -1159,7 +1210,10 @@ fn offset_plane(
     })
 }
 
-fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
+fn sweep(
+    source: &Source<'_>,
+    context: &Context<'_, '_>,
+) -> Reading<(FeatureOperation, Option<Assumption>)> {
     crate::reader::sweep::validate_record(source.record)?;
     if source.tag("bodyType") != Some("SOLID") {
         return Err("bodyType is outside the solid sweep form".into());
@@ -1176,7 +1230,9 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
         "thickness2",
         "flipWall",
     ]);
-    source.usage.ignore_false(&["extendToFullPath", "trimEnds"]);
+    source
+        .usage
+        .ignore_false(&["extendToFullPath", "trimEnds", "keepProfileOrientation"]);
     if let Some(operation) = helix::sweep(source, context)? {
         return Ok(operation);
     }
@@ -1265,26 +1321,29 @@ fn sweep(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpera
             .usage
             .account(&["hasTwist", "twistType", "angle", "turns", "pitch", "ccw"]);
     }
-    Ok(FeatureOperation::Sweep(Box::new(Sweep {
-        section,
-        path,
-        controls: SweepControls {
-            orientation,
-            twist: None,
-            scaling,
-        },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    Ok((
+        FeatureOperation::Sweep(Box::new(Sweep {
+            section,
+            path,
+            controls: SweepControls {
+                orientation,
+                twist: None,
+                scaling,
+            },
+            guides: Vec::new(),
+            extent: None,
+            placement: None,
+            limits: SpineLimits {
+                start: None,
+                end: None,
+            },
+            transition: None,
+            output,
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        })),
+        None,
+    ))
 }
 
 fn combine(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {

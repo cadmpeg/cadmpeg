@@ -16,7 +16,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
@@ -844,9 +844,9 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
     )
 }
 
-/// The sketch `owner` owns, with sample points of its curves.
-pub(crate) fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
+/// The sketch with sample points of its curves.
+pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
+    let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
     let frame = sketch_frame(ir, &sketch.id)?;
     Some(profile_geometry(ir, &sketch.id, frame))
 }
@@ -1066,7 +1066,18 @@ pub(crate) fn project(
                 Ok(operation)
             })(),
             Shape::Revolve => {
-                let Some(profile) = profile_of(ir, &id) else {
+                let sketch = end
+                    .checked_add(crate::sketches::PROFILE_AFTER_NAME)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .and_then(|profile| {
+                        crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
+                    })
+                    .or_else(|| {
+                        let owned = ir.design.sketches.iter().find(|sketch| sketch.owner == id);
+                        owned.map(|sketch| sketch.id.clone())
+                    });
+                let Some(profile) = sketch.as_ref().and_then(|sketch| profile_of(ir, sketch))
+                else {
                     continue;
                 };
                 revolve(cluster, types, &object, end, &profile, losses)

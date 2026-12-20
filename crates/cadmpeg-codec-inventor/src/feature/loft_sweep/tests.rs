@@ -25,6 +25,9 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
                     placed: false,
                     below_end: false,
                     flat_pattern: false,
+                    holder: crate::feature::history::WorkGeometryHolder::User,
+                    inputs: Vec::new(),
+                    shown: None,
                     kind: NodeKind::Feature((*kind).to_owned()),
                 })
                 .collect(),
@@ -492,4 +495,70 @@ fn surface_loft_class_is_its_own_family_and_refuses_solid_admission() {
         crate::feature::FeatureFamily::from_class_id(class),
         Some(crate::feature::FeatureFamily::SurfaceLoft)
     ));
+}
+
+fn mapped_point_bytes(version: u8, curve: u32, endpoint: f64) -> Vec<u8> {
+    let mut bytes = header(version);
+    bytes.extend_from_slice(&curve.to_le_bytes());
+    bytes.extend_from_slice(&endpoint.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn point_map_dispatch_reads_member_lists_and_endpoint_selectors() {
+    let list_parser =
+        crate::feature::feature_property_parser(POINT_MAP_TYPE).expect("point map parser");
+    let point_parser =
+        crate::feature::feature_property_parser(MAPPED_POINT_TYPE).expect("mapped point parser");
+    let list = parse(
+        &list_bytes(16, &[0x8000_001f, 0x8000_0020]),
+        |ctx, source| {
+            located(
+                list_parser(ctx, source, 16).expect("point map"),
+                POINT_MAP_TYPE,
+            )
+        },
+    );
+    let PmDcFeaturePropertyKind::References { family, items } = &list.kind else {
+        panic!("point map kind")
+    };
+    assert_eq!(*family, PmDcFeatureReferenceFamily::MappedPoints);
+    assert_eq!(items.references().len(), 2);
+    assert_eq!(items.references()[0].index(), 0x1f);
+    assert!(items.references()[0].qualified());
+    assert_eq!(items.references()[1].index(), 0x20);
+    assert_eq!(items.references()[1].record_ordinal(), Some(0x1f));
+
+    let point = parse(&mapped_point_bytes(16, 0x8000_0009, 1.0), |ctx, source| {
+        located(
+            point_parser(ctx, source, 16).expect("mapped point"),
+            MAPPED_POINT_TYPE,
+        )
+    });
+    let PmDcFeaturePropertyKind::MappedPoint { curve, endpoint } = &point.kind else {
+        panic!("mapped point kind")
+    };
+    assert_eq!(curve.index(), 9);
+    assert!(curve.qualified());
+    assert_eq!(endpoint.get(), 1.0);
+
+    // The endpoint selector reads as a finite real and the record ends after it.
+    let start = parse(&mapped_point_bytes(30, 0x8000_0009, 0.0), |ctx, source| {
+        located(
+            point_parser(ctx, source, 30).expect("mapped point"),
+            MAPPED_POINT_TYPE,
+        )
+    });
+    let PmDcFeaturePropertyKind::MappedPoint { endpoint, .. } = &start.kind else {
+        panic!("mapped point kind")
+    };
+    assert_eq!(endpoint.get(), 0.0);
+
+    // A truncated member or a list with trailing bytes is refused.
+    let mut truncated = mapped_point_bytes(16, 0x8000_0009, 1.0);
+    truncated.truncate(truncated.len() - 4);
+    assert!(parse(&truncated, |ctx, source| point_parser(ctx, source, 16)).is_err());
+    let mut trailing = list_bytes(16, &[0x8000_001f]);
+    trailing.extend_from_slice(&0u32.to_le_bytes());
+    assert!(parse(&trailing, |ctx, source| list_parser(ctx, source, 16)).is_err());
 }

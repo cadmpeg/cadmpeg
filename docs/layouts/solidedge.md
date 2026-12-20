@@ -199,6 +199,8 @@ Unstated regions:
 
 Spec §5.1 · layout: byte offsets · size: 304 B
 
+A navigator profile uses the same frame and member-list fields as a consumed profile; trailing bytes are not interpreted.
+
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches.rs`
 
@@ -1620,6 +1622,70 @@ Unstated regions:
 - `470..494` (24 B): Other construction fields.
 - `498..522` (24 B): Other construction fields.
 
+## `bsp_curve_2d`
+
+Spec §5.2 · layout: byte offsets · size: 42 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/sketches.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 18 | 4 | `pole_count` | `u32` | little | spec | The `u32` at object offset 18 is the pole count `n`. |
+| 26 | 8 | `first_pole_x` | `f64` | little | spec | The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame. |
+| 34 | 8 | `first_pole_y` | `f64` | little | spec | The poles follow from offset 26 as `n` pairs of `f64` x and y in the profile frame. |
+
+Unstated regions:
+
+- `0..18` (18 B): §5.2 states no field before the pole count.
+- `22..26` (4 B): §5.2 states no field between the pole count and the first pole.
+
+## `part_copy`
+
+Spec §6.6 · layout: byte offsets · size: 520 B
+
+Offsets start after the counted function name and its zero byte.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/part_copy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 68 | 4 | `source` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 96 | 4 | `double_1` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 124 | 4 | `double_2` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 152 | 4 | `double_3` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 180 | 4 | `optional_plane` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 208 | 4 | `double_4` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 264 | 4 | `plane` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+| 516 | 4 | `second_source` | `u32` | little | spec | Each slot below is a little-endian `u32` object identifier |
+
+Unstated regions:
+
+- `0..68` (68 B): Unstated bytes.
+- `72..96` (24 B): Unstated bytes.
+- `100..124` (24 B): Unstated bytes.
+- `128..152` (24 B): Unstated bytes.
+- `156..180` (24 B): Unstated bytes.
+- `184..208` (24 B): Unstated bytes.
+- `212..264` (52 B): Unstated bytes.
+- `268..516` (248 B): Unstated bytes.
+
+## `part_reference`
+
+Spec §6.6 · layout: byte offsets · size: 32 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/features/part_copy.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 28 | 4 | `site` | `u32` | little | spec | with the `u32` at object offset 28. |
+
+Unstated regions:
+
+- `0..28` (28 B): Unstated prefix.
+
 ## `fast_mirror_slots`
 
 Spec §8.2 · layout: byte offsets · size: 72 B
@@ -1833,6 +1899,53 @@ Parsed by:
 Unstated regions:
 
 - `0..101` (101 B): The numeric base precedes the second definition point.
+
+## `drawing_note_text`
+
+Spec §14.7 · layout: byte offsets · size: 28 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 8 | `x` | `f64` | little | spec | Two `f64` at object offsets 8 and 16 are the x and y of the text box |
+| 16 | 8 | `y` | `f64` | little | spec | Two `f64` at object offsets 8 and 16 are the x and y of the text box |
+| 24 | 4 | `count` | `u32` | little | spec | The `u32` at offset 24 is the count of UTF-16LE code units |
+
+Unstated regions:
+
+- `0..8` (8 B): The object frame.
+
+## `drawing_balloon_text`
+
+Spec §14.7 · layout: byte offsets · size: 67 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 65 | 2 | `count` | `u16` | little | spec | The `u16` at offset 65 is its count of UTF-16LE code units |
+
+Unstated regions:
+
+- `0..65` (65 B): Annotation prefix is unresolved.
+
+## `drawing_background_wrapper`
+
+Spec §14.7 · layout: byte offsets · size: 12 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `sheet` | `u32` | little | spec | A background wrapper stores its sheet reference at object offset 8. |
+
+Unstated regions:
+
+- `0..8` (8 B): PSM object frame.
 
 ## `assembly_planar_short`
 
