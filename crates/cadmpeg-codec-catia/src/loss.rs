@@ -293,9 +293,11 @@ pub(crate) enum CatiaLossCode {
     /// The face surface reference supplies the loop surface. The sign trailer
     /// keeps the standard prefix and omits the terminal zero word.
     TopologyE5LoopSurfaceOmitted,
-    /// Product instance placements are stated and not transferred.
+    /// A product instance has no transferred placement.
     ///
-    /// `docs/formats/catia.md` §3.7. The open remainder is CN-01.
+    /// `docs/formats/catia.md` §3.7. The occurrence records the instance name
+    /// and no placement. Charged once when a product transfers an instance.
+    /// The open remainder is CN-01.
     AssemblyPlacementsNotTransferred,
     /// A trim face uses handles outside the admitted visualization coordinate table.
     ///
