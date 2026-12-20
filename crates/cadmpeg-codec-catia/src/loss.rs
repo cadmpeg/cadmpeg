@@ -219,6 +219,9 @@ pub(crate) enum CatiaLossCode {
     /// Design parameters and `Range` nominals read stored `E7` and `E8` literals
     /// as the values one and zero.
     HistoryParameterLiteralAssumed,
+    /// A feature-suffix `ANGLE` magnitude is read as degrees and transferred
+    /// in radians. Open item DI-37 records the unit.
+    HistoryFeatureAngleUnitAssumed,
     /// Parameters that hold an input parameter the decoder resolved as text,
     /// or omit it, and state no dependency on that parameter.
     DesignParameterReferenceAsText,
@@ -393,6 +396,7 @@ impl CatiaLossCode {
             Self::HistoryDefinitionChainsRetained => "history.definition-chains-retained",
             Self::HistoryFeaturesUnread => "history.features-unread",
             Self::HistoryParameterLiteralAssumed => "history.parameter-literal-assumed",
+            Self::HistoryFeatureAngleUnitAssumed => "history.feature-angle-unit-assumed",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
             Self::DesignMemberListUnread => "design.member-list-unread",
@@ -463,6 +467,7 @@ impl CatiaLossCode {
             | Self::SourceAllocationReferenceReadingInferred
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed
+            | Self::HistoryFeatureAngleUnitAssumed
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingConstructionReadingInferred
             | Self::GeometryRollingOffsetReadingInferred
@@ -681,6 +686,7 @@ mod tests {
                 "history.definition-chains-retained",
                 "history.features-unread",
                 "history.parameter-literal-assumed",
+                "history.feature-angle-unit-assumed",
                 "design.parameter-reference-as-text",
                 "design.tree-records-unstated",
                 "design.member-list-unread",

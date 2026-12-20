@@ -324,11 +324,15 @@ current levels require those matrices and representative fixtures.
   resolution state, and resolved target identity/class when available.
   Constraint type, coordinates, parameters, driving or active state, and solver
   semantics remain unresolved; this slice does not raise the CATIA score.
-- Typed scalar parameters remain document-scoped with contiguous source-order
+- Lead-2 named parameters remain document-scoped with contiguous source-order
   ordinals and unique neutral names. Changed names retain the original spelling
-  in `properties["source_name"]`. Their native fields, paired entities,
-  definition selectors, and values retain source identities. Structural
-  ancestry does not assign a feature parameter owner or collection position.
+  in `properties["source_name"]`. A feature's direct parameter collection
+  (`catia.md` §7.3) owns the suffix evaluations of the `LENGTH`, `ANGLE`, and
+  `Real` members that collection selects. `LENGTH` is millimetres. An `ANGLE`
+  member is read as degrees and transferred in radians, and the part reports
+  `history.feature-angle-unit-assumed`. A repeated role keeps the first spelling
+  and suffixes each later member with `#` and a decimal. Structural ancestry
+  assigns no feature parameter owner.
 - Native camera programs and their associated catalogs remain retained native
   records. Camera names and view/capture field-class labels do not create design
   configurations, annotation ownership, capture membership, active TPS-view
@@ -338,7 +342,8 @@ current levels require those matrices and representative fixtures.
 - Operation-like schema labels retain native design-object identity, fields,
   definition-bound values, range intervals, and relations. Structural ownership
   and class identity do not establish an operation instance or a neutral
-  operation family. Parameters receive no feature owner from these labels.
+  operation family. A schema label assigns no feature owner. The direct
+  parameter collection assigns the owner of its members.
 - A transferred feature receives a structural `parent` only when its exact
   `owner_design_object` incidence selects another design object that also
   transfers as a feature. Self-links and owner cycles do not create neutral
