@@ -113,6 +113,7 @@ mod pmi;
 mod records;
 mod resolved_features;
 mod rollback;
+pub mod scrub;
 mod swift;
 mod tessellation;
 mod writer;
