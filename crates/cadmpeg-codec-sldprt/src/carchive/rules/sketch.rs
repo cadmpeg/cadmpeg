@@ -7884,7 +7884,8 @@ const COMP_PROFILE_ID_VALUES_REACH: usize = 128;
 
 /// Where the next object stands when a component profile's handle block ends at `at` with twelve
 /// zero bytes, i32 `-1` and a u32 identifier: right after the identifier, or after values that
-/// open with a finite nonzero f64 and hold no object.
+/// open with a normal f64 (not a denormal, as words such as i32 `-7` and u32 `0` read) and hold
+/// no object.
 fn comp_profile_id_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let id = at + COMP_PROFILE_ID_LEAD + 4;
     if !r.zeros(at, COMP_PROFILE_ID_LEAD) || !r.ffs(at + COMP_PROFILE_ID_LEAD, 4) || objat(r, id) {
@@ -7895,7 +7896,7 @@ fn comp_profile_id_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         return Some(values);
     }
     r.pf64(values)
-        .is_ok_and(|v| v.is_finite() && v != 0.0)
+        .is_ok_and(f64::is_normal)
         .then(|| (values + 8..values + COMP_PROFILE_ID_VALUES_REACH).find(|&q| objat(r, q)))
         .flatten()
 }

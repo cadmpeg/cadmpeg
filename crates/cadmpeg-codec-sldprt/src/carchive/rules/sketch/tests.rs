@@ -1721,6 +1721,11 @@ fn a_component_profile_can_end_with_an_identifier_before_the_next_object() {
     with_reader(&ending(12, &values), |r| {
         assert_eq!(super::comp_profile_id_end(r, 0), None);
     });
+    // i32 `-7` and u32 `0` read as a denormal f64: words, not values.
+    values[..4].copy_from_slice(&(-7_i32).to_le_bytes());
+    with_reader(&ending(12, &values), |r| {
+        assert_eq!(super::comp_profile_id_end(r, 0), None);
+    });
 }
 
 #[test]
