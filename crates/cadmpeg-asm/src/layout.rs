@@ -55,7 +55,7 @@ pub(crate) mod asmheader_binaryfile4 {
 ///
 /// Spec §1. Record length 31 B.
 ///
-/// Dialects: `acis:save-format-217`, `acis:save-format-218`, `acis:save-format-binary-other`.
+/// Dialects: `acis:save-format-217`, `acis:save-format-218`, `acis:save-format-33`, `acis:save-format-binary-other`.
 ///
 /// ```text
 /// Fixed 32-bit ACIS prefix; the tagged string region begins at byte 31.
