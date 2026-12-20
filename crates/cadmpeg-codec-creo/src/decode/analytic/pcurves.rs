@@ -45,6 +45,8 @@ macro_rules! require_some {
 const EPS_AGREE: f64 = 1.0e-9;
 const EPS_ORTHO: f64 = 1.0e-10;
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
+const EPS_SAMPLED_PLANAR_CIRCLE: f64 = 1.0e-7;
+const SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT: f64 = 1.0e3;
 const PCURVE_MISMATCH_SAMPLE_LIMIT: usize = 4;
 const PCURVE_CARRIER_PARALLEL_EPS_SQUARED: f64 = 1e-18;
 const PCURVE_CARRIER_SAMPLE_PARAMETERS: [f64; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
@@ -1509,7 +1511,16 @@ fn sampled_planar_circle_carrier(
         || !center_v.is_finite()
         || !radius.is_finite()
         || radius <= EPS_NEAR_ZERO
+        || radius > span * SAMPLED_PLANAR_CIRCLE_ASPECT_LIMIT
     {
+        return None;
+    }
+    // curve_contains_points scales its circle tolerance with the radius, so
+    // gate every sample on the absolute on-curve residual here.
+    if points.iter().any(|point| {
+        ((point[0] - center_u).hypot(point[1] - center_v) - radius).abs()
+            > EPS_SAMPLED_PLANAR_CIRCLE
+    }) {
         return None;
     }
     let origin = plane.origin().get();
@@ -3184,6 +3195,22 @@ mod tests {
                 if (circle.radius().get() - 2.0).abs() < 1.0e-12
         ));
         record.samples.truncate(3);
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
+        record.samples = [[0.0, 0.0], [1.0, 0.0], [2.0, 1.0e-5], [3.0, 0.0]]
+            .map(|uv| [uv, [0.0, 0.0]])
+            .to_vec();
+        assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
+        record.samples = [0.0, 0.25, 0.5, 0.75, 1.0]
+            .into_iter()
+            .map(|fraction| {
+                let angle = std::f64::consts::PI * fraction;
+                let mut uv = [10.0 * angle.cos(), 10.0 * angle.sin()];
+                if fraction == 0.5 {
+                    uv[1] += 1.0e-4;
+                }
+                [uv, [0.0, 0.0]]
+            })
+            .collect();
         assert!(super::sampled_planar_circle_carrier(&plane, &record, 0).is_none());
     }
 
