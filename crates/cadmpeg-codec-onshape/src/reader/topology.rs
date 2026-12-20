@@ -1554,6 +1554,9 @@ mod tests;
 /// A snapshot sketch plane, with the reason it is incomplete when its origin,
 /// normal or x direction omits a coordinate.
 fn snapshot_plane(plane: &Value) -> Mapping<(Value, Option<String>)> {
+    if plane.get("sketchMatrix").is_some() {
+        return super::planes::sketch_plane(plane).map(|plane| (plane, None));
+    }
     let mut omitted = Vec::new();
     let mut triple = |key: &str, factor: f64| -> Mapping<[f64; 3]> {
         let row = plane
@@ -1564,7 +1567,7 @@ fn snapshot_plane(plane: &Value) -> Mapping<(Value, Option<String>)> {
         }
         vector(row, factor)
     };
-    let origin = point(triple("origin", 1000.0)?);
+    let origin = point(triple("origin", 1.0)?);
     let normal = point(unit(triple("normal", 1.0)?)?);
     let x = point(unit(triple("x", 1.0)?)?);
     let reason = (!omitted.is_empty()).then(|| {

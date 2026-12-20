@@ -147,7 +147,10 @@ The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
 `featureCreations` maps feature identities to final entity identities from the
 created-by query. A snapshot without `featureCreations` uses the earlier table
 name `createdBy` for the same map. `variables` maps variable names to values. `sketchPlanes`
-maps feature identities to owner sketch planes, with origin, normal and x axis.
+maps feature identities to owner sketch planes, with origin, normal and x axis
+in metres. A row that carries `sketchMatrix` instead states the plane as the
+sketch attachment matrix of the legacy sketches response, and reads by the same
+rule.
 The snapshot describes final topology. The rollback index continues to identify
 captured input states for consumed selections. The reader uses snapshot topology
 when the input rollback response is absent, created-by identities for producer
