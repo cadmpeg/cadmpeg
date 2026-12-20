@@ -29,7 +29,7 @@ use cadmpeg_core::CodecError;
 use super::body_selection;
 use super::{
     contiguous_descriptor_range, outer_container_declarations, parse_outer_stream_directory,
-    parse_stream_directory, reconstruct_logical_stream, unique_largest_descriptor, ContainerScan,
+    reconstruct_logical_stream, select_stream_directory, unique_largest_descriptor, ContainerScan,
     Descriptor, InnerDir, OuterContainerDeclaration, OUTER_MAGIC,
 };
 use crate::catalog;
@@ -562,7 +562,7 @@ fn extract_main_data_stream(
     ctx: &DecodeContext<'_>,
     data: &[u8],
 ) -> Result<Option<Vec<u8>>, CodecError> {
-    let Some(inner_dir) = parse_stream_directory(data) else {
+    let Some(inner_dir) = select_stream_directory(ctx, data)? else {
         return Ok(None);
     };
     let Some(descriptor) = unique_largest_descriptor(

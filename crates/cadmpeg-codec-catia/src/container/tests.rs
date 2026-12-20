@@ -395,6 +395,10 @@ fn e5_stream_and_finjpl_inventory_exclude_the_trailing_directory() {
     bytes.extend_from_slice(&directory);
 
     assert!(super::e5_record_stream(&bytes).is_none());
+    assert_eq!(
+        super::outer_preamble_range(&bytes).expect("preamble").start,
+        directory_length
+    );
     let scan = crate::test_support::with_service_context(|ctx| super::scan_bytes(ctx, bytes))
         .expect("scan the container");
     assert!(scan.finjpl_segments.is_empty());

@@ -2,10 +2,9 @@
 //! `V5_CFV2` container parsing and logical-stream reconstruction.
 //!
 //! A `CATPart` begins with `V5_CFV2\0` and a big-endian outer directory
-//! offset/length pair. Nested files contain a `CATIA_V5 CB0001` directory that
-//! maps names such as `MainDataStream`, `SurfacicReps`, and `Header` to physical
-//! extents. [`brep_stream`] reconstructs the B-rep buffer from the largest
-//! `MainDataStream` and `SurfacicReps` descriptors in logical-offset order.
+//! offset/length pair. The nested stream store is the catalog owned by a
+//! storage container. [`brep_stream`] reconstructs the B-rep buffer from the
+//! largest `MainDataStream` and `SurfacicReps` descriptors in logical-offset order.
 //!
 //! [`scan`] reads the file, parses available directories, reconstructs the
 //! stream, and records the structural census used to select a
@@ -29,6 +28,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::ContainerSummary;
 
+use crate::layout::catalog_entry0_discriminator as catalog_entry0;
 use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;
 use crate::layout::inner_header as inner_hdr;
@@ -178,6 +178,14 @@ impl<'a> BodyExtent<'a> {
         (start <= image.len()).then_some(Self {
             image,
             range: start..image.len(),
+        })
+    }
+
+    /// `[start, end)` when that range lies inside the image.
+    fn bounded(image: &'a [u8], start: usize, end: usize) -> Option<Self> {
+        (start <= end && end <= image.len()).then_some(Self {
+            image,
+            range: start..end,
         })
     }
 
@@ -582,22 +590,88 @@ pub(crate) fn e5_record_stream(data: &[u8]) -> Option<Range<usize>> {
     select_e5_record_stream(data, body.range(), candidates)
 }
 
-fn outer_body_range(data: &[u8]) -> Option<BodyExtent<'_>> {
+fn outer_directory_pair(data: &[u8]) -> Option<(usize, usize)> {
     data.starts_with(OUTER_MAGIC).then_some(())?;
-    let directory_offset =
-        usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_OFFSET)?).ok()?;
-    let directory_length =
-        usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_LENGTH)?).ok()?;
-    BodyExtent::from_directory_pair(data, directory_offset, directory_length)
+    let offset = usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_OFFSET)?).ok()?;
+    let length = usize::try_from(View::u32_be_at(data, outer_hdr::DIRECTORY_LENGTH)?).ok()?;
+    Some((offset, length))
 }
 
-/// Return the outer-preamble byte range before the first bounded FINJPL segment.
+/// Eight-byte fill run stated for `fill_ff` and for `hdr_flags`.
+const HEADER_FILL_RUN: usize = 8;
+
+fn header_fill_ff(data: &[u8]) -> Option<&[u8]> {
+    let start = outer_hdr::FILL_FF;
+    data.get(start..start.checked_add(HEADER_FILL_RUN)?)
+}
+
+fn header_fill_00(data: &[u8]) -> Option<&[u8]> {
+    let start = outer_hdr::FILL_FF.checked_add(HEADER_FILL_RUN)?;
+    let end = outer_hdr::LEN.checked_sub(HEADER_FILL_RUN)?;
+    data.get(start..end)
+}
+
+/// The 64-byte header is present when its fill matches, when byte 16 points at
+/// an earlier catalog, or when a zero-filled prefix already contains a named
+/// segment. A zero prefix with no segment is only a declared header length.
+fn outer_body_starts_at_byte_64(
+    data: &[u8],
+    directory_offset: usize,
+    directory_length: usize,
+) -> bool {
+    if directory_offset < outer_hdr::LEN || data.len() < outer_hdr::LEN {
+        return false;
+    }
+    let Some(fill_ff) = header_fill_ff(data) else {
+        return false;
+    };
+    let Some(fill_00) = header_fill_00(data) else {
+        return false;
+    };
+    if fill_ff == [0xff; HEADER_FILL_RUN] && fill_00.iter().all(|byte| *byte == 0) {
+        return true;
+    }
+    let dual_region = fill_ff != [0xff; HEADER_FILL_RUN]
+        && View::u32_be_at(data, outer_hdr::FILL_FF)
+            .and_then(|word| usize::try_from(word).ok())
+            .filter(|catalog| (outer_hdr::LEN..directory_offset).contains(catalog))
+            .is_some_and(|catalog| {
+                catalog
+                    .checked_add(DIR_MAGIC.len())
+                    .is_some_and(|magic_end| data.get(catalog..magic_end) == Some(DIR_MAGIC))
+            });
+    if dual_region {
+        return true;
+    }
+    fill_ff.iter().all(|byte| *byte == 0)
+        && fill_00.iter().all(|byte| *byte == 0)
+        && directory_length > outer_hdr::LEN
+        && directory_length < directory_offset
+        && data
+            .get(outer_hdr::LEN..directory_length)
+            .is_some_and(|bytes| memchr::memmem::find(bytes, FINJPL_MARKER).is_some())
+}
+
+fn outer_body_range(data: &[u8]) -> Option<BodyExtent<'_>> {
+    let (offset, length) = outer_directory_pair(data)?;
+    if offset.checked_add(length)? != data.len() || length > offset {
+        return None;
+    }
+    if outer_body_starts_at_byte_64(data, offset, length) {
+        return BodyExtent::bounded(data, outer_hdr::LEN, offset);
+    }
+    BodyExtent::from_directory_pair(data, offset, length)
+}
+
+/// Return the outer-preamble byte range.
 ///
-/// The trailing stream directory and every FINJPL segment are outside this
-/// range. Zero-entity records and the preferred E5 record stream can use the
-/// preamble as an authoritative physical ownership boundary.
-/// A zeroed directory pair has no declared directory, so its bytes after the
-/// 16-byte prefix form the fallback preamble.
+/// The preamble starts at the declared directory length when that length lies
+/// in the outer body, and at the body start otherwise. Its end is the first
+/// `FINJPL  ` marker at or after that start. Bytes between a body that starts
+/// at byte 64 and this preamble are named segments, not preamble records: the
+/// zero-entity ordinal walk and the E5 preamble candidate start here. A zeroed
+/// directory pair has no declared directory, so its bytes after the 16-byte
+/// prefix form the fallback preamble.
 pub(crate) fn outer_preamble_range(data: &[u8]) -> Option<Range<usize>> {
     let body = outer_body_range(data).or_else(|| {
         (data.starts_with(OUTER_MAGIC)
@@ -607,12 +681,15 @@ pub(crate) fn outer_preamble_range(data: &[u8]) -> Option<Range<usize>> {
         .flatten()
     })?;
     let range = body.range();
-    let end = body
-        .bytes()
-        .windows(FINJPL_MARKER.len())
-        .position(|bytes| bytes == FINJPL_MARKER)
-        .map_or(range.end, |relative| range.start + relative);
-    Some(range.start..end)
+    let start = outer_directory_pair(data)
+        .map(|(_, length)| length)
+        .filter(|length| range.contains(length))
+        .unwrap_or(range.start);
+    let end = data
+        .get(start..range.end)
+        .and_then(|bytes| memchr::memmem::find(bytes, FINJPL_MARKER))
+        .map_or(range.end, |relative| start + relative);
+    Some(start..end)
 }
 
 fn e5_record_stream_in_segments(
@@ -641,7 +718,10 @@ fn select_e5_record_stream(
     let mut best: Option<(usize, bool, Range<usize>)> = None;
     let mut tied = false;
     for (range, type_word) in candidates {
-        if range.start < body.start || range.end > body.end {
+        // A segment that starts before the preamble belongs to the outer body
+        // but is not an E5 candidate. Letting it compete would replace, or
+        // tie away, the walk the declared preamble already selected.
+        if range.start < preamble.start || range.end > body.end {
             continue;
         }
         let count = coherent_e5_record_count(&data[range.clone()]);
@@ -1286,7 +1366,7 @@ impl<'a> V5OuterStreamView<'a> {
     }
 
     /// Decoded `LastSaveVersion` summary string (e.g. `V5R27 SP2 HF0`), when unique
-    /// inside the declared outer body `[P, D)`.
+    /// inside the outer body.
     #[must_use]
     pub fn last_save_version(&self) -> Option<String> {
         let body = outer_body_range(self.data)?;
@@ -1468,6 +1548,25 @@ fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
     memchr::memmem::find_iter(haystack, needle).count()
 }
 
+/// How far a catalog magic may start before the header's declared catalog offset.
+const CATALOG_OVERSHOOT: usize = 40;
+/// Bytes between a catalog end and the next storage block.
+const REGISTRATION_TAIL: usize = 126;
+/// Entry-0 value of an embedded document, which is not the stream store.
+const EMBEDDED_ENTRY0: u32 = 94;
+/// Entry-0 values of a nested stream store and a `CGRHEADER` store.
+const STORE_ENTRY0: [u32; 2] = [132, 110];
+/// Storage containers that can own the nested stream store, in preference order.
+const STORE_OWNERS: [&[u8]; 4] = [
+    b"CATStdCont",
+    b"CATXDocLinkCont",
+    b"CATBRepModeContainer",
+    b"CameraStartupContainer",
+];
+const STORAGE_BLOCK: &[u8] = b"\x34\x12CATStorageProperty";
+const STORAGE_NAME_MARK: &[u8] = b"\xa0\x02\x00\x00\x00\x00";
+const STORAGE_NAME_WINDOW: usize = 220;
+
 /// Parse the nested-container stream directory by the self-consistency scan
 /// documented in the format spec ([§3.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#34-nested-container-stream-directory)). Returns `None` when there is no nested
 /// container or no parseable directory (the non-nested `a9 03` variant, and the
@@ -1476,21 +1575,22 @@ pub(crate) fn parse_stream_directory(data: &[u8]) -> Option<InnerDir> {
     if data.len() < inner_hdr::LEN {
         return None;
     }
+    select_owned_directory(data).or_else(|| parse_first_exact_store(data))
+}
 
-    let (inner, dir_offset, b) = (|| {
-        let inner = find_from(data, OUTER_MAGIC, OUTER_MAGIC.len())?;
-        let a = usize::try_from(View::u32_be_at(
-            data,
-            inner.checked_add(inner_hdr::DIRECTORY_OFFSET_DELTA)?,
-        )?)
-        .ok()?;
-        let b = usize::try_from(View::u32_be_at(
-            data,
-            inner.checked_add(inner_hdr::DIRECTORY_LENGTH)?,
-        )?)
-        .ok()?;
-        Some((inner, inner.checked_add(a)?, b))
-    })()?;
+fn parse_first_exact_store(data: &[u8]) -> Option<InnerDir> {
+    let inner = find_from(data, OUTER_MAGIC, OUTER_MAGIC.len())?;
+    let a = usize::try_from(View::u32_be_at(
+        data,
+        inner.checked_add(inner_hdr::DIRECTORY_OFFSET_DELTA)?,
+    )?)
+    .ok()?;
+    let b = usize::try_from(View::u32_be_at(
+        data,
+        inner.checked_add(inner_hdr::DIRECTORY_LENGTH)?,
+    )?)
+    .ok()?;
+    let dir_offset = inner.checked_add(a)?;
     let magic_end = dir_offset.checked_add(DIR_MAGIC.len())?;
     if data.get(dir_offset..magic_end) != Some(DIR_MAGIC) {
         return None;
@@ -1499,6 +1599,186 @@ pub(crate) fn parse_stream_directory(data: &[u8]) -> Option<InnerDir> {
         return None;
     }
     parse_directory_region(data, inner, dir_offset, b)
+}
+
+fn select_owned_directory(data: &[u8]) -> Option<InnerDir> {
+    let (offset, _) = outer_directory_pair(data)?;
+    let limit = offset.min(data.len());
+    let regions = storage_regions(data, limit);
+    for owner in STORE_OWNERS {
+        for (block, end, name) in &regions {
+            if name.as_slice() != owner {
+                continue;
+            }
+            if let Some(directory) = directory_in_storage_block(data, *block, *end) {
+                return Some(directory);
+            }
+        }
+    }
+    None
+}
+
+fn storage_regions(data: &[u8], limit: usize) -> Vec<(usize, usize, Vec<u8>)> {
+    let mut regions = Vec::new();
+    let mut from = 0;
+    while let Some(block) = find_from(data, STORAGE_BLOCK, from).filter(|block| *block < limit) {
+        let end = find_from(data, STORAGE_BLOCK, block + 1)
+            .filter(|next| *next < limit)
+            .unwrap_or(limit);
+        if let Some(name) = storage_block_name(data, block) {
+            regions.push((block, end, name));
+        }
+        from = block + 1;
+    }
+    regions
+}
+
+fn storage_block_name(data: &[u8], block: usize) -> Option<Vec<u8>> {
+    let window_end = block.checked_add(STORAGE_NAME_WINDOW)?.min(data.len());
+    let window = data.get(block..window_end)?;
+    let mark = find(window, STORAGE_NAME_MARK)?;
+    let cursor = mark.checked_add(STORAGE_NAME_MARK.len())?;
+    let bytes = window.get(cursor..)?;
+    if bytes.first() == Some(&0x34) {
+        let length = usize::from(*bytes.get(1)?);
+        return bytes.get(2..2 + length).map(<[u8]>::to_vec);
+    }
+    let end = find_from(bytes, b"\x9f", 1).filter(|end| *end <= 80)?;
+    bytes.get(1..end).map(<[u8]>::to_vec)
+}
+
+fn directory_in_storage_block(data: &[u8], block: usize, end: usize) -> Option<InnerDir> {
+    header_store_directory(data, block, end)
+        .or_else(|| headerless_store_directory(data, block, end))
+}
+
+fn header_store_directory(data: &[u8], block: usize, end: usize) -> Option<InnerDir> {
+    let mut from = block;
+    while let Some(origin) = find_from(data, OUTER_MAGIC, from).filter(|origin| *origin < end) {
+        from = origin + 1;
+        let Some(fill) =
+            data.get(origin + inner_hdr::LEN..origin + inner_hdr::LEN + HEADER_FILL_RUN)
+        else {
+            continue;
+        };
+        if fill != [0xff; HEADER_FILL_RUN] {
+            continue;
+        }
+        let Some(catalog_delta) = View::u32_be_at(data, origin + inner_hdr::DIRECTORY_OFFSET_DELTA)
+            .and_then(|word| usize::try_from(word).ok())
+        else {
+            continue;
+        };
+        let Some(catalog_len) = View::u32_be_at(data, origin + inner_hdr::DIRECTORY_LENGTH)
+            .and_then(|word| usize::try_from(word).ok())
+        else {
+            continue;
+        };
+        let Some(declared) = origin.checked_add(catalog_delta) else {
+            continue;
+        };
+        let Some(catalog) = catalog_magic_at_or_before(data, declared) else {
+            continue;
+        };
+        if catalog < origin
+            || catalog_len < DIR_MAGIC.len()
+            || catalog
+                .checked_add(catalog_len)
+                .is_none_or(|stop| stop > data.len())
+            || catalog_entry0(data, catalog) == Some(EMBEDDED_ENTRY0)
+        {
+            continue;
+        }
+        // Extents may end at the declared catalog offset. On an overshoot store
+        // that offset is past the found magic, and the trailing descriptor ends there.
+        if let Some(directory) = accepted_directory(data, origin, catalog, catalog_len, declared) {
+            return Some(directory);
+        }
+    }
+    None
+}
+
+fn headerless_store_directory(data: &[u8], block: usize, end: usize) -> Option<InnerDir> {
+    let mut catalogs = Vec::new();
+    let mut from = block;
+    while let Some(catalog) = find_from(data, DIR_MAGIC, from).filter(|catalog| *catalog < end) {
+        catalogs.push(catalog);
+        from = catalog + 1;
+    }
+    for catalog in catalogs.into_iter().rev() {
+        if !STORE_ENTRY0.contains(&catalog_entry0(data, catalog).unwrap_or(0)) {
+            continue;
+        }
+        let trimmed = end
+            .checked_sub(REGISTRATION_TAIL)
+            .and_then(|stop| stop.checked_sub(catalog));
+        let full = end.checked_sub(catalog);
+        for catalog_len in [trimmed, full].into_iter().flatten() {
+            if catalog_len < DIR_MAGIC.len() {
+                continue;
+            }
+            if let Some(directory) = accepted_directory(data, block, catalog, catalog_len, catalog)
+            {
+                return Some(directory);
+            }
+        }
+    }
+    None
+}
+
+/// Catalog magic at `exact`, or starting at most [`CATALOG_OVERSHOOT`] bytes earlier.
+///
+/// The magic can straddle the declared offset, so a backward search that
+/// requires the whole magic to end at that offset misses it.
+fn catalog_magic_at_or_before(data: &[u8], exact: usize) -> Option<usize> {
+    (0..=CATALOG_OVERSHOOT).find_map(|gap| {
+        let start = exact.checked_sub(gap)?;
+        data.get(start..start.checked_add(DIR_MAGIC.len())?)
+            .filter(|bytes| *bytes == DIR_MAGIC)
+            .map(|_| start)
+    })
+}
+
+fn catalog_entry0(data: &[u8], catalog: usize) -> Option<u32> {
+    let at = catalog.checked_add(catalog_entry0::ENTRY0)?;
+    if data.get(at) != Some(&0x01) {
+        return None;
+    }
+    let kind = View::u32_be_at(data, at.checked_add(1)?)?;
+    let tail = View::u32_be_at(data, at.checked_add(5)?)?;
+    (tail == 0 && (kind == EMBEDDED_ENTRY0 || STORE_ENTRY0.contains(&kind))).then_some(kind)
+}
+
+fn accepted_directory(
+    data: &[u8],
+    origin: usize,
+    catalog: usize,
+    catalog_len: usize,
+    land_end: usize,
+) -> Option<InnerDir> {
+    let directory = parse_directory_region(data, origin, catalog, catalog_len)?;
+    extents_land(&directory, land_end).then_some(directory)
+}
+
+/// Every extent lies in `[origin, land_end]`. `land_end` is the found catalog
+/// magic, or the declared catalog offset when that magic starts earlier.
+fn extents_land(directory: &InnerDir, land_end: usize) -> bool {
+    let mut any = false;
+    for descriptor in &directory.descriptors {
+        for extent in &descriptor.extents {
+            let Some(start) = directory.inner.checked_add(index_from_u32(extent.phys_off)) else {
+                return false;
+            };
+            let Some(end) = start.checked_add(index_from_u32(extent.phys_len)) else {
+                return false;
+            };
+            if start < directory.inner || end > land_end {
+                return false;
+            }
+            any = true;
+        }
+    }
+    any
 }
 
 /// Parse the outer `CATIA_V5 CB0001` stream directory. Physical extent offsets
@@ -2134,6 +2414,54 @@ fn identify_fbb_variant(
     }
 }
 
+/// Owned store plus the exact-magic fallback.
+///
+/// An owned store whose largest `MainDataStream` has an FBB run and admits no
+/// nested edge grammar is not selected. The fallback header is used instead,
+/// which leaves the outer-body route in place.
+fn select_stream_directory(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+) -> Result<Option<InnerDir>, CodecError> {
+    if let Some(directory) = select_owned_directory(data) {
+        if !owned_store_is_unadmitted(ctx, data, &directory)? {
+            return Ok(Some(directory));
+        }
+    }
+    Ok(parse_first_exact_store(data))
+}
+
+fn owned_store_is_unadmitted(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    directory: &InnerDir,
+) -> Result<bool, CodecError> {
+    let Some(main) = unique_largest_descriptor(
+        directory
+            .descriptors
+            .iter()
+            .filter(|descriptor| descriptor.name == "MainDataStream"),
+    ) else {
+        return Ok(false);
+    };
+    let stream = reconstruct_logical_stream(data, main, directory.inner);
+    let ranges = fbb_run_ranges(&stream);
+    if ranges.is_empty() {
+        return Ok(false);
+    }
+    let census = Census {
+        fbb_runs: ranges.len(),
+        fbb_face_rows: ranges
+            .iter()
+            .map(|range| (range.end - range.start) / fbb_row::LEN)
+            .sum(),
+        edge_delimiters: count_subslice(&stream, EDGE_DELIMITER),
+        vertex_markers: count_subslice(&stream, VERTEX_MARKER),
+        ..Census::default()
+    };
+    Ok(identify_fbb_variant(ctx, &stream, &census)? == Variant::Unknown)
+}
+
 /// Identify a whole `.CATPart` byte image.
 pub(crate) fn scan_bytes<'a>(
     ctx: &DecodeContext<'_>,
@@ -2151,7 +2479,7 @@ pub(crate) fn scan_bytes<'a>(
         .ok_or_else(|| CodecError::malformed("truncated outer directory length"))?;
 
     let outer = parse_outer_stream_directory(&data);
-    let inner = parse_stream_directory(&data);
+    let inner = select_stream_directory(ctx, &data)?;
     let (brep, main_data_stream) = match inner.as_ref() {
         Some(dir) => brep_stream(ctx, &data, dir)?,
         None => (None, None),
@@ -2472,6 +2800,9 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
     notes.push(note);
     notes
 }
+
+#[cfg(test)]
+mod store_tests;
 
 #[cfg(test)]
 mod tests;

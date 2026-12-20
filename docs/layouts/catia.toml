@@ -24,7 +24,7 @@ kind = "byte"
 section = "3.1"
 anchor = "0x00..0x07 magic = \"V5_CFV2\\0\""
 size = 64
-note = "`directory_offset + directory_length == file_size`. The parser reads only the magic and the two directory words; the fill and flag regions are never read."
+note = "`directory_offset + directory_length == file_size`. The parser reads the magic, the directory words, and the fill. Matching fill selects an outer body that starts at byte 64. `hdr_flags` are not read."
 
 [[record.field]]
 name = "magic"
@@ -78,7 +78,7 @@ kind = "byte"
 section = "3.2"
 anchor = "A      = u32be(inner + 8)    # directory offset-delta"
 size = 16
-note = "`inner` is the first `V5_CFV2\\0` after outer byte 8. `diroff = inner + A`."
+note = "Sixteen-byte nested header. An owned store may use the 32-byte form in §3.2; this record is also the fallback header. `diroff = inner + A`."
 
 [[record.field]]
 name = "magic"
@@ -102,6 +102,37 @@ type = "u32"
 endianness = "big"
 source = "spec"
 anchor = "B      = u32be(inner + 12)   # directory length"
+
+[[record]]
+name = "catalog_entry0_discriminator"
+parsed_by = "crates/cadmpeg-codec-catia/src/container.rs"
+kind = "byte"
+section = "3.2"
+anchor = "catalog offset 165"
+size = 174
+note = "Prefix of a stream-directory catalog. The entry-0 discriminator names a nested stream store, a CGRHEADER store, or an embedded document."
+
+[[record.field]]
+name = "entry0"
+offset = 165
+type = "bytes[9]"
+source = "spec"
+anchor = "the byte `01`, a big-endian u32, and a big-endian zero"
+
+[[record.gap]]
+offset = 0
+size = 165
+note = "Catalog bytes before the entry-0 discriminator are not fixed fields of this prefix."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-catia/src/container.rs"
+contains = "const CATALOG_OVERSHOOT: usize = 40;"
+note = "A catalog magic may start at most this many bytes before the declared catalog offset."
+
+[[record.code]]
+path = "crates/cadmpeg-codec-catia/src/container.rs"
+contains = "const REGISTRATION_TAIL: usize = 126;"
+note = "A header-less catalog omits this registration tail when that length parses."
 
 # --- §3.4 Nested-container stream directory --------------------------------
 
