@@ -2020,11 +2020,8 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
                 if let Some(carrier) = sampled_planar_circle_carrier(geometry, samples, face_index)
                 {
                     path_carriers.push(carrier);
-                }
-                if path_carriers.is_empty() {
-                    if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
-                        path_carriers.push(carrier);
-                    }
+                } else if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
+                    path_carriers.push(carrier);
                 }
             } else if let Some(carrier) = linear_pcurve_carrier(ctx, geometry, endpoints)? {
                 path_carriers.push(carrier);
@@ -3441,6 +3438,45 @@ mod tests {
             CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse))
                 if (ellipse.major_radius().get() - std::f64::consts::SQRT_2).abs() < 1.0e-9
                     && (ellipse.minor_radius().get() - 1.0).abs() < 1.0e-9
+        ));
+
+        let sphere_radius = 1.0 + 5.0e-10;
+        let unit_cylinder = surface(
+            10,
+            SolvedSurfaceGeometry::Cylinder(
+                cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    1.0,
+                )
+                .expect("unit cylinder fixture"),
+            ),
+        );
+        let sphere = surface(
+            11,
+            SolvedSurfaceGeometry::Sphere(
+                cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    sphere_radius,
+                )
+                .expect("sphere fixture"),
+            ),
+        );
+        let height = (sphere_radius * sphere_radius - 1.0).sqrt();
+        let sphere_latitude = (height / sphere_radius).asin();
+        let samples: Vec<_> = [0.2_f64, 0.8, 1.4, 2.0, 2.6]
+            .into_iter()
+            .map(|angle| [[angle, height], [angle, sphere_latitude]])
+            .collect();
+        let (transferred, ir, losses) = transfer(samples, vec![unit_cylinder, sphere]);
+        assert_eq!((transferred, losses.len()), (1, 0));
+        assert!(matches!(
+            &ir.geometry.curves[0].geometry,
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle))
+                if (circle.radius().get() - 1.0).abs() < 1.0e-9
         ));
     }
 
