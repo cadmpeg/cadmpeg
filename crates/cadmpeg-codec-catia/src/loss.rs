@@ -227,8 +227,9 @@ pub(crate) enum CatiaLossCode {
     /// Design parameters and `Range` nominals read stored `E7` and `E8` literals
     /// as the values one and zero.
     HistoryParameterLiteralAssumed,
-    /// A feature-suffix `ANGLE` magnitude is read as degrees and transferred
-    /// in radians. Open item DI-37 records the unit.
+    /// A feature-suffix `ANGLE` magnitude other than a `Chamfer` `Angle` is
+    /// read as degrees and transferred in radians. A `Chamfer` `Angle` is
+    /// degrees. Open item DI-37 records the unit of the remaining magnitudes.
     HistoryFeatureAngleUnitAssumed,
     /// A legacy inline role value whose role does not establish a physical
     /// quantity transfers as its stored real number without a unit.

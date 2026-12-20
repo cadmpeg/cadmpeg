@@ -2,10 +2,11 @@
 //! Feature-owned suffix scalars (§7.3).
 //!
 //! A feature's parameters are the `LENGTH`, `ANGLE`, and `Real` evaluations
-//! its object record reaches. The second prefix field names each one. An
-//! angle in this collection is read as degrees. One positive `Radius` of an
-//! `EdgeFillet` is that fillet's rolling-ball radius. One positive `Diameter`
-//! of a `Hole` is that hole's bore diameter.
+//! its object record reaches. The second prefix field names each one. A
+//! `Chamfer` `Angle` is degrees. Any other angle in this collection is read
+//! as degrees, and the part reports `history.feature-angle-unit-assumed`.
+//! One positive `Radius` of an `EdgeFillet` is that fillet's rolling-ball
+//! radius. One positive `Diameter` of a `Hole` is that hole's bore diameter.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroI8;
@@ -67,20 +68,19 @@ pub(super) fn read(
     for set in &tree.sets {
         collect(&set.members, &mut listed);
     }
+    let mut unsettled_angles = 0usize;
     for (entity_id, class) in listed {
-        let Some(built) = index.feature(ctx, tree.graph_offset, entity_id, class, scope)? else {
+        let Some((id, built, unsettled)) =
+            index.feature(ctx, tree.graph_offset, entity_id, class, scope)?
+        else {
             continue;
         };
-        facts.insert(built.0, built.1);
+        unsettled_angles += unsettled;
+        facts.insert(id, built);
     }
-    let angles = facts
-        .values()
-        .flat_map(|facts| &facts.parameters)
-        .filter(|parameter| matches!(parameter.kind, Some(ValueKind::Quantity(Quantity::ANGLE))))
-        .count();
-    if angles != 0 {
+    if unsettled_angles != 0 {
         losses.push(CatiaLossCode::HistoryFeatureAngleUnitAssumed.note(format!(
-            "{angles} feature-suffix angle magnitude(s) are read as degrees and transferred in radians"
+            "{unsettled_angles} feature-suffix angle magnitude(s) are read as degrees and transferred in radians"
         )));
     }
     Ok(facts)
@@ -186,7 +186,7 @@ impl<'a> Index<'a> {
         entity_id: u32,
         class: &str,
         scope: &ProductDefinitionId,
-    ) -> Result<Option<(FeatureId, FeatureFacts)>, CodecError> {
+    ) -> Result<Option<(FeatureId, FeatureFacts, usize)>, CodecError> {
         let mut found = self.walk(entity_id, class)?;
         let name = self.feature_name(entity_id, class);
         if found.is_empty() && name.is_none() {
@@ -213,6 +213,7 @@ impl<'a> Index<'a> {
             ctx.charge_entities(1, "project a CATIA feature parameter")?;
             parameters.push(item.parameter(&feature, scope, position, name)?);
         }
+        let unsettled_angles = unsettled_angle_count(class, &found);
         Ok(Some((
             feature,
             FeatureFacts {
@@ -223,6 +224,7 @@ impl<'a> Index<'a> {
                 fillet_radius,
                 hole_diameter,
             },
+            unsettled_angles,
         )))
     }
 
@@ -581,6 +583,19 @@ fn radius_binding(class: &str, found: &[Found]) -> Option<ParameterId> {
     radii.next().is_none().then(|| one.id.clone())
 }
 
+/// A `Chamfer` `Angle` is degrees. The catalog role is `Angle`, not a uniqued name.
+fn angle_unit_settled(class: &str, role: &str) -> bool {
+    class == "Chamfer" && role == "Angle"
+}
+
+/// Feature-suffix angles whose unit is still an assumption.
+fn unsettled_angle_count(class: &str, found: &[Found]) -> usize {
+    found
+        .iter()
+        .filter(|item| item.kind == Kind::Angle && !angle_unit_settled(class, &item.role))
+        .count()
+}
+
 fn angle_binding(class: &str, found: &[Found]) -> Option<Dimension<InteriorAngle>> {
     if class != "Chamfer" {
         return None;
@@ -690,7 +705,7 @@ fn suffix_scalar(entity: &CatiaEntityRecord) -> Option<f64> {
 mod tests {
     use super::{
         between_span, bind, degrees_to_radians, diameter_binding, limit_members, radius_binding,
-        stored_feature_name, unique_names, Child, FeatureFacts, Found, Kind,
+        stored_feature_name, unique_names, unsettled_angle_count, Child, FeatureFacts, Found, Kind,
     };
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -838,6 +853,28 @@ mod tests {
     fn forty_five_degrees_is_a_quarter_turn() {
         let radians = degrees_to_radians(45.0);
         assert!((radians - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_chamfer_angle_does_not_count_as_an_unsettled_unit() {
+        let chamfer = [
+            scalar("Angle", Kind::Angle, 45.0, "angle"),
+            scalar("Length1", Kind::Length, 1.0, "length"),
+        ];
+        assert_eq!(unsettled_angle_count("Chamfer", &chamfer), 0);
+        let shaft = [
+            scalar("FirstAngle", Kind::Angle, 360.0, "first"),
+            scalar("SecondAngle", Kind::Angle, 0.0, "second"),
+        ];
+        assert_eq!(unsettled_angle_count("Shaft", &shaft), 2);
+        assert_eq!(
+            unsettled_angle_count("Hole", &[scalar("Angle", Kind::Angle, 120.0, "tip")]),
+            1
+        );
+        assert_eq!(
+            unsettled_angle_count("Chamfer", &[scalar("Angle#1", Kind::Angle, 45.0, "copy")]),
+            1
+        );
     }
 
     #[test]
