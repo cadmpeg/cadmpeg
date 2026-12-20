@@ -127,6 +127,90 @@ fn a_dotted_name_without_an_adjacent_stem_uses_its_stem() {
 }
 
 #[test]
+fn an_instance_frame_without_a_root_marker_transfers_its_instances() {
+    let (root, instances) = names(&[
+        "catalogManager",
+        "catalogLinks",
+        "Bracket",
+        "_InstanceName",
+        "Bracket.1",
+        "Pin",
+        "_InstanceName",
+        "Pin.2",
+        "Coincidence.3",
+        "_PartNumber",
+        "_Reps",
+    ]);
+    assert!(root.is_none());
+    assert_eq!(
+        instances,
+        vec![
+            ("Bracket.1".to_owned(), "Bracket".to_owned()),
+            ("Pin.2".to_owned(), "Pin".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn an_assembly_frame_wins_over_a_larger_instance_frame() {
+    let mut bytes = frame(&[
+        "catalogLinks",
+        "Bolt",
+        "_InstanceName",
+        "Bolt.1",
+        "_PartNumber",
+        "_Reps",
+        "Washer",
+        "_InstanceName",
+        "Washer.1",
+        "_Position",
+        "PRDREP",
+    ]);
+    bytes.extend(frame(&[
+        "ASMPRODUCT",
+        "Housing",
+        "Housing",
+        "_InstanceName",
+        "Housing.1",
+        "_PartNumber",
+    ]));
+    let structure = read(&bytes).expect("structure pool");
+    assert_eq!(structure.root_name.as_deref(), Some("Housing"));
+    assert_eq!(
+        structure
+            .instances
+            .iter()
+            .map(|instance| instance.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["Housing.1"]
+    );
+}
+
+#[test]
+fn an_empty_assembly_frame_does_not_read_another_instance_frame() {
+    let mut bytes = frame(&["ASMPRODUCT", "_InstanceName", "_PartNumber", "_Reps"]);
+    bytes.extend(frame(&[
+        "Bolt",
+        "_InstanceName",
+        "Bolt.1",
+        "_PartNumber",
+        "_Reps",
+    ]));
+    assert!(read(&bytes).is_none());
+}
+
+#[test]
+fn a_frame_without_a_product_marker_transfers_nothing() {
+    let bytes = frame(&["Point.1", "Format.2", "CONNECTOR", "CONNECTION", "Widget.4"]);
+    assert!(read(&bytes).is_none());
+}
+
+#[test]
+fn one_vocabulary_token_is_not_a_pool() {
+    assert!(read(&frame(&["Bracket", "_InstanceName", "Bracket.1"])).is_none());
+}
+
+#[test]
 fn the_files_own_storage_name_is_not_a_prototype_path() {
     let own_name = Some("Housing.CATProduct");
     let references = [
