@@ -18,6 +18,7 @@ mod fillet_tail;
 mod framed_end;
 mod hole_data;
 mod mark_word_guid;
+mod mirror_faces;
 pub(crate) mod mirror_stock;
 mod own_bytes;
 pub(crate) mod pattern;
@@ -7663,6 +7664,9 @@ pub(crate) fn mirrorsolid(r: &mut Reader<'_>) -> Res<V> {
         r.skip(lead);
         n.set("scope", list(u32s(r, 3)?));
         r.skip(MIRROR_SCOPE_TAIL);
+    }
+    if let Some(faces) = mirror_faces::face_list(r, &[0, 0, 1, 0, 0, 0, 1, 0, 0, 0])? {
+        n.set("faces", V::List(faces.into_iter().map(V::from).collect()));
     }
     let counted = r
         .pu16(r.p + MIRROR_BODY_BLOCK)
