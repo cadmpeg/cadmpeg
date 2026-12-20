@@ -191,12 +191,15 @@ pub(super) fn exact_align_operation(
     envelope: &crate::records::feature::align::DesignAlignEnvelope,
     class_types: &HashMap<u32, &SegmentType>,
 ) -> Option<DesignMoveOperation> {
-    let mut operation = move_face_transform(bytes, records, envelope.first_reference.value)?;
+    let mut operation = move_face_transform(bytes, records, envelope.first_reference.value, false)?;
     let start = usize::try_from(operation.form_offset)
         .ok()?
         .checked_sub(operation.relative_form_offset()?)?;
     if operation.form != direct_face::DesignMoveForm::Form4
-        || !rigid_transform_type_matches(bytes, start, class_types)
+        || !matches!(
+            rigid_transform_type_version(bytes, start, class_types),
+            Some(RIGID_TRANSFORM_TYPE_VERSION | RIGID_TRANSFORM_TYPE_VERSION_3)
+        )
     {
         return None;
     }
@@ -240,7 +243,7 @@ fn marked_move_transform(
     {
         return None;
     }
-    let mut operation = move_face_transform(bytes, records, transform_record_index)?;
+    let mut operation = move_face_transform(bytes, records, transform_record_index, true)?;
     operation.transform_reference_offset = Some(u64_from_index(start + marker));
     Some(operation)
 }
@@ -402,7 +405,7 @@ pub(super) fn exact_move_face_operation(
             conflicting_registration = Some((tag, *row));
             continue;
         }
-        let Some(next) = move_transform_at(bytes, frame_start, paired, transform) else {
+        let Some(next) = move_transform_at(bytes, frame_start, paired, transform, false) else {
             if let Some(row) =
                 registration.filter(|row| row.version == RIGID_TRANSFORM_TYPE_VERSION_3)
             {
@@ -494,6 +497,7 @@ fn move_face_transform(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
+    allow_partial_form_two: bool,
 ) -> Option<DesignMoveOperation> {
     let mut candidate = None;
     for (start, paired) in records.frames(record_index) {
@@ -501,7 +505,9 @@ fn move_face_transform(
         if View::u32_le_at(bytes, after_tag) != Some(record_index) {
             continue;
         }
-        let Some(next) = move_transform_at(bytes, start, paired, record_index) else {
+        let Some(next) =
+            move_transform_at(bytes, start, paired, record_index, allow_partial_form_two)
+        else {
             continue;
         };
         if candidate.replace(next).is_some() {
@@ -516,6 +522,7 @@ fn move_transform_at(
     start: usize,
     paired: usize,
     record_index: u32,
+    allow_partial_form_two: bool,
 ) -> Option<DesignMoveOperation> {
     use direct_face::{DesignMoveLeading, DesignMovePrefix, DesignMoveReference};
 
@@ -572,7 +579,10 @@ fn move_transform_at(
         matrix_omitted: false,
         leading,
     };
-    if form == direct_face::DesignMoveForm::Form2 && !prefix.full_references() {
+    if form == direct_face::DesignMoveForm::Form2
+        && !prefix.full_references()
+        && !allow_partial_form_two
+    {
         return None;
     }
     cursor = cursor.checked_add(4)?;
@@ -657,13 +667,14 @@ pub(super) fn move_transform_prefix_losses(
     operation: &DesignMoveOperation,
 ) -> Vec<LossNote> {
     let prefix_assumed = operation.prefix.as_ref().is_some_and(|prefix| {
-        prefix.leading.as_ref().is_some_and(|leading| {
-            leading.scalar.get() != 0.0
-                || leading
-                    .references
-                    .iter()
-                    .any(|reference| !matches!(reference, direct_face::DesignMoveReference::Null))
-        }) || prefix.codes != [0; 2] && !translation_direction_flag(scope, operation)
+        operation.form == direct_face::DesignMoveForm::Form2 && !prefix.full_references()
+            || prefix.leading.as_ref().is_some_and(|leading| {
+                leading.scalar.get() != 0.0
+                    || leading.references.iter().any(|reference| {
+                        !matches!(reference, direct_face::DesignMoveReference::Null)
+                    })
+            })
+            || prefix.codes != [0; 2] && !translation_direction_flag(scope, operation)
             || prefix
                 .references
                 .iter()
@@ -717,7 +728,7 @@ fn unique_move_transform<'a>(
             if View::u32_le_at(bytes, after_tag) != Some(*record_index) {
                 continue;
             }
-            let Some(next) = move_transform_at(bytes, start, paired, *record_index) else {
+            let Some(next) = move_transform_at(bytes, start, paired, *record_index, false) else {
                 continue;
             };
             if !rigid_transform_type_matches(bytes, start, class_types)
@@ -884,7 +895,7 @@ pub(super) fn exact_modify_operation(
     if references.first() != Some(&transform_record_index) {
         return None;
     }
-    let mut motion = move_face_transform(bytes, records, transform_record_index)?;
+    let mut motion = move_face_transform(bytes, records, transform_record_index, false)?;
     motion.transform_reference_offset = Some(u64_from_index(start + transform_at));
     Some(DesignModifyOperation {
         motion,
@@ -905,43 +916,62 @@ pub(crate) fn move_operation_links_hold(
             .and_then(move_face_prologue_form)
             .and_then(|form| {
                 Some((
-                    scope.byte_offset().checked_add(u64_from_index(form.transform_reference))?,
-                    scope.byte_offset().checked_add(u64_from_index(form.group_reference))?.checked_add(1)?,
+                    scope
+                        .byte_offset()
+                        .checked_add(u64_from_index(form.transform_reference))?,
+                    scope
+                        .byte_offset()
+                        .checked_add(u64_from_index(form.group_reference))?
+                        .checked_add(1)?,
                 ))
             });
         let transform_offset_valid = operation.transform_reference_offset.is_none_or(|offset| {
             if face {
                 face_offsets.is_some_and(|(expected, _)| offset == expected)
             } else {
-                [marked_move::TRANSFORM_REFERENCE, extended_move::TRANSFORM_REFERENCE]
-                    .into_iter()
-                    .any(|at| scope.byte_offset().checked_add(u64_from_index(at)) == Some(offset))
+                [
+                    marked_move::TRANSFORM_REFERENCE,
+                    extended_move::TRANSFORM_REFERENCE,
+                ]
+                .into_iter()
+                .any(|at| scope.byte_offset().checked_add(u64_from_index(at)) == Some(offset))
             }
         });
-        let marked_face_link = face && operation.transform_reference_offset.is_some() && transform_offset_valid;
+        let marked_face_link =
+            face && operation.transform_reference_offset.is_some() && transform_offset_valid;
         header.is_some_and(|header| {
             transform_offset_valid
                 && operation.face_group.as_ref().is_none_or(|group| {
                     face && face_offsets.is_some_and(|(_, expected)| group.offset == expected)
                 })
-                && (scope.reference_members().values().any(|index| *index == operation.transform_record_index)
+                && (scope
+                    .reference_members()
+                    .values()
+                    .any(|index| *index == operation.transform_record_index)
                     || marked_face_link)
                 && header.record_index == operation.transform_record_index
                 && (operation.form != direct_face::DesignMoveForm::Form4
-                    || operation.prefix.as_ref().is_some_and(|prefix| prefix.leading.is_some()))
+                    || operation
+                        .prefix
+                        .as_ref()
+                        .is_some_and(|prefix| prefix.leading.is_some()))
+                && (operation.form != direct_face::DesignMoveForm::Form2
+                    || operation.prefix.as_ref().is_some_and(|prefix| {
+                        prefix.full_references()
+                            || scope.kind() == scope::DesignFeatureKind::Move
+                                && operation.transform_reference_offset.is_some()
+                    }))
                 && operation.prefix.as_ref().is_none_or(|prefix| {
-                    (operation.form != direct_face::DesignMoveForm::Form2
-                        || prefix.full_references())
-                        && (!prefix.matrix_omitted
-                            || (operation.form == direct_face::DesignMoveForm::Form4
-                                || operation.form == direct_face::DesignMoveForm::Form5
-                                    && prefix.codes == [0; 2]
-                                    && prefix.leading.is_none()
-                                    && prefix.references.iter().all(|reference| {
-                                        matches!(reference, direct_face::DesignMoveReference::Null)
-                                    }))
-                                && operation.transform
-                                    == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY)
+                    !prefix.matrix_omitted
+                        || (operation.form == direct_face::DesignMoveForm::Form4
+                            || operation.form == direct_face::DesignMoveForm::Form5
+                                && prefix.codes == [0; 2]
+                                && prefix.leading.is_none()
+                                && prefix.references.iter().all(|reference| {
+                                    matches!(reference, direct_face::DesignMoveReference::Null)
+                                }))
+                            && operation.transform
+                                == crate::records::sketch_placement::SketchPlacementMatrix::IDENTITY
                 })
                 && operation.relative_form_offset().is_some_and(|offset| {
                     header.byte_offset.checked_add(u64_from_index(offset))
