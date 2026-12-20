@@ -296,3 +296,52 @@ fn refinement_stops_at_the_point_limit_and_states_the_departure() {
     assert!(traced.departure > target);
     ctx.finish_session().expect("session");
 }
+
+#[test]
+fn short_cubic_section_yields_to_chart_continuation() {
+    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+    let arena = DecodeArena::new();
+    let ctx = context(&arena);
+    let supports = tilted_planes(std::f64::consts::FRAC_PI_2);
+    let section = NurbsCurve::from_lanes(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        (0..4)
+            .map(|i| Point3::new(0.0, f64::from(i) / 3.0, 0.0))
+            .collect(),
+        None,
+        false,
+    )
+    .expect("section");
+    let ends = [Point3::new(0.0, -1.0, 0.0), Point3::new(0.0, 4.0, 0.0)];
+    let candidate = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(section));
+    assert!(crate::intersection::reaches_vertices(
+        &ctx,
+        &candidate,
+        Some([Point3::new(0.0, 0.25, 0.0), Point3::new(0.0, 0.75, 0.0)]),
+        TARGET_MM,
+    )
+    .expect("contained vertices"));
+    assert!(
+        !crate::intersection::reaches_vertices(&ctx, &candidate, Some(ends), TARGET_MM)
+            .expect("admission")
+    );
+    let coarse = line_chart(0.0);
+    let traced = refine(
+        &ctx,
+        [&supports[0], &supports[1]],
+        &coarse,
+        Some(ends),
+        TARGET_MM,
+        REACH_MM,
+    )
+    .expect("evaluation")
+    .expect("continuation");
+    assert!(traced.departure <= TARGET_MM);
+    let continued = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(traced.curve));
+    assert!(
+        crate::intersection::reaches_vertices(&ctx, &continued, Some(ends), TARGET_MM)
+            .expect("admission")
+    );
+    ctx.finish_session().expect("session");
+}

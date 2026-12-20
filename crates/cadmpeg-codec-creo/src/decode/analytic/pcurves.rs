@@ -386,6 +386,10 @@ fn map_two_chart_endpoint_sets(
         .curves
         .angular_two_chart_curve_ids
         .contains(&pcurve.curve_id)
+        && !scan
+            .curves
+            .legacy_compatible_angular_curve_ids
+            .contains(&pcurve.curve_id)
         && !crate::decode::sweep::surfaces::admit_angular_constraints(
             ctx,
             scan,

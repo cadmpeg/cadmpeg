@@ -430,6 +430,95 @@ fn triple(bytes: &mut Vec<u8>, tag: u8, values: [f64; 3]) {
     }
 }
 
+fn push_bilinear_sum_spline(bytes: &mut Vec<u8>, width: RefWidth, tolerance: f64) {
+    ident(bytes, "spline");
+    bytes.extend_from_slice(&[0x0b, 0x0f]);
+    ident(bytes, "sum_spl_sur");
+    integer(bytes, 0x04, 23_100, width);
+    for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+        ident(bytes, "straight");
+        triple(bytes, 0x13, [0.0; 3]);
+        triple(bytes, 0x14, direction);
+        bytes.extend_from_slice(&[0x0b, 0x0b]);
+    }
+    triple(bytes, 0x13, [0.0; 3]);
+    integer(bytes, 0x15, 0, width);
+    ident(bytes, "nubs");
+    for _ in 0..2 {
+        integer(bytes, 0x04, 1, width);
+    }
+    for _ in 0..4 {
+        integer(bytes, 0x15, 0, width);
+    }
+    for _ in 0..2 {
+        integer(bytes, 0x04, 2, width);
+    }
+    for _ in 0..2 {
+        for knot in [0.0, 1.0] {
+            double(bytes, knot);
+            integer(bytes, 0x04, 1, width);
+        }
+    }
+    for pole in [
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 0.0],
+    ] {
+        for coordinate in pole {
+            double(bytes, coordinate);
+        }
+    }
+    double(bytes, tolerance);
+    for _ in 0..6 {
+        integer(bytes, 0x04, 0, width);
+    }
+    bytes.extend_from_slice(&[0x0b, 0x10, 0x0b, 0x0b, 0x0b, 0x0b, 0x11]);
+}
+
+fn push_stub_spline(bytes: &mut Vec<u8>) {
+    ident(bytes, "spline");
+    bytes.extend_from_slice(&[0x0b, 0x0f]);
+    ident(bytes, "stub");
+    bytes.extend_from_slice(&[0x10, 0x11]);
+}
+
+fn push_ref_spline(bytes: &mut Vec<u8>, width: RefWidth, index: i64) {
+    ident(bytes, "spline");
+    bytes.push(0x0b);
+    bytes.push(0x0f);
+    ident(bytes, "ref");
+    integer(bytes, 0x04, index, width);
+    bytes.extend_from_slice(&[0x10, 0x11]);
+}
+
+fn push_solid_on_surface(bytes: &mut Vec<u8>, width: RefWidth, surface: i64) {
+    let face = surface + 1;
+    let shell = surface + 2;
+    let lump = surface + 3;
+    let body = surface + 4;
+    ident(bytes, "face");
+    for reference in [-1, -1, -1, -1, -1, shell, -1, surface] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+    ident(bytes, "shell");
+    for reference in [-1, -1, -1, -1, -1, face, -1, lump] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+    ident(bytes, "lump");
+    for reference in [-1, -1, -1, -1, shell, body] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+    ident(bytes, "body");
+    for reference in [-1, -1, -1, lump] {
+        integer(bytes, 0x0c, reference, width);
+    }
+    bytes.push(0x11);
+}
+
 #[test]
 fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
     let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
@@ -442,65 +531,8 @@ fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
     for width in [RefWidth::Four, RefWidth::Eight] {
         for tolerance in [0.0, 0.125] {
             let mut bytes = Vec::new();
-            ident(&mut bytes, "spline");
-            bytes.extend_from_slice(&[0x0b, 0x0f]);
-            ident(&mut bytes, "sum_spl_sur");
-            integer(&mut bytes, 0x04, 23_100, width);
-            for direction in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]] {
-                ident(&mut bytes, "straight");
-                triple(&mut bytes, 0x13, [0.0; 3]);
-                triple(&mut bytes, 0x14, direction);
-                bytes.extend_from_slice(&[0x0b, 0x0b]);
-            }
-            triple(&mut bytes, 0x13, [0.0; 3]);
-            integer(&mut bytes, 0x15, 0, width);
-            ident(&mut bytes, "nubs");
-            for _ in 0..2 {
-                integer(&mut bytes, 0x04, 1, width);
-            }
-            for _ in 0..4 {
-                integer(&mut bytes, 0x15, 0, width);
-            }
-            for _ in 0..2 {
-                integer(&mut bytes, 0x04, 2, width);
-            }
-            for _ in 0..2 {
-                for knot in [0.0, 1.0] {
-                    double(&mut bytes, knot);
-                    integer(&mut bytes, 0x04, 1, width);
-                }
-            }
-            for pole in [
-                [0.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [1.0, 0.0, 0.0],
-                [1.0, 1.0, 0.0],
-            ] {
-                for coordinate in pole {
-                    double(&mut bytes, coordinate);
-                }
-            }
-            double(&mut bytes, tolerance);
-            for _ in 0..6 {
-                integer(&mut bytes, 0x04, 0, width);
-            }
-            bytes.extend_from_slice(&[0x0b, 0x10, 0x0b, 0x0b, 0x0b, 0x0b, 0x11]);
-            ident(&mut bytes, "face");
-            for reference in [-1, -1, -1, -1, -1, 2, -1, 0] {
-                integer(&mut bytes, 0x0c, reference, width);
-            }
-            bytes.push(0x11);
-            for (name, references) in [
-                ("shell", &[-1, -1, -1, -1, -1, 1, -1, 3][..]),
-                ("lump", &[-1, -1, -1, -1, 2, 4][..]),
-                ("body", &[-1, -1, -1, 3][..]),
-            ] {
-                ident(&mut bytes, name);
-                for &reference in references {
-                    integer(&mut bytes, 0x0c, reference, width);
-                }
-                bytes.push(0x11);
-            }
+            push_bilinear_sum_spline(&mut bytes, width, tolerance);
+            push_solid_on_surface(&mut bytes, width, 0);
 
             let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), width).unwrap();
             let by_index = records
@@ -576,6 +608,99 @@ fn revision_sum_solved_cache_remains_a_nurbs_face_carrier() {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
             ));
         }
+    }
+}
+
+fn inspected_face(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    records: &[Record],
+    table: Option<&nurbs::toks::SubtypeTable>,
+) -> SurfaceGeometry {
+    let brep = ctx
+        .scratch(bytes.len(), |scratch| {
+            let format = crate::asm_format!("inventor");
+            match table {
+                Some(table) => crate::brep::inspect_with_source_table(
+                    scratch,
+                    records,
+                    bytes,
+                    (None, table),
+                    "stream",
+                    format,
+                ),
+                None => crate::brep::inspect_with_source(
+                    scratch, records, bytes, None, "stream", format,
+                ),
+            }
+        })
+        .expect("the inspection runs")
+        .expect("the inspection fits its allowance");
+    let [surface] = brep.surfaces.as_slice() else {
+        panic!("{} surfaces", brep.surfaces.len());
+    };
+    surface.geometry.clone()
+}
+
+fn is_nurbs(geometry: &SurfaceGeometry) -> bool {
+    matches!(
+        geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+    )
+}
+
+/// A face whose spline is only `{ref N}` takes definition `N` of the carrier
+/// stream. The same index in a slot-reordered live table, or in a live table
+/// that dropped the definition's record, names a different scope.
+#[test]
+fn a_subset_resolves_a_subtype_ref_against_the_stream_table() {
+    let asm_decode_arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &asm_decode_arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    )
+    .expect("test decode context");
+    for width in [RefWidth::Four, RefWidth::Eight] {
+        let mut bytes = Vec::new();
+        push_stub_spline(&mut bytes);
+        push_bilinear_sum_spline(&mut bytes, width, 0.125);
+        push_ref_spline(&mut bytes, width, 1);
+        push_solid_on_surface(&mut bytes, width, 2);
+        let records = crate::test_support::sab::frame(&bytes, 0, bytes.len(), width).unwrap();
+        assert_eq!(records.len(), 7, "{width:?}");
+        let stream = nurbs::toks::SubtypeTable::from_records(&records);
+        let reordered = [
+            records[1].clone(),
+            records[0].clone(),
+            records[2].clone(),
+            records[3].clone(),
+            records[4].clone(),
+            records[5].clone(),
+            records[6].clone(),
+        ];
+        let swapped = inspected_face(&ctx, &bytes, &reordered, None);
+        assert!(
+            !is_nurbs(&swapped),
+            "{width:?} slot order yielded {swapped:?}"
+        );
+        let solved = inspected_face(&ctx, &bytes, &reordered, Some(&stream));
+        assert!(
+            is_nurbs(&solved),
+            "{width:?} stream table yielded {solved:?}"
+        );
+        let mut dropped = records.clone();
+        dropped.remove(1);
+        let missing = inspected_face(&ctx, &bytes, &dropped, None);
+        assert!(
+            !is_nurbs(&missing),
+            "{width:?} dropped definition yielded {missing:?}"
+        );
+        let recovered = inspected_face(&ctx, &bytes, &dropped, Some(&stream));
+        assert!(
+            is_nurbs(&recovered),
+            "{width:?} stream table yielded {recovered:?}"
+        );
     }
 }
 

@@ -903,7 +903,7 @@ pub(crate) fn pointer_defined_surface_file(entity_type: i64, form: i64) -> Vec<u
         (196, 1) => "196,1,2,3,5;",
         (198, 0) => "198,1,3,4,1;",
         (198, 1) => "198,1,3,4,1,5;",
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     bytes.extend(parameter_card(
         parameters.as_bytes(),
@@ -937,7 +937,7 @@ pub(crate) fn pointer_defined_surface_with_reference(
         194 => format!("194,1,3,2,30,{reference_pointer};"),
         196 => format!("196,1,2,3,{reference_pointer};"),
         198 => format!("198,1,3,4,1,{reference_pointer};"),
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     owned_test_file(&[
         OwnedTestEntity {

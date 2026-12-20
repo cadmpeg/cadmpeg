@@ -6256,6 +6256,24 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       ]
     },
     {
+      "description": "Revision-integer skinned spline surface.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "revision_skin"
+        },
+        "construction": {
+          "description": "Complete native revision-integer skin graph.",
+          "$ref": "#/$defs/RevisionSkinConstruction"
+        }
+      },
+      "required": [
+        "kind",
+        "construction"
+      ]
+    },
+    {
       "description": "Native surface defined by recursive law formulas.",
       "type": "object",
       "properties": {
@@ -7571,6 +7589,208 @@ Each type below is given by the JSON Schema of its wire form, generated from the
     "discontinuities",
     "tail_flag",
     "tail_extensions"
+  ]
+}
+```
+
+### `RevisionSkinConstruction`
+
+```json
+{
+  "description": "Revision-integer `skin_spl_sur` construction.\n\nWhen a member curve is an ellipse and both endpoints are present, the\nendpoints are that ellipse's radian interval: parameter 0 is the major-axis\nend, and the positive sense is the cross product of the ellipse normal and\nthe major axis. The interval selects an arc of the ellipse. It is not the\nparameter of the member NURBS curve. Two such arcs, in section order, are\nthe ruled blend of those arcs. At blend parameter `v` in `[0, 1]`, the\npoint is `(1-v)` times the point at the same fraction of the first arc\nplus `v` times the point at that fraction of the second arc. The solved\nNURBS cache approximates that blend within the cache fit tolerance. The\nface carrier is the cache.\n\nThe three booleans are not the pre-revision surface enums. The five\nsection doubles, the section vector, the section double, and the optional\nmember vector are retained as stored. They are not lengths, not the arc\nendpoints, and not inputs of the blend.",
+  "type": "object",
+  "properties": {
+    "revision": {
+      "description": "Serializer revision integer.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "flags": {
+      "description": "Three booleans following the revision integer.",
+      "type": "array",
+      "items": {
+        "type": "boolean"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "entries": {
+      "description": "Sections, in stream order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RevisionSkinEntry"
+      }
+    },
+    "closing": {
+      "description": "Integer serialized after the sections.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "cache": {
+      "description": "Shared revision-gated surface tail, solved-cache form.",
+      "$ref": "#/$defs/RevisionCacheForm_RevisionSurfaceParameterization"
+    },
+    "discontinuities": {
+      "description": "Six discontinuity arrays from the shared tail.",
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "minItems": 6,
+      "maxItems": 6
+    },
+    "tail_flag": {
+      "description": "Boolean terminating the shared tail.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "revision",
+    "flags",
+    "entries",
+    "closing",
+    "cache",
+    "discontinuities",
+    "tail_flag"
+  ]
+}
+```
+
+### `RevisionSkinEntry`
+
+```json
+{
+  "description": "One section of a revision-integer `skin_spl_sur` record.",
+  "type": "object",
+  "properties": {
+    "scalars": {
+      "description": "Five raw doubles at the start of the section. Retained as stored.\nNot arc endpoints and not inputs of the ruled blend.",
+      "type": "array",
+      "items": {
+        "type": "number",
+        "format": "double"
+      },
+      "minItems": 5,
+      "maxItems": 5
+    },
+    "members": {
+      "description": "Profile members, in stream order.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/RevisionSkinMember"
+      }
+    },
+    "path": {
+      "description": "Path curve, absent for `null_curve`.",
+      "$ref": "#/$defs/CurveId"
+    },
+    "path_endpoints": {
+      "description": "Optional endpoints of `path`. Both absent when the path is null.",
+      "type": "array",
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "auxiliaries": {
+      "description": "Auxiliary curves after the path.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CurveId"
+      }
+    },
+    "flag": {
+      "description": "Integer serialized after the auxiliary curves.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "vector": {
+      "description": "Vector serialized after the flag. Retained as stored. Not a length and\nnot an input of the ruled blend.",
+      "$ref": "#/$defs/Vector3"
+    },
+    "scalar": {
+      "description": "Double serialized after the vector. Retained as stored. Not a length\nand not an input of the ruled blend.",
+      "type": "number",
+      "format": "double"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "scalars",
+    "members",
+    "path_endpoints",
+    "auxiliaries",
+    "flag",
+    "vector",
+    "scalar"
+  ]
+}
+```
+
+### `RevisionSkinMember`
+
+```json
+{
+  "description": "One profile member of a revision-integer `skin_spl_sur` section.",
+  "type": "object",
+  "properties": {
+    "type_code": {
+      "description": "Native member type integer.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "curve": {
+      "description": "Profile curve.",
+      "$ref": "#/$defs/CurveId"
+    },
+    "endpoints": {
+      "description": "Radian interval of an elliptical profile when both values are present.\nParameter 0 is the major-axis end. The positive sense is the cross\nproduct of the ellipse normal and the major axis. The interval is not\nthe parameter of the member NURBS curve.",
+      "type": "array",
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ],
+        "format": "double"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "first_flag": {
+      "description": "Boolean serialized after the null pcurve sentinel.",
+      "type": "boolean"
+    },
+    "asm_extension": {
+      "description": "ASM integer, present only when the stream save format carries it.",
+      "type": "integer",
+      "format": "int64"
+    },
+    "subdata": {
+      "description": "Revision constraint subdata.",
+      "$ref": "#/$defs/LoftSubdata"
+    },
+    "vector": {
+      "description": "Optional vector selected by a boolean. Retained as stored. Not an\ninput of the ruled blend.",
+      "$ref": "#/$defs/Vector3"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "type_code",
+    "curve",
+    "endpoints",
+    "first_flag",
+    "subdata"
   ]
 }
 ```

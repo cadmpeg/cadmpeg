@@ -2591,10 +2591,14 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "in"
           }
         }
       ],
@@ -2841,24 +2845,12 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.record-extensions-unprojected",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the extended entity base stores an integer in 45 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
         "severity": "warning"
       },
       {
@@ -2894,7 +2886,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       }
     ],
@@ -3357,7 +3349,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e676c89d0a3fb8ac355eb856b802c4cc871c89a13187733d74678a9c3a0ce9b4",
+    "content_digest": "4e967502b36649b7105b25e10754b620374f07c9e62564ee10bd54bfb2ddfa93",
     "decode_digest": "2601c128d7c1ce4c9e98125766216f27a1301960bb8f235d1831b92769ed246d",
     "file_digests": {},
     "retained_records": {},

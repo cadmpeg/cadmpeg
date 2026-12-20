@@ -4,9 +4,27 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::thread::ThreadId;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::WorkerPool;
+
+/// Generous ceiling when polling for asynchronous watchdog/worker exit under
+/// loaded CI runners; fast runs finish as soon as the condition holds.
+const IDLE_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if pred() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(IDLE_POLL_INTERVAL);
+    }
+}
 
 /// A pool of `threads` workers that stay while the test runs.
 fn pool(threads: usize) -> WorkerPool {
@@ -182,8 +200,11 @@ fn idle_workers_end_and_calls_start_them_again() {
         ran.into_inner()
     };
     assert_eq!(runs(&pool), 3);
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(super::lock(&pool.shared.queue).live, 0);
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers() == 0),
+        "expected idle workers to exit, still live: {}",
+        pool.live_workers()
+    );
     assert_eq!(runs(&pool), 3);
 }
 
@@ -202,9 +223,6 @@ fn nested_join_starts_workers_for_all_pending_offers() {
             warmup.wait();
         },
     );
-    while super::lock(&pool.shared.queue).idle < 2 {
-        std::thread::yield_now();
-    }
     let arrived = Mutex::new(0usize);
     let ready = std::sync::Condvar::new();
     let rendezvous = || {
@@ -234,9 +252,6 @@ fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
             warmup.wait();
         },
     );
-    while super::lock(&pool.shared.queue).idle < 4 {
-        std::thread::yield_now();
-    }
     let single = Barrier::new(2);
     pool.join(
         1,
@@ -247,7 +262,7 @@ fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
             single.wait();
         },
     );
-    assert_eq!(super::lock(&pool.shared.queue).live, 4);
+    assert_eq!(pool.live_workers(), 4);
 
     let runs = AtomicUsize::new(0);
     for _ in 0..50 {
@@ -260,7 +275,7 @@ fn bounded_wakeups_and_saturated_nested_joins_finish_without_hang() {
         pool.join(6, &outer, outer);
     }
     assert!(runs.into_inner() >= 50);
-    assert!(super::lock(&pool.shared.queue).live <= 4);
+    assert!(pool.live_workers() <= 4);
 }
 
 #[test]
@@ -284,18 +299,199 @@ fn worker_pool_idle_cleanup_runs_and_warm_core_bounded() {
             barrier.wait();
         },
     );
-    let deadline = std::time::Instant::now() + Duration::from_millis(200);
-    while CLEANUPS.load(Ordering::Relaxed) == before && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    // Wait briefly past stage-1 idle exit (20 ms) so excess workers drop.
-    std::thread::sleep(Duration::from_millis(30));
-    assert!(CLEANUPS.load(Ordering::Relaxed) > before);
-    assert!(super::lock(&pool.shared.queue).live <= super::WARM_CORE_WORKERS);
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers()
+            <= super::WARM_CORE_WORKERS),
+        "expected excess workers to drop to at most {}, still live: {}",
+        super::WARM_CORE_WORKERS,
+        pool.live_workers()
+    );
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers() == 0),
+        "expected idle workers to exit, still live: {}",
+        pool.live_workers()
+    );
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || CLEANUPS.load(Ordering::Relaxed)
+            >= before + 8),
+        "expected idle cleanup to run on exiting workers (before={before}, after={})",
+        CLEANUPS.load(Ordering::Relaxed)
+    );
+}
 
-    let exit_deadline = std::time::Instant::now() + Duration::from_millis(500);
-    while super::lock(&pool.shared.queue).live > 0 && std::time::Instant::now() < exit_deadline {
+#[test]
+fn spurious_notify_does_not_reset_idle_exit_deadline() {
+    let pool = WorkerPool::new(2, Duration::from_millis(50));
+    let barrier = Barrier::new(3);
+    pool.join(
+        2,
+        &|| {
+            barrier.wait();
+        },
+        || {
+            barrier.wait();
+        },
+    );
+    let deadline = Instant::now() + IDLE_WAIT_TIMEOUT;
+    while pool.live_workers() > 0 && Instant::now() < deadline {
+        {
+            let _inner = super::lock(&pool.shared.inner);
+            pool.shared.notify.notify_all();
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(super::lock(&pool.shared.queue).live, 0);
+    assert_eq!(pool.live_workers(), 0);
+}
+
+#[test]
+fn saturated_workers_do_not_block_non_pool_thread_nested_join() {
+    let pool = pool(2);
+    let gate = (Mutex::new((0usize, false)), std::sync::Condvar::new());
+
+    std::thread::scope(|scope| {
+        let task = || {
+            let (lock, cvar) = &gate;
+            let mut state = lock.lock().unwrap();
+            state.0 += 1;
+            cvar.notify_all();
+            drop(cvar.wait_while(state, |state| !state.1).unwrap());
+        };
+        pool.join(2, &task, || {
+            let (lock, cvar) = &gate;
+            let state = lock.lock().unwrap();
+            let (state, _) = cvar
+                .wait_timeout_while(state, Duration::from_secs(5), |state| state.0 < 2)
+                .unwrap();
+            assert_eq!(state.0, 2);
+            drop(state);
+            assert_eq!(pool.free_workers(), 0);
+
+            // A non-pool OS thread calling join while every worker is busy
+            // must take the zero-permit fast path immediately instead of
+            // blocking behind the busy workers on a scope latch.
+            let start = Instant::now();
+            let value = scope
+                .spawn(|| {
+                    let helper_ran = AtomicUsize::new(0);
+                    let got = pool.join(
+                        2,
+                        &|| {
+                            helper_ran.fetch_add(1, Ordering::SeqCst);
+                        },
+                        || 42usize,
+                    );
+                    assert_eq!(helper_ran.load(Ordering::SeqCst), 0);
+                    got
+                })
+                .join()
+                .unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(value, 42);
+            assert!(
+                elapsed < Duration::from_millis(500),
+                "non-pool join blocked behind busy workers for {elapsed:?}"
+            );
+
+            let mut state = lock.lock().unwrap();
+            state.1 = true;
+            cvar.notify_all();
+        });
+    });
+    assert_eq!(pool.free_workers(), 2);
+}
+
+#[test]
+fn permits_return_after_normal_completion_and_panics() {
+    let pool = pool(3);
+    assert_eq!(pool.free_workers(), 3);
+
+    // Normal completion, including nested saturation taking the fast path.
+    let enter = Barrier::new(4);
+    let leave = Barrier::new(4);
+    let helper_ran = AtomicUsize::new(0);
+    let task = || {
+        enter.wait();
+        assert_eq!(pool.free_workers(), 0);
+        let got = pool.join(
+            3,
+            &|| {
+                helper_ran.fetch_add(1, Ordering::SeqCst);
+            },
+            || 7usize,
+        );
+        assert_eq!(got, 7);
+        leave.wait();
+    };
+    pool.join(3, &task, task);
+    assert_eq!(helper_ran.load(Ordering::SeqCst), 0);
+    assert_eq!(pool.free_workers(), 3);
+
+    // Panicking helper.
+    let barrier = Barrier::new(2);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pool.join(
+            1,
+            &|| {
+                barrier.wait();
+                panic!("helper boom");
+            },
+            || barrier.wait(),
+        );
+    }));
+    assert!(caught.is_err());
+    assert_eq!(pool.free_workers(), 3);
+
+    // Panicking caller while helpers are running.
+    let barrier = Barrier::new(3);
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        pool.join(
+            2,
+            &|| {
+                barrier.wait();
+                std::thread::sleep(Duration::from_millis(15));
+            },
+            || {
+                barrier.wait();
+                panic!("caller boom");
+            },
+        );
+    }));
+    assert!(caught.is_err());
+    assert_eq!(pool.free_workers(), 3);
+}
+
+#[test]
+fn active_calls_during_idle_window_keep_pool_alive_without_waking_waiter() {
+    let pool = WorkerPool::new(2, Duration::from_millis(120));
+    let barrier = Barrier::new(3);
+    pool.join(
+        2,
+        &|| {
+            barrier.wait();
+        },
+        || {
+            barrier.wait();
+        },
+    );
+    // Keep calling into the pool every 40ms across more than the 120ms idle window.
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(40));
+        let barrier = Barrier::new(3);
+        pool.join(
+            2,
+            &|| {
+                barrier.wait();
+            },
+            || {
+                barrier.wait();
+            },
+        );
+        assert_eq!(pool.live_workers(), 2);
+        assert_eq!(pool.free_workers(), 2);
+    }
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers() == 0),
+        "expected idle workers to exit after calls stopped, still live: {}",
+        pool.live_workers()
+    );
 }

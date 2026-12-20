@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::swept::{
     Helix, HelixLaw, HelixShape, HelixStart, HelixTaper, SpineLimits,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Hand, NativeOptions, SheetOutput, SolidOutput, Thickness,
+    BodyForm, Boolean, Hand, NativeOptions, PathRef, SheetOutput, SolidOutput, Solidify, Thickness,
 };
 use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
@@ -116,9 +116,7 @@ pub(super) fn knit(mut reader: Reader<'_>) -> FeatureOperation {
 
 pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
     reader.unread("the conditions of a patch at its boundary");
-    let stored = reader.context.read.edges(reader.record);
-    let curve = stored
-        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+    let curve = edge_boundary(&mut reader)
         .unwrap_or_else(|| reader.unread_picks("the boundary of a patch"));
     FeatureOperation::Patch(Box::new(Patch {
         bounds: PatchBounds::Loops {
@@ -135,6 +133,59 @@ pub(super) fn patch(mut reader: Reader<'_>) -> FeatureOperation {
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// A planar surface: the plane through its boundary, a new sheet body. The
+/// faces its record names order their features before it. Its boundary is the
+/// edge selections of its interval, else the two defining component paths that
+/// the interval stores, which no stored result tests.
+pub(super) fn planar(mut reader: Reader<'_>) -> FeatureOperation {
+    super::native_parents(reader.context, reader.feature, reader.record);
+    let curve = planar_boundary(&mut reader)
+        .unwrap_or_else(|| reader.unread_picks("the boundary of a planar surface"));
+    FeatureOperation::Patch(Box::new(Patch {
+        bounds: PatchBounds::Loops {
+            outer: vec![PatchEdge {
+                curve,
+                condition: None,
+            }],
+            inner: Vec::new(),
+        },
+        passing: None,
+        planar: Some(Dimension::Literal(true)),
+        simplified: None,
+        output: SheetOutput {
+            solid: Some(Solidify::Sheet),
+            boolean: Some(Boolean::NewBody),
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// The boundary that the edge selections of `reader`'s record state.
+fn edge_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
+    reader
+        .context
+        .read
+        .edges(reader.record)
+        .and_then(|stored| reader.edges(&stored.edges, &stored.native))
+}
+
+/// The boundary of a planar surface: the edge selections its record states,
+/// else the two defining component paths of its interval, which the decoder
+/// charges because no stored result tests that pair.
+fn planar_boundary(reader: &mut Reader<'_>) -> Option<PathRef> {
+    if let Some(boundary) = edge_boundary(reader) {
+        return Some(boundary);
+    }
+    let stored = reader.context.read.faces(reader.record);
+    if stored.len() != 2 {
+        return None;
+    }
+    let boundary = reader.faces(&stored)?;
+    reader.out.planar_boundaries.push(reader.feature.id.clone());
+    Some(boundary)
 }
 
 pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
@@ -162,7 +213,7 @@ pub(super) fn curve(mut reader: Reader<'_>) -> FeatureOperation {
 }
 
 /// A helix: its pitch `D4` and its turns `D5`, or the height `D3` and the
-/// turns of a record without a pitch, and its start angle `D7`.
+/// turns of a record without `D4`, and its start angle `D7`.
 fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
     let fit = reader
         .context
@@ -171,10 +222,19 @@ fn helix(reader: &mut Reader<'_>) -> CurveDefinition {
         .helix_fits
         .get(&reader.record.id)
         .and_then(|fit| fitted_frame(fit).map(|frame| (fit.clone(), frame)));
+    let stated_pitch = reader.record.parameters.contains_key("D4");
+    let renamed = reader
+        .record
+        .parameters
+        .keys()
+        .any(|name| !crate::history::parameters::numbered_dimension(name.as_str()));
+    if !stated_pitch && renamed {
+        reader.unread("a renamed dimension of a helix");
+    }
     let pitch = reader
         .named_size("D4", &LENGTH, PositiveLength::new)
         .or_else(|| {
-            let (fit, _) = fit.as_ref()?;
+            let (fit, _) = fit.as_ref().filter(|_| stated_pitch)?;
             reader.inferred(
                 "definition.operation.value.definition.value.shape.value.law.value.pitch",
             );

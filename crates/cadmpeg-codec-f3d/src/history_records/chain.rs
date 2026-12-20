@@ -212,6 +212,104 @@ impl<'a> HeldTopologies<'a> {
     }
 }
 
+/// Two-state oldest-first sliding window over a history's transitions.
+/// Holds at most two materialized topologies without populating `StateCache`.
+pub(crate) struct SlidingTopologies<'h> {
+    history: &'h AsmHistory,
+    order: Vec<usize>,
+    pos_of: FastMap<usize, usize>,
+    ptr_of: FastMap<usize, usize>,
+    validity: Vec<bool>,
+    prev: Option<(usize, AsmHistoricalTopology)>,
+    curr: Option<(usize, AsmHistoricalTopology)>,
+}
+
+impl<'h> SlidingTopologies<'h> {
+    pub(crate) fn new(history: &'h AsmHistory) -> Option<Self> {
+        let order = history.states_oldest_first()?;
+        let mut pos_of = FastMap::with_capacity_and_hasher(order.len(), FastBuildHasher::default());
+        let mut ptr_of = FastMap::with_capacity_and_hasher(order.len(), FastBuildHasher::default());
+        for (pos, &state_idx) in order.iter().enumerate() {
+            pos_of.insert(state_idx, pos);
+            ptr_of.insert(
+                std::ptr::from_ref(&history.states[state_idx]).addr(),
+                state_idx,
+            );
+        }
+        let newest_first = history.bound_chain_newest_first()?;
+        let validity = history.transition_validity(newest_first).to_vec();
+        Some(Self {
+            history,
+            order,
+            pos_of,
+            ptr_of,
+            validity,
+            prev: None,
+            curr: None,
+        })
+    }
+
+    pub(crate) fn position_of(&self, state: &AsmDeltaState) -> Option<usize> {
+        let state_idx = *self.ptr_of.get(&std::ptr::from_ref(state).addr())?;
+        self.pos_of.get(&state_idx).copied()
+    }
+
+    /// Materialize the adjacent `(before, after)` state pair, reusing the
+    /// sliding window when queries advance oldest-first.
+    pub(crate) fn pair(
+        &mut self,
+        before: &AsmDeltaState,
+        after: &AsmDeltaState,
+    ) -> Option<(
+        Option<&AsmHistoricalTopology>,
+        Option<&AsmHistoricalTopology>,
+    )> {
+        let before_idx = *self.ptr_of.get(&std::ptr::from_ref(before).addr())?;
+        let after_idx = *self.ptr_of.get(&std::ptr::from_ref(after).addr())?;
+        let before_pos = *self.pos_of.get(&before_idx)?;
+        let after_pos = *self.pos_of.get(&after_idx)?;
+        if after_pos != before_pos.checked_add(1)? {
+            return None;
+        }
+        if self.validity.get(before_idx) != Some(&true)
+            || self.validity.get(after_idx) != Some(&true)
+        {
+            return None;
+        }
+        let hit = self.prev.as_ref().is_some_and(|(p, _)| *p == before_pos)
+            && self.curr.as_ref().is_some_and(|(p, _)| *p == after_pos);
+        if !hit {
+            let (mut pos, mut topo) = match self.curr.take() {
+                Some((curr_pos, curr_topo)) if curr_pos <= before_pos => (curr_pos + 1, curr_topo),
+                _ => {
+                    self.prev = None;
+                    (0, AsmHistoricalTopology::default())
+                }
+            };
+            while pos <= before_pos {
+                let state_idx = self.order[pos];
+                let transition = self.history.states.get(state_idx)?.transition.as_ref()?;
+                transition.apply_topology_sorted(&mut topo).ok()?;
+                pos += 1;
+            }
+            let mut next = topo.clone();
+            let after_transition = self.history.states.get(after_idx)?.transition.as_ref()?;
+            after_transition.apply_topology_sorted(&mut next).ok()?;
+            self.prev = Some((before_pos, topo));
+            self.curr = Some((after_pos, next));
+        }
+        let retained_only = self.history.topology_scope == AsmTopologyScope::Retained;
+        Some((
+            self.prev
+                .as_ref()
+                .and_then(|(_, topo)| (!retained_only || topo.has_retained_rows()).then_some(topo)),
+            self.curr
+                .as_ref()
+                .and_then(|(_, topo)| (!retained_only || topo.has_retained_rows()).then_some(topo)),
+        ))
+    }
+}
+
 fn strictly_sorted(keys: impl IntoIterator<Item = i64>) -> bool {
     let mut previous = None;
     for key in keys {
@@ -2202,7 +2300,7 @@ impl AsmHistory {
     /// revisions of the same slot still need the decoded records.
     pub(crate) fn compact_record_archive(&mut self) {
         if let Some(cached) = self.materialized.record_archive.take() {
-            self.materialized.tail_records = Some(compact(cached.archive));
+            self.materialized.tail_records = Some(compact(&cached.archive));
         }
     }
 

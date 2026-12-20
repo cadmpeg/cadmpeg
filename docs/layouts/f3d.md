@@ -534,7 +534,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 11 B
 
-This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 4, 5 or 6.
+This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -1059,6 +1059,32 @@ Parsed by:
 | 84 | 4 | `first_control_word` | `u32` | little | spec | `+84: u32 2` · value `2` |
 | 88 | 5 | `zero_run_5_at_88` | `bytes[5]` | little | spec | Every byte that the form does not name is zero |
 | 93 | 4 | `second_control_word` | `u32` | little | spec | `+93: u32 3` · value `3` |
+
+## `fillet_set_weighted_offsets`
+
+Spec §3.1 · layout: byte offsets · size: 107 B
+
+Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/fillet_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A fillet set is one indexed record |
+| 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
+| 21 | 1 | `form_marker` | `u8` | little | spec | `+21: u8 1` · value `1` |
+| 22 | 1 | `distance_reversal` | `u8` | little | spec | `+22: u8 distance reversal` |
+| 23 | 3 | `zero_run_3_at_23` | `bytes[3]` | little | spec | Every byte that the form does not name is zero |
+| 26 | 1 | `flag` | `u8` | little | spec | `+26: u8 flag` |
+| 27 | 2 | `zero_run_2_at_27` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
+| 29 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+29: edge-group reference` |
+| 40 | 1 | `zero_run_1_at_40` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
+| 41 | 11 | `offset_one_owner_reference` | `bytes[11]` | little | spec | `+41: EdgeOffset1 owner reference` |
+| 52 | 11 | `offset_two_owner_reference` | `bytes[11]` | little | spec | `+52: EdgeOffset2 owner reference` |
+| 63 | 29 | `zero_run_29_at_63` | `bytes[29]` | little | spec | Every byte that the form does not name is zero |
+| 92 | 11 | `tangency_weight_owner_reference` | `bytes[11]` | little | spec | `+92: TangencyWeight owner reference` |
+| 103 | 4 | `zero_run_4_at_103` | `bytes[4]` | little | spec | Every byte that the form does not name is zero |
 
 ## `fillet_set_variable`
 
@@ -8202,6 +8228,26 @@ Parsed by:
 Unstated regions:
 
 - `11..25` (14 B): The bytes before the occurrence-step reference are zero.
+
+## `new_component_group_prefix_flagged`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+The prefix ends after the local occurrence-step reference; the group continues.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/new_component.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A flagged group has nine zero bytes after its indexed header |
+| 20 | 1 | `extension_flag` | `u8` | little | spec | `u8 1` at offset 20 · value `1` |
+| 29 | 11 | `step_reference` | `bytes[11]` | little | spec | the marked step reference, which starts at offset 29 |
+
+Unstated regions:
+
+- `11..20` (9 B): Nine zero bytes follow the indexed header.
+- `21..29` (8 B): Eight zero bytes follow the extension flag.
 
 ## `derived_instance_relation_310_57`
 
@@ -16162,6 +16208,17 @@ Record 45.
 | 87 | 4 | `zero_e` | `bytes[4]` | little | spec | `base_feature_visual_analyses` · value `[0, 0, 0, 0]` |
 | 91 | 18 | `key_repeat` | `bytes[18]` | little | spec | `base_feature_visual_analyses` · value `[14, 0, 0, 0, 86, 105, 115, 117, 97, 108, 65, 110, 97, 108, 121, 115, 101, 115]` |
 | 109 | 5 | `zero_f` | `bytes[5]` | little | spec | `base_feature_visual_analyses` · value `[0, 0, 0, 0, 0]` |
+
+## `unit_record_prefix`
+
+Spec §Records of a Base Feature design · layout: byte offsets · size: 21 B
+
+The fixed start of a unit-system record and of a ModelingLength or ModelingMass entry; the LP-ASCII key follows at offset 21.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | **Unit systems.** |
+| 11 | 10 | `zero` | `bytes[10]` | little | spec | **Unit systems.** · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `base_feature_unit_system_root`
 

@@ -178,7 +178,7 @@ fn the_start_is_the_plane_an_offset_from_it_or_faces() {
         TravelStart::Offset(1.0)
     );
     let TravelEnd::Faces { group, offset: at } = faces(90, 1.0) else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(
         start(DesignExtrudeStart::FromFace, &[along, offset], &selected),

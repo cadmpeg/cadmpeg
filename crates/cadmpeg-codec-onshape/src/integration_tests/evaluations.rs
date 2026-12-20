@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+use crate::test_support::{
+    fixture,
+    review::{decode, members},
+};
+use cadmpeg_core::json;
+use cadmpeg_core::serde_erase::json;
+
+fn bundle(states: &[serde_json::Value]) -> Vec<u8> {
+    bundle_of("hole", states)
+}
+
+fn bundle_of(name: &str, states: &[serde_json::Value]) -> Vec<u8> {
+    members(&fixture(name), |members| {
+        members.insert(
+            "partstudios/studio/bodydetails/index.json".into(),
+            json::to_vec(&(0..states.len()).collect::<Vec<_>>()).unwrap(),
+        );
+        for (index, state) in states.iter().enumerate() {
+            members.insert(
+                format!("partstudios/studio/bodydetails/{index}.json"),
+                json::to_vec(
+                    &json!({"microversionId":{"theId":"synthetic-microversion"},"bodies":state}),
+                )
+                .unwrap(),
+            );
+        }
+    })
+}
+
+fn body(z: f64) -> serde_json::Value {
+    json!([{"id":"plate","faces":[{"id":"entry","orientation":true,"surface":{"type":"PLANE","origin":[0.0,0.0,z],"normal":[0.0,0.0,1.0]}}],"vertices":[{"id":"a","point":[0.0,0.0,z]},{"id":"b","point":[0.01,0.0,z]}],"edges":[{"id":"side","vertices":["a","b"],"curve":{"type":"LINE","origin":[0.0,0.0,z],"direction":[1.0,0.0,0.0]}}]}])
+}
+
+#[test]
+fn hole_input_evaluation_holds_extrude_body_and_carriers() {
+    let result = decode(&bundle(&[json!([]), json!([]), body(0.002), body(0.002)]));
+    let evaluations = &result.ir().design.evaluations;
+    let state = &evaluations
+        .iter()
+        .map(|evaluation| &evaluation.content.as_ref().unwrap().delta)
+        .find(|state| !state.records.bodies.is_empty())
+        .unwrap();
+    assert_eq!(state.records.bodies.len(), 1);
+    assert_eq!(state.records.faces.len(), 1);
+    assert_eq!(state.records.edges.len(), 1);
+    assert!(state.records.edges[0].ends.is_some());
+    assert_eq!(state.records.vertices.len(), 2);
+    assert_eq!(state.records.surfaces.len(), 1);
+    assert_eq!(state.records.curves.len(), 1);
+    assert_eq!(state.owners.len(), 1);
+    assert_eq!(state.records.faces[0].shell, state.records.shells[0].id);
+    assert_eq!(state.records.regions[0].body, state.records.bodies[0].id);
+    let positions: Vec<_> = evaluations
+        .iter()
+        .map(|evaluation| json::to_value(&evaluation.of).unwrap())
+        .collect();
+    for (i, position) in positions.iter().enumerate() {
+        assert!(!positions[..i].contains(position), "{position}");
+    }
+}
+
+#[test]
+fn empty_rollback_is_a_stored_empty_evaluation() {
+    let result = decode(&bundle(&[json!([])]));
+    let evaluation = &result.ir().design.evaluations[0];
+    assert!(matches!(
+        evaluation.content.as_ref().unwrap().base,
+        cadmpeg_ir::design::evaluation::StateBase::Empty
+    ));
+    assert!(evaluation
+        .content
+        .as_ref()
+        .unwrap()
+        .delta
+        .records
+        .bodies
+        .is_empty());
+}
+
+#[test]
+fn rollback_evaluations_are_deterministic_and_distinct() {
+    let bytes = bundle(&[json!([]), json!([]), body(0.002), body(0.004)]);
+    let first = decode(&bytes);
+    let states = &first.ir().design.evaluations;
+    for (i, state) in states.iter().enumerate() {
+        assert!(states[..i].iter().all(|earlier| earlier.id != state.id));
+    }
+    assert_eq!(states, &decode(&bytes).ir().design.evaluations);
+}
+
+#[test]
+fn later_rollback_state_shares_unchanged_records_with_its_base() {
+    let result = decode(&bundle_of(
+        "hole-forms",
+        &[
+            json!([]),
+            json!([]),
+            body(0.002),
+            body(0.002),
+            body(0.002),
+            body(0.004),
+        ],
+    ));
+    let states = &result.ir().design.evaluations;
+    let content = |i: usize| states[i].content.as_ref().unwrap();
+    let base = |i: usize| json::to_value(&content(i).base).unwrap();
+    assert_eq!(states.len(), 4);
+    assert_eq!(base(0), json!({"kind":"empty"}));
+    for i in 1..states.len() {
+        assert_eq!(
+            base(i),
+            json!({"kind":"evaluation","value":states[i - 1].id.as_str()})
+        );
+    }
+    let first = &content(1).delta.records;
+    assert_eq!(first.bodies.len(), 1);
+    assert_eq!(first.faces.len(), 1);
+    let unchanged = &content(2).delta;
+    assert!(unchanged.records.bodies.is_empty());
+    assert!(unchanged.records.faces.is_empty());
+    assert!(unchanged.records.surfaces.is_empty());
+    assert!(unchanged.removed.is_empty());
+    assert!(unchanged.owners.is_empty());
+    let moved = &content(3).delta.records;
+    assert!(moved.bodies.is_empty());
+    assert!(moved.faces.is_empty());
+    assert_eq!(moved.surfaces.len(), 1);
+    assert_eq!(moved.points.len(), 2);
+    assert!(content(3).delta.removed.is_empty());
+}
+
+#[test]
+fn rollback_carriers_report_each_assumption_once() {
+    let mut state = body(0.002);
+    state[0]["faces"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"bore","surface":{"type":"CYLINDER","origin":[0.0,0.0,0.0],"axis":[0.0,0.0,1.0],"radius":0.001}}));
+    let result = decode(&bundle(&[json!([]), json!([]), state.clone(), state]));
+    let codes: Vec<String> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.to_string())
+        .filter(|code| code.ends_with("-assumed") && code.contains("evaluation"))
+        .collect();
+    for code in [
+        "onshape/history.evaluation-face-sense-assumed",
+        "onshape/history.evaluation-reference-direction-assumed",
+        "onshape/history.evaluation-cylinder-axis-assumed",
+    ] {
+        assert_eq!(codes.iter().filter(|c| *c == code).count(), 1, "{codes:?}");
+    }
+}

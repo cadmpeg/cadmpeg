@@ -645,3 +645,18 @@ fn shell_wall_slots_accept_typed_local_references() {
         assert!(!actual.outward);
     }
 }
+
+#[test]
+fn counted_shell_nonzero_prefix_keeps_inside_first_wall() {
+    let mut fixture = Fixture::new(Some(INSIDE), None);
+    fixture.prefix = Prefix::Counted(Vec::new());
+    fixture.corrupt = Some((26, 1));
+    let (operation, losses) = fixture.decode_with_losses();
+    let operation = operation.expect("counted Shell with a nonzero prefix byte");
+    assert_eq!(operation.thickness.get(), 0.25);
+    assert_eq!(operation.thickness_record_index, INSIDE);
+    assert!(!operation.outward);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.shell-slot-order-assumed"));
+}

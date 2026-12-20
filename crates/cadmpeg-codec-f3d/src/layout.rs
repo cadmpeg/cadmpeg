@@ -565,7 +565,7 @@ pub(crate) mod design_parameter_tail {
 /// Spec §3.1. Record length 11 B.
 ///
 /// ```text
-/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 4, 5 or 6.
+/// This trailer is relative to the end of the variable LP-UTF16 expression of a wide discriminated parameter with discriminator 0, 2, 4, 5 or 6.
 /// ```
 pub(crate) mod design_parameter_wide_expression_trailer {
     /// Record length in bytes. Spec §3.1.
@@ -1202,6 +1202,46 @@ pub(crate) mod fillet_set_asymmetric {
     pub(crate) const SECOND_CONTROL_WORD: usize = 93;
     /// Stated value of `second_control_word` (`u32`). Spec §3.1.
     pub(crate) const SECOND_CONTROL_WORD_VALUE: u32 = 0x0000_0003;
+}
+
+/// Byte offsets for the `fillet_set_weighted_offsets` record.
+///
+/// Spec §3.1. Record length 107 B.
+///
+/// ```text
+/// Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
+/// ```
+pub(crate) mod fillet_set_weighted_offsets {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 107;
+    /// Offset of `zero_run_10_at_11` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10_AT_11: usize = 11;
+    /// Offset of `form_marker` (`u8`). Spec §3.1.
+    pub(crate) const FORM_MARKER: usize = 21;
+    /// Stated value of `form_marker` (`u8`). Spec §3.1.
+    pub(crate) const FORM_MARKER_VALUE: u8 = 1;
+    /// Offset of `distance_reversal` (`u8`). Spec §3.1.
+    pub(crate) const DISTANCE_REVERSAL: usize = 22;
+    /// Offset of `zero_run_3_at_23` (`bytes[3]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_3_AT_23: usize = 23;
+    /// Offset of `flag` (`u8`). Spec §3.1.
+    pub(crate) const FLAG: usize = 26;
+    /// Offset of `zero_run_2_at_27` (`bytes[2]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_2_AT_27: usize = 27;
+    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const EDGE_GROUP_REFERENCE: usize = 29;
+    /// Offset of `zero_run_1_at_40` (`bytes[1]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_1_AT_40: usize = 40;
+    /// Offset of `offset_one_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const OFFSET_ONE_OWNER_REFERENCE: usize = 41;
+    /// Offset of `offset_two_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const OFFSET_TWO_OWNER_REFERENCE: usize = 52;
+    /// Offset of `zero_run_29_at_63` (`bytes[29]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_29_AT_63: usize = 63;
+    /// Offset of `tangency_weight_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const TANGENCY_WEIGHT_OWNER_REFERENCE: usize = 92;
+    /// Offset of `zero_run_4_at_103` (`bytes[4]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_4_AT_103: usize = 103;
 }
 
 /// Byte offsets for the `fillet_set_variable` record.
@@ -7099,6 +7139,22 @@ pub(crate) mod new_component_group_prefix {
     pub(crate) const LEN: usize = 36;
     /// Offset of `step_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const STEP_REFERENCE: usize = 25;
+}
+
+/// Byte offsets for the `new_component_group_prefix_flagged` record.
+///
+/// Spec §3.1. Record length 40 B.
+///
+/// ```text
+/// The prefix ends after the local occurrence-step reference; the group continues.
+/// ```
+pub(crate) mod new_component_group_prefix_flagged {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 40;
+    /// Offset of `extension_flag` (`u8`). Spec §3.1.
+    pub(crate) const EXTENSION_FLAG: usize = 20;
+    /// Offset of `step_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const STEP_REFERENCE: usize = 29;
 }
 
 /// Byte offsets for the `canvas_geometry_prefix` record.
@@ -13554,6 +13610,21 @@ pub(crate) mod base_feature_visual_analyses {
     ];
     /// The `(offset, width)` of each field with no stated value, the header included. Spec §Records of a Base Feature design.
     pub(crate) const UNSTATED: [(usize, usize); 4] = [(0, 11), (35, 11), (56, 11), (76, 11)];
+}
+
+/// Byte offsets for the `unit_record_prefix` record.
+///
+/// Spec §Records of a Base Feature design. Record length 21 B.
+///
+/// ```text
+/// The fixed start of a unit-system record and of a ModelingLength or ModelingMass entry; the LP-ASCII key follows at offset 21.
+/// ```
+pub(crate) mod unit_record_prefix {
+    /// Offset of `zero` (`bytes[10]`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO: usize = 11;
+    /// Stated value of `zero` (`bytes[10]`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_VALUE: [u8; 10] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
 /// Byte offsets for the `base_feature_unit_system_root` record.

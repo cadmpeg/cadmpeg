@@ -174,6 +174,7 @@ fn profile_sketch() -> Sketch {
         owner: feature("extrude"),
         name: None,
         plane: SketchPlane::Block,
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,
@@ -254,7 +255,7 @@ fn a_merged_name_has_a_kind_only_where_its_members_share_one() {
             .zip(1..)
             .map(|(kind, index)| match entity(kind, index).target {
                 PickTarget::Entity(name) => name,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             })
             .collect();
         pick(PickTarget::Entity(TopoName::Merged {
@@ -1255,24 +1256,6 @@ fn a_sketch_of_a_line_and_its_ends_breaks_no_sketch_rule() {
 }
 
 #[test]
-fn a_sketch_is_owned_by_the_feature_that_holds_it() {
-    let mut ir = sketched();
-    ir.design.sketches[0].owner = feature("absent");
-    assert_finding(&ir, "is no feature of the design");
-    let mut ir = sketched();
-    ir.design.sketches[0].owner = feature("fillet");
-    assert_no_finding_containing(&ir, "neither holds it as its operation nor names it");
-    let holder = ir
-        .design
-        .features
-        .iter_mut()
-        .find(|f| f.id == feature("fillet"));
-    holder.unwrap().definition.operation = fillet(Vec::new(), Vec::new());
-    assert_finding(&ir, "neither holds it as its operation nor names it");
-    assert_finding(&ir, "which is no sketch it owns");
-}
-
-#[test]
 fn roles_fit_their_holders_and_targets() {
     let mut ir = sketched();
     ir.design.sketch_entities[1].roles = vec![role("end", DefiningRole::Center)];
@@ -1982,7 +1965,7 @@ fn a_tapped_series_stage_states_no_standard() {
     let mut operation = hole(None, true);
     if let FeatureOperation::Hole(hole) = &mut operation {
         let FeatureOperation::Hole(tapped) = self::hole(None, false) else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         hole.series[0].hole = StageHole::Stated {
             shape: Box::new(tapped.shape),

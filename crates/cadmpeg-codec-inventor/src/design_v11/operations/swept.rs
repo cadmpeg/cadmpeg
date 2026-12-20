@@ -8,7 +8,7 @@ use cadmpeg_ir::design::construction::{
     Relation, Subject,
 };
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, BooleanOp, SolidOutput, Targets};
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
@@ -148,4 +148,44 @@ pub(super) fn output(op: BodyBoolean, solid: Option<bool>) -> SolidOutput {
         }),
         boolean: Some(boolean(op)),
     }
+}
+
+/// The output of a profile operation whose record names the bodies it changes.
+pub(super) fn output_over_bodies(
+    op: BodyBoolean,
+    solid: Option<bool>,
+    bodies: &crate::feature::maps::BodyOperand,
+) -> Projected<SolidOutput> {
+    let mut output = self::output(op, solid);
+    if let (Some(Boolean::Apply { targets, .. }), Some(stated)) =
+        (&mut output.boolean, stated_targets(bodies)?)
+    {
+        *targets = Some(stated);
+    }
+    Ok(output)
+}
+
+/// The bodies a boolean changes. A body list whose every member joins a body of
+/// the current model names those bodies; any other list keeps the unread
+/// targets of a boolean that names no body.
+fn stated_targets(bodies: &crate::feature::maps::BodyOperand) -> Projected<Option<Targets>> {
+    if !matches!(
+        bodies.decision,
+        crate::feature::maps::BodyDecision::Named { .. }
+    ) {
+        return Ok(None);
+    }
+    let Some((group, names)) = bodies
+        .grouped_names()
+        .filter(|(_, names)| !names.is_empty())
+    else {
+        return Ok(None);
+    };
+    let picks = names
+        .iter()
+        .map(|name| selections::named(name, None))
+        .collect::<Projected<Vec<_>>>()?;
+    Ok(Some(Targets::Selected(selections::set(
+        selections::grouped(picks, group)?,
+    )?)))
 }

@@ -2014,6 +2014,38 @@ pub(crate) fn placement_origin(placement: &DesignSketchPlacement, foot_origin: b
     Point3::new(distance * nx, distance * ny, distance * nz)
 }
 
+/// The point of the plane that the sketch coordinates of a placement start
+/// from, where the record states it: the foot of the design origin for a
+/// placement in the set of `work_planes::foot_origin_placements`, and the
+/// stored translation for a member frame or a translation at that foot.
+pub(crate) fn placement_origin_kind(
+    placement: &DesignSketchPlacement,
+    foot_origin: bool,
+) -> Option<cadmpeg_ir::design::ops::sketch::SketchOrigin> {
+    use crate::records::sketch_placement::DesignSketchFrameForm;
+    use cadmpeg_ir::design::ops::sketch::SketchOrigin;
+    /// Largest distance in millimetres at which a stored translation is the
+    /// foot of the design origin.
+    const EPS_ORIGIN_AT_FOOT_MM: f64 = 1.0e-6;
+    if foot_origin {
+        return Some(SketchOrigin::DesignOriginFoot);
+    }
+    let stored = placement_origin(placement, false);
+    let foot = placement_origin(placement, true);
+    let at_foot = (stored.x - foot.x)
+        .hypot(stored.y - foot.y)
+        .hypot(stored.z - foot.z)
+        <= EPS_ORIGIN_AT_FOOT_MM;
+    let member = matches!(
+        placement.frame.form(),
+        DesignSketchFrameForm::MemberCompact { .. }
+            | DesignSketchFrameForm::MemberTypedCompact { .. }
+            | DesignSketchFrameForm::MemberNullExplicit { .. }
+            | DesignSketchFrameForm::MemberExplicit { .. }
+    );
+    (member || at_foot).then_some(SketchOrigin::Stored)
+}
+
 /// A point of the sketch plane's coordinates in model space.
 pub(crate) fn placement_point(
     placement: &DesignSketchPlacement,

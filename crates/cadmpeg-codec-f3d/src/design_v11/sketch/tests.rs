@@ -205,6 +205,7 @@ fn model() -> Sketches {
             name: Some("Sketch1".to_owned()),
             visible: None,
             frame: crate::design::test_support::sketch_frame(),
+            origin: None,
             profiles: Vec::new(),
             native_ref: None,
         }],
@@ -356,13 +357,13 @@ fn one_text_frame_is_a_layout_but_ambiguous_frames_and_driven_content_stay_nativ
 
     model.constraints.clear();
     let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let SketchTextLayout::TextexTag {
         second_reference, ..
     } = &mut stored.layout
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *second_reference = Some(7);
     let (out, losses) = restated(&model, &NO_INCIDENCE);
@@ -380,11 +381,11 @@ fn one_text_frame_is_a_layout_but_ambiguous_frames_and_driven_content_stay_nativ
 fn path_text_keeps_a_non_cap_size_as_a_typed_native_option() {
     let mut model = model();
     let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     stored.font_family = "Monotxt_IV50".to_owned();
     let SketchTextLayout::TextexTag { placement, .. } = &mut stored.layout else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *placement = None;
     model.constraints = vec![related(
@@ -999,4 +1000,37 @@ fn decoded_construction_keeps_false_distinct_from_absent() {
     assert_eq!(incidence.construction(Some("curve:true")), Some(true));
     assert_eq!(incidence.construction(Some("curve:absent")), None);
     assert_eq!(incidence.construction(None), None);
+}
+
+#[test]
+fn unscoped_spatial_sketch_owner_keeps_its_source_record() {
+    let mut model = model();
+    model.planar.clear();
+    let sketch = SpatialSketchId::mint(SPATIAL).unwrap();
+    let native = format!("{STREAM}:sketch#20");
+    model.spatial = vec![SpatialSketch {
+        id: sketch.clone(),
+        name: Some("Path".to_owned()),
+        visible: Some(true),
+        profiles: Vec::new(),
+        native_ref: Some(native.clone()),
+    }];
+    let outside = super::outside(&model, &[], &BTreeSet::new(), &BTreeSet::new());
+    let owners = outside.values().flatten().collect::<Vec<_>>();
+    let [owner] = owners.as_slice() else {
+        panic!("one spatial owner");
+    };
+    assert_eq!(
+        owner.definition.operation,
+        FeatureOperation::SpatialSketch(sketch)
+    );
+    assert_eq!(
+        owner
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(native.as_str())
+    );
+    assert_eq!(owner.name.as_deref(), Some("Path"));
+    assert_eq!(owner.suppressed, None);
 }

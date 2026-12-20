@@ -243,7 +243,7 @@ fn a_datum_link_native_ref_resolves() {
     ir.design.features.pop();
     ir.design.features.push(linked_datum(record, link));
     let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.insert(0, Member::Feature(feature("datum")));
     assert_no_design_finding(&ir);

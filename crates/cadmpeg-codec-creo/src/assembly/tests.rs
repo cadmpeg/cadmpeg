@@ -268,6 +268,34 @@ fn a_payload_without_one_members_field_has_no_table() {
 }
 
 #[test]
+fn saved_rows_without_tha_ref_or_element_repeat_read() {
+    let mut table = b"\xe0\x00members\0\xf1\xf8\x02\xf7\x44\xfb\xe3".to_vec();
+    table.extend_from_slice(b"\xe0\x01id\0\x2a\xe0\x01type\0\x01");
+    table.extend_from_slice(b"\xe0\x0aname\0SUBASM\0\xe0\x0afamily_name\0SUBASM\0");
+    table.extend_from_slice(b"\xe0\x02e1\0\xf8\x03\x0f\x18\xe4");
+    table.extend_from_slice(b"\xe0\x02e2\0\xf8\x03\x18\x0f\x18");
+    table.extend_from_slice(b"\xe0\x02e3\0\xf8\x03\x18\xe4\x0f");
+    table.extend_from_slice(b"\xe0\x02origin\0\xf8\x03\x18\xe5");
+    table.push(0xe3);
+    table.extend_from_slice(b"\x8a\x0f\x02BRACKET\0BRACKET\0");
+    table.extend_from_slice(b"\x0f\x18\xe4\x18\xe4\x0f\x18\x10\x18");
+    table.extend_from_slice(b"\x2d\x75\x40\x00\x00\x00\x00\x00\x2f\x79\x80\x0f");
+    table.push(0xf4);
+    let parsed = member_table(&table).expect("member table");
+    assert_eq!(parsed.stop, None);
+    assert_eq!(parsed.members.len(), 2);
+    assert_eq!(
+        parsed.members[0].frame,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    );
+    assert_eq!(parsed.members[1].id, 0x0a0f);
+    assert_eq!(
+        parsed.members[1].frame,
+        [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0, 340.0, 408.0, 1.0]
+    );
+}
+
+#[test]
 fn row_kinds_select_model_extensions() {
     assert_eq!(MemberKind::from_byte(1).extension(), Some("asm"));
     assert_eq!(MemberKind::from_byte(2).extension(), Some("prt"));
