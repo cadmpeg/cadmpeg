@@ -1117,7 +1117,7 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
         });
     }
     if total_len < 19
-        || lead > 0x02
+        || !matches!(lead, 0x00 | 0x01 | 0x02 | 0x07)
         || data.get(pos.checked_add(7)?..pos.checked_add(9)?)? != [0x7c, 0x06]
     {
         return None;
@@ -1135,7 +1135,10 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
     if value_len_usize < 6 || value_end > end {
         return None;
     }
-    let identities = identity_candidates(data, definition_start, definition_end, true);
+    let identities = compact_prefix_identity(data, definition_start, definition_end).map_or_else(
+        || identity_candidates(data, definition_start, definition_end, true),
+        |identity| vec![identity],
+    );
     if data.get(definition_end..definition_end.checked_add(2)?)? != [0x7c, 0x07] {
         return None;
     }
@@ -1149,6 +1152,53 @@ fn parse_candidate_variants(data: &[u8], pos: usize) -> Option<EntityRecordCandi
         },
         identities,
     })
+}
+
+/// The only identity of a nested definition that opens with a compact prefix.
+///
+/// The prefix is `<lead> <flags> <class> <second>`. `lead` is `00`, `01`,
+/// `08`, or `10`, and `flags` admits only bits `04` and `08`. `class` and
+/// `second` are each one tag byte or `32 <ordinal:u32le>`. When the next byte
+/// is `EA` and the following nonzero identity still lies in the definition
+/// frame, that delimiter is the record's only identity. A later `EA` is not a
+/// delimiter. Recognition uses the prefix bytes alone.
+fn compact_prefix_identity(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<EntityIdentityCandidate> {
+    let lead = *data.get(start)?;
+    let flags = *data.get(start.checked_add(1)?)?;
+    if !matches!(lead, 0x00 | 0x01 | 0x08 | 0x10) || flags & !0x0c != 0 {
+        return None;
+    }
+    let mut at = start.checked_add(2)?;
+    for _ in 0..2 {
+        at = compact_field_end(data, at, end)?;
+    }
+    if data.get(at) != Some(&0xea) || at.checked_add(5)? > end {
+        return None;
+    }
+    let entity_id = View::u32_le_at(data, at + 1)?;
+    (entity_id != 0).then_some(EntityIdentityCandidate {
+        delimiter: at,
+        entity_id,
+    })
+}
+
+/// End of one compact field token that begins at `at` and ends at or before
+/// `end`. A `32` token is five bytes. Every other byte is a one-byte tag.
+fn compact_field_end(data: &[u8], at: usize, end: usize) -> Option<usize> {
+    match data.get(at)? {
+        0x32 => {
+            let next = at.checked_add(5)?;
+            (next <= end).then_some(next)
+        }
+        _ => {
+            let next = at.checked_add(1)?;
+            (next <= end).then_some(next)
+        }
+    }
 }
 
 fn identity_candidates(
@@ -1682,6 +1732,89 @@ mod tests {
     #[test]
     fn entity_table_run_rejects_an_ambiguous_identity_delimiter() {
         assert!(parse_runs(&record(&[0xe9, 0xea], 90)).is_empty());
+    }
+
+    #[test]
+    fn compact_prefix_selects_the_identity_before_a_later_ea() {
+        let suffix = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        let mut records = record_with_definition_suffix(&[0x10, 0x0c, 0x76, 0x6f], 21, &suffix);
+        records.extend(record_with_definition_suffix(
+            &[0x00, 0x08, 0x32, 0x02, 0x00, 0x00, 0x00, 0xea],
+            22,
+            &suffix,
+        ));
+
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one compact-prefix entity-table run");
+        };
+        assert_eq!(
+            run.iter()
+                .map(|record| record.entity_id)
+                .collect::<Vec<_>>(),
+            [21, 22]
+        );
+        assert_eq!(nested_body(&run[0]).1, [0x10, 0x0c, 0x76, 0x6f]);
+        assert_eq!(
+            nested_body(&run[1]).1,
+            [0x00, 0x08, 0x32, 0x02, 0x00, 0x00, 0x00, 0xea]
+        );
+        assert_eq!(nested_body(&run[0]).3, suffix);
+    }
+
+    #[test]
+    fn disallowed_compact_flags_leave_a_later_ea_ambiguous() {
+        let suffix = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        assert!(parse_runs(&record_with_definition_suffix(
+            &[0x00, 0x01, 0x76, 0x6f],
+            21,
+            &suffix,
+        ))
+        .is_empty());
+    }
+
+    #[test]
+    fn inline_body_does_not_use_the_compact_prefix_identity() {
+        let tail = [0x80, 0xea, 0x01, 0x00, 0x00, 0xaa];
+        assert!(parse_runs(&inline_record(&[0x00, 0x00, 0x76, 0x6f], 21, &tail)).is_empty());
+    }
+
+    #[test]
+    fn nested_lead_07_joins_the_entity_table_run() {
+        let mut records = record(&[0x11], 1);
+        let mut middle = record(&[0x12], 2);
+        middle[6] = 0x07;
+        records.extend(middle);
+        records.extend(record(&[0x13], 3));
+
+        let runs = parse_runs(&records);
+        let [run] = runs.as_slice() else {
+            panic!("one run including the lead-07 record");
+        };
+        assert_eq!(
+            run.iter()
+                .map(|record| record.entity_id)
+                .collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(run[1].lead, 0x07);
+    }
+
+    #[test]
+    fn nested_lead_08_does_not_join_the_entity_table_run() {
+        let mut records = record(&[0x11], 1);
+        let mut middle = record(&[0x12], 2);
+        middle[6] = 0x08;
+        records.extend(middle);
+        records.extend(record(&[0x13], 3));
+
+        let runs = parse_runs(&records);
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().all(|run| run.len() == 1));
+        assert_eq!(
+            runs.iter().map(|run| run[0].entity_id).collect::<Vec<_>>(),
+            [1, 3]
+        );
     }
 
     #[test]
