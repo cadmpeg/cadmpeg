@@ -566,19 +566,24 @@ impl MergeSession<'_, '_> {
                     },
                 };
                 crate::cam::project::merge_native(&mut parent_ir.native, &mut component_ir.native);
-                extend_native(
-                    self.ctx,
-                    &mut parent_ir.native,
-                    component_ir.native,
-                    &occurrence,
-                )?;
                 let file_digest = component_fidelity.decode_digest.clone();
                 let decode_digest = parent_fidelity.decode_digest.clone();
-                parent_fidelity.append(rescope_fidelity(
-                    component_fidelity,
-                    &occurrence,
-                    decode_digest,
-                )?)?;
+                let (extend_res, rescoped_res) = crate::scoped::scope(|s| {
+                    let fidelity_task = s
+                        .spawn(|| rescope_fidelity(component_fidelity, &occurrence, decode_digest));
+                    let extend_res = extend_native(
+                        self.ctx,
+                        &mut parent_ir.native,
+                        component_ir.native,
+                        &occurrence,
+                    );
+                    let rescoped_res = fidelity_task.join().unwrap_or_else(|_| {
+                        Err(CodecError::malformed("F3Z fidelity rescope failed"))
+                    });
+                    (extend_res, rescoped_res)
+                });
+                extend_res?;
+                parent_fidelity.append(rescoped_res?)?;
                 if component_ir.source.is_some() {
                     parent_fidelity
                         .file_digests
@@ -2110,12 +2115,58 @@ fn rescope_fidelity(
         .map_err(CodecError::malformed)?;
     let provenance = std::mem::take(&mut annotations.provenance);
     let mut builder = AnnotationBuilder::resume(annotations);
-    for (id, provenance) in provenance {
-        let stream =
-            cadmpeg_ir::StreamName::try_from(format!("{}{}", owner.as_str(), provenance.stream()))
+    let workers = cadmpeg_core::parallelism();
+    if workers > 1 && provenance.len() >= 128 {
+        let entries: Vec<_> = provenance.into_iter().collect();
+        let chunk_size = (entries.len() / workers).clamp(64, 512);
+        let chunks: Vec<_> = entries.chunks(chunk_size).collect();
+        let batches = crate::scoped::ordered(chunks.len(), |ci| {
+            let mut cache = crate::history_records::fast_map::FastMap::<
+                &str,
+                Result<StreamHandle, String>,
+            >::default();
+            let mut out = Vec::with_capacity(chunks[ci].len());
+            for (id, prov) in chunks[ci] {
+                let handle = cache
+                    .entry(prov.stream())
+                    .or_insert_with(|| {
+                        let stream = cadmpeg_ir::StreamName::try_from(format!(
+                            "{}{}",
+                            owner.as_str(),
+                            prov.stream()
+                        ))
+                        .map_err(|err| err.to_string())?;
+                        Ok(StreamHandle::new(stream))
+                    })
+                    .clone()?;
+                out.push((id, handle, prov.offset, prov.tag.as_deref()));
+            }
+            Ok::<_, String>(out)
+        });
+        for batch in batches {
+            for (id, stream, offset, tag) in batch.map_err(CodecError::malformed)? {
+                builder.note(id.clone(), &stream, offset, tag);
+            }
+        }
+    } else {
+        let mut cache =
+            crate::history_records::fast_map::FastMap::<String, StreamHandle>::default();
+        for (id, provenance) in provenance {
+            let stream = if let Some(cached) = cache.get(provenance.stream()) {
+                cached.clone()
+            } else {
+                let name = cadmpeg_ir::StreamName::try_from(format!(
+                    "{}{}",
+                    owner.as_str(),
+                    provenance.stream()
+                ))
                 .map_err(CodecError::malformed)?;
-        let stream = StreamHandle::new(stream);
-        builder.note(&id, &stream, provenance.offset, provenance.tag.as_deref());
+                let handle = StreamHandle::new(name);
+                cache.insert(provenance.stream().to_owned(), handle.clone());
+                handle
+            };
+            builder.note(&id, &stream, provenance.offset, provenance.tag.as_deref());
+        }
     }
     let mut rescoped = SourceFidelity::with_annotations(builder.build(), decode_digest);
     for (id, record) in records {

@@ -699,8 +699,8 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
     if membership_count_conflicts(inputs) {
         return true;
     }
-    let mut positions = HashMap::new();
-    let mut positions_by_member = HashMap::new();
+    let mut positions = crate::history_records::fast_map::FastMap::default();
+    let mut positions_by_member = crate::history_records::fast_map::FastMap::default();
     for evidence in &inputs.position_evidence {
         if positions
             .insert(evidence.ordinal, evidence.observation)
@@ -712,7 +712,7 @@ fn membership_evidence_conflicts(inputs: &FormInputs) -> bool {
             return true;
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = crate::history_records::fast_map::FastSet::default();
     let members = inputs
         .order_evidence
         .iter()
@@ -782,7 +782,7 @@ fn remap_membership(
 }
 
 fn membership_has_duplicate_members(membership: &FormMembership) -> bool {
-    let mut seen = HashSet::new();
+    let mut seen = crate::history_records::fast_map::FastSet::default();
     match membership {
         FormMembership::Complete { members, .. } => {
             members.iter().any(|index| !seen.insert(*index))
