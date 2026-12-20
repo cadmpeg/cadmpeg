@@ -1361,6 +1361,12 @@ fn a_compact_sketch_leaves_its_support_chart_and_curves_native() {
         .iter()
         .find(|sketch| entity(sketch.id.as_str()) == 5)
         .expect("the compact sketch");
+    // The fixture holds no design object for the sketch entity, so the
+    // paired object record is the native record.
+    assert!(sketch
+        .native_ref
+        .as_ref()
+        .is_some_and(|record| record.as_str().contains("object-record")));
     let plane = sketch_plane(sketch);
     assert!(plane.resolved.is_none());
     assert_eq!(plane.inputs.len(), 1);

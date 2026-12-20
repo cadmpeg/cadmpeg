@@ -401,6 +401,7 @@ fn admit_compact_sketches(
         .flat_map(|graph| &graph.records)
         .collect::<Vec<_>>();
     let pairs = PairedRecords::new(&native.entity_records, &objects);
+    let design_objects = design_objects_by_id(native);
     let mut admitted = transfer
         .operations
         .iter()
@@ -455,11 +456,17 @@ fn admit_compact_sketches(
         }
         ctx.charge_entities(1, "admit CATIA design sketch")?;
         ctx.charge_entities(1, "admit CATIA design feature")?;
-        let record = object.id.clone();
+        // The design object keys history and constraints like every other
+        // feature; the paired object record stands in only when the graph
+        // holds no design object for the entity.
+        let (record, ordinal) = match design_objects.get(native_id.as_str()) {
+            Some(design_object) => (native_id.clone(), design_object.first_field_byte_offset),
+            None => (object.id.clone(), entity.byte_offset),
+        };
         transfer.operations.push(OperationRecord {
             id: feature.clone(),
             native_ref: record.clone(),
-            ordinal: entity.byte_offset,
+            ordinal,
             operation: Operation::Sketch(Box::new(SketchRecord {
                 id,
                 feature,

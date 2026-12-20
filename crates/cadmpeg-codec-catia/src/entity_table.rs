@@ -1187,9 +1187,11 @@ fn compact_prefix_identity(
 }
 
 /// End of one compact field token that begins at `at` and ends at or before
-/// `end`. A `32` token is five bytes. Every other byte is a one-byte tag.
+/// `end`. A `32` token is five bytes. `FE F6` opens an 18-byte fixed field,
+/// which is not a compact prefix. Every other byte is a one-byte tag.
 fn compact_field_end(data: &[u8], at: usize, end: usize) -> Option<usize> {
     match data.get(at)? {
+        0xfe if data.get(at.checked_add(1)?) == Some(&0xf6) => None,
         0x32 => {
             let next = at.checked_add(5)?;
             (next <= end).then_some(next)
@@ -1760,6 +1762,21 @@ mod tests {
             [0x00, 0x08, 0x32, 0x02, 0x00, 0x00, 0x00, 0xea]
         );
         assert_eq!(nested_body(&run[0]).3, suffix);
+    }
+
+    #[test]
+    fn fixed_field_payload_is_not_a_compact_prefix_identity() {
+        let mut prefix = vec![0x00, 0x08, 0xfe, 0xf6, 0xea];
+        prefix.extend(100_u32.to_le_bytes());
+        prefix.resize(2 + 18, 0);
+        let bytes = record_with_definition_suffix(&prefix, 22, &[0x80, 0xaa]);
+
+        let runs = parse_runs(&bytes);
+        let [run] = runs.as_slice() else {
+            panic!("one entity-table run");
+        };
+        assert_eq!(run[0].entity_id, 22);
+        assert_eq!(nested_body(&run[0]).1, prefix);
     }
 
     #[test]

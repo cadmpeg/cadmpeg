@@ -98,7 +98,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which contextual productions assign roles to the remaining atoms and standalone reference vectors in `PRTSketch` and `Sketch` fields?
 
-**Known.** `catia.md` §7.3 "`PRTSketch` and `Sketch` select field schemas" separates the field schema from the generic payload grammar. Only the complete `Sketch` owner declaration assigns the initial list a member-roster role. A compact entity definition that selects `PRTSketch` and then `Sketch` is a sketch instance. Its native record is the paired object record, and that record's resolved references are the roster. Standalone runs retain separate native incidences, including count-coherent runs and targets repeated from the roster. A class name or count-complete list alone does not assign sketch identity or geometry.
+**Known.** `catia.md` §7.3 "`PRTSketch` and `Sketch` select field schemas" separates the field schema from the generic payload grammar. Only the complete `Sketch` owner declaration assigns the initial list a member-roster role. A compact entity definition that selects `PRTSketch` and then `Sketch` is a sketch instance. Its native record is the entity's design object, or the paired object record when the graph holds none, and the paired object record's resolved references are the roster. Standalone runs retain separate native incidences, including count-coherent runs and targets repeated from the roster. A class name or count-complete list alone does not assign sketch identity or geometry.
 
 **Need.** We must identify complete contextual productions before assigning neutral roles to the remaining atoms and standalone vectors.
 
