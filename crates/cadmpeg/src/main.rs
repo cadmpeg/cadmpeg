@@ -20,9 +20,9 @@ mod query;
 mod registry_view;
 mod reject_json;
 mod repro;
-mod selection;
 #[cfg(feature = "sldprt")]
 mod scrub;
+mod selection;
 mod standard_input;
 
 use std::path::PathBuf;

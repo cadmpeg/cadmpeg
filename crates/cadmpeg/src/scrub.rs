@@ -17,16 +17,18 @@ pub(crate) struct ScrubArgs {
 }
 
 pub(crate) fn run(args: ScrubArgs) -> anyhow::Result<ExitCode> {
-    anyhow::ensure!(args.file != args.output && args.file != args.report && args.output != args.report,
-        "input, output and report must be separate files");
+    anyhow::ensure!(
+        args.file != args.output && args.file != args.report && args.output != args.report,
+        "input, output and report must be separate files"
+    );
     let source = std::fs::read(&args.file)?;
     let (output, report) = cadmpeg_codec_sldprt::scrub::scrub(&source)?;
     let before = SldprtCodec.decode(&mut Cursor::new(&source), &DecodeOptions::default())?;
     let after = SldprtCodec.decode(&mut Cursor::new(&output), &DecodeOptions::default())?;
-    let geometry_equal = serde_json::to_value(&before.ir().geometry)?
-        == serde_json::to_value(&after.ir().geometry)?;
-    let history_equal = serde_json::to_value(&before.ir().design)?
-        == serde_json::to_value(&after.ir().design)?;
+    let geometry_equal =
+        serde_json::to_value(&before.ir().geometry)? == serde_json::to_value(&after.ir().geometry)?;
+    let history_equal =
+        serde_json::to_value(&before.ir().design)? == serde_json::to_value(&after.ir().design)?;
     let audit = serde_json::json!({
         "scrub": report,
         "round_trip": {
@@ -35,11 +37,20 @@ pub(crate) fn run(args: ScrubArgs) -> anyhow::Result<ExitCode> {
             "design_equal": history_equal
         }
     });
-    let mut report_file = std::fs::OpenOptions::new().write(true).create_new(true).open(&args.report)?;
+    let mut report_file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&args.report)?;
     serde_json::to_writer_pretty(&mut report_file, &audit)?;
     report_file.write_all(b"\n")?;
-    anyhow::ensure!(geometry_equal && history_equal, "decoded geometry or design changed; copy refused");
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&args.output)?;
+    anyhow::ensure!(
+        geometry_equal && history_equal,
+        "decoded geometry or design changed; copy refused"
+    );
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&args.output)?;
     file.write_all(&output)?;
     Ok(ExitCode::from(1))
 }
