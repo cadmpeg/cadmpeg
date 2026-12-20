@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed product structure: the root product and the instances it places.
 //!
-//! The pool is the largest `7C02` frame of `docs/formats/catia.md` §7.2.
-//! Placement bytes in that pool are not read.
+//! The pool is the largest `7C02` frame of `docs/formats/catia.md` §7.2 that
+//! names the root product. When no such frame exists, the pool is the largest
+//! frame that names instances. Placement bytes in that pool are not read.
 
 use std::collections::BTreeMap;
 
@@ -184,19 +185,44 @@ pub(crate) fn apply(
     })
 }
 
-fn read(data: &[u8]) -> Option<Structure> {
-    let items = structure_items(data)?;
-    let (root_name, instances) = pair(&items);
-    if root_name.is_none() && instances.is_empty() {
-        return None;
+/// Which entry marks a frame as the structure pool.
+#[derive(Clone, Copy)]
+enum PoolMarker {
+    /// `ASMPRODUCT` names the root product.
+    Assembly,
+    /// `_InstanceName` names instances when the root marker is absent.
+    Instance,
+}
+
+impl PoolMarker {
+    fn token(self) -> &'static str {
+        match self {
+            PoolMarker::Assembly => "ASMPRODUCT",
+            PoolMarker::Instance => "_InstanceName",
+        }
     }
-    Some(Structure {
+}
+
+fn read(data: &[u8]) -> Option<Structure> {
+    if let Some(items) = structure_items(data, PoolMarker::Assembly) {
+        // This frame is the pool even when its pairing is empty. A second
+        // frame is not read in its place.
+        return paired(&items);
+    }
+    let items = structure_items(data, PoolMarker::Instance)?;
+    let structure = paired(&items)?;
+    (!structure.instances.is_empty()).then_some(structure)
+}
+
+fn paired(items: &[Item]) -> Option<Structure> {
+    let (root_name, instances) = pair(items);
+    (root_name.is_some() || !instances.is_empty()).then_some(Structure {
         root_name,
         instances,
     })
 }
 
-fn structure_items(data: &[u8]) -> Option<Vec<Item>> {
+fn structure_items(data: &[u8], marker: PoolMarker) -> Option<Vec<Item>> {
     let mut allowance = data
         .len()
         .checked_mul(MAX_PRODUCT_WALK_BYTES_PER_INPUT_BYTE)
@@ -217,7 +243,7 @@ fn structure_items(data: &[u8]) -> Option<Vec<Item>> {
             continue;
         };
         enclosing_end = end;
-        if !is_structure_pool(&items) {
+        if !is_structure_pool(&items, marker) {
             continue;
         }
         let count = items.len();
@@ -279,10 +305,11 @@ fn decode_entry(raw: &[u8]) -> Item {
     Item::Binary
 }
 
-fn is_structure_pool(items: &[Item]) -> bool {
+fn is_structure_pool(items: &[Item], marker: PoolMarker) -> bool {
     // The structure records follow the source-schema catalog prefix in the
     // same frame. A part file's catalog is not read: only a product document
-    // reaches this gate.
+    // reaches this gate. A frame with neither marker is a catalog of other
+    // names and is not a structure pool.
     let vocab = items
         .iter()
         .filter(|item| item_text(item).is_some_and(|text| VOCAB.contains(&text)))
@@ -290,7 +317,7 @@ fn is_structure_pool(items: &[Item]) -> bool {
     vocab >= 2
         && items
             .iter()
-            .any(|item| item_text(item) == Some("ASMPRODUCT"))
+            .any(|item| item_text(item) == Some(marker.token()))
 }
 
 fn pair(items: &[Item]) -> (Option<String>, Vec<Instance>) {
