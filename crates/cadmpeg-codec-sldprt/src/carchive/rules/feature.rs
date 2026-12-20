@@ -8383,7 +8383,7 @@ const FRAME_VALUES_REACH: usize = 16384;
 
 /// The position of the next named feature (an object followed at once by its `moNodeName_c`)
 /// within `reach` of `from`, when no other object stands before it.
-fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
+pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
     let Some(next) = next_object_within(r, from, reach)? else {
         return Ok(None);
     };

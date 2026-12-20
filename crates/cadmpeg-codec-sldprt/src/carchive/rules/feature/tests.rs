@@ -1864,6 +1864,7 @@ mod framed_identity;
 mod helix;
 mod hem;
 mod hem_bend;
+mod plane_component_tail;
 mod plane_geometry;
 mod radius_dimension;
 mod reference_dimension;
