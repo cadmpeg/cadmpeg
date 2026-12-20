@@ -606,8 +606,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) wrapper_links: &'a [WrapperLink],
     /// Feature property records, which include the surface-body wrappers.
     pub(crate) properties: &'a [PmDcFeatureProperty],
-    /// Result surface-body wrappers that feature records name.
-    pub(crate) results: &'a [super::result::FeatureResult],
 }
 
 /// Feature-label class whose wrappers a body-creating `kind` uses.

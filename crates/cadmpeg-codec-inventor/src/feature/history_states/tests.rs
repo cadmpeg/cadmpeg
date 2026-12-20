@@ -729,7 +729,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
         kernel_links: &links,
         wrapper_links,
         properties: &wrappers,
-        results: &[],
     };
     let records = join(&index(), &inputs(&joins));
     let summary: Vec<_> = records
@@ -788,7 +787,6 @@ fn the_join_resolves_split_and_base_body_keys_through_their_links() {
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
-            results: &[],
         },
     );
     assert_eq!(
@@ -832,7 +830,6 @@ fn a_split_with_a_local_target_binds_through_its_wrapper_link() {
             kernel_links: &links,
             wrapper_links: &joins,
             properties: &wrappers,
-            results: &[],
         },
     );
     // Source 5 first appears in state 1, which loses key 9.
@@ -904,7 +901,6 @@ fn a_validated_arena_refuses_a_forged_record() {
         kernel_links: &[],
         wrapper_links: &[],
         properties: &[],
-        results: &[],
     };
     let carrier = ActiveCarrierRecord::Unavailable {
         id: "fixture".to_owned(),
