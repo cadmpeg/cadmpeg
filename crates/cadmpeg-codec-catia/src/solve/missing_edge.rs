@@ -50,6 +50,17 @@ const INDEXED_VISUALIZATION_ATTRIBUTE_PREFIX: [u8; 3] = [0x01, 0x00, 0x01];
 const INDEXED_VISUALIZATION_POINT_HEADER_LEN: usize = point_header::LEN;
 const RAW_VISUALIZATION_POINT_STRIDE: usize = point_row::LEN;
 
+/// Which indexed point table supplied endpoint pairs.
+pub(crate) enum VisualizationEndpointLane {
+    /// The unique wide header bound. These pairs are mandatory evidence.
+    Wide(Vec<[usize; 2]>),
+    /// A `count()` table bound after the wide header did not.
+    ///
+    /// These pairs corroborate an assignment already recovered for the edge.
+    /// They must not replace that assignment.
+    Counted(Vec<[usize; 2]>),
+}
+
 /// Bind trim-handle endpoints through the indexed visualization-point lane.
 ///
 /// The fixed wide header is tried first. A `count()` header, including a
@@ -57,13 +68,30 @@ const RAW_VISUALIZATION_POINT_STRIDE: usize = point_row::LEN;
 /// Admission stays atomic: terminal handles must select every stored coordinate
 /// row, and a second exact table that selects a different endpoint pair leaves
 /// the lane unbound.
+pub(crate) fn visualization_endpoint_lane(
+    source: &[u8],
+    edge_rows: &[EdgeRow],
+    point_coordinates: &[[f32; 3]],
+) -> Option<VisualizationEndpointLane> {
+    if let Some(pairs) = wide_visualization_endpoint_pairs(source, edge_rows, point_coordinates) {
+        return Some(VisualizationEndpointLane::Wide(pairs));
+    }
+    counted_visualization_endpoint_pairs(source, edge_rows, point_coordinates)
+        .map(VisualizationEndpointLane::Counted)
+}
+
+/// Bind trim-handle endpoints, dropping which table supplied the pairs.
+#[cfg(test)]
 pub(crate) fn visualization_endpoint_pairs(
     source: &[u8],
     edge_rows: &[EdgeRow],
     point_coordinates: &[[f32; 3]],
 ) -> Option<Vec<[usize; 2]>> {
-    wide_visualization_endpoint_pairs(source, edge_rows, point_coordinates)
-        .or_else(|| counted_visualization_endpoint_pairs(source, edge_rows, point_coordinates))
+    match visualization_endpoint_lane(source, edge_rows, point_coordinates)? {
+        VisualizationEndpointLane::Wide(pairs) | VisualizationEndpointLane::Counted(pairs) => {
+            Some(pairs)
+        }
+    }
 }
 
 fn wide_visualization_endpoint_pairs(
