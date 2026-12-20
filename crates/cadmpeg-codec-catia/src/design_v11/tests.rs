@@ -329,6 +329,78 @@ fn a_part_root_states_its_group_and_its_bodies_in_list_order() {
     assert_design_survives_cadir(ir);
 }
 
+/// A catalog that opens with `catalogManager` stores the part name as the
+/// root's class. The root is the record whose payload has `_FtrList`,
+/// `MainTool`, and `_ReferencePlanes`. Its body lists the pad.
+#[test]
+fn a_part_name_root_lists_the_body_and_its_pad() {
+    let catalog = [
+        "catalogManager",
+        "catalogLinks",
+        "",
+        "Part1",
+        "_FtrList",
+        "CurrentFeature",
+        "MainTool",
+        "HybridBody",
+        "Pad",
+        "xy-plane",
+        "_ReferencePlanes",
+    ];
+    let ftr = 0x38;
+    let current = 0x39;
+    let main = 0x3a;
+    let hybrid = 0x3b;
+    let pad = 0x3c;
+    let plane = 0x3d;
+    let planes = 0x3e;
+    let mut root = vec![ftr, 0x83, 0x81, 0x85];
+    root.extend(escaped(0x1000));
+    root.push(0x84);
+    root.extend(escaped(0x1001));
+    root.extend([current, 0x86, main, 0x84, planes, 0x82, 0x81, 0x85]);
+    root.extend(escaped(0x1002));
+    root.push(0xfe);
+    let mut body = vec![ftr, 0x82, 0x81, 0x86];
+    body.extend(escaped(0x2000));
+    body.push(0xfe);
+    let records = vec![
+        (2, vec![0x37], root),
+        (3, vec![hybrid, 0x80, 0, 0, 0, 0], body),
+        (4, vec![plane], vec![0xfe]),
+        (5, vec![pad, 0x80, 0, 0, 0, 0], vec![0xfe]),
+    ];
+    let result = decode(
+        outer_container_catpart(&stream_with_catalog(&records, &catalog)).0,
+        &DecodeOptions::default(),
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    let ir = result.ir();
+    let Container::Ordered { kind, members, .. } = container(ir, "catia:outer:container", 3) else {
+        panic!("the main body is ordered");
+    };
+    assert_eq!(*kind, OrderedKind::Body);
+    assert_eq!(
+        members.iter().map(member).collect::<Vec<_>>(),
+        [("feature", 5)]
+    );
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| entity(feature.id.as_str()) == 5)
+        .expect("the pad");
+    assert_eq!(operation(&feature.definition.operation), "Extrude NewBody");
+    let plane_feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| entity(feature.id.as_str()) == 4)
+        .expect("the plane");
+    assert_eq!(operation(&plane_feature.definition.operation), "Datum");
+    assert_design_survives_cadir(ir);
+}
+
 /// The decode of a part whose main body lists one member of each class of
 /// `classes`, as the entities 8 and up.
 fn part_listing(classes: &[&'static str]) -> EditableDecodeResult {

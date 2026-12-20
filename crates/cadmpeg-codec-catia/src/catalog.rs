@@ -7,6 +7,15 @@ use crate::wire::tokens::compact_atom;
 
 const PREFIX: [&str; 4] = ["CATCatalogManager", "catalogManager", "catalogLinks", ""];
 
+/// Opening of a catalog that does not store `CATCatalogManager` at ordinal zero.
+const SHORT_PREFIX: [&str; 3] = ["catalogManager", "catalogLinks", ""];
+
+#[derive(Clone, Copy)]
+enum Opening {
+    Long,
+    Short,
+}
+
 /// One exact `7C02` string catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Catalog {
@@ -108,6 +117,7 @@ fn parse_candidate(bytes: &[u8], pos: usize, allowance: &mut usize) -> Candidate
         mut at,
     } = frame;
     let mut entries = Vec::new();
+    let mut opening = None;
     for ordinal in 0..entry_count {
         let Some((value_len, header_len)) = entry_header(bytes, at) else {
             return Candidate::Rejected;
@@ -124,10 +134,7 @@ fn parse_candidate(bytes: &[u8], pos: usize, allowance: &mut usize) -> Candidate
         };
         *allowance = remaining;
         let raw = &bytes[at + header_len..next];
-        if PREFIX
-            .get(ordinal)
-            .is_some_and(|prefix| raw != prefix.as_bytes())
-        {
+        if !prefix_entry(&mut opening, ordinal, raw) {
             return Candidate::Rejected;
         }
         let (Ok(value), Ok(ordinal)) = (std::str::from_utf8(raw), u32::try_from(ordinal)) else {
@@ -136,7 +143,14 @@ fn parse_candidate(bytes: &[u8], pos: usize, allowance: &mut usize) -> Candidate
         entries.push((ordinal, at, value));
         at = next;
     }
-    if at != end || entries.len() < PREFIX.len() {
+    let Some(opening) = opening else {
+        return Candidate::Rejected;
+    };
+    let prefix_len = match opening {
+        Opening::Long => PREFIX.len(),
+        Opening::Short => SHORT_PREFIX.len(),
+    };
+    if at != end || entries.len() < prefix_len {
         return Candidate::Rejected;
     }
     Candidate::Catalog(Catalog {
@@ -158,6 +172,28 @@ struct CandidateFrame {
     end: usize,
     entry_count: usize,
     at: usize,
+}
+
+/// The first entries must be one of the two catalog openings. Later entries
+/// are class and field names.
+fn prefix_entry(opening: &mut Option<Opening>, ordinal: usize, raw: &[u8]) -> bool {
+    if ordinal == 0 {
+        if raw == PREFIX[0].as_bytes() {
+            *opening = Some(Opening::Long);
+            return true;
+        }
+        if raw == SHORT_PREFIX[0].as_bytes() {
+            *opening = Some(Opening::Short);
+            return true;
+        }
+        return false;
+    }
+    let expected = match opening {
+        Some(Opening::Long) => PREFIX.get(ordinal),
+        Some(Opening::Short) => SHORT_PREFIX.get(ordinal),
+        None => return false,
+    };
+    expected.is_none_or(|prefix| raw == prefix.as_bytes())
 }
 
 fn candidate_frame(bytes: &[u8], pos: usize) -> Option<CandidateFrame> {

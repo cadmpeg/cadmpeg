@@ -159,6 +159,40 @@ fn compact_definition_admits_each_lead_and_each_field_form() {
     );
 }
 
+/// A prefix that is not the compact form names its class by the first token.
+/// The bytes after that token are not a second field.
+#[test]
+fn a_leading_class_token_names_a_record_the_compact_prefix_does_not() {
+    let records = vec![
+        (2, vec![PAD, 0x80, 0, 0, 0, 0], vec![0xfe]),
+        (3, vec![0x32, 13, 0, 0, 0, 0x80, 0, 0, 0, 1], vec![0xfe]),
+        (4, vec![0x00, 0x00, PAD], vec![0xfe]),
+    ];
+    let native = CatiaNative::decode(&stream(&records));
+    let classes = native
+        .entity_records
+        .iter()
+        .map(|entity| {
+            (
+                entity.entity_id,
+                entity
+                    .compact_class
+                    .as_ref()
+                    .map(|class| (class.token, class.name.as_str())),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        classes,
+        [
+            (2, Some((Tag(PAD), "Pad"))),
+            (3, Some((Wide(13), "Pad"))),
+            (4, None),
+        ]
+    );
+    assert!(native.feature_containers.is_empty());
+}
+
 fn wide_lead(lead: u8, ordinal: u32) -> Vec<u8> {
     let mut prefix = wide(0x08, ordinal);
     prefix[0] = lead;

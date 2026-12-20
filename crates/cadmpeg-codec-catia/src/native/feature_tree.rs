@@ -29,8 +29,9 @@ pub(crate) enum CatiaFieldToken {
     Wide(u32),
 }
 
-/// Class named by a compact definition prefix, whose class field starts at
-/// prefix offset 2.
+/// Class named by a definition prefix. The compact form's class field starts
+/// at prefix offset 2. A prefix that is not that form names the class by its
+/// first token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CatiaCompactClass {
     /// Stored class token.
@@ -155,33 +156,67 @@ pub(crate) struct CatiaFeatureContainer {
     pub(crate) unsegmented_payload_offset: Option<u64>,
 }
 
-/// Class of a compact definition prefix `<lead> <flags> <class> <second>`.
+/// Class of a definition prefix.
 ///
-/// `lead` is `00`, `01`, `08`, or `10`, and `flags` admits only bits `04`
-/// and `08`. The class and the second field are each a tag byte or a wide
-/// `32 <ordinal:u32le>` selector, and the second field ends the prefix. The
-/// tag selects zero-based catalog ordinal `tag − 34` and the wide selector
-/// ordinal `ordinal − 1`. [`compact_second_name`] reads the second field.
+/// The compact form is `<lead> <flags> <class> <second>`. `lead` is `00`,
+/// `01`, `08`, or `10`, and `flags` admits only bits `04` and `08`. The class
+/// and the second field are each a tag byte or a wide `32 <ordinal:u32le>`
+/// selector, and the second field ends the prefix. The tag selects zero-based
+/// catalog ordinal `tag − 34` and the wide selector ordinal `ordinal − 1`.
+/// [`compact_second_name`] reads the second field.
+///
+/// A prefix that is not that form names its class by its first token alone.
+/// A first byte at least `34` is a tag, and a first token `32 <ordinal:u32le>`
+/// is a wide selector. The bytes after the token are not a second field.
 pub(crate) fn compact_class(
     ctx: &DecodeContext<'_>,
     definition_prefix: &[u8],
     catalog: Option<&CatiaCatalog>,
 ) -> Result<Option<CatiaCompactClass>, CodecError> {
-    let [lead, flags, fields @ ..] = definition_prefix else {
-        return Ok(None);
-    };
-    if !matches!(*lead, 0x00 | 0x01 | 0x08 | 0x10) || flags & !0x0c != 0 {
-        return Ok(None);
+    if let Some(class) = compact_prefix_class(definition_prefix, catalog) {
+        return class_from_entry(ctx, class.0, class.1);
     }
-    let Some((token, second)) = field_token(fields) else {
+    let Some((token, _)) = field_token(definition_prefix) else {
         return Ok(None);
     };
-    if field_token(second).is_none_or(|(_, rest)| !rest.is_empty()) {
+    let leading = match token {
+        CatiaFieldToken::Tag(tag) => tag >= COMPACT_TAG_BASE,
+        CatiaFieldToken::Wide(_) => definition_prefix.first() == Some(&0x32),
+    };
+    if !leading {
         return Ok(None);
     }
     let Some(entry) = catalog.and_then(|catalog| token_entry(catalog, token)) else {
         return Ok(None);
     };
+    class_from_entry(ctx, token, entry)
+}
+
+/// Compact `<lead> <flags> <class> <second>` class, when the prefix is exactly
+/// that form.
+fn compact_prefix_class<'c>(
+    definition_prefix: &[u8],
+    catalog: Option<&'c CatiaCatalog>,
+) -> Option<(CatiaFieldToken, &'c CatiaCatalogEntry)> {
+    let [lead, flags, fields @ ..] = definition_prefix else {
+        return None;
+    };
+    if !matches!(*lead, 0x00 | 0x01 | 0x08 | 0x10) || flags & !0x0c != 0 {
+        return None;
+    }
+    let (token, second) = field_token(fields)?;
+    if field_token(second).is_none_or(|(_, rest)| !rest.is_empty()) {
+        return None;
+    }
+    let entry = catalog.and_then(|catalog| token_entry(catalog, token))?;
+    Some((token, entry))
+}
+
+fn class_from_entry(
+    ctx: &DecodeContext<'_>,
+    token: CatiaFieldToken,
+    entry: &CatiaCatalogEntry,
+) -> Result<Option<CatiaCompactClass>, CodecError> {
     retain_text(ctx, &entry.id)?;
     retain_text(ctx, &entry.value)?;
     Ok(Some(CatiaCompactClass {
@@ -432,17 +467,28 @@ pub(crate) fn derive(
             let Some((entity, object)) = pairs.pair(&graph.id, entity_id) else {
                 continue;
             };
-            let Some(class) = entity.compact_class.as_ref().filter(|class| {
-                SEGMENTED_CLASSES.contains(&class.name.as_str())
-                    || crate::design_v11::classes::boolean(&class.name).is_some()
-            }) else {
+            let Some(class) = entity.compact_class.as_ref() else {
                 continue;
             };
+            let named = SEGMENTED_CLASSES.contains(&class.name.as_str())
+                || crate::design_v11::classes::boolean(&class.name).is_some();
             let Some(payload) = object_payload(bytes, object) else {
                 continue;
             };
-            ctx.charge_entities(1, "admit CATIA feature-tree container")?;
             let segmentation = segment(payload, catalog);
+            // A catalog that opens with `catalogManager` stores the part name
+            // where a longer catalog stores `MechanicalPart`. The payload
+            // shape is the part root.
+            let part_root = !named
+                && catalog
+                    .entries
+                    .first()
+                    .is_some_and(|entry| entry.value == "catalogManager")
+                && part_root_shape(&segmentation);
+            if !named && !part_root {
+                continue;
+            }
+            ctx.charge_entities(1, "admit CATIA feature-tree container")?;
             let target = |entity_id: u32| -> Result<Option<CatiaFeatureTarget>, CodecError> {
                 let Some((entity, object)) = pairs.pair(&graph.id, entity_id) else {
                     return Ok(None);
@@ -520,6 +566,26 @@ pub(crate) fn derive(
         }
     }
     Ok(containers)
+}
+
+/// One `_FtrList` list, one `MainTool` entity, and one `_ReferencePlanes`
+/// list, and no byte left outside the walk.
+fn part_root_shape(segmentation: &Segmentation<'_>) -> bool {
+    if segmentation.unsegmented.is_some() {
+        return false;
+    }
+    let mut lists = 0usize;
+    let mut tools = 0usize;
+    let mut planes = 0usize;
+    for segment in &segmentation.segments {
+        match (segment.entry.value.as_str(), &segment.value) {
+            ("_FtrList", SegmentValue::List(_)) => lists += 1,
+            ("MainTool", SegmentValue::Single { .. }) => tools += 1,
+            ("_ReferencePlanes", SegmentValue::List(_)) => planes += 1,
+            _ => {}
+        }
+    }
+    lists == 1 && tools == 1 && planes == 1
 }
 
 fn design_class(class: &CatiaCompactClass) -> CatiaDesignClass {
