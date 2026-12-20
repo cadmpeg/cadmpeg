@@ -3,7 +3,9 @@
 //!
 //! A feature's parameters are the `LENGTH`, `ANGLE`, and `Real` evaluations
 //! its object record reaches. The second prefix field names each one. An
-//! angle in this collection is read as degrees.
+//! angle in this collection is read as degrees. One positive `Radius` of an
+//! `EdgeFillet` is that fillet's rolling-ball radius. One positive `Diameter`
+//! of a `Hole` is that hole's bore diameter.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroI8;
@@ -15,7 +17,7 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node, UnaryOp};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ops::dressup::ChamferSize;
+use cadmpeg_ir::design::ops::dressup::{ChamferSize, FilletSet, FilletSize, HoleShape};
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
@@ -24,7 +26,7 @@ use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKin
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonNegativeReal};
+use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonNegativeReal, PositiveLength};
 
 use super::tree::{Item, Tree};
 use crate::ids::neutral_history_id;
@@ -42,6 +44,10 @@ pub(super) struct FeatureFacts {
     pub(super) parameters: Vec<DesignParameter>,
     pub(super) span: Option<Span<Length>>,
     pub(super) chamfer_angle: Option<Dimension<InteriorAngle>>,
+    /// The one positive `Radius` of an `EdgeFillet`, when it stores exactly one.
+    pub(super) fillet_radius: Option<ParameterId>,
+    /// The one positive `Diameter` of a `Hole`, when it stores exactly one.
+    pub(super) hole_diameter: Option<ParameterId>,
 }
 
 /// The feature parameters of `tree`, keyed by the feature identity history uses.
@@ -100,6 +106,28 @@ pub(super) fn bind(operation: &mut FeatureOperation, facts: &FeatureFacts) {
                         angle: Some(angle),
                     });
                 }
+            }
+        }
+        FeatureOperation::Fillet(fillet) => {
+            let Some(radius) = facts.fillet_radius.clone() else {
+                return;
+            };
+            let Some(FilletSet::Edges { section, .. }) = fillet.sets.first_mut() else {
+                return;
+            };
+            if section.size.is_none() {
+                section.size = Some(FilletSize::Radius(Dimension::Parameter(radius)));
+            }
+        }
+        FeatureOperation::Hole(hole) => {
+            let Some(diameter) = facts.hole_diameter.clone() else {
+                return;
+            };
+            let HoleShape::Bore(bore) = &mut hole.shape else {
+                return;
+            };
+            if bore.diameter.is_none() {
+                bore.diameter = Some(Dimension::Parameter(diameter));
             }
         }
         _ => {}
@@ -166,6 +194,8 @@ impl<'a> Index<'a> {
         }
         let span = span_binding(class, &found);
         let chamfer_angle = angle_binding(class, &found);
+        let fillet_radius = radius_binding(class, &found);
+        let hole_diameter = diameter_binding(class, &found);
         found.sort_by(|left, right| {
             left.object_offset
                 .cmp(&right.object_offset)
@@ -190,6 +220,8 @@ impl<'a> Index<'a> {
                 parameters,
                 span,
                 chamfer_angle,
+                fillet_radius,
+                hole_diameter,
             },
         )))
     }
@@ -521,6 +553,34 @@ fn span_binding(class: &str, found: &[Found]) -> Option<Span<Length>> {
     Some(between_span(end.id.clone(), start.id.clone()))
 }
 
+/// One positive direct `Diameter` is the bore diameter. Two diameters, or none, leave it unset.
+fn diameter_binding(class: &str, found: &[Found]) -> Option<ParameterId> {
+    if class != "Hole" {
+        return None;
+    }
+    let mut diameters = found.iter().filter(|item| {
+        item.role == "Diameter"
+            && item.kind == Kind::Length
+            && PositiveLength::new(item.stored).is_some()
+    });
+    let one = diameters.next()?;
+    diameters.next().is_none().then(|| one.id.clone())
+}
+
+/// One positive direct `Radius` is the rolling-ball radius. Two radii, or none, leave the size unset.
+fn radius_binding(class: &str, found: &[Found]) -> Option<ParameterId> {
+    if class != "EdgeFillet" {
+        return None;
+    }
+    let mut radii = found.iter().filter(|item| {
+        item.role == "Radius"
+            && item.kind == Kind::Length
+            && PositiveLength::new(item.stored).is_some()
+    });
+    let one = radii.next()?;
+    radii.next().is_none().then(|| one.id.clone())
+}
+
 fn angle_binding(class: &str, found: &[Found]) -> Option<Dimension<InteriorAngle>> {
     if class != "Chamfer" {
         return None;
@@ -629,11 +689,130 @@ fn suffix_scalar(entity: &CatiaEntityRecord) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        between_span, degrees_to_radians, limit_members, stored_feature_name, unique_names, Child,
+        between_span, bind, degrees_to_radians, diameter_binding, limit_members, radius_binding,
+        stored_feature_name, unique_names, Child, FeatureFacts, Found, Kind,
     };
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::ops::dressup::{
+        BlendControls, Bore, Fillet, FilletSection, FilletSet, FilletSize, Hole, HolePositions,
+        HoleShape,
+    };
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::options::NativeOptions;
+    use cadmpeg_ir::design::selection::{Anchor, OrderedSelection, Picks};
+    use cadmpeg_ir::scalar::PositiveLength;
+
+    fn scalar(role: &str, kind: Kind, stored: f64, name: &str) -> Found {
+        Found {
+            id: ParameterId::mint(format!("catia:outer:parameter#{name}")).unwrap(),
+            native_ref: format!("catia:outer:entity#{name}"),
+            object_offset: 0,
+            entity_offset: 0,
+            role: role.to_owned(),
+            kind,
+            stored,
+            drive: None,
+            selected_angle: false,
+        }
+    }
+
+    fn facts(
+        fillet_radius: Option<ParameterId>,
+        hole_diameter: Option<ParameterId>,
+    ) -> FeatureFacts {
+        FeatureFacts {
+            name: None,
+            parameters: Vec::new(),
+            span: None,
+            chamfer_angle: None,
+            fillet_radius,
+            hole_diameter,
+        }
+    }
+
+    fn bore(diameter: Option<Dimension<PositiveLength>>) -> FeatureOperation {
+        FeatureOperation::Hole(Box::new(Hole {
+            positions: HolePositions::Points {
+                points: unread(),
+                centers: None,
+            },
+            start: None,
+            direction: None,
+            shape: HoleShape::Bore(Bore {
+                diameter,
+                head: None,
+                taper: None,
+                bottom: None,
+                near_chamfer: None,
+                neck_chamfer: None,
+                far_chamfer: None,
+            }),
+            extent: None,
+            standard: None,
+            thread: None,
+            targets: None,
+            series: Vec::new(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }))
+    }
+
+    fn hole_diameter(operation: &FeatureOperation) -> Option<Dimension<PositiveLength>> {
+        let FeatureOperation::Hole(hole) = operation else {
+            panic!("hole");
+        };
+        let HoleShape::Bore(shape) = &hole.shape else {
+            panic!("bore");
+        };
+        shape.diameter.clone()
+    }
+
+    fn unread() -> OrderedSelection {
+        OrderedSelection {
+            at: Anchor::Input,
+            picks: Picks::Unread,
+            native: None,
+        }
+    }
+
+    fn edge_fillet(size: Option<FilletSize>) -> FeatureOperation {
+        FeatureOperation::Fillet(Box::new(Fillet {
+            sets: vec![FilletSet::Edges {
+                edges: unread(),
+                section: FilletSection {
+                    size,
+                    profile: None,
+                    weight: None,
+                },
+                spine: None,
+                hold: [None, None],
+            }],
+            controls: BlendControls {
+                corner_style: None,
+                corners: Vec::new(),
+                limits: Vec::new(),
+                keep: None,
+                transitions: Vec::new(),
+                overflow: None,
+                keep_features: None,
+                round_corners: None,
+            },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+        }))
+    }
+
+    fn fillet_size(operation: &FeatureOperation) -> Option<FilletSize> {
+        let FeatureOperation::Fillet(fillet) = operation else {
+            panic!("fillet");
+        };
+        let FilletSet::Edges { section, .. } = &fillet.sets[0] else {
+            panic!("edges");
+        };
+        section.size.clone()
+    }
 
     #[test]
     fn a_limit_keeps_the_length_before_its_nested_limit() {
@@ -701,5 +880,71 @@ mod tests {
         };
         assert_eq!(*end_limit, Limit::Amount(Dimension::Parameter(end)));
         assert_eq!(*start_limit, Limit::Amount(Dimension::Parameter(start)));
+    }
+
+    #[test]
+    fn one_positive_radius_is_the_fillet_size() {
+        let found = [scalar("Radius", Kind::Length, 2.0, "radius")];
+        let id = radius_binding("EdgeFillet", &found).expect("radius");
+        let mut operation = edge_fillet(None);
+        bind(&mut operation, &facts(Some(id.clone()), None));
+        assert_eq!(
+            fillet_size(&operation),
+            Some(FilletSize::Radius(Dimension::Parameter(id)))
+        );
+    }
+
+    #[test]
+    fn a_second_radius_or_a_non_positive_radius_stays_unset() {
+        let two = [
+            scalar("Radius", Kind::Length, 2.0, "first"),
+            scalar("Radius", Kind::Length, 4.0, "second"),
+        ];
+        assert!(radius_binding("EdgeFillet", &two).is_none());
+        let zero = [scalar("Radius", Kind::Length, 0.0, "zero")];
+        assert!(radius_binding("EdgeFillet", &zero).is_none());
+        let other = [scalar("Radius", Kind::Length, 2.0, "other")];
+        assert!(radius_binding("Chamfer", &other).is_none());
+    }
+
+    #[test]
+    fn a_fillet_size_that_is_already_set_stays() {
+        let id = ParameterId::mint("catia:outer:parameter#radius").unwrap();
+        let mut operation = edge_fillet(Some(FilletSize::Held));
+        bind(&mut operation, &facts(Some(id), None));
+        assert_eq!(fillet_size(&operation), Some(FilletSize::Held));
+    }
+
+    #[test]
+    fn one_positive_diameter_is_the_bore() {
+        let found = [scalar("Diameter", Kind::Length, 5.0, "diameter")];
+        let id = diameter_binding("Hole", &found).expect("diameter");
+        let mut operation = bore(None);
+        bind(&mut operation, &facts(None, Some(id.clone())));
+        assert_eq!(hole_diameter(&operation), Some(Dimension::Parameter(id)));
+    }
+
+    #[test]
+    fn a_second_diameter_or_a_thread_diameter_stays_unset() {
+        let two = [
+            scalar("Diameter", Kind::Length, 5.0, "first"),
+            scalar("Diameter", Kind::Length, 8.0, "second"),
+        ];
+        assert!(diameter_binding("Hole", &two).is_none());
+        let zero = [scalar("Diameter", Kind::Length, 0.0, "zero")];
+        assert!(diameter_binding("Hole", &zero).is_none());
+        let thread = [scalar("DiameterThread", Kind::Length, 5.0, "thread")];
+        assert!(diameter_binding("Hole", &thread).is_none());
+        let other = [scalar("Diameter", Kind::Length, 5.0, "other")];
+        assert!(diameter_binding("CATSm_Hole3D", &other).is_none());
+    }
+
+    #[test]
+    fn a_bore_diameter_that_is_already_set_stays() {
+        let kept = ParameterId::mint("catia:outer:parameter#kept").unwrap();
+        let incoming = ParameterId::mint("catia:outer:parameter#incoming").unwrap();
+        let mut operation = bore(Some(Dimension::Parameter(kept.clone())));
+        bind(&mut operation, &facts(None, Some(incoming)));
+        assert_eq!(hole_diameter(&operation), Some(Dimension::Parameter(kept)));
     }
 }
