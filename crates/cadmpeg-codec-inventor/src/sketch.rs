@@ -5763,7 +5763,7 @@ pub(crate) mod tests {
                 origin, direction, ..
             } = &mut line.kind
             else {
-                unreachable!("generated line")
+                panic!("generated line")
             };
             *origin = start.map(real);
             *direction = [real(end[0] - start[0]), real(end[1] - start[1])];
@@ -6004,7 +6004,7 @@ pub(crate) mod tests {
             origin, direction, ..
         } = &mut line.kind
         else {
-            unreachable!("generated line")
+            panic!("generated line")
         };
         *origin = [real(-1.0), real(0.0)];
         *direction = [real(2.0), real(0.0)];
@@ -6134,7 +6134,7 @@ pub(crate) mod tests {
             origin, direction, ..
         } = &mut line.kind
         else {
-            unreachable!("generated line")
+            panic!("generated line")
         };
         *origin = [real(1.0), real(0.0)];
         *direction = [real(2.0), real(0.0)];

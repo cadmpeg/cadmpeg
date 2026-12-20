@@ -1313,7 +1313,7 @@ fn reverse_history_builds_complete_entity_version_maps() {
                             (Some(old), Some(new)) => AsmEntityChangeKind::Update { old, new },
                             (None, Some(new)) => AsmEntityChangeKind::Insert { new },
                             (Some(old), None) => AsmEntityChangeKind::Delete { old },
-                            (None, None) => unreachable!(),
+                            (None, None) => panic!("unexpected branch"),
                         },
                     }],
                 }],

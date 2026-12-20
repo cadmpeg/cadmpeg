@@ -135,7 +135,7 @@ fn object(target: &ColumnTarget) -> Value {
             object_target(&record.to_string(), "ParameterDoubleValue")
         }
         ColumnTarget::Feature(record) => object_target(&record.to_string(), "DcFeature"),
-        ColumnTarget::Property(_) => unreachable!("a record column"),
+        ColumnTarget::Property(_) => panic!("a record column"),
     }
 }
 

@@ -788,6 +788,7 @@ def scan_lint_suppressions(path: Path, source: str, code: str) -> list[Finding]:
     findings = []
     rel = relative_path(path)
     admitted_conversion = False
+    admitted_serde_erase = False
     admitted_test_support = False
     admitted_registry = False
     cursor = 0
@@ -845,7 +846,7 @@ def scan_lint_suppressions(path: Path, source: str, code: str) -> list[Finding]:
                 and not admitted_test_support and inner and depth == 0
                 and words[opening + 1:attr_end] == [
                     "allow", "(", "clippy", "::", "expect_used", ",",
-                    "clippy", "::", "unwrap_used", ")",
+                    "clippy", "::", "unwrap_used", ",", "clippy", "::", "panic", ")",
                 ]):
             allowed = True
             admitted_test_support = True
@@ -869,6 +870,20 @@ def scan_lint_suppressions(path: Path, source: str, code: str) -> list[Finding]:
                        and reason is not None and bool(reason[1].strip())
                        and len(production_suppressions) == 1)
             admitted_conversion = allowed
+        if (rel == "crates/cadmpeg-core/src/serde_erase.rs"
+                and not admitted_serde_erase and not inner and depth == 0
+                and words[opening + 1:opening + 3] == ["expect", "("]):
+            attribute = attr_body[tokens[opening].end():tokens[attr_end].start()]
+            lints = {"clippy::" + lint for lint in re.findall(r"clippy\s*::\s*([A-Za-z_]\w*)", attribute)}
+            remaining = re.sub(r"clippy\s*::\s*[A-Za-z_]\w*", "", attribute)
+            remaining = re.sub(r"reason\s*=", "", remaining)
+            remaining = re.sub(r"[\s,()]|expect", "", remaining)
+            raw = source[start + tokens[opening].end():start + tokens[attr_end].start()]
+            reason = re.search(r'reason\s*=\s*"([^"\n]*)"', raw)
+            allowed = (lints == {"clippy::disallowed_macros"} and not remaining
+                       and reason is not None and bool(reason[1].strip())
+                       and len(production_suppressions) == 1)
+            admitted_serde_erase = allowed
         if not allowed:
             findings.append(Finding(
                 "lint_suppression", rel, code.count("\n", 0, start) + 1,
@@ -2111,17 +2126,15 @@ def workspace_packages() -> dict[str, str]:
 # (`serde_json::from_str`, or `cadmpeg_core::serde_erase::json`, which writes a
 # `Value` or checks bytes as text first), so each type compiles its read once.
 SECOND_DESERIALIZER = re.compile(
-    r"\bserde_json\s*::\s*(?:value\s*::\s*)?from_(?:value|slice)\b"
-    r"|\bserde_json\s*::\s*\{[^}]*\bfrom_(?:value|slice)\b"
+    r"\bserde_json\s*::\s*(?:value\s*::\s*)?(?:from_(?:value|slice)\b|\{[^}]*\bfrom_(?:value|slice)\b[^}]*\})"
     r"|\bDeserializer\s*::\s*from_slice\b"
 )
-# `serde_json::json!` and `serde_json::to_value` write a typed value through
-# `serde_json`'s `Value` serializer, which compiles the type's whole write tree
-# once more. `cadmpeg_core::json!` and `cadmpeg_core::serde_erase::json`
-# write it through `SerAdapter`.
+# `serde_json::to_value` writes a typed value through `serde_json`'s `Value`
+# serializer, which compiles the type's whole write tree once more.
+# `cadmpeg_core::serde_erase::json::to_value` writes it through `SerAdapter`.
+# `serde_json::json!` is enforced by Clippy `disallowed_macros`.
 SECOND_SERIALIZER = re.compile(
-    r"\bserde_json\s*::\s*(?:json\s*!|to_value\b)"
-    r"|\bserde_json\s*::\s*\{[^}]*\b(?:json|to_value)\b[^}]*\}"
+    r"\bserde_json\s*::\s*(?:value\s*::\s*)?(?:to_value\b|\{[^}]*\bto_value\b[^}]*\})"
 )
 # The wire types whose read tree is the IR's own: reading one through a
 # `serde_json::Value` (or any deserializer but the one its reader is given)
@@ -2149,8 +2162,7 @@ def scan_json_reads(sources: dict[Path, str]) -> list[Finding]:
     if len(sources) >= 128:
         candidates = _rg_matching_files(
             ("crates",),
-            r"serde_json\s*::\s*(?:value\s*::\s*)?from_(?:value|slice)\b"
-            r"|serde_json\s*::\s*\{[^}]*\bfrom_(?:value|slice)\b"
+            r"serde_json\s*::\s*(?:value\s*::\s*)?(?:from_(?:value|slice)\b|\{[^}]*\bfrom_(?:value|slice)\b[^}]*\})"
             r"|Deserializer\s*::\s*from_slice\b"
             r"|(?:CadIr|Annotations|AsmBrep|Topology|Model|Design)\s*::\s*deserialize\b"
             r"|/\*",
@@ -2191,7 +2203,7 @@ def scan_json_writes(sources: dict[Path, str]) -> list[Finding]:
     if len(sources) >= 128:
         candidates = _rg_matching_files(
             ("crates",),
-            r"serde_json\s*::\s*(?:json\s*!|to_value\b|\{[^}]*\b(?:json|to_value)\b[^}]*\})|/\*",
+            r"serde_json\s*::\s*(?:value\s*::\s*)?(?:to_value\b|\{[^}]*\bto_value\b[^}]*\})|/\*",
             multiline=True,
         )
     items = (
@@ -2199,7 +2211,7 @@ def scan_json_writes(sources: dict[Path, str]) -> list[Finding]:
         if candidates is not None else sources.items()
     )
     for path, source in items:
-        if "serde_json" not in source or ("json" not in source and "to_value" not in source):
+        if "serde_json" not in source or "to_value" not in source:
             continue
         if "/*" not in source and SECOND_SERIALIZER.search(source) is None:
             continue
@@ -2211,7 +2223,7 @@ def scan_json_writes(sources: dict[Path, str]) -> list[Finding]:
                 "json_second_serializer",
                 relative_path(path),
                 code.count("\n", 0, match.start()) + 1,
-                "Build JSON with cadmpeg_core::json! and cadmpeg_core::serde_erase::json::to_value; "
+                "Build JSON with cadmpeg_core::serde_erase::json::to_value; "
                 "serde_json's Value serializer compiles the type's write tree again.",
             ))
     return findings
@@ -3221,9 +3233,6 @@ def check_source(
                 key=lambda d: -sum(len(sources[p]) for p in paths_by_crate[d.name]),
             )
             tasks = []
-            if "panic_buckets" in _TASK_EXTRA_RUNNERS:
-                for crate_dir in crates_lpt:
-                    tasks.append(("extra:panic_buckets", (crate_dir,)))
             for chunk in _lpt_path_chunks(production, sources, max(workers * 2, 8)):
                 tasks.append(("patterns", chunk))
             for crate_dir in crates_lpt:
@@ -3240,7 +3249,7 @@ def check_source(
                 for chunk in _lpt_path_chunks(caps_paths, sources, min(workers, 4)):
                     tasks.append(("extra:caps_bucket", chunk))
             for key in _TASK_EXTRA_RUNNERS:
-                if key not in {"caps_bucket", "panic_buckets"}:
+                if key != "caps_bucket":
                     tasks.append((f"extra:{key}", ()))
             for name in SOURCE_SCANS:
                 if name in {"placement", "module_visibility", "evaluation_refusals", "native_byte_fields"}:

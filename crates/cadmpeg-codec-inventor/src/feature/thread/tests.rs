@@ -201,7 +201,7 @@ fn thread_definition_requires_unique_typed_feature_owner_and_supported_versions(
             "type" => invalid.identity.type_id = RecordTypeId::from_bytes([0; 16]),
             "segment" => invalid.identity.segment_token = cadmpeg_ir::identity_key!("other"),
             "version" => invalid.edit(|value| value.save_version_major = 23),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(
             fields(&source, &label, &[invalid]).diameter.is_none(),

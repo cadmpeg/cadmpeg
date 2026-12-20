@@ -124,7 +124,7 @@ impl IgesVersion {
 pub struct IgesCodec;
 
 impl CodecBackend for IgesCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,
@@ -208,7 +208,7 @@ impl EncoderBackend for IgesCodec {
     const REUSES_SOURCE: bool = true;
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(IgesVersion::TARGETS, Some(4));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(IgesVersion::TARGETS, Some(4));
 
     fn plan_resolved(
         &self,

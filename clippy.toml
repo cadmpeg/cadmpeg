@@ -2,6 +2,10 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 
+disallowed-macros = [
+  { path = "serde_json::json", reason = "use cadmpeg_core::json! so interpolated values serialize through SerAdapter" },
+]
+
 disallowed-methods = [
   { path = "alloc::vec::Vec::with_capacity", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },
   { path = "alloc::vec::Vec::reserve", reason = "validate the count with View::counted or bounded_len and allocate via DecodeContext::alloc_filled" },

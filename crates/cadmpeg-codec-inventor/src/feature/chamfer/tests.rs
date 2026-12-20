@@ -146,7 +146,7 @@ fn chamfer_first_refusal_and_loss_cover_each_operand_check() {
                 properties.remove(3);
             }
             NativeReason::Result | NativeReason::AngleReference | NativeReason::SideOwnership => {
-                unreachable!()
+                panic!("unexpected branch")
             }
         }
         assert_eq!(

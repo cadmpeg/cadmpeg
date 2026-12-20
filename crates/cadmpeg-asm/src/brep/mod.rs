@@ -1151,7 +1151,7 @@ mod supplied_subtype_tests {
             &ctx,
             &records,
             &[],
-            crate::ids::IdFormat::from_literal("f3d"),
+            crate::asm_format!("f3d"),
             &table
         )
         .is_err());
@@ -1160,7 +1160,7 @@ mod supplied_subtype_tests {
             &records,
             &[],
             "history",
-            crate::ids::IdFormat::from_literal("f3d"),
+            crate::asm_format!("f3d"),
             super::DecodePurpose::History
         )
         .is_ok());

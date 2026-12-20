@@ -1557,7 +1557,7 @@ mod tests {
 
         assert!(cli_candidates
             .iter()
-            .any(|(format, _)| *format == cadmpeg_ir::codec::FormatId::new("nx")));
+            .any(|(format, _)| *format == cadmpeg_ir::format_id!("nx")));
         assert_eq!(library_candidates, cli_candidates);
     }
 

@@ -2309,7 +2309,7 @@ mod tests {
                 0x07 => bytes.push(4),
                 0x08 => bytes.extend_from_slice(&4_u16.to_le_bytes()),
                 0x09 | 0x12 => bytes.extend_from_slice(&4_i64.to_le_bytes()),
-                _ => unreachable!("string tag is exhaustive"),
+                _ => panic!("string tag is exhaustive"),
             }
             bytes.extend_from_slice(&[b'G', b'r', 0xfc, b'n', 0x11]);
             let records =
@@ -2326,7 +2326,7 @@ mod tests {
                 0x07 => bytes.push(2),
                 0x08 => bytes.extend_from_slice(&2_u16.to_le_bytes()),
                 0x09 | 0x12 => bytes.extend_from_slice(&2_i64.to_le_bytes()),
-                _ => unreachable!("string tag is exhaustive"),
+                _ => panic!("string tag is exhaustive"),
             }
             bytes.extend_from_slice("é".as_bytes());
             bytes.push(0x11);

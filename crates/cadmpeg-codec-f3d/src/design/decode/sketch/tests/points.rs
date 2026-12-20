@@ -789,7 +789,7 @@ fn unreadable_point_keeps_sibling_points_and_curves() {
                 bytes[coordinate_offset..coordinate_offset + 8]
                     .copy_from_slice(&f64::NAN.to_le_bytes());
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let (points, curves, losses, given_up) = decode_group_stream(&bytes, &meta);
         assert_eq!(points.len(), 1, "{failure}");

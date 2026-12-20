@@ -357,13 +357,13 @@ fn one_text_frame_is_a_layout_but_ambiguous_frames_and_driven_content_stay_nativ
 
     model.constraints.clear();
     let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let SketchTextLayout::TextexTag {
         second_reference, ..
     } = &mut stored.layout
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *second_reference = Some(7);
     let (out, losses) = restated(&model, &NO_INCIDENCE);
@@ -381,11 +381,11 @@ fn one_text_frame_is_a_layout_but_ambiguous_frames_and_driven_content_stay_nativ
 fn path_text_keeps_a_non_cap_size_as_a_typed_native_option() {
     let mut model = model();
     let SketchGeometry::Text(stored) = &mut model.entities[4].geometry else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     stored.font_family = "Monotxt_IV50".to_owned();
     let SketchTextLayout::TextexTag { placement, .. } = &mut stored.layout else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *placement = None;
     model.constraints = vec![related(
