@@ -147,7 +147,10 @@ fn records(
     let mut name = |kind: &str, entity: &str, native: &str| {
         let entity = json!({"kind":kind,"value":entity});
         names.insert(
-            entity.to_string(),
+            (
+                name_rank(kind),
+                entity["value"].as_str().unwrap_or_default().to_owned(),
+            ),
             (
                 entity,
                 json!({"native":{"codec":crate::dialect::registry_ids::FORMAT,
@@ -388,26 +391,36 @@ fn sense(face: &Value, assumed: &mut BTreeSet<OnshapeLossCode>) -> &'static str 
 /// Each arena's records of one state by id.
 type Resolved = BTreeMap<String, BTreeMap<String, Value>>;
 
-/// The name entries of one state: the entity and its entry, by the entity's JSON text.
-type Names = BTreeMap<String, (Value, Value)>;
+/// The name entries of one state: the entity and its entry, in `EntityRef` order.
+type Names = BTreeMap<(u8, String), (Value, Value)>;
+
+/// The rank of a record kind in `EntityRef` variant order.
+fn name_rank(kind: &str) -> u8 {
+    match kind {
+        "body" => 0,
+        "face" => 1,
+        "edge" => 2,
+        _ => 3,
+    }
+}
 
 /// The name table entries of a state against its base's: each new or changed
 /// entry, and `null` for each entry only the base holds.
 fn name_delta(base: Option<&Names>, names: &Names) -> Value {
     let empty = Names::new();
     let before = base.unwrap_or(&empty);
-    let mut delta: Vec<Value> = names
+    let mut delta: BTreeMap<&(u8, String), Value> = names
         .iter()
-        .filter(|(key, entry)| before.get(key.as_str()) != Some(*entry))
-        .map(|(_, (entity, entry))| json!([entity, entry]))
+        .filter(|(key, entry)| before.get(*key) != Some(*entry))
+        .map(|(key, (entity, entry))| (key, json!([entity, entry])))
         .collect();
     delta.extend(
         before
             .iter()
-            .filter(|(key, _)| !names.contains_key(key.as_str()))
-            .map(|(_, (entity, _))| json!([entity, null])),
+            .filter(|(key, _)| !names.contains_key(*key))
+            .map(|(key, (entity, _))| (key, json!([entity, null]))),
     );
-    Value::Array(delta)
+    Value::Array(delta.into_values().collect())
 }
 
 fn resolve(records: &Value) -> Resolved {
