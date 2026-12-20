@@ -413,6 +413,45 @@ fn all_e5_record_spans_cross_other_framed_records() {
 }
 
 #[test]
+fn kind13_plane_frames_enter_the_record_inventory() {
+    let mut body = Vec::new();
+    append_e5_test_record(&mut body, 1);
+    let mut plane = Vec::new();
+    append_e5_record(&mut plane, 0xc8, 9, &[0x80]);
+    plane[2] = 0x13;
+    let mut other = Vec::new();
+    append_e5_record(&mut other, 0xf4, 10, &[0]);
+    other[2] = 0x13;
+    let mut skipped = Vec::new();
+    append_e5_record(&mut skipped, 0xc8, 11, &[0x80]);
+    skipped[2] = 0x83;
+    body.extend_from_slice(&plane);
+    body.extend_from_slice(&other);
+    body.extend_from_slice(&skipped);
+    append_e5_test_record(&mut body, 2);
+    let ids: Vec<_> = super::all_e5_record_spans(&body)
+        .map(|span| cadmpeg_core::decode::View::u32_le_at(&body, span.start + 9))
+        .collect();
+    assert_eq!(ids, [Some(1), Some(9), Some(2)]);
+}
+
+#[test]
+fn kind13_plane_after_a_gap_enters_the_record_inventory() {
+    let mut body = Vec::new();
+    append_e5_test_record(&mut body, 1);
+    body.extend_from_slice(&[0x05, 0x08, 0x01]);
+    let mut plane = Vec::new();
+    append_e5_record(&mut plane, 0xc8, 9, &[0x80]);
+    plane[2] = 0x13;
+    body.extend_from_slice(&plane);
+    append_e5_test_record(&mut body, 2);
+    let ids: Vec<_> = super::all_e5_record_spans(&body)
+        .map(|span| cadmpeg_core::decode::View::u32_le_at(&body, span.start + 9))
+        .collect();
+    assert_eq!(ids, [Some(1), Some(9), Some(2)]);
+}
+
+#[test]
 fn interstitial_e5_payload_markers_do_not_enter_geometry_inventory() {
     let mut body = Vec::new();
     append_e5_test_record(&mut body, 1);
