@@ -9,6 +9,7 @@ mod design;
 pub(super) mod expression;
 pub(super) mod external;
 mod features;
+mod helix;
 mod history;
 mod intersection;
 mod operation;
@@ -794,7 +795,7 @@ fn studio_in(
         eid,
         &timeline_vars,
         &mut history,
-        &mut sources.ambiguous_variables,
+        &mut sources,
         report,
     );
     let mut assumed_sides = std::collections::BTreeSet::new();

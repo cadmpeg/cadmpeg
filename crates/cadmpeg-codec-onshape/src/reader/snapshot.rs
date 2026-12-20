@@ -55,12 +55,22 @@ pub(super) fn read(response: &Value) -> Mapping<Value> {
             }
         }
     }
-    for key in ["createdBy", "variables", "sketchPlanes"] {
+    if creations(&snapshot).is_none() {
+        return Err("snapshot featureCreations is not a map".into());
+    }
+    for key in ["variables", "sketchPlanes"] {
         if !snapshot.get(key).is_some_and(Value::is_object) {
             return Err(format!("snapshot {key} is not a map"));
         }
     }
     Ok(snapshot)
+}
+
+pub(super) fn creations(snapshot: &Value) -> Option<&serde_json::Map<String, Value>> {
+    ["featureCreations", "createdBy"]
+        .into_iter()
+        .find_map(|key| snapshot.get(key))
+        .and_then(Value::as_object)
 }
 
 pub(super) fn topology(snapshot: &Value) -> Mapping<Value> {

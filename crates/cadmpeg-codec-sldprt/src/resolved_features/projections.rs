@@ -234,6 +234,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 detached_scalars.insert(id);
             }
         }
+        let padded = super::scalars::padded_header(&lane.native_payload, &lane.names);
         let mut names_by_id = HashMap::new();
         for name in &lane.names {
             names_by_id.insert(name.id.as_str(), name);
@@ -260,7 +261,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                 let thin_value_only = |scalar: &crate::records::FeatureInputScalar| {
                     thin_unit.is_some()
                         && names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
-                            value_only_scalar_offset(&lane.native_payload, name)
+                            value_only_scalar_offset(&lane.native_payload, name, padded)
                                 == usize::try_from(scalar.offset).ok()
                         })
                         && match scalar.archive_class {
@@ -288,7 +289,7 @@ pub(crate) fn bind_parameter_scalars<'a>(
                     }
                     let name_matches = names_by_id.get(scalar.name.as_str()).is_some_and(|name| {
                         name.value == parameter.name
-                            && (value_only_scalar_offset(&lane.native_payload, name)
+                            && (value_only_scalar_offset(&lane.native_payload, name, padded)
                                 != usize::try_from(scalar.offset).ok()
                                 || thin_value_only(scalar))
                     });
@@ -871,26 +872,6 @@ pub(crate) fn note_blend_edge_generators(
                 .map(cadmpeg_ir::ids::Identity::as_str))
             .unwrap_or(feature.id.as_str());
         let name = name.chars().take(160).collect::<String>();
-        if feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            .is_some_and(|native| {
-                let mut owned = lanes
-                    .iter()
-                    .flat_map(|lane| &lane.edge_selections)
-                    .filter(|selection| selection.feature_ref == native)
-                    .peekable();
-                owned.peek().is_some() && owned.all(|selection| selection.mark_reference)
-            })
-        {
-            losses.push(
-                crate::loss::SldprtLossCode::FeatureBlendMarkReferencesAssumed.note(format!(
-                    "every edge vector of {name} lies inside a mark record; the record's edge \
-                     references are taken as the edges the feature blends"
-                )),
-            );
-        }
         let reasons = picks
             .into_iter()
             .flat_map(unstated_generators)
@@ -952,7 +933,8 @@ fn unstated_generators(picked: &cadmpeg_ir::design::selection::Picked) -> Vec<St
 
 /// The selections of `selections` that are operands of their feature: those
 /// outside a `moPMarkRecord_c`, whose own edge references are the record's.
-/// A feature with no selection outside a record keeps them all.
+/// In a feature with no selection outside a record, the record's references
+/// are the operands.
 pub(crate) fn operand_selections<'a>(
     selections: &[&'a FeatureInputEdgeSelection],
 ) -> Vec<&'a FeatureInputEdgeSelection> {
@@ -966,6 +948,31 @@ pub(crate) fn operand_selections<'a>(
     } else {
         operands
     }
+}
+
+/// The edge references of the `moPMarkRecord_c` records of a chamfer whose
+/// edge list holds no edge vectors: its one vector outside the records is the
+/// edge of its end block, which repeats the path of one of the references of
+/// the records, and these name two or more edges by their `hops` and their
+/// path (`sldprt.md` §2.3). `None` for selections of another form.
+pub(crate) fn chamfer_record_edges<'a, H: PartialEq>(
+    selections: &[&'a FeatureInputEdgeSelection],
+    hops: impl Fn(&FeatureInputEdgeSelection) -> H,
+) -> Option<Vec<&'a FeatureInputEdgeSelection>> {
+    let (records, outside): (Vec<_>, Vec<_>) = selections
+        .iter()
+        .copied()
+        .partition(|selection| selection.mark_reference);
+    let ([end], [first, ..]) = (&outside[..], &records[..]) else {
+        return None;
+    };
+    let path = super::component_paths::compact_edge_path_value;
+    let end = path(end);
+    let repeats = records.iter().any(|record| path(record) == end);
+    let edge = |selection: &FeatureInputEdgeSelection| (hops(selection), path(selection));
+    let first = edge(first);
+    let several = records.iter().any(|record| edge(record) != first);
+    (repeats && several).then_some(records)
 }
 
 /// One radius of a variable fillet along the chain of its edges: the

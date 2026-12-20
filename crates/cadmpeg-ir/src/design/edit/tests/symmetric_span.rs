@@ -108,6 +108,7 @@ fn placed_sketch(id_num: u32, owner: FeatureId, origin: Point3, normal: UnitVect
             resolved: Some(frame),
             resolved_in: BTreeMap::new(),
         })),
+        origin: None,
         solve: SketchSolve {
             state: Some(SolveState::Full),
             status: EvaluationStatus::Current,
