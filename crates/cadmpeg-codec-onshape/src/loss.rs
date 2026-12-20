@@ -62,6 +62,8 @@ pub(super) enum OnshapeLossCode {
     SnapshotInputStateAssumed,
     ScopeMalformed,
     RecordMalformed,
+    EvaluationUnresolved,
+    EvaluationBoundaryPartial,
     MemberUnreadable,
     EdgeGeometryUnsampled,
     CylinderAxisMissing,
@@ -143,6 +145,8 @@ impl OnshapeLossCode {
             Self::SnapshotUnreadable => "snapshot.unreadable",
             Self::SnapshotInputStateAssumed => "snapshot.input-state-assumed",
             Self::ScopeMalformed => "history.scope-malformed",
+            Self::EvaluationUnresolved => "history.evaluation-unresolved",
+            Self::EvaluationBoundaryPartial => "history.evaluation-boundary-partial",
             Self::RecordMalformed => "record.malformed",
             Self::MemberUnreadable => "member.unreadable",
             Self::CylinderAxisAssumed => "topology.cylinder-axis-assumed",
@@ -201,6 +205,14 @@ mod tests {
 
     #[test]
     fn external_loss_codes_are_pinned() {
+        assert_eq!(
+            OnshapeLossCode::EvaluationUnresolved.code(),
+            "history.evaluation-unresolved"
+        );
+        assert_eq!(
+            OnshapeLossCode::EvaluationBoundaryPartial.code(),
+            "history.evaluation-boundary-partial"
+        );
         assert_eq!(
             OnshapeLossCode::ExternalMemberMissing.code(),
             "external.member-missing"

@@ -1465,3 +1465,18 @@ feature in the history.
 A `booleanScope` whose `queries` value is not a list stays native and charges
 `onshape/history.scope-malformed`. The reader does not select a default body
 scope for it.
+
+### Part Studio rollback evaluations
+
+For each captured rollback index before a decoded feature, the reader adds a
+`design.evaluations` state at the preceding timeline member, or at the timeline
+start for the first member. Each state uses an empty base and stores its own
+body membership and carrier records. An empty response gives a stored empty
+state. Evaluation ids use the Part Studio path and rollback index.
+
+Body records use a general region and shell to retain face and edge ownership.
+Face boundaries and edge ends are partial. The reader reports
+`onshape/history.evaluation-boundary-partial` for this projection. Plane and
+cylinder surfaces and line and circle curves retain their analytic carriers in
+millimetres. An unreadable state reports
+`onshape/history.evaluation-unresolved`. The existing response row limits apply.

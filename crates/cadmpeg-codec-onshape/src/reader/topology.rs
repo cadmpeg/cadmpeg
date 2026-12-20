@@ -6,6 +6,7 @@ use std::rc::Rc;
 use cadmpeg_core::json;
 use serde_json::Value;
 
+mod evaluations;
 mod next;
 
 use super::refusal::{Cause, Reading, Refusal};
