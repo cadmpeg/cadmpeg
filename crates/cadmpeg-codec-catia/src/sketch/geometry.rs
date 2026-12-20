@@ -14,6 +14,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint2;
 
+use cadmpeg_core::decode::View;
+
 use super::record::{SketchCurve, SketchFrame, SketchRecord};
 use crate::checked::{ExactDeviation, ExactHypotUnitVector3, UnitFrame3, UnitVector2};
 use crate::design_feature::DesignFeatureTransfer;
@@ -216,10 +218,7 @@ fn packet<const N: usize>(payload: &[u8], value_type: u16, layout: u8) -> Option
 }
 
 fn header_at(payload: &[u8], at: usize, value_type: u16, layout: u8) -> bool {
-    let kind = payload
-        .get(at + 1..at + 3)
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u16::from_le_bytes);
+    let kind = View::u16_le_at(payload, at + 1);
     payload.get(at) == Some(&0xe8)
         && kind == Some(value_type)
         && payload.get(at + 3) == Some(&0x37)
@@ -252,14 +251,12 @@ fn scalars<const N: usize>(payload: &[u8], mut at: usize) -> Option<([f64; N], u
     for value in &mut values {
         match payload.get(at)? {
             0xe6 => {
-                let end = at.checked_add(9)?;
-                let bits = u64::from_le_bytes(payload.get(at + 1..end)?.try_into().ok()?);
-                let number = f64::from_bits(bits);
+                let number = View::f64_le_at(payload, at + 1)?;
                 if !number.is_finite() {
                     return None;
                 }
                 *value = number;
-                at = end;
+                at = at.checked_add(9)?;
             }
             0xe7 => {
                 *value = 1.0;
