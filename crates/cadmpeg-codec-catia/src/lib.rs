@@ -71,6 +71,7 @@ mod storage_property;
 mod unique_index;
 mod value_block;
 mod variant;
+mod void_shells;
 mod wire;
 
 #[doc(hidden)]
