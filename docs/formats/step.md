@@ -2248,7 +2248,9 @@ unsupported policy rejects output when any topology-transfer loss exists.
 CADIR export decision: a face whose every loop is one edge used forward and
 reversed, where the two coedges carry equal pcurves on one parameter range,
 encloses no (u, v) area. An `ADVANCED_FACE` with that bound is not a valid
-face, so the writer omits the face with `topology.face-zero-area-omitted`.
+face, so the writer omits the face with `topology.face-zero-area-omitted`, and a
+shell whose every face is such a face with it. Neither counts as lost shell or
+region topology.
 The face stays in the IR. A seam loop whose two pcurves differ, such as a
 full turn of a cylinder, keeps its face.
 

@@ -16,7 +16,7 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
-use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId};
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::topology::{
     Body, ChildLists, Coedge, Edge, Face, Loop, LoopBoundary, LoopBoundaryRole, Point, Sense,
@@ -108,11 +108,53 @@ pub(crate) struct ModelTables<'a> {
     pub(super) implicit_outer_bounds: FastMap<&'a str, OuterBound>,
     pub(super) seam_rings: FastMap<&'a str, SeamRing<'a>>,
     pub(super) collapsed_curveless_coedges: BTreeSet<&'a str>,
+    pub(super) zero_area_faces: BTreeSet<&'a str>,
     pub(super) omitted_prototype_bodies: FastSet<BodyId>,
     pub(super) precomputed_directed_ranges: FastMap<(&'a str, usize), Option<[f64; 2]>>,
 }
 
 impl<'a> ModelTables<'a> {
+    /// Faces with no implicit outer bound whose loops enclose no area.
+    pub(super) fn find_zero_area_faces(&self) -> BTreeSet<&'a str> {
+        self.ir
+            .geometry
+            .faces
+            .iter()
+            .filter(|face| {
+                !self.implicit_outer_bounds.contains_key(face.id.as_str())
+                    && encloses_no_area(self, face)
+            })
+            .map(|face| face.id.as_str())
+            .collect()
+    }
+
+    /// Whether the writer omits `face` because it encloses no area.
+    pub(super) fn is_zero_area_face(&self, face: &str) -> bool {
+        self.zero_area_faces.contains(face)
+    }
+
+    /// Whether every stated face of `shell` is a zero-area face, so the
+    /// shell has nothing to write and is left out with them.
+    /// How many of `void_ids` the writer writes: a void shell of only
+    /// zero-area faces is left out with them.
+    pub(super) fn written_void_count(&self, void_ids: &[ShellId]) -> usize {
+        void_ids
+            .iter()
+            .filter(|shell| !self.is_zero_area_shell(shell.as_str()))
+            .count()
+    }
+
+    pub(super) fn is_zero_area_shell(&self, shell: &str) -> bool {
+        let Some(shell) = self.shells.get(shell) else {
+            return false;
+        };
+        let faces = self.children.stated_shell_faces(&shell.id);
+        !faces.is_empty()
+            && faces
+                .iter()
+                .all(|face| self.is_zero_area_face(face.id.as_str()))
+    }
+
     pub(super) fn unsolved_helix(
         &self,
         curve_id: &str,
@@ -966,14 +1008,7 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
         return None;
     }
 
-    if outer_bound.is_none() && encloses_no_area(s.tables(), face) {
-        s.topology_relation_loss(
-            format!("face:{face_id}:zero-area"),
-            StepLossCode::FaceZeroAreaOmitted,
-            format!(
-                "face {face_id} was omitted because each of its loops runs one seam edge out and back on one parameter-space curve, so the face encloses no area"
-            ),
-        );
+    if s.tables().is_zero_area_face(face_id) {
         return None;
     }
 
