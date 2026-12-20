@@ -46,6 +46,7 @@ mod decode;
 mod design_feature;
 mod design_v11;
 mod dialect;
+mod display_mesh;
 mod entity_table;
 mod families;
 mod formula;

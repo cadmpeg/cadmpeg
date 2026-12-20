@@ -296,6 +296,11 @@ pub(crate) enum CatiaLossCode {
     ///
     /// `docs/formats/catia.md` §3.7. The open remainder is CN-01.
     AssemblyPlacementsNotTransferred,
+    /// A trim face uses handles outside the admitted visualization coordinate table.
+    ///
+    /// The face is omitted from the display tessellation. The note's leading
+    /// count is the number of omitted faces.
+    GeometryDisplayMeshFacesUnmapped,
 }
 }
 
@@ -464,6 +469,7 @@ impl CatiaLossCode {
             Self::AttributesVisualizationUnbound => "attributes.visualization-unbound",
             Self::GeometryE5ShortCircleRemainder => "geometry.e5-short-circle-remainder",
             Self::TopologyE5LoopSurfaceOmitted => "topology.e5-loop-surface-omitted",
+            Self::GeometryDisplayMeshFacesUnmapped => "geometry.display-mesh-face-unmapped",
         }
     }
 
@@ -531,6 +537,7 @@ impl CatiaLossCode {
             | Self::GeometryPlaneBoundsNotTransferred
             | Self::GeometryUnresolvedCarriers
             | Self::GeometryBrepNotTransferred
+            | Self::GeometryDisplayMeshFacesUnmapped
             | Self::GeometryPlaneParametersInvalid
             | Self::GeometryAnalyticPayloadInvalid
             | Self::GeometryParameterRangeInvalid
@@ -760,6 +767,7 @@ mod tests {
                 "geometry.e5-short-circle-remainder",
                 "topology.e5-loop-surface-omitted",
                 "assembly.placements-not-transferred",
+                "geometry.display-mesh-face-unmapped",
             ]
         );
     }

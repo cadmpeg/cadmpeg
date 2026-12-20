@@ -35,6 +35,14 @@ current levels require those matrices and representative fixtures.
 
 ## Implemented slices above the score
 
+- A complete standard face run emits a display tessellation. A unique complete
+  indexed visualization-point table supplies trim handle `h` from table entry
+  `h`. Triangle groups keep trim-record order.
+  Edge-table handle sequences are feature edges. The run keys its faces to one
+  transferred body when exactly one standard face-ordinal group has the run's
+  face count. A face with a handle outside the admitted rows is omitted and
+  reported as `geometry.display-mesh-face-unmapped`.
+
 - Consolidated support tags remain separate from carrier offsets, record order,
   and header tokens. The existing circle resolver requires a unique identity
   and a compatible constant-V arc chart; a conflicting identity does not fall
