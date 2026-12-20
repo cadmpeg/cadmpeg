@@ -2159,6 +2159,7 @@
               "alibre:brep:entity#20"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#21"
@@ -2171,6 +2172,7 @@
               "alibre:brep:entity#30"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#31"
@@ -2183,6 +2185,7 @@
               "alibre:brep:entity#47"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#48"
@@ -2195,6 +2198,7 @@
               "alibre:brep:entity#73"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#74"
@@ -2207,6 +2211,7 @@
               "alibre:brep:entity#8"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2219,6 +2224,7 @@
               "alibre:brep:entity#13"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2231,6 +2237,7 @@
               "alibre:brep:entity#94"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#105"
@@ -2656,7 +2663,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -6223,7 +6230,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4c306a5d19b46010966f8f43c55c129af7e72a7a376f4eed1029587bee0961e1",
+    "content_digest": "e5dc2525c5ba654e2e15e491dfda00e10bfba5302f5f4dc3f80600264ca00669",
     "decode_digest": "775c1b6f194395f2460e45007214ae882b3a64bf804d6c7f659912add0e425ed",
     "file_digests": {},
     "retained_records": {},
