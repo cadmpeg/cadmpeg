@@ -57,6 +57,41 @@ impl<'a, T> ArenaMap<'a, T> {
         Self(map)
     }
 
+    pub(super) fn from_slice_with_overrides(
+        items: &'a [T],
+        overrides: &'a [T],
+        id: impl Fn(&'a T) -> &'a str,
+    ) -> Self {
+        let mut map = FastMap::with_capacity_and_hasher(items.len(), FastBuildHasher::default());
+        for (index, item) in items.iter().enumerate() {
+            map.insert(id(item), (index, item));
+        }
+        for item in overrides {
+            if let Some(entry) = map.get_mut(id(item)) {
+                entry.1 = item;
+            }
+        }
+        Self(map)
+    }
+
+    pub(super) fn from_slice_with_extras(
+        items: &'a [T],
+        extras: &'a [T],
+        id: impl Fn(&'a T) -> &'a str,
+    ) -> Self {
+        let mut map = FastMap::with_capacity_and_hasher(
+            items.len() + extras.len(),
+            FastBuildHasher::default(),
+        );
+        for (index, item) in items.iter().enumerate() {
+            map.insert(id(item), (index, item));
+        }
+        for (offset, item) in extras.iter().enumerate() {
+            map.insert(id(item), (items.len() + offset, item));
+        }
+        Self(map)
+    }
+
     pub(super) fn key_of(&self, key: &str) -> Option<&'a str> {
         self.0.get_key_value(key).map(|(&k, _)| k)
     }
@@ -108,6 +143,7 @@ pub(crate) struct ModelTables<'a> {
     pub(super) edge_coedges: FastMap<&'a str, Vec<PcurveUse<'a>>>,
     pub(super) coedge_faces: FastMap<&'a str, (&'a str, &'a str)>,
     pub(super) model_index: ModelIndex<'a>,
+    pub(super) extra_model_index: Option<ModelIndex<'a>>,
     pub(super) coedge_edge_occurrences: FastMap<&'a str, usize>,
     pub(super) edge_occurrence_pcurves: FastMap<(&'a str, usize), Vec<PcurveUse<'a>>>,
     pub(super) split_edges: BTreeSet<&'a str>,
@@ -405,78 +441,120 @@ impl<'a> ModelTables<'a> {
         if workers < 2 || context.resource_refusal().is_some() {
             return;
         }
-        let mut seen_edges = FastSet::default();
-        let mut seen_uses = FastSet::default();
-        let mut jobs = Vec::new();
-        for region in &self.ir.geometry.regions {
-            if self.omitted_prototype_bodies.contains(&region.body) {
-                continue;
-            }
-            let complete = self.children.complete_shells(region);
-            let stated: Vec<cadmpeg_ir::ids::ShellId>;
-            let region_shells = match complete {
-                Some(shells) => shells,
-                None => {
-                    stated = region.stated_shells().cloned().collect();
-                    stated.as_slice()
+        let regions = &self.ir.geometry.regions;
+        let collect_region_edges =
+            |region: &cadmpeg_ir::topology::Region| -> Vec<(usize, &'a Edge)> {
+                if self.omitted_prototype_bodies.contains(&region.body) {
+                    return Vec::new();
                 }
-            };
-            for shell_id in region_shells {
-                let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
-                    continue;
-                };
-                for face in self.children.stated_shell_faces(&shell.id) {
-                    if face.loops.is_partial() {
-                        continue;
+                let complete = self.children.complete_shells(region);
+                let stated: Vec<cadmpeg_ir::ids::ShellId>;
+                let region_shells = match complete {
+                    Some(shells) => shells,
+                    None => {
+                        stated = region.stated_shells().cloned().collect();
+                        stated.as_slice()
                     }
-                    let Some(face_loops) = face.loops.boundary() else {
+                };
+                let mut edges_out = Vec::new();
+                for shell_id in region_shells {
+                    let Some(shell) = self.shells.get(shell_id.as_str()).copied() else {
                         continue;
                     };
-                    for loop_id in face_loops {
-                        let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
+                    for face in self.children.stated_shell_faces(&shell.id) {
+                        if face.loops.is_partial() {
+                            continue;
+                        }
+                        let Some(face_loops) = face.loops.boundary() else {
                             continue;
                         };
-                        for coedge_id in lp.coedges() {
-                            let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied() else {
+                        for loop_id in face_loops {
+                            let Some(lp) = self.loops.get(loop_id.as_str()).copied() else {
                                 continue;
                             };
-                            let edge_id = coedge.edge.as_str();
-                            if !seen_edges.insert(edge_id) {
-                                continue;
-                            }
-                            let Some(edge) = self.edges.get(edge_id).copied() else {
-                                continue;
-                            };
-                            if edge.ends.is_none() || edge.curve().is_none() {
-                                continue;
-                            }
-                            let Some(associated) = self.edge_coedges.get(edge_id) else {
-                                continue;
-                            };
-                            for &use_ in associated {
-                                if use_.use_.parameter_range.is_none()
-                                    || !self.procedural_surfaces.contains_key(use_.surface)
-                                    || self.unsolved_helix_surface(use_.surface).is_some()
-                                {
-                                    continue;
-                                }
-                                let Some(pcurve) =
-                                    self.pcurves.get(use_.use_.pcurve.as_str()).copied()
+                            for coedge_id in lp.coedges() {
+                                let Some(coedge) = self.coedges.get(coedge_id.as_str()).copied()
                                 else {
                                     continue;
                                 };
-                                if seen_uses.insert((use_.coedge, use_.use_index)) {
-                                    jobs.push(DirectedRangeJob {
-                                        coedge: use_.coedge,
-                                        use_index: use_.use_index,
-                                        pcurve: &pcurve.geometry,
-                                        parameter_range: use_.use_.parameter_range,
-                                        surface: use_.surface,
-                                        edge,
-                                    });
+                                let Some((edge_idx, edge)) =
+                                    self.edges.get_indexed(coedge.edge.as_str())
+                                else {
+                                    continue;
+                                };
+                                if edge.ends.is_some() && edge.curve().is_some() {
+                                    edges_out.push((edge_idx, edge));
                                 }
                             }
                         }
+                    }
+                }
+                edges_out
+            };
+        let per_region: Vec<Vec<(usize, &'a Edge)>> = if regions.len() >= 16 {
+            let worker_count = workers.min(regions.len());
+            let chunk_size = regions.len().div_ceil(worker_count).max(4);
+            let chunks: Vec<_> = regions.chunks(chunk_size).collect();
+            if chunks.len() > 1 {
+                type DirectedEdgeSlot<'e> = std::sync::Mutex<Option<Vec<Vec<(usize, &'e Edge)>>>>;
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let results: Vec<DirectedEdgeSlot<'a>> = (0..chunks.len())
+                    .map(|_| std::sync::Mutex::new(None))
+                    .collect();
+                let run = || loop {
+                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(chunk) = chunks.get(ci) else {
+                        break;
+                    };
+                    let out: Vec<_> = chunk.iter().map(collect_region_edges).collect();
+                    if let Ok(mut guard) = results[ci].lock() {
+                        *guard = Some(out);
+                    }
+                };
+                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
+                results
+                    .into_iter()
+                    .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
+                    .collect()
+            } else {
+                regions.iter().map(collect_region_edges).collect()
+            }
+        } else {
+            regions.iter().map(collect_region_edges).collect()
+        };
+        let mut seen_edges = vec![false; self.edges.len()];
+        let mut seen_uses = FastSet::default();
+        let mut jobs = Vec::new();
+        for region_edges in per_region {
+            for (edge_idx, edge) in region_edges {
+                if let Some(slot) = seen_edges.get_mut(edge_idx) {
+                    if *slot {
+                        continue;
+                    }
+                    *slot = true;
+                }
+                let Some(associated) = self.edge_coedges.get(edge.id.as_str()) else {
+                    continue;
+                };
+                for &use_ in associated {
+                    if use_.use_.parameter_range.is_none()
+                        || !self.procedural_surfaces.contains_key(use_.surface)
+                        || self.unsolved_helix_surface(use_.surface).is_some()
+                    {
+                        continue;
+                    }
+                    let Some(pcurve) = self.pcurves.get(use_.use_.pcurve.as_str()).copied() else {
+                        continue;
+                    };
+                    if seen_uses.insert((use_.coedge, use_.use_index)) {
+                        jobs.push(DirectedRangeJob {
+                            coedge: use_.coedge,
+                            use_index: use_.use_index,
+                            pcurve: &pcurve.geometry,
+                            parameter_range: use_.use_.parameter_range,
+                            surface: use_.surface,
+                            edge,
+                        });
                     }
                 }
             }
@@ -800,19 +878,22 @@ impl<'a> ModelTables<'a> {
         support_feet: &std::sync::Arc<cadmpeg_ir::eval::nurbs_projection::SupportFeet>,
     ) -> Result<BTreeSet<&'a str>, ResourceLimit> {
         let mut candidates = Vec::new();
+        let mut seen_coedges = vec![false; self.coedges.len()];
         for coedge in &self.ir.geometry.coedges {
-            if !self
-                .coedges
-                .get(coedge.id.as_str())
-                .is_some_and(|&cur| std::ptr::eq(cur, coedge))
-            {
+            let Some((cidx, cur)) = self.coedges.get_indexed(coedge.id.as_str()) else {
+                continue;
+            };
+            if seen_coedges.get(cidx).copied().unwrap_or(false) {
                 continue;
             }
-            let Some(edge) = self.edges.get(coedge.edge.as_str()).copied() else {
+            if let Some(slot) = seen_coedges.get_mut(cidx) {
+                *slot = true;
+            }
+            let Some(edge) = self.edges.get(cur.edge.as_str()).copied() else {
                 continue;
             };
             if edge.curve().is_none() && single_vertex(edge).is_some() {
-                candidates.push((coedge.id.as_str(), coedge, edge));
+                candidates.push((cur.id.as_str(), cur, edge));
             }
         }
         let mut collapsed = BTreeSet::new();
@@ -1802,7 +1883,16 @@ fn emit_edge_curve_with<'a, S: EmitStore<'a>>(
     let midpoint = if let Some(vertex) = s.get_edge_midpoint(edge_id) {
         Some(vertex)
     } else {
-        match edge_split::midpoint(&s.tables().model_index, edge, s.context()) {
+        let curve_index = edge
+            .curve()
+            .and_then(|curve| {
+                s.tables().extra_model_index.as_ref().filter(|idx| {
+                    idx.curves(curve.as_str(), cadmpeg_ir::index::StandardIndex)
+                        .is_some()
+                })
+            })
+            .unwrap_or(&s.tables().model_index);
+        match edge_split::midpoint(curve_index, edge, s.context()) {
             Ok(edge_split::Split::At(point)) => {
                 let point = geometry::point(s.emitter(), point);
                 let vertex = s.emitter().emit_entity("VERTEX_POINT", |out| {

@@ -566,7 +566,8 @@ pub(crate) struct FeatureHistoryState {
         deserialize_with = "deserialize_state_before"
     )]
     pub(crate) state_before: Option<u32>,
-    /// Body key that a Split or Base check used.
+    /// Body key that a Split or Base check used, or that the single result
+    /// wrapper of another feature selects.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -593,6 +594,8 @@ cadmpeg_core::named_optional_field!(deserialize_result_key, i64, "result_key");
 
 /// Records the join reads.
 pub(crate) struct Inputs<'a> {
+    /// Stored result collections of the projected features.
+    pub(crate) results: &'a [super::result::FeatureResult],
     /// `PmDc` feature records.
     pub(crate) features: &'a [PmDcFeature],
     /// History nodes, and the operation records keyed by their record id.
@@ -603,8 +606,6 @@ pub(crate) struct Inputs<'a> {
     pub(crate) wrapper_links: &'a [WrapperLink],
     /// Feature property records, which include the surface-body wrappers.
     pub(crate) properties: &'a [PmDcFeatureProperty],
-    /// Result surface-body wrappers that feature records name.
-    pub(crate) results: &'a [super::result::FeatureResult],
 }
 
 /// Feature-label class whose wrappers a body-creating `kind` uses.
@@ -671,6 +672,12 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             )
         })
         .collect::<HashMap<_, _>>();
+    let results = cadmpeg_core::decode::unique_index(
+        inputs
+            .results
+            .iter()
+            .map(|result| (&result.output_of, result)),
+    );
     // The body key that a feature's own result wrappers state, joined through
     // the current-model join. A feature states a key when every wrapper its
     // result records name joins, and all of them join to one distinct key.
@@ -728,7 +735,15 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
                 })
                 .map(|(_, output)| output.id()),
             ),
-            _ => (Check::None, None),
+            _ => (
+                Check::None,
+                results.get(&node.id).copied().flatten().and_then(|result| {
+                    match result.bodies.as_slice() {
+                        [wrapper] => Some(wrapper.as_str().to_owned()),
+                        _ => None,
+                    }
+                }),
+            ),
         };
         let link = wrapper
             .as_deref()
@@ -797,6 +812,7 @@ fn bind(
         // when a body record live in the state after the feature holds it.
         // Other body keys in the same state do not erase it. A key that no
         // live body record has states nothing.
+        record.body_key = key;
         if let Some(key) = stated.filter(|key| state.body_keys.binary_search(key).is_ok()) {
             record.result_key = Some(key);
         }
@@ -1208,16 +1224,12 @@ pub(crate) fn validate(
                 record.id
             ));
         }
-        if bound && body_checked(&record.kind) {
-            if record.body_key.is_none() || record.state_before.is_none() {
-                findings.push(format!(
-                    "bound feature history state {} lacks its checked body key",
-                    record.id
-                ));
-            }
-        } else if bound && record.body_key.is_some() {
+        if bound
+            && body_checked(&record.kind)
+            && (record.body_key.is_none() || record.state_before.is_none())
+        {
             findings.push(format!(
-                "feature history state {} has a body key without a body check",
+                "bound feature history state {} lacks its checked body key",
                 record.id
             ));
         }
@@ -1227,9 +1239,12 @@ pub(crate) fn validate(
                 record.id
             ));
         }
-        if record.result_key.is_some() && record.body_key.is_some() {
+        if record.result_key.is_some()
+            && record.body_key.is_some()
+            && record.result_key != record.body_key
+        {
             findings.push(format!(
-                "feature history state {} has both a body key and a result key",
+                "feature history state {} has a body key that differs from its result key",
                 record.id
             ));
         }

@@ -6,6 +6,8 @@ cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
+    ExtrudeBodyFaceUnsupported,
+    ExtrudeFaceOrientationAssumed,
     HistoryNotSupported,
     HoleVersionUnsupported,
     ModifyFilletNative,
@@ -89,6 +91,8 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
+            Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
@@ -212,6 +216,14 @@ mod tests {
         assert_eq!(
             OnshapeLossCode::EvaluationBoundaryPartial.code(),
             "history.evaluation-boundary-partial"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExtrudeFaceOrientationAssumed.code(),
+            "extrude.face-orientation-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExtrudeBodyFaceUnsupported.code(),
+            "extrude.body-face-unsupported"
         );
         assert_eq!(
             OnshapeLossCode::ExternalMemberMissing.code(),

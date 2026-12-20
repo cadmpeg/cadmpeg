@@ -163,6 +163,64 @@ fn a_chooser_can_write_u32_one_before_the_next_object_for_its_hop_lists() {
     with_reader(&with(1, &[0; 8]), |r| {
         assert!(!super::chooser_word_one_at(r));
     });
+    with_reader(&with(5, &next), |r| assert!(super::chooser_word_one_at(r)));
+    with_reader(&with(65, &next), |r| {
+        assert!(!super::chooser_word_one_at(r));
+    });
+}
+
+#[test]
+fn a_chooser_can_write_a_small_u32_before_a_handle_block_for_its_hop_lists() {
+    let handle = [&[0_u8; 12][..], &super::M12345].concat();
+    let with = |word: u32, between: &[u8]| [&word.to_le_bytes()[..], between, &handle].concat();
+    with_reader(&with(3, &[]), |r| {
+        assert!(super::chooser_word_before_handle_block_at(r));
+    });
+    with_reader(&with(1, &[]), |r| {
+        assert!(!super::chooser_word_before_handle_block_at(r));
+    });
+    with_reader(&with(65, &[]), |r| {
+        assert!(!super::chooser_word_before_handle_block_at(r));
+    });
+    with_reader(&with(3, &declaration("moGeneralCurveRef_w")), |r| {
+        assert!(!super::chooser_word_before_handle_block_at(r));
+    });
+}
+
+#[test]
+fn an_in_context_plane_can_end_with_u32_one_before_the_next_object() {
+    let ending = |zeros: usize, after: usize| {
+        let mut bytes = vec![0; zeros];
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(vec![0; after]);
+        bytes.extend(declaration("moRefAxis_c"));
+        bytes
+    };
+    with_reader(&ending(29, 0), |r| {
+        assert_eq!(super::context_plane_word_end(r), Some(29));
+    });
+    with_reader(&ending(31, 15), |r| {
+        assert_eq!(super::context_plane_word_end(r), None);
+    });
+}
+
+#[test]
+fn a_plane_flag_value_tail_can_hold_u32_one_among_its_zero_bytes() {
+    let mut bytes = vec![1, 0, 0];
+    bytes.extend(0.0454_f64.to_le_bytes());
+    bytes.extend([0; 48]);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend([0; 8]);
+    let end = bytes.len();
+    bytes.extend(declaration("moFromEndSpec_c"));
+    with_reader(&bytes, |r| {
+        assert_eq!(super::plane_flag_value_tail(r, 0), Some(end));
+    });
+    let mut other = bytes.clone();
+    other[3 + 8 + 48] = 2;
+    with_reader(&other, |r| {
+        assert_eq!(super::plane_flag_value_tail(r, 0), None);
+    });
 }
 
 #[test]

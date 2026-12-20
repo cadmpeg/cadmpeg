@@ -9,6 +9,9 @@ use serde_json::Value;
 mod evaluations;
 mod next;
 
+const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
+const PROFILE_PLANE_OFFSET_TOLERANCE_MM: f64 = 1e-6;
+
 use super::refusal::{Cause, Reading, Refusal};
 use super::selection::{Axis, Picked};
 use super::{archive::Bundle, coordinate, features::queries, optional_rows, rows, text, Mapping};
@@ -1280,6 +1283,53 @@ impl State {
         })
     }
 
+    pub(in crate::reader) fn profile_face_frame(&self, id: &str) -> Mapping<Value> {
+        let mut frame = self.face_frame(id)?;
+        let oriented = self
+            .faces
+            .get(id)
+            .and_then(|face| face.get("orientation"))
+            .and_then(Value::as_bool)
+            .ok_or("the profile face orientation is missing")?;
+        if !oriented {
+            let normal = vector(&frame["normal"], -1.0)?;
+            frame["normal"] = point(normal);
+        }
+        Ok(frame)
+    }
+
+    pub(in crate::reader) fn require_profile_plane(&self, selection: &Picked) -> Mapping<()> {
+        let mut plane: Option<([f64; 3], [f64; 3])> = None;
+        if selection.ids.is_empty() {
+            return Err("the body-face profile is empty".into());
+        }
+        for id in &selection.ids {
+            let frame = self.profile_face_frame(id)?;
+            let origin = vector(&frame["origin"], 1.0)?;
+            let normal = vector(&frame["normal"], 1.0)?;
+            if let Some((first_origin, first_normal)) = plane {
+                let parallel = cross(first_normal, normal);
+                let offset = sub(origin, first_origin);
+                if parallel
+                    .iter()
+                    .any(|v| v.abs() > PROFILE_NORMAL_PARALLEL_TOLERANCE)
+                    || offset
+                        .iter()
+                        .zip(first_normal)
+                        .map(|(a, b)| a * b)
+                        .sum::<f64>()
+                        .abs()
+                        > PROFILE_PLANE_OFFSET_TOLERANCE_MM
+                {
+                    return Err("the body-face profile faces are not coplanar".into());
+                }
+            } else {
+                plane = Some((origin, normal));
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::reader) fn require_planes(&self, selection: &Picked) -> Mapping<()> {
         let [face_id] = selection.ids.as_slice() else {
             return Err("more than one terminating face is not supported yet".into());
@@ -1505,6 +1555,9 @@ mod tests;
 /// A snapshot sketch plane, with the reason it is incomplete when its origin,
 /// normal or x direction omits a coordinate.
 fn snapshot_plane(plane: &Value) -> Mapping<(Value, Option<String>)> {
+    if plane.get("sketchMatrix").is_some() {
+        return super::planes::sketch_plane(plane).map(|plane| (plane, None));
+    }
     let mut omitted = Vec::new();
     let mut triple = |key: &str, factor: f64| -> Mapping<[f64; 3]> {
         let row = plane
@@ -1515,7 +1568,7 @@ fn snapshot_plane(plane: &Value) -> Mapping<(Value, Option<String>)> {
         }
         vector(row, factor)
     };
-    let origin = point(triple("origin", 1000.0)?);
+    let origin = point(triple("origin", 1.0)?);
     let normal = point(unit(triple("normal", 1.0)?)?);
     let x = point(unit(triple("x", 1.0)?)?);
     let reason = (!omitted.is_empty()).then(|| {
