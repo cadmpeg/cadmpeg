@@ -504,7 +504,7 @@ projection.
 
 **Need.** A BREP stream whose kernel header declares a save format in `1100..10000` and whose construction-history partition holds interned identifiers gives the encoding of that partition. Until one arrives, a stream whose header selects the intern table decodes its solved model and no history.
 
-### GC-52. Fields and other shapes of the revision-`0` variable blend
+### GC-3858. Fields and other shapes of the revision-`0` variable blend
 
 **Question.** We must find three answers:
 
@@ -516,7 +516,7 @@ projection.
 
 **Need.** A revision-`0` record with a curved edge, a multiple-edge chain, or a law other than `two_ends` shows the other shapes. **Settling specimen:** an Alibre part with a variable fillet on a circular edge.
 
-### GC-53. Context tail of the save-format 3300 cache-first surface intersection curve
+### GC-3858A. Context tail of the save-format 3300 cache-first surface intersection curve
 
 **Question.** What do the two doubles after the parameter curves and the double in the extension slot of a `surfintcur` record hold?
 
