@@ -524,3 +524,32 @@ fn competing_template_thickness_names_bind_thickness_and_charge_the_conflict() {
         loss.code == crate::loss::SldprtLossCode::DesignSheetThicknessNameConflict.kind()
     }));
 }
+
+#[test]
+fn a_body_restatement_applies_the_template_rule_and_reports_unread_settings() {
+    use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+
+    let decoded = super::decode(sldprt_with_keyword_classes(
+        br#"<Keywords><Feature Name="Rule" Type="Sheet-Metal" id="31"><Dimension Name="D1">R3.7mm</Dimension><Dimension Name="Thickness">1.3mm</Dimension></Feature><Feature Name="Body" Type="Sheet-Metal" id="32"><Dimension Name="D1">R3.7mm</Dimension></Feature></Keywords>"#,
+        &[("moTemplateSheetMetal_c", "Rule", 31), ("moSheetMetal_c", "Body", 32)],
+    ));
+    let ir = decoded.ir();
+    let body = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Body"))
+        .unwrap();
+    let FeatureOperation::SheetMetal(sheet) = &body.definition.operation else {
+        panic!("typed body restatement");
+    };
+    assert!(
+        matches!(&sheet.kind, SheetMetalKind::ApplyRule { rule, bodies: None }
+        if rule == &ir.design.sheet_metal_rules[0].id)
+    );
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::SldprtLossCode::DesignSheetTemplateFieldsUnread.kind()
+            && loss.message.contains("body sheet-metal record")
+    }));
+    crate::design_v11::tests::assert_no_design_findings(ir);
+}
