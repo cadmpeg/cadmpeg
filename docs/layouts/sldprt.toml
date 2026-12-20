@@ -18848,6 +18848,70 @@ anchor = "a u32 word of `0` or `1` and twelve `ff` bytes"
 endianness = "n/a"
 
 [[record]]
+name = "bend_line_reference_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/bend_data.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes, seven f64"
+size = 93
+endianness = "little"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "u32 `0`, the version"
+value = 0
+
+[[record.field]]
+name = "version"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "the version, twelve zero bytes"
+
+[[record.field]]
+name = "version_gap"
+offset = 8
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes, i32 `-1`"
+endianness = "n/a"
+
+[[record.field]]
+name = "minus_one"
+offset = 20
+type = "i32"
+source = "spec"
+anchor = "i32 `-1`, eight zero bytes"
+value = -1
+
+[[record.field]]
+name = "values_lead"
+offset = 24
+type = "bytes[8]"
+source = "spec"
+anchor = "eight zero bytes, seven f64"
+endianness = "n/a"
+
+[[record.field]]
+name = "values"
+offset = 32
+type = "bytes[56]"
+source = "spec"
+anchor = "seven f64 (the point, the direction and one more value)"
+endianness = "n/a"
+
+[[record.field]]
+name = "trailer"
+offset = 88
+type = "bytes[5]"
+source = "spec"
+anchor = "and five zero bytes"
+endianness = "n/a"
+
+[[record]]
 name = "bend_flange_block_lead"
 parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
 kind = "byte"
