@@ -538,6 +538,14 @@ different, independently constrained orientation route.
 
 **Need.** We must identify an active branch before interpreting its continuation fields. Establish the knot remap, reversal, and restriction for descending or changed active limits before admitting new chart-changing forms.
 
+### E5-12. Tied feature-stage face rosters
+
+**Question.** When two class-`0x01` bodies have face rosters of equal maximum length and name different class-`0x00` records, which body is the result body?
+
+**Known.** A stream stores one class-`0x01` body for each feature stage. The result body is the unique body whose face roster is the longest. The decoder transfers that body. Stage rosters other than the result stay in the source records. When two class-`0x01` bodies have face rosters of equal maximum length, the decoder reports `topology.e5-stage-tie` and withholds a result body.
+
+**Need.** Two saves of one part. One save stores two longest class-`0x01` rosters that are one shape under renumbered face records. One save stores two longest rosters that are different shapes. Compare each roster with the stored visualization face groups of that save.
+
 ## 7. Container and route selection
 
 ### CN-01. CATProduct, CATShape, and CGR decode path
