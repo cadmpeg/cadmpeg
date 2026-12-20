@@ -324,7 +324,19 @@ refusal,
             }
         }
         let mut losses = Vec::new();
-        if !topology_transferred {
+        if topology_transferred {
+            let forms = crate::families::e5::graph::uncertain_e5_forms(stream);
+            if forms.short_circle {
+                losses.push(CatiaLossCode::GeometryE5ShortCircleRemainder.note(
+                    "An E5 circle pcurve uses the 56-byte numeric remainder.".to_string(),
+                ));
+            }
+            if forms.omitted_loop_surface {
+                losses.push(CatiaLossCode::TopologyE5LoopSurfaceOmitted.note(
+                    "An E5 loop omits its surface reference and takes the face surface.".to_string(),
+                ));
+            }
+        } else {
             if topology.is_none() && crate::families::e5::graph::e5_stage_tie(stream) {
                 losses.push(CatiaLossCode::TopologyE5StageTie.note(
                     "two class-0x01 bodies share the longest face roster".to_string(),

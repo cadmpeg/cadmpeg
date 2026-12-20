@@ -138,8 +138,9 @@ impl E5PcurveJetSite {
 /// record ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum E5Pcurve {
-    /// Class `0x96`: `<surface_ref>, origin_u, origin_v, dir_u, dir_v,
-    /// param_lo, param_hi` stored as f64.
+    /// Class `0x96`: a UV line. The 48-byte remainder is
+    /// `origin_u, origin_v, dir_u, dir_v, param_lo, param_hi`. The 64-byte
+    /// remainder inserts a sentinel after the origin and appends a unit marker.
     Line {
         /// `record_id` of the owning surface carrier.
         surface: u32,
@@ -151,7 +152,9 @@ pub(super) enum E5Pcurve {
         range: [FiniteReal; 2],
     },
     /// Class `0x97`: `<surface_ref>, center_u, center_v, radius, param_lo,
-    /// param_hi` with two intervening `u32` fields (`codes`).
+    /// param_hi` with two intervening `u32` fields (`codes`). The 64-byte
+    /// remainder stores two tail scalars. The 56-byte remainder stores one
+    /// unit marker in their place.
     Circle {
         /// `record_id` of the owning surface carrier.
         surface: u32,
@@ -164,7 +167,9 @@ pub(super) enum E5Pcurve {
         radius: PositiveReal,
         /// `[param_lo, param_hi]` angular domain.
         range: [FiniteReal; 2],
-        /// Two trailing scalar fields following the parameter range.
+        /// Trailing scalars after the parameter range. The 64-byte remainder
+        /// stores two independent values. The 56-byte remainder stores one
+        /// unit marker, retained in both slots.
         tail: [FiniteReal; 2],
     },
     /// Class `0xa0`: a nonperiodic degree-5 C2 B-spline p-curve encoded as a
@@ -369,7 +374,9 @@ struct RawFace {
 #[derive(Debug)]
 struct RawLoop<'a> {
     id: u32,
-    surface: u32,
+    /// `None` when the loop record omits the surface reference. The face
+    /// reference supplies it.
+    surface: Option<u32>,
     pcurves: Vec<u32>,
     edges: Vec<u32>,
     outer: bool,
@@ -486,7 +493,8 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
             let mut resolved_loops = Vec::new();
             for (loop_position, loop_id) in face.loops.into_iter().enumerate() {
                 let raw = loops.get(&loop_id)?;
-                if raw.surface != face.surface {
+                let loop_surface = raw.surface.unwrap_or(face.surface);
+                if loop_surface != face.surface {
                     return None;
                 }
                 if raw.outer != (loop_position == 0) {
@@ -507,7 +515,7 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
                         | E5Pcurve::Jet { surface, .. }
                         | E5Pcurve::Nurbs { surface, .. } => *surface,
                     };
-                    if surface != raw.surface {
+                    if surface != loop_surface {
                         return None;
                     }
                 }
@@ -575,7 +583,7 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
                 }
                 resolved_loops.push(E5Loop {
                     record_id: raw.id,
-                    surface: raw.surface,
+                    surface: loop_surface,
                     members,
                     oriented_members: None,
                     outer: raw.outer,
@@ -762,15 +770,22 @@ fn parse_bounds(record: &Record<'_>) -> Option<E5Bounds> {
         let reference = wire::tokens::object_ref(record.payload, &mut position, false)?;
         representations.push(reference);
     }
-    let expected_head = u8::try_from(count)
-        .ok()
-        .and_then(|count| 0x80u8.checked_add(count))?;
-    if record.payload.get(position) != Some(&expected_head) {
+    let count_byte = u8::try_from(count).ok()?;
+    let byte_head = 0x80u8.checked_add(count_byte)?;
+    let head = *record.payload.get(position)?;
+    let mut view = View::over_retained(record.payload);
+    if head == byte_head {
+        position += 1;
+        view.seek(position)?;
+    } else if head < 0x80 {
+        view.seek(position)?;
+        let word = view.u32_le()?;
+        if usize::try_from(word).ok()? != count {
+            return None;
+        }
+    } else {
         return None;
     }
-    position += 1;
-    let mut view = View::over_retained(record.payload);
-    view.seek(position)?;
     let mut entries = Vec::new();
     for representation in representations {
         let (parameter, code) = (|| Some((FiniteReal::new(view.f64_le()?)?, view.u32_le()?)))()?;
@@ -792,58 +807,92 @@ fn parse_pcurve(record: &Record<'_>) -> Option<E5Pcurve> {
     let mut view = View::over_retained(record.payload);
     view.seek(position)?;
     match record.class {
-        0x96 => {
-            let values = (|| {
-                Some([
-                    finite_f64_le(&mut view)?,
-                    finite_f64_le(&mut view)?,
-                    finite_f64_le(&mut view)?,
-                    finite_f64_le(&mut view)?,
-                    finite_f64_le(&mut view)?,
-                    finite_f64_le(&mut view)?,
-                ])
-            })()?;
-            if !view.is_empty() {
-                return None;
-            }
-            Some(E5Pcurve::Line {
-                surface,
-                origin: [values[0], values[1]],
-                direction: [values[2], values[3]],
-                range: [values[4], values[5]],
-            })
-        }
-        0x97 => {
-            let (center, codes, values) = (|| {
-                Some((
-                    [finite_f64_le(&mut view)?, finite_f64_le(&mut view)?],
-                    [view.u32_le()?, view.u32_le()?],
-                    [
-                        finite_f64_le(&mut view)?,
-                        finite_f64_le(&mut view)?,
-                        finite_f64_le(&mut view)?,
-                        finite_f64_le(&mut view)?,
-                        finite_f64_le(&mut view)?,
-                    ],
-                ))
-            })()?;
-            if !view.is_empty() {
-                return None;
-            }
-            let radius = PositiveReal::new(values[0].get())?;
-            Some(E5Pcurve::Circle {
-                surface,
-                center: [center[0], center[1]],
-                codes,
-                radius,
-                range: [values[1], values[2]],
-                tail: [values[3], values[4]],
-            })
-        }
+        0x96 => parse_line_pcurve(surface, &mut view),
+        0x97 => parse_circle_pcurve(surface, &mut view),
         0xa0 => parse_jet_pcurve(record.payload, position, surface),
         0xaa => parse_nurbs_pcurve(record.payload, position, surface),
         _ => None,
     }
+}
+
+/// Third f64 of a 64-byte class-`0x96` remainder.
+const E5_LINE_SENTINEL: [u8; 8] = [0xcd, 0xf8, 0xce, 0xfe, 0xcd, 0xf8, 0xce, 0xfe];
+
+fn unit_marker(value: FiniteReal) -> bool {
+    value.get().to_bits() == 1.0_f64.to_bits()
+}
+
+fn parse_line_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> {
+    let numeric = view.remaining();
+    let coefficients = if numeric == 48 {
+        Some([
+            finite_f64_le(view)?,
+            finite_f64_le(view)?,
+            finite_f64_le(view)?,
+            finite_f64_le(view)?,
+            finite_f64_le(view)?,
+            finite_f64_le(view)?,
+        ])
+    } else if numeric == 64 {
+        let origin_u = finite_f64_le(view)?;
+        let origin_v = finite_f64_le(view)?;
+        let sentinel = view.f64_le()?;
+        if sentinel.to_le_bytes() != E5_LINE_SENTINEL {
+            return None;
+        }
+        let direction_u = finite_f64_le(view)?;
+        let direction_v = finite_f64_le(view)?;
+        let param_lo = finite_f64_le(view)?;
+        let param_hi = finite_f64_le(view)?;
+        let marker = finite_f64_le(view)?;
+        if !unit_marker(marker) {
+            return None;
+        }
+        Some([
+            origin_u,
+            origin_v,
+            direction_u,
+            direction_v,
+            param_lo,
+            param_hi,
+        ])
+    } else {
+        None
+    }?;
+    view.is_empty().then_some(E5Pcurve::Line {
+        surface,
+        origin: [coefficients[0], coefficients[1]],
+        direction: [coefficients[2], coefficients[3]],
+        range: [coefficients[4], coefficients[5]],
+    })
+}
+
+fn parse_circle_pcurve(surface: u32, view: &mut View<'_>) -> Option<E5Pcurve> {
+    let numeric = view.remaining();
+    if numeric != 64 && numeric != 56 {
+        return None;
+    }
+    let center = [finite_f64_le(view)?, finite_f64_le(view)?];
+    let codes = [view.u32_le()?, view.u32_le()?];
+    let radius = PositiveReal::new(finite_f64_le(view)?.get())?;
+    let range = [finite_f64_le(view)?, finite_f64_le(view)?];
+    let tail = if numeric == 64 {
+        [finite_f64_le(view)?, finite_f64_le(view)?]
+    } else {
+        let marker = finite_f64_le(view)?;
+        if !unit_marker(marker) {
+            return None;
+        }
+        [marker, marker]
+    };
+    view.is_empty().then_some(E5Pcurve::Circle {
+        surface,
+        center,
+        codes,
+        radius,
+        range,
+        tail,
+    })
 }
 
 const E5_NURBS_PCURVE_TAIL_BYTES: usize = super::limit_program::CurveLimits::LEN;
@@ -1281,11 +1330,11 @@ fn parse_face(record: &Record<'_>) -> Option<RawFace> {
 }
 
 fn parse_loop<'a>(record: &Record<'a>) -> Option<RawLoop<'a>> {
-    let member_count = record
-        .payload
-        .first()
-        .and_then(|lead| lead.checked_sub(0x81))
-        .map(usize::from)?;
+    let lead = *record.payload.first()?;
+    if lead >= 0x82 && lead % 2 == 0 {
+        return parse_loop_without_surface(record);
+    }
+    let member_count = lead.checked_sub(0x81).map(usize::from)?;
     if member_count == 0 || member_count % 2 != 0 {
         return None;
     }
@@ -1305,12 +1354,64 @@ fn parse_loop<'a>(record: &Record<'a>) -> Option<RawLoop<'a>> {
         .and_then(|tail| parse_loop_signs(tail, member_count / 2).ok())?;
     Some(RawLoop {
         id: record.id,
-        surface,
+        surface: Some(surface),
         pcurves,
         edges,
         outer,
         trailer: &record.payload[position..],
     })
+}
+
+fn parse_loop_without_surface<'a>(record: &Record<'a>) -> Option<RawLoop<'a>> {
+    let edge_count = usize::from(record.payload.first()?.checked_sub(0x80)?) / 2;
+    if edge_count == 0 {
+        return None;
+    }
+    let mut position = 1;
+    let mut pcurves = Vec::new();
+    let mut edges = Vec::new();
+    for _ in 0..edge_count {
+        let pcurve = wire::tokens::object_ref(record.payload, &mut position, false)?;
+        let edge = wire::tokens::object_ref(record.payload, &mut position, false)?;
+        pcurves.push(pcurve);
+        edges.push(edge);
+    }
+    let outer = omitted_loop_signs(record.payload.get(position..)?, edge_count)?;
+    Some(RawLoop {
+        id: record.id,
+        surface: None,
+        pcurves,
+        edges,
+        outer,
+        trailer: &record.payload[position..],
+    })
+}
+
+fn omitted_loop_signs(trailing: &[u8], edge_count: usize) -> Option<bool> {
+    let expected = 7usize.checked_add(edge_count.checked_mul(6)?)?;
+    let head = u8::try_from(edge_count).ok()?.checked_add(0x80)?;
+    if trailing.len() != expected || trailing.first() != Some(&head) {
+        return None;
+    }
+    if View::i16_le_at(trailing, 1)
+        .and_then(Sign::from_i16)
+        .is_none()
+        || View::i16_le_at(trailing, 5) != Some(-1)
+    {
+        return None;
+    }
+    let mut outer = None;
+    for index in 0..(expected - 1) / 2 {
+        let sign = View::i16_le_at(trailing, 1 + 2 * index)?;
+        if !matches!(sign, -1..=1) {
+            return None;
+        }
+        if index == 1 {
+            outer = Some(sign);
+        }
+    }
+    let outer = outer.filter(|sign| matches!(sign, -1 | 1))?;
+    Some(outer == 1)
 }
 
 #[derive(Debug)]
@@ -1320,24 +1421,49 @@ enum LoopSignError {
     Sign,
 }
 
+/// Bytes after the sign frame of a long class-`0x09` trailer.
+const E5_LOOP_LONG_SUFFIX_LEN: usize = 73;
+const E5_LOOP_LONG_TERMINAL: i16 = 3;
+
 fn parse_loop_signs(trailing: &[u8], edge_count: usize) -> Result<bool, LoopSignError> {
     let expected_head = u8::try_from(edge_count)
         .ok()
         .and_then(|n| 0x80u8.checked_add(n))
         .ok_or(LoopSignError::Count)?;
-    if trailing.first() != Some(&expected_head) || trailing.len() != 1 + 2 * (3 * edge_count + 4) {
+    let frame = 1usize
+        .checked_add(
+            2usize
+                .checked_mul(
+                    3usize
+                        .checked_mul(edge_count)
+                        .ok_or(LoopSignError::Count)?
+                        .checked_add(4)
+                        .ok_or(LoopSignError::Count)?,
+                )
+                .ok_or(LoopSignError::Count)?,
+        )
+        .ok_or(LoopSignError::Count)?;
+    let long = trailing.len()
+        == frame
+            .checked_add(E5_LOOP_LONG_SUFFIX_LEN)
+            .ok_or(LoopSignError::Count)?;
+    if trailing.first() != Some(&expected_head) || !(trailing.len() == frame || long) {
         return Err(LoopSignError::Frame);
     }
     if View::i16_le_at(trailing, 1)
         .and_then(Sign::from_i16)
         .is_none()
         || View::i16_le_at(trailing, 5) != Some(-1)
-        || View::i16_le_at(trailing, trailing.len() - 2) != Some(0)
     {
         return Err(LoopSignError::Sign);
     }
+    let terminal = View::i16_le_at(trailing, frame - 2).ok_or(LoopSignError::Frame)?;
+    if terminal != if long { E5_LOOP_LONG_TERMINAL } else { 0 } {
+        return Err(LoopSignError::Sign);
+    }
     let mut outer = None;
-    for (index, bytes) in trailing[1..].chunks_exact(2).enumerate() {
+    let sign_bytes = trailing.get(1..frame - 2).ok_or(LoopSignError::Frame)?;
+    for (index, bytes) in sign_bytes.chunks_exact(2).enumerate() {
         let sign = View::i16_le_at(bytes, 0).ok_or(LoopSignError::Frame)?;
         if !matches!(sign, -1..=1) {
             return Err(LoopSignError::Sign);
@@ -1351,6 +1477,42 @@ fn parse_loop_signs(trailing: &[u8], edge_count: usize) -> Result<bool, LoopSign
         return Err(LoopSignError::Sign);
     }
     Ok(outer == 1)
+}
+
+/// Circle and loop forms that transfer with a loss.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct E5UncertainForms {
+    /// A class-`0x97` record used the 56-byte numeric remainder.
+    pub(super) short_circle: bool,
+    /// A class-`0x09` record omitted its surface reference.
+    pub(super) omitted_loop_surface: bool,
+}
+
+pub(super) fn uncertain_e5_forms(bytes: &[u8]) -> E5UncertainForms {
+    let mut forms = E5UncertainForms::default();
+    for record in records(bytes) {
+        if record.class == 0x97
+            && matches!(parse_pcurve(&record), Some(E5Pcurve::Circle { .. }))
+            && circle_numeric_len(&record) == Some(56)
+        {
+            forms.short_circle = true;
+        }
+        if record.class == 0x09
+            && matches!(parse_loop(&record), Some(loop_record) if loop_record.surface.is_none())
+        {
+            forms.omitted_loop_surface = true;
+        }
+    }
+    forms
+}
+
+fn circle_numeric_len(record: &Record<'_>) -> Option<usize> {
+    if record.payload.first() != Some(&0x81) {
+        return None;
+    }
+    let mut position = 1;
+    wire::tokens::object_ref(record.payload, &mut position, false)?;
+    record.payload.len().checked_sub(position)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1966,6 +2128,183 @@ mod tests {
         for refused in [0.0, -0.5, f64::INFINITY, f64::NAN] {
             assert!(parse(refused).is_none());
         }
+    }
+
+    fn push_f64(payload: &mut Vec<u8>, value: f64) {
+        payload.extend_from_slice(&value.to_le_bytes());
+    }
+
+    #[test]
+    fn line_pcurve_reads_the_64_byte_remainder_around_its_sentinel() {
+        let mut payload = vec![0x81, 0x81];
+        push_f64(&mut payload, 1.0);
+        push_f64(&mut payload, 2.0);
+        payload.extend_from_slice(&super::E5_LINE_SENTINEL);
+        for value in [3.0, 4.0, 5.0, 6.0, 1.0] {
+            push_f64(&mut payload, value);
+        }
+        let parsed = parse_pcurve(&Record {
+            class: 0x96,
+            id: 4,
+            payload: &payload,
+        });
+        assert!(matches!(
+            parsed,
+            Some(E5Pcurve::Line {
+                surface: 1,
+                origin,
+                direction,
+                range,
+            }) if origin == finite_pair([1.0, 2.0])
+                && direction == finite_pair([3.0, 4.0])
+                && range == finite_pair([5.0, 6.0])
+        ));
+        payload[2 + 16] ^= 0x01;
+        assert!(parse_pcurve(&Record {
+            class: 0x96,
+            id: 4,
+            payload: &payload,
+        })
+        .is_none());
+        payload[2 + 16] ^= 0x01;
+        let marker_at = payload.len() - 8;
+        payload[marker_at..].copy_from_slice(&0.0_f64.to_le_bytes());
+        assert!(parse_pcurve(&Record {
+            class: 0x96,
+            id: 4,
+            payload: &payload,
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn circle_pcurve_reads_a_56_byte_remainder_ending_in_the_unit_marker() {
+        let mut payload = vec![0x81, 0x81];
+        for value in [4.0_f64, 5.0] {
+            push_f64(&mut payload, value);
+        }
+        payload.extend_from_slice(&1_u32.to_le_bytes());
+        payload.extend_from_slice(&1_u32.to_le_bytes());
+        for value in [2.0_f64, 0.0, 3.0, 1.0] {
+            push_f64(&mut payload, value);
+        }
+        assert_eq!(payload.len(), 2 + 56);
+        let parsed = parse_pcurve(&Record {
+            class: 0x97,
+            id: 5,
+            payload: &payload,
+        });
+        assert!(matches!(
+            parsed,
+            Some(E5Pcurve::Circle {
+                surface: 1,
+                radius,
+                range,
+                tail,
+                ..
+            }) if radius.get() == 2.0
+                && range == finite_pair([0.0, 3.0])
+                && tail == finite_pair([1.0, 1.0])
+        ));
+        let marker_at = payload.len() - 8;
+        payload[marker_at..].copy_from_slice(&2.0_f64.to_le_bytes());
+        assert!(parse_pcurve(&Record {
+            class: 0x97,
+            id: 5,
+            payload: &payload,
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn parameter_bounds_accept_a_u32_count_equal_to_the_reference_count() {
+        let mut payload = vec![0x81, 0x81, 1, 0, 0, 0];
+        push_f64(&mut payload, 0.25);
+        payload.extend_from_slice(&1_u32.to_le_bytes());
+        let parsed = super::parse_bounds(&Record {
+            class: 0x0e,
+            id: 6,
+            payload: &payload,
+        })
+        .expect("u32 count");
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].representation, 1);
+        assert_eq!(parsed.entries[0].parameter, finite(0.25));
+        assert_eq!(parsed.entries[0].code, 1);
+        payload[2] = 2;
+        assert!(super::parse_bounds(&Record {
+            class: 0x0e,
+            id: 6,
+            payload: &payload,
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn long_loop_trailer_requires_terminal_three_and_the_73_byte_suffix() {
+        let mut trailing = vec![0x82];
+        for sign in [1_i16, 1, -1, 1, 1, 1, 1, 1, 1, 3] {
+            trailing.extend_from_slice(&sign.to_le_bytes());
+        }
+        trailing.extend_from_slice(&[0; 73]);
+        assert!(matches!(super::parse_loop_signs(&trailing, 2), Ok(true)));
+        let terminal_at = trailing.len() - 73 - 2;
+        trailing[terminal_at..terminal_at + 2].copy_from_slice(&0_i16.to_le_bytes());
+        assert!(super::parse_loop_signs(&trailing, 2).is_err());
+        trailing[terminal_at..terminal_at + 2].copy_from_slice(&1_i16.to_le_bytes());
+        assert!(super::parse_loop_signs(&trailing, 2).is_err());
+    }
+
+    #[test]
+    fn omitted_surface_loop_keeps_the_sign_prefix_without_the_terminal_word() {
+        let mut payload = vec![0x82, 0x81, 0x82, 0x81];
+        for sign in [1_i16, 1, -1, 1, 1, 1] {
+            payload.extend_from_slice(&sign.to_le_bytes());
+        }
+        let parsed = super::parse_loop(&Record {
+            class: 0x09,
+            id: 8,
+            payload: &payload,
+        })
+        .expect("omitted surface");
+        assert_eq!(parsed.surface, None);
+        assert_eq!(parsed.pcurves, vec![1]);
+        assert_eq!(parsed.edges, vec![2]);
+        assert!(parsed.outer);
+        payload.extend_from_slice(&0_i16.to_le_bytes());
+        assert!(super::parse_loop(&Record {
+            class: 0x09,
+            id: 8,
+            payload: &payload,
+        })
+        .is_none());
+    }
+
+    #[test]
+    fn uncertain_forms_mark_the_short_circle_and_the_omitted_surface_loop() {
+        let mut circle = vec![0x81, 0x81];
+        for value in [0.0_f64, 0.0] {
+            push_f64(&mut circle, value);
+        }
+        circle.extend_from_slice(&1_u32.to_le_bytes());
+        circle.extend_from_slice(&1_u32.to_le_bytes());
+        for value in [1.0_f64, 0.0, 1.0, 1.0] {
+            push_f64(&mut circle, value);
+        }
+        let mut loop_payload = vec![0x82, 0x81, 0x82, 0x81];
+        for sign in [1_i16, 1, -1, 1, 1, 1] {
+            loop_payload.extend_from_slice(&sign.to_le_bytes());
+        }
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0x97, 5, &circle);
+        append_e5_record(&mut bytes, 0x09, 8, &loop_payload);
+        assert_eq!(
+            super::uncertain_e5_forms(&bytes),
+            super::E5UncertainForms {
+                short_circle: true,
+                omitted_loop_surface: true,
+            }
+        );
     }
 
     #[test]
