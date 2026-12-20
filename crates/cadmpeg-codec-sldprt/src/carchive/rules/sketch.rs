@@ -3524,6 +3524,26 @@ fn arc_circle_at(r: &Reader<'_>, at: usize) -> bool {
         && r.zeros(flag_at + 4, 2)
 }
 
+/// Whether a sketch arc's parameter range (two finite f64, not always increasing) stands at `at`
+/// with the arc's circle after it.
+fn arc_range_before_circle_at(r: &Reader<'_>, at: usize) -> bool {
+    (0..2).all(|i| r.pf64(at + 8 * i).is_ok_and(f64::is_finite)) && arc_circle_at(r, at + 16)
+}
+
+/// How far a framed feature's next object can stand after a point handle's point.
+const FRAMED_POINT_VALUES_REACH: usize = 1024;
+
+/// Whether a point handle's point (three finite f64) at `at` is followed, in a framed feature's
+/// block, by the feature's values and its next object within reach.
+fn framed_values_after_point(r: &Reader<'_>, at: usize) -> bool {
+    r.st.core.framed
+        && (0..3).all(|i| r.pf64(at + 8 * i).is_ok_and(f64::is_finite))
+        && super::feature::next_object_within(r, at + POINT_BYTES, FRAMED_POINT_VALUES_REACH)
+            .ok()
+            .flatten()
+            .is_some()
+}
+
 /// Reads the sketch arc's circle that [`arc_circle_at`] finds: the circle and its flag.
 fn arc_circle(r: &mut Reader<'_>) -> Res<(V, u32)> {
     r.skip(1 + EDGE_CIRCLE_MARK.len());
@@ -3867,7 +3887,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     let eclass = entry.obj_class().map(str::to_owned);
     let eclass = eclass.as_deref();
-    if reader.st.sk.byref()
+    if (reader.st.sk.byref() || reader.st.core.framed)
         && me == "moCircleRef_w"
         && eclass == Some("moCompSketchEntHandle_c")
         && arc_circle_at(reader, reader.p)
@@ -5216,7 +5236,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
         }
         let q = r.p + 40;
         if let Some(at) = [q + 16, q + 12].into_iter().find(|&at| {
-            r.zeros(q, 12) && (at == q + 12 || r.ffs(q + 12, 4)) && curve_range_at(r, at)
+            r.zeros(q, 12)
+                && (at == q + 12 || r.ffs(q + 12, 4))
+                && (curve_range_at(r, at) || arc_range_before_circle_at(r, at))
         }) {
             // Twelve zero bytes, an optional i32 `-1` and the curve's parameter range after the
             // version.
@@ -5248,6 +5270,9 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             Some(12)
         } else if r.zeros(point_end, 4) && objat(r, point_end + 4) {
             Some(4)
+        } else if framed_values_after_point(r, q + 16) {
+            // In a framed feature's block, the feature's own values up to its next object.
+            Some(0)
         } else {
             r.len()
                 .checked_sub(point_end)
@@ -7824,6 +7849,27 @@ const COMP_PROFILE_BOX_HEAD: [u8; 11] = [0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 
 /// The largest of the four u32 after that block's f64.
 const COMP_PROFILE_WORD_MAX: u32 = 255;
 
+/// How far the next object can stand after a component profile's identifier.
+const COMP_PROFILE_ID_VALUES_REACH: usize = 128;
+
+/// Where the next object stands when a component profile's handle block ends at `at` with twelve
+/// zero bytes, i32 `-1` and a u32 identifier: right after the identifier, or after values that
+/// open with a finite nonzero f64 and hold no object.
+fn comp_profile_id_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let id = at + COMP_PROFILE_ID_LEAD + 4;
+    if !r.zeros(at, COMP_PROFILE_ID_LEAD) || !r.ffs(at + COMP_PROFILE_ID_LEAD, 4) || objat(r, id) {
+        return None;
+    }
+    let values = id + 4;
+    if objat(r, values) {
+        return Some(values);
+    }
+    r.pf64(values)
+        .is_ok_and(|v| v.is_finite() && v != 0.0)
+        .then(|| (values + 8..values + COMP_PROFILE_ID_VALUES_REACH).find(|&q| objat(r, q)))
+        .flatten()
+}
+
 /// `moCompProfile_c`, `moCompReferenceCurve_c` (`compprofile`).
 /// The zero bytes that open a component profile's identifier block, and that end it.
 const COMP_PROFILE_ID_LEAD: usize = 12;
@@ -7965,6 +8011,13 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
     }
     r.expect_zeros(4, "comp profile u32 0")?;
     r.u32()?;
+    if let Some(next) = comp_profile_id_end(r, r.p) {
+        // Twelve zero bytes, i32 `-1` and a u32 identifier, then values up to the next object.
+        r.skip(COMP_PROFILE_ID_LEAD + 4);
+        let id = r.u32()?;
+        r.p = next;
+        return Ok(V::map([("fid", V::from(fid)), ("id", V::from(id))]));
+    }
     let handle_point = r.p + COMP_PROFILE_HANDLE_POINT;
     if r.zeros(r.p, 12)
         && r.ffs(r.p + 12, 4)

@@ -1657,3 +1657,80 @@ fn a_handle_tail_context_component_with_a_named_pointer_is_not_a_point() {
         assert_eq!(reader.p, end);
     }
 }
+
+#[test]
+fn a_component_profile_can_end_with_an_identifier_before_the_next_object() {
+    let ending = |zeros: usize, next: &[u8]| {
+        let mut bytes = vec![0; zeros];
+        bytes.extend_from_slice(&[0xff; 4]);
+        put_u32(&mut bytes, 0x12c5);
+        bytes.extend_from_slice(next);
+        bytes
+    };
+    let next = declaration("moUnitComponent_c");
+    with_reader(&ending(12, &next), |r| {
+        assert_eq!(super::comp_profile_id_end(r, 0), Some(20));
+    });
+    with_reader(&ending(8, &next), |r| {
+        assert_eq!(super::comp_profile_id_end(r, 0), None);
+    });
+    with_reader(&ending(12, &[0; 8]), |r| {
+        assert_eq!(super::comp_profile_id_end(r, 0), None);
+    });
+    let mut values = Vec::new();
+    put_f64s(&mut values, &[0.00025, 0.5, 0.0015, 0.0015]);
+    for word in [1, 0, 1, 1, 2, 2] {
+        put_u32(&mut values, word);
+    }
+    let at = 20 + values.len();
+    values.extend_from_slice(&next);
+    with_reader(&ending(12, &values), |r| {
+        assert_eq!(super::comp_profile_id_end(r, 0), Some(at));
+    });
+    values[..8].copy_from_slice(&0.0_f64.to_le_bytes());
+    with_reader(&ending(12, &values), |r| {
+        assert_eq!(super::comp_profile_id_end(r, 0), None);
+    });
+}
+
+#[test]
+fn an_arc_range_that_does_not_increase_can_precede_the_arc_circle() {
+    let ending = |range: [f64; 2], mark: &[u8]| {
+        let mut bytes = Vec::new();
+        put_f64s(&mut bytes, &range);
+        bytes.push(0);
+        bytes.extend_from_slice(mark);
+        put_f64s(&mut bytes, &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.01]);
+        put_u32(&mut bytes, 0);
+        bytes.extend_from_slice(&[0, 0]);
+        bytes
+    };
+    with_reader(&ending([4.95, 0.0], &super::EDGE_CIRCLE_MARK), |r| {
+        assert!(super::arc_range_before_circle_at(r, 0));
+    });
+    with_reader(&ending([f64::NAN, 0.0], &super::EDGE_CIRCLE_MARK), |r| {
+        assert!(!super::arc_range_before_circle_at(r, 0));
+    });
+    with_reader(&ending([4.95, 0.0], &[0; 14]), |r| {
+        assert!(!super::arc_range_before_circle_at(r, 0));
+    });
+}
+
+#[test]
+fn a_point_handle_in_a_framed_block_ends_at_its_point() {
+    let mut bytes = Vec::new();
+    put_f64s(&mut bytes, &[0.1, 0.2, -0.3]);
+    bytes.extend_from_slice(&[0, 0, 1, 0, 0, 0]);
+    bytes.extend_from_slice(&[0; 20]);
+    bytes.extend_from_slice(&declaration("moWeldmentContours_c"));
+    with_reader(&bytes, |r| {
+        assert!(!super::framed_values_after_point(r, 0));
+        r.st.core.framed = true;
+        assert!(super::framed_values_after_point(r, 0));
+    });
+    bytes[..8].copy_from_slice(&f64::INFINITY.to_le_bytes());
+    with_reader(&bytes, |r| {
+        r.st.core.framed = true;
+        assert!(!super::framed_values_after_point(r, 0));
+    });
+}
