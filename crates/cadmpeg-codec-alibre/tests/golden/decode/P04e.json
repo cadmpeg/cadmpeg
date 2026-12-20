@@ -2219,6 +2219,7 @@
               "alibre:brep:entity#20"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#21"
@@ -2231,6 +2232,7 @@
               "alibre:brep:entity#30"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#31"
@@ -2243,6 +2245,7 @@
               "alibre:brep:entity#47"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#48"
@@ -2255,6 +2258,7 @@
               "alibre:brep:entity#72"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#73"
@@ -2267,6 +2271,7 @@
               "alibre:brep:entity#8"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#9"
@@ -2279,6 +2284,7 @@
               "alibre:brep:entity#13"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#14"
@@ -2291,6 +2297,7 @@
               "alibre:brep:entity#90"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#4",
           "surface": "alibre:brep:entity#101"
@@ -2716,7 +2723,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -6283,7 +6290,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "a3d585a19fa79065cf889a1dc6e6fcdf03d47faa895a3bac3f76d67b6de00311",
+    "content_digest": "43bb15b28d06848d72399b7d44dfad589d1a2461956c4f074a06df292ff11968",
     "decode_digest": "4c899451972f19159ee70a7f4a0cb4dc9f6ceb956d86c1a5157a75afe4f22d0f",
     "file_digests": {},
     "retained_records": {},

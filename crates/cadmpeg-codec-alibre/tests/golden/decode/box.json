@@ -1791,6 +1791,7 @@
               "alibre:brep:entity#19"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#20"
@@ -1803,6 +1804,7 @@
               "alibre:brep:entity#30"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#31"
@@ -1815,6 +1817,7 @@
               "alibre:brep:entity#42"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#51"
@@ -1827,6 +1830,7 @@
               "alibre:brep:entity#7"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#8"
@@ -1839,6 +1843,7 @@
               "alibre:brep:entity#78"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "reversed",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#79"
@@ -1851,6 +1856,7 @@
               "alibre:brep:entity#12"
             ]
           },
+          "non_boundary_wires": [],
           "sense": "forward",
           "shell": "alibre:brep:entity#3",
           "surface": "alibre:brep:entity#13"
@@ -2209,7 +2215,7 @@
         }
       ]
     },
-    "ir_version": "11",
+    "ir_version": "12",
     "model": {
       "appearance_bindings": [],
       "appearances": [],
@@ -5141,7 +5147,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "0ddcc9a996b80c648212438c5724c9b250061ef03b3f1b07c3889711740ab082",
+    "content_digest": "c3f4852f49013ec72e0f22c7f1410d5d9d7debc06704bea2efbccc924c8a6618",
     "decode_digest": "3748e1ccaa7813ef7fb868eac6fe0afdd1c76938c3fc3f84b83b401ad1bcfb26",
     "file_digests": {},
     "retained_records": {},
