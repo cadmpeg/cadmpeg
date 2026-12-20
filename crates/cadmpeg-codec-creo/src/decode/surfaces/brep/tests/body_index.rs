@@ -156,7 +156,133 @@ fn surface_owners_group_components_and_leave_unowned_ones_native() {
     assert!(grouping(&[(1, body), (2, SurfaceOwner::Body(425))], 4).is_none());
     assert!(grouping(&[(1, body), (2, SurfaceOwner::Quilt(808))], 4).is_none());
     assert!(grouping(&[(1, body), (2, SurfaceOwner::Unowned)], 4).is_none());
-    assert!(grouping(&[(1, body), (2, body), (5, body)], 4).is_none());
+    let grouped =
+        grouping(&[(1, body), (2, body), (5, body)], 4).expect("admitted faces group by body");
+    assert_eq!(
+        grouped.bodies,
+        vec![NeutralShellSpec {
+            faces: vec![1.into(), 2.into(), 5.into()],
+            wire_curves: BTreeSet::from([20]),
+        }]
+    );
+    assert_eq!(grouped.owned_curves, BTreeSet::from([10, 11, 20]));
+}
+
+#[test]
+fn owner_grouping_uses_admitted_faces_and_skips_active_datum_faces() {
+    use crate::surface::owners::{SurfaceOwner, SurfaceRowOwner};
+    use crate::topology::FaceComponent;
+
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::container::Layout::Nd;
+    scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        id: 1,
+        kind: crate::surface::SurfaceKind::Plane,
+        feature_id: 4,
+        reversed: false,
+        boundary_type: crate::surface::BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    });
+    scan.surfaces.row_owners.push(SurfaceRowOwner {
+        surface_id: 1,
+        owner: SurfaceOwner::Body(368),
+        offset: 0,
+    });
+    scan.planes
+        .datum_cylinders
+        .push(crate::datum::DatumCylinder {
+            id: 2,
+            feature_id: 4,
+            reversed: false,
+            frame: crate::surface::PositionalCylinderFrame::new(
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                1.0,
+                Some(1.0),
+            )
+            .expect("datum cylinder frame"),
+            offset_in_payload: 0,
+        });
+    let component =
+        FaceComponent::new_for_test(vec![1, 2, 3], vec![10, 11, 12]).expect("partial component");
+    let grouped = super::super::surface_owned_body_components(
+        &scan,
+        &[&component],
+        &[NeutralShellSpec {
+            faces: vec![1.into(), 2.into()],
+            wire_curves: BTreeSet::new(),
+        }],
+        Some(1),
+        &BTreeSet::new(),
+    )
+    .expect("body component with an active-datum face and a rejected face");
+    assert_eq!(
+        grouped.bodies,
+        [NeutralShellSpec {
+            faces: vec![1.into(), 2.into()],
+            wire_curves: BTreeSet::new(),
+        }]
+    );
+}
+
+#[test]
+fn owner_grouping_leaves_a_separate_quilt_component_native() {
+    use crate::surface::owners::{SurfaceOwner, SurfaceRowOwner};
+    use crate::topology::FaceComponent;
+
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::container::Layout::Nd;
+    for (index, (surface_id, owner)) in
+        [(1, SurfaceOwner::Body(368)), (2, SurfaceOwner::Quilt(808))]
+            .into_iter()
+            .enumerate()
+    {
+        scan.surfaces.rows.push(crate::surface::SurfaceRow {
+            id: surface_id,
+            kind: crate::surface::SurfaceKind::Plane,
+            feature_id: 4,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code00,
+            next_surface: 0,
+            offset: index,
+        });
+        scan.surfaces.row_owners.push(SurfaceRowOwner {
+            surface_id,
+            owner,
+            offset: index,
+        });
+    }
+    let components = [
+        FaceComponent::new_for_test(vec![1], vec![10]).expect("body component"),
+        FaceComponent::new_for_test(vec![2], vec![20]).expect("quilt component"),
+    ];
+    let grouped = super::super::surface_owned_body_components(
+        &scan,
+        &[&components[0], &components[1]],
+        &[
+            NeutralShellSpec {
+                faces: vec![1.into()],
+                wire_curves: BTreeSet::new(),
+            },
+            NeutralShellSpec {
+                faces: vec![2.into()],
+                wire_curves: BTreeSet::new(),
+            },
+        ],
+        Some(1),
+        &BTreeSet::new(),
+    )
+    .expect("body component grouped independently of the quilt component");
+    assert_eq!(
+        grouped.bodies,
+        [NeutralShellSpec {
+            faces: vec![1.into()],
+            wire_curves: BTreeSet::new(),
+        }]
+    );
+    assert_eq!(grouped.unowned_faces, vec![2]);
 }
 
 #[test]
@@ -449,4 +575,65 @@ fn an_unowned_loop_removes_its_curve_when_side_incidence_is_missing() {
     );
     assert!(specs[0].wire_curves.is_empty());
     assert!(curves.is_empty());
+}
+
+#[test]
+fn owner_grouping_keeps_visible_body_face_sharing_active_datum_id() {
+    use crate::surface::owners::{SurfaceOwner, SurfaceRowOwner};
+    use crate::topology::FaceComponent;
+
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.framing.layout = crate::container::Layout::Nd;
+    scan.surfaces.rows.push(crate::surface::SurfaceRow {
+        id: 1,
+        kind: crate::surface::SurfaceKind::Plane,
+        feature_id: 4,
+        reversed: false,
+        boundary_type: crate::surface::BoundaryType::Code00,
+        next_surface: 0,
+        offset: 0,
+    });
+    scan.surfaces.row_owners.push(SurfaceRowOwner {
+        surface_id: 1,
+        owner: SurfaceOwner::Body(368),
+        offset: 0,
+    });
+    for id in [1, 2] {
+        scan.planes
+            .datum_cylinders
+            .push(crate::datum::DatumCylinder {
+                id,
+                feature_id: 4,
+                reversed: false,
+                frame: crate::surface::PositionalCylinderFrame::new(
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                    1.0,
+                    Some(1.0),
+                )
+                .expect("datum cylinder frame"),
+                offset_in_payload: 0,
+            });
+    }
+    let component =
+        FaceComponent::new_for_test(vec![1, 2, 3], vec![10, 11, 12]).expect("component");
+    let grouped = super::super::surface_owned_body_components(
+        &scan,
+        &[&component],
+        &[NeutralShellSpec {
+            faces: vec![1.into(), 2.into()],
+            wire_curves: BTreeSet::new(),
+        }],
+        Some(1),
+        &BTreeSet::new(),
+    )
+    .expect("visible body face owns the component");
+    assert_eq!(
+        grouped.bodies,
+        [NeutralShellSpec {
+            faces: vec![1.into(), 2.into()],
+            wire_curves: BTreeSet::new(),
+        }]
+    );
 }
