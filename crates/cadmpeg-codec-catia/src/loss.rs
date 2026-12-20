@@ -171,8 +171,6 @@ pub(crate) enum CatiaLossCode {
     TopologyB5GraphUnclosed,
     /// Fitted face subsets represent only part of a native body.
     TopologyOwnedPatchSubset,
-    /// Unselected native body rosters stay outside the neutral bounded subset.
-    TopologyUnselectedBodiesRetained,
     /// Visible body references lack one complete allocation-scope resolution.
     TopologyBodySelectionUnresolved,
     /// Non-rolling-ball face sense uses inferred roster and chart parity.
@@ -404,7 +402,6 @@ impl CatiaLossCode {
             }
             Self::TopologyB5GraphUnclosed => "topology.b5-graph-unclosed",
             Self::TopologyOwnedPatchSubset => "topology.owned-patch-subset",
-            Self::TopologyUnselectedBodiesRetained => "topology.unselected-bodies-retained",
             Self::TopologyBodySelectionUnresolved => "topology.body-selection-unresolved",
             Self::TopologyOwnedPatchSenseInferred => "topology.owned-patch-sense-inferred",
             Self::TopologyEndpointStationReadingInferred => {
@@ -612,7 +609,6 @@ impl CatiaLossCode {
             | Self::HistoryRelationDependenciesBounded
             | Self::HistoryDefinitionChainsRetained
             | Self::HistoryFeaturesUnread => LossTaxonomy::FeatureHistoryRetained,
-            Self::TopologyUnselectedBodiesRetained => LossTaxonomy::FeatureHistoryRetained,
             Self::DesignParameterReferenceAsText => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignTreeRecordsUnstated
             | Self::DesignMemberListUnread
@@ -721,7 +717,6 @@ mod tests {
                 "topology.object-stream-work-slice-exhausted",
                 "topology.b5-graph-unclosed",
                 "topology.owned-patch-subset",
-                "topology.unselected-bodies-retained",
                 "topology.body-selection-unresolved",
                 "topology.owned-patch-sense-inferred",
                 "topology.endpoint-station-reading-inferred",
