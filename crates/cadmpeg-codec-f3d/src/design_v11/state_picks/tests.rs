@@ -1882,7 +1882,7 @@ mod extrude_extents {
         let live_faces: BTreeSet<&str> = live_list[0]
             .faces
             .iter()
-            .map(|id| states.pool.faces[*id].as_str())
+            .map(|id| states.pool.faces[id].as_str())
             .collect();
         assert_eq!(
             live_faces,
@@ -1976,3 +1976,4 @@ fn sweep_path_keeps_its_native_seed_when_the_input_edge_resolves() {
 }
 
 mod datum_elements;
+mod paged_bits;
