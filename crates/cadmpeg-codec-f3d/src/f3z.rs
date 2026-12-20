@@ -30,15 +30,14 @@ pub(crate) fn decode_input<'a>(
     root: cadmpeg_core::decode::View<'a>,
 ) -> Result<Decoded, CodecError> {
     let design = cadmpeg_core::decode::DecodeArena::new();
-    let history = cadmpeg_core::decode::DecodeArena::new();
+    let scan_arena = cadmpeg_core::decode::DecodeArena::new();
     let mut buffers = crate::container::ProjectionBuffers {
         design: &design,
-        history: &history,
         breps: std::collections::BTreeMap::default(),
         solved: std::collections::BTreeMap::new(),
     };
     let scan = crate::f3z_observer::phase(crate::f3z_observer::F3zPhase::Scan, || {
-        ctx.with_arena(&history, |local| {
+        ctx.with_arena(&scan_arena, |local| {
             crate::container::scan_for_projection(local, root, &mut buffers)
         })
     })?;
@@ -53,7 +52,7 @@ pub(crate) fn decode_input<'a>(
     drop(buffers);
     drop(design);
     let decoded = crate::decode::finish_standalone(ctx, root.window(), prepared)?;
-    drop(history);
+    drop(scan_arena);
     Ok(decoded)
 }
 
@@ -599,29 +598,44 @@ fn finalize_result(
         };
         let mut committed = 0;
         if workers > 1 && jobs.len() > 1 {
-            let outer_workers = (workers / 2).clamp(2, 8).min(jobs.len());
-            let inner_workers = (workers / outer_workers).max(1);
-            for wave in jobs.chunks(outer_workers) {
-                let wave_start = committed;
-                let forks = ctx.fork_each(outer_workers, wave, |local, job| {
-                    let result = run_job(local, &ir, job, inner_workers);
-                    if local.resource_refusal().is_some()
-                        || matches!(result, Err(CodecError::ResourceLimit(_)))
-                    {
-                        return None;
-                    }
-                    Some(result.map_err(|error| error.to_string()))
-                });
-                for (job, fork) in wave.iter().zip(forks) {
-                    if !ctx.commit_fork(&fork) {
-                        break;
-                    }
-                    commit_job(&mut ir, job, fork.value)?;
-                    committed += 1;
+            let sizes: std::collections::HashMap<&str, u64> = session
+                .scan
+                .entries
+                .iter()
+                .filter_map(|entry| Some((entry.name.as_str(), entry.storage.stored_size()?)))
+                .collect();
+            let order = lpt_job_order(jobs.len(), |idx| {
+                sizes.get(jobs[idx].path.as_str()).copied().unwrap_or(0)
+            });
+            let outer_workers = workers.min(jobs.len());
+            let inner_workers = if jobs.len() >= workers {
+                1
+            } else {
+                (workers / jobs.len()).max(1)
+            };
+            let forks = ctx.fork_each(outer_workers, &order, |local, &idx| {
+                let job = &jobs[idx];
+                let result = run_job(local, &ir, job, inner_workers);
+                if local.resource_refusal().is_some()
+                    || matches!(result, Err(CodecError::ResourceLimit(_)))
+                {
+                    return None;
                 }
-                if committed != wave_start + wave.len() {
+                Some(result.map_err(|error| error.to_string()))
+            });
+            let mut slots: Vec<Option<_>> = (0..jobs.len()).map(|_| None).collect();
+            for (fork, &idx) in forks.into_iter().zip(&order) {
+                slots[idx] = Some(fork);
+            }
+            for (job, slot) in jobs.iter().zip(&mut slots) {
+                let Some(fork) = slot.take() else {
+                    break;
+                };
+                if !ctx.commit_fork(&fork) {
                     break;
                 }
+                commit_job(&mut ir, job, fork.value)?;
+                committed += 1;
             }
         }
         for job in &jobs[committed..] {
@@ -655,6 +669,24 @@ fn finalize_result(
         body,
         source_fidelity,
     })
+}
+
+fn lpt_job_order(count: usize, size: impl Fn(usize) -> u64) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|&idx| (std::cmp::Reverse(size(idx)), idx));
+    order
+}
+
+#[cfg(test)]
+mod lpt_tests {
+    use super::lpt_job_order;
+
+    #[test]
+    fn lpt_job_order_sorts_descending_with_index_tie_break() {
+        let sizes = [10_u64, 50, 50, 5, 100, 10];
+        let order = lpt_job_order(sizes.len(), |idx| sizes[idx]);
+        assert_eq!(order, vec![4, 1, 2, 0, 5, 3]);
+    }
 }
 
 #[cfg(test)]

@@ -62,7 +62,7 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     if projection_was_finalized(histories.get()) {
         return Ok((Vec::new(), Vec::new()));
     }
-    let mut recipe_record_indices = HashMap::new();
+    let mut recipe_record_indices = crate::history_records::fast_map::FastMap::default();
     for recipe in recipes {
         if let Some(index) = recipe.record_index {
             recipe_record_indices.insert(recipe.id.as_str(), index.value);
@@ -378,7 +378,7 @@ pub(super) struct EdgeOperandCaches<'a> {
 pub(super) fn bind_historical_edge_operand<'a>(
     operand: &mut crate::records::topology::edge_identity::DesignEdgeOperand,
     transition: &EdgeOperandTransition<'a>,
-    recipe_record_indices: &HashMap<&str, i32>,
+    recipe_record_indices: &crate::history_records::fast_map::FastMap<&str, i32>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
 ) -> Result<EdgeReading, cadmpeg_core::CodecError> {

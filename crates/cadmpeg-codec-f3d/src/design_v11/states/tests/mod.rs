@@ -33,7 +33,7 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::geometry_admission::Note;
-use crate::history::stored_states::{Blob, Read, Sink, StateRecords, Want};
+use crate::history::stored_states::{Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
@@ -42,9 +42,9 @@ use super::steps::{step, Current, Stepper, Versions};
 use super::{
     attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
     mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
-    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, CarryStop, Chain,
-    Consumed, Entry, History, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope,
-    Tail, Tails, Walk,
+    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, BlobSource, CarryStop,
+    Chain, Consumed, Entry, History, HistoryBlob, Kind, Marks, Moves, Plan, Planned, Reach, Reader,
+    Role, Rule, Scope, Tail, Tails, Walk,
 };
 
 mod consumed_owners;
@@ -424,11 +424,11 @@ fn histories(stored: &[Stored]) -> Vec<History<'static>> {
     stored
         .iter()
         .map(|stored| History {
-            blob: Blob {
-                bytes: &[],
+            blob: HistoryBlob {
                 stream: stored.name,
                 width: RefWidth::Eight,
                 namespace: None,
+                source: BlobSource::Bytes(&[]),
             },
             name: stored.name,
             space: "f3d:brep:".to_owned(),
