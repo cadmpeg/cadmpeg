@@ -7939,28 +7939,35 @@ fn two_chart_angular_sample_count(
 ) -> Option<(usize, usize, TwoChartScalarMode)> {
     [TwoChartScalarMode::Angular, TwoChartScalarMode::Legacy]
         .into_iter()
-        .find_map(|mode| {
-            let mut cursor = start;
-            let mut previous = None;
-            let mut slots = 0usize;
-            let mut token_count = 0usize;
-            let mut angle = false;
-            while cursor < body.len() {
-                angle |=
-                    scalar::sweep::angle(*body.get(cursor)?).is_some_and(|_| body[cursor] != 0x12);
-                let (value, repeat, end) =
-                    two_chart_scalar_run(body, cursor, slots, previous, cache, mode)?;
-                slots = slots.checked_add(repeat)?;
-                token_count = token_count.checked_add(1)?;
-                previous = Some(value);
-                cursor = end;
-            }
-            let sample_count = bounded_len(u64::from(count), 4, slots)?;
-            (sample_count >= 2
-                && sample_count.checked_mul(4)? == slots
-                && (!matches!(mode, TwoChartScalarMode::Angular) || angle))
-                .then_some((sample_count, token_count, mode))
-        })
+        .find_map(|mode| two_chart_mode_sample_count(body, start, count, cache, mode))
+}
+
+fn two_chart_mode_sample_count(
+    body: &[u8],
+    start: usize,
+    count: u32,
+    cache: &scalar::ScalarCache,
+    mode: TwoChartScalarMode,
+) -> Option<(usize, usize, TwoChartScalarMode)> {
+    let mut cursor = start;
+    let mut previous = None;
+    let mut slots = 0usize;
+    let mut token_count = 0usize;
+    let mut angle = false;
+    while cursor < body.len() {
+        angle |= scalar::sweep::angle(*body.get(cursor)?).is_some_and(|_| body[cursor] != 0x12);
+        let (value, repeat, end) =
+            two_chart_scalar_run(body, cursor, slots, previous, cache, mode)?;
+        slots = slots.checked_add(repeat)?;
+        token_count = token_count.checked_add(1)?;
+        previous = Some(value);
+        cursor = end;
+    }
+    let sample_count = bounded_len(u64::from(count), 4, slots)?;
+    (sample_count >= 2
+        && sample_count.checked_mul(4)? == slots
+        && (!matches!(mode, TwoChartScalarMode::Angular) || angle))
+        .then_some((sample_count, token_count, mode))
 }
 
 /// The seven-byte enclosing-row trailer `c0 xx yy c0 zz ww c0` that can follow
@@ -8259,7 +8266,8 @@ pub(crate) fn two_chart_pcurve_samples_with_modes(
         let Some(body) = payload.get(array_start..array_end) else {
             continue;
         };
-        let decoded = two_chart_angular_sample_count(body, 0, count, &cache);
+        let decoded =
+            two_chart_mode_sample_count(body, 0, count, &cache, TwoChartScalarMode::Angular);
         let Some((sample_count, token_count, TwoChartScalarMode::Angular)) = decoded else {
             if decoded.is_none() && count != 2 {
                 losses.push(crate::loss::CreoLossCode::TwoChartScalarFrameUnresolved.note(format!("Curve {} named sampled pcurve at byte {points_label} has no complete angular scalar frame; its bytes remain native", topology.curve_id)));

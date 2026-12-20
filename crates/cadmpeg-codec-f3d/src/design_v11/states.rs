@@ -12,7 +12,8 @@
 //! that history: the state after each item is the state before the next
 //! later item of that history. The current state holds the change of the
 //! states that a history stores after that of its last item, and a loss
-//! names them. The state after an item holds, of each history, the state
+//! names them, unless no later item can hold them and the head of the
+//! history equals the current geometry. The state after an item holds, of each history, the state
 //! that this walk reaches at the item, with the consumed bodies of the head
 //! whose consumer is later in the timeline or that no timeline item
 //! consumes, and with the bodies of the head that the current geometry omits
@@ -38,7 +39,8 @@
 //! names it. The evaluations before it take the current poses and
 //! membership, and a loss names them. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
-//! evaluation, and a loss names it. An item that stores no scope tail
+//! evaluation, and a loss names it. An item that stores no scope tail, or
+//! a `RemoveBody` whose tail stores no state id,
 //! and is the one such item between two items of a history whose stored
 //! states do not meet takes the gap: its state is the state before the
 //! later item, and the state before it is the state of the earlier one. An
@@ -346,6 +348,10 @@ pub(super) enum Role {
     /// The bodies that it moves, or the occurrences where it stores no
     /// state id.
     Move,
+    /// The bodies that it deletes: a `RemoveBody`. Its scope tail can store
+    /// no state id although the history of the deleted bodies stores the
+    /// state after it.
+    Delete,
 }
 
 impl Role {
@@ -366,6 +372,7 @@ fn role(operation: &FeatureOperation) -> Role {
         | FeatureOperation::ComponentPattern(_)
         | FeatureOperation::MirrorComponents(_) => Role::Assembly,
         FeatureOperation::TransformBodies(_) => Role::Move,
+        FeatureOperation::DeleteBodies(_) => Role::Delete,
         FeatureOperation::Unresolved { family, .. } => match family {
             OperationFamily::RigidGroup => Role::Inert,
             OperationFamily::Joint
@@ -374,6 +381,7 @@ fn role(operation: &FeatureOperation) -> Role {
             | OperationFamily::ComponentPattern
             | OperationFamily::MirrorComponents => Role::Assembly,
             OperationFamily::TransformBodies => Role::Move,
+            OperationFamily::DeleteBodies => Role::Delete,
             _ => Role::Geometry,
         },
         FeatureOperation::Native { kind, .. } => match kind.as_str().strip_prefix("f3d:") {
@@ -445,9 +453,14 @@ struct Entry<'a> {
     stateless: bool,
     /// What the item does to occurrences.
     moves: Moves,
+    /// What the operation of the item changes.
+    role: Role,
     /// The state after the item is the current state: it is at or after the
     /// current position.
     current: bool,
+    /// The history whose bodies the item deletes, where its parameter scope
+    /// binds one and the item stores no state id.
+    deleted_in: Option<usize>,
     kind: Kind,
 }
 
@@ -479,6 +492,13 @@ impl Moves {
 }
 
 impl Entry<'_> {
+    /// The item deletes bodies and stores no state id: the one such item
+    /// after the last item of a history can hold a state that the history
+    /// stores above it.
+    fn deletes(&self) -> bool {
+        self.role == Role::Delete && self.kind == Kind::NoState
+    }
+
     /// The item has an evaluation of the state after it.
     fn evaluated(&self) -> bool {
         !self.stateless
@@ -650,6 +670,12 @@ fn resolve(
     for index in (0..entries.len()).rev() {
         let entry = &entries[index];
         let shared = match &entry.kind {
+            Kind::NoState if entry.deletes() && !entry.stateless => {
+                if let Some(history) = entry.deleted_in {
+                    tailless[history].push(index);
+                }
+                None
+            }
             Kind::Tailless if !entry.stateless => {
                 for found in &mut tailless {
                     found.push(index);
@@ -741,18 +767,23 @@ fn resolve(
             match (at[history], open.as_slice(), later[history]) {
                 (Some(gap), [one], _) if gap > state => {
                     let stream = histories[history].blob.stream;
+                    let stores = if entries[*one].deletes() {
+                        "a scope tail that stores no state id"
+                    } else {
+                        "no scope tail"
+                    };
                     out.push((
                         *one,
                         match later[history] {
                             Some(next) => format!(
-                                "it is the one item with no scope tail between feature {} and feature {} of {stream}, whose stored states {state} and {gap} do not meet; its state is the state before feature {}, and the state before it is the state after feature {}",
+                                "it is the one item with {stores} between feature {} and feature {} of {stream}, whose stored states {state} and {gap} do not meet; its state is the state before feature {}, and the state before it is the state after feature {}",
                                 entries[index].feature,
                                 entries[next].feature,
                                 entries[next].feature,
                                 entries[index].feature
                             ),
                             None => format!(
-                                "it is the one item with no scope tail after feature {}, the last item of {stream}, whose state {state} is below the head {gap}; its state is the head, and the state before it is the state after feature {}",
+                                "it is the one item with {stores} after feature {}, the last item of {stream}, whose state {state} is below the head {gap}; its state is the head, and the state before it is the state after feature {}",
                                 entries[index].feature, entries[index].feature
                             ),
                         },
@@ -785,10 +816,15 @@ fn resolve(
 /// stops where the state before the later item is below the earlier item's
 /// state, or is none.
 fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
+    let assumed = assumed_tails(entries, heads);
     let mut at = last_items(entries, heads)
         .into_iter()
         .zip(heads)
-        .map(|(last, head)| last.map(|(state, _)| state).or(*head))
+        .zip(&assumed)
+        .map(|((last, head), assumed)| match assumed {
+            Some(_) => *head,
+            None => last.map(|(state, _)| state).or(*head),
+        })
         .collect::<Vec<_>>();
     let mut set = vec![0_usize; heads.len()];
     let mut later = vec![None::<&FeatureId>; heads.len()];
@@ -822,7 +858,7 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
             });
             at[history] = Some(state);
         }
-        if at[history] != Some(state) {
+        if at[history] != Some(state) && assumed[history] != Some(index) {
             let reason = format!(
                 "feature {} stores state {state} of {}, and the items after it leave that history at {}",
                 entry.feature,
@@ -1223,31 +1259,73 @@ fn poses_assumed(
     )))
 }
 
+/// Whether an item after `entries[last]` that changes a state lies unplaced.
+fn open_after(entries: &[Entry<'_>], last: usize) -> bool {
+    entries[last + 1..].iter().any(|entry| {
+        !entry.stateless
+            && matches!(
+                entry.kind,
+                Kind::NoState | Kind::Tailless | Kind::Unresolved(_) | Kind::Ambiguous { .. }
+            )
+    })
+}
+
+/// The index in `entries` of the last item of each history whose head `heads`
+/// is above its state, where no later item that changes a state lies
+/// unplaced: no timeline item can hold the states above, so the head is the
+/// state after that item.
+fn assumed_tails(entries: &[Entry<'_>], heads: &[Option<i64>]) -> Vec<Option<usize>> {
+    let mut last = vec![None::<(usize, i64)>; heads.len()];
+    for (index, entry) in entries.iter().enumerate() {
+        if let Kind::Bound { history, state, .. } = entry.kind {
+            last[history] = Some((index, state));
+        }
+    }
+    last.into_iter()
+        .zip(heads)
+        .map(|(last, head)| {
+            let (index, state) = last?;
+            (head.is_some_and(|head| head > state) && !open_after(entries, index)).then_some(index)
+        })
+        .collect()
+}
+
 /// The loss of the states that each of `histories` stores after the state
 /// of its last item in `entries`, which the walk takes the current state to
-/// hold.
+/// hold, with the index of the history. Where no later item that changes a
+/// state lies unplaced after that item, no timeline item can hold the
+/// states, and `held` says whether the head of the history equals the
+/// current geometry: the stored head then is the state after the last item,
+/// and the states between are the steps of that item, so no loss names them.
 fn tails_assumed(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
     histories: &[History<'_>],
+    held: impl Fn(usize) -> bool,
 ) -> Vec<LossNote> {
     histories
         .iter()
         .zip(last_items(entries, histories))
-        .filter_map(|(history, last)| {
+        .enumerate()
+        .filter_map(|(index, (history, last))| {
             let (state, feature) = last?;
             let later = history
                 .states
                 .range((std::ops::Bound::Excluded(state), std::ops::Bound::Unbounded))
                 .map(|(later, _)| later.to_string())
                 .collect::<Vec<_>>();
-            (!later.is_empty()).then(|| {
-                F3dLossCode::HistoryStateTailAssumed.note(format!(
-                    "scope {definition}: no timeline position joins the states {} of {}, which it stores after state {state} of feature {feature}. They are the states of scopes that the timeline does not list, or of items whose scope tail is not read; the current state is taken to hold their change.",
-                    later.join(", "),
-                    history.blob.stream
-                ))
-            })
+            if later.is_empty() {
+                return None;
+            }
+            let last_at = entries.iter().position(|entry| entry.feature == feature)?;
+            if !open_after(entries, last_at) && held(index) {
+                return None;
+            }
+            Some(F3dLossCode::HistoryStateTailAssumed.note(format!(
+                "scope {definition}: no timeline position joins the states {} of {}, which it stores after state {state} of feature {feature}. They are the states of scopes that the timeline does not list, or of items whose scope tail is not read; the current state is taken to hold their change.",
+                later.join(", "),
+                history.blob.stream
+            )))
         })
         .collect()
 }
@@ -1672,13 +1750,17 @@ impl<'r> Reader<'r, '_> {
         self.losses
             .extend(placed(&scope.definition, &entries, &histories, &inferred));
         self.losses
-            .extend(tails_assumed(&scope.definition, &entries, &histories));
-        self.losses
             .extend(inherited_bodies(&scope.definition, &inherited));
         let owners = history_owners(&held, &current);
         let consumed = self.consumed(&histories, &owners, &current);
         let wants = wants(&entries, &planned, &consumed);
         let mut reads = self.reads(&histories, &held, &heads, &consumed, &wants, &current)?;
+        self.losses.extend(tails_assumed(
+            &scope.definition,
+            &entries,
+            &histories,
+            |index| reads[index].is_ok(),
+        ));
         for (((history, consumed), read), owner) in
             histories.iter().zip(&consumed).zip(&reads).zip(&owners)
         {
@@ -1763,6 +1845,9 @@ impl<'r> Reader<'r, '_> {
         };
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
+        let deleted_in = tail
+            .filter(|tail| role == Role::Delete && tail.state.is_none())
+            .and_then(|tail| scope_history(histories, &tail, 0..histories.len()));
         let kind = match tail.map(|tail| (tail, tail.state)) {
             _ if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) => {
                 Kind::Unresolved("its timeline item lies in another document".to_owned())
@@ -1784,7 +1869,9 @@ impl<'r> Reader<'r, '_> {
             position,
             stateless,
             moves: Moves::of(role, &kind, !histories.is_empty()),
+            role,
             current: false,
+            deleted_in,
             kind,
         }))
     }
@@ -2214,6 +2301,7 @@ impl<'r> Reader<'r, '_> {
         let mut depth = 0_u64;
         let mut base = StateBase::Current(scope.at.clone());
         let mut owed = 0_u64;
+        let headed = assumed_tails(chain.entries, chain.heads);
         for (index, planned) in chain.planned.iter().enumerate() {
             let entry = &chain.entries[planned.entry];
             if depth >= limit {
@@ -2226,7 +2314,10 @@ impl<'r> Reader<'r, '_> {
             let mut sources = Vec::<&Source>::new();
             let mut marking = Vec::new();
             for (at, target) in chain.wants[index].iter().enumerate() {
-                if previous[at].0 == *target && !unnamed[at] {
+                if previous[at].0 == *target
+                    && !unnamed[at]
+                    && (headed[at].is_none() || changes[at].is_ok())
+                {
                     continue;
                 }
                 let before = previous[at].1;
@@ -2764,6 +2855,30 @@ fn same_bytes(retained: &RetainedSourceRecord, unknown: &UnknownRecord) -> bool 
 
 /// Where the state `state` after the item with scope tail `tail` lies among
 /// `histories`.
+/// The one of `candidates` that the parameter scope of `tail` binds.
+fn scope_history(
+    histories: &[History<'_>],
+    tail: &Tail<'_>,
+    candidates: impl Iterator<Item = usize> + Clone,
+) -> Option<usize> {
+    let source = tail.history.and_then(historical_brep_source)?;
+    candidates
+        .clone()
+        .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
+        .or_else(|| {
+            let mut matching = candidates.filter(|index| {
+                histories[*index]
+                    .name
+                    .strip_prefix("BREP.")
+                    .is_some_and(|name| {
+                        crate::ids::encoded_identity_key_component_matches(source, name)
+                    })
+            });
+            let first = matching.next()?;
+            matching.next().is_none().then_some(first)
+        })
+}
+
 fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     let stored = histories
         .iter()
@@ -2774,27 +2889,7 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
     let history = match stored.as_slice() {
         [] => return Kind::Unresolved(format!("the file stores no state {state}")),
         [one] => Some(*one),
-        _ => tail
-            .history
-            .and_then(historical_brep_source)
-            .and_then(|source| {
-                stored
-                    .iter()
-                    .copied()
-                    .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
-                    .or_else(|| {
-                        let mut matching = stored.iter().copied().filter(|index| {
-                            histories[*index]
-                                .name
-                                .strip_prefix("BREP.")
-                                .is_some_and(|name| {
-                                    crate::ids::encoded_identity_key_component_matches(source, name)
-                                })
-                        });
-                        let first = matching.next()?;
-                        matching.next().is_none().then_some(first)
-                    })
-            }),
+        _ => scope_history(histories, tail, stored.iter().copied()),
     };
     let Some(history) = history else {
         return Kind::Ambiguous {
