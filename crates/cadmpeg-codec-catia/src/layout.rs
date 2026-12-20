@@ -802,6 +802,64 @@ pub(crate) mod e5_rolling_ball_tail {
     pub(crate) const TERMINAL_VALUE: [u8; 3] = [0x01, 0x00, 0x00];
 }
 
+/// Byte offsets for the `e5_fillet_wrapper_tail` record.
+///
+/// Spec §9. Record length 28 B.
+///
+/// ```text
+/// The tail follows the five restricted references. Its start is not a fixed payload offset.
+/// ```
+pub(crate) mod e5_fillet_wrapper_tail {
+    /// Record length in bytes. Spec §9.
+    pub(crate) const LEN: usize = 28;
+    /// Offset of `kind` (`u16`, little-endian). Spec §9.
+    pub(crate) const KIND: usize = 0;
+    /// Offset of `flag` (`u16`, little-endian). Spec §9.
+    pub(crate) const FLAG: usize = 2;
+    /// Offset of `scalar` (`f64`, little-endian). Spec §9.
+    pub(crate) const SCALAR: usize = 4;
+    /// Offset of `sense0` (`i16`, little-endian). Spec §9.
+    pub(crate) const SENSE0: usize = 12;
+    /// Offset of `sense1` (`i16`, little-endian). Spec §9.
+    pub(crate) const SENSE1: usize = 14;
+    /// Offset of `extra` (`f64`, little-endian). Spec §9.
+    pub(crate) const EXTRA: usize = 16;
+    /// Offset of `mark0` (`i16`, little-endian). Spec §9.
+    pub(crate) const MARK0: usize = 24;
+    /// Offset of `mark1` (`i16`, little-endian). Spec §9.
+    pub(crate) const MARK1: usize = 26;
+}
+
+/// Byte offsets for the `e5_sphere` record.
+///
+/// Spec §9. Record length 153 B.
+pub(crate) mod e5_sphere {
+    /// Record length in bytes. Spec §9.
+    pub(crate) const LEN: usize = 153;
+    /// Offset of `lead` (`u8`). Spec §9.
+    pub(crate) const LEAD: usize = 0;
+    /// Stated value of `lead` (`u8`). Spec §9.
+    pub(crate) const LEAD_VALUE: u8 = 128;
+    /// Offset of `center` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const CENTER: usize = 1;
+    /// Offset of `axis_u` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const AXIS_U: usize = 25;
+    /// Offset of `axis_v` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const AXIS_V: usize = 49;
+    /// Offset of `axis_w` (`f64[3]`, little-endian). Spec §9.
+    pub(crate) const AXIS_W: usize = 73;
+    /// Offset of `radius` (`f64`, little-endian). Spec §9.
+    pub(crate) const RADIUS: usize = 97;
+    /// Offset of `azimuth` (`f64[2]`, little-endian). Spec §9.
+    pub(crate) const AZIMUTH: usize = 105;
+    /// Offset of `latitude` (`f64[2]`, little-endian). Spec §9.
+    pub(crate) const LATITUDE: usize = 121;
+    /// Offset of `construction_radius` (`f64`, little-endian). Spec §9.
+    pub(crate) const CONSTRUCTION_RADIUS: usize = 137;
+    /// Offset of `chart_origin` (`f64`, little-endian). Spec §9.
+    pub(crate) const CHART_ORIGIN: usize = 145;
+}
+
 /// Byte offsets for the `b5_line_profile` record.
 ///
 /// Spec §6.7. Record length 73 B.

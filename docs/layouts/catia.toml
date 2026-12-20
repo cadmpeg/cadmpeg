@@ -4090,6 +4090,152 @@ anchor = "sense:i32le 0:f64le radius:f64le 01 00 00"
 value = [1, 0, 0]
 
 [[record]]
+name = "e5_fillet_wrapper_tail"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/graph.rs"
+kind = "byte"
+section = "9"
+anchor = "a 28-byte tail `kind:u16le flag:u16le scalar:f64le sense0:i16le sense1:i16le extra:f64le mark0:i16le mark1:i16le`"
+size = 28
+endianness = "little"
+note = "The tail follows the five restricted references. Its start is not a fixed payload offset."
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "kind:u16le"
+
+[[record.field]]
+name = "flag"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "flag:u16le"
+
+[[record.field]]
+name = "scalar"
+offset = 4
+type = "f64"
+source = "spec"
+anchor = "scalar:f64le"
+
+[[record.field]]
+name = "sense0"
+offset = 12
+type = "i16"
+source = "spec"
+anchor = "sense0:i16le"
+
+[[record.field]]
+name = "sense1"
+offset = 14
+type = "i16"
+source = "spec"
+anchor = "sense1:i16le"
+
+[[record.field]]
+name = "extra"
+offset = 16
+type = "f64"
+source = "spec"
+anchor = "extra:f64le"
+
+[[record.field]]
+name = "mark0"
+offset = 24
+type = "i16"
+source = "spec"
+anchor = "mark0:i16le"
+
+[[record.field]]
+name = "mark1"
+offset = 26
+type = "i16"
+source = "spec"
+anchor = "mark1:i16le"
+
+[[record]]
+name = "e5_sphere"
+parsed_by = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
+kind = "byte"
+section = "9"
+anchor = "A class-`0xcb` record of length 153 is a sphere."
+size = 153
+endianness = "little"
+
+[[record.field]]
+name = "lead"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Its payload is `80 center:f64le[3]"
+value = 128
+
+[[record.field]]
+name = "center"
+offset = 1
+type = "f64[3]"
+source = "spec"
+anchor = "center:f64le[3]"
+
+[[record.field]]
+name = "axis_u"
+offset = 25
+type = "f64[3]"
+source = "spec"
+anchor = "axis_u:f64le[3]"
+
+[[record.field]]
+name = "axis_v"
+offset = 49
+type = "f64[3]"
+source = "spec"
+anchor = "axis_v:f64le[3]"
+
+[[record.field]]
+name = "axis_w"
+offset = 73
+type = "f64[3]"
+source = "spec"
+anchor = "axis_w:f64le[3]"
+
+[[record.field]]
+name = "radius"
+offset = 97
+type = "f64"
+source = "spec"
+anchor = "radius:f64le azimuth:f64le[2]"
+
+[[record.field]]
+name = "azimuth"
+offset = 105
+type = "f64[2]"
+source = "spec"
+anchor = "azimuth:f64le[2]"
+
+[[record.field]]
+name = "latitude"
+offset = 121
+type = "f64[2]"
+source = "spec"
+anchor = "latitude:f64le[2]"
+
+[[record.field]]
+name = "construction_radius"
+offset = 137
+type = "f64"
+source = "spec"
+anchor = "construction_radius:f64le"
+
+[[record.field]]
+name = "chart_origin"
+offset = 145
+type = "f64"
+source = "spec"
+anchor = "chart_origin:f64le"
+
+[[record]]
 name = "b5_line_profile"
 parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
 kind = "byte"

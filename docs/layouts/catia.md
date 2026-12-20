@@ -1467,6 +1467,46 @@ Parsed by:
 | 44 | 16 | `maximal_v` | `f64[2]` | little | spec | sense:i32le 0:f64le radius:f64le |
 | 60 | 3 | `terminal` | `bytes[3]` | little | spec | sense:i32le 0:f64le radius:f64le 01 00 00 · value `[1, 0, 0]` |
 
+## `e5_fillet_wrapper_tail`
+
+Spec §9 · layout: byte offsets · size: 28 B
+
+The tail follows the five restricted references. Its start is not a fixed payload offset.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/graph.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `kind` | `u16` | little | spec | kind:u16le |
+| 2 | 2 | `flag` | `u16` | little | spec | flag:u16le |
+| 4 | 8 | `scalar` | `f64` | little | spec | scalar:f64le |
+| 12 | 2 | `sense0` | `i16` | little | spec | sense0:i16le |
+| 14 | 2 | `sense1` | `i16` | little | spec | sense1:i16le |
+| 16 | 8 | `extra` | `f64` | little | spec | extra:f64le |
+| 24 | 2 | `mark0` | `i16` | little | spec | mark0:i16le |
+| 26 | 2 | `mark1` | `i16` | little | spec | mark1:i16le |
+
+## `e5_sphere`
+
+Spec §9 · layout: byte offsets · size: 153 B
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/families/e5/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `lead` | `u8` | little | spec | Its payload is `80 center:f64le[3] · value `128` |
+| 1 | 24 | `center` | `f64[3]` | little | spec | center:f64le[3] |
+| 25 | 24 | `axis_u` | `f64[3]` | little | spec | axis_u:f64le[3] |
+| 49 | 24 | `axis_v` | `f64[3]` | little | spec | axis_v:f64le[3] |
+| 73 | 24 | `axis_w` | `f64[3]` | little | spec | axis_w:f64le[3] |
+| 97 | 8 | `radius` | `f64` | little | spec | radius:f64le azimuth:f64le[2] |
+| 105 | 16 | `azimuth` | `f64[2]` | little | spec | azimuth:f64le[2] |
+| 121 | 16 | `latitude` | `f64[2]` | little | spec | latitude:f64le[2] |
+| 137 | 8 | `construction_radius` | `f64` | little | spec | construction_radius:f64le |
+| 145 | 8 | `chart_origin` | `f64` | little | spec | chart_origin:f64le |
+
 ## `b5_line_profile`
 
 Spec §6.7 · layout: byte offsets · size: 73 B

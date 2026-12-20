@@ -156,10 +156,9 @@ impl E5RollingBallJet {
 
 /// A class-`0xf1` surface wrapper.
 ///
-/// The wrapper keeps the five serialized references. Its first reference is
-/// the underlying surface carrier when the wrapper is used by an E5 face;
-/// the remaining references and tail are retained structurally by the frame
-/// but are not assigned a separate meaning here.
+/// The first reference names the underlying carrier when the tail kind
+/// selects that carrier's class. The other four references are the bounding
+/// surfaces and the pcurves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::families) struct E5SurfaceWrapper {
     /// Offset of the framed record.
@@ -168,6 +167,8 @@ pub(in crate::families) struct E5SurfaceWrapper {
     pub(in crate::families) record_id: u32,
     /// Five references in serialized order.
     references: [u32; 5],
+    /// Tail kind word.
+    kind: u16,
 }
 
 impl E5SurfaceWrapper {
@@ -208,6 +209,7 @@ const _: () = assert!(
 const EPS_CURRENT_LIMIT_DOMAIN: f64 = 1.0e-9;
 const E5_D8_ARC_TOLERANCE: f64 = 1e-8;
 const E5_D8_RADIUS_TOLERANCE: f64 = 1e-8;
+const SPHERE_CHART_RELATIVE: f64 = 1e-8;
 
 fn e5_records(data: &[u8]) -> impl Iterator<Item = E5Record> + '_ {
     crate::container::all_e5_record_spans(data).filter_map(|range| {
@@ -340,8 +342,9 @@ pub(super) fn e5_edges(data: &[u8]) -> Vec<E5Edge> {
     out
 }
 
-/// Decode E5 cylinder (`0xc9`), cone (`0xca`), and torus (`0xcc`) surface
-/// records. The E5 plane class does not serialize a standalone normal.
+/// Decode E5 cylinder (`0xc9`), cone (`0xca`), sphere (`0xcb`), torus
+/// (`0xcc`), and NURBS (`0xe7`) surface records. The E5 plane class does not
+/// serialize a standalone normal.
 pub(in crate::families) fn e5_surfaces(
     data: &[u8],
     origin: usize,
@@ -371,6 +374,7 @@ pub(in crate::families) fn e5_surfaces(
                     ],
                 ))
             }),
+            0xcb => e5_sphere(data, record),
             0xcc => e5_torus(data, pos).and_then(|(geometry, major_radius, minor_radius)| {
                 Some((
                     geometry,
@@ -641,43 +645,25 @@ fn relative_close(left: f64, right: f64, tolerance: f64) -> bool {
     (left - right).abs() <= tolerance * left.abs().max(right.abs()).max(1.0)
 }
 
-/// Decode fixed-size class-`0xf1` surface wrappers.
+/// Decode class-`0xf1` surface wrappers.
 ///
-/// The admitted grammar is a five-reference lane (`85` plus five restricted
-/// reference tokens) followed by the wrapper tail, with the complete payload
-/// fixed at 44 bytes. Reference tokens retain their encoded widths; the tail
-/// remains opaque. Only the exact frame and reference lane are needed to join
-/// a face wrapper to a directly decoded geometric carrier.
+/// The payload is five restricted references and a 28-byte tail. Reference
+/// token width sets the payload length.
 pub(in crate::families) fn e5_surface_wrappers(data: &[u8]) -> Vec<E5SurfaceWrapper> {
     let mut out = Vec::new();
     for record in e5_records(data) {
-        if record.class != 0xf1 || record.size != 44 {
+        if record.class != 0xf1 {
             continue;
         }
         let payload = &data[record.pos + 13..record.end()];
-        if payload.first() != Some(&0x85) {
+        let Some(parsed) = super::graph::parse_e5_fillet_wrapper(payload) else {
             continue;
-        }
-        let mut references = [0u32; 5];
-        let mut next = 1;
-        let mut complete = true;
-        for reference in &mut references {
-            let Some(value) = crate::wire::tokens::object_ref(payload, &mut next, false) else {
-                complete = false;
-                break;
-            };
-            *reference = value;
-        }
-        if !complete {
-            continue;
-        }
-        if next >= 44 {
-            continue;
-        }
+        };
         out.push(E5SurfaceWrapper {
             pos: record.pos,
             record_id: View::u32_le_at(data, record.pos + 9).unwrap_or(0),
-            references,
+            references: parsed.references,
+            kind: parsed.kind,
         });
     }
     out
@@ -942,6 +928,96 @@ fn expand_nurbs_axis(
     (expanded.len() == total).then_some((expanded, control_count))
 }
 
+fn radius_scaled_right_handed(
+    axis_u: [f64; 3],
+    axis_v: [f64; 3],
+    axis_w: [f64; 3],
+    radius: f64,
+) -> bool {
+    let length = |row: [f64; 3]| (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();
+    if !relative_close(length(axis_u), radius, SPHERE_CHART_RELATIVE)
+        || !relative_close(length(axis_v), radius, SPHERE_CHART_RELATIVE)
+        || !relative_close(length(axis_w), radius, SPHERE_CHART_RELATIVE)
+    {
+        return false;
+    }
+    let dot = |left: [f64; 3], right: [f64; 3]| {
+        left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
+    };
+    let squared = radius * radius;
+    if dot(axis_u, axis_v).abs() > SPHERE_CHART_RELATIVE * squared
+        || dot(axis_v, axis_w).abs() > SPHERE_CHART_RELATIVE * squared
+        || dot(axis_w, axis_u).abs() > SPHERE_CHART_RELATIVE * squared
+    {
+        return false;
+    }
+    let cross = [
+        axis_u[1] * axis_v[2] - axis_u[2] * axis_v[1],
+        axis_u[2] * axis_v[0] - axis_u[0] * axis_v[2],
+        axis_u[0] * axis_v[1] - axis_u[1] * axis_v[0],
+    ];
+    let expected = [axis_w[0] * radius, axis_w[1] * radius, axis_w[2] * radius];
+    relative_close(cross[0], expected[0], SPHERE_CHART_RELATIVE)
+        && relative_close(cross[1], expected[1], SPHERE_CHART_RELATIVE)
+        && relative_close(cross[2], expected[2], SPHERE_CHART_RELATIVE)
+}
+
+fn e5_sphere(data: &[u8], record: E5Record) -> Option<(SurfaceGeometry, [FiniteReal; 2])> {
+    use crate::layout::e5_sphere as sphere;
+    if record.size != sphere::LEN {
+        return None;
+    }
+    let payload = data.get(record.pos + 13..record.end())?;
+    if payload.get(sphere::LEAD) != Some(&sphere::LEAD_VALUE) {
+        return None;
+    }
+    let center = read_f64_array::<3>(payload, sphere::CENTER)?;
+    let axis_u = read_f64_array::<3>(payload, sphere::AXIS_U)?;
+    let axis_v = read_f64_array::<3>(payload, sphere::AXIS_V)?;
+    let axis_w = read_f64_array::<3>(payload, sphere::AXIS_W)?;
+    let radius = read_f64_array::<1>(payload, sphere::RADIUS)?[0].get();
+    let azimuth = read_f64_array::<2>(payload, sphere::AZIMUTH)?;
+    let latitude = read_f64_array::<2>(payload, sphere::LATITUDE)?;
+    let construction = read_f64_array::<1>(payload, sphere::CONSTRUCTION_RADIUS)?[0].get();
+    let chart_origin = read_f64_array::<1>(payload, sphere::CHART_ORIGIN)?[0].get();
+    let radius_len = PositiveLength::new(radius)?;
+    let axis = |row: [FiniteReal; 3]| [row[0].get(), row[1].get(), row[2].get()];
+    let axis_u = axis(axis_u);
+    let axis_v = axis(axis_v);
+    let axis_w = axis(axis_w);
+    if !radius_scaled_right_handed(axis_u, axis_v, axis_w, radius) {
+        return None;
+    }
+    let azimuth = [azimuth[0].get(), azimuth[1].get()];
+    let latitude = [latitude[0].get(), latitude[1].get()];
+    if !(azimuth[0] < azimuth[1] && latitude[0] < latitude[1]) {
+        return None;
+    }
+    if !relative_close(construction, radius, SPHERE_CHART_RELATIVE) {
+        return None;
+    }
+    let chart = radius * ((azimuth[0] + azimuth[1]) * 0.5 - std::f64::consts::PI);
+    if !relative_close(chart_origin, chart, SPHERE_CHART_RELATIVE) {
+        return None;
+    }
+    let pole = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
+        axis_w[0], axis_w[1], axis_w[2],
+    ))?;
+    let reference = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
+        axis_u[0], axis_u[1], axis_u[2],
+    ))?;
+    let frame = OrthonormalFrame3::from_units(pole, reference)?;
+    let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+        cadmpeg_ir::geometry::analytic::SphereSurface::new(
+            FinitePoint3::from_coordinates(center[0], center[1], center[2]),
+            frame,
+            cadmpeg_ir::scalar::NonZeroLength::from(radius_len),
+        ),
+    ));
+    let scale = FiniteReal::new(1.0 / radius)?;
+    Some((geometry, [scale, scale]))
+}
+
 fn e5_cylinder(data: &[u8], pos: usize) -> Option<(SurfaceGeometry, PositiveLength)> {
     let mut c = crate::wire::cursor::Cursor::new_at(data, pos + 14)?;
     let origin = c.point3()?;
@@ -965,7 +1041,7 @@ use super::graph::E5Edge;
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     use super::{e5_cone, e5_rolling_ball_jets, e5_surface_wrappers, e5_surfaces, e5_torus};
@@ -1247,6 +1323,26 @@ mod tests {
             [0x0304, 0x0506, 0x0708, 0x090a, 0x0b0c]
         );
         assert_eq!(wrappers[0].underlying_surface(), 0x0304);
+        assert_eq!(wrappers[0].kind, 0);
+    }
+
+    #[test]
+    fn f1_surface_wrapper_reads_a_wider_reference_lane() {
+        let mut payload = vec![0x85];
+        for reference in [0x11u32, 0x22, 0x33, 0x44, 0x55] {
+            payload.push(0x38);
+            payload.extend_from_slice(&reference.to_le_bytes()[..3]);
+        }
+        let mut tail = vec![0u8; 28];
+        tail[..2].copy_from_slice(&2u16.to_le_bytes());
+        payload.extend_from_slice(&tail);
+        assert_ne!(payload.len(), 44);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xf1, 9, &payload);
+        let wrappers = e5_surface_wrappers(&bytes);
+        assert_eq!(wrappers.len(), 1);
+        assert_eq!(wrappers[0].references, [0x11, 0x22, 0x33, 0x44, 0x55]);
+        assert_eq!(wrappers[0].kind, 2);
     }
 
     #[test]
@@ -1258,6 +1354,70 @@ mod tests {
         let mut wrong_tail = vec![0x85, 0x81, 0x82, 0x83, 0x84, 0x85];
         wrong_tail.extend_from_slice(&[0; 27]);
         append_e5_record(&mut bytes, 0xf1, 2, &wrong_tail);
+        let mut long_tail = vec![0x85, 0x81, 0x82, 0x83, 0x84, 0x85];
+        long_tail.extend_from_slice(&[0; 38]);
+        append_e5_record(&mut bytes, 0xf1, 3, &long_tail);
         assert!(e5_surface_wrappers(&bytes).is_empty());
+    }
+
+    fn sphere_payload(radius: f64, flip_v: bool) -> Vec<u8> {
+        let mut payload = vec![0x80];
+        let mut push = |value: f64| payload.extend_from_slice(&value.to_le_bytes());
+        for value in [1.0, 2.0, 3.0] {
+            push(value);
+        }
+        let y = if flip_v { -radius } else { radius };
+        for value in [radius, 0.0, 0.0, 0.0, y, 0.0, 0.0, 0.0, radius] {
+            push(value);
+        }
+        push(radius);
+        let azimuth = [0.0, std::f64::consts::PI];
+        let latitude = [-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2];
+        for value in azimuth {
+            push(value);
+        }
+        for value in latitude {
+            push(value);
+        }
+        push(radius);
+        push(radius * ((azimuth[0] + azimuth[1]) * 0.5 - std::f64::consts::PI));
+        payload
+    }
+
+    #[test]
+    fn e5_sphere_reads_a_right_handed_radius_scaled_chart() {
+        let payload = sphere_payload(2.0, false);
+        assert_eq!(payload.len(), 153);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xcb, 7, &payload);
+        let surfaces = crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, 0, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget");
+        assert_eq!(surfaces.len(), 1);
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) = &surfaces[0].geometry
+        else {
+            panic!("sphere carrier");
+        };
+        assert_eq!(sphere.center().z, 3.0);
+        assert_eq!(sphere.radius().get(), 2.0);
+        assert_eq!(surfaces[0].uv_scale[0].get(), 0.5);
+        assert_eq!(surfaces[0].uv_scale[1].get(), 0.5);
+        let mut short = payload.clone();
+        short.truncate(145);
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xcb, 7, &short);
+        assert!(crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, 0, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget")
+        .is_empty());
+        let mut bytes = Vec::new();
+        append_e5_record(&mut bytes, 0xcb, 7, &sphere_payload(2.0, true));
+        assert!(crate::test_support::with_service_context(|_ctx| {
+            e5_surfaces(&bytes, 0, &mut crate::nurbs::LaneRefusals::new())
+        })
+        .expect("service resource budget")
+        .is_empty());
     }
 }

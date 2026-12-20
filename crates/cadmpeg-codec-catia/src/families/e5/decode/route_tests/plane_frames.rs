@@ -151,6 +151,7 @@ fn e5_plane_solver_uses_known_normal_and_canonical_sign_for_rank_one_uv() {
             &topology,
             &points,
             Some(Vector3::new(0.0, 1.0, 0.0)),
+            &std::collections::HashMap::new(),
         )
     })
     .expect("solve E5 plane frame")
@@ -222,6 +223,7 @@ fn e5_plane_solver_rechecks_the_returned_unit_frame() {
                 &topology,
                 &points,
                 Some(Vector3::new(0.0, 0.0, 1.0)),
+                &std::collections::HashMap::new(),
             )
         })
         .expect("solve E5 plane frame");
@@ -381,6 +383,7 @@ fn e5_vertices_derive_from_line_pcurve_bounds_on_a_plane() {
             ctx,
             &topology,
             std::slice::from_ref(&surface),
+            &std::collections::HashMap::new(),
             &mut crate::nurbs::LaneRefusals::new(),
         ))
         .expect("derive E5 vertices"),

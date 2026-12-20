@@ -175,9 +175,11 @@ use edge_node::{
 mod e5_curve_support;
 mod e5_edge;
 mod e5_nurbs_limits;
+mod e5_surface_wrapper;
 use e5_curve_support::CatiaE5CurveSupportRecord;
 use e5_edge::CatiaE5EdgeRecord;
 use e5_nurbs_limits::CatiaE5NurbsLimitRecord;
+use e5_surface_wrapper::CatiaE5SurfaceWrapperRecord;
 
 pub(crate) mod feature_tree;
 use feature_tree::CatiaFeatureContainer;
@@ -8102,6 +8104,11 @@ define_catia_arenas! {
         /// Complete source limit programs retained before geometry admission.
         pub(crate) stored;
     },
+    e5_surface_wrappers: CatiaE5SurfaceWrapperRecord {
+        /// Class-`0xf1` references and tail words retained for an editable fillet.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub(crate) stored;
+    },
     entity_records: CatiaEntityRecord {
         /// Exact `7C05` entity-table records paired with object records.
         pub(crate) stored;
@@ -9481,6 +9488,7 @@ impl CatiaNative {
         let e5_curve_supports = e5_curve_support::derive(ctx, bytes)?;
         let e5_edges = e5_edge::derive(ctx, bytes)?;
         let e5_nurbs_limit_programs = e5_nurbs_limits::derive(ctx, bytes)?;
+        let e5_surface_wrappers = e5_surface_wrapper::derive(ctx, bytes)?;
         let consolidated_four_reference_edges =
             four_reference_edge::derive(ctx, bytes, consolidated_records)?;
         let consolidated_rolling_ball_continuations =
@@ -9521,6 +9529,7 @@ impl CatiaNative {
             e5_curve_supports,
             e5_edges,
             e5_nurbs_limit_programs,
+            e5_surface_wrappers,
             entity_records,
             external_references,
             feature_containers,

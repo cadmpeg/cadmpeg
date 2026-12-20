@@ -932,7 +932,7 @@ fn native_store_paths_cover_every_declared_arena() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::CATIA_FAMILIES.len(), 55);
+    assert_eq!(crate::native::CATIA_FAMILIES.len(), 56);
     assert!(catalogue_names.contains("feature_containers"));
     assert!(catalogue_names.contains("consolidated_a_class25_maps"));
     assert!(catalogue_names.contains("consolidated_a5_charts"));
@@ -941,6 +941,7 @@ fn native_store_paths_cover_every_declared_arena() {
     assert!(catalogue_names.contains("consolidated_four_reference_edges"));
     assert!(catalogue_names.contains("e5_nurbs_limit_programs"));
     assert!(catalogue_names.contains("e5_edges"));
+    assert!(catalogue_names.contains("e5_surface_wrappers"));
     assert!(catalogue_names.contains("consolidated_chamfers"));
     assert!(catalogue_names.contains("object_chamfers"));
     assert!(catalogue_names.contains("consolidated_class60_records"));
