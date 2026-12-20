@@ -1774,6 +1774,21 @@ A legacy parameter authors the part model only when this binding equals the
 binding of the unique object graph contained by the declared `CATPrtCont`
 stream. Files without outer container declarations retain fragment behavior.
 
+An identity interval names its class when it ends in
+`<inclusive-length:u8> <name> <selector> 80 <B:u32le> 80 <B:u32le> 80 <C:u32le> 00 <a:u8> 00 <b:u8>`.
+`inclusive-length` is one plus the name's byte length. The name starts with an
+ASCII letter or `_` and continues with ASCII letters, digits, `_`, `.`, or `-`.
+The two `B` words are equal and nonzero. `selector` is `80 <A:u32le>` with `A`
+nonzero, or `<page:D1..E4> <low:u8>`. When the modeling scope is unresolved and
+exactly one legacy run is bound to `CATPrtCont`, a name that the feature-class
+table maps is a feature of that class. Features transfer in identity order,
+each with that stored name. The suffix carries no operand, so every operand
+stays unresolved. An inline value in the same identity interval is owned by
+that feature. An inline value in another identity stays at document scope.
+Zero `CATPrtCont` runs, several `CATPrtCont` runs, a `CATProdCont` run, and a
+resolved object graph do not transfer these features. The compact schema
+program does not name the class.
+
 ### 7.2 `7C02` source-schema catalogs
 
 ```text
@@ -2061,8 +2076,8 @@ The compact class of a member names its feature kind. Each class below has the o
 
 | Family | Classes |
 |---|---|
-| `Sketch` | `PRTSketch` |
-| `Datum` | `GSMPoint`, `GSMPointBetween`, `GSMPointCenter`, `GSMPointCoord`, `GSMPointOnCurve`, `GSMPointOnPlane`, `GSMPointOnSurface`, `GSMPlane`, `GSMPlane2Lines`, `GSMPlaneAngle`, `GSMPlaneBetween`, `GSMPlaneEquation`, `GSMPlaneNormal`, `GSMPlaneOffset`, `GSMPlaneOffsetPt`, `GSMPlaneTangent`, `AxisSystem` |
+| `Sketch` | `PRTSketch`, `Sketch` |
+| `Datum` | `Point`, `GSMPoint`, `GSMPointBetween`, `GSMPointCenter`, `GSMPointCoord`, `GSMPointOnCurve`, `GSMPointOnPlane`, `GSMPointOnSurface`, `GSMPlane`, `GSMPlane2Lines`, `GSMPlaneAngle`, `GSMPlaneBetween`, `GSMPlaneEquation`, `GSMPlaneNormal`, `GSMPlaneOffset`, `GSMPlaneOffsetPt`, `GSMPlaneTangent`, `AxisSystem` |
 | `Extrude` | `Pad`, `Pocket`, `GSMExtrude` |
 | `Revolve` | `Shaft`, `Groove` |
 | `Sweep` | `Rib`, `Slot` |
@@ -2087,7 +2102,7 @@ The compact class of a member names its feature kind. Each class below has the o
 | `Extract` | `GSMExtract`, `GSMBoundary` |
 | `Extend` | `GSMExtrapol` |
 | `TransformBodies` | `GSMTranslate`, `GSMRotate`, `GSMSymmetry` |
-| `Curve` | `GSMLine`, `GSMLinePtDir`, `GSMLinePtPt`, `GSMAxisLine`, `GSMHelix`, `GSMSpiral`, `GSMIntersect`, `GSMProject`, `GSMCombine` |
+| `Curve` | `Line`, `GSMLine`, `GSMLinePtDir`, `GSMLinePtPt`, `GSMAxisLine`, `GSMHelix`, `GSMSpiral`, `GSMIntersect`, `GSMProject`, `GSMCombine` |
 | `SheetMetal` | `ShePart`, `PredefinedFlange`, `CATSmd_Stamp`, `CATSmCorner`, `CATSmCutOut`, `CATSmd_Extrusion`, `CATSmd_Wall`, `CATSmd_NewWallOnEdge`, `CATSm_ExtrudedHolePunch`, `CATSmd_BendExtremity` |
 
 The class of a member whose payload is not read states its operation, with each operand the operation needs an unread selection, and the feature is marked `unstated` (CADIR v11 §5.10). These readings come from the class:

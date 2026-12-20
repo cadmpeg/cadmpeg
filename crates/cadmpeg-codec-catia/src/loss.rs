@@ -213,7 +213,8 @@ pub(crate) enum CatiaLossCode {
     HistoryModelingScopeUnresolved,
     /// Modeling-scope object-graph field records remain unresolved.
     HistoryObjectRecordsUnresolved,
-    /// Legacy design runs retain unresolved selector, relation, and feature semantics.
+    /// Legacy design runs keep unresolved selectors and relations. A mapped
+    /// class suffix transfers the feature; its operands stay unresolved.
     HistoryLegacyRunsUnresolved,
     /// Configuration-row links kept no intervening entities at their allowance.
     HistoryConfigurationRowOrderBounded,

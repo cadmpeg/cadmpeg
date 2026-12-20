@@ -19,6 +19,7 @@ use crate::legacy_entity::STRING_OPEN;
 use crate::legacy_entity::TEXT_OPEN;
 use crate::legacy_entity::TYPE_OPEN;
 
+mod features;
 mod identity;
 mod transfer;
 mod value_names;
