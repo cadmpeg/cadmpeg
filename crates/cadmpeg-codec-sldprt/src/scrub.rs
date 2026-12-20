@@ -272,6 +272,15 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
             .push(format!("{name}: unsupported XML encoding"));
         return;
     };
+    // A document type declaration can declare entities whose replacement text
+    // differs from the bytes in the stream, and its recovery path parses a
+    // rewritten copy, so no value range is proven to be the stored string.
+    if text.contains("<!DOCTYPE") {
+        report
+            .unchecked
+            .push(format!("{name}: XML document type declaration"));
+        return;
+    }
     let Ok(document) = ctx.parse_xml(text, "scrub property XML") else {
         report.unchecked.push(format!("{name}: malformed XML"));
         return;
@@ -312,11 +321,13 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
             continue;
         }
         for node in value.children() {
-            let range = node.range();
-            if text[range.clone()].contains(['<', '>']) {
-                report.unchecked.push(format!("{name}: XML CDATA retained"));
-            } else {
-                ranges.push(range);
+            let range = document.source_range(node.range());
+            match text.get(range.clone()) {
+                Some(raw) if !raw.contains(['<', '>']) => ranges.push(range),
+                Some(_) => report.unchecked.push(format!("{name}: XML CDATA retained")),
+                None => report
+                    .unchecked
+                    .push(format!("{name}: XML value outside the stream")),
             }
         }
     }

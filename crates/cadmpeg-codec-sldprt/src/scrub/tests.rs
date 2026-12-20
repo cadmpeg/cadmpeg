@@ -46,6 +46,23 @@ fn xml_formulas_numeric_values_and_cdata_stay_unchecked() {
 }
 
 #[test]
+fn xml_with_a_document_type_declaration_stays_unchanged() {
+    let v = "xmlns:v=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\"";
+    for xml in [
+        format!("<!DOCTYPE Properties SYSTEM \"d.dtd\"><Properties {v}><property name=\"Finish\"><v:lpstr>&a;&b;&c;&d;&e;&f;&g;&h;&i;&j;</v:lpstr></property></Properties>"),
+        format!("<!DOCTYPE Properties [<!ENTITY owner \"private\">]><Properties {v}><property name=\"Finish\"><v:lpstr>by &owner;</v:lpstr></property></Properties>"),
+    ] {
+        let (bytes, report) = patch(xml.as_bytes());
+        assert_eq!(bytes, xml.as_bytes());
+        assert!(report.changed.is_empty());
+        assert!(report
+            .unchecked
+            .iter()
+            .any(|line| line.ends_with("XML document type declaration")));
+    }
+}
+
+#[test]
 fn malformed_and_utf16_xml_stay_unchanged() {
     for xml in [b"<Properties>".as_slice(), &[0xff, 0xfe, 0, 0]] {
         let (bytes, report) = patch(xml);

@@ -4798,7 +4798,9 @@ streams from §9.1. We retain stream byte lengths, XML element types, attributes
 property names and all bytes outside the selected text ranges. We accept the
 `Properties` and `ConfigProperties` roots and the `docPropsVTypes` string types
 `lpstr`, `lpwstr` and `bstr`. We retain formulas, other value types, CDATA,
-unsupported encodings and malformed XML and report them as unchecked. XML
+unsupported encodings, malformed XML and any stream with a document type
+declaration, whose entities can make a parsed value differ from its stored
+bytes, and report them as unchecked. XML
 names, dependencies, comments and other content remain unchecked. Block-envelope
 XML is not patched by this slice.
 
