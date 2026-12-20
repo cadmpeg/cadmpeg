@@ -1778,12 +1778,15 @@ A legacy parameter authors the part model only when this binding equals the
 binding of the unique object graph contained by the declared `CATPrtCont`
 stream. Files without outer container declarations retain fragment behavior.
 
-An identity interval names its class when it ends in
+An identity interval names its class in one of two endings. The equal form is
 `<inclusive-length:u8> <name> <selector> 80 <B:u32le> 80 <B:u32le> 80 <C:u32le> 00 <a:u8> 00 <b:u8>`.
-`inclusive-length` is one plus the name's byte length. The name starts with an
-ASCII letter or `_` and continues with ASCII letters, digits, `_`, `.`, or `-`.
 The two `B` words are equal and nonzero. `selector` is `80 <A:u32le>` with `A`
-nonzero, or `<page:D1..E4> <low:u8>`. When the modeling scope is unresolved and
+nonzero, or `<page:D1..E4> <low:u8>`. The four-word form is
+`<inclusive-length:u8> <name> 80 <A:u32le> 80 <W:u32le> 80 <X:u32le> 80 <Y:u32le> 00 <a:u8> 00 <b:u8>`
+with `A` nonzero. `W`, `X`, and `Y` need not match, and a page selector does
+not replace `A` in this form. `inclusive-length` is one plus the name's byte
+length. The name starts with an ASCII letter or `_` and continues with ASCII
+letters, digits, `_`, `.`, or `-`. When the modeling scope is unresolved and
 exactly one legacy run is bound to `CATPrtCont`, a name that the feature-class
 table maps is a feature of that class. Features transfer in identity order,
 each with that stored name. The suffix carries no operand, so every operand
