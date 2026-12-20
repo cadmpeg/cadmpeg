@@ -407,19 +407,28 @@ fn the_items_in_a_gap_of_a_history_take_the_state_before_the_later_item() {
         &[Consumed::default(), Consumed::default()],
         &no_fidelity(),
     );
-    let [c, b, a] = outcome.evaluations.as_slice() else {
+    let [after_c, after_b, after_a] = outcome.evaluations.as_slice() else {
         panic!("three evaluations: {:#?}", outcome.evaluations);
     };
     assert_eq!(
-        [&c.of, &b.of, &a.of],
+        [&after_c.of, &after_b.of, &after_a.of],
         [&after("c"), &after("b"), &after("a")]
     );
-    assert_eq!(content(c).1.records.points, [point("q", 5.0)]);
-    assert_eq!(content(b).0, &StateBase::Evaluation(c.id.clone()));
-    assert_eq!(content(b).1.records.points, [point("p", 2.0)]);
-    assert_eq!(content(a).0, &StateBase::Evaluation(b.id.clone()));
-    assert_eq!(content(a).1.records.points, [point("p", 1.0)]);
-    assert_eq!(content(a).1.removed, [RecordRef::Point(point("q", 0.0).id)]);
+    assert_eq!(content(after_c).1.records.points, [point("q", 5.0)]);
+    assert_eq!(
+        content(after_b).0,
+        &StateBase::Evaluation(after_c.id.clone())
+    );
+    assert_eq!(content(after_b).1.records.points, [point("p", 2.0)]);
+    assert_eq!(
+        content(after_a).0,
+        &StateBase::Evaluation(after_b.id.clone())
+    );
+    assert_eq!(content(after_a).1.records.points, [point("p", 1.0)]);
+    assert_eq!(
+        content(after_a).1.removed,
+        [RecordRef::Point(point("q", 0.0).id)]
+    );
     let [loss] = outcome.losses.as_slice() else {
         panic!("one loss: {:#?}", outcome.losses);
     };
