@@ -2447,7 +2447,7 @@ A sketch's face reference can also write the in-context form after its entry (u1
 
 The `moSolidRef_w` can instead be a back-reference to one written earlier (a u16 index, or `ff 7f` and a u32), followed by u16 `0`; a sheet-metal sketch's `bentRefArr` objects can follow it. Outside an in-context part, a face reference from a sketch can be followed by a 64-byte block that ends with i32 `-1` and u16 `0`, then the backed-up point and the name. A reference point from a sketch (`moCompRefPoint_c`), like a reference axis, is followed by the backed-up point and the name. A contour chooser's `suObArray` of chains can be followed by further `suObArray` objects of chains (after an optional u16 `0`), one for each chain group.
 
-A contour chooser's two hop lists can follow a little-endian u32 (up to 64) and u32 `0` when both lists are empty and the next object follows, that u32 alone before two empty lists and the next object, or that u32 alone before an empty list and a list of one null hop. After the chain arrays of the form with a u32 count, u32 `1` and the next object can stand in place of the two hop lists. A `moContourChooser_c` with several contours, each with its own boxes, writes a little-endian u16 count *G* and *G* groups of a `moOneContour_c`, a u16 count and that many boxes, then the fields below once.
+A contour chooser's two hop lists can follow a little-endian u32 (up to 64) and u32 `0` when both lists are empty and the next object follows, that u32 alone before two empty lists and the next object, or that u32 alone before an empty list and a list of one null hop. After the chain arrays of the form with a u32 count, a little-endian u32 (`1` to `64`) can stand in place of the two hop lists, followed by the next object or, for a value of `2` or more, by zero bytes and the i32 `-12345` run of a handle block within 40 bytes. A `moContourChooser_c` with several contours, each with its own boxes, writes a little-endian u16 count *G* and *G* groups of a `moOneContour_c`, a u16 count and that many boxes, then the fields below once.
 
 With no contours it writes u16 `0`, u16 `1`, a null box, a u16 identifier, two little-endian u32, a u16, a `suObArray` of `moSketchChain_c` objects and the two hop lists; or u16 `0`, u32 `0`, a little-endian u32 count, a little-endian u32 identifier, a u16, one or more `suObArray` objects and the two hop lists; or the fields below without the u32 that follows a box.
 
@@ -2894,6 +2894,8 @@ A sheet-metal flat pattern (`moTemplateFlatPattern_c`, and `moFlatPattern_c` aft
 
 A sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes the feature, whose block holds a `moFoldUpDownSketchFolder_c`, then 58 bytes (fourteen zero bytes and three little-endian u32 with zero bytes between them), a mark record, a little-endian u16 count and that many little-endian u16 identities, the fixed face (`moCompFace_c`), u16 `0`, a little-endian u32 flag (`0` or `1`) and a `moCompFeature_c`. An unfold then writes a transform (sixteen f64), a `moCompEdge_c` and an f64. A fold writes u16 `0`.
 
+A sheet-metal sketched bend (`moSM3dBend_c`) writes the feature, whose block holds its counted children (the bend-line sketch, a `moFoldUpDownSketchFolder_c` and its `moFoldUpDownSketchXformData_c`), then a `moFoldUpDownFeatXformData_c` and the `moOneBend_c` it makes. The bend child's own block reaches the next named object, which ends the sketched bend's block.
+
 A `moTemplateFlatPattern_c` then writes 269 bytes ending in u32 `4` four times, i32 `-1`, u32 `0`, u32 `1` and an identifier, and a `moPerBodySheetMetalDataNew_c` (a little-endian u16 count, that many little-endian u32 body identifiers, and two u32). A `moFlatPattern_c` can write, in place of the 17 bytes and the sheet-metal component, values up to its two fixed faces (`moCompFace_c`, u16 `0` between), then values, the u32 run `4`, `4`, `4`, `4`, i32 `-1`, u32 `0` and two little-endian u32, and a `moPerBodySheetMetalDataNew_c`.
 
 A `moPerBodySheetMetalDataNew_c` can have a long class tag. A `moFlatPattern_c` writes 17 bytes, a `moCompSheetmetalFeat_c`, sixteen zero bytes, its two fixed faces (`moCompFace_c`, u16 `0` between), 66 bytes (two f64 `0.005` among them) or fourteen bytes and a `featureStateData_c` (two little-endian u32, an optional nested `featureStateData_c` and bytes holding the two f64 up to the next object), a `moCompFeature_c` (optionally followed by six zero bytes, u32 `1`, a little-endian u16 count and that many further `moCompFeature_c` objects) and 168 bytes of f64 values that end the stream (open item EV-23), or block values (four u32 `4` among them) and a `moPerBodySheetMetalDataNew_c` before the next object.
@@ -2938,7 +2940,7 @@ A configuration table (`moNativeConfigurationTableFeature_c`, a child of `moConf
 
 A `moDetailFolder_c` that holds an object directly writes, after its 64-byte block tail, a little-endian u16 `1` and then that object, with neither the block tail's u32 nor the folder's u32 `0` before it. A part with no configuration 0 keeps its features in the `Contents/Config-N` streams of its lowest-numbered configuration. An empty `moHistoryFolder_c` and a `moSelectionSetFolder_c` can write neither the block tail's u32 nor the folder's u32 `0` before their own bytes, and a `moDetailCabinet_c` can then end with two zero bytes.
 
-A mirrored part (`moMirrorStock_c`) writes the feature, its body head and `moPMarkRecord_c`, sixteen zero bytes, the source body (`moBodyRef_w`), a little-endian u16, an object pointer, the source document (`moExtObject_c`), u32 `0`, the configuration name (`CString`), eight zero bytes, a little-endian u32 flag word, 36 bytes (zero, but for a byte `0` or `1` at +26), a rotation (nine f64), u32 `1`, a little-endian u32 identifier, a translation (three f64), a scale f64 `1`, 56 bytes, a little-endian u32 count *n*, *n* pairs of little-endian u32 identifiers, u32 `0` and the mirror plane (a `moPlaneRef_w`); a block whose fields are open (EV-23) ends at the next named object, or with the stream when the mirrored part is the stream's last feature. In place of the eight zero bytes after the configuration name, a mirrored part can write six zero bytes, a little-endian u16 count and that many `moDerivedFeatRef_w` objects; a block whose fields are open then ends at the next named object. When the mirrored part's feature block reaches the end of its stream, it writes no body head or fields. The layout of an add-in's custom feature (`moMacroFeature_c`) is open (open item EV-23).
+A mirrored part (`moMirrorStock_c`) writes the feature, its body head and `moPMarkRecord_c`, sixteen zero bytes, the source body (`moBodyRef_w`), a little-endian u16, an object pointer, further source bodies (each a compressed body, a little-endian u16 and an object pointer), the source document (`moExtObject_c`), u32 `0`, the configuration name (`CString`), eight zero bytes, a little-endian u32 flag word, 36 bytes (zero, but for a byte `0` or `1` at +26), a rotation (nine f64), u32 `1`, a little-endian u32 identifier, a translation (three f64), a scale f64 `1`, 28 bytes, a little-endian u32 count *m*, *m* little-endian u32 identifiers and 20 zero bytes (56 bytes when *m* is `1`), a little-endian u32 count *n*, *n* pairs of little-endian u32 identifiers, u32 `0` and the mirror plane (a `moPlaneRef_w`); a block whose fields are open (EV-23) ends at the next named object, or with the stream when the mirrored part is the stream's last feature. In place of the eight zero bytes after the configuration name, a mirrored part can write six zero bytes, a little-endian u16 count and that many `moDerivedFeatRef_w` objects; a block whose fields are open then ends at the next named object. When the mirrored part's feature block reaches the end of its stream, it writes no body head or fields. The layout of an add-in's custom feature (`moMacroFeature_c`) is open (open item EV-23).
 
 A `moRefPlnData_c` (a plane's data with no references) writes values (frames, points and extents) up to the next named object. When no named object follows, the values end with u32 `1`, i32 `-1`, u32 `0` and a few bytes before an object with no name (a `moSurfaceBodyRef_w`, which has the layout of `moBodyRef_w`) follow them. A stock feature (`moStock_c`, the base part of a derived part) writes the feature: its name and a block of its children (the derived part's body folders and features); the block ends with its children, and the next feature follows.
 
@@ -3268,6 +3270,7 @@ The table lists the classes whose bodies this specification describes, the strea
 | `moSketchChain_c` | either | no | §2 |
 | `moSketchRegion_c` | either | no | §2 |
 | `moSkIntersectInfo_c` | `ResolvedFeatures` | no | §2 |
+| `moSM3dBend_c` | `ResolvedFeatures` | yes | §2 |
 | `moSMBaseFlange_c` | `ResolvedFeatures` | yes | §2 |
 | `moSolidBodyFolder_c` | `ResolvedFeatures` | yes | §2 |
 | `moSolidRef_w` | `ResolvedFeatures` | no | §2 |
@@ -4743,3 +4746,50 @@ retained. The prefix and continuation are read independently; a truncated
 continuation does not discard the prefix.
 
 The edge-flange projection treats the native kinds `Blech`, `Abwicklung`, `Skizzen-Transformation` and `Zuschnittslistenelement` as sheet bookkeeping, like `Sheet-Metal`, `Flat-Pattern`, `Sketch Transformation` and `Cut-List-Item`. They do not interrupt the link from the base wall to the picked edge.
+
+## 9. Metadata scrub contract
+
+`cadmpeg scrub INPUT -o OUTPUT --report REPORT.json` writes a separate native
+copy and a JSON audit. Exit 1 means unchecked content remains; exit 2 means an
+operational failure. A successful write does not certify removal of personal
+data. The report lists changed fields by stream, section and PID without old
+values. It lists each unchecked stream or record. It must not claim `clean`
+while any content is unchecked. Reports can themselves contain source stream
+names; treat them as sensitive.
+
+### 9.1 Inventory and planned handling
+
+This inventory describes the carriers documented in this specification. It is
+not a claim that all carriers occur in each committed corpus file.
+
+| Carrier | Fields and identifying content | Planned handling |
+| --- | --- | --- |
+| `SummaryInformation`, with optional `\005` prefix | title, subject, author, keywords, comments, template, last author, revision, timestamps, thumbnail | neutral typed values; remove thumbnail |
+| `DocumentSummaryInformation`, with optional `\005` prefix | category, manager, company, document parts, custom property dictionary and values | neutral typed values and names |
+| `ISolidWorksInformation`, `docProps/ISolidWorksInformation.xml` | default names, expressions, saved values | inspect dependencies before replacement |
+| `docProps/custom.xml`, `Config-N-Properties`, `docProps/Config-N-Properties.xml`, `Contents/CusProps` | document and configuration names, custom values, formula companions | preserve namespace and types; report formulas that cannot be replaced safely |
+| ResolvedFeatures, assembly component records, `moExtObject_c` / `moCStringHandle_c` | component and derived-part paths, user directory names | relative reference names with collision checks |
+| linked design tables and OLE items | workbook paths and embedded workbook content | inspect links and embedded content separately |
+| preview, display and thumbnail carriers | rendered labels and visible personal data | remove preview data |
+| history, journal and feature text | feature names, comments, equations and annotations | report each unchecked record; preserve feature behavior |
+| container directory and record headers | storage names, system identifier, CLSID, timestamps; possible user or machine text in opaque records | neutral documented metadata only; report opaque records |
+| free sectors, stream slack and unused directory entries | stale content | rebuild allocation before a clean verdict |
+
+### 9.2 First slice
+
+The first slice patches only compound summary and document-summary property
+sets, including custom value sections. It retains allocation, stream sizes,
+section offsets, PIDs, codepage controls and value types. Supported scalar
+payloads become zero. LPSTR and LPWSTR payloads become spaces with a terminating
+null and unchanged counts. Property dictionaries remain unchecked because names
+can be used by expressions. Unsupported types, malformed sets, native default
+properties and all other streams remain unchecked. Block-envelope XML carriers,
+path rewriting, preview removal and allocation rebuilding are subsequent work.
+No geometry or feature stream is patched. Summary header system identifiers and
+CLSID bytes remain unchecked. Unknown FMTIDs are not patched.
+
+The verification contract compares decoded feature history and geometry before
+and after rewriting with cadmpeg. Property values are excluded from that
+comparison. A failed decode or a changed construction program refuses the copy.
+Byte preservation of model streams is a separate check, not a substitute for
+that decode comparison. The first slice has no clean verdict.

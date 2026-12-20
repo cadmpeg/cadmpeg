@@ -390,3 +390,37 @@ pub(crate) fn imploded_literals(bytes: &[u8]) -> Vec<u8> {
     put(255, 8);
     member
 }
+
+pub(crate) fn scrub_property_fixture(codepage: u16, text: &[u8]) -> Vec<u8> {
+    let mut source = cadmpeg_test_support::compound::compound_fixture();
+    let name = "\u{5}SummaryInformation";
+    let entry = &mut source[640..768];
+    entry[..64].fill(0);
+    for (index, unit) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
+        entry[index * 2..index * 2 + 2].copy_from_slice(&unit.to_le_bytes());
+    }
+    entry[64..66].copy_from_slice(
+        &((u16::try_from(name.encode_utf16().count()).unwrap() + 1) * 2).to_le_bytes(),
+    );
+    let stream = &mut source[1024..5120];
+    stream.fill(0);
+    stream[..2].copy_from_slice(&0xfffe_u16.to_le_bytes());
+    stream[24..28].copy_from_slice(&1_u32.to_le_bytes());
+    stream[28..44].copy_from_slice(&[
+        0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3,
+        0xd9,
+    ]);
+    stream[44..48].copy_from_slice(&48_u32.to_le_bytes());
+    stream[48..52].copy_from_slice(&(40_u32 + u32::try_from(text.len()).unwrap()).to_le_bytes());
+    stream[52..56].copy_from_slice(&2_u32.to_le_bytes());
+    stream[56..60].copy_from_slice(&1_u32.to_le_bytes());
+    stream[60..64].copy_from_slice(&24_u32.to_le_bytes());
+    stream[64..68].copy_from_slice(&2_u32.to_le_bytes());
+    stream[68..72].copy_from_slice(&32_u32.to_le_bytes());
+    stream[72..76].copy_from_slice(&2_u32.to_le_bytes());
+    stream[76..78].copy_from_slice(&codepage.to_le_bytes());
+    stream[80..84].copy_from_slice(&30_u32.to_le_bytes());
+    stream[84..88].copy_from_slice(&8_u32.to_le_bytes());
+    stream[88..88 + text.len()].copy_from_slice(text);
+    source
+}
