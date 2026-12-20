@@ -213,6 +213,10 @@ pub(crate) enum StepLossCode {
     TessellationInvalidCardinality,
     /// A tessellation body has no writable AP242 tessellation link.
     TessellationBodyLinkUnwritable,
+    /// A display mesh was omitted.
+    TessellationDisplayOmitted,
+    /// A mesh of unresolved role was written.
+    TessellationRoleUnresolved,
     /// Tessellation metadata was reduced because STEP cannot represent it.
     TessellationMetadataReduced,
     /// Topology is not reachable from any emitted region shape item.
@@ -600,6 +604,8 @@ impl StepLossCode {
             Self::TessellationTextureAssignments => "tessellation.texture-assignments",
             Self::TessellationInvalidCardinality => "tessellation.invalid-cardinality",
             Self::TessellationBodyLinkUnwritable => "tessellation.body-link-unwritable",
+            Self::TessellationDisplayOmitted => "tessellation.display-omitted",
+            Self::TessellationRoleUnresolved => "tessellation.role-unresolved",
             Self::TessellationMetadataReduced => "tessellation.metadata-reduced",
             Self::TopologyUnreachableFromRegion => "topology.unreachable-from-region",
             Self::AnalyticSurfaceNormalized => "geometry.analytic-surface-normalized",
@@ -964,9 +970,10 @@ impl StepLossCode {
             Self::OccurrencePlacementNotRigid | Self::BodyNonRigidTransform => {
                 LossTaxonomy::BodyTransformNotApplied
             }
-            Self::TessellationRequiresAp242 | Self::TessellationInvalidCardinality => {
-                LossTaxonomy::TessellationOmitted
-            }
+            Self::TessellationRequiresAp242
+            | Self::TessellationInvalidCardinality
+            | Self::TessellationDisplayOmitted => LossTaxonomy::TessellationOmitted,
+            Self::TessellationRoleUnresolved => LossTaxonomy::ReferenceGraphNotClosed,
             Self::AnalyticSurfaceNormalized => LossTaxonomy::AnalyticSurfaceNormalized,
             Self::EllipticalConeReduced => LossTaxonomy::EllipticalConeReduced,
             Self::CurvelessEdgeOmitted => LossTaxonomy::CurvelessEdgeOmitted,
@@ -1153,6 +1160,8 @@ mod tests {
                 "tessellation.texture-assignments",
                 "tessellation.invalid-cardinality",
                 "tessellation.body-link-unwritable",
+                "tessellation.display-omitted",
+                "tessellation.role-unresolved",
                 "tessellation.metadata-reduced",
                 "topology.unreachable-from-region",
                 "geometry.analytic-surface-normalized",
