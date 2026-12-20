@@ -14,6 +14,13 @@ use cadmpeg_ir::CadIr;
 // resource-cap: MAX_VOID_SHELL_TRIANGLES = N
 const MAX_VOID_SHELL_TRIANGLES: usize = 65_536;
 const MIN_CLOSED_SOLID_VOLUME_MM3: f64 = 1.0e-3;
+const EPS_WITNESS_SEPARATION_FRACTION: f64 = 1.0e-4;
+const MIN_WITNESS_SEPARATION_MM: f64 = 1.0e-6;
+const EPS_BOX_CONTAINMENT_FRACTION: f64 = 1.0e-6;
+const MIN_BOX_CONTAINMENT_MM: f64 = 1.0e-9;
+const EPS_RAY_ORIGIN_FRACTION: f64 = 1.0e-8;
+const EPS_RAY_HIT_MERGE_FRACTION: f64 = 1.0e-7;
+const EPS_RAY_PARALLEL: f64 = 1.0e-12;
 const RAYS: [[f64; 3]; 3] = [[1.0, 0.37, 0.13], [0.19, 1.0, 0.41], [0.23, -0.17, 1.0]];
 
 struct ShellMetric {
@@ -424,7 +431,7 @@ fn witnesses(triangles: &[[Point3; 3]], diagonal: f64) -> Vec<Point3> {
         }
     }
     ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
-    let separation = (diagonal * 1.0e-4).max(1.0e-6);
+    let separation = (diagonal * EPS_WITNESS_SEPARATION_FRACTION).max(MIN_WITNESS_SEPARATION_MM);
     let mut picked = Vec::new();
     for (_, point) in ranked {
         if picked
@@ -503,7 +510,7 @@ enum Relation {
 }
 
 fn relation(inner: &ShellMetric, outer: &ShellMetric) -> Relation {
-    let tolerance = (outer.diagonal * 1.0e-6).max(1.0e-9);
+    let tolerance = (outer.diagonal * EPS_BOX_CONTAINMENT_FRACTION).max(MIN_BOX_CONTAINMENT_MM);
     if inner.min.x <= outer.min.x + tolerance
         || inner.min.y <= outer.min.y + tolerance
         || inner.min.z <= outer.min.z + tolerance
@@ -530,8 +537,8 @@ fn relation(inner: &ShellMetric, outer: &ShellMetric) -> Relation {
 
 fn contains(origin: Point3, shell: &ShellMetric) -> Option<bool> {
     let scale = shell.diagonal.max(1.0);
-    let near = 1.0e-8 * scale;
-    let merge = 1.0e-7 * scale;
+    let near = EPS_RAY_ORIGIN_FRACTION * scale;
+    let merge = EPS_RAY_HIT_MERGE_FRACTION * scale;
     let mut votes = [false; 3];
     for (index, direction) in ray_directions().into_iter().enumerate() {
         votes[index] = odd_crossings(origin, direction, &shell.triangles, near, merge)?;
@@ -591,7 +598,7 @@ fn ray_triangle(origin: Point3, direction: Vector3, triangle: [Point3; 3]) -> Op
     let edge_v = sub(right, corner);
     let determinant_vector = direction.cross(edge_v);
     let determinant = edge_u.dot(determinant_vector);
-    if determinant.abs() <= 1.0e-12 {
+    if determinant.abs() <= EPS_RAY_PARALLEL {
         return None;
     }
     let inverse = determinant.recip();

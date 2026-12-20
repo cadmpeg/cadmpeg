@@ -8,6 +8,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::topology::FaceLoops;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
+/// Fraction of the local length inside which an axial angle is undefined.
+const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
 
 /// Boundary points one planar face may state before its loops are left
 /// unclassified. Segment intersection and containment are quadratic in them.
@@ -541,7 +543,7 @@ fn project_axial(
             max_radial = max_radial.max(radial);
             samples.push((y.atan2(x), offset.dot(axis), radial));
         }
-        let floor = 1.0e-8 * max_radial.max(1.0);
+        let floor = EPS_AXIS_NEIGHBORHOOD * max_radial.max(1.0);
         let mut raw = Vec::new();
         let mut height = Vec::new();
         for (theta, axial, radial) in samples {
@@ -587,7 +589,7 @@ fn project_sphere(
             let x = offset.dot(reference);
             let y = offset.dot(binormal);
             let radial = x.hypot(y);
-            if radial <= 1.0e-8 * offset.norm().max(1.0) {
+            if radial <= EPS_AXIS_NEIGHBORHOOD * offset.norm().max(1.0) {
                 return None;
             }
             raw.push(y.atan2(x));
@@ -630,7 +632,7 @@ fn project_torus(
             let x = offset.dot(reference);
             let y = offset.dot(binormal);
             let radial = x.hypot(y);
-            if radial <= 1.0e-8 * major_radius.max(1.0) {
+            if radial <= EPS_AXIS_NEIGHBORHOOD * major_radius.max(1.0) {
                 return None;
             }
             longitude_raw.push(y.atan2(x));
