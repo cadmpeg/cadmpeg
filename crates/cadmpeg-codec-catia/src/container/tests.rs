@@ -456,6 +456,49 @@ fn kind13_plane_after_a_gap_enters_the_record_inventory() {
 }
 
 #[test]
+fn kind13_pcurve_frames_enter_the_record_inventory() {
+    for class in [0x96_u8, 0x97, 0xa0, 0xaa] {
+        let mut body = Vec::new();
+        append_e5_test_record(&mut body, 1);
+        let mut pcurve = Vec::new();
+        append_e5_record(&mut pcurve, class, 9, &[0x80]);
+        pcurve[2] = 0x13;
+        let mut other = Vec::new();
+        append_e5_record(&mut other, 0xf4, 10, &[0]);
+        other[2] = 0x13;
+        let mut skipped = Vec::new();
+        append_e5_record(&mut skipped, class, 11, &[0x80]);
+        skipped[2] = 0x83;
+        body.extend_from_slice(&pcurve);
+        body.extend_from_slice(&other);
+        body.extend_from_slice(&skipped);
+        append_e5_test_record(&mut body, 2);
+        let ids: Vec<_> = super::all_e5_record_spans(&body)
+            .map(|span| cadmpeg_core::decode::View::u32_le_at(&body, span.start + 9))
+            .collect();
+        assert_eq!(ids, [Some(1), Some(9), Some(2)]);
+    }
+}
+
+#[test]
+fn kind13_pcurve_after_a_gap_hides_a_nested_marker() {
+    let mut nested = Vec::new();
+    append_e5_test_record(&mut nested, 999);
+    let mut pcurve = Vec::new();
+    append_e5_record(&mut pcurve, 0x96, 9, &nested);
+    pcurve[2] = 0x13;
+    let mut body = Vec::new();
+    append_e5_test_record(&mut body, 1);
+    body.extend_from_slice(&[0x05, 0x08, 0x01]);
+    body.extend_from_slice(&pcurve);
+    append_e5_test_record(&mut body, 2);
+    let ids: Vec<_> = super::all_e5_record_spans(&body)
+        .map(|span| cadmpeg_core::decode::View::u32_le_at(&body, span.start + 9))
+        .collect();
+    assert_eq!(ids, [Some(1), Some(9), Some(2)]);
+}
+
+#[test]
 fn interstitial_e5_payload_markers_do_not_enter_geometry_inventory() {
     let mut body = Vec::new();
     append_e5_test_record(&mut body, 1);

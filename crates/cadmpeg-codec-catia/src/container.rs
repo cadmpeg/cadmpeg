@@ -836,14 +836,23 @@ fn coherent_e5_record_count(data: &[u8]) -> usize {
     best
 }
 
+/// Kind-`0x13` classes that carry the same payload as the kind-`0x03` record
+/// of that class: a plane, or a line, circle, jet, or NURBS pcurve.
+const KIND13_GEOMETRY: [u8; 5] = [0xc8, 0x96, 0x97, 0xa0, 0xaa];
+
+fn kind13_geometry_class(class: u8) -> bool {
+    KIND13_GEOMETRY.contains(&class)
+}
+
 /// Return every geometry frame in a bounded stream region.
 ///
 /// The inventory is every valid `E5 0D 03` frame, plus an `E5 0D 13` frame
-/// whose class is `0xc8`. That kind-`0x13` frame is a plane carrier with the
-/// class-`0xc8` payload. Every other `E5 0D 13` frame and every `E5 0D 83`
-/// frame stays outside the inventory; the search resumes at its declared end.
-/// Route selection still uses [`coherent_e5_record_count`] because it needs a
-/// contiguous declared-stride walk.
+/// whose class is a plane or a pcurve ([`kind13_geometry_class`]). That
+/// kind-`0x13` frame uses the kind-`0x03` payload of its class. Every other
+/// `E5 0D 13` frame and every `E5 0D 83` frame stays outside the inventory;
+/// the search resumes at its declared end. Route selection still uses
+/// [`coherent_e5_record_count`] because it needs a contiguous declared-stride
+/// walk of kind-`0x03` frames.
 pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usize>> + '_ {
     let mut search = 0;
     std::iter::from_fn(move || loop {
@@ -851,7 +860,7 @@ pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usi
             return None;
         }
         if let Some(end) = e5_frame_end(data, search).filter(|_| data[search + 2] != 0x03) {
-            if data[search + 2] == 0x13 && data[search + 3] == 0xc8 {
+            if data[search + 2] == 0x13 && kind13_geometry_class(data[search + 3]) {
                 let start = search;
                 search = end;
                 return Some(start..end);
@@ -869,20 +878,21 @@ pub(crate) fn all_e5_record_spans(data: &[u8]) -> impl Iterator<Item = Range<usi
     })
 }
 
-/// The next `E5 0D 03` frame, or the next kind-`0x13` class-`0xc8` plane,
+/// The next `E5 0D 03` frame, or the next kind-`0x13` plane or pcurve,
 /// whichever starts first at or after `search`.
 fn next_geometry_frame(data: &[u8], mut search: usize) -> Option<usize> {
-    let plane_marker = [0xe5, 0x0d, 0x13, 0xc8];
     loop {
         let record = memchr::memmem::find(&data[search..], E5_MARKER).map(|offset| search + offset);
-        let plane =
-            memchr::memmem::find(&data[search..], &plane_marker).map(|offset| search + offset);
-        let start = match (record, plane) {
-            (Some(record), Some(plane)) => record.min(plane),
-            (Some(record), None) => record,
-            (None, Some(plane)) => plane,
-            (None, None) => return None,
-        };
+        let mut earliest = record;
+        for class in KIND13_GEOMETRY {
+            let marker = [0xe5, 0x0d, 0x13, class];
+            let Some(offset) = memchr::memmem::find(&data[search..], &marker) else {
+                continue;
+            };
+            let start = search + offset;
+            earliest = Some(earliest.map_or(start, |current| current.min(start)));
+        }
+        let start = earliest?;
         if e5_frame_end(data, start).is_some() {
             return Some(start);
         }

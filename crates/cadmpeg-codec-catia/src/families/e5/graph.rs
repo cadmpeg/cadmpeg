@@ -13,10 +13,9 @@ use crate::wire;
 
 const EPS_PARAMETER_ENDPOINT: f64 = 1.0e-9;
 
-/// Resolved graph of an E5 `0D 03` record stream: bodies, faces, edges, and
-/// the geometry records they reference. Produced by [`parse_topology`], which
-/// walks every class-tagged record, resolves cross-record references, and
-/// returns `None` if the walk cannot be closed or two class-`0x01` bodies
+/// Resolved graph of an E5 `0D 03` record stream: the selected result body and
+/// the geometry records its faces reach. Produced by [`parse_topology`], which
+/// returns `None` when that closure does not parse or two class-`0x01` bodies
 /// share the longest face roster ([spec §9](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md#9-e5-0d-03-stream-variant)).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct E5Topology {
@@ -29,12 +28,14 @@ pub(crate) struct E5Topology {
     /// Only edges reachable from a resolved face's loops are retained.
     pub(in crate::families) edges: BTreeMap<u32, E5Edge>,
     /// Class-`0x96` (line), `0x97` (circle), `0xa0` (spline jet), and
-    /// `0xaa` (NURBS) pcurve records, keyed by `record_id`.
+    /// `0xaa` (NURBS) pcurve records reached from the result body, keyed by
+    /// `record_id`.
     pub(super) pcurves: BTreeMap<u32, E5Pcurve>,
-    /// Class-`0x0e` parameter-bound records, keyed by `record_id`.
+    /// Class-`0x0e` parameter-bound records reached from the result body,
+    /// keyed by `record_id`.
     pub(super) bounds: BTreeMap<u32, E5Bounds>,
-    /// Class-`0xc0` (one-pcurve boundary) and `0xc1` (two-pcurve
-    /// intersection) curve-support records, keyed by `record_id`.
+    /// Class-`0xc0` and `0xc1` curve-support records reached from the result
+    /// body, keyed by `record_id`.
     pub(super) curve_supports: BTreeMap<u32, E5CurveSupport>,
     /// Sorted, deduplicated `record_id`s of every class-`0xfe` vertex record
     /// referenced as an edge endpoint.
@@ -419,52 +420,98 @@ pub(crate) fn parse_topology(bytes: &[u8]) -> Option<E5Topology> {
 
         let mut edges = BTreeMap::new();
         let mut pcurves = BTreeMap::new();
-        for record in &records {
-            if record.class == 0xff {
-                let edge = parse_edge(record.payload)?;
-                edges.insert(record.id, edge);
-            }
-            if matches!(record.class, 0x96 | 0x97 | 0xa0 | 0xaa) {
-                let pcurve = parse_pcurve(record)?;
-                pcurves.insert(record.id, pcurve);
-            }
-        }
-        for pcurve in pcurves.values_mut() {
-            if let Some(surface) = carrier_of(&by_id, &aliases, pcurve.surface_record_id()) {
-                pcurve.set_surface(surface);
-            }
-        }
         let mut bounds = BTreeMap::new();
         let mut curve_supports = BTreeMap::new();
         let mut loops = HashMap::new();
         let mut raw_faces = Vec::new();
         let mut vertex_ids = HashSet::new();
         for record in &records {
-            match record.class {
-                0x0e => {
-                    let value = parse_bounds(record)?;
-                    bounds.insert(record.id, value);
+            if record.class == 0xfe {
+                vertex_ids.insert(record.id);
+            }
+            // Only the result body's face roster enters the graph.
+            if record.class == 0x00 && result_faces.contains(&record.id) {
+                raw_faces.push(parse_face(record)?);
+            }
+        }
+        for face in &raw_faces {
+            for loop_id in &face.loops {
+                if loops.contains_key(loop_id) {
+                    continue;
                 }
-                0xc0 | 0xc1 => {
-                    let value = super::support::parse(record.class, record.payload)?;
-                    curve_supports.insert(record.id, value);
+                let record = *by_id.get(loop_id)?;
+                if record.class != 0x09 {
+                    return None;
                 }
-                0x09 => {
-                    let value = parse_loop(record)?;
-                    loops.insert(record.id, value);
-                }
-                0x00 => {
-                    // Only the result body's face roster enters the graph.
-                    if !result_faces.contains(&record.id) {
+                loops.insert(*loop_id, parse_loop(record)?);
+            }
+        }
+        for face in &raw_faces {
+            for loop_id in &face.loops {
+                let raw = loops.get(loop_id)?;
+                for edge_id in &raw.edges {
+                    if edges.contains_key(edge_id) {
                         continue;
                     }
-                    let value = parse_face(record)?;
-                    raw_faces.push(value);
+                    let record = *by_id.get(edge_id)?;
+                    if record.class != 0xff {
+                        return None;
+                    }
+                    edges.insert(*edge_id, parse_edge(record.payload)?);
                 }
-                0xfe => {
-                    vertex_ids.insert(record.id);
+                for pcurve_id in &raw.pcurves {
+                    if pcurves.contains_key(pcurve_id) {
+                        continue;
+                    }
+                    let record = *by_id.get(pcurve_id)?;
+                    if !matches!(record.class, 0x96 | 0x97 | 0xa0 | 0xaa) {
+                        return None;
+                    }
+                    pcurves.insert(*pcurve_id, parse_pcurve(record)?);
                 }
-                _ => {}
+            }
+        }
+        for edge in edges.values() {
+            for bound_ref in [edge.parameter_start, edge.parameter_end] {
+                if bounds.contains_key(&bound_ref) {
+                    continue;
+                }
+                let record = *by_id.get(&bound_ref)?;
+                if record.class != 0x0e {
+                    return None;
+                }
+                bounds.insert(bound_ref, parse_bounds(record)?);
+            }
+        }
+        let mut pending_supports = Vec::new();
+        for edge in edges.values() {
+            pending_supports.push(edge.support);
+        }
+        let mut seen_supports = HashSet::new();
+        while let Some(support_id) = pending_supports.pop() {
+            if !seen_supports.insert(support_id) || pcurves.contains_key(&support_id) {
+                continue;
+            }
+            let record = *by_id.get(&support_id)?;
+            if matches!(record.class, 0x96 | 0x97 | 0xa0 | 0xaa) {
+                pcurves.insert(support_id, parse_pcurve(record)?);
+                continue;
+            }
+            if !matches!(record.class, 0xc0 | 0xc1) {
+                return None;
+            }
+            let value = super::support::parse(record.class, record.payload)?;
+            let children = value.pcurves().to_vec();
+            curve_supports.insert(support_id, value);
+            for child in children {
+                if !pcurves.contains_key(&child) && !seen_supports.contains(&child) {
+                    pending_supports.push(child);
+                }
+            }
+        }
+        for pcurve in pcurves.values_mut() {
+            if let Some(surface) = carrier_of(&by_id, &aliases, pcurve.surface_record_id()) {
+                pcurve.set_surface(surface);
             }
         }
         if raw_faces.is_empty() || loops.is_empty() || edges.is_empty() || vertex_ids.is_empty() {
@@ -711,6 +758,7 @@ pub(crate) fn parse_e5_fillet_wrapper(payload: &[u8]) -> Option<E5FilletWrapper>
 
 /// Wrapper record id to the direct carrier it names, for class `0xf1` and the
 /// five-reference `0xf4` form.
+#[cfg(test)]
 pub(crate) fn e5_carrier_aliases(bytes: &[u8]) -> HashMap<u32, u32> {
     let records = records(bytes).collect::<Vec<_>>();
     let mut by_id = HashMap::new();
@@ -2044,6 +2092,19 @@ mod tests {
         kind13[plane + 2] = 0x13;
         let kind13 = parse_topology(&kind13).expect("kind-13 plane carrier");
         assert_eq!(kind13.faces[0].surface, 258);
+        let mut unreached = bytes.clone();
+        append_e5_record(&mut unreached, 0xff, 900, &[0x00]);
+        let unreached =
+            parse_topology(&unreached).expect("unreached edge stays outside the result");
+        assert!(!unreached.edges.contains_key(&900));
+        let mut kind13_line = bytes.clone();
+        let line = kind13_line
+            .windows(4)
+            .position(|window| window == [0xe5, 0x0d, 0x03, 0x96])
+            .expect("line pcurve");
+        kind13_line[line + 2] = 0x13;
+        let kind13_line = parse_topology(&kind13_line).expect("kind-13 line pcurve");
+        assert!(kind13_line.pcurves.contains_key(&100));
         for (offset, sign) in [(16, -1_i16), (20, 1_i16)] {
             let mut unknown = bytes.clone();
             unknown[root + offset..root + offset + 2].copy_from_slice(&sign.to_le_bytes());
