@@ -51,8 +51,6 @@ pub(crate) struct SketchRecord {
     /// The design object, or the paired object record of a compact sketch.
     pub(crate) native_ref: String,
     pub(crate) frame: Option<SketchFrame>,
-    /// Point, line, construction, and profile membership stay unread.
-    pub(crate) geometry_unread: bool,
 }
 
 /// The one operand a constraint range names.

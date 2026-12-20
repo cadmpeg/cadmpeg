@@ -1302,11 +1302,11 @@ fn a_tree_sketch_with_no_decoded_sketch_is_an_unresolved_sketch() {
 }
 
 /// A compact entity that selects `PRTSketch` and then `Sketch` is a sketch.
-/// Its object-record references are the roster. A unique orthonormal support
-/// chart places the frame. Point and line packets on that roster stay native,
-/// and the sketch reports the entity loss (§7.3).
+/// Its object-record references are the roster. A support chart on that
+/// roster does not place the sketch. Point and line packets stay native, and
+/// the sketch reports the entity loss (§7.3).
 #[test]
-fn a_compact_sketch_keeps_its_support_chart_and_leaves_curves_native() {
+fn a_compact_sketch_leaves_its_support_chart_and_curves_native() {
     use crate::test_support::test_feature_tree::{
         stream_with_catalog_values, ValuedEntity, CATALOG,
     };
@@ -1362,17 +1362,8 @@ fn a_compact_sketch_keeps_its_support_chart_and_leaves_curves_native() {
         .find(|sketch| entity(sketch.id.as_str()) == 5)
         .expect("the compact sketch");
     let plane = sketch_plane(sketch);
-    assert!(plane.inputs.is_empty());
-    let frame = plane.resolved.as_ref().expect("support chart");
-    assert_eq!(*frame.origin.as_raw(), Point3::new(0.0, 0.0, 0.0));
-    assert_eq!(
-        [frame.x_axis, frame.y_axis, frame.z_axis].map(|axis| *axis.as_raw()),
-        [
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        ]
-    );
+    assert!(plane.resolved.is_none());
+    assert_eq!(plane.inputs.len(), 1);
     assert!(ir.design.sketch_entities.is_empty());
     assert!(ir
         .design
@@ -1516,7 +1507,6 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
                 normal: Vector3::new(1.0, 0.0, 0.0),
                 u_axis: Vector3::new(0.0, 1.0, 0.0),
             }),
-            geometry_unread: true,
         })),
         parents: Vec::new(),
     }];

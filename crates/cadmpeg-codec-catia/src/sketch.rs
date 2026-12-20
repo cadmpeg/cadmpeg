@@ -2,7 +2,6 @@
 //! Transfer of source-closed CATIA sketch relations.
 
 pub(crate) mod frame;
-pub(crate) mod geometry;
 pub(crate) mod outer_sheet;
 pub(crate) mod record;
 
@@ -551,7 +550,6 @@ mod tests {
             feature: id.clone(),
             native_ref: "sketch-object".to_string(),
             frame: None,
-            geometry_unread: true,
         };
         let feature_transfer = DesignFeatureTransfer {
             operations: vec![feature(

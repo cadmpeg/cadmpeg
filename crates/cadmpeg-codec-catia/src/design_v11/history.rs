@@ -398,9 +398,7 @@ impl Statements<'_, '_> {
         self.ctx.charge_entities(1, "project a CATIA sketch")?;
         self.sketches
             .push(sketches::sketch(record, options, at.clone()));
-        if record.geometry_unread {
-            self.charges.sketches.push(record.id.as_str().to_owned());
-        }
+        self.charges.sketches.push(record.id.as_str().to_owned());
         for constraint in self
             .constraint_records
             .iter()

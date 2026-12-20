@@ -116,7 +116,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which exact incidence selects a sketch support face or surface? Which complete value productions encode placements outside the nine-control frame program?
 
-**Known.** `catia.md` §7.3 defines the first-roster-item placement join, its containing field group, and the horizontal-axis, vertical-axis, and origin controls. A unique right-handed orthonormal type-`0x07e0` layout-10 chart in a roster `SketchSupport` value, at the start of the payload or immediately after one schema selector and one counter, assigns the sketch frame when the nine-control program did not assign one. That frame does not assign model coordinates of a roster `2DPoint` or `2DLine`; those packets stay native. Empty `Position`, `AbsoluteAxis`, and `_Supports` fields carry no frame or support incidence. The model-space frame does not itself identify a support face.
+**Known.** `catia.md` §7.3 defines the first-roster-item placement join, its containing field group, and the horizontal-axis, vertical-axis, and origin controls. A compact sketch's roster `SketchSupport` value can hold a type-`0x07e0` layout-10 chart, at the start of the payload or immediately after one schema selector and one counter. Curves placed by that chart do not lie on the stored solid often enough to establish it as the sketch placement, so it assigns no frame, and roster `2DPoint` and `2DLine` packets stay native. Empty `Position`, `AbsoluteAxis`, and `_Supports` fields carry no frame or support incidence. The model-space frame does not itself identify a support face.
 
 **Need.** We must identify a complete support incidence and the remaining placement productions.
 

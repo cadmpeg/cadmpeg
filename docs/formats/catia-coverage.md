@@ -343,13 +343,9 @@ current levels require those matrices and representative fixtures.
 - A compact entity definition that selects `PRTSketch` and then `Sketch`
   transfers one sketch. The sketch's native record is the paired object
   record, and that record's resolved references, first occurrence of each
-  entity in payload order, are the roster. A unique
-  right-handed orthonormal type-`0x07e0` layout-10 chart in a roster
-  `SketchSupport` value places the sketch when the nine-control program did
-  not. The packet stands at the start of the value or immediately after one
-  schema selector and one counter. A `2DPoint` layout-3 packet and a
-  `2DLine` layout-8 packet of that shape stay native. The chart assigns the
-  sketch frame and does not assign model coordinates of those curves. A
+  entity in payload order, are the roster. A type-`0x07e0` layout-10 chart
+  in a roster `SketchSupport` value does not place the sketch. A `2DPoint`
+  layout-3 packet and a `2DLine` layout-8 packet of that shape stay native. A
   circle, any other `2D` class except an axis, or a point or line that is not
   that packet stays native. Construction, profile membership, and the point
   and line values stay unread, and the sketch reports
