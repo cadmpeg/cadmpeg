@@ -7,7 +7,7 @@ pub(crate) mod axis;
 pub(crate) mod base_body;
 mod blend;
 mod bounding_box;
-pub(crate) use bounding_box::bbox;
+pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
@@ -16,6 +16,7 @@ mod hole_data;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
+mod thread;
 
 /// Version preference for the named-object header (DR-1245).
 const NAMED_STRING_VERSION: u32 = 10000;
@@ -1204,6 +1205,18 @@ fn helix_flag(reader: &mut Reader<'_>) -> Res<u32> {
     }
 }
 
+/// Whether the bytes from the reader's position to the component of a cut-list item at `end` are whole
+/// little-endian u32 words, each at most `0xffff` or i32 `-1`: identifiers and counts, among which no
+/// object stands.
+pub(crate) fn cut_item_lead_words(r: &Reader<'_>, end: usize) -> bool {
+    end > r.p
+        && (end - r.p).is_multiple_of(U32_LEN)
+        && (r.p..end).step_by(U32_LEN).all(|at| {
+            r.pu32(at)
+                .is_ok_and(|word| u16::try_from(word).is_ok() || word == u32::MAX)
+        })
+}
+
 /// Whether the bytes from the reader's position to the component of a cut-list item at `end` are the item's lead:
 /// bytes that hold an i32 `-1`, or zero bytes, a u32 count *n*, *n* u32 identifiers, three u32 words, u32 `1` and
 /// zero bytes. The three words are i32 `-1` and two u32 `0` in the lead's null form.
@@ -1484,7 +1497,16 @@ pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Res<Option<usize>> {
     }
     let n = usize::from(r.byte(s + 3)?);
     let e = s + 4 + 2 * n;
-    Ok((r.eq(e, &[0x00, 0xff, 0xff, 0x00, 0x00]) && r.eq(e + 54, &[0x02, 0x00])).then_some(e))
+    Ok(
+        (r.b.get(e..).is_some_and(opens_with_tail_marker) && r.eq(e + 54, &[0x02, 0x00]))
+            .then_some(e),
+    )
+}
+
+/// Whether `bytes` opens with a block tail marker: a byte `0` or `1`, then
+/// `ff ff 00 00` (`sldprt.md` §2.3).
+pub(crate) fn opens_with_tail_marker(bytes: &[u8]) -> bool {
+    matches!(bytes, [0 | 1, 0xff, 0xff, 0x00, 0x00, ..])
 }
 
 /// The block bytes between a rebuild message and the block's tail string.
@@ -3902,11 +3924,13 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             refgeo(r, &class)?;
         }
     }
+    let end_point = thread::end_point(r)?;
     Ok(V::map([
         ("n", n),
         ("size", V::from(size)),
         ("pitch", V::from(pitch)),
         ("lib", V::from(lib)),
+        ("end_point", end_point),
     ]))
 }
 
@@ -6791,7 +6815,12 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
                 r.p
             ));
         }
-        r.jump(k)?;
+        if cut_item_lead_words(r, k) {
+            // A lead of whole u32 words holds no object, so its bytes take no map index.
+            r.p = k;
+        } else {
+            r.jump(k)?;
+        }
         items.push(r.ptr(None)?);
     }
     let tail_word = r.pu32(r.p + cut_tail::WORD)?;
@@ -8328,6 +8357,7 @@ fn false_mark_at(r: &Reader<'_>, at: usize) -> bool {
 /// The framed features whose block can open with an identity list.
 const FRAMED_IDENTITY_OWNERS: &[&str] = &[
     "moEmboss_c",
+    "moSculpt_c",
     "moExtendRefSurface_c",
     "moTrimRefSurface_c",
     "moSplit_c",
@@ -8362,7 +8392,7 @@ const FRAME_VALUES_REACH: usize = 16384;
 
 /// The position of the next named feature (an object followed at once by its `moNodeName_c`)
 /// within `reach` of `from`, when no other object stands before it.
-fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
+pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
     let Some(next) = next_object_within(r, from, reach)? else {
         return Ok(None);
     };

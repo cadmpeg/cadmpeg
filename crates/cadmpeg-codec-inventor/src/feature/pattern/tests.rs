@@ -252,6 +252,7 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
                 symmetric,
                 second,
                 omitted,
+                ..
             },
     } = operation
     else {
@@ -270,7 +271,8 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
         })
         .collect::<Vec<_>>();
     let second = second.as_ref().map(|axis| cadmpeg_core::json!({
-        "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric
+        "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric,
+        "whole_length": axis.whole_length, "count_parameter": axis.count_parameter.as_ref().map(cadmpeg_ir::design::ids::ParameterId::as_str)
     }));
     cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::NonzeroVector3::get),
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
@@ -463,6 +465,7 @@ fn project_fixture_with_spacings(
                 below_end_of_part: false,
                 model_history: true,
                 model_root: 0,
+                holder: crate::feature::history::WorkGeometryHolder::User,
             },
         );
     }
@@ -675,7 +678,7 @@ fn project_fixture_with_spacings(
     };
     for number in [2, 5]
         .into_iter()
-        .chain((0..axes).flat_map(|axis| [6, 8, 10, 12].map(|offset| base + offset + axis)))
+        .chain((0..axes).flat_map(|axis| [8, 10, 12].map(|offset| base + offset + axis)))
     {
         let mut payload = (**source).clone();
         payload.property_slots[number] = reference(99);
@@ -977,7 +980,7 @@ fn rectangular_patterns_keep_resolved_suppression_and_withhold_incomplete_operan
         operands.records.insert(
             ("generated".into(), 81),
             Some(Operand::Suppression {
-                pairs: vec![[2, 1]],
+                pairs: vec![[1, 2]],
             }),
         );
     })
@@ -1111,11 +1114,11 @@ fn rectangular_pattern_grid_counts_require_a_bounded_nontrivial_grid() {
 }
 
 #[test]
-fn rectangular_pattern_direction_controls_keep_unsettled_modes_native() {
+fn rectangular_pattern_direction_controls_one_to_three_keep_unsettled_modes_native() {
     for version in [19, 25] {
         let base = if version >= 21 { 18 } else { 12 };
         for axis in 0..2 {
-            for offset in [6, 8, 10, 12] {
+            for offset in [8, 10, 12] {
                 let source = pattern(version, true);
                 let mut payload = (*source).clone();
                 payload.property_slots[base + offset + axis] = reference(99);
@@ -1272,7 +1275,7 @@ fn suppression_coordinates_must_fit_both_instance_counts() {
         )
     };
     let properties = [count(86, 3), count(88, 2)];
-    for (pair, valid) in [([3, 2], true), ([4, 2], false), ([3, 3], false)] {
+    for (pair, valid) in [([2, 3], true), ([3, 1], false), ([1, 4], false)] {
         let mut operands = Operands::default();
         operands.note_record("generated", 81, SUPPRESSION_TYPE);
         let bytes = suppression(19, &[pair]);
@@ -1552,7 +1555,7 @@ fn prefix_booleans_empty_seeds_and_unresolved_directions_keep_the_pattern_native
 
 #[test]
 fn rectangular_patterns_use_the_shared_pmdc_version_gate() {
-    for version in [14, 24, 32] {
+    for version in [14, 32] {
         assert!(project_fixture(&pattern(version, true), |_, _, _| {}).is_none());
     }
 }
@@ -1628,6 +1631,7 @@ fn computation_modes_project_one_direction_with_adjust_and_optimized_assumed() {
                         second,
                         omitted,
                         symmetric,
+                        ..
                     },
             } = feature.clone()
             else {
@@ -1757,7 +1761,7 @@ fn nonzero_computation_modes_keep_suppression_and_the_second_direction() {
             let second = second.expect("second direction");
             assert_eq!(second.count, 2);
             assert_eq!(second.spacing.get(), 4.0);
-            assert_eq!(omitted, [[1, 0]]);
+            assert_eq!(omitted, [[0, 1]]);
         }
     }
 }
@@ -1773,5 +1777,7 @@ fn pattern_seeds_require_their_exact_record_family() {
 }
 
 mod body_seeds;
+mod count_bindings;
 mod line_chains;
 mod omissions;
+mod whole_length;

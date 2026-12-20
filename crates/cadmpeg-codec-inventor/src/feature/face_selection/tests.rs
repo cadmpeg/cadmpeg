@@ -416,17 +416,17 @@ fn a_schema_43_face_join_checks_the_generated_name_and_carrier_schema() {
 fn a_plain_join_states_no_assumption() {
     for schema in [38, 44] {
         let face = run(&archive(schema), schema).expect("selected");
-        assert!(!face.repeated_attribute && !face.unshared_family);
+        assert!(!face.repeated_attribute && !face.unshared_family && !face.qualifier_assumed);
         // Two families that both share a generator.
         let mut both = archive(schema);
         both.push(blend(12, 1, schema, 37));
         let face = run(&both, schema).expect("selected");
-        assert!(!face.repeated_attribute && !face.unshared_family);
+        assert!(!face.repeated_attribute && !face.unshared_family && !face.qualifier_assumed);
         // Two names of one family, of which one shares a generator.
         let mut one_family = archive(schema);
         one_family.push(generated(12, 1, schema, 99));
         let face = run(&one_family, schema).expect("selected");
-        assert!(!face.unshared_family);
+        assert!(!face.unshared_family && !face.qualifier_assumed);
     }
 }
 
@@ -491,18 +491,13 @@ fn assumption_losses_count_the_features_that_use_the_face() {
 }
 
 #[test]
-fn a_face_join_refuses_other_owners_qualifiers_keys_names_and_schemas() {
+fn a_face_join_refuses_other_owners_keys_names_and_schemas() {
     for schema in [38, 44] {
         let base = archive(schema);
         let mut cases: Vec<(&str, Vec<Record>)> = Vec::new();
         let mut edge_owner = base.clone();
         edge_owner[0] = record(1, "edge", vec![Token::Ref(-1)]);
         cases.push(("edge owner", edge_owner));
-        for qualifier in [0, 2] {
-            let mut changed = base.clone();
-            changed[1] = matched(10, 1, schema, 9, 7, qualifier);
-            cases.push(("qualifier", changed));
-        }
         let mut key = base.clone();
         key[1] = matched(10, 1, schema, 9, 8, 1);
         cases.push(("key", key));
@@ -512,10 +507,6 @@ fn a_face_join_refuses_other_owners_qualifiers_keys_names_and_schemas() {
         let mut disjoint = base.clone();
         disjoint[2] = generated(11, 1, schema, 99);
         cases.push(("disjoint generated name", disjoint));
-        // The same owner with two qualifiers is not one face match.
-        let mut mixed = base.clone();
-        mixed.push(matched(12, 1, schema, 9, 7, 0));
-        cases.push(("two qualifiers", mixed));
         let mut second = base.clone();
         second.insert(1, face(2));
         second.push(matched(12, 2, schema, 9, 7, 1));
@@ -532,6 +523,33 @@ fn a_face_join_refuses_other_owners_qualifiers_keys_names_and_schemas() {
         // The attribute of another carrier schema does not join.
         let other = if schema == 44 { 38 } else { 44 };
         assert!(run(&base, other).is_none(), "carrier schema {other}");
+    }
+}
+
+#[test]
+fn a_face_join_reads_any_qualifier_and_states_the_assumption() {
+    for schema in [38, 44] {
+        for qualifier in [0, 2] {
+            let mut records = archive(schema);
+            records[1] = matched(10, 1, schema, 9, 7, qualifier);
+            let face = run(&records, schema).expect("selected");
+            assert_eq!(face.owner, 1);
+            assert!(face.qualifier_assumed && !face.repeated_attribute);
+        }
+        // The same owner with two qualifiers is one owner with a repeated
+        // attribute.
+        let mut mixed = archive(schema);
+        mixed.push(matched(12, 1, schema, 9, 7, 0));
+        let face = run(&mixed, schema).expect("selected");
+        assert!(face.qualifier_assumed && face.repeated_attribute);
+        // A second owner of identical geometry with another qualifier still
+        // joins and states the assumption.
+        let mut owners = two_owners(schema, cone(4, 0.0, 0.25), false);
+        owners.pop();
+        owners.push(matched(12, 2, schema, 9, 7, 0));
+        let face = run(&owners, schema).expect("selected");
+        assert_eq!(face.owner, 1);
+        assert!(face.owners.len() > 1 && face.qualifier_assumed);
     }
 }
 
@@ -637,8 +655,8 @@ fn selected_face(owner: i64, item: u32, surface: Surface) -> SelectedFace {
         generators: 1,
         item,
         repeated_attribute: false,
+        qualifier_assumed: false,
         unshared_family: false,
-        identical_owners: false,
         form: SelectorForm::Naming,
         surface,
         state: 0,
@@ -1311,17 +1329,19 @@ fn several_owners_of_identical_surface_geometry_select_the_lowest_entity_index()
     for schema in [38, 44] {
         let face = run(&two_owners(schema, cone(4, 0.0, 0.25), false), schema).expect("selected");
         assert_eq!(face.owner, 1);
-        assert!(face.identical_owners);
+        assert!(face.owners.len() > 1);
         // Record order does not choose the owner.
         let mut reordered = two_owners(schema, cone(4, 0.0, 0.25), false);
         reordered.reverse();
         let face = run(&reordered, schema).expect("selected");
         assert_eq!(face.owner, 1);
         // A single owner states no such assumption.
-        assert!(
-            !run(&archive(schema), schema)
+        assert_eq!(
+            run(&archive(schema), schema)
                 .expect("selected")
-                .identical_owners
+                .owners
+                .len(),
+            1
         );
     }
 }
@@ -1340,11 +1360,6 @@ fn several_owners_of_different_surfaces_senses_or_unstored_geometry_select_nothi
         let mut unstored = two_owners(schema, cone(4, 0.0, 0.25), false);
         unstored[4] = face(2);
         assert!(run(&unstored, schema).is_none());
-        // One owner of another qualifier.
-        let mut mixed = two_owners(schema, cone(4, 0.0, 0.25), false);
-        mixed.pop();
-        mixed.push(matched(12, 2, schema, 9, 7, 0));
-        assert!(run(&mixed, schema).is_none());
         // The second owner has no sense field.
         let mut senseless = two_owners(schema, cone(4, 0.0, 0.25), false);
         let mut tokens = senseless[4].tokens.to_vec();
@@ -1384,7 +1399,8 @@ fn assumption_losses_state_identical_owners_for_every_face_selecting_kind() {
         .faces
         .get_mut(&(TOKEN.to_owned(), 41))
         .expect("face")
-        .identical_owners = true;
+        .owners
+        .push(6);
     assert!(assumption_losses(std::slice::from_ref(&feature), &inventory).is_empty());
     project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("project");
     let notes = assumption_losses(std::slice::from_ref(&feature), &inventory);

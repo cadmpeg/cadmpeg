@@ -193,6 +193,27 @@ fn borders<'a>(arrangement: &'a Arrangement, entity: &SketchEntityId) -> &'a [Op
     arrangement.borders(entity).unwrap_or_default()
 }
 
+/// The curves that bound each closed region of the sketch whose curves are
+/// `curves`.
+pub(crate) fn region_curves(
+    sketch: &SketchId,
+    curves: &Curves<'_>,
+) -> Option<Vec<HashSet<SketchEntityId>>> {
+    let arrangement = arrange(sketch, curves, |_| false).ok()?;
+    Some(
+        faces(&arrangement)
+            .ok()?
+            .iter()
+            .map(|face| {
+                rings(face)
+                    .flatten()
+                    .map(|usage| usage.entity.clone())
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
 /// The faces that `picks` take.
 pub(crate) fn taken(
     arrangement: &Arrangement,

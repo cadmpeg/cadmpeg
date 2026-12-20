@@ -419,6 +419,9 @@ impl<'a> Builder<'a> {
         if let Some(error) = chunk.edge_split_error {
             self.edge_split_error.get_or_insert(error);
         }
+        if let Some(error) = chunk.surface_error {
+            self.surface_error.get_or_insert(error);
+        }
 
         self.written_analytic_surfaces
             .extend(chunk.written_analytic_surfaces);
@@ -492,6 +495,12 @@ impl<'a> Builder<'a> {
         for id in chunk.fitted_surface_pcurves {
             self.fitted_surface_pcurves.insert(id.to_owned());
         }
+        for id in chunk.elliptical_cone_net_surfaces {
+            self.elliptical_cone_net_surfaces.insert(id.to_owned());
+        }
+        for id in chunk.elliptical_cone_net_pcurves {
+            self.elliptical_cone_net_pcurves.insert(id.to_owned());
+        }
         for id in chunk.unwritten_pcurve_carriers {
             self.unwritten_pcurve_carriers.insert(id.to_owned());
         }
@@ -516,7 +525,7 @@ impl<'a> Builder<'a> {
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == void_ids.len()
+            && voids.len() == self.written_void_count(void_ids)
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
@@ -1491,9 +1500,12 @@ struct RegionChunk<'a> {
     unknown_surface_faces: BTreeSet<&'a str>,
     unsplit_open_edges: BTreeSet<&'a str>,
     fitted_surface_pcurves: BTreeSet<&'a str>,
+    elliptical_cone_net_surfaces: BTreeSet<&'a str>,
+    elliptical_cone_net_pcurves: BTreeSet<&'a str>,
     unwritten_pcurve_carriers: BTreeSet<&'a str>,
     losses: Vec<ChunkLoss>,
     edge_split_error: Option<CodecError>,
+    surface_error: Option<CodecError>,
     consumed_approximations: Vec<(AheadKind, &'a str)>,
     outer: Option<(Ref, bool)>,
     voids: Vec<Option<(Ref, bool)>>,
@@ -1556,9 +1568,12 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 unknown_surface_faces: BTreeSet::new(),
                 unsplit_open_edges: BTreeSet::new(),
                 fitted_surface_pcurves: BTreeSet::new(),
+                elliptical_cone_net_surfaces: BTreeSet::new(),
+                elliptical_cone_net_pcurves: BTreeSet::new(),
                 unwritten_pcurve_carriers: BTreeSet::new(),
                 losses: Vec::new(),
                 edge_split_error: None,
+                surface_error: None,
                 consumed_approximations: Vec::new(),
                 outer: None,
                 voids: Vec::new(),
@@ -1583,6 +1598,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
             .stated_shell_faces(&shell.id)
             .iter()
             .map(|f| f.id.as_str())
+            .filter(|face| !self.tables.is_zero_area_face(face))
             .collect();
         let mut face_refs = Vec::with_capacity(face_ids.len());
         let prior_losses = self.local_topology_relation_losses.len();
@@ -1680,6 +1696,10 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
                     .fitted_helix_surfaces
                     .contains(procedural.id.as_str())
             })
+    }
+
+    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
+        self.chunk.elliptical_cone_net_surfaces.contains(surface_id)
     }
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
@@ -1946,12 +1966,24 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         self.chunk.fitted_surface_pcurves.insert(id);
     }
 
+    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
+        self.chunk.elliptical_cone_net_surfaces.insert(id);
+    }
+
+    fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {
+        self.chunk.elliptical_cone_net_pcurves.insert(id);
+    }
+
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str) {
         self.chunk.unwritten_pcurve_carriers.insert(id);
     }
 
     fn record_edge_split_error(&mut self, error: CodecError) {
         self.chunk.edge_split_error.get_or_insert(error);
+    }
+
+    fn record_surface_error(&mut self, error: CodecError) {
+        self.chunk.surface_error.get_or_insert(error);
     }
 
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
@@ -1997,7 +2029,7 @@ fn emit_brep_region_chunk<'a>(
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
     }
-    if runner.chunk.outer.is_none() {
+    if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
         runner.topology_relation_loss(
             format!("region:{region_id}:outer-shell:{outer_id}"),
             StepLossCode::RegionNoWritableOuterShell,
@@ -2011,7 +2043,7 @@ fn emit_brep_region_chunk<'a>(
         if runner.needs_serial {
             return ChunkOutcome::NeedsSerial;
         }
-        if void.is_none() {
+        if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
             runner.topology_relation_loss(
                 format!("region:{region_id}:void-shell:{sid}"),
                 StepLossCode::RegionOmittedVoidShell,
@@ -2022,7 +2054,10 @@ fn emit_brep_region_chunk<'a>(
         }
         runner.chunk.voids.push(void);
     }
-    if runner.chunk.edge_split_error.is_some() || context.resource_refusal().is_some() {
+    if runner.chunk.edge_split_error.is_some()
+        || runner.chunk.surface_error.is_some()
+        || context.resource_refusal().is_some()
+    {
         return ChunkOutcome::NeedsSerial;
     }
     ChunkOutcome::Ready(Box::new(runner.chunk))
@@ -2044,6 +2079,9 @@ fn collect_non_manifold_splits<'a>(
             continue;
         };
         for face in tables.children.stated_shell_faces(&shell.id) {
+            if tables.is_zero_area_face(face.id.as_str()) {
+                continue;
+            }
             for loop_id in face.loops.stated() {
                 let Some(lp) = tables.loops.get(loop_id.as_str()).copied() else {
                     continue;

@@ -503,16 +503,22 @@ fn a_flag_byte_other_than_one_stops_a_mirror_pattern_of_the_later_form() {
 }
 
 fn body_pattern_block(flag: u8, footer: &str) -> Vec<u8> {
+    body_pattern_block_with(&[flag], [u32::MAX, u32::MAX], footer)
+}
+
+/// A body pattern block whose rosters write `words` after their identifier and whose matrix
+/// index helper follows `flags`.
+fn body_pattern_block_with(flags: &[u8], words: [u32; 2], footer: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
-    for value in [1_u32, 7, u32::MAX, 0, 0] {
+    for value in [1_u32, 7, words[0], 0, 0] {
         bytes.extend(value.to_le_bytes());
     }
-    bytes.push(flag);
+    bytes.extend(flags);
     bytes.extend(declaration("moMatrixIndexHelper_c"));
     bytes.extend(1_u16.to_le_bytes());
     bytes.extend(declaration("suUIntArray"));
     bytes.extend([0; 4 + 4 + 2]);
-    for value in [1_u32, 7, u32::MAX, 0, 0] {
+    for value in [1_u32, 7, words[1], 0, 0] {
         bytes.extend(value.to_le_bytes());
     }
     bytes.push(3);
@@ -537,6 +543,37 @@ fn a_body_pattern_reads_its_matrix_objects_before_the_fixed_block() {
     assert_eq!(block.helper_byte, Some(3));
     assert_eq!(reader.counter, 4);
     assert!(super::super::isclass(&reader, reader.p + block.length, &["suObList"]).unwrap());
+}
+
+#[test]
+fn a_body_pattern_roster_word_can_be_any_u32_and_its_helper_can_follow_u16_0_and_u32_1() {
+    let bytes = body_pattern_block_with(&[0, 0, 1, 0, 0, 0], [0, 0x000c_247c], "suObList");
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let block = super::super::pattern::pattern_body_block(&mut reader, 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(block.length, 228);
+    assert_eq!(block.helper_byte, Some(3));
+    assert_eq!(block.body_ids, Some(vec![V::from(7_u32)]));
+}
+
+#[test]
+fn a_circular_pattern_axis_reference_can_follow_without_its_u16_0() {
+    let read = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+        super::super::pattern::cirpattern_axis_lead(&reader)
+    };
+    assert_eq!(read(&declaration("moLineRef_w")), 0);
+    assert_eq!(
+        read(&[&[0, 0][..], &declaration("moLineRef_w")].concat()),
+        2
+    );
 }
 
 #[test]

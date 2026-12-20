@@ -293,7 +293,9 @@ fn parallel_body_recipe_and_edge_identity_match_serial() {
             )
         };
         let previous = make_state(prev_id, make_body_topo(edge_base), None);
-        let current = make_state(curr_id, make_body_topo(edge_base), Some(prev_id));
+        let mut current_topo = make_body_topo(edge_base);
+        current_topo.edges.retain(|&edge| edge != edge_base);
+        let current = make_state(curr_id, current_topo, Some(prev_id));
         histories.push(crate::test_support::history::history(
             hist_id.clone(),
             0,

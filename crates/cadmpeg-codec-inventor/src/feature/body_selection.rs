@@ -432,7 +432,9 @@ pub(crate) fn project(
             .flatten();
         let qualified_target = operation.is_split_body()
             && source.is_some_and(|source| qualified_split_target(source, &inventory.properties));
-        operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
+        if operation.resolves_bodies(geometry.bodies.len()) {
+            operation.resolve(bodies, &earlier, group.as_deref(), qualified_target);
+        }
     }
     name_bodies(geometry, bodies, inventory);
 }
@@ -504,6 +506,66 @@ pub(crate) fn name_bodies(
         }
         body.name = label.name().map(str::to_owned);
     }
+}
+
+/// The bodies of the carrier that their descriptors place outside the part's
+/// final solid, as one loss naming the count.
+///
+/// A kernel-entity link of the carrier segment names one stored body by its
+/// ASM body key, and its state byte is the body's kind: 0 marks a body of the
+/// final solid and 3 a stored body that is not part of it. Neutral geometry
+/// states no role for a body, so a body that its own faces already state as
+/// open needs no note; a body the geometry holds as a solid does.
+pub(crate) fn bodies_outside_final_solid(
+    geometry: &Topology,
+    links: &[PmDcKernelEntityLink],
+    keys: &[BodyNativeKey],
+    carrier: &ActiveCarrierRecord,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    /// The kind of a stored body that is not part of the final solid.
+    const OUTSIDE_FINAL_SOLID: u8 = 3;
+    let ActiveCarrierRecord::Selected {
+        segment_token,
+        record_ordinal,
+        ..
+    } = carrier
+    else {
+        return None;
+    };
+    let source = format!("B{segment_token}:record:{record_ordinal}");
+    let solid: HashSet<&BodyId> = geometry
+        .bodies
+        .iter()
+        .filter(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+        .map(|body| &body.id)
+        .collect();
+    let mut outside: HashSet<&BodyId> = HashSet::new();
+    for link in links {
+        if link.identity.segment_token.as_str() != segment_token.as_str()
+            || link.header_value != 0
+            || link.state != OUTSIDE_FINAL_SOLID
+            || !link.body.qualified()
+            || link.body.record_ordinal() != Some(*record_ordinal)
+        {
+            continue;
+        }
+        let entity = u64::from(link.entity_id);
+        for key in keys {
+            if key.source_brep.as_deref() == Some(source.as_str())
+                && key.asm_body_key == Some(entity)
+                && solid.contains(&key.body)
+            {
+                outside.insert(&key.body);
+            }
+        }
+    }
+    let count = outside.len();
+    (count > 0).then(|| {
+        crate::loss::InventorLossCode::TopologyBodyOutsideFinalSolid.note(format!(
+            "{count} stored body(ies) state that they are not part of the part's final solid, \
+             and the neutral model keeps them as solid bodies of the model."
+        ))
+    })
 }
 
 pub(crate) fn native_losses(

@@ -10,10 +10,11 @@
 //! occurrence places is written once, with its bodies and the occurrences it
 //! owns, under the abstract `Prototypes` prim, and each placement references
 //! it. A definition that no occurrence places, other than the root, is
-//! written there with no reference. Bodies become geometry prims: tessellations as
-//! `Mesh` prims; for a body with faces and no tessellation, each untrimmed
-//! face on a NURBS surface as a `NurbsPatch` prim and the other faces as one
-//! `Mesh` prim; and wire edges as one `NurbsCurves` prim. A placement whose content is one geometry prim of a
+//! written there with no reference. Definition meshes become `Mesh` prims.
+//! A body's untrimmed faces on NURBS surfaces become `NurbsPatch` prims,
+//! its other faces become a `Mesh` prim, and its wire edges become one
+//! `NurbsCurves` prim. A body display mesh is written as fallback data when
+//! the body has an exact B-rep. A placement whose content is one geometry prim of a
 //! body with no name or the placement's name is written as that prim; a body
 //! of another name keeps its name on its own prim under the placement. Appearances become materials with a
 //! `UsdPreviewSurface` shader and a `MaterialX` surface shader in a `Looks`
@@ -364,8 +365,9 @@ impl Default for Placement<'_> {
 enum Geometry<'ir> {
     /// The exact B-rep of a body.
     Brep(Box<brep_array::BrepPrim>),
+    /// Display data linked to an exact B-rep.
     Mesh(&'ir Tessellation),
-    /// The mesh of faces of a body with no tessellation, and the triangles
+    /// The mesh of faces of a body, and the triangles
     /// of each face.
     Meshed(
         Option<Box<Tessellation>>,
@@ -513,6 +515,10 @@ struct Writer<'ir> {
     bindings: BTreeMap<String, String>,
     /// Faces whose bound material a written prim carries.
     face_bindings: BTreeSet<String>,
+    /// Body display meshes written as B-rep fallback data.
+    written_display_meshes: BTreeSet<String>,
+    /// Body display meshes in arena order.
+    body_tessellations: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>>,
     /// Definitions placed more than once or, other than the root, by nothing,
     /// with their prototype prim names.
     shared: BTreeMap<ProductDefinitionId, String>,
@@ -530,7 +536,7 @@ struct Writer<'ir> {
     target_paths: BTreeMap<String, String>,
     /// Physics schemas and properties of each occurrence and body.
     physics: physics::Plan,
-    /// Meshes the faces of bodies with no tessellation.
+    /// Meshes the faces of bodies.
     tessellator: cadmpeg_tessellate::Tessellator<'ir>,
     /// The display tessellation limits of each body, once computed.
     mesh_options: BTreeMap<BodyId, cadmpeg_tessellate::Options>,
@@ -538,8 +544,6 @@ struct Writer<'ir> {
     index: cadmpeg_ir::index::ModelIndex<'ir>,
     /// The arena position of each region, shell, face, and edge.
     positions: BTreeMap<&'ir str, usize>,
-    /// The tessellations of each body, in arena order.
-    body_tessellations: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>>,
     /// The mesh bodies of each definition that states product structure, in
     /// arena order.
     definition_meshes: BTreeMap<&'ir ProductDefinitionId, Vec<&'ir Tessellation>>,
@@ -732,6 +736,16 @@ impl<'ir> Writer<'ir> {
             occurrences,
             occurrence_bindings,
             face_bindings: BTreeSet::new(),
+            written_display_meshes: BTreeSet::new(),
+            body_tessellations: {
+                let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
+                for mesh in &ir.model.tessellations {
+                    if let Some(body) = mesh.of.body() {
+                        out.entry(body).or_default().push(mesh);
+                    }
+                }
+                out
+            },
             shared,
             owned,
             stack: Vec::new(),
@@ -747,15 +761,6 @@ impl<'ir> Writer<'ir> {
                 index
             },
             positions: positions(ir),
-            body_tessellations: {
-                let mut out: BTreeMap<&'ir BodyId, Vec<&'ir Tessellation>> = BTreeMap::new();
-                for tessellation in &ir.model.tessellations {
-                    if let Some(body) = tessellation.of.body() {
-                        out.entry(body).or_default().push(tessellation);
-                    }
-                }
-                out
-            },
             definition_meshes,
             preformatted_meshes: std::collections::HashMap::with_hasher(
                 cadmpeg_ir::index::FastBuildHasher::default(),
@@ -1453,7 +1458,8 @@ impl<'ir> Writer<'ir> {
             Meshed::Definition { definition, .. } => {
                 !self.definition_meshes.contains_key(definition)
             }
-            Meshed::Display { .. } | Meshed::Presentation { .. } | Meshed::Unresolved => true,
+            Meshed::Display { .. } | Meshed::Presentation { .. } => false,
+            Meshed::Unresolved => true,
         }
     }
 
@@ -1618,6 +1624,11 @@ impl<'ir> Writer<'ir> {
                 self.unwritten.pole_breps.extend(prepared.pole_breps);
                 self.unwritten.unmeshed.extend(prepared.unmeshed);
                 self.unwritten.tessellated_bodies += usize::from(prepared.tessellated);
+                self.written_display_meshes
+                    .extend(prepared.prims.iter().filter_map(|prim| match prim {
+                        Geometry::Mesh(mesh) => Some(mesh.id.to_string()),
+                        _ => None,
+                    }));
                 prepared.prims
             }
             None => Vec::new(),
@@ -2651,6 +2662,21 @@ impl<'ir> Writer<'ir> {
                 self.unwritten.body_physics.join(", ")
             )));
         }
+        for mesh in &self.ir.model.tessellations {
+            match mesh.of {
+                Meshed::Body { .. } if self.written_display_meshes.contains(mesh.id.as_str()) => {}
+                Meshed::Body { .. } | Meshed::Display { .. } | Meshed::Presentation { .. } => {
+                    losses.push(
+                        UsdLossCode::ExportDisplayMeshNotWritten
+                            .note(format!("display mesh '{}' was not written", mesh.id)),
+                    );
+                }
+                Meshed::Unresolved => losses.push(UsdLossCode::ExportMeshRoleUnresolved.note(
+                    format!("mesh '{}' was written with an unresolved role", mesh.id),
+                )),
+                Meshed::Definition { .. } => {}
+            }
+        }
         let unwritten = &self.unwritten;
         let model = &self.ir.model;
         let geometry = &self.ir.geometry;
@@ -2699,7 +2725,7 @@ impl<'ir> Writer<'ir> {
         }
         if !unwritten.unmeshed.is_empty() {
             losses.push(UsdLossCode::ExportFaceNotWritten.note(format!(
-                "{} faces of bodies with no tessellation do not mesh and were not written: {}",
+                "{} faces do not mesh and were not written: {}",
                 unwritten.unmeshed.len(),
                 unwritten.unmeshed.join("; ")
             )));
