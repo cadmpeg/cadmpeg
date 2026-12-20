@@ -123,6 +123,9 @@ pub(crate) struct UfrxParsedPrefix {
     pub(crate) original_file_name: String,
     pub(crate) caption: String,
     pub(crate) representation: Option<UfrxRepresentationRecord>,
+    /// The active design-view name of a schema that stores no design-view
+    /// list beside it.
+    pub(crate) legacy_active_design_view: Option<String>,
     pub(crate) model_states: Vec<UfrxModelStateRecord>,
     pub(crate) levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
     pub(crate) external_references: Vec<ExternalReferenceRecord>,
@@ -314,6 +317,8 @@ struct UfrxRecordWire {
     original_file_name: Option<String>,
     caption: Option<String>,
     representation: Option<UfrxRepresentationRecord>,
+    #[serde(default, deserialize_with = "deserialize_legacy_active_design_view")]
+    legacy_active_design_view: Option<String>,
     model_state_count: u64,
     #[serde(default)]
     levels_of_detail: Vec<UfrxLevelOfDetailRecord>,
@@ -335,6 +340,8 @@ struct UfrxRecordView<'a> {
     original_file_name: Option<&'a str>,
     caption: Option<&'a str>,
     representation: Option<&'a UfrxRepresentationRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_active_design_view: Option<&'a str>,
     model_state_count: u64,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     levels_of_detail: &'a [UfrxLevelOfDetailRecord],
@@ -360,6 +367,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                 original_file_name: None,
                 caption: None,
                 representation: None,
+                legacy_active_design_view: None,
                 model_state_count: 0,
                 levels_of_detail: &[],
                 reference_count: 0,
@@ -378,6 +386,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                     original_file_name,
                     caption,
                     representation,
+                    legacy_active_design_view,
                     model_states,
                     levels_of_detail,
                     external_references,
@@ -395,6 +404,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                     original_file_name: Some(original_file_name),
                     caption: Some(caption),
                     representation: representation.as_ref(),
+                    legacy_active_design_view: legacy_active_design_view.as_deref(),
                     model_state_count: cadmpeg_core::decode::u64_from_index(model_states.len()),
                     levels_of_detail,
                     reference_count: cadmpeg_core::decode::u64_from_index(
@@ -426,6 +436,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                 original_file_name: None,
                 caption: None,
                 representation: None,
+                legacy_active_design_view: None,
                 model_state_count: 0,
                 levels_of_detail: &[],
                 reference_count: 0,
@@ -448,6 +459,7 @@ impl<'a> TryFrom<&'a UfrxRecord> for UfrxRecordView<'a> {
                 original_file_name: None,
                 caption: None,
                 representation: None,
+                legacy_active_design_view: None,
                 model_state_count: 0,
                 levels_of_detail: &[],
                 reference_count: 0,
@@ -534,6 +546,7 @@ impl UfrxRecordWire {
                         .caption
                         .ok_or_else(|| "parsed UFRxDoc requires caption".to_owned())?,
                     representation: wire.representation,
+                    legacy_active_design_view: wire.legacy_active_design_view,
                     model_states,
                     levels_of_detail: wire.levels_of_detail,
                     external_references,
@@ -595,6 +608,10 @@ pub(crate) struct ExternalReferenceRecord {
     pub(crate) occurrence_count: u32,
     version: u32,
     flags: u32,
+    /// The family-table row of a reference entry that names a family member.
+    member_row: Option<String>,
+    /// The u32 trailer that follows the family-table row of a member entry.
+    member_value: Option<u32>,
 }
 
 impl Serialize for ExternalReferenceRecord {
@@ -626,6 +643,12 @@ impl Serialize for ExternalReferenceRecord {
         fields.serialize_field("occurrence_count", &self.occurrence_count)?;
         fields.serialize_field("version", &self.version)?;
         fields.serialize_field("flags", &self.flags)?;
+        if let Some(member_row) = &self.member_row {
+            fields.serialize_field("member_row", member_row)?;
+        }
+        if let Some(member_value) = &self.member_value {
+            fields.serialize_field("member_value", member_value)?;
+        }
         fields.end()
     }
 }
@@ -651,6 +674,18 @@ pub(crate) struct ExternalReferenceRecordWire {
     pub(crate) occurrence_count: u32,
     pub(crate) version: u32,
     pub(crate) flags: u32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_row"
+    )]
+    pub(crate) member_row: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_value"
+    )]
+    pub(crate) member_value: Option<u32>,
 }
 
 impl TryFrom<ExternalReferenceRecordWire> for ExternalReferenceRecord {
@@ -699,6 +734,8 @@ impl TryFrom<ExternalReferenceRecordWire> for ExternalReferenceRecord {
             occurrence_count: wire.occurrence_count,
             version: wire.version,
             flags: wire.flags,
+            member_row: wire.member_row.filter(|row| !row.is_empty()),
+            member_value: wire.member_value,
         })
     }
 }
@@ -715,6 +752,13 @@ enum ExternalReferenceIdentity {
 impl ExternalReferenceRecord {
     pub(crate) fn id(&self) -> &String {
         &self.id
+    }
+
+    pub(crate) fn path(&self) -> &str {
+        match &self.identity {
+            ExternalReferenceIdentity::Path { path, .. } => path.as_str(),
+            ExternalReferenceIdentity::DocumentId(_) => "",
+        }
     }
 
     pub(crate) fn ordinal(&self) -> u32 {
@@ -995,9 +1039,14 @@ impl Serialize for UfrxRecord {
     }
 }
 impl UfrxRecord {
-    pub(crate) fn representation(&self) -> Option<&UfrxRepresentationRecord> {
+    /// The active design-view name: the schema-15 list entry that the header
+    /// names, or the name that a schema without a design-view list stores.
+    pub(crate) fn active_design_view(&self) -> Option<&str> {
         match self {
-            Self::ParsedPrefix(payload) => payload.representation.as_ref(),
+            Self::ParsedPrefix(payload) => match &payload.representation {
+                Some(representation) => Some(representation.active_design_view.as_str()),
+                None => payload.legacy_active_design_view.as_deref(),
+            },
             _ => None,
         }
     }
@@ -1231,6 +1280,7 @@ mod tests {
             original_file_name: "part.ipt".into(),
             caption: "part".into(),
             representation: None,
+            legacy_active_design_view: None,
             levels_of_detail: vec![],
             model_states: vec![],
             external_references: vec![],
@@ -1484,6 +1534,7 @@ mod tests {
             original_file_name: "part.ipt".into(),
             caption: "part".into(),
             representation: None,
+            legacy_active_design_view: None,
             levels_of_detail: vec![],
             model_states: vec![UfrxModelStateRecord::try_from(UfrxModelStateRecordWire {
                 id: "inventor:ufrx:model-state#0".into(),
@@ -1585,6 +1636,13 @@ mod tests {
 
 // Each optional key below names itself in whatever it refuses.
 cadmpeg_core::named_optional_field!(deserialize_document_id, String, "document_id");
+cadmpeg_core::named_optional_field!(
+    deserialize_legacy_active_design_view,
+    String,
+    "legacy_active_design_view"
+);
+cadmpeg_core::named_optional_field!(deserialize_member_row, String, "member_row");
+cadmpeg_core::named_optional_field!(deserialize_member_value, u32, "member_value");
 cadmpeg_core::named_optional_field!(deserialize_nested_state, [u16; 2], "nested_state");
 cadmpeg_core::named_optional_field!(
     deserialize_nested_level_of_detail,

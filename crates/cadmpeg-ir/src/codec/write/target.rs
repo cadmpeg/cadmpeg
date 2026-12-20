@@ -547,6 +547,9 @@ impl TargetDomain for DialectFree {
     }
 }
 
+#[doc(hidden)]
+pub use cadmpeg_core::target::TargetCatalogError as __TargetCatalogError;
+
 /// A native format resolves every request against this complete catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Catalog {
@@ -559,18 +562,23 @@ impl Catalog {
     /// Builds a native target domain whose optional default indexes one of
     /// `targets`. An `Inherit` request that inherits no row resolves to the
     /// default, or to the newest (last) row when there is none.
-    #[must_use]
-    pub const fn new(targets: &'static [TargetDescriptor], default: Option<usize>) -> Self {
-        let rows = TargetCatalog::new(targets, default);
+    pub const fn try_new(
+        targets: &'static [TargetDescriptor],
+        default: Option<usize>,
+    ) -> Result<Self, cadmpeg_core::target::TargetCatalogError> {
+        let rows = match TargetCatalog::try_new(targets, default) {
+            Ok(rows) => rows,
+            Err(error) => return Err(error),
+        };
         let index = match default {
             Some(index) => index,
             None => targets.len() - 1,
         };
-        Self {
+        Ok(Self {
             rows,
             fallback: (index, &targets[index]),
             replay_rows: &[],
-        }
+        })
     }
 
     /// Declares dialects the encoder reaches only by replaying a source of
@@ -687,5 +695,29 @@ fn resolve_write_request<'a>(
         replay_rows,
     })
 }
+/// Build a checked native [`Catalog`] during compilation.
+#[macro_export]
+macro_rules! write_catalog {
+    ($targets:expr, $default:expr $(,)?) => {{
+        const WRITE_CATALOG: $crate::codec::write::target::Catalog =
+            match $crate::codec::write::target::Catalog::try_new($targets, $default) {
+                Ok(catalog) => catalog,
+                Err($crate::codec::write::target::__TargetCatalogError::Empty) => {
+                    panic!("use TargetCatalog::empty for a dialect-free format")
+                }
+                Err($crate::codec::write::target::__TargetCatalogError::MixedNamespaces) => {
+                    panic!("target catalog rows must share a namespace")
+                }
+                Err($crate::codec::write::target::__TargetCatalogError::DuplicateSpelling) => {
+                    panic!("target catalog spellings must select one row")
+                }
+                Err($crate::codec::write::target::__TargetCatalogError::DefaultOutOfBounds) => {
+                    panic!("target catalog default is out of bounds")
+                }
+            };
+        WRITE_CATALOG
+    }};
+}
+
 #[cfg(test)]
 mod tests;

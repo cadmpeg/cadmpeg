@@ -338,7 +338,7 @@ fn registered_face_rejects_truncated_headers_and_mismatched_recipe_fields() {
             2 => {
                 fixture.bytes[55..59].copy_from_slice(&24u32.to_le_bytes());
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(decode(&fixture, &metadata_for(&fixture), None).is_empty());
     }

@@ -207,6 +207,71 @@ fn the_golden_fixture_is_the_synthetic_assembly() {
     assert_eq!(fixture, build_asm());
 }
 
+/// Replace the first `from` in `bytes` with `to` (any lengths).
+fn replace_bytes(bytes: &mut Vec<u8>, from: &[u8], to: &[u8]) {
+    let at = bytes
+        .windows(from.len())
+        .position(|window| window == from)
+        .expect("pattern in the component table");
+    bytes.splice(at..at + from.len(), to.iter().copied());
+}
+
+/// Each placed occurrence of the root: its child model name and affine rows.
+fn placements(result: &EditableDecodeResult) -> Vec<(Option<String>, [[f64; 4]; 3])> {
+    let model = &result.ir().model;
+    let root = model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .expect("root definition");
+    root.occurrences
+        .iter()
+        .map(|id| {
+            let occurrence = model
+                .occurrences
+                .iter()
+                .find(|occurrence| &occurrence.id == id)
+                .expect("owned occurrence");
+            let prototype = model
+                .product_definitions
+                .iter()
+                .find(|definition| definition.id == occurrence.prototype)
+                .expect("prototype");
+            let child = match &prototype.storage {
+                Storage::External(document) => document
+                    .object
+                    .as_ref()
+                    .map(|name| name.as_str().to_owned()),
+                other => panic!("external prototype: {other:?}"),
+            };
+            (
+                child,
+                occurrence.transform.expect("placed frame").affine_rows(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn saved_rows_without_tha_ref_or_element_repeat_place_the_same_components() {
+    // The saved form: no named `tha_ref`, no null reference in positional
+    // rows, and the element repeat on a positional row instead of the first.
+    let mut saved = members_table();
+    replace_bytes(&mut saved, b"\xe0\x00tha_ref\0\xe1", b"");
+    replace_bytes(&mut saved, b"\xf1\xf7\x44\xe3", b"\xe3");
+    replace_bytes(&mut saved, b"BRACKET\0BRACKET\0\xe1", b"BRACKET\0BRACKET\0");
+    replace_bytes(&mut saved, b"BRACKET\0BRACKET\0\xe1", b"BRACKET\0BRACKET\0");
+    replace_bytes(
+        &mut saved,
+        b"\x2f\x79\x80\x18\xe3",
+        b"\x2f\x79\x80\x18\xf1\xf7\x44\xe3",
+    );
+    let saved = decode(build_asm_with(saved));
+    assert_eq!(saved.ir().model.occurrences.len(), 3);
+    assert!(loss_messages(&saved, CreoLossCode::AssemblyMemberTableIncomplete).is_empty());
+    assert_eq!(placements(&saved), placements(&decode(build_asm())));
+}
+
 fn replace_once(bytes: &mut [u8], from: &[u8], to: &[u8]) {
     assert_eq!(from.len(), to.len());
     let at = bytes

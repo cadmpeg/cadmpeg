@@ -488,6 +488,7 @@ fn external_reference(path: &str) -> InventorExternalReference {
         occurrence_count: 1,
         version: 0,
         flags: 0,
+        member: None,
     }
 }
 
@@ -915,6 +916,7 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
         original_file_name: "part.ipt".into(),
         caption: "part".into(),
         extended_lod_table_entries: 0,
+        legacy_active_design_view: None,
         representation: Some(UfrxRepresentationState {
             prefix: 0,
             design_views: Some(Vec::new()),
@@ -944,6 +946,7 @@ fn decode_ufrx(edit: impl FnOnce(&mut UfrxDocument<'_>)) -> Decoded {
             occurrence_count: 1,
             version: 0,
             flags: 0,
+            member: None,
         }],
         embedded_references: vec![InventorEmbeddedReference {
             value_0: 0,

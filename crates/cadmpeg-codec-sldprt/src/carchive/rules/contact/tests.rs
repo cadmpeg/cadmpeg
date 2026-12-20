@@ -51,3 +51,28 @@ fn a_curve_contact_value_block_ends_at_the_next_object() {
     let reader = reader_over(&ctx, &bytes);
     assert_eq!(super::curve_contact_block_end(&reader), Some(end));
 }
+
+#[test]
+fn a_long_face_selection_tail_is_found_by_its_zero_bytes_and_minus_12345_run() {
+    let tail = |zeros: usize| {
+        let mut bytes = vec![0; zeros];
+        put_u32(&mut bytes, 0x65);
+        put_u32(&mut bytes, 0);
+        put_u32(&mut bytes, u32::MAX);
+        put_u32(&mut bytes, 0);
+        for _ in 0..3 {
+            put_u32(&mut bytes, 0xffff_cfc7);
+        }
+        bytes.extend_from_slice(&[0; 24]);
+        bytes
+    };
+    let follows = |bytes: &[u8]| {
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        super::selection_tail_follows(&reader_over(&ctx, bytes))
+    };
+    assert!(follows(&tail(10)));
+    assert!(!follows(&tail(8)));
+    assert!(!follows(&[0; 64]));
+}

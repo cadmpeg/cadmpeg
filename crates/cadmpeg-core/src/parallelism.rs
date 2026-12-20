@@ -38,6 +38,13 @@ pub fn join_pool<F: Fn() + Sync, R>(helpers: usize, task: &F, caller: impl FnOnc
     WorkerPool::global().join(helpers, task, caller)
 }
 
+/// Returns the number of idle helper permits currently available in the
+/// process's worker pool.
+#[must_use]
+pub fn available_helpers() -> usize {
+    WorkerPool::global().free_workers()
+}
+
 type IdleCleanups = Mutex<Vec<fn()>>;
 
 static WORKER_IDLE_CLEANUPS: OnceLock<IdleCleanups> = OnceLock::new();
@@ -55,6 +62,7 @@ pub fn register_worker_idle_cleanup(hook: fn()) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn run_worker_idle_cleanups() {
     let Some(hooks) = WORKER_IDLE_CLEANUPS.get() else {
         return;
@@ -176,6 +184,7 @@ impl Schedule {
 
 /// The stack of a worker thread: that of a main thread, so that a worker
 /// runs what the calling thread runs.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) const WORKER_STACK_BYTES: usize = 8 << 20;
 
 /// Bounds on the results [`stream`] holds before its consumer takes them.

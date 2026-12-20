@@ -70,6 +70,22 @@ fn reference_version(word: u32) -> bool {
     (REFERENCE_VERSION_MIN..=REFERENCE_VERSION_MAX).contains(&word) && word.is_multiple_of(100)
 }
 
+/// The zero bytes a reference's trailer writes before its version.
+const TRAILER_LEAD: usize = 8;
+/// The shorter zero runs that can stand before the trailer's version in place of those bytes.
+const SHORT_TRAILER_LEADS: [usize; 2] = [2, 4];
+
+/// The zero bytes of a reference's trailer at the reader's position: eight, or two or four when
+/// the version and four zero bytes follow them.
+fn trailer_lead(r: &Reader<'_>) -> Option<usize> {
+    if r.zeros(r.p, TRAILER_LEAD) {
+        return Some(TRAILER_LEAD);
+    }
+    SHORT_TRAILER_LEADS
+        .into_iter()
+        .find(|&z| r.zeros(r.p, z) && super::feature::isver(r, r.p + z) && r.zeros(r.p + z + 4, 4))
+}
+
 /// The zero bytes a reference can write between its trailer and its version.
 pub(crate) const VERSION_GAPS: [usize; 3] = [2, 4, 6];
 /// The zero bytes a reference can write between its trailer and its version besides those gaps.
@@ -91,6 +107,45 @@ const WORDED_FACE_TAIL: usize = 6;
 /// The zero bytes after the trailer of an edge reference whose last hop
 /// is followed by that word or by u32 `1`.
 const WORDED_EDGE_TAIL: usize = 4;
+/// The most zero bytes between the last word of a reference's tail and the face GUID that follows
+/// it: the four optional zero bytes, the u16 `0` that opens the GUID's `CString` and fourteen
+/// further zero bytes (§2.3).
+const GUID_LEAD: usize = 20;
+/// The class that writes the GUID of each of its faces itself.
+const MARK_RECORD: &str = "moPMarkRecord_c";
+/// The UTF-16 code units of a GUID: eight, four, four, four and twelve
+/// hexadecimal digits, separated by hyphens.
+const GUID_UNITS: usize = 36;
+/// The code units of a GUID that hold a hyphen.
+const GUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
+
+/// Whether the Unicode `CString` at `at` holds a GUID.
+fn guid_at(r: &Reader<'_>, at: usize) -> bool {
+    if !r.eq(at, &[0xff, 0xfe, 0xff]) {
+        return false;
+    }
+    let mut start = at + 4;
+    let mut n = usize::from(r.slice(at + 3, 1).first().copied().unwrap_or(0));
+    if n == 0xff {
+        n = usize::from(r.pu16(at + 4).unwrap_or(0));
+        start = at + 6;
+    }
+    if n != GUID_UNITS {
+        return false;
+    }
+    (0..GUID_UNITS).all(|i| {
+        let Ok(unit) = r.pu16(start + 2 * i) else {
+            return false;
+        };
+        if GUID_HYPHENS.contains(&i) {
+            unit == u16::from(b'-')
+        } else {
+            u8::try_from(unit)
+                .ok()
+                .is_some_and(|byte| char::from(byte).is_ascii_hexdigit())
+        }
+    })
+}
 
 /// `moFaceRef_c`, `moEdgeRef_c`, `moLoopRef_c`, `moSilhEdgeRef_c`,
 /// `moSilhVertexRef_c` (`ref`).
@@ -225,7 +280,7 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         r.skip(4 + LAST_HOP_SEPARATOR.len());
         separated = true;
     }
-    if !r.zeros(r.p, 8) {
+    let Some(lead) = trailer_lead(r) else {
         // Below 10000 the entries end with four zero bytes; the structure after the reference
         // can begin with four more, which the eight-byte read above takes in.
         if !face && before_named_string(r) && r.zeros(r.p, 4) {
@@ -237,8 +292,8 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("cnt", V::from(cnt)), ("guid", V::None)]));
         }
         return Err(bad("trailer zeros"));
-    }
-    r.skip(8);
+    };
+    r.skip(lead);
     if let Some(gap) = VERSION_GAPS
         .into_iter()
         .chain([REFERENCE_LONG_VERSION_GAP])
@@ -273,10 +328,18 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         }
     }
     let mut guid = V::None;
-    if r.st.part.config && r.st.face && r.zeros(r.p, 2) && r.eq(r.p + 2, &[0xff, 0xfe, 0xff]) {
-        // In a configuration's in-context reference: u16 `0` and the face's GUID.
-        r.skip(2);
-        guid = V::from(r.cstring()?);
+    if r.st.face && !r.open.iter().any(|(class, _)| &**class == MARK_RECORD) {
+        // The face's GUID stands behind the tail bytes this reference wrote, its version among
+        // them. A mark record writes the GUID of each of its faces itself.
+        if let Some(z) = (0..=GUID_LEAD)
+            .step_by(2)
+            .find(|&z| r.zeros(r.p, z) && guid_at(r, r.p + z))
+        {
+            // The lead bytes are zero, so no object stands in them and the walk passes over
+            // nothing.
+            r.skip(z);
+            guid = V::from(r.cstring()?);
+        }
     }
     Ok(V::map([("cnt", V::from(cnt)), ("guid", guid)]))
 }
@@ -461,6 +524,9 @@ pub(crate) fn pmark_guid_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>,
         .then_some((refs, q + PMARK_GUID_REFS_TAIL))
 }
 
+/// How far the words of a derived feature reference's feature can run before its `moFR_c`.
+const DERIVED_FIELDS_REACH: usize = 256;
+
 /// `moDerivedFeatRef_w`: a feature of the source part of a derived part, its `moFR_c`, a u32 and
 /// the feature's data object.
 pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
@@ -468,9 +534,19 @@ pub(crate) fn derivedfeatref(r: &mut Reader<'_>) -> Res<V> {
     if r.ffs(r.p, 4) && isclass(r, r.p + 4, &["moFR_c"])? {
         // i32 `-1` after the feature's component.
         r.skip(4);
+    } else if let Some(at) = (r.p..r.p + DERIVED_FIELDS_REACH)
+        .find(|&q| r.ffs(q, 4) && isclass(r, q + 4, &["moFR_c"]).unwrap_or(false))
+        .filter(|&at| !(r.p..at).any(|q| objat(r, q)))
+    {
+        // The feature's words and handle block, which end with i32 `-1`, before its `moFR_c`.
+        r.p = at + 4;
     }
     let fr = r.ptr(Some(&["moFR_c"]))?;
     let word = r.u32()?;
+    if r.zeros(r.p, 2) && objat(r, r.p + 2) {
+        // u16 `0` before the feature's data object.
+        r.skip(2);
+    }
     let data = r.ptr(None)?;
     Ok(V::map([
         ("feature", V::from(feature)),

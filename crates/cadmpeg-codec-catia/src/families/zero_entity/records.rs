@@ -2694,7 +2694,7 @@ mod tests {
             ),
             0xd6 => (&[0.0, 0.5, 1.0], &[3, 2, 3], 5, false),
             0xe8 => (&[0.0, 0.25, 0.5, 0.75, 1.0], &[4, 1, 1, 1, 4], 7, false),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         };
         let knot_start = 67;
         for (index, knot) in knots.iter().enumerate() {
@@ -2839,7 +2839,7 @@ mod tests {
                 0x9f => 131,
                 0xd6 => 91,
                 0xe8 => 107,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             };
             let mut malformed = bytes;
             malformed[multiplicity_start + 1] ^= 1;

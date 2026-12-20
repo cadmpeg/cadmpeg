@@ -242,7 +242,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                 &mut single_hole.geometry.surfaces[1].geometry
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let origin = cylinder_surface.origin();
             let axis = cylinder_surface.frame().axis().as_raw();
@@ -277,7 +277,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                 &mut opposite_axis.geometry.surfaces[1].geometry
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let origin = cylinder_surface.origin();
             let ref_direction = cylinder_surface.frame().reference().as_raw();
@@ -300,7 +300,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
                     &mut curve.geometry
                 else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 let center = circle_curve.center().get();
                 let ref_direction = circle_curve.frame().reference().as_raw();
@@ -335,7 +335,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                 &mut different_radii.geometry.surfaces[1].geometry
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let origin = cylinder_surface.origin();
             let axis = cylinder_surface.frame().axis().as_raw();
@@ -358,7 +358,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
                     &mut curve.geometry
                 else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 let center = circle_curve.center().get();
                 let axis = circle_curve.frame().axis().as_raw();
@@ -418,7 +418,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
                 &mut invalid_boundary.geometry.curves[0].geometry
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let center = circle_curve.center().get();
             let axis = circle_curve.frame().axis().as_raw();
@@ -440,7 +440,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
                 &mut coincident_boundaries.geometry.curves[1].geometry
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let center = circle_curve.center().get();
             let axis = circle_curve.frame().axis().as_raw();
@@ -463,7 +463,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                 &mut nonparallel.geometry.surfaces[1].geometry
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let origin = cylinder_surface.origin();
             let ref_direction = cylinder_surface.frame().reference().as_raw();
@@ -542,7 +542,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
             let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                 &mut distinct.geometry.surfaces[1].geometry
             else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             let origin = cylinder_surface.origin();
             let axis = cylinder_surface.frame().axis().as_raw();
@@ -565,7 +565,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 let CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle_curve)) =
                     &mut curve.geometry
                 else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 let center = circle_curve.center().get();
                 let axis = circle_curve.frame().axis().as_raw();
@@ -817,7 +817,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                         .expect("required invariant")
                         .geometry
                 else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 let center = circle_curve.center().get();
                 let axis = circle_curve.frame().axis().as_raw();
@@ -842,7 +842,7 @@ fn nx_hole_geometry_projection_requires_complete_through_bore_partitions() {
                 let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) =
                     &mut mismatched.geometry.surfaces[1].geometry
                 else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 let origin = cylinder_surface.origin();
                 let axis = cylinder_surface.frame().axis().as_raw();

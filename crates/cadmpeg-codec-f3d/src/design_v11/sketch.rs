@@ -146,7 +146,7 @@ pub(super) fn outside(
                 placement: None,
                 component: None,
                 driven_by: None,
-                native_ref: None,
+                native_ref: native.and_then(|id| native_record_id(id.to_owned())),
             },
         };
         let native = member
@@ -860,9 +860,14 @@ fn restate(
                 constraint.id
             )));
         }
-        let companion = matches!(relation, SketchRelation::Radial { .. })
-            .then(|| relations::companion(&constraint.definition, &points))
-            .flatten();
+        let companion = relations::offset_companion(&constraint.definition, &relation)
+            .map(|relation| ("/opposite-offset", relation))
+            .or_else(|| {
+                matches!(relation, SketchRelation::Radial { .. })
+                    .then(|| relations::companion(&constraint.definition, &points))
+                    .flatten()
+                    .map(|relation| ("/equal", relation))
+            });
         out.constraints.push(SketchConstraint {
             id: constraint.id.clone(),
             sketch: record.id.clone(),
@@ -873,11 +878,11 @@ fn restate(
             source_settings: NativeOptions::new(),
             native_ref: constraint.native_ref.clone().and_then(native_record_id),
         });
-        if let Some(relation) = companion {
+        if let Some((tail, relation)) = companion {
             out.constraints.push(SketchConstraint {
                 id: SketchConstraintId::from(
                     Identity::from(constraint.id.clone())
-                        .with_key_tail(&IdentityKeyTail::percent_encode("/equal")),
+                        .with_key_tail(&IdentityKeyTail::percent_encode(tail)),
                 ),
                 sketch: record.id.clone(),
                 relation,
@@ -911,6 +916,7 @@ fn restate(
             mode: None,
             resolved_in: BTreeMap::new(),
         })),
+        origin: record.origin,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

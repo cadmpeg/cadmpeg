@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
@@ -11,10 +12,71 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
 use crate::feature::history_bodies::{HeldBody, Role};
+use crate::feature::history_states::{Binding, FeatureHistoryState};
 use crate::feature::result::FeatureResult;
 use crate::loss::InventorLossCode;
 
 use super::Reads;
+
+/// Bound history rows and the ASM keys of the current bodies.
+#[derive(Copy, Clone)]
+pub(crate) struct ResultKeys<'a> {
+    /// Feature history states.
+    pub(crate) history: &'a [FeatureHistoryState],
+    /// ASM body keys of the current model.
+    pub(crate) body_keys: &'a [BodyNativeKey],
+    /// The part-solid key when the part has one part solid, and `None` when
+    /// it has none or more than one. A part solid is a kernel-entity link of
+    /// state 0 for the active carrier.
+    pub(crate) sole_part_key: Option<u64>,
+}
+
+/// Design-feature ids whose bound history state records one `result_key`.
+fn stated_result_keys<'a>(ir: &'a CadIr, history: &[FeatureHistoryState]) -> HashMap<&'a str, u64> {
+    let mut rows: HashMap<&str, Vec<Option<u64>>> = HashMap::new();
+    for row in history {
+        if row.binding != Binding::Bound {
+            continue;
+        }
+        rows.entry(row.feature.as_str())
+            .or_default()
+            .push(row.result_key.and_then(|key| u64::try_from(key).ok()));
+    }
+    let mut stated = HashMap::new();
+    for feature in &ir.design.features {
+        let Some(native) = feature.native_ref.as_ref() else {
+            continue;
+        };
+        let Some(keys) = rows.get(native.as_str()) else {
+            continue;
+        };
+        let Some(key) = keys.iter().flatten().next().copied() else {
+            continue;
+        };
+        if keys.iter().all(|candidate| *candidate == Some(key)) {
+            stated.insert(feature.id.as_str(), key);
+        }
+    }
+    stated
+}
+
+/// Current bodies that carry one ASM body key.
+fn sole_asm_keys(body_keys: &[BodyNativeKey]) -> HashMap<&str, u64> {
+    let mut grouped: HashMap<&str, BTreeSet<u64>> = HashMap::new();
+    for record in body_keys {
+        if let Some(key) = record.asm_body_key {
+            grouped.entry(record.body.as_str()).or_default().insert(key);
+        }
+    }
+    grouped
+        .into_iter()
+        .filter_map(|(body, keys)| {
+            let mut keys = keys.into_iter();
+            let key = keys.next()?;
+            keys.next().is_none().then_some((body, key))
+        })
+        .collect()
+}
 
 /// Report read output bodies that no design record states.
 pub(crate) fn charge(
@@ -23,6 +85,7 @@ pub(crate) fn charge(
     results: &[FeatureResult],
     bodies: &HashMap<String, BodyId>,
     held_bodies: &[HeldBody],
+    keys: ResultKeys<'_>,
     losses: &mut Vec<LossNote>,
 ) {
     let mut produced = HashSet::new();
@@ -40,22 +103,28 @@ pub(crate) fn charge(
             for body in &content.delta.records.bodies {
                 produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
             }
-            if held_bodies
-                .iter()
-                .any(|body| body.role == Role::Result && &body.feature == feature)
-            {
-                let Ok(state) = ir.resolved_evaluation_state(
-                    &evaluation.id,
-                    &cadmpeg_core::decode::ResourceLimits::default(),
-                ) else {
-                    continue;
-                };
+        }
+    }
+    super::for_each_resolved_evaluation(
+        ir,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        |index, result| {
+            let Ok(state) = result else {
+                return;
+            };
+            let evaluation = &ir.design.evaluations[index];
+            let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of else {
+                return;
+            };
+            if held_bodies.iter().any(|body| {
+                matches!(body.role, Role::Result | Role::LinkedResult) && &body.feature == feature
+            }) {
                 for body in &state.records().bodies {
                     produced.insert((body.id.as_str().to_owned(), feature.as_str().to_owned()));
                 }
             }
-        }
-    }
+        },
+    );
     for scope in &ir.design.scopes {
         for state in &scope.current {
             if let Position::After(Member::Feature(feature)) = &state.at {
@@ -65,6 +134,8 @@ pub(crate) fn charge(
             }
         }
     }
+    let stated = stated_result_keys(ir, keys.history);
+    let sole_keys = sole_asm_keys(keys.body_keys);
     let features = ir
         .design
         .features
@@ -147,8 +218,16 @@ pub(crate) fn charge(
             .iter()
             .filter_map(|wrapper| bodies.get(wrapper.as_str()))
             .filter(|body| {
+                let history_key = stated.get(id.as_str());
+                let body_key = sole_keys.get(body.as_str());
+                let identified = history_key.is_some_and(|key| body_key == Some(key))
+                    || (history_key.is_none()
+                        && keys
+                            .sole_part_key
+                            .is_some_and(|part| body_key == Some(&part)));
                 !stored.contains(body)
                     && !produced.contains(&(body.as_str().to_owned(), id.as_str().to_owned()))
+                    && !identified
             })
             .map(ToString::to_string)
             .collect::<BTreeSet<_>>();

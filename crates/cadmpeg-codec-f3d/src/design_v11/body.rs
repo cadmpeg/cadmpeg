@@ -493,6 +493,9 @@ pub(super) struct Inputs<'a> {
 pub(super) struct Projected {
     pub(super) marks: Vec<Mark>,
     pub(super) incomplete: BTreeSet<FeatureId>,
+    /// Features whose operation states some operand fields in native terms
+    /// alone; a later pick resolution can state them.
+    pub(super) native: BTreeSet<FeatureId>,
     /// Move Face / Offset Faces features whose `faces` picks carry ASM face
     /// slots directly from history binding.
     pub(super) bound_move_faces: BTreeSet<FeatureId>,
@@ -517,6 +520,7 @@ pub(super) fn project(
     } = inputs;
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
+    let mut native = BTreeSet::new();
     let mut bound_move_faces = BTreeSet::new();
     let mut by_id = HashMap::new();
     for scope in scopes {
@@ -587,7 +591,7 @@ pub(super) fn project(
             marks.extend(selected.marks.into_iter().chain(marked).map(mark));
             losses.append(&mut source.assumed);
             if !selected.native.is_empty() {
-                incomplete.insert(feature.id.clone());
+                native.insert(feature.id.clone());
                 losses.push(F3dLossCode::FeatureDesignOperandNative.note(format!(
                     "feature {}: the design operation states all or part of {} in the terms of the source alone.",
                     feature.id,
@@ -681,6 +685,7 @@ pub(super) fn project(
     Ok(Projected {
         marks,
         incomplete,
+        native,
         bound_move_faces,
     })
 }

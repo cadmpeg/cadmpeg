@@ -467,6 +467,247 @@ impl ComponentInstanceRecord {
     }
 }
 
+/// The hexadecimal text of a record type identifier.
+fn hex_type_id(type_id: &[u8; 16]) -> String {
+    let mut output = String::with_capacity(32);
+    for byte in type_id {
+        crate::decode::push_hex(&mut output, *byte);
+    }
+    output
+}
+
+/// One `AmDc` assembly constraint or joint node record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AssemblyConstraintRecord {
+    pub(crate) id: String,
+    pub(crate) segment_token: String,
+    pub(crate) record_ordinal: u32,
+    pub(crate) type_id: String,
+    pub(crate) header_value: u32,
+    pub(crate) header_id: u16,
+    pub(crate) label_reference: u32,
+    pub(crate) flags: u32,
+    pub(crate) owner_reference: u32,
+    pub(crate) index: u32,
+    pub(crate) invariant: u32,
+    pub(crate) group_reference: u32,
+    /// The kind byte of the node.
+    pub(crate) kind: u8,
+    pub(crate) sides: Vec<AssemblyConstraintSideRecord>,
+    pub(crate) holders: Vec<AssemblyConstraintHolderRecord>,
+    pub(crate) status: u8,
+    /// The number of the node's default name.
+    pub(crate) number: u32,
+    pub(crate) bits: u32,
+    pub(crate) suppressed: bool,
+    pub(crate) suffix_len: u64,
+    pub(crate) suffix_sha256: String,
+}
+
+impl AssemblyConstraintRecord {
+    pub(crate) fn from_node(
+        ctx: &DecodeContext<'_>,
+        node: &crate::assembly::constraints::ConstraintNode<'_>,
+    ) -> Result<Self, CodecError> {
+        ctx.charge_entities(1, "admit Inventor native assembly constraint")?;
+        Ok(Self {
+            id: format!(
+                "inventor:assembly:constraint#{}-{}",
+                node.segment_token, node.record_ordinal
+            ),
+            segment_token: node.segment_token.clone(),
+            record_ordinal: node.record_ordinal,
+            type_id: hex_type_id(&node.type_id),
+            header_value: node.header_value,
+            header_id: node.header_id,
+            label_reference: node.label_reference,
+            flags: node.flags,
+            owner_reference: node.owner_reference,
+            index: node.index,
+            invariant: node.invariant,
+            group_reference: node.group_reference,
+            kind: node.kind,
+            sides: node.sides.iter().map(Self::from_side).collect(),
+            holders: node.holders.iter().map(Self::from_holder).collect(),
+            status: node.status,
+            number: node.number,
+            bits: node.bits,
+            suppressed: node.suppressed(),
+            suffix_len: cadmpeg_core::decode::u64_from_index(node.suffix.window().len()),
+            suffix_sha256: cadmpeg_ir::hash::sha256_hex(node.suffix.window()),
+        })
+    }
+
+    fn from_side(
+        side: &crate::assembly::constraints::ConstraintSide<'_>,
+    ) -> AssemblyConstraintSideRecord {
+        AssemblyConstraintSideRecord {
+            type_id: hex_type_id(&side.type_id),
+            header_value: side.header_value,
+            header_id: side.header_id,
+            occurrence_reference: side.occurrence_reference,
+            occurrence_ordinal: side.occurrence_ordinal,
+            copy_reference: side.copy_reference,
+            copy_ordinal: side.copy_ordinal,
+            copy_type_id: hex_type_id(&side.copy_type_id),
+            copy_payload_len: cadmpeg_core::decode::u64_from_index(
+                side.copy_payload.window().len(),
+            ),
+            copy_payload_sha256: cadmpeg_ir::hash::sha256_hex(side.copy_payload.window()),
+            path: side.path.clone(),
+            geometry: Self::from_geometry(&side.geometry),
+            suffix_len: cadmpeg_core::decode::u64_from_index(side.suffix.window().len()),
+            suffix_sha256: cadmpeg_ir::hash::sha256_hex(side.suffix.window()),
+        }
+    }
+
+    fn from_holder(
+        holder: &crate::assembly::constraints::ParameterHolder,
+    ) -> AssemblyConstraintHolderRecord {
+        AssemblyConstraintHolderRecord {
+            role: holder.role,
+            name: holder.parameter.name.clone(),
+            nominal: holder.parameter.nominal,
+            value: holder.parameter.value,
+            unit_reference: holder.parameter.unit_reference,
+            formula_reference: holder.parameter.formula_reference,
+        }
+    }
+
+    fn from_geometry(
+        geometry: &crate::assembly::constraints::GeometryCopy,
+    ) -> AssemblyConstraintGeometryRecord {
+        use crate::assembly::constraints::GeometryCopy;
+        match geometry {
+            GeometryCopy::Plane { origin, u, v } => AssemblyConstraintGeometryRecord::Plane {
+                origin: *origin,
+                u: *u,
+                v: *v,
+            },
+            GeometryCopy::Line { point, direction } => AssemblyConstraintGeometryRecord::Line {
+                point: *point,
+                direction: *direction,
+            },
+            GeometryCopy::Direction { direction } => AssemblyConstraintGeometryRecord::Direction {
+                direction: *direction,
+            },
+            GeometryCopy::Point { point } => {
+                AssemblyConstraintGeometryRecord::Point { point: *point }
+            }
+            GeometryCopy::Circle {
+                centre,
+                normal,
+                major,
+                radius,
+            } => AssemblyConstraintGeometryRecord::Circle {
+                centre: *centre,
+                normal: *normal,
+                major: *major,
+                radius: *radius,
+            },
+            GeometryCopy::Cylinder {
+                radius,
+                point,
+                axis,
+            } => AssemblyConstraintGeometryRecord::Cylinder {
+                radius: *radius,
+                point: *point,
+                axis: *axis,
+            },
+            GeometryCopy::Frame {
+                origin,
+                x_axis,
+                y_axis,
+                z_axis,
+            } => AssemblyConstraintGeometryRecord::Frame {
+                origin: *origin,
+                x_axis: *x_axis,
+                y_axis: *y_axis,
+                z_axis: *z_axis,
+            },
+            GeometryCopy::Unread => AssemblyConstraintGeometryRecord::Unread,
+        }
+    }
+}
+
+/// One side of an `AmDc` assembly constraint node record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AssemblyConstraintSideRecord {
+    pub(crate) type_id: String,
+    pub(crate) header_value: u32,
+    pub(crate) header_id: u16,
+    pub(crate) occurrence_reference: u32,
+    /// The block ordinal of the occurrence state record, when read.
+    pub(crate) occurrence_ordinal: Option<u32>,
+    pub(crate) copy_reference: u32,
+    /// The block ordinal of the geometry copy record.
+    pub(crate) copy_ordinal: u32,
+    pub(crate) copy_type_id: String,
+    pub(crate) copy_payload_len: u64,
+    pub(crate) copy_payload_sha256: String,
+    /// The occurrence path of the copy; empty for the assembly's own geometry.
+    pub(crate) path: Vec<u32>,
+    pub(crate) geometry: AssemblyConstraintGeometryRecord,
+    pub(crate) suffix_len: u64,
+    pub(crate) suffix_sha256: String,
+}
+
+/// The geometry a constraint side's copy stores, in the owner's coordinates,
+/// in centimetres.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum AssemblyConstraintGeometryRecord {
+    Plane {
+        origin: [f64; 3],
+        u: [f64; 3],
+        v: [f64; 3],
+    },
+    Line {
+        point: [f64; 3],
+        direction: [f64; 3],
+    },
+    Direction {
+        direction: [f64; 3],
+    },
+    Point {
+        point: [f64; 3],
+    },
+    Circle {
+        centre: [f64; 3],
+        normal: [f64; 3],
+        major: [f64; 3],
+        radius: f64,
+    },
+    Cylinder {
+        radius: f64,
+        point: [f64; 3],
+        axis: [f64; 3],
+    },
+    /// A right-handed frame: origin and the x, y, and z axes.
+    Frame {
+        origin: [f64; 3],
+        x_axis: [f64; 3],
+        y_axis: [f64; 3],
+        z_axis: [f64; 3],
+    },
+    /// A copy whose type the reader does not decode.
+    Unread,
+}
+
+/// One parameter holder of an `AmDc` assembly constraint node record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AssemblyConstraintHolderRecord {
+    /// The role of the parameter: the high byte states the value or a limit,
+    /// the low byte the unit of the parameter.
+    pub(crate) role: u16,
+    pub(crate) name: String,
+    pub(crate) nominal: f64,
+    /// The stored value: centimetres for a length, radians for an angle.
+    pub(crate) value: f64,
+    pub(crate) unit_reference: u32,
+    pub(crate) formula_reference: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "AssemblyPlacementRecordWire")]
 pub(crate) struct AssemblyPlacementRecord {
@@ -610,6 +851,12 @@ pub(crate) struct DesignViewVisibilityOffRecord {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) occurrence_path: Vec<u32>,
+    /// The state byte after the path: 0 hides the occurrence, 1 shows it.
+    pub(crate) value: u8,
+    /// The bytes after the key list of the occurrence-path node that the
+    /// record selects.
+    pub(crate) path_tail_len: u64,
+    pub(crate) path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
     pub(crate) suffix_len: u64,
     pub(crate) suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest,
 }
@@ -628,6 +875,11 @@ impl DesignViewVisibilityOffRecord {
             segment_token: state.segment_token.clone(),
             record_ordinal: state.record_ordinal,
             occurrence_path: state.occurrence_path.clone(),
+            value: state.value,
+            path_tail_len: cadmpeg_core::decode::u64_from_index(state.path_tail.window().len()),
+            path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(
+                state.path_tail.window(),
+            ),
             suffix_len: cadmpeg_core::decode::u64_from_index(state.suffix.window().len()),
             suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(state.suffix.window()),
         })
@@ -1185,6 +1437,9 @@ pub(crate) struct MetaSectionRecord {
     pub(crate) discriminator: u32,
     pub(crate) payload_len: u64,
     pub(crate) payload_sha256: String,
+    /// Section 5 type-table indexes when the payload is that sequence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) type_indexes: Vec<u32>,
     #[serde(
         default,
         deserialize_with = "deserialize_untyped_payload",
@@ -1491,8 +1746,8 @@ pub(crate) enum ActiveCarrierRecord {
         carrier_offset: u64,
         carrier_sha256: String,
         selected_key: u32,
-        /// The footer's Boolean byte. It is absent exactly when `schema` is
-        /// 29, whose footer stores none.
+        /// The footer's Boolean byte. It is absent exactly when the carrier
+        /// head is the class-offset head, whose footer stores none.
         enabled: Option<bool>,
         delta_state: i32,
         history_reference: u32,
@@ -1692,9 +1947,15 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                 let schema = wire
                     .schema
                     .ok_or_else(|| "selected active carrier requires schema".to_owned())?;
-                // The schema-29 footer stores no Boolean byte; every other
-                // carrier footer stores one.
-                let enabled = match (crate::kernel::footer_stores_enabled(schema), wire.enabled) {
+                let segment_version_major = wire.segment_version_major.ok_or_else(|| {
+                    "selected active carrier requires segment_version_major".to_owned()
+                })?;
+                // The class-offset head's footer stores no Boolean byte; the
+                // plain head's footer stores one.
+                let enabled = match (
+                    crate::kernel::footer_stores_enabled(segment_version_major),
+                    wire.enabled,
+                ) {
                     (true, Some(enabled)) => Some(enabled),
                     (false, None) => None,
                     (true, None) => {
@@ -1702,7 +1963,8 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                     }
                     (false, Some(_)) => {
                         return Err(
-                            "selected active carrier of schema 29 has no enabled byte".to_owned()
+                            "selected active carrier with a class-offset head has no enabled byte"
+                                .to_owned(),
                         );
                     }
                 };
@@ -1714,9 +1976,7 @@ impl TryFrom<ActiveCarrierRecordWire> for ActiveCarrierRecord {
                     record_ordinal: wire.record_ordinal.ok_or_else(|| {
                         "selected active carrier requires record_ordinal".to_owned()
                     })?,
-                    segment_version_major: wire.segment_version_major.ok_or_else(|| {
-                        "selected active carrier requires segment_version_major".to_owned()
-                    })?,
+                    segment_version_major,
                     family,
                     header_state: wire.header_state.ok_or_else(|| {
                         "selected active carrier requires header_state".to_owned()
@@ -1840,9 +2100,11 @@ mod tests {
             payload_len: 3,
             payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
             long_references: Vec::new(),
+            type_indexes: Vec::new(),
             untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
         };
         let wire = json::to_value(&record).expect("serialize section");
+        assert!(wire.get("type_indexes").is_none());
         assert_eq!(wire["untyped_payload"], "35a217");
         assert_eq!(
             json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),
@@ -2319,25 +2581,25 @@ mod tests {
     }
 
     #[test]
-    fn selected_carrier_enabled_is_absent_exactly_in_schema_29() {
-        let selected = |schema: u32, enabled: Option<bool>| {
+    fn selected_carrier_enabled_is_present_exactly_for_a_plain_head() {
+        let selected = |major: u8, enabled: Option<bool>| {
             cadmpeg_core::json!({
                 "id": "inventor:kernel:active-carrier#root", "state": "selected",
                 "segment_token": "brep", "record_ordinal": 1,
-                "segment_version_major": 13, "family": "acis",
+                "segment_version_major": major, "family": "acis",
                 "header_state": 0, "header_kind": 0, "header_value": 0,
-                "schema": schema, "carrier_len": 4, "carrier_offset": 22,
+                "schema": 31, "carrier_len": 4, "carrier_offset": 22,
                 "carrier_sha256": "0".repeat(64), "selected_key": 1,
                 "enabled": enabled, "delta_state": 0,
                 "history_reference": 0, "detail": null
             })
         };
-        for wire in [selected(31, Some(true)), selected(29, None)] {
+        for wire in [selected(15, Some(true)), selected(13, None)] {
             let record: ActiveCarrierRecord =
                 json::from_value(wire.clone()).expect("valid selected carrier");
             assert_eq!(json::to_value(&record).expect("wire"), wire);
         }
-        for wire in [selected(31, None), selected(29, Some(false))] {
+        for wire in [selected(15, None), selected(13, Some(false))] {
             assert!(json::from_value::<ActiveCarrierRecord>(wire).is_err());
         }
     }

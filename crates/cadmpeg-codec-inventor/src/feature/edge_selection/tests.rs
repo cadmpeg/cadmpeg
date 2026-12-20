@@ -51,7 +51,7 @@ fn records() -> Vec<Record> {
 
 #[test]
 fn matched_source_and_key_select_an_archived_generated_edge() {
-    let names = names(
+    let (names, _, _) = names(
         &records(),
         &[Selector {
             source: 150,
@@ -90,7 +90,7 @@ fn matching_requires_both_source_and_key_and_the_declared_generator() {
             key: 7,
         },
     ] {
-        assert!(names(&records(), &[selector], 44).is_empty());
+        assert!(names(&records(), &[selector], 44).0.is_empty());
     }
 }
 
@@ -107,6 +107,7 @@ fn face_and_vertex_matches_do_not_select_edges() {
         }],
         44
     )
+    .0
     .is_empty());
 }
 
@@ -128,6 +129,7 @@ fn conflicting_generated_names_keep_the_selection_native() {
         }],
         44
     )
+    .0
     .is_empty());
 }
 
@@ -210,6 +212,9 @@ fn feature_with_generated_group() -> (Vec<Node>, Operations) {
         placed: false,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("InventorFeature".into()),
     };
     let producer = node(0, "test-1");
@@ -329,6 +334,7 @@ fn history_section_wrapper_retains_the_first_edge_revision_identity() {
         }],
         44
     )
+    .0
     .get(&150)
     .is_some_and(Option::is_some));
 }
@@ -502,7 +508,7 @@ const LEGACY_SELECTOR: Selector = Selector {
 fn legacy_carriers_join_a_selector_to_the_same_name_as_a_schema_44_carrier() {
     for schema in [38, 40, 41, 42] {
         assert!(legacy_schema(schema));
-        let names = names(
+        let (names, _, _) = names(
             &legacy_records(i64::from(schema)),
             &[LEGACY_SELECTOR],
             schema,
@@ -532,7 +538,8 @@ fn legacy_generic_names_keep_distinct_edge_roles() {
             38,
             &[1, 115, -1, 3, 0, role],
         );
-        let (owner, name) = generated(&record, 38).expect("generic role");
+        let (owner, name, tail_assumed) = generated(&record, 38).expect("generic role");
+        assert!(!tail_assumed);
         assert_eq!(
             (owner, name.role, name.family.as_str()),
             (140, role, "NMx_Generated_Brep_tag")
@@ -552,7 +559,7 @@ fn legacy_generic_names_keep_distinct_edge_roles() {
 fn legacy_names_with_several_sources_or_other_tails_do_not_name_one_generator() {
     let sweep = "NMx_Sweep_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag";
     let generic = "NMx_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag";
-    let cases: [(&str, &[i64]); 7] = [
+    let cases: [(&str, &[i64]); 5] = [
         // Two source pairs.
         (generic, &[2, 508, 2, 115, -1, 3, 0, 2]),
         // The only pair has another name value.
@@ -561,10 +568,6 @@ fn legacy_names_with_several_sources_or_other_tails_do_not_name_one_generator() 
         (generic, &[1, 115, -1, -3, 0, 2]),
         // The zero word is not zero.
         (generic, &[1, 115, -1, 3, 1, 2]),
-        // A sweep tail with one word short.
-        (sweep, &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0]),
-        // A sweep tail with a nonzero word.
-        (sweep, &[1, 115, -1, 3, 0, 18, 0, 0, 0, 1, 0, 0, 0]),
         // A sweep with the generic-only role.
         (sweep, &[1, 115, -1, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0]),
     ];
@@ -588,29 +591,85 @@ fn legacy_names_with_several_sources_or_other_tails_do_not_name_one_generator() 
 }
 
 #[test]
+fn sweep_names_outside_the_verified_tail_are_admitted_with_the_assumption_flag() {
+    let sweep = "NMx_Sweep_Generated_Brep_tag-NMx_Brep_Name_tag-NMx_Brep_tag";
+    // The verified form: role 10 or 18 with seven zero trailing integers.
+    let verified = legacy_attribute(
+        192,
+        140,
+        sweep,
+        38,
+        &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0, 0],
+    );
+    let (owner, name, assumed) = generated(&verified, 38).expect("verified sweep tail");
+    assert_eq!((owner, name.role), (140, 18));
+    assert!(!assumed);
+    // A far-cap role and tails of another length or content are admitted and
+    // flagged, in the class-chain and the custom form alike.
+    for suffix in [
+        &[1, 115, -1, 3, 0, 4106, 0, 0, 0, 0, 0, 0, 0][..],
+        &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0][..],
+        &[1, 115, -1, 3, 0, 18, 0, 0, 0, 1, 0, 0, 0][..],
+        &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0, 0, 0][..],
+    ] {
+        let record = legacy_attribute(192, 140, sweep, 38, suffix);
+        let (_, name, assumed) = generated(&record, 38).expect("admitted sweep name");
+        assert!(assumed, "{suffix:?}");
+        assert_eq!(name.associative_id, 3);
+        let record = attribute(192, 140, "INV_NMX_SWEEPGENERATED_TAG", suffix);
+        let (_, name, assumed) = generated(&record, 44).expect("admitted sweep name");
+        assert!(assumed, "{suffix:?}");
+        assert_eq!(name.associative_id, 3);
+    }
+    // A role outside 10, 18, and 4106 is still refused.
+    let record = legacy_attribute(
+        192,
+        140,
+        sweep,
+        38,
+        &[1, 115, -1, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+    );
+    assert!(generated(&record, 38).is_none());
+    let record = attribute(
+        192,
+        140,
+        "INV_NMX_SWEEPGENERATED_TAG",
+        &[1, 115, -1, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+    );
+    assert!(generated(&record, 44).is_none());
+}
+
+#[test]
 fn legacy_matching_requires_the_pinned_fields_and_the_carrier_schema() {
     let matched_with = |schema: i64, suffix: &[i64]| {
-        matched(
+        matched_qualified(
             &legacy_attribute(133, 140, "NMx_Matched_Entity", schema, suffix),
             38,
         )
     };
-    assert_eq!(matched_with(38, &[1, 150, -1, 7, 0]), Some((150, 7, 140)));
+    assert_eq!(
+        matched_with(38, &[1, 150, -1, 7, 0]),
+        Some((150, 7, 140, 0))
+    );
+    // The qualifier is read and returned, not filtered.
+    assert_eq!(
+        matched_with(38, &[1, 150, -1, 7, 1]),
+        Some((150, 7, 140, 1))
+    );
     assert!(matched_with(40, &[1, 150, -1, 7, 0]).is_none());
     assert!(matched_with(38, &[2, 150, -1, 7, 0]).is_none());
     assert!(matched_with(38, &[1, 150, 0, 7, 0]).is_none());
-    assert!(matched_with(38, &[1, 150, -1, 7, 1]).is_none());
     assert!(matched_with(38, &[1, 150, -1, 7]).is_none());
     assert!(matched_with(38, &[1, -2, -1, 7, 0]).is_none());
     let other_class = legacy_attribute(133, 140, "NMx_Dup_Attrib", 38, &[1, 150, -1, 7, 0]);
-    assert!(matched(&other_class, 38).is_none());
+    assert!(matched_qualified(&other_class, 38).is_none());
     let negative_owner = legacy_attribute(133, -1, "NMx_Matched_Entity", 38, &[1, 150, -1, 7, 0]);
-    assert!(matched(&negative_owner, 38).is_none());
+    assert!(matched_qualified(&negative_owner, 38).is_none());
     // Each form belongs to its own carrier schemas.
     let custom_form = attribute(133, 140, "INV_NMX_MATCHED_ATTRIB", &[1, 150, -1, 7, 0]);
-    assert!(matched(&custom_form, 44).is_some());
-    assert!(matched(&custom_form, 38).is_none());
-    assert!(matched(
+    assert!(matched_qualified(&custom_form, 44).is_some());
+    assert!(matched_qualified(&custom_form, 38).is_none());
+    assert!(matched_qualified(
         &legacy_attribute(133, 140, "NMx_Matched_Entity", 44, &[1, 150, -1, 7, 0]),
         44
     )
@@ -628,6 +687,7 @@ fn legacy_history_snapshots_join_like_active_records() {
         record.tokens = tokens.into();
     }
     assert!(names(&records, &[LEGACY_SELECTOR], 38)
+        .0
         .get(&150)
         .is_some_and(Option::is_some));
 }
@@ -649,13 +709,13 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
             ..LEGACY_SELECTOR
         },
     ] {
-        assert!(names(&records, &[selector], 38).is_empty());
+        assert!(names(&records, &[selector], 38).0.is_empty());
     }
     let mut face_owner = legacy_records(38);
     face_owner[0].name = "face".into();
-    assert!(names(&face_owner, &[LEGACY_SELECTOR], 38).is_empty());
+    assert!(names(&face_owner, &[LEGACY_SELECTOR], 38).0.is_empty());
     // A carrier schema 44 does not read the class-chain form.
-    assert!(names(&records, &[LEGACY_SELECTOR], 44).is_empty());
+    assert!(names(&records, &[LEGACY_SELECTOR], 44).0.is_empty());
     // A second generated name on the owner keeps the selection native.
     let mut conflicting = legacy_records(38);
     conflicting.push(legacy_attribute(
@@ -665,24 +725,30 @@ fn legacy_selectors_need_the_matching_key_generator_and_edge_owner() {
         38,
         &[1, 115, -1, 8, 0, 2],
     ));
-    assert!(names(&conflicting, &[LEGACY_SELECTOR], 38).is_empty());
+    assert!(names(&conflicting, &[LEGACY_SELECTOR], 38).0.is_empty());
 }
 
 #[test]
 fn class_chain_matching_attributes_of_schema_43_read_like_schema_38() {
     for schema in [38, 40, 41, 42, 43] {
         let records = legacy_records(i64::from(schema));
-        assert_eq!(matched(&records[1], schema), Some((150, 7, 140)));
+        assert_eq!(
+            matched_qualified(&records[1], schema),
+            Some((150, 7, 140, 0))
+        );
     }
     // The stored schema equals the carrier schema.
-    assert_eq!(matched(&legacy_records(43)[1], 42), None);
+    assert_eq!(matched_qualified(&legacy_records(43)[1], 42), None);
     // Other carrier schemas do not read the class-chain form.
     for schema in [0, 37, 39, 45] {
-        assert_eq!(matched(&legacy_records(i64::from(schema))[1], schema), None);
+        assert_eq!(
+            matched_qualified(&legacy_records(i64::from(schema))[1], schema),
+            None
+        );
     }
-    // Qualifier 1 names vertices, not the edge.
+    // The qualifier is returned; the edge join filters owners by kind.
     let vertex = legacy_attribute(133, 140, "NMx_Matched_Entity", 43, &[1, 150, -1, 7, 1]);
-    assert_eq!(matched(&vertex, 43), None);
+    assert_eq!(matched_qualified(&vertex, 43), Some((150, 7, 140, 1)));
 }
 
 #[test]
@@ -758,7 +824,7 @@ fn schema_41_dispatches_generated_names_by_record_family() {
         &[1, 115, -1, 3, 0, 18, 0, 0, 0, 0, 0, 0, 0],
     );
     assert_eq!(
-        names(&records, &[LEGACY_SELECTOR], 41).get(&150),
+        names(&records, &[LEGACY_SELECTOR], 41).0.get(&150),
         Some(&Some(EdgeName {
             generator: 115,
             family: "INV_NMX_SWEEPGENERATED_TAG".into(),
@@ -770,7 +836,7 @@ fn schema_41_dispatches_generated_names_by_record_family() {
         source_names(&records[2], &values(&records[2]), 41),
         Some((140, HashSet::from([115])))
     );
-    assert_eq!(matched(&legacy_records(38)[1], 41), None);
+    assert_eq!(matched_qualified(&legacy_records(38)[1], 41), None);
     assert!(historical::supported_schema(41));
 }
 

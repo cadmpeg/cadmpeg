@@ -650,6 +650,38 @@ fn configuration_table_folder_uses_its_class_for_the_tables_role() {
     );
 }
 
+#[test]
+fn cut_list_item_and_its_quantity_are_tree_nodes() {
+    let mut item = feature("item", Some("100"), 0);
+    item.kind = "Cut-List-Item".into();
+    item.name = "Sheet<3>".into();
+    assert_eq!(feature_tree_node_role(&item, &[]), None);
+    item.input_class = Some("moCutListFolder_c".into());
+    let mut quantity = feature("quantity", None, 1);
+    quantity.xml_tag = "Quantity".into();
+    quantity.kind = "Quantity".into();
+    quantity.name.clear();
+    quantity.text = Some("0".into());
+    quantity.tree_parent = Some(crate::records::TreeParent::Record {
+        record_id: "item".into(),
+        source_id: item.source_id,
+    });
+    let roster = [item.clone(), quantity.clone()];
+    assert_eq!(
+        feature_tree_node_role(&item, &roster),
+        Some(TreeNodeRole::CutListItem)
+    );
+    assert_eq!(
+        feature_tree_node_role(&quantity, &roster),
+        Some(TreeNodeRole::CutListQuantity)
+    );
+
+    let mut other_parent = roster.clone();
+    other_parent[0].input_class = None;
+    assert_eq!(feature_tree_node_role(&quantity, &other_parent), None);
+    assert_eq!(feature_tree_node_role(&quantity, &[]), None);
+}
+
 /// A mate-reference group: an entry, the opener `MateReferences`, and the folder that closes it.
 fn mate_reference_group(entry_kind: &str, opener_kind: &str) -> Vec<Feature> {
     let mut entry = feature("entry", Some("36"), 0);

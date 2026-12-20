@@ -19,6 +19,8 @@ pub const ACIS_ASM_BINARYFILE_8: DialectId = cadmpeg_core::dialect_id!("acis:asm
 pub const ACIS_SAVE_FORMAT_217: DialectId = cadmpeg_core::dialect_id!("acis:save-format-217");
 /// Registry-owned dialect id `acis:save-format-218`.
 pub const ACIS_SAVE_FORMAT_218: DialectId = cadmpeg_core::dialect_id!("acis:save-format-218");
+/// Registry-owned dialect id `acis:save-format-33`.
+pub const ACIS_SAVE_FORMAT_33: DialectId = cadmpeg_core::dialect_id!("acis:save-format-33");
 /// Registry-owned dialect id `acis:save-format-binary-other`.
 pub const ACIS_SAVE_FORMAT_BINARY_OTHER: DialectId =
     cadmpeg_core::dialect_id!("acis:save-format-binary-other");

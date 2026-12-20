@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use serde_json::Value;
 
-use super::design::external_definition_id;
+use super::design::{external_definition_id, Sources};
 use super::expression::{self, Definition, Dimension};
 use super::history::History;
 use super::parameter::{self, Kind, Parameter, ReferenceProvenance, Row, VariableReferenceScope};
@@ -98,7 +98,7 @@ pub(super) fn load_local_table(
     eid: &str,
     timeline_names: &BTreeSet<String>,
     history: &mut History,
-    ambiguous: &mut BTreeMap<String, Option<usize>>,
+    sources: &mut Sources<'_>,
     report: &mut Report,
 ) {
     let path = format!("{prefix}/variables.json");
@@ -116,7 +116,10 @@ pub(super) fn load_local_table(
     for dup in &parsed.ambiguous {
         if !timeline_names.contains(dup) {
             history.unresolved.insert(dup.clone());
-            ambiguous.entry(dup.clone()).or_insert(None);
+            sources
+                .ambiguous_variables
+                .entry(dup.clone())
+                .or_insert(None);
             report.push_coded(
                 dup,
                 OnshapeLossCode::VariableAmbiguous,
@@ -125,7 +128,11 @@ pub(super) fn load_local_table(
         }
     }
     for (index, entry) in parsed.entries.into_iter().enumerate() {
-        if timeline_names.contains(&entry.name) || parsed.ambiguous.contains(&entry.name) {
+        if parsed.ambiguous.contains(&entry.name) {
+            continue;
+        }
+        sources.variable_rows.insert(entry.name.clone(), index);
+        if timeline_names.contains(&entry.name) {
             continue;
         }
         let Ok(id) = parameter::mint(&format!("local-table:{}:{index}:{}", eid, entry.name)) else {

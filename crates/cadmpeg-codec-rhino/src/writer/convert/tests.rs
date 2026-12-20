@@ -96,7 +96,7 @@ fn splines(trims: &[([f64; 2], [f64; 2])]) -> Vec<super::Spline> {
         .iter()
         .map(|&(from, to)| match segment(from, to).form {
             super::PcurveForm::Stated(spline) => spline,
-            super::PcurveForm::AsIs | super::PcurveForm::Patch(_) => unreachable!(),
+            super::PcurveForm::AsIs | super::PcurveForm::Patch(_) => panic!("unexpected branch"),
         })
         .collect()
 }

@@ -169,7 +169,7 @@ fn owner_wire_refuses_frame_field_and_logical_incidence_mutations() {
             "node-offset" => invalid["face_node"]["source_offset"] = cadmpeg_core::json!(1),
             "owner-offset" => invalid["source_offset"] = cadmpeg_core::json!(0),
             "frame" => invalid["frame"]["payload"] = cadmpeg_core::json!(""),
-            _ => unreachable!("known mutation"),
+            _ => panic!("known mutation"),
         }
         assert!(
             json::from_value::<crate::native::CatiaConsolidatedOwnerPacket>(invalid).is_err(),
