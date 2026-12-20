@@ -1019,7 +1019,7 @@ This codec reads the region inside the trim loops by the odd winding rule as the
 
 ### 15.1 Material binding
 
-A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
+A prim binds a material with the relationship `material:binding`, which targets a `Material` prim. A binding on a prim applies to the prim and its descendants, unless a descendant has its own binding. A binding of a GeomSubset of the `materialBind` family applies to the subset's faces. On a `Mesh` prim exported from a tessellation whose triangle group names a B-rep face and has no binding of its own, the triangles of that group join the `materialBind` subset of the material bound to that face; no `GeomSubset` property states the face identity. A binding with the purpose suffix (`material:binding:full`, `material:binding:preview`) applies to that purpose only.
 
 The binding relationship's `bindMaterialAs` metadata is `weakerThanDescendants` (the default) or `strongerThanDescendants`.
 
