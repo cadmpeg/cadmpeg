@@ -9,6 +9,7 @@ mod blend;
 mod bounding_box;
 pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
+mod cut_list_material;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
@@ -1615,6 +1616,8 @@ fn block_owner(class: &str) -> Option<String> {
                 | "moMirrorPattern_c"
                 | "moMirrorSolid_c"
                 | "moEdgeFlange_c"
+                | "moSMMiteredFlange_c"
+                | "moSolidToSheetMetal_c"
                 | "moTemplateFlatPattern_c"
         ))
     .then(|| class.to_owned())
@@ -6771,7 +6774,10 @@ const CUT_LIST_IDS: u32 = 64;
 /// `moCutListFolder_c`.
 pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moFtrFolder_c")?;
-    let zeros = folder_zeros(r);
+    let mut zeros = folder_zeros(r);
+    if cut_list_material::material_before_bodies(r, zeros)?.is_some() {
+        zeros = 0;
+    }
     r.expect_zeros(zeros, "cut list zero bytes")?;
     r.st.sk.set_body_list(true);
     let bodies = r.ptr(Some(SUOBLIST));
@@ -8414,7 +8420,7 @@ pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Re
 }
 
 /// The first position within `reach` where the block tail of an `owner`
-/// feature stands: zero bytes (or u32 `1` and twelve zero bytes) before its
+/// feature stands: zero bytes (or u32 `1` and twelve or four zero bytes) before its
 /// tail record.
 fn owner_block_tail(r: &Reader<'_>, owner: &str, reach: usize) -> Res<Option<usize>> {
     for q in r.p..(r.p + reach).min(r.len()) {
@@ -8426,6 +8432,10 @@ fn owner_block_tail(r: &Reader<'_>, owner: &str, reach: usize) -> Res<Option<usi
         if r.eq(q, &[1, 0, 0, 0])
             && (r.zeros(q + 4, 12) || word_lead_at(r, q + 4))
             && tailat(r, q + 16 + fixed(owner))?.is_some()
+        {
+            return Ok(Some(q));
+        }
+        if r.eq(q, &[1, 0, 0, 0]) && r.zeros(q + 4, 4) && tailat(r, q + 8 + fixed(owner))?.is_some()
         {
             return Ok(Some(q));
         }
