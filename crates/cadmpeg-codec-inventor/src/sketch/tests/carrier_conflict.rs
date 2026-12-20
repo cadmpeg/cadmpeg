@@ -25,7 +25,7 @@ fn edit_first_side(inventory: &mut SketchInventory, flags: u32, skew: bool) {
         payload.entity_flags = flags;
         if skew {
             let PmDcSketchEntityKind::Line { direction, .. } = &mut payload.kind else {
-                unreachable!("square side")
+                panic!("square side")
             };
             *direction = [real(1.0), real(1.0)];
         }
@@ -108,7 +108,7 @@ fn shift_first_side_origin(inventory: &mut SketchInventory, flags: u32, origin_y
     crate::test_support::sketch_curves::edit_entity(&mut inventory.entities[index], |payload| {
         payload.entity_flags = flags;
         let PmDcSketchEntityKind::Line { origin, .. } = &mut payload.kind else {
-            unreachable!("square side")
+            panic!("square side")
         };
         *origin = [real(0.0), real(origin_y)];
     });

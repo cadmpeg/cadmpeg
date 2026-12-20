@@ -3,7 +3,7 @@
 use cadmpeg_core::decode::{DecodeDemand, Omitted, Product};
 use cadmpeg_core::text::NonBlankString;
 
-use super::{decode_result, decoded, DecodePolicy, DecodeResult, FormatId};
+use super::{decode_result, decoded, DecodePolicy, DecodeResult};
 use crate::examples::unit_cube;
 use crate::report::Severity;
 use crate::CadIr;
@@ -50,7 +50,7 @@ fn a_skipped_product_is_listed_and_charged() {
     decoded.body.omit(Product::StoredStates);
     let result = DecodeResult::new(
         decoded,
-        FormatId::new("test"),
+        crate::format_id!("test"),
         DecodeDemand::everything().without(Product::StoredStates),
         &DecodePolicy::default(),
     )
@@ -75,7 +75,7 @@ fn history_and_states_are_reported_only_when_the_decoder_skips_them() {
     decoded.body.omit(Product::ModelingHistory);
     let result = DecodeResult::new(
         decoded,
-        FormatId::new("test"),
+        crate::format_id!("test"),
         DecodeDemand::everything().without(Product::ModelingHistory),
         &DecodePolicy::default(),
     )

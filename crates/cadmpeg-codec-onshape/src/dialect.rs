@@ -46,7 +46,7 @@ pub(super) fn validate(manifest: &Value) -> Result<(), CodecError> {
 #[cfg(test)]
 mod tests {
     use super::validate;
-    use serde_json::json;
+    use cadmpeg_core::json;
 
     #[test]
     fn schema_version_1_spellings_are_accepted() {

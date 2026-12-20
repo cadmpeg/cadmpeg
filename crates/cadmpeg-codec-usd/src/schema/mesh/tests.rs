@@ -161,7 +161,7 @@ fn color_and_opacity_interpolations_combine() {
                 Some("uniform") => 2,
                 Some("vertex" | "varying") => 5,
                 Some("faceVarying") => 7,
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             };
             let mut body = topology.to_owned();
             if let Some(interp) = color_interp {

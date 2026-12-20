@@ -350,7 +350,7 @@ fn circle_seam_region_bundle(
                     &json!({"queryType": "UNION", "subqueries": [face, left_face]}),
                 );
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     })
 }

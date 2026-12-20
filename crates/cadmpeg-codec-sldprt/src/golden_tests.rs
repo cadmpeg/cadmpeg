@@ -725,7 +725,7 @@ fn complete_authored_golden_inputs_have_typed_geometry_and_active_configuration(
             "authored_complete_cylinder" => 3,
             "authored_complete_sphere" => 4,
             "authored_complete_nurbs" => 1,
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         };
         assert_eq!(
             ir.geometry.curves.len(),
@@ -765,7 +765,7 @@ fn complete_authored_golden_inputs_have_typed_geometry_and_active_configuration(
                     1
                 );
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         if name == "authored_complete_history" {
             assert_eq!(ir.design.features.len(), 2);

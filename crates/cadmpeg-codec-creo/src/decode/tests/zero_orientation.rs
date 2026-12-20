@@ -713,7 +713,7 @@ fn full_turn_revolution_uses_the_unique_generated_carrier_axis() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere_surface)) =
         &mut ir.geometry.surfaces[2].geometry
     else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let center = sphere_surface.center();
     let axis = sphere_surface.frame().axis().as_raw();

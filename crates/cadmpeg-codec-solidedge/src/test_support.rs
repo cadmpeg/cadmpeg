@@ -618,7 +618,7 @@ pub(crate) fn profile_group(
         ids.push(id);
         let (form, body) = match member {
             Member2d::None | Member2d::AssumedEmpty | Member2d::Repeat(_) => {
-                unreachable!("handled above")
+                panic!("handled above")
             }
             Member2d::Line(values) => (8, curve_body(&values[..], 42)),
             Member2d::Circle(values) => (9, curve_body(&values[..3], 34)),

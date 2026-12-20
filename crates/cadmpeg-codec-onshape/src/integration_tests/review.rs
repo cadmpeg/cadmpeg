@@ -503,7 +503,7 @@ fn blind_holes_require_drill_point_and_depth_reference_and_read_thread_facts() {
                         .unwrap()
                         .remove("modeled");
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         let result = decode(&bytes);
@@ -875,7 +875,7 @@ fn rollback_boundary_rows_are_admitted_before_topology_or_step_construction() {
     let error = codec.decode_impl(&ctx, root).unwrap_err();
     assert!(matches!(error, CodecError::ResourceLimit(_)));
     let CodecError::ResourceLimit(limit) = &error else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(
         limit.dimension,
@@ -984,7 +984,7 @@ fn opaque_additional_json_members_remain_bytes_and_empty_members_keep_their_loss
         })
         .unwrap();
     let cadmpeg_ir::assets::AssetContent::Embedded { data } = &asset.content else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(data.as_bytes(), b"opaque native payload");
     validate(result);
@@ -1125,7 +1125,7 @@ fn unreadable_hole_hands_and_drill_points_stay_unresolved() {
                     rows.retain(|p| p["parameterId"] != "tipAngle");
                     rows.push(json!({"parameterId":"tipAngleStyle","value":"CUSTOM"}));
                 }
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         });
         let result = decode(&bytes);

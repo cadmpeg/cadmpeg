@@ -559,6 +559,10 @@ pub(crate) struct CurveScan {
     /// Ordered, pointwise-corresponding samples in both incident-face charts.
     pub(crate) two_chart_pcurves: Vec<TwoChartPcurveSamples>,
     pub(crate) angular_two_chart_curve_ids: BTreeSet<u32>,
+    /// Angular-selected frames whose legacy production decodes the same slots,
+    /// retained so one-sided legacy endpoint evidence can still be used when
+    /// angular chart admission fails on legacy corpus geometry.
+    pub(crate) legacy_compatible_angular_curve_ids: BTreeSet<u32>,
     pub(crate) ambiguous_two_chart_curve_ids: BTreeSet<u32>,
     /// Ordered world-coordinate lanes from FC-prefixed dense curve rows.
     pub(crate) fc_coordinates: Vec<FcCurveCoordinates>,
@@ -1952,6 +1956,7 @@ fn two_chart_pcurves(
 struct TwoChartPcurveScan {
     samples: Vec<TwoChartPcurveSamples>,
     angular_ids: BTreeSet<u32>,
+    legacy_compatible_ids: BTreeSet<u32>,
     ambiguous_ids: BTreeSet<u32>,
 }
 
@@ -1962,12 +1967,19 @@ fn two_chart_pcurves_with_modes(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<TwoChartPcurveScan, CodecError> {
     let mut angular_ids = BTreeSet::new();
+    let mut legacy_compatible_ids = BTreeSet::new();
     let mut records = collect_section_records_result(
         sections.iter(),
         |bytes| {
-            let (records, angular) =
-                curve::two_chart_pcurve_samples_with_modes(ctx, bytes, Some(face_ids), losses)?;
+            let (records, angular, legacy_compatible) =
+                curve::two_chart_pcurve_samples_with_modes_and_legacy(
+                    ctx,
+                    bytes,
+                    Some(face_ids),
+                    losses,
+                )?;
             angular_ids.extend(angular);
+            legacy_compatible_ids.extend(legacy_compatible);
             Ok(records)
         },
         |record, base| record.offset += base,
@@ -1987,9 +1999,11 @@ fn two_chart_pcurves_with_modes(
         .collect();
     records.retain(|record| counts.get(&record.curve_id) == Some(&1));
     angular_ids.retain(|id| counts.get(id) == Some(&1));
+    legacy_compatible_ids.retain(|id| counts.get(id) == Some(&1));
     Ok(TwoChartPcurveScan {
         samples: records,
         angular_ids,
+        legacy_compatible_ids,
         ambiguous_ids: ambiguous,
     })
 }
@@ -3464,6 +3478,7 @@ pub(crate) fn scan_bytes<'a>(
             pcurves,
             two_chart_pcurves: two_chart_scan.samples,
             angular_two_chart_curve_ids: two_chart_scan.angular_ids,
+            legacy_compatible_angular_curve_ids: two_chart_scan.legacy_compatible_ids,
             ambiguous_two_chart_curve_ids: two_chart_scan.ambiguous_ids,
             fc_coordinates: fc_curve_coordinates,
             fc05_circles,

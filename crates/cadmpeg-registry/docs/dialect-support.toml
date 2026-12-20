@@ -1200,6 +1200,15 @@ a verified band, under the same note as `acis:save-format-217`: named as
 the `using` grammar for an unverified band at or above major 218"""
 
 [[support]]
+dialect = "acis:save-format-33"
+read = "detected"
+write = "none"
+reason = """
+admitted on the Alibre host only, as the kernel layer of every committed
+`.AD_PRT` and `.AD_SMP` specimen, which the golden snapshots pin. Other hosts
+read save format 33 as `acis:save-format-binary-other`"""
+
+[[support]]
 dialect = "acis:save-format-binary-other"
 read = "unclassified-recovered"
 write = "none"

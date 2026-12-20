@@ -202,7 +202,7 @@ fn fillet_first_refusal_and_loss_cover_each_operand_check() {
                 });
             }
             NativeReason::Radius => radius = 0.0,
-            NativeReason::Result => unreachable!(),
+            NativeReason::Result => panic!("unexpected branch"),
         }
         assert_eq!(
             read(&source, &properties, radius, false).err(),

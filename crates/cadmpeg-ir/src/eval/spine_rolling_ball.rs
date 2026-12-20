@@ -2055,7 +2055,7 @@ mod tests {
         assert!(work > 0);
         assert_eq!(shared.scope(|| project(work, point, None)), direct);
         let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = wall.solved() else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let budget = WorkBudget::new(work);
         let hit = shared.scope(|| {
@@ -2098,7 +2098,7 @@ mod tests {
         .unwrap();
         let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(parabola));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &geometry else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         let (foot, parameters) = closest_nurbs_point(
             EvaluationAdmission::Standard,

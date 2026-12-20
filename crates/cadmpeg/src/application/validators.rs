@@ -143,8 +143,7 @@ mod tests {
         let skipped = validate(ir.clone(), NativeDemand::None);
         assert!(skipped.coverage.skipped_native.contains("fcstd"));
         let _ = ir.native.namespace_mut(cadmpeg_ir::codec_id!("fcstd"));
-        let other =
-            NativeDemand::Format(cadmpeg_ir::codec::FormatId::new("step").static_codec_id());
+        let other = NativeDemand::Format(cadmpeg_ir::format_id!("step").static_codec_id());
         let skipped = validate(ir.clone(), other);
         assert!(skipped.coverage.skipped_native.contains("fcstd"));
         assert!(skipped.findings.is_empty(), "{skipped:?}");

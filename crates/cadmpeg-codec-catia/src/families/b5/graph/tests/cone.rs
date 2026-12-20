@@ -173,7 +173,7 @@ fn cone_offset_uses_signed_normal_distance_and_generator_chart_translation() {
         );
         let mut wrong_shift = carrier.clone();
         let B5Surface::Cone { slant_shift, .. } = &mut wrong_shift else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         *slant_shift = crate::test_support::test_b5::finite(source_shift + translation + 0.01);
         assert!(
@@ -198,7 +198,7 @@ fn cone_offset_uses_signed_normal_distance_and_generator_chart_translation() {
         );
         let mut wrong_frame = carrier;
         let B5Surface::Cone { direction_y, .. } = &mut wrong_frame else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         *direction_y = direction_y.reversed();
         assert!(

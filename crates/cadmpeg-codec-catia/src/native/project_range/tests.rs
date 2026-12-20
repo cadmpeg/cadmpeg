@@ -340,7 +340,7 @@ fn exact_identity_storage_and_frame_uniqueness_are_required() {
                 f.native.object_graphs[0].records.push(r);
             }
             6 => f.native.object_graphs[0].records[1].lead = 0x14,
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         f.bind();
         assert!(f.target().is_none(), "mutation {mutation}");
@@ -378,7 +378,7 @@ fn terminal_reference_vector_and_complete_orthonormal_frame_are_required() {
                 b[4] = 0xe7;
                 set_suffix(&mut f.native.entity_records[7], b);
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         f.bind();
         assert!(f.target().is_none(), "mutation {mutation}");
@@ -408,7 +408,7 @@ fn geometry_requires_one_axis_two_carriers_and_one_face_per_carrier() {
             4 => {
                 f.geometry.faces[1].id = f.geometry.faces[0].id.clone();
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         f.bind();
         assert!(f.target().is_none(), "mutation {mutation}");
@@ -441,7 +441,7 @@ fn wrong_radius_displaced_axis_and_intersecting_axes_do_not_bind() {
                 Vector3::new(0., 1., 0.),
                 3.,
             ),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         };
         f.geometry.surfaces[1].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(point, axis, reference, radius).expect("valid fixture"),
