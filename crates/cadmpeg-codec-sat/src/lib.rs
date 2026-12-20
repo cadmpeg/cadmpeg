@@ -34,7 +34,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct SatCodec;
 
 impl CodecBackend for SatCodec {
-    const FORMAT: FormatId = FormatId::new(FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(FORMAT);
 
     fn detect_impl(
         &self,

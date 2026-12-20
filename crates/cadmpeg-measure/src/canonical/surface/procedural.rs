@@ -141,10 +141,12 @@ impl ProceduralChart<'_> {
                 let uv = [(0, i), (1, j)].map(|(axis, index)| {
                     let [low, high] = self.seeds[axis];
                     let count = self.seed_counts[axis];
-                    if count == 0 {
+                    if count == 0 || index == 0 {
                         low
+                    } else if index == count {
+                        high
                     } else {
-                        low + (high - low) * f64::from(index) / f64::from(count)
+                        (low + (high - low) * f64::from(index) / f64::from(count)).clamp(low, high)
                     }
                 });
                 match chart.point_charging_partials_with_hint(eval, uv[0], uv[1], &mut span_hint) {

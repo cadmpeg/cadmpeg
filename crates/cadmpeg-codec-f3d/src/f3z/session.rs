@@ -8,7 +8,7 @@ use cadmpeg_core::decode::{
     DecodeArena, DecodeCheckpoint, DecodeContext, DecodeDepth, DecodeTrace, View,
 };
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
+use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded};
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
@@ -63,7 +63,7 @@ impl F3zMember {
 /// Most members [`F3zSession::decode_reachable_members`] decodes at once. Each
 /// decode holds its member's expanded entries until it ends, and every result
 /// stays until composition takes it.
-const MEMBER_WORKERS: usize = 4;
+const MEMBER_WORKERS: usize = 8;
 
 /// An independent member result, including its report body and resource trace.
 ///
@@ -436,7 +436,7 @@ impl<'a> F3zSession<'a> {
             .compose_into(&ctx, members)
             .map_err(DecodeFailure::from)
             .and_then(|decoded| {
-                DecodeResult::from_decoded(&ctx, decoded, FormatId::new("f3d"), strictness)
+                DecodeResult::from_decoded(&ctx, decoded, cadmpeg_ir::format_id!("f3d"), strictness)
             });
         ctx.finish_session()?;
         result

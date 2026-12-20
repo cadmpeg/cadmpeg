@@ -50,14 +50,14 @@ pub(super) fn matches_scope(scope: &DesignParameterScope) -> bool {
         return false;
     }
     scope
-        .reference_count_offset()
-        .checked_sub(scope.byte_offset())
-        .is_some_and(|offset| {
-            matches_frame(
-                scope.frame_length(),
-                offset,
-                scope.reference_members().len(),
-            )
+        .canonical_name_frame_length()
+        .zip(
+            scope
+                .reference_count_offset()
+                .checked_sub(scope.byte_offset()),
+        )
+        .is_some_and(|(frame_length, offset)| {
+            matches_frame(frame_length, offset, scope.reference_members().len())
         })
 }
 

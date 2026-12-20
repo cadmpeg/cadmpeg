@@ -110,8 +110,13 @@ fn paired_inputs_select_their_own_complete_independent_rows() {
             names: std::collections::HashMap::default(),
             historical: std::collections::HashMap::default(),
             historical_generators: std::collections::HashMap::default(),
+            input_state: std::cell::RefCell::default(),
+            selectors: Vec::new(),
+            state_join: None,
             unavailable: None,
             faces: std::collections::HashMap::default(),
+            match_qualifier_assumed: 0,
+            sweep_tail_assumed: 0,
             geometry: std::collections::HashMap::from([(
                 ("fixture".to_owned(), 61),
                 sample.clone(),

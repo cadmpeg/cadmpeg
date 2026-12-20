@@ -24,7 +24,6 @@ use cadmpeg_ir::design::ops::sheet_metal::{
     SheetMetal, SheetMetalKind, SheetMetalRule,
 };
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue as DesignValue};
 use cadmpeg_ir::design::selection::{NativeOwner, PickTarget, Picks, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -53,17 +52,22 @@ const ANGLE_CEILING: f64 = std::f64::consts::PI;
 /// The native kinds of features that make no geometry between a base flange
 /// and an edge flange: the template's sheet-metal records, the flat pattern's
 /// bookkeeping and the cut list.
-const NEUTRAL_KINDS: [&str; 5] = [
+const NEUTRAL_KINDS: [&str; 9] = [
     "sldprt:Sheet-Metal",
     "sldprt:Flat-Pattern",
     "sldprt:Sketch Transformation",
     "sldprt:Cut-List-Item",
     "sldprt:Quantity",
+    "sldprt:Blech",
+    "sldprt:Abwicklung",
+    "sldprt:Skizzen-Transformation",
+    "sldprt:Zuschnittslistenelement",
 ];
 
 /// What typing the edge flanges states.
 #[derive(Default)]
 pub(super) struct EdgeFlanges {
+    pub(super) notes: Vec<LossNote>,
     /// The edge flanges left native, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
 }
@@ -182,11 +186,27 @@ pub(super) fn project(
         }
         match build(features, at, brep, flange, inputs) {
             Ok(built) => {
+                out.notes
+                    .push(SldprtLossCode::DesignSheetFlangeReliefUnread.note(format!(
+                        "{}: flange relief settings remain unread in the native record",
+                        features[at].id
+                    )));
+                features[at].unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                let FeatureOperation::Native {
+                    native_options,
+                    source_settings,
+                    ..
+                } = &mut features[at].definition.operation
+                else {
+                    continue;
+                };
+                let native_options = std::mem::take(native_options);
+                let source_settings = std::mem::take(source_settings);
                 features[at].definition.operation =
                     FeatureOperation::SheetMetal(Box::new(SheetMetal {
                         kind: SheetMetalKind::Flange(built.flange),
-                        native_options: NativeOptions::new(),
-                        source_settings: NativeOptions::new(),
+                        native_options,
+                        source_settings,
                     }));
             }
             Err(reason) => out.unprojected.push((features[at].id.clone(), reason)),
@@ -551,6 +571,59 @@ fn edge_pick(
         ..Witness::default()
     });
     Some(picked)
+}
+
+/// The flange-length parameter `D7` of each bend child in the object window
+/// of each edge flange of `flanges`. It is a length. A hem's bend and a
+/// conversion's bend are the same class and stand outside that window, so
+/// their `D7` is not read.
+pub(super) fn bend_lengths(
+    flanges: &[EdgeFlange],
+    timeline: &super::tree::Timeline,
+    entries: &Entries<'_>,
+) -> Vec<ParameterId> {
+    flanges
+        .iter()
+        .flat_map(|flange| flange.bends.iter())
+        .filter_map(|bend| timeline.features_by_record.get(bend.as_str()))
+        .filter_map(|bend| entries.owned(bend, "D7").cloned())
+        .collect()
+}
+
+/// The note naming each edge flange whose lanes name different bend children.
+/// The `D7` of a child that every lane names stays a length.
+pub(super) fn child_list_note(flanges: &[EdgeFlange], features: &[Feature]) -> Option<LossNote> {
+    let named = flanges
+        .iter()
+        .filter(|flange| flange.children_disagree)
+        .filter_map(|flange| {
+            features.iter().find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(flange.feature.as_str())
+            })
+        })
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    if named.is_empty() {
+        return None;
+    }
+    let shown = named
+        .iter()
+        .take(NAMED_INSTANCES_PER_NOTE)
+        .map(FeatureId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match named.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
+        Some(rest) if rest > 0 => format!(", and {rest} more"),
+        _ => String::new(),
+    };
+    Some(SldprtLossCode::DesignOperandUnread.note(format!(
+        "operands of features that the decoder does not read: bend children of an edge flange \
+         whose lanes name different children: {shown}{more}"
+    )))
 }
 
 /// The note naming the edge flanges that stay native, with why.

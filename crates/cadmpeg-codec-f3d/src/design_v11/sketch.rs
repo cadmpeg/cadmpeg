@@ -146,7 +146,7 @@ pub(super) fn outside(
                 placement: None,
                 component: None,
                 driven_by: None,
-                native_ref: None,
+                native_ref: native.and_then(|id| native_record_id(id.to_owned())),
             },
         };
         let native = member
@@ -916,6 +916,7 @@ fn restate(
             mode: None,
             resolved_in: BTreeMap::new(),
         })),
+        origin: record.origin,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

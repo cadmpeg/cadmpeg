@@ -313,3 +313,106 @@ fn a_version_twelve_coil_without_a_persistent_selection_binds_its_frame_alone() 
         crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
     );
 }
+
+fn version_sixteen_placement() -> DesignPlacementConstruction {
+    let mut placement = crate::test_support::placement_construction::grammar_placement(9, 0);
+    placement.type_version = 16;
+    placement
+}
+
+#[test]
+fn version_sixteen_coils_bind_the_placement_after_their_leading_support_selection() {
+    let (bytes, scope, header, _) = fixture();
+    let placement = version_sixteen_placement();
+    let compact = version_twelve(
+        scope.clone(),
+        432,
+        vec![100, 41, 300, 301, 302, 303, 304, 305],
+    );
+    let mut short = scope;
+    short
+        .try_edit(|draft| {
+            draft.frame_length = 454;
+            draft.paired_byte_offset = 454;
+            draft.reference_count_offset = 228;
+            draft.reference_members = crate::records::identity::ReferenceRun::unlocated(vec![
+                100, 41, 300, 301, 302, 303, 304, 305, 306, 307,
+            ]);
+            draft.layout_fixture_references();
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    if let DesignScopePayloadMut::CoilPrimitive(slot) = short.payload_mut() {
+        slot.get_or_insert_with(Default::default).operation =
+            Some(crate::records::identity::RecordedValue {
+                value: crate::records::feature::extrude::DesignExtrudeOperation::Join,
+                offset: 26,
+            });
+    }
+    for scope in [&compact, &short] {
+        let resolved = placed(resolved_placement(
+            &bytes,
+            scope,
+            std::slice::from_ref(&header),
+            std::slice::from_ref(&placement),
+        ));
+        assert_eq!(resolved.selection_record_index, 100);
+        assert_eq!(resolved.transform_record_index, 41);
+        assert_eq!(
+            resolved.transform().rows(),
+            crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
+        );
+        let Some(Bound::Frame(frame)) = resolved_placement(
+            &[],
+            scope,
+            std::slice::from_ref(&header),
+            std::slice::from_ref(&placement),
+        ) else {
+            panic!("expected the frame alone")
+        };
+        assert_eq!(
+            frame.transform.rows(),
+            crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS
+        );
+        let nine = crate::test_support::placement_construction::grammar_placement(9, 0);
+        assert!(
+            resolved_placement(&bytes, scope, std::slice::from_ref(&header), &[nine]).is_none()
+        );
+    }
+}
+
+#[test]
+fn a_long_coil_matrix_lies_in_the_frame_of_its_placement_construction() {
+    let (_, scope, _, _) = fixture();
+    let placement = version_sixteen_placement();
+    let local = [
+        [1.0, 0.0, 0.0, -1.5],
+        [0.0, 1.0, 0.0, 2.5],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for references in [
+        vec![300, 301, 100, 41, 302, 303, 304, 305, 306, 307],
+        vec![100, 41, 302, 303, 304, 305, 306, 307, 300, 301],
+    ] {
+        let mut long = version_twelve(scope.clone(), 578, references);
+        if let DesignScopePayloadMut::CoilPrimitive(slot) = long.payload_mut() {
+            slot.get_or_insert_with(Default::default).transform = Some(DesignCoilTransform {
+                transform: local.try_into().unwrap(),
+                transform_offset: 77,
+            });
+        }
+        let support = crate::test_support::placement_construction::GRAMMAR_FRAME_ROWS;
+        let expected: [[f64; 4]; 4] = std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                (0..4)
+                    .map(|inner| support[row][inner] * local[inner][column])
+                    .sum()
+            })
+        });
+        let placed = supported_long_frame(&long, std::slice::from_ref(&placement))
+            .expect("the composed frame");
+        assert_eq!(placed.rows(), expected);
+        assert!(supported_long_frame(&long, &[]).is_none());
+    }
+}

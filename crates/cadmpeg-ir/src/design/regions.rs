@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::rc::Rc;
 
 use crate::design::ids::{SketchEntityId, SketchId};
@@ -52,7 +52,8 @@ const EPS_RING_AREA_MM2: f64 = 1.0e-10;
 /// square of this number.
 // resource-cap: MAX_SKETCH_CURVES = 4
 const MAX_SKETCH_CURVES: usize = 2048;
-const UNREAD_CURVE: &str = "the sketch holds a curve that is not a line, arc, or circle";
+const UNREAD_CURVE: &str = "the sketch holds a curve that is not a line, arc, circle, or ellipse";
+const UNSUPPORTED_CURVE_PAIR: &str = "the sketch cuts an ellipse against a curve other than a line";
 
 /// A sketch entity as the arrangement reads it.
 #[derive(Debug, Clone)]
@@ -84,7 +85,7 @@ impl<'a> From<&'a SketchEntity<Planar>> for ArrangedEntity<'a> {
 
 /// One use of a trimmed ring: the interval of the entity's parameter that the
 /// ring runs, and whether it runs it downwards. A line is parameterized from
-/// 0 to 1, an arc and a circle by angle.
+/// 0 to 1, an arc, a circle, and an ellipse by angle.
 #[derive(Debug, Clone, Copy)]
 pub struct TrimmedUse<'a> {
     /// The entity.
@@ -112,6 +113,21 @@ enum Curve {
     Circle {
         center: Point2,
         radius: f64,
+    },
+    /// Counterclockwise from `start` through `sweep`, in radians, on an ellipse
+    /// `center + radii[0] * cos(t) * major + radii[1] * sin(t) * perp(major)`.
+    EllipticalArc {
+        center: Point2,
+        major: [f64; 2],
+        radii: [f64; 2],
+        start: f64,
+        sweep: f64,
+    },
+    /// Full ellipse.
+    Ellipse {
+        center: Point2,
+        major: [f64; 2],
+        radii: [f64; 2],
     },
 }
 
@@ -250,20 +266,34 @@ impl Curve {
                 radii,
                 range,
             }) => {
-                // The box of the whole ellipse holds every bounded part of it.
-                let [along, across] = radii.map(PositiveLength::get);
-                let [cos, sin] = major.get();
-                Kind::Unread(Unread {
-                    bounds: Some(Bounds::about(
-                        center.get(),
-                        (along * cos).portable_hypot(across * sin),
-                        (along * sin).portable_hypot(across * cos),
-                    )),
-                    open: range.is_some_and(|[start, end]| {
-                        let sweep = (end.get() - start.get()).rem_euclid(TAU);
-                        sweep.min(TAU - sweep) * across.min(along) > EPS_RING_GAP_MM
+                let radii = radii.map(PositiveLength::get);
+                let major = major.get();
+                match range {
+                    None => Kind::Curve(Self::Ellipse {
+                        center: center.get(),
+                        major,
+                        radii,
                     }),
-                })
+                    Some([start, end]) => {
+                        let sweep = end.get() - start.get();
+                        let sweep = if sweep > 0.0 && sweep < TAU {
+                            sweep
+                        } else {
+                            sweep.rem_euclid(TAU)
+                        };
+                        if sweep > 0.0 {
+                            Kind::Curve(Self::EllipticalArc {
+                                center: center.get(),
+                                major,
+                                radii,
+                                start: start.get(),
+                                sweep,
+                            })
+                        } else {
+                            Kind::Unread(Unread::UNBOUNDED)
+                        }
+                    }
+                }
             }
             Some(PlanarCurve::Nurbs(curve)) => Kind::Unread(Unread::spline(curve)),
             Some(
@@ -287,28 +317,78 @@ impl Curve {
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
                 Bounds::about(center, radius, radius)
             }
+            // The box of the whole ellipse holds every bounded part of it.
+            Self::EllipticalArc {
+                center,
+                major: [cos, sin],
+                radii: [along, across],
+                ..
+            }
+            | Self::Ellipse {
+                center,
+                major: [cos, sin],
+                radii: [along, across],
+            } => Bounds::about(
+                center,
+                (along * cos).portable_hypot(across * sin),
+                (along * sin).portable_hypot(across * cos),
+            ),
         }
     }
 
     fn closed(self) -> bool {
-        matches!(self, Self::Circle { .. })
+        matches!(self, Self::Circle { .. } | Self::Ellipse { .. })
     }
 
-    /// Millimetres along the curve for one unit of its parameter.
-    fn scale(self) -> f64 {
+    /// Millimetres along the curve for one unit of its parameter, at `parameter`.
+    fn scale_at(self, parameter: f64) -> f64 {
         match self {
             Self::Line { start, end } => distance(start, end),
             Self::Arc { radius, .. } | Self::Circle { radius, .. } => radius,
+            Self::EllipticalArc { radii: [a, b], .. } | Self::Ellipse { radii: [a, b], .. } => {
+                let (sin, cos) = parameter.portable_sin_cos();
+                (a * sin).portable_hypot(b * cos)
+            }
+        }
+    }
+
+    /// Upper bound on millimetres along the curve for one unit of its parameter.
+    fn max_scale(self) -> f64 {
+        match self {
+            Self::Line { start, end } => distance(start, end),
+            Self::Arc { radius, .. } | Self::Circle { radius, .. } => radius,
+            Self::EllipticalArc { radii: [a, b], .. } | Self::Ellipse { radii: [a, b], .. } => {
+                a.max(b)
+            }
+        }
+    }
+
+    /// Linear separation in millimetres between two open-domain parameters.
+    fn arc_gap(self, first: f64, second: f64) -> f64 {
+        let delta = (second - first).abs();
+        match self {
+            Self::Line { .. } | Self::Arc { .. } | Self::Circle { .. } => {
+                delta * self.scale_at(first)
+            }
+            Self::EllipticalArc { radii: [a, b], .. } | Self::Ellipse { radii: [a, b], .. } => {
+                if delta < PI {
+                    delta * self.scale_at(0.5 * (first + second))
+                } else {
+                    delta * a.min(b)
+                }
+            }
         }
     }
 
     /// The parameter interval of the whole curve in its stored direction: a
-    /// line from 0 to 1, an arc or circle by angle.
+    /// line from 0 to 1, an arc, circle, or ellipse by angle.
     fn domain(self) -> [f64; 2] {
         match self {
             Self::Line { .. } => [0.0, 1.0],
-            Self::Arc { start, sweep, .. } => [start, start + sweep],
-            Self::Circle { .. } => [0.0, TAU],
+            Self::Arc { start, sweep, .. } | Self::EllipticalArc { start, sweep, .. } => {
+                [start, start + sweep]
+            }
+            Self::Circle { .. } | Self::Ellipse { .. } => [0.0, TAU],
         }
     }
 
@@ -321,6 +401,17 @@ impl Curve {
             Self::Arc { center, radius, .. } | Self::Circle { center, radius } => {
                 polar(center, radius, parameter)
             }
+            Self::EllipticalArc {
+                center,
+                major: [ux, uy],
+                radii: [a, b],
+                ..
+            }
+            | Self::Ellipse {
+                center,
+                major: [ux, uy],
+                radii: [a, b],
+            } => ellipse_point(center, [ux, uy], [a, b], parameter),
         }
     }
 
@@ -370,11 +461,49 @@ impl Curve {
                     angle
                 })
             }
+            Self::EllipticalArc {
+                center,
+                major,
+                radii,
+                start,
+                sweep,
+            } => {
+                let angle = ellipse_parameter(point, center, major, radii)?;
+                let offset = (angle - start).rem_euclid(TAU);
+                if offset <= sweep {
+                    return Some(start + offset);
+                }
+                let d_start = distance(point, self.point_at(start));
+                let d_end = distance(point, self.point_at(start + sweep));
+                if d_start <= EPS_CUT_MM || d_end <= EPS_CUT_MM {
+                    Some(if d_start <= d_end {
+                        start
+                    } else {
+                        start + sweep
+                    })
+                } else {
+                    None
+                }
+            }
+            Self::Ellipse {
+                center,
+                major,
+                radii,
+            } => {
+                let angle = ellipse_parameter(point, center, major, radii)?;
+                Some(
+                    if angle > PI && distance(point, self.point_at(0.0)) <= EPS_USE_END_MM {
+                        0.0
+                    } else {
+                        angle
+                    },
+                )
+            }
         }
     }
 
-    /// The points where the carriers of two curves meet. A point may lie off
-    /// either curve.
+    /// The points where the carriers of two supported curves meet. A point may
+    /// lie off either curve.
     fn carrier_points(self, other: Self) -> Vec<Point2> {
         match (self, other) {
             (Self::Line { .. }, Self::Line { .. }) => line_line(self, other),
@@ -387,6 +516,34 @@ impl Curve {
                 Self::Line { start, end },
             ) => line_circle(start, end, center, radius),
             (
+                Self::Line { start, end },
+                Self::EllipticalArc {
+                    center,
+                    major,
+                    radii,
+                    ..
+                }
+                | Self::Ellipse {
+                    center,
+                    major,
+                    radii,
+                },
+            )
+            | (
+                Self::EllipticalArc {
+                    center,
+                    major,
+                    radii,
+                    ..
+                }
+                | Self::Ellipse {
+                    center,
+                    major,
+                    radii,
+                },
+                Self::Line { start, end },
+            ) => line_ellipse(start, end, center, major, radii),
+            (
                 Self::Arc { center, radius, .. } | Self::Circle { center, radius },
                 Self::Arc {
                     center: other_center,
@@ -398,6 +555,17 @@ impl Curve {
                     radius: other_radius,
                 },
             ) => circle_circle(center, radius, other_center, other_radius),
+            (
+                Self::EllipticalArc { .. } | Self::Ellipse { .. },
+                Self::Arc { .. }
+                | Self::Circle { .. }
+                | Self::EllipticalArc { .. }
+                | Self::Ellipse { .. },
+            )
+            | (
+                Self::Arc { .. } | Self::Circle { .. },
+                Self::EllipticalArc { .. } | Self::Ellipse { .. },
+            ) => Vec::new(),
         }
     }
 
@@ -419,8 +587,83 @@ impl Curve {
                         * (center.u * (to.portable_sin() - from.portable_sin())
                             - center.v * (to.portable_cos() - from.portable_cos()))
             }
+            Self::EllipticalArc {
+                center,
+                major,
+                radii: [a, b],
+                ..
+            }
+            | Self::Ellipse {
+                center,
+                major,
+                radii: [a, b],
+            } => {
+                let center = offset(center);
+                let origin = Point2::new(0.0, 0.0);
+                let start = ellipse_point(origin, major, [a, b], from);
+                let end = ellipse_point(origin, major, [a, b], to);
+                let du = end.u - start.u;
+                let dv = end.v - start.v;
+                a * b * (to - from) + (center.u * dv - center.v * du)
+            }
         }
     }
+}
+
+fn ellipse_point(center: Point2, [ux, uy]: [f64; 2], [a, b]: [f64; 2], parameter: f64) -> Point2 {
+    let (sin, cos) = parameter.portable_sin_cos();
+    let along = a * cos;
+    let across = b * sin;
+    Point2::new(
+        along.mul_add(ux, (-across).mul_add(uy, center.u)),
+        along.mul_add(uy, across.mul_add(ux, center.v)),
+    )
+}
+
+fn ellipse_parameter(
+    point: Point2,
+    center: Point2,
+    [ux, uy]: [f64; 2],
+    [major_r, minor_r]: [f64; 2],
+) -> Option<f64> {
+    let du = point.u - center.u;
+    let dv = point.v - center.v;
+    let local_x = du * ux + dv * uy;
+    let local_y = -du * uy + dv * ux;
+    let mut angle = if local_x == 0.0 && local_y == 0.0 {
+        0.0
+    } else {
+        (local_y / minor_r).portable_atan2(local_x / major_r)
+    };
+    let dist2 = |theta: f64| {
+        let (sin, cos) = theta.portable_sin_cos();
+        let ex = major_r * cos - local_x;
+        let ey = minor_r * sin - local_y;
+        ex * ex + ey * ey
+    };
+    let mut best_d2 = dist2(angle);
+    for _ in 0..4 {
+        let (sin, cos) = angle.portable_sin_cos();
+        let rx = major_r * cos - local_x;
+        let ry = minor_r * sin - local_y;
+        let tx = -major_r * sin;
+        let ty = minor_r * cos;
+        let grad = rx * tx + ry * ty;
+        let hess = tx * tx + ty * ty - rx * (major_r * cos) - ry * (minor_r * sin);
+        let denom = if hess > 0.0 { hess } else { tx * tx + ty * ty };
+        if denom <= 0.0 {
+            break;
+        }
+        let next = angle - grad / denom;
+        let next_d2 = dist2(next);
+        if next_d2 <= best_d2 {
+            angle = next;
+            best_d2 = next_d2;
+        } else {
+            break;
+        }
+    }
+    (best_d2.sqrt() <= EPS_CUT_MM).then(|| angle.rem_euclid(TAU))
 }
 
 fn polar(center: Point2, radius: f64, angle: f64) -> Point2 {
@@ -491,6 +734,232 @@ fn line_circle(start: Point2, end: Point2, center: Point2, radius: f64) -> Vec<P
         .to_vec()
 }
 
+fn line_ellipse(
+    start: Point2,
+    end: Point2,
+    center: Point2,
+    [ux, uy]: [f64; 2],
+    [major_r, minor_r]: [f64; 2],
+) -> Vec<Point2> {
+    let local = |du: f64, dv: f64| {
+        (
+            (du * ux + dv * uy) / major_r,
+            (-du * uy + dv * ux) / minor_r,
+        )
+    };
+    let (x0, y0) = local(start.u - center.u, start.v - center.v);
+    let (dx, dy) = local(end.u - start.u, end.v - start.v);
+    let len2 = dx * dx + dy * dy;
+    let tangent_norm = (major_r * dx).portable_hypot(minor_r * dy);
+    if len2 == 0.0 || tangent_norm == 0.0 {
+        return Vec::new();
+    }
+    let foot = -(x0 * dx + y0 * dy) / len2;
+    let fx = foot.mul_add(dx, x0);
+    let fy = foot.mul_add(dy, y0);
+    let norm2 = fx * fx + fy * fy;
+    let norm = norm2.sqrt();
+    let local_scale = (major_r * minor_r * dx.portable_hypot(dy)) / tangent_norm;
+    let gap = (norm - 1.0).abs() * local_scale;
+    if norm > 1.0 && gap > EPS_CUT_MM {
+        return Vec::new();
+    }
+    let at_line = |param: f64| {
+        Point2::new(
+            param.mul_add(end.u - start.u, start.u),
+            param.mul_add(end.v - start.v, start.v),
+        )
+    };
+    if gap <= EPS_CUT_MM {
+        if norm == 0.0 {
+            return vec![at_line(foot)];
+        }
+        // Project the parallel-tangent point on the ellipse onto the line in
+        // sketch millimetres so both curves keep the same contact tolerance.
+        let px = major_r * (fx / norm);
+        let py = minor_r * (fy / norm);
+        let tangent_point = Point2::new(
+            px.mul_add(ux, (-py).mul_add(uy, center.u)),
+            px.mul_add(uy, py.mul_add(ux, center.v)),
+        );
+        let (du, dv) = (end.u - start.u, end.v - start.v);
+        let proj = ((tangent_point.u - start.u) * du + (tangent_point.v - start.v) * dv)
+            / (du * du + dv * dv);
+        return vec![at_line(proj)];
+    }
+    let half = ((1.0 - norm2).max(0.0) / len2).sqrt();
+    [foot - half, foot + half]
+        .into_iter()
+        .map(|mut param| {
+            let norm_x = param.mul_add(dx, x0);
+            let norm_y = param.mul_add(dy, y0);
+            let deriv = 2.0 * (norm_x * dx + norm_y * dy);
+            if deriv.abs() > 0.0 {
+                param -= (norm_x * norm_x + norm_y * norm_y - 1.0) / deriv;
+            }
+            at_line(param)
+        })
+        .collect()
+}
+
+fn pair_supported(first: Curve, second: Curve) -> bool {
+    matches!(first, Curve::Line { .. })
+        || matches!(second, Curve::Line { .. })
+        || (!matches!(first, Curve::EllipticalArc { .. } | Curve::Ellipse { .. })
+            && !matches!(second, Curve::EllipticalArc { .. } | Curve::Ellipse { .. }))
+}
+
+struct ConicFrame {
+    center: Point2,
+    major: [f64; 2],
+    radii: [f64; 2],
+    range: [f64; 2],
+}
+
+impl ConicFrame {
+    fn of(curve: Curve) -> Option<Self> {
+        match curve {
+            Curve::Circle { center, radius } => Some(Self {
+                center,
+                major: [1.0, 0.0],
+                radii: [radius, radius],
+                range: [0.0, TAU],
+            }),
+            Curve::Arc {
+                center,
+                radius,
+                start,
+                sweep,
+            } => Some(Self {
+                center,
+                major: [1.0, 0.0],
+                radii: [radius, radius],
+                range: [start, start + sweep],
+            }),
+            Curve::Ellipse {
+                center,
+                major,
+                radii,
+            } => Some(Self {
+                center,
+                major,
+                radii,
+                range: [0.0, TAU],
+            }),
+            Curve::EllipticalArc {
+                center,
+                major,
+                radii,
+                start,
+                sweep,
+            } => Some(Self {
+                center,
+                major,
+                radii,
+                range: [start, start + sweep],
+            }),
+            Curve::Line { .. } => None,
+        }
+    }
+
+    fn vectors(&self) -> ([f64; 2], [f64; 2]) {
+        let [a, b] = self.radii;
+        let [ux, uy] = self.major;
+        ([a * ux, a * uy], [-b * uy, b * ux])
+    }
+
+    fn normalize(&self, [dx, dy]: [f64; 2]) -> [f64; 2] {
+        let [a, b] = self.radii;
+        let [ux, uy] = self.major;
+        [(ux * dx + uy * dy) / a, (-uy * dx + ux * dy) / b]
+    }
+}
+
+fn trig_bounds(c: f64, s: f64, [from, to]: [f64; 2]) -> [f64; 2] {
+    let amplitude = c.portable_hypot(s);
+    let span = to - from;
+    if !(span > 0.0 && span < TAU) {
+        return [-amplitude, amplitude];
+    }
+    let (sf, cf) = from.portable_sin_cos();
+    let (st, ct) = to.portable_sin_cos();
+    let a = c * cf + s * sf;
+    let b = c * ct + s * st;
+    let mut low = a.min(b);
+    let mut high = a.max(b);
+    let tolerance = 64.0 * f64::EPSILON * from.abs().max(to.abs()).max(TAU);
+    let phase = s.portable_atan2(c);
+    for (angle, maximum) in [(phase, true), (phase + PI, false)] {
+        let offset = (angle - from).rem_euclid(TAU);
+        if offset <= span + tolerance || TAU - offset <= tolerance {
+            if maximum {
+                high = amplitude;
+            } else {
+                low = -amplitude;
+            }
+        }
+    }
+    [low, high]
+}
+
+fn conic_in_target_separated(source: &ConicFrame, target: &ConicFrame) -> bool {
+    let [u0, v0] = target.normalize([
+        source.center.u - target.center.u,
+        source.center.v - target.center.v,
+    ]);
+    let (cosine, sine) = source.vectors();
+    let [uc, vc] = target.normalize(cosine);
+    let [us, vs] = target.normalize(sine);
+    let constant = u0 * u0 + v0 * v0 + 0.5 * (uc * uc + vc * vc + us * us + vs * vs);
+    let c1 = 2.0 * (u0 * uc + v0 * vc);
+    let s1 = 2.0 * (u0 * us + v0 * vs);
+    let c2 = 0.5 * (uc * uc + vc * vc - us * us - vs * vs);
+    let s2 = uc * us + vc * vs;
+    let [from, to] = source.range;
+    let [l1, h1] = trig_bounds(c1, s1, [from, to]);
+    let [l2, h2] = trig_bounds(c2, s2, [2.0 * from, 2.0 * to]);
+    let low = constant + l1 + l2;
+    let high = constant + h1 + h2;
+    let m = target.radii[0].min(target.radii[1]);
+    let delta = EPS_USE_END_MM / m;
+    let scale = [
+        target.center.u,
+        target.center.v,
+        source.center.u,
+        source.center.v,
+        target.radii[0],
+        target.radii[1],
+        source.radii[0],
+        source.radii[1],
+    ]
+    .into_iter()
+    .map(f64::abs)
+    .fold(1.0_f64, f64::max);
+    let mag = (constant.abs() + c1.portable_hypot(s1) + c2.portable_hypot(s2)).max(1.0);
+    let roundoff = 64.0 * f64::EPSILON * mag * (1.0 + scale / m);
+    if ![low, high, roundoff].iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    let outer = (1.0 + delta) * (1.0 + delta) + roundoff;
+    if low > outer {
+        return true;
+    }
+    if delta < 1.0 {
+        let inner = (1.0 - delta) * (1.0 - delta) - roundoff;
+        if high < inner {
+            return true;
+        }
+    }
+    false
+}
+
+fn conics_separated(first: Curve, second: Curve) -> bool {
+    let (Some(a), Some(b)) = (ConicFrame::of(first), ConicFrame::of(second)) else {
+        return false;
+    };
+    conic_in_target_separated(&a, &b) || conic_in_target_separated(&b, &a)
+}
+
 fn circle_circle(first: Point2, radius: f64, second: Point2, other: f64) -> Vec<Point2> {
     let between = distance(first, second);
     if between <= EPS_CUT_MM || between > radius + other + EPS_CUT_MM {
@@ -546,6 +1015,8 @@ struct Cuts {
     /// Whether a curve that is not read may cut it too: its box is not clear
     /// of the curve's box.
     open: bool,
+    /// Whether an unsupported pair of read curves may cut each other.
+    unsupported_pair: bool,
 }
 
 /// The non-construction curves of one sketch and the cut points found on
@@ -666,6 +1137,9 @@ impl Arrangement {
     /// that may cut it is read.
     fn cuts(&self, index: usize) -> Projected<&[f64]> {
         let cuts = self.cuts[index].get_or_init(|| self.find_cuts(index));
+        if cuts.unsupported_pair {
+            return Err(UNSUPPORTED_CURVE_PAIR);
+        }
         if cuts.open {
             return Err(UNREAD_CURVE);
         }
@@ -677,8 +1151,16 @@ impl Arrangement {
         let around = curve.bounds();
         let own_ends = curve.ends();
         let mut found = Vec::new();
+        let mut unsupported_pair = false;
         for (at, other) in self.curves.iter().enumerate() {
             if at == index {
+                continue;
+            }
+            if !pair_supported(curve, *other) {
+                if around.meets(other.bounds(), EPS_USE_END_MM) && !conics_separated(curve, *other)
+                {
+                    unsupported_pair = true;
+                }
                 continue;
             }
             let crossings = curve
@@ -700,21 +1182,20 @@ impl Arrangement {
             }
         }
         found.sort_by(f64::total_cmp);
-        let scale = curve.scale();
         let mut cuts: Vec<f64> = Vec::new();
         for parameter in found {
             if cuts
                 .last()
-                .is_none_or(|last| (parameter - last) * scale > EPS_USE_END_MM)
+                .is_none_or(|last| curve.arc_gap(*last, parameter) > EPS_USE_END_MM)
             {
                 cuts.push(parameter);
             }
         }
-        // A circle cut at its parameter 0 may also hold a parameter just
+        // A closed curve cut at its parameter 0 may also hold a parameter just
         // below one turn.
         if curve.closed()
             && cuts.len() > 1
-            && (cuts[0] + TAU - cuts[cuts.len() - 1]) * scale <= EPS_USE_END_MM
+            && curve.arc_gap(cuts[cuts.len() - 1], cuts[0] + TAU) <= EPS_USE_END_MM
         {
             cuts.pop();
         }
@@ -725,6 +1206,7 @@ impl Arrangement {
                     .bounds
                     .is_none_or(|bounds| bounds.meets(around, EPS_USE_END_MM))
             }),
+            unsupported_pair,
         }
     }
 
@@ -732,10 +1214,11 @@ impl Arrangement {
     /// piece order of the format.
     fn pieces(&self, index: usize) -> Projected<Vec<Covered>> {
         let curve = self.curves[index];
-        let cuts = self.cuts[index]
-            .get_or_init(|| self.find_cuts(index))
-            .read
-            .as_slice();
+        let state = self.cuts[index].get_or_init(|| self.find_cuts(index));
+        if state.unsupported_pair {
+            return Err(UNSUPPORTED_CURVE_PAIR);
+        }
+        let cuts = state.read.as_slice();
         let [first, last] = curve.domain();
         let bounds = match cuts {
             [start, ..] if curve.closed() => [cuts, &[start + TAU]].concat(),
@@ -756,20 +1239,27 @@ impl Arrangement {
     /// parameter order.
     fn cover(&self, index: usize, interval: [f64; 2]) -> Projected<Vec<Covered>> {
         let curve = self.curves[index];
-        let scale = curve.scale();
         let [low, high] = [interval[0].min(interval[1]), interval[0].max(interval[1])];
         let cuts = self.cuts(index)?;
         let unmatched = "a trimmed boundary use does not start and end at cut points";
         if curve.closed() {
-            return cover_circle(cuts, low, high, scale);
+            return cover_closed(curve, cuts, low, high);
         }
         let [first, last] = curve.domain();
+        let (low, high) = if matches!(curve, Curve::Arc { .. } | Curve::EllipticalArc { .. }) {
+            let mid_domain = 0.5 * (first + last);
+            let mid_interval = 0.5 * (low + high);
+            let shift = ((mid_domain - mid_interval) / TAU).round() * TAU;
+            (low + shift, high + shift)
+        } else {
+            (low, high)
+        };
         let pieces = self.pieces(index)?;
         let nearest = |parameter: f64| {
             (0..=pieces.len())
                 .map(|at| pieces.get(at).map_or(last, |piece| piece.from))
                 .enumerate()
-                .map(|(at, bound)| (at, (bound - parameter).abs() * scale))
+                .map(|(at, bound)| (at, curve.arc_gap(bound, parameter)))
                 .filter(|(_, gap)| *gap <= EPS_USE_END_MM)
                 .min_by(|left, right| left.1.total_cmp(&right.1))
                 .map(|(at, _)| at)
@@ -835,7 +1325,7 @@ impl Arrangement {
                             curve.point_at(ends(b.into())[0]),
                         ) <= EPS_USE_END_MM
                     });
-                    if joins && (span - TAU).abs() * curve.scale() <= EPS_USE_END_MM {
+                    if joins && (span - TAU).abs() * curve.max_scale() <= EPS_USE_END_MM {
                         self.cuts(*index)?;
                         return Ok(vec![BoundaryUse::whole(first.entity.clone())]);
                     }
@@ -937,11 +1427,11 @@ fn admit(held: usize) -> Projected<()> {
     Ok(())
 }
 
-/// The pieces of a circle that a stored interval covers. `cuts` holds the
-/// cut angles in `[0, TAU)` in ascending order.
-fn cover_circle(cuts: &[f64], low: f64, high: f64, radius: f64) -> Projected<Vec<Covered>> {
+/// The pieces of a closed curve (circle or ellipse) that a stored interval
+/// covers. `cuts` holds the cut angles in `[0, TAU)` in ascending order.
+fn cover_closed(curve: Curve, cuts: &[f64], low: f64, high: f64) -> Projected<Vec<Covered>> {
     let span = high - low;
-    if span * radius >= TAU * radius - EPS_USE_END_MM {
+    if (TAU - span) * curve.max_scale() <= EPS_USE_END_MM {
         return Ok(vec![Covered {
             fragment: None,
             from: 0.0,
@@ -953,10 +1443,21 @@ fn cover_circle(cuts: &[f64], low: f64, high: f64, radius: f64) -> Projected<Vec
     if count < 2 {
         return Err(unmatched);
     }
-    // Millimetres along the circle between two angles, the short way round.
+    // Millimetres along the curve between two angles, the short way round.
     let around = |left: f64, right: f64| {
         let gap = (left - right).rem_euclid(TAU);
-        gap.min(TAU - gap) * radius
+        let gap = gap.min(TAU - gap);
+        match curve {
+            Curve::Circle { radius, .. } => gap * radius,
+            Curve::Ellipse { radii: [a, b], .. } => {
+                if gap < PI / 2.0 {
+                    distance(curve.point_at(left), curve.point_at(right))
+                } else {
+                    gap * a.min(b)
+                }
+            }
+            _ => f64::INFINITY,
+        }
     };
     let nearest = |parameter: f64| {
         cuts.iter()
@@ -975,7 +1476,18 @@ fn cover_circle(cuts: &[f64], low: f64, high: f64, radius: f64) -> Projected<Vec
     // The pieces run at most once past the last cut, so `at` is below twice
     // the cut count.
     let unrolled = |at: usize| cuts[at % count] + if at >= count { TAU } else { 0.0 };
-    if (unrolled(first + pieces) - unrolled(first) - span).abs() * radius > EPS_USE_END_MM {
+    let covered_span = unrolled(first + pieces) - unrolled(first);
+    let span_ok = match curve {
+        Curve::Circle { radius, .. } => (covered_span - span).abs() * radius <= EPS_USE_END_MM,
+        Curve::Ellipse { .. } => {
+            let tol = (EPS_USE_END_MM / curve.scale_at(low)
+                + EPS_USE_END_MM / curve.scale_at(high))
+            .min(PI);
+            (covered_span - span).abs() <= tol
+        }
+        _ => false,
+    };
+    if !span_ok {
         return Err(unmatched);
     }
     let count = u32::try_from(count).map_err(|_| "the cut count overflows")?;

@@ -157,9 +157,9 @@ pub(crate) fn surface_reference(property: &PmDcFeatureProperty) -> Option<PmDcRe
     }
 }
 
-/// Whether `link` selects the active carrier record from the Base result
-/// wrapper `wrapper`. The body key then names a body of that carrier.
-fn carrier_link(
+/// Whether `link` selects the active carrier record from the surface-body
+/// wrapper `wrapper`, apart from the link's state byte.
+fn carrier_selection(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
     carrier_token: &str,
@@ -171,11 +171,23 @@ fn carrier_link(
     reference.index() != 0
         && !reference.qualified()
         && link.header_value == 0
-        && link.state == 0
         && link.selection_source == wrapper.header.source_index
         && link.identity.segment_token.as_str() == carrier_token
         && link.body.qualified()
         && link.body.record_ordinal() == Some(carrier_ordinal)
+}
+
+/// Whether `link` selects the active carrier record from the Base result
+/// wrapper `wrapper`. The body key then names a body of that carrier.
+/// State 0 marks a body of the final solid. A link in any other state does
+/// not select a history body.
+fn carrier_link(
+    wrapper: &PmDcFeatureProperty,
+    link: &PmDcKernelEntityLink,
+    carrier_token: &str,
+    carrier_ordinal: u32,
+) -> bool {
+    carrier_selection(wrapper, link, carrier_token, carrier_ordinal) && link.state == 0
 }
 
 /// Bodies of the final model that carry the key of `link`.
@@ -197,6 +209,13 @@ pub(crate) fn result_key(link: &PmDcKernelEntityLink) -> i64 {
     i64::from(link.entity_id)
 }
 
+/// The unique current body whose ASM key equals `link`'s entity identifier.
+///
+/// The link selects the active carrier. State 0 names a body of the final
+/// solid. State 3 names a stored body outside that solid when the key is
+/// present. Any other state names no current body. A state-3 link with no
+/// current key is not a history body: [`history_candidate`] still requires
+/// state 0.
 pub(crate) fn current_body<'a>(
     wrapper: &PmDcFeatureProperty,
     link: &PmDcKernelEntityLink,
@@ -204,7 +223,9 @@ pub(crate) fn current_body<'a>(
     carrier_ordinal: u32,
     keys: &'a [BodyNativeKey],
 ) -> Option<&'a BodyNativeKey> {
-    if !carrier_link(wrapper, link, carrier_token, carrier_ordinal) {
+    if !carrier_selection(wrapper, link, carrier_token, carrier_ordinal)
+        || !matches!(link.state, 0 | 3)
+    {
         return None;
     }
     one(keyed_bodies(link, carrier_token, carrier_ordinal, keys))
@@ -296,11 +317,22 @@ enum SourceBody {
     Bounded(cadmpeg_core::decode::ResourceLimit),
 }
 
-fn source_body(
+/// Body keys from one inspection of a kernel carrier.
+enum CarrierBodies {
+    /// `asm_body_key` of every body the inspection emitted, including repeats.
+    Keys(Vec<u64>),
+    /// The carrier has no header, or the inspection does not decode.
+    Absent,
+    /// The inspection reached a resource limit.
+    Bounded(cadmpeg_core::decode::ResourceLimit),
+}
+
+fn source_body<'doc>(
     ctx: &DecodeContext<'_>,
-    document: &RseInventory<'_>,
+    document: &'doc RseInventory<'_>,
     inventory: &FeatureInventory,
     wrapper: &PmDcFeatureProperty,
+    carriers: &mut std::collections::HashMap<(&'doc str, u32), CarrierBodies>,
 ) -> Result<SourceBody, CodecError> {
     let Some(reference) = surface_reference(wrapper) else {
         return Ok(SourceBody::Absent);
@@ -357,36 +389,77 @@ fn source_body(
     if PmDcReference::from_packed(carrier.selected_key) != link.body {
         return Ok(SourceBody::Absent);
     }
-    inspect_source_body(ctx, &carrier, link.entity_id)
+    cached_carrier_entity(
+        ctx,
+        &carrier,
+        segment.pair.token.key().as_str(),
+        record.ordinal,
+        link.entity_id,
+        carriers,
+    )
 }
 
-fn inspect_source_body(
+/// Whether `entity_id` is the only body key of `bodies`.
+fn entity_from_bodies(bodies: &CarrierBodies, entity_id: u32) -> SourceBody {
+    match bodies {
+        CarrierBodies::Keys(keys) => {
+            let entity = u64::from(entity_id);
+            if one(keys.iter().copied().filter(|key| *key == entity)).is_some() {
+                SourceBody::Present
+            } else {
+                SourceBody::Absent
+            }
+        }
+        CarrierBodies::Absent => SourceBody::Absent,
+        CarrierBodies::Bounded(limit) => SourceBody::Bounded(*limit),
+    }
+}
+
+/// The body keys of `carrier`, inspected once for this segment record.
+///
+/// A source check names one entity. The inspection reads the whole carrier,
+/// so later entities of the same record reuse it.
+fn cached_carrier_entity<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &ActiveCarrier<'_>,
+    token: &'a str,
+    ordinal: u32,
     entity_id: u32,
+    carriers: &mut std::collections::HashMap<(&'a str, u32), CarrierBodies>,
 ) -> Result<SourceBody, CodecError> {
+    Ok(match carriers.entry((token, ordinal)) {
+        std::collections::hash_map::Entry::Occupied(entry) => {
+            entity_from_bodies(entry.get(), entity_id)
+        }
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let inspected = inspect_carrier_bodies(ctx, carrier)?;
+            let answer = entity_from_bodies(&inspected, entity_id);
+            entry.insert(inspected);
+            answer
+        }
+    })
+}
+
+fn inspect_carrier_bodies(
+    ctx: &DecodeContext<'_>,
+    carrier: &ActiveCarrier<'_>,
+) -> Result<CarrierBodies, CodecError> {
     let Ok(header) = carrier.header.as_ref() else {
-        return Ok(SourceBody::Absent);
+        return Ok(CarrierBodies::Absent);
     };
     let result = ctx.scratch(carrier.bytes.window().len(), |scratch| {
         match crate::kernel::inspect_kernel_carrier(scratch, carrier, header) {
-            Ok(brep) => Ok(
-                if one(brep
-                    .body_native_keys
+            Ok(brep) => Ok(CarrierBodies::Keys(
+                brep.body_native_keys
                     .iter()
-                    .filter(|key| key.asm_body_key == Some(u64::from(entity_id))))
-                .is_some()
-                {
-                    SourceBody::Present
-                } else {
-                    SourceBody::Absent
-                },
-            ),
+                    .filter_map(|key| key.asm_body_key)
+                    .collect(),
+            )),
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(SourceBody::Absent),
+            Err(_) => Ok(CarrierBodies::Absent),
         }
     })?;
-    Ok(result.unwrap_or_else(SourceBody::Bounded))
+    Ok(result.unwrap_or_else(CarrierBodies::Bounded))
 }
 
 #[derive(Default)]
@@ -397,6 +470,8 @@ pub(crate) struct Projection {
         cadmpeg_ir::design::options::NativeOptions,
     >,
     pub(crate) losses: Vec<LossNote>,
+    /// Derived features whose stored result body names one external reference.
+    pub(crate) resolved_derived: usize,
 }
 
 /// Records that the Base projection reads.
@@ -415,6 +490,8 @@ pub(crate) struct Inputs<'a> {
     /// Views of history states, for a result that the final model no longer
     /// holds.
     pub(crate) states: Option<&'a dyn ResultStates>,
+    /// Admitted external-reference entries, in table order.
+    pub(crate) external_references: &'a [crate::native::ufrx::ExternalReferenceRecord],
 }
 
 pub(crate) fn project(
@@ -431,6 +508,7 @@ pub(crate) fn project(
         bodies,
         nodes,
         states,
+        external_references,
     } = *inputs;
     let crate::kernel::ActiveCarrierState::Selected(carrier) = &document.active_carrier else {
         return Ok(Projection::default());
@@ -493,6 +571,7 @@ pub(crate) fn project(
     }));
     let mut projection = Projection::default();
     let mut sources = std::collections::HashMap::new();
+    let mut carriers = std::collections::HashMap::new();
     let mut external_counts = std::collections::HashMap::new();
     for node in nodes {
         if node.native(operations).is_none() {
@@ -571,7 +650,7 @@ pub(crate) fn project(
         let source_valid = match sources.get(&source_key) {
             Some(&valid) => valid,
             None => {
-                let valid = source_body(ctx, document, inventory, input)?;
+                let valid = source_body(ctx, document, inventory, input, &mut carriers)?;
                 sources.insert(source_key, valid);
                 valid
             }
@@ -710,6 +789,18 @@ pub(crate) fn project(
                 cadmpeg_ir::codec_name!("inventor:base_derived_transform"),
                 transform.id(),
             ));
+            if let Some(document) = super::derived::external_document(
+                label.name(),
+                external_references
+                    .iter()
+                    .map(|reference| (reference.id().as_str(), reference.path())),
+            ) {
+                records.push((
+                    cadmpeg_ir::codec_name!("inventor:base_derived_document"),
+                    document.to_owned(),
+                ));
+                projection.resolved_derived += 1;
+            }
         }
         projection
             .options

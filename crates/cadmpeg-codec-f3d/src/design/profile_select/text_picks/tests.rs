@@ -37,6 +37,7 @@ fn sketch() -> Sketch {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
     }
 }

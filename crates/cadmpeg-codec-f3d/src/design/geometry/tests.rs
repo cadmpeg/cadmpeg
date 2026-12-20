@@ -190,6 +190,7 @@ fn empty_profile_table_arranges_face_around_open_sketch_branch() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -283,6 +284,7 @@ fn historical_point_inside_unique_closed_line_profile_selects_region() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -391,6 +393,7 @@ fn nested_line_profiles_resolve_atomic_regions_and_immediate_holes() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -522,6 +525,7 @@ fn nonperiodic_nurbs_boundary_resolves_atomic_region() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![outer, inner],
         native_ref: None,
     };
@@ -577,6 +581,7 @@ fn coincident_circle_arc_arrangement() -> (Sketch, Vec<SketchEntity>, SketchEnti
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![
             vec![
                 SketchEntityUse {
@@ -699,6 +704,7 @@ fn polygon_and_circle_boundaries_resolve_one_atomic_region() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![
             outer,
             vec![SketchEntityUse {
@@ -1007,7 +1013,7 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         EPS_CONTAINMENT_LINEAR,
     ));
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs.geometry else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let control_points = curve.pole_rows().raw_points();
     let weights = curve.pole_rows().weights();
@@ -1451,11 +1457,8 @@ const EPS_CONTAINMENT_DISTANCE: f64 = 1.0e-9;
 mod loop_containment;
 
 #[test]
-fn arrangement_cycle_work_admits_cubic_ring_bound() {
-    assert_eq!(
-        super::arrangement_cycle_work(1_000, 1_000),
-        Some(1_002_001_000)
-    );
+fn arrangement_cycle_work_admits_linear_ring_bound() {
+    assert_eq!(super::arrangement_cycle_work(1_000, 1_000), Some(2_001));
 }
 
 #[test]
@@ -1715,4 +1718,72 @@ fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
     assert!(!bounds.excludes(Point2::new(1.0 + tolerance - 1.0e-12, 0.0)));
     assert!(bounds.excludes(Point2::new(1.0 + tolerance + 1.0e-12, 0.0)));
     assert!(super::Bounds::entity(&curve(-1.0), tolerance).is_none());
+}
+
+#[test]
+fn boundary_and_outside_witness_points_leave_region_selection_unresolved() {
+    let sketch_id = SketchId::mint("synthetic:test:id#witness-negatives").unwrap();
+    let line = |name: &str, a: (f64, f64), b: (f64, f64)| {
+        SketchEntity::new(
+            SketchEntityId::mint(name).unwrap(),
+            sketch_id.clone(),
+            SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
+        )
+    };
+    let entities = vec![
+        line("synthetic:test:id#l0", (0.0, 0.0), (2.0, 0.0)),
+        line("synthetic:test:id#l1", (2.0, 0.0), (2.0, 2.0)),
+        line("synthetic:test:id#l2", (2.0, 2.0), (0.0, 2.0)),
+        line("synthetic:test:id#l3", (0.0, 2.0), (0.0, 0.0)),
+        line("synthetic:test:id#l4", (2.0, 0.0), (4.0, 0.0)),
+        line("synthetic:test:id#l5", (4.0, 0.0), (4.0, 2.0)),
+        line("synthetic:test:id#l6", (4.0, 2.0), (2.0, 2.0)),
+    ];
+    let sketch = Sketch {
+        id: sketch_id,
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 10.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    let work = local_profile_work();
+    crate::test_support::with_decode_context(|ctx| {
+        let inside = arrangement_region_containing_points(
+            &sketch,
+            &entities,
+            &[Point2::new(1.0, 1.0)],
+            1.0e-7,
+            &work,
+            ctx,
+        )
+        .unwrap();
+        assert!(inside.is_some());
+        let boundary = arrangement_region_containing_points(
+            &sketch,
+            &entities,
+            &[Point2::new(2.0, 1.0)],
+            1.0e-7,
+            &work,
+            ctx,
+        )
+        .unwrap();
+        assert!(boundary.is_none());
+        let outside = arrangement_region_containing_points(
+            &sketch,
+            &entities,
+            &[Point2::new(10.0, 10.0)],
+            1.0e-7,
+            &work,
+            ctx,
+        )
+        .unwrap();
+        assert!(outside.is_none());
+    });
 }

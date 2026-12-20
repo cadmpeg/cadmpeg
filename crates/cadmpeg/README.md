@@ -546,7 +546,7 @@ Run `cadmpeg help <command>` for full command options.
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 [architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
 [contributing]: https://github.com/cadmpeg/cadmpeg/blob/main/CONTRIBUTING.md
@@ -554,3 +554,15 @@ Requires Rust 1.88 or later. Licensed under Apache-2.0.
 [measurement]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/measurement.md
 [repo]: https://github.com/cadmpeg/cadmpeg
 [support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md
+
+### SolidWorks metadata copy
+
+`cadmpeg scrub INPUT -o OUTPUT --report REPORT.json` patches supported OLE
+summary and custom property values. Output and report must be new files. The
+command compares decoded geometry and the complete design before writing the
+copy. A difference refuses the copy. The JSON lists changed field addresses
+without old values and lists unchecked content. Exit 1 means unchecked content
+remains. The first slice always reports `clean: false`; it cannot certify a file
+for publication. Block containers, XML property carriers, property dictionaries,
+reference paths and previews require further coverage. Protect the report: its
+stream names come from the source document.

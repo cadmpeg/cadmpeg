@@ -25,8 +25,8 @@ pub use attribute_field::AttributeField;
 pub use counted_values::{CountedValue, CountedValues};
 pub use entity_references::{EntityReferences, FieldPosition};
 pub use facts::{
-    attribute_facts, AttributeClass, AttributeFacts, AttributeFactsPath, AttributeFieldValue,
-    AttributeInstance, AttributeUnresolved,
+    attribute_facts, attribute_facts_with_primary, AttributeClass, AttributeFacts,
+    AttributeFactsPath, AttributeFieldValue, AttributeInstance, AttributeUnresolved,
 };
 pub use name_references::NameReferences;
 pub(crate) use readers::attribute_record_end;

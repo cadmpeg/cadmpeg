@@ -1636,13 +1636,30 @@ class LintSuppressions(TempSourceCase):
 
     def test_test_support_allow_is_narrow(self) -> None:
         path = "crates/cadmpeg-test-support/src/lib.rs"
-        allowed = "#![allow(clippy::expect_used, clippy::unwrap_used)]\n"
+        allowed = "#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]\n"
         self.write(path, allowed)
         self.assertEqual(self.findings("lint_suppression"), [])
-        for text in [allowed + allowed, allowed.replace("unwrap_used", "panic"),
+        for text in [allowed + allowed, allowed.replace("panic", "unreachable"),
                      allowed.replace("#!", "#")]:
             with self.subTest(text=text):
                 self.write(path, text)
+                self.assertEqual(len(self.findings("lint_suppression")), 1)
+
+    def test_only_one_exact_serde_erase_macro_expectation_is_exempt(self) -> None:
+        path = "crates/cadmpeg-core/src/serde_erase.rs"
+        allowed = '#[expect(clippy::disallowed_macros, reason = "single adapter")]\nfn f() {}\n'
+        self.write(path, allowed)
+        self.assertEqual(self.findings("lint_suppression"), [])
+        self.write(path, allowed + allowed)
+        self.assertEqual(len(self.findings("lint_suppression")), 1)
+        for source in [
+            allowed.replace("#[", "#!["),
+            allowed.replace("disallowed_macros", "disallowed_methods"),
+            allowed.replace("single adapter", ""),
+            "mod inner {\n" + allowed + "}\n",
+        ]:
+            with self.subTest(source=source):
+                self.write(path, source)
                 self.assertEqual(len(self.findings("lint_suppression")), 1)
 
     def test_only_the_generated_registry_module_may_expect_dead_code(self) -> None:
@@ -1854,10 +1871,12 @@ class JsonSecondDeserializerTests(TempSourceCase):
                    "fn f(v: Value) { let _: T = serde_json::from_value(v).unwrap(); }\n"
                    "#[cfg(test)]\nmod tests {\n    use serde_json::{from_slice, Value};\n}\n")
         self.write("crates/cadmpeg-codec-f3d/src/json.rs",
-                   "fn f(b: &[u8]) { serde_json::Deserializer::from_slice(b); }\n")
+                   "fn f(b: &[u8]) { serde_json::Deserializer::from_slice(b); }\n"
+                   "use serde_json::value::{from_value, Value as V};\n")
         findings = self.findings("json_second_deserializer")
         self.assertEqual([(item.path, item.line) for item in findings],
                          [("crates/cadmpeg-codec-f3d/src/json.rs", 1),
+                          ("crates/cadmpeg-codec-f3d/src/json.rs", 2),
                           ("crates/cadmpeg-ir/src/read.rs", 1),
                           ("crates/cadmpeg-ir/src/read.rs", 4)])
 
@@ -1882,17 +1901,19 @@ class JsonSecondSerializerTests(TempSourceCase):
     def test_value_writes_through_serde_json_fail(self) -> None:
         self.write("crates/cadmpeg-ir/src/write.rs",
                    "fn f(t: &T) { serde_json::to_value(t); }\n"
-                   "#[cfg(test)]\nmod tests {\n    use serde_json::{json, Value};\n"
-                   "    fn g() { serde_json::json!({\"a\": 1}); }\n}\n")
+                   "#[cfg(test)]\nmod tests {\n    use serde_json::{to_value, Value};\n"
+                   "    use serde_json::value::to_value as tv;\n"
+                   "    use serde_json::value::{self, to_value as tv2};\n}\n")
         findings = self.findings("json_second_serializer")
         self.assertEqual([(item.path, item.line) for item in findings],
                          [("crates/cadmpeg-ir/src/write.rs", 1),
                           ("crates/cadmpeg-ir/src/write.rs", 4),
-                          ("crates/cadmpeg-ir/src/write.rs", 5)])
+                          ("crates/cadmpeg-ir/src/write.rs", 5),
+                          ("crates/cadmpeg-ir/src/write.rs", 6)])
 
     def test_core_writers_comments_and_the_derive_crate_pass(self) -> None:
         self.write("crates/cadmpeg-ir/src/write.rs",
-                   "// serde_json::json! writes through Value.\n"
+                   "// serde_json::to_value writes through Value.\n"
                    "use cadmpeg_core::json;\nuse serde_json::Value;\n"
                    "fn f(t: &T) { cadmpeg_core::serde_erase::json::to_value(t); json!(1); }\n")
         self.write("crates/cadmpeg-derive/tests/name.rs",

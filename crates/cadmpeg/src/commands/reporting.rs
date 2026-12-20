@@ -801,7 +801,7 @@ mod tests {
     struct RootRefused;
 
     impl cadmpeg_ir::codec::write::EncoderBackend for RootRefused {
-        const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::codec::FormatId::new("cadir");
+        const FORMAT: cadmpeg_ir::codec::FormatId = cadmpeg_ir::format_id!("cadir");
         const NAME: &'static str = "CADIR";
         const DEMAND: cadmpeg_core::decode::DecodeDemand =
             cadmpeg_core::decode::DecodeDemand::at(cadmpeg_core::decode::DecodeDepth::Design);

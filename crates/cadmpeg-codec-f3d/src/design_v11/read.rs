@@ -184,6 +184,17 @@ impl<'a> Index<'a> {
                 {
                     return None;
                 }
+                if records.body_slots.is_populated() {
+                    let state_id = scope.history_state_id()?;
+                    let previous = records
+                        .body_slots
+                        .effective_scope_previous_history_state_id(scope)?;
+                    if !scope_histories.contains_key(&scope.id) {
+                        records
+                            .body_slots
+                            .unique_history_state_pair(state_id, previous)?;
+                    }
+                }
                 let deleted = crate::history::feature_outputs::combine_deletes_solid(
                     scope,
                     &records.histories,
@@ -1060,11 +1071,13 @@ impl<'a> Read<'a> {
         use crate::records::feature::scope::DesignScopePayload;
         let records = self.index.records;
         let current = scope.history_state_id()?;
-        let previous = crate::history_records::states::effective_scope_previous_history_state_id(
-            scope,
-            &records.histories,
-        )?;
+        let previous = records.effective_scope_previous_history_state_id(scope)?;
         let bound = self.index.scope_histories.get(&scope.id);
+        if bound.is_none() && records.body_slots.is_populated() {
+            records
+                .body_slots
+                .unique_history_with_states(current, previous)?;
+        }
         let mut histories = records.histories.iter().filter(|history| {
             bound.is_none_or(|id| *id == history.id)
                 && history
@@ -1566,6 +1579,57 @@ impl<'a> Read<'a> {
             .scope(scope, record)
             .filter(|plane| plane.kind() == DesignFeatureKind::WorkPlane)?;
         self.datum(plane)
+    }
+
+    /// The plane of the Sketch that the primary identity of `selection` names,
+    /// where the selection has no secondary identity and the Sketch is a
+    /// planar Sketch of the design.
+    pub(super) fn selected_sketch_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignHoleFaceSelection,
+    ) -> Option<Picked> {
+        if selection.secondary.is_some() {
+            return None;
+        }
+        let stream = native_stream(&scope.id)?;
+        let PickTarget::Native {
+            within: Some(NativeOwner::Sketch(sketch)),
+        } = self.within(stream, selection.primary_identity)?
+        else {
+            return None;
+        };
+        Some(named(
+            PickTarget::SketchFrame {
+                sketch,
+                entity: PrincipalEntity::XyPlane,
+            },
+            selection.record_index,
+        ))
+    }
+
+    pub(super) fn coil_support(
+        &self,
+        scope: &'a DesignParameterScope,
+        placement: &crate::records::feature::coil::DesignCoilPlacement,
+    ) -> Option<Picked> {
+        use crate::records::feature::coil::DesignCoilSelection;
+        let DesignCoilSelection::Persistent {
+            primary_identity,
+            secondary: None,
+            ..
+        } = &placement.selection
+        else {
+            return None;
+        };
+        let origins = self.index.origins.get(native_stream(&scope.id)?)?;
+        if origins.len() != 6 {
+            return None;
+        }
+        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+            return None;
+        };
+        Some(self.origin_pick(scope, placement.selection_record_index, entity))
     }
 
     /// The work plane that the operand at `record` names.

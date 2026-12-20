@@ -112,18 +112,22 @@ struct Shape {
 }
 
 impl Shape {
+    /// Segment majors 18 through 31. Stamps follow the content-header law.
+    /// The component suffix is present from version 21, and `flags_extension`
+    /// from version 28. Version 16 keeps its separate variable component.
     fn of(version: u8) -> Option<Self> {
-        match version {
-            19 => Some((0, false, false)),
-            23 => Some((1, false, true)),
-            25 => Some((2, false, true)),
-            31 => Some((2, true, true)),
-            _ => None,
+        if !(18..=31).contains(&version) {
+            return None;
         }
-        .map(|(source_stamps, flags_extension, suffix)| Self {
+        let source_stamps = match version {
+            0..=22 => 0,
+            23..=24 => 1,
+            _ => 2,
+        };
+        Some(Self {
             source_stamps,
-            flags_extension,
-            suffix,
+            flags_extension: version >= 28,
+            suffix: version >= 21,
         })
     }
 
@@ -301,16 +305,63 @@ pub(crate) fn operands<'a>(
     matches.next().is_none().then_some((source, transform))
 }
 
+/// The external-reference entry whose path leaf the feature label names.
+///
+/// The label text, or the text after its last `::`, must equal that leaf,
+/// ignoring ASCII case. Zero matches and more than one match name nothing.
+pub(crate) fn external_document<'a>(
+    name: Option<&str>,
+    references: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Option<&'a str> {
+    let name = name?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let mut candidates = vec![name];
+    if let Some((_, tail)) = name.rsplit_once("::") {
+        let tail = tail.trim();
+        if !tail.is_empty() && tail != name {
+            candidates.push(tail);
+        }
+    }
+    let mut found = None;
+    for (id, path) in references {
+        let leaf = path_leaf(path);
+        if candidates
+            .iter()
+            .any(|candidate| same_leaf(candidate, leaf))
+        {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(id);
+        }
+    }
+    found
+}
+
+fn path_leaf(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).trim()
+}
+
+fn same_leaf(candidate: &str, leaf: &str) -> bool {
+    !candidate.is_empty() && !leaf.is_empty() && candidate.eq_ignore_ascii_case(leaf)
+}
+
 pub(crate) fn native_source_loss(
     labels: &[super::PmDcFeatureLabel],
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    resolved: usize,
+) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let count = labels
         .iter()
         .filter(|label| label.class_id() == CLASS_ID)
         .count();
-    (count != 0).then(|| {
+    let unresolved = count.checked_sub(resolved).ok_or_else(|| {
+        CodecError::malformed("Inventor derived source resolutions exceed derived labels")
+    })?;
+    Ok((unresolved != 0).then(|| {
         let mut message = format!(
-            "{count} derived component source construction(s), including external document selection and source placement, remain in native records. Stored result geometry supplies no replayable external construction."
+            "{unresolved} derived component source construction(s), including external document selection and source placement, remain in native records. Stored result geometry supplies no replayable external construction."
         );
         let variable_count = labels
             .iter()
@@ -324,7 +375,7 @@ pub(crate) fn native_source_loss(
             );
         }
         crate::loss::InventorLossCode::FeatureDerivedSourceNative.note(message)
-    })
+    }))
 }
 
 #[cfg(test)]

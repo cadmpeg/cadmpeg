@@ -305,8 +305,6 @@ fn native_contour_retains_unique_item_matched_brep_revisions() {
                     SelectedEdge {
                         owner: edge.entity_index,
                         owners: if invalid == Some("owners") { 2 } else { 1 },
-                        generators: 1,
-                        secondary: 0,
                         item: if invalid == Some("item") {
                             0
                         } else {
@@ -319,6 +317,7 @@ fn native_contour_retains_unique_item_matched_brep_revisions() {
                             tangent: UnitVector3::X_AXIS,
                         },
                         faces: None,
+                        qualifier_assumed: false,
                         fitted: false,
                     },
                 );

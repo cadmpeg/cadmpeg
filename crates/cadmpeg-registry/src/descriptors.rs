@@ -25,11 +25,13 @@ type ScanConstructor = fn(
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -54,11 +56,13 @@ macro_rules! scan_backend {
     feature = "step",
     feature = "iges",
     feature = "sat",
+    feature = "xt",
     feature = "pvz",
     feature = "usd",
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
+    feature = "alibre",
     feature = "onshape",
     feature = "solidcraft"
 ))]
@@ -385,7 +389,7 @@ macro_rules! writable {
 writable!(
     FCSTD,
     FCSTD_OUTPUT,
-    FormatId::new("fcstd"),
+    cadmpeg_ir::format_id!("fcstd"),
     &["fcstd"],
     || Box::new(cadmpeg_codec_freecad::FcstdCodec),
     &["fcstd"],
@@ -396,7 +400,7 @@ writable!(
 writable!(
     F3D,
     F3D_OUTPUT,
-    FormatId::new("f3d"),
+    cadmpeg_ir::format_id!("f3d"),
     &["f3d", "f3z"],
     || Box::new(cadmpeg_codec_f3d::F3dCodec),
     &["f3d"],
@@ -406,23 +410,26 @@ writable!(
 #[cfg(feature = "solidedge")]
 reader!(
     SOLIDEDGE,
-    FormatId::new("solidedge"),
-    &["par", "psm", "asm"],
+    cadmpeg_ir::format_id!("solidedge"),
+    &["par", "psm", "asm", "dft"],
     || Box::new(cadmpeg_codec_solidedge::SolidEdgeCodec)
 );
 #[cfg(feature = "ironcad")]
-reader!(IRONCAD, FormatId::new("ironcad"), &["ics"], || {
+reader!(IRONCAD, cadmpeg_ir::format_id!("ironcad"), &["ics"], || {
     Box::new(cadmpeg_codec_ironcad::IronCadCodec)
 });
 #[cfg(feature = "inventor")]
-reader!(INVENTOR, FormatId::new("inventor"), &["ipt", "iam"], || {
-    Box::new(cadmpeg_codec_inventor::InventorCodec)
-});
+reader!(
+    INVENTOR,
+    cadmpeg_ir::format_id!("inventor"),
+    &["ipt", "iam"],
+    || { Box::new(cadmpeg_codec_inventor::InventorCodec) }
+);
 #[cfg(feature = "sldprt")]
 writable!(
     SLDPRT,
     SLDPRT_OUTPUT,
-    FormatId::new("sldprt"),
+    cadmpeg_ir::format_id!("sldprt"),
     &["sldprt", "sldasm"],
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec),
     &["sldprt", "sldasm"],
@@ -430,22 +437,22 @@ writable!(
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
 );
 #[cfg(feature = "catia")]
-reader!(CATIA, FormatId::new("catia"), &["catpart"], || Box::new(
-    cadmpeg_codec_catia::CatiaCodec
-));
+reader!(CATIA, cadmpeg_ir::format_id!("catia"), &["catpart"], || {
+    Box::new(cadmpeg_codec_catia::CatiaCodec)
+});
 #[cfg(feature = "creo")]
-reader!(CREO, FormatId::new("creo"), &["prt"], || Box::new(
+reader!(CREO, cadmpeg_ir::format_id!("creo"), &["prt"], || Box::new(
     cadmpeg_codec_creo::CreoCodec
 ));
 #[cfg(feature = "nx")]
-reader!(NX, FormatId::new("nx"), &["prt"], || Box::new(
+reader!(NX, cadmpeg_ir::format_id!("nx"), &["prt"], || Box::new(
     cadmpeg_codec_nx::NxCodec
 ));
 #[cfg(feature = "rhino")]
 writable!(
     RHINO,
     RHINO_OUTPUT,
-    FormatId::new("rhino"),
+    cadmpeg_ir::format_id!("rhino"),
     &["3dm"],
     || Box::new(cadmpeg_codec_rhino::RhinoCodec),
     &["3dm"],
@@ -456,7 +463,7 @@ writable!(
 writable!(
     STEP,
     STEP_OUTPUT,
-    FormatId::new("step"),
+    cadmpeg_ir::format_id!("step"),
     &["step", "stp"],
     || Box::new(cadmpeg_codec_step::StepCodec::default()),
     &["step", "stp"],
@@ -467,7 +474,7 @@ writable!(
 writable!(
     IGES,
     IGES_OUTPUT,
-    FormatId::new("iges"),
+    cadmpeg_ir::format_id!("iges"),
     &["iges", "igs"],
     || Box::new(cadmpeg_codec_iges::IgesCodec),
     &["iges", "igs"],
@@ -477,7 +484,7 @@ writable!(
 #[cfg(feature = "sat")]
 reader!(
     SAT,
-    FormatId::new("sat"),
+    cadmpeg_ir::format_id!("sat"),
     &["sat", "sab", "smt", "smb"],
     || Box::new(cadmpeg_codec_sat::SatCodec)
 );
@@ -485,7 +492,7 @@ reader!(
 writable!(
     XT,
     XT_OUTPUT,
-    FormatId::new("xt"),
+    cadmpeg_ir::format_id!("xt"),
     &["x_b", "x_t"],
     || Box::new(cadmpeg_codec_xt::XtCodec),
     &["x_b"],
@@ -493,27 +500,27 @@ writable!(
     || Box::new(cadmpeg_codec_xt::XtCodec)
 );
 #[cfg(feature = "pvz")]
-reader!(PVZ, FormatId::new("pvz"), &["pvz"], || Box::new(
+reader!(PVZ, cadmpeg_ir::format_id!("pvz"), &["pvz"], || Box::new(
     cadmpeg_codec_pvz::PvzCodec
 ));
 #[cfg(feature = "alibre")]
 reader!(
     ALIBRE,
-    FormatId::new("alibre"),
+    cadmpeg_ir::format_id!("alibre"),
     &["ad_prt", "ad_asm"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
 #[cfg(feature = "edrawings")]
 reader!(
     EDRAWINGS,
-    FormatId::new("edrawings"),
+    cadmpeg_ir::format_id!("edrawings"),
     &["easm", "eprt"],
     || Box::new(cadmpeg_codec_edrawings::EdrawingsCodec)
 );
 #[cfg(feature = "onshape")]
 reader!(
     ONSHAPE,
-    FormatId::new("onshape"),
+    cadmpeg_ir::format_id!("onshape"),
     &["onshape-bundle"],
     || Box::new(cadmpeg_codec_onshape::OnshapeCodec::new(|ctx, view| {
         cadmpeg_ir::codec::CodecBackend::decode_impl(
@@ -527,7 +534,7 @@ reader!(
 writable!(
     USD,
     USD_OUTPUT,
-    FormatId::new("usd"),
+    cadmpeg_ir::format_id!("usd"),
     &["usd", "usda", "usdc", "usdz"],
     || Box::new(cadmpeg_codec_usd::UsdCodec),
     &["usda", "usd", "usdz", "usdc"],
@@ -590,7 +597,7 @@ fn export_solidcraft_step(
 writable!(
     SOLIDCRAFT,
     SOLIDCRAFT_OUTPUT,
-    FormatId::new("solidcraft"),
+    cadmpeg_ir::format_id!("solidcraft"),
     &["sc", "solidcraft"],
     || Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec),
     &["solidcraft", "sc"],
@@ -618,7 +625,7 @@ static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
 };
 static CADIR: FormatDescriptor = FormatDescriptor {
     kind: FormatKind::Neutral {
-        id: FormatId::new("cadir"),
+        id: cadmpeg_ir::format_id!("cadir"),
         input_extensions: &["cadir", "json"],
     },
 };

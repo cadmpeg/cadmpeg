@@ -776,7 +776,7 @@ fn scan_solves_featdefs_trim_vertex_line_intersection() {
             0.0 => payload.push(0x0f),
             1.0 => payload.push(0xe4),
             2.0 => payload.extend_from_slice(&[0x2d, 0, 0, 0, 0, 0, 0, 0]),
-            _ => unreachable!("generated fixture uses defined scalar constants"),
+            _ => panic!("generated fixture uses defined scalar constants"),
         }
         payload.extend_from_slice(&[0x0f, 1, 0, key, 0xe2]);
     }

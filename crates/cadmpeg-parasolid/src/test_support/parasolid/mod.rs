@@ -4,7 +4,6 @@
 #![allow(clippy::unwrap_used)]
 
 pub mod construction_curve;
-pub mod sequence;
 pub mod wide;
 
 /// A minimal Parasolid stream payload: `PS\0\0`, description, padding, a

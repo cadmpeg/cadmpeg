@@ -14,6 +14,12 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # Throwaway runners get nothing from incremental compilation or full dev/test
+  # debuginfo; both balloon crates/cadmpeg-fuzz/target/debug (37 GiB measured
+  # locally for the seed generators alone). Mirrors ci.yml.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   # Compile-only check that the fuzz targets still build on the Rust
@@ -48,40 +54,63 @@ jobs:
       # coverage), and the proxy propagates `RUSTUP_TOOLCHAIN` to the inner
       # `cargo build` it spawns.
       #
-      # CARGO_BUILD_JOBS=1: ASAN-instrumented release compiles peak at 14.8 GiB
-      # per rustc process (cadmpeg_codec_f3d; cadmpeg_ir 13.1 GiB), and two
-      # overlapping instrumented compiles exceed the 16 GB of the
-      # ubuntu-latest runner, so the kernel OOM-killer terminates the runner
-      # worker mid-build ("shutdown signal", exit 143). Serializing bounds
-      # build RSS by the single worst crate, and the swap step below absorbs
-      # the transient overshoot. Peaks this close to the limit may still need
-      # a larger runner; move this job to one if the build OOMs again.
-      - name: Create build swap
+      # CARGO_BUILD_JOBS=1: ASAN-instrumented release compiles of the largest
+      # crates peak at ~11.1 GiB with --codegen-units 16 (~14.8 GiB with the
+      # default single codegen unit). Serializing bounds build RSS by the
+      # single worst crate, and the swap step below absorbs transient overshoot.
+      # Reclaim unused preinstalled toolchains first so swap and target/ do not
+      # exhaust the ubuntu-latest root disk.
+      - name: Free disk space and create build swap
         run: |
           set -euo pipefail
-          sudo fallocate -l 24G /build-swap
-          sudo chmod 600 /build-swap
-          sudo mkswap /build-swap
-          sudo swapon /build-swap
-
-      - name: Build fuzz targets (no run)
-        env:
-          CARGO_BUILD_JOBS: "1"
-        run: cargo +nightly fuzz build --fuzz-dir crates/cadmpeg-fuzz
+          echo "Disk before cleanup:"
+          df -h / /mnt || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          echo "Disk after cleanup:"
+          df -h / /mnt || true
+          swap_file=/build-swap
+          avail_mnt_gb=$(df -BG --output=avail /mnt 2>/dev/null | tail -n1 | tr -dc '0-9' || echo 0)
+          if [ "${avail_mnt_gb:-0}" -ge 20 ]; then
+            swap_file=/mnt/build-swap
+          fi
+          sudo fallocate -l 16G "$swap_file"
+          sudo chmod 600 "$swap_file"
+          sudo mkswap "$swap_file"
+          sudo swapon "$swap_file"
+          free -h
+          df -h / /mnt || true
 
       # The seed tree is generator output. A drifted seed means the
       # generators and the checked-in bytes disagree, so the campaign below
       # starts from inputs nothing reproduces. The generators are plain
-      # binaries and build on the pinned stable toolchain.
+      # binaries and build on the pinned stable toolchain. Run this before the
+      # heavy nightly fuzz build so seed drift fails fast and target/debug does
+      # not coexist with target/x86_64-unknown-linux-gnu/release.
       - name: Check the seed tree reproduces from its generators
-        run: python3 scripts/check-fuzz-seeds.py
-
-      - name: Run each fuzz target briefly
         run: |
+          set -euo pipefail
+          python3 scripts/check-fuzz-seeds.py
+          rm -rf crates/cadmpeg-fuzz/target/debug
+
+      - name: Build and run each fuzz target briefly
+        env:
+          CARGO_BUILD_JOBS: "1"
+        run: |
+          set -euo pipefail
           # cargo-fuzz lists every [[bin]], including seed generators under
           # src/bin/. Those are Cargo utilities, not libFuzzer harnesses
           # (crates/cadmpeg-fuzz/README.md). Skip bins that have no matching
           # fuzz_targets/<name>.rs file.
+          #
+          # Build, run, and delete each target binary one at a time. Shared
+          # dependency rlibs stay in target/ and compile once, while deleting
+          # each linked binary (and its hardlink under build/ or deps/) keeps
+          # only one harness binary on disk at a time; a single ASAN
+          # f3d_container binary alone is ~1.2 GiB.
+          #
+          # --codegen-units 16 lowers peak RSS and build time compared to the
+          # cargo-fuzz default of 1. Both `build` and `run` must pass the same
+          # value so `run` reuses the binary just built.
           failed=0
           for t in $(cargo +nightly fuzz list --fuzz-dir crates/cadmpeg-fuzz); do
             if [ ! -f "crates/cadmpeg-fuzz/fuzz_targets/${t}.rs" ]; then
@@ -103,12 +132,19 @@ jobs:
             if [ -d "$seed_dir" ]; then
               run_dirs+=("$seed_dir")
             fi
-            # Continue after a failing target so one crash cannot hide the rest.
+            # Continue after a failing target so one failure cannot hide the rest.
             # `if ! cmd` does not trip `set -e`.
-            if ! cargo +nightly fuzz run "$t" "${run_dirs[@]}" --fuzz-dir crates/cadmpeg-fuzz -- \
+            if ! cargo +nightly fuzz build "$t" --fuzz-dir crates/cadmpeg-fuzz --codegen-units 16; then
+              echo "fuzz target $t failed to build" >&2
+              failed=1
+            elif ! cargo +nightly fuzz run "$t" "${run_dirs[@]}" --fuzz-dir crates/cadmpeg-fuzz --codegen-units 16 -- \
               -max_total_time=60 -rss_limit_mb=2048 "${extra[@]}"; then
               echo "fuzz target $t failed" >&2
               failed=1
+            fi
+            bin="crates/cadmpeg-fuzz/target/x86_64-unknown-linux-gnu/release/$t"
+            if [ -e "$bin" ]; then
+              find crates/cadmpeg-fuzz/target/x86_64-unknown-linux-gnu/release -samefile "$bin" -delete
             fi
           done
           exit "$failed"

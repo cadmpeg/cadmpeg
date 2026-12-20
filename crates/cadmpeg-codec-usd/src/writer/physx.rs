@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Writes the settings of the carried `PhysX` schemas (spec §16.8).
+//! Writes the settings of the carried solver schemas (spec §16.8, §16.9).
 //!
 //! A relationship target is written as a placeholder that names its record;
 //! the placeholders are replaced by prim paths when the layer is complete,
@@ -10,10 +10,8 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::physics::solver::{SolverSettings, SolverTarget, SolverValue};
 
 use super::text::{float, quoted, real};
-use crate::schema::physx::{find, holder, split, Attribute, Holder, Value};
+use crate::schema::physx::{find, holder, solver, split, Attribute, Holder, Value};
 
-/// The solver whose settings the writer writes.
-const SOLVER: &str = "physx";
 /// The delimiter of a relationship-target placeholder.
 pub(super) const MARK: char = '\u{1}';
 
@@ -67,10 +65,12 @@ pub(super) fn resolve(text: &str, paths: &BTreeMap<String, String>) -> (String, 
     (out, dropped)
 }
 
-/// The holder of a settings record's schema, for a `PhysX` record.
+/// The holder of a settings record's schema, for a record of the solver
+/// that the schema belongs to.
 pub(super) fn settings_holder(settings: &SolverSettings) -> Option<Holder> {
-    (settings.solver == SOLVER)
-        .then(|| holder(split(&settings.schema).0))
+    let base = split(&settings.schema).0;
+    (solver(base) == Some(settings.solver.as_str()))
+        .then(|| holder(base))
         .flatten()
 }
 
@@ -144,7 +144,7 @@ fn value_text(attribute: &Attribute, value: &SolverValue, length: f64) -> Option
     })
 }
 
-/// The applied-schema metadata and the property lines of a `PhysX` settings
+/// The applied-schema metadata and the property lines of a solver settings
 /// record, and the number of its properties that were not written.
 pub(super) fn lines(settings: &SolverSettings, length: f64) -> (String, Vec<String>, usize) {
     let (base, instance) = split(&settings.schema);

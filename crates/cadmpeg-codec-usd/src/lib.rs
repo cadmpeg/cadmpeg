@@ -84,7 +84,7 @@ const TARGET_VERSIONS: [&str; 6] = ["1.0", "1.1", "1.2", "1.3", "1.0", "1.0"];
 pub struct UsdCodec;
 
 impl CodecBackend for UsdCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
+    const FORMAT: FormatId = cadmpeg_ir::format_id!(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,
@@ -129,7 +129,7 @@ impl EncoderBackend for UsdCodec {
     const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const APPLIES_DEACTIVATION: bool = true;
     type Target = Catalog;
-    const TARGET: Catalog = Catalog::new(TARGETS, Some(0));
+    const TARGET: Catalog = cadmpeg_ir::write_catalog!(TARGETS, Some(0));
 
     fn plan_resolved(
         &self,

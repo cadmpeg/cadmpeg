@@ -13,12 +13,12 @@
 //!
 //! Every other configuration is unbounded or self-contradictory.
 
+use std::borrow::Cow;
+
 use cadmpeg_ir::topology::{Face, FaceLoops};
 
 use super::lifts::Lifts;
-use super::{
-    classification, degenerate, invalid, ring_loops, winding_number, LoopRegion, LoopShape, Region,
-};
+use super::{classification, degenerate, invalid, ring_loops, winding_number, LoopRegion, Region};
 use crate::boundary::{LoopKind, ResolvedFace};
 use crate::canonical::surface::Chart;
 use crate::failure::{Measure, MeasureFailure, Outcome};
@@ -28,11 +28,15 @@ use crate::report::{Classification, LoopRole, RegionRule};
 /// Lifts of a contractible loop tried by the strip winding test.
 const STRIP_LIFTS: [f64; 5] = [-2.0, -1.0, 0.0, 1.0, 2.0];
 
-/// One ring loop of the face with its polyline.
+/// One ring loop of the face with its polyline in the rotated view `(u', v')`,
+/// where `u'` is the periodic coordinate (`(u, v)` when `u` is periodic,
+/// `(v, -u)` when `v` is periodic).
 struct Ring<'a> {
     index: usize,
-    shape: &'a LoopShape,
-    /// The net shift in `u`.
+    points: Cow<'a, [[f64; 2]]>,
+    /// The loop's own Green integral value, invariant under `(v, -u)`.
+    integral: f64,
+    /// The net shift along the periodic coordinate.
     turns: i32,
 }
 
@@ -40,7 +44,7 @@ impl Ring<'_> {
     /// The midpoint of the loop's longest polyline segment: a point of the
     /// loop away from the vertices where other loops meet it.
     fn sample(&self) -> Option<[f64; 2]> {
-        let points = &self.shape.points;
+        let points = &self.points;
         let segments = if self.turns == 0 {
             points.len()
         } else {
@@ -101,15 +105,15 @@ pub(super) fn crossings_below(
 }
 
 /// Whether a contractible loop winds around `point` at some lift.
-fn encloses(shape: &LoopShape, point: [f64; 2], period: f64) -> bool {
+fn encloses(points: &[[f64; 2]], point: [f64; 2], period: f64) -> bool {
     STRIP_LIFTS
         .iter()
-        .any(|k| winding_number(&shape.points, [point[0] + k * period, point[1]]) != 0)
+        .any(|k| winding_number(points, [point[0] + k * period, point[1]]) != 0)
 }
 
 /// Whether `point` lies above a non-contractible loop.
 fn above(ring: &Ring<'_>, point: [f64; 2], period: f64) -> Outcome<bool> {
-    Ok(crossings_below(&ring.shape.points, false, point, period)? % 2 == 1)
+    Ok(crossings_below(&ring.points, false, point, period)? % 2 == 1)
 }
 
 /// The face-left factor of a loop: `+1` when its traversal already runs in
@@ -122,16 +126,20 @@ fn factor(turns: i32, direction: i32) -> f64 {
     }
 }
 
-/// The region of a face on a cylinder or cone.
+/// The region of a face on a singly periodic chart (cylinder, cone, or
+/// singly periodic NURBS). When `v` is the periodic axis, coordinates are
+/// rotated via the orientation-preserving map `(u', v') = (v, -u)`.
 pub(super) fn classify(
     face: &Face,
     chart: &Chart,
     resolved: &ResolvedFace<'_>,
-    shapes: &[Option<LoopShape>],
+    shapes: &[Option<super::LoopShape>],
     v_tolerance: f64,
 ) -> Measure<Region> {
-    let Some(period) = chart.periods()[0] else {
-        return Err(invalid("the carrier is not periodic in u"));
+    let (period, periodic_axis) = match chart.periods() {
+        [Some(period), None] => (period, 0),
+        [None, Some(period)] => (period, 1),
+        _ => return Err(invalid("the carrier is not periodic in one direction")),
     };
     let mut contractible: Vec<Ring<'_>> = Vec::new();
     let mut wrapping: Vec<Ring<'_>> = Vec::new();
@@ -139,13 +147,23 @@ pub(super) fn classify(
         let Some(Some(shape)) = shapes.get(index) else {
             return Err(invalid("a loop has no parameter-plane polyline"));
         };
-        let [turns, v_turns] = resolved_loop.net_shift;
-        if v_turns != 0 || turns.abs() > 1 {
+        let [turns, other_turns] = if periodic_axis == 0 {
+            resolved_loop.net_shift
+        } else {
+            [resolved_loop.net_shift[1], resolved_loop.net_shift[0]]
+        };
+        if other_turns != 0 || turns.abs() > 1 {
             return Err(invalid("a loop wraps the axis more than once"));
         }
+        let points = if periodic_axis == 0 {
+            Cow::Borrowed(shape.points.as_slice())
+        } else {
+            Cow::Owned(shape.points.iter().map(|&[u, v]| [v, -u]).collect())
+        };
         let ring = Ring {
             index,
-            shape,
+            points,
+            integral: shape.integral.value,
             turns,
         };
         if turns == 0 {
@@ -178,7 +196,7 @@ pub(super) fn classify(
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
     for ring in contractible.iter().chain(&wrapping) {
-        for point in &ring.shape.points {
+        for point in ring.points.iter() {
             low = low.min(point[1]);
             high = high.max(point[1]);
         }
@@ -207,13 +225,11 @@ pub(super) fn classify(
                 ));
             };
             let ring_low = ring
-                .shape
                 .points
                 .iter()
                 .map(|p| p[1])
                 .fold(f64::INFINITY, f64::min);
             let ring_high = ring
-                .shape
                 .points
                 .iter()
                 .map(|p| p[1])
@@ -286,7 +302,7 @@ pub(super) fn classify(
             }
             let contains = |a: &Ring<'_>, b: &Ring<'_>| {
                 b.sample()
-                    .is_some_and(|point| encloses(a.shape, point, period))
+                    .is_some_and(|point| encloses(&a.points, point, period))
             };
             if contains(hole, other) || contains(other, hole) {
                 return Err(invalid("one hole contains another"));
@@ -297,23 +313,16 @@ pub(super) fn classify(
         if Some(ring.index) == outer && wrapping.is_empty() {
             loops[ring.index] = LoopRegion {
                 role: LoopRole::Outer,
-                factor: if ring.shape.integral.value > 0.0 {
-                    1.0
-                } else {
-                    -1.0
-                },
+                factor: if ring.integral > 0.0 { 1.0 } else { -1.0 },
             };
         } else {
             loops[ring.index] = LoopRegion {
                 role: LoopRole::Inner,
-                factor: if ring.shape.integral.value > 0.0 {
-                    -1.0
-                } else {
-                    1.0
-                },
+                factor: if ring.integral > 0.0 { -1.0 } else { 1.0 },
             };
         }
     }
+    let base = if periodic_axis == 0 { base } else { -high };
     let apex = match (apex, apex_member) {
         (Some((_, point)), Some(true)) => Some(point),
         (Some((apex_v, point)), _)
@@ -361,7 +370,7 @@ fn strip_outer(rings: &[Ring<'_>], period: f64) -> Measure<usize> {
                 .all(|other| {
                     other
                         .sample()
-                        .is_some_and(|point| encloses(ring.shape, point, period))
+                        .is_some_and(|point| encloses(&ring.points, point, period))
                 })
         })
         .map(|ring| ring.index)

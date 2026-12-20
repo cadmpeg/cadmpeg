@@ -31,6 +31,7 @@ pub(super) fn state(
         owner: owner.clone(),
         name: None,
         plane: SketchPlane::Placed(Box::new(resolved_construction(None))),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

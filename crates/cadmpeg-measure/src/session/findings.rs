@@ -33,7 +33,9 @@ use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
-use super::{faces_by_inverted_boundary, measured_in_order, Measurer};
+use super::{
+    face_weight, faces_by_inverted_boundary, measured_faces_in_order, measured_in_order, Measurer,
+};
 use crate::body::{closure, BodyInput};
 use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
@@ -430,12 +432,12 @@ impl<'ir> CombinedPass<'_, 'ir> {
             .into_iter()
             .filter_map(|face_id| owners.face(face_id))
             .collect();
-        let rows = measured_in_order(
+        let rows = measured_faces_in_order(
             self.ctx,
             self.declared_pass,
-            ItemKind::Face,
             cadmpeg_core::parallelism(),
             &declared,
+            |&face| face_weight(owners, face),
             measure(Work::Body),
         )?;
         let mut faces = fast_map_with_capacity(geometry.faces.len());
@@ -455,12 +457,12 @@ impl<'ir> CombinedPass<'_, 'ir> {
                 .iter()
                 .filter(|face| !scope.declared_faces.contains(face.id.as_str())),
         );
-        let orientations = measured_in_order(
+        let orientations = measured_faces_in_order(
             self.ctx,
             self.orientation_pass,
-            ItemKind::Face,
             cadmpeg_core::parallelism(),
             &oriented,
+            |&face| face_weight(owners, face),
             measure(Work::Orientation),
         )?;
         let mut orientation_override = fast_map();
@@ -706,12 +708,12 @@ impl<'ir> Measurer<'ir> {
                 input.measure_for(&eval, face, needs)
             }
         };
-        let measured_faces = measured_in_order(
+        let measured_faces = measured_faces_in_order(
             ctx,
             pass,
-            ItemKind::Face,
             cadmpeg_core::parallelism(),
             &geometry.faces,
+            |face| face_weight(owners, face),
             measure(FaceNeeds::Orientation),
         )?;
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
@@ -790,12 +792,12 @@ impl<'ir> Measurer<'ir> {
             .filter(|(face, _)| !starved.contains(face))
             .filter_map(|(face, needs)| owners.face(face).map(|f| (f, needs)))
             .collect();
-        let readings = measured_in_order(
+        let readings = measured_faces_in_order(
             ctx,
             pass,
-            ItemKind::Face,
             cadmpeg_core::parallelism(),
             &detailed,
+            |&(face, _)| face_weight(owners, face),
             |ctx, slice, &(face, needs)| measure(needs)(ctx, slice, face),
         )?;
         for ((face, _), (result, exhausted)) in detailed.into_iter().zip(readings) {
@@ -1172,77 +1174,74 @@ mod tests {
     }
 
     #[test]
-    fn a_v_periodic_ring_needs_only_resolution_to_report_pcurve_order() {
+    fn an_unsupported_periodic_ring_needs_only_resolution_to_report_pcurve_order() {
         use crate::boundary::FaceFrame;
         use crate::canonical::Carrier;
 
-        for implicit_outer in [false, true] {
-            let ir = periodic_square(implicit_outer);
-            let ctx = service_context();
-            let input = MeasureInput {
-                ir: &ir,
-                fidelity: None,
-                geometry_transferred: true,
+        let ir = periodic_square(true);
+        let ctx = service_context();
+        let input = MeasureInput {
+            ir: &ir,
+            fidelity: None,
+            geometry_transferred: true,
+        };
+        let measurer = Measurer::new(input, MeasureOptions::default());
+        let owners = &measurer.owners;
+        let face = &ir.geometry.faces[0];
+        let body = Placement::identity();
+        let surface = owners.surface(face.surface.as_str()).unwrap();
+        let carrier = Carrier::resolve_in(owners, surface, body).unwrap();
+        assert!(carrier.implicit_outer);
+        let pass = PassAllowance::new(1 << 26);
+        let mut edges = fast_map();
+        for edge in &ir.geometry.edges {
+            let slice = pass.edge_slice();
+            let eval = Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
             };
-            let measurer = Measurer::new(input, MeasureOptions::default());
-            let owners = &measurer.owners;
-            let face = &ir.geometry.faces[0];
-            let body = Placement::identity();
-            let surface = owners.surface(face.surface.as_str()).unwrap();
-            let carrier = Carrier::resolve_in(owners, surface, body).unwrap();
-            assert_eq!(carrier.implicit_outer, implicit_outer);
-            let pass = PassAllowance::new(1 << 26);
-            let mut edges = fast_map();
-            for edge in &ir.geometry.edges {
-                let slice = pass.edge_slice();
-                let eval = Eval {
-                    ctx: &ctx,
-                    index: &owners.index,
-                    work: &slice,
-                };
-                let geometry =
-                    measure_edge(&eval, owners, edge, &Ok(body), Work::Orientation).unwrap();
-                edges.insert(edge.id.as_str(), geometry);
-            }
-            let slice = pass.face_slice();
-            let frame = FaceFrame {
-                owners,
-                edges: &edges,
-                face,
-                chart: carrier.chart().unwrap(),
-                body,
-                alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
-            };
-            let before = slice.remaining();
-            frame
-                .resolve(&Eval {
-                    ctx: &ctx,
-                    index: &owners.index,
-                    work: &slice,
-                })
-                .unwrap();
-            let resolution = before - slice.remaining();
-            let run = |cap| {
-                let pass = PassAllowance::with_limits(pass.allowance(), cap, pass.edge_limit());
-                measurer.findings_under(&ctx, &pass).unwrap()
-            };
-            let found = run(resolution);
-            assert_eq!(checks(&found), [Check::PcurveOrder]);
-            assert_eq!(found[0].severity, Severity::Warning);
-            assert_eq!(
-                found[0].entity.as_deref(),
-                Some(ir.geometry.loops[0].coedges()[0].as_str())
-            );
-            assert_eq!(found[0].related, [face.id.as_str()]);
-            let short = run(resolution - 1);
-            assert_eq!(checks(&short), [Check::MeasurementIncomplete]);
-            incomplete(&short);
-            ctx.finish_session().expect("session");
+            let geometry = measure_edge(&eval, owners, edge, &Ok(body), Work::Orientation).unwrap();
+            edges.insert(edge.id.as_str(), geometry);
         }
+        let slice = pass.face_slice();
+        let frame = FaceFrame {
+            owners,
+            edges: &edges,
+            face,
+            chart: carrier.chart().unwrap(),
+            body,
+            alpha: crate::tolerance::allowance(ir.tolerances.linear.get(), []),
+        };
+        let before = slice.remaining();
+        frame
+            .resolve(&Eval {
+                ctx: &ctx,
+                index: &owners.index,
+                work: &slice,
+            })
+            .unwrap();
+        let resolution = before - slice.remaining();
+        let run = |cap| {
+            let pass = PassAllowance::with_limits(pass.allowance(), cap, pass.edge_limit());
+            measurer.findings_under(&ctx, &pass).unwrap()
+        };
+        let found = run(resolution);
+        assert_eq!(checks(&found), [Check::PcurveOrder]);
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert_eq!(
+            found[0].entity.as_deref(),
+            Some(ir.geometry.loops[0].coedges()[0].as_str())
+        );
+        assert_eq!(found[0].related, [face.id.as_str()]);
+        let short = run(resolution - 1);
+        assert_eq!(checks(&short), [Check::MeasurementIncomplete]);
+        incomplete(&short);
+        ctx.finish_session().expect("session");
     }
 
     #[test]
-    fn a_v_periodic_ring_keeps_its_winding_but_has_no_region() {
+    fn a_v_periodic_ring_measures_with_explicit_outer_and_refuses_implicit_outer() {
         use crate::reason::UnavailableReason;
         use crate::report::{NormalReading, Winding};
         use crate::value::Quantity;
@@ -1251,21 +1250,36 @@ mod tests {
             all_faces: true,
             ..Default::default()
         };
-        for implicit_outer in [false, true] {
-            let ir = periodic_square(implicit_outer);
-            let report = crate::test_support::builders::measure(&ir, &selection);
-            let row = &report.faces()[0];
-            assert_eq!(
-                row.measures.loops[0].winding,
-                Some(Winding::Counterclockwise)
-            );
-            assert_eq!(row.orientation.loop_normal, NormalReading::NotDeterminable);
-            assert_eq!(row.orientation.consistent, None);
-            let Quantity::Unavailable(area) = &row.measures.area else {
-                panic!("unsupported region")
-            };
-            assert_eq!(area.reason(), UnavailableReason::RegionDomainUnsupported);
-        }
+        let explicit = periodic_square(false);
+        let report = crate::test_support::builders::measure(&explicit, &selection);
+        let row = &report.faces()[0];
+        assert_eq!(
+            row.measures.loops[0].winding,
+            Some(Winding::Counterclockwise)
+        );
+        assert_eq!(row.orientation.consistent, Some(true));
+        let Quantity::Measured(area) = &row.measures.area else {
+            panic!("explicit outer on v-periodic NURBS measures area: {row:?}");
+        };
+        assert!(
+            (area.value().value.get() - 1.0).abs() < 1.0e-6,
+            "area={}",
+            area.value().value.get()
+        );
+
+        let implicit = periodic_square(true);
+        let report = crate::test_support::builders::measure(&implicit, &selection);
+        let row = &report.faces()[0];
+        assert_eq!(
+            row.measures.loops[0].winding,
+            Some(Winding::Counterclockwise)
+        );
+        assert_eq!(row.orientation.loop_normal, NormalReading::NotDeterminable);
+        assert_eq!(row.orientation.consistent, None);
+        let Quantity::Unavailable(area) = &row.measures.area else {
+            panic!("unsupported region")
+        };
+        assert_eq!(area.reason(), UnavailableReason::RegionDomainUnsupported);
     }
 
     /// Items whose slices charge different work, some more than a slice

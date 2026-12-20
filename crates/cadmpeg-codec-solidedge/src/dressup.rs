@@ -1,30 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Holes, rounds and chamfers (`docs/formats/solidedge.md` §7), stated on the
-//! feature's design operation.
+//! Holes, rounds, chamfers and thin walls (`docs/formats/solidedge.md` §7),
+//! stated on the feature's design operation.
 //!
 //! A feature whose slots do not resolve, or hold a value the specification
 //! does not state, stays unresolved and adds `feature.dressup-unread`. The
-//! edges a round or a chamfer selects are stored as topology proxies (§7.5);
-//! they are stated as unread selections and add one
-//! `feature.selection-unread` note for the document. The stations of a
-//! variable-radius round read from the proxies of its vertices. Stored lengths are
-//! metres and stored angles are radians; the design states millimetres.
+//! edges a round or a chamfer selects are stated as picks with their line
+//! where the topology proxy stores a straight edge (§7.6). Every other
+//! selection is a topology proxy that the decoder does not read; it is stated
+//! as an unread selection and adds one `feature.selection-unread` note for
+//! the document. The stations of a variable-radius round read from the
+//! proxies of its vertices. Stored lengths are metres and stored angles are
+//! radians; the design states millimetres, except the thread diameters, which
+//! are stored in millimetres.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
-    FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt,
-    Stations, ValueStation,
+    FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
+    StandardSize, StationAt, Stations, ThreadLength, ThreadSpec, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
-use cadmpeg_ir::design::options::Targets;
+use cadmpeg_ir::design::options::{Targets, Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
@@ -35,14 +39,20 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::construction;
 use crate::extents::{
     dimension_value, double_slot, is, measure_slot, named, profile_selection, real_at, slot,
-    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, MM_PER_M, PART_CLASS,
-    SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
+    DIMENSION_CLASS, KIND_AFTER_NAME_HOLE, KIND_FINITE, KIND_THROUGH_ALL, KIND_THROUGH_NEXT,
+    MM_PER_M, PART_CLASS, SIDE_AFTER_NAME_HOLE, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::features::{feature_id, function_span, Kind, Listed};
-use crate::layout::{hole_2d, hole_prop_data};
+use crate::layout::{
+    chamfer_slots, hole_2d, hole_prop_data, hole_slots, hole_thread, thin_wall_slots,
+};
 use crate::loss::SolidEdgeLossCode;
+use crate::proxy::{edge_line, edge_selection, vertex_point};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{profile_members, sketch_id, HOLE_2D_CLASS, PROFILE_AFTER_NAME_SHORT};
+
+/// The side value of a hole that is read as [`SIDE_AGAINST`] by assumption.
+const SIDE_ASSUMED_AGAINST: f64 = 3.0;
 
 /// The class of the hole parameters.
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
@@ -50,10 +60,10 @@ const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
 const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
 
 /// Bytes from the end of a function name to each hole slot (§7.2).
-const HOLE_PROP_AFTER_NAME: usize = 96;
-const HOLE_COUNTERBORE_DEPTH_AFTER_NAME: usize = 124;
-const HOLE_SINK_ANGLE_AFTER_NAME: usize = 152;
-const HOLE_DEPTH_AFTER_NAME: usize = 264;
+const HOLE_PROP_AFTER_NAME: usize = hole_slots::PROPERTIES;
+const HOLE_COUNTERBORE_DEPTH_AFTER_NAME: usize = hole_slots::COUNTERBORE_DEPTH;
+const HOLE_SINK_ANGLE_AFTER_NAME: usize = hole_slots::SINK_ANGLE;
+const HOLE_DEPTH_AFTER_NAME: usize = hole_slots::DEPTH;
 
 /// Bytes from the end of a function name to the slots of a round (§7.3).
 const ROUND_PROXY_AFTER_NAME: usize = 72;
@@ -70,12 +80,27 @@ const ROUND_VERTICES_PER_SET: usize = 60;
 const SECTION_GAP: usize = 12;
 
 /// Bytes from the end of a function name to each chamfer slot (§7.4).
-const CHAMFER_TYPE_AFTER_NAME: usize = 68;
+const CHAMFER_TYPE_AFTER_NAME: usize = chamfer_slots::KIND;
 /// The face on which the first setback lies (§7.4).
-const CHAMFER_REFERENCE_AFTER_NAME: usize = 96;
-const CHAMFER_EDGES_AFTER_NAME: usize = 128;
-const CHAMFER_FIRST_AFTER_NAME: usize = 156;
-const CHAMFER_SECOND_AFTER_NAME: usize = 184;
+const CHAMFER_REFERENCE_AFTER_NAME: usize = chamfer_slots::REFERENCE;
+const CHAMFER_EDGES_AFTER_NAME: usize = chamfer_slots::EDGES;
+const CHAMFER_FIRST_AFTER_NAME: usize = chamfer_slots::FIRST;
+const CHAMFER_SECOND_AFTER_NAME: usize = chamfer_slots::SECOND;
+
+/// Bytes from the end of a function name to each thin-wall slot (§7.5).
+const THINWALL_TYPE_AFTER_NAME: usize = thin_wall_slots::KIND;
+const THINWALL_THICKNESS_AFTER_NAME: usize = thin_wall_slots::THICKNESS;
+const THINWALL_FACES_AFTER_NAME: usize = thin_wall_slots::FACES;
+/// The thin-wall type that hollows the body inward (§7.5).
+const THINWALL_INWARD: f64 = 4.0;
+
+/// Object offset of the first UTF-16 code unit of the thread designation,
+/// after its length word (§7.2).
+const DESIGNATION_AT: usize = hole_thread::LEN;
+/// Bytes of one UTF-16 code unit.
+const UNIT_BYTES: usize = 2;
+/// The printable ASCII code units of a thread designation.
+const DESIGNATION_UNITS: std::ops::RangeInclusive<u16> = 0x20..=0x7e;
 
 /// The hole types of `CLSID_JMHolePropData` (§7.2).
 const HOLE_SIMPLE: u32 = 0;
@@ -87,13 +112,9 @@ const HOLE_TAPPED: u32 = 3;
 const SET_CONSTANT_RADIUS: f64 = 1.0;
 const SET_VARIABLE_RADIUS: f64 = 2.0;
 
-/// The last ten bytes of the geometry class identifier of a topology proxy
-/// (§7.5).
-const GEOMETRY_TAIL: [u8; 10] = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
-/// The geometry kind byte of a straight edge (§7.5).
-const GEOMETRY_LINE: u8 = 3;
-/// The distance in metres within which a vertex coincides with an edge end.
-const EPS_SAME_VERTEX: f64 = 1e-6;
+/// The distance in millimetres within which a vertex coincides with an edge
+/// end.
+const EPS_SAME_VERTEX_MM: f64 = 1e-3;
 
 /// The chamfer types (§7.4).
 const CHAMFER_EQUAL: f64 = 41.0;
@@ -107,6 +128,8 @@ struct Read {
     selection_unread: bool,
     /// The feature is tapped and its thread is not stated.
     thread_unread: bool,
+    /// The feature states its stored thread depth as a blind length.
+    thread_depth_assumed: bool,
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
@@ -180,6 +203,63 @@ fn is_proxy(
     })
 }
 
+/// The selection of the edges the proxy a slot names stores, and whether the
+/// proxy stores a straight edge.
+fn edges_of<O: MemberOrder>(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    after: usize,
+) -> Result<(Selection<O>, bool), String> {
+    let (proxy, _) = named(cluster, types, slot(object, end, after)?, "edge proxy")?;
+    Ok(edge_selection(&proxy))
+}
+
+/// The thread a tapped hole's properties object stores (§7.2): the diameters
+/// in millimetres and the designation, which stands as the thread's standard.
+/// `None` where a value does not read.
+fn thread_spec(prop: &Object<'_>) -> Option<ThreadSpec> {
+    let bytes = prop.bytes;
+    let diameter = |at: usize| {
+        View::f64_le_at(bytes, at)
+            .and_then(PositiveLength::new)
+            .map(Dimension::Literal)
+    };
+    let minor = diameter(hole_thread::MINOR_DIAMETER)?;
+    let major = diameter(hole_thread::MAJOR_DIAMETER)?;
+    let depth = diameter(hole_prop_data::THREAD_DEPTH);
+    let units = usize::try_from(View::u32_le_at(bytes, hole_thread::DESIGNATION_LENGTH)?).ok()?;
+    let size = units.checked_mul(UNIT_BYTES)?;
+    if size > bytes.len().checked_sub(DESIGNATION_AT)? {
+        return None;
+    }
+    let mut designation = String::new();
+    for index in 0..units {
+        let at = index.checked_mul(UNIT_BYTES)?.checked_add(DESIGNATION_AT)?;
+        let unit = View::u16_le_at(bytes, at)?;
+        if !DESIGNATION_UNITS.contains(&unit) {
+            return None;
+        }
+        designation.push(char::from(u8::try_from(unit).ok()?));
+    }
+    Some(ThreadSpec {
+        standard: Some(StandardSize {
+            standard: NonBlankString::new(designation)?,
+            kind: None,
+            size: None,
+            class: None,
+        }),
+        major_diameter: Some(major),
+        minor_diameter: Some(minor),
+        pitch_diameter: None,
+        pitch: None,
+        hand: None,
+        length: depth.map(ThreadLength::Blind),
+        modeled: None,
+    })
+}
+
 /// `base + step * count`, checked.
 fn stride(base: usize, count: usize, step: usize) -> Result<usize, String> {
     count
@@ -188,53 +268,8 @@ fn stride(base: usize, count: usize, step: usize) -> Result<usize, String> {
         .ok_or_else(|| "a slot offset overflows".to_owned())
 }
 
-/// The offset of the geometry record of a topology proxy: the byte after the
-/// geometry class identifier (§7.5).
-fn geometry_at(proxy: &Object<'_>) -> Result<usize, String> {
-    proxy
-        .bytes
-        .windows(GEOMETRY_TAIL.len())
-        .position(|window| window == GEOMETRY_TAIL)
-        .map(|at| at + GEOMETRY_TAIL.len())
-        .ok_or_else(|| "a topology proxy holds no geometry class identifier".to_owned())
-}
-
-/// The `f64` at `at`, finite.
-fn finite_at(bytes: &[u8], at: usize, what: &str) -> Result<f64, String> {
-    View::f64_le_at(bytes, at)
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| format!("the {what} of a topology proxy does not read"))
-}
-
-/// The start, direction and length of the straight edge a proxy stores, in
-/// metres (§7.5).
-fn line_edge(proxy: &Object<'_>) -> Result<([f64; 3], [f64; 3], f64), String> {
-    let at = geometry_at(proxy)?;
-    if proxy.bytes.get(at) != Some(&GEOMETRY_LINE) {
-        return Err("a topology proxy does not hold a straight edge".to_owned());
-    }
-    let mut start = [0.0; 3];
-    let mut direction = [0.0; 3];
-    for i in 0..3 {
-        start[i] = finite_at(proxy.bytes, at + 1 + 8 * i, "edge start")?;
-        direction[i] = finite_at(proxy.bytes, at + 25 + 8 * i, "edge direction")?;
-    }
-    let length = finite_at(proxy.bytes, at + 57, "edge length")?;
-    Ok((start, direction, length))
-}
-
-/// The point a vertex proxy stores, in metres (§7.5).
-fn vertex_point(proxy: &Object<'_>) -> Result<[f64; 3], String> {
-    let at = geometry_at(proxy)?;
-    let mut point = [0.0; 3];
-    for (i, value) in point.iter_mut().enumerate() {
-        *value = finite_at(proxy.bytes, at + 8 * i, "vertex point")?;
-    }
-    Ok(point)
-}
-
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+fn distance(a: Vector3, b: Vector3) -> f64 {
+    ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
 /// The topology proxy object a slot names.
@@ -264,12 +299,9 @@ fn variable_size(
     vertices_at: usize,
 ) -> Result<FilletSize, String> {
     let edge = proxy_at(cluster, types, object, end, ROUND_PROXY_AFTER_NAME, "edge")?;
-    let (start, direction, length) = line_edge(&edge)?;
-    let finish = [
-        start[0] + direction[0] * length,
-        start[1] + direction[1] * length,
-        start[2] + direction[2] * length,
-    ];
+    let line = edge_line(edge.bytes)
+        .ok_or_else(|| "the edge proxy does not hold a straight edge".to_owned())?;
+    let (start, finish) = (line.start, line.end());
     let mut count = 0_usize;
     while is_proxy(
         cluster,
@@ -299,10 +331,11 @@ fn variable_size(
             stride(vertices_at, j, ROUND_STRIDE)?,
             "vertex",
         )?;
-        let point = vertex_point(&vertex)?;
-        let fraction = if distance(point, start) <= EPS_SAME_VERTEX {
+        let point = vertex_point(vertex.bytes)
+            .ok_or_else(|| format!("the proxy of vertex {j} does not hold a point"))?;
+        let fraction = if distance(point, start) <= EPS_SAME_VERTEX_MM {
             0.0
-        } else if distance(point, finish) <= EPS_SAME_VERTEX {
+        } else if distance(point, finish) <= EPS_SAME_VERTEX_MM {
             1.0
         } else {
             return Err(format!("vertex {j} is not an end of the edge"));
@@ -347,8 +380,12 @@ fn variable_size(
 }
 
 /// The frame of the sketch `owner` owns.
-fn frame_of(ir: &CadIr, owner: &FeatureId) -> Option<FrameValue> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
+/// The frame of the sketch that the hole's profile slot names, owned by the
+/// hole or standalone (§5).
+fn frame_of(ir: &CadIr, owner: &FeatureId, object: &Object<'_>, end: usize) -> Option<FrameValue> {
+    let profile = slot(object, end, PROFILE_AFTER_NAME_SHORT).ok()?;
+    let id = crate::sketches::stated_sketch(ir, owner, profile, "hole").ok()?;
+    let sketch = ir.design.sketches.iter().find(|s| s.id == id)?;
     let SketchPlane::Placed(plane) = &sketch.plane else {
         return None;
     };
@@ -392,15 +429,15 @@ fn positions(
 }
 
 /// The drilling direction of the side value: along the profile normal for
-/// side 2, against it for side 1.
+/// side 2, against it for side 1 or the assumed side 3.
 fn direction(frame: &FrameValue, side: f64) -> Result<Construction<kinds::Direction>, String> {
     let normal = Vector3::from(frame.z_axis);
     let sign = if is(side, SIDE_ALONG) {
         1.0
-    } else if is(side, SIDE_AGAINST) {
+    } else if is(side, SIDE_AGAINST) || is(side, SIDE_ASSUMED_AGAINST) {
         -1.0
     } else {
-        return Err(format!("the side value {side} is not 1 or 2"));
+        return Err(format!("the side value {side} is not 1, 2 or 3"));
     };
     let resolved = UnitVector3::normalized(Vector3::new(
         sign * normal.x,
@@ -453,7 +490,9 @@ fn hole(
             depth: Some(length(head_depth, "counterbore depth")?),
         })
     };
+    let mut thread = None;
     let mut thread_unread = false;
+    let mut thread_depth_assumed = false;
     let head = match code {
         HOLE_SIMPLE => HoleHead::Plain,
         HOLE_COUNTERSINK => {
@@ -478,7 +517,11 @@ fn hole(
         }
         HOLE_COUNTERBORE => counterbore()?,
         HOLE_TAPPED => {
-            thread_unread = true;
+            thread = thread_spec(&prop);
+            thread_unread = thread.is_none();
+            thread_depth_assumed = thread
+                .as_ref()
+                .is_some_and(|thread| thread.length.is_some());
             if head_diameter > 0.0 && head_depth > 0.0 {
                 counterbore()?
             } else {
@@ -517,8 +560,10 @@ fn hole(
             Length::new(depth * MM_PER_M)
                 .ok_or_else(|| "the hole depth is not finite".to_owned())?,
         ))
+    } else if is(kind, KIND_THROUGH_NEXT) {
+        Limit::Next
     } else {
-        return Err(format!("the extent kind {kind} is not 13 or 16"));
+        return Err(format!("the extent kind {kind} is not 13, 14 or 16"));
     };
     Ok(Read {
         operation: FeatureOperation::Hole(Box::new(Hole {
@@ -536,7 +581,7 @@ fn hole(
             }),
             extent: Some(extent),
             standard: None,
-            thread: None,
+            thread,
             targets: Some(Targets::Selected(Selection {
                 at: Anchor::Input,
                 picks: Picks::Unread,
@@ -548,6 +593,7 @@ fn hole(
         })),
         selection_unread: false,
         thread_unread,
+        thread_depth_assumed,
     })
 }
 
@@ -574,7 +620,16 @@ fn round(
         return Err("it names no edge set".to_owned());
     }
     let mut sets = Vec::new();
+    let mut selection_unread = false;
     for k in 0..count {
+        let (edges, stated) = edges_of(
+            cluster,
+            types,
+            object,
+            end,
+            stride(ROUND_PROXY_AFTER_NAME, k, ROUND_STRIDE)?,
+        )?;
+        selection_unread |= !stated;
         let kind_at = stride(
             ROUND_KIND_AFTER_NAME,
             count
@@ -602,7 +657,7 @@ fn round(
             return Err(format!("the kind {kind} of set {k} is not 1"));
         };
         sets.push(FilletSet::Edges {
-            edges: unread(),
+            edges,
             section: FilletSection {
                 size: Some(size),
                 profile: None,
@@ -619,8 +674,9 @@ fn round(
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),
-        selection_unread: true,
+        selection_unread,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
@@ -635,6 +691,7 @@ fn chamfer(
     if !is_proxy(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME) {
         return Err("the edge slot names no topology proxy".to_owned());
     }
+    let (edges, stated) = edges_of(cluster, types, object, end, CHAMFER_EDGES_AFTER_NAME)?;
     let first = measure_slot(
         cluster,
         types,
@@ -666,13 +723,14 @@ fn chamfer(
     } else {
         return Err(format!("the chamfer type {kind} is not 41, 42 or 43"));
     };
-    if reference.is_some() && slot(object, end, CHAMFER_REFERENCE_AFTER_NAME).is_err() {
+    let has_reference = reference.is_some();
+    if has_reference && slot(object, end, CHAMFER_REFERENCE_AFTER_NAME).is_err() {
         return Err("the block has no reference slot".to_owned());
     }
     Ok(Read {
         operation: FeatureOperation::Chamfer(Box::new(Chamfer {
             sets: vec![ChamferSet {
-                edges: unread(),
+                edges,
                 size: Some(size),
                 reference,
                 flip: None,
@@ -682,12 +740,65 @@ fn chamfer(
             native_options: BTreeMap::new(),
             source_settings: BTreeMap::new(),
         })),
-        selection_unread: true,
+        selection_unread: !stated || has_reference,
         thread_unread: false,
+        thread_depth_assumed: false,
     })
 }
 
-/// State the operation of each hole, round and chamfer feature that reads. A
+/// The thin wall of a `JMThinwallAssocFunctionNew` feature (§7.5). The open
+/// faces are stored as a topology proxy that is not read.
+fn thinwall(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<Read, String> {
+    let kind = double_slot(
+        cluster,
+        types,
+        object,
+        end,
+        THINWALL_TYPE_AFTER_NAME,
+        "thin-wall type",
+    )?;
+    if !is(kind, THINWALL_INWARD) {
+        return Err(format!("the thin-wall type {kind} is not 4"));
+    }
+    let thickness = dimension_slot(
+        cluster,
+        types,
+        object,
+        end,
+        THINWALL_THICKNESS_AFTER_NAME,
+        "wall thickness",
+    )?
+    .ok_or_else(|| "the thickness slot names no object".to_owned())?;
+    if !is_proxy(cluster, types, object, end, THINWALL_FACES_AFTER_NAME) {
+        return Err("the open-face slot names no topology proxy".to_owned());
+    }
+    Ok(Read {
+        operation: FeatureOperation::Shell(Box::new(ShellFeature {
+            bodies: None,
+            removed: unread(),
+            thickness: Some(Thickness::OneSide {
+                value: Some(length(thickness, "wall thickness")?),
+                side: Some(WallSide::Inside),
+            }),
+            faces: Vec::new(),
+            join: None,
+            face_meeting: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        })),
+        selection_unread: true,
+        thread_unread: false,
+        thread_depth_assumed: false,
+    })
+}
+
+/// State the operation of each hole, round, chamfer and thin-wall feature
+/// that reads. A
 /// feature that does not read keeps its unresolved operation and adds
 /// `feature.dressup-unread`. Unread selections add one
 /// `feature.selection-unread` note and tapped holes one
@@ -701,13 +812,17 @@ pub(crate) fn project(
 ) {
     let mut selections = 0_usize;
     let mut threads = 0_usize;
+    let mut depths = 0_usize;
     for entry in listed {
         let Kind::Function(Some(function)) = &entry.kind else {
             continue;
         };
         if !matches!(
             function.as_str(),
-            "JMHoleFunction" | "JMRoundFunction" | "JMChamferFunction"
+            "JMHoleFunction"
+                | "JMRoundFunction"
+                | "JMChamferFunction"
+                | "JMThinwallAssocFunctionNew"
         ) {
             continue;
         }
@@ -722,18 +837,43 @@ pub(crate) fn project(
         };
         let id = feature_id(entry.object);
         let read = match function.as_str() {
-            "JMHoleFunction" => frame_of(ir, &id)
+            "JMHoleFunction" => frame_of(ir, &id, &object, end)
                 .ok_or_else(|| "its profile is not a stated sketch".to_owned())
                 .and_then(|frame| hole(cluster, types, &object, end, &frame)),
             "JMRoundFunction" => round(cluster, types, &object, end),
-            _ => chamfer(cluster, types, &object, end),
+            "JMChamferFunction" => chamfer(cluster, types, &object, end),
+            _ => thinwall(cluster, types, &object, end),
         };
         match read {
             Ok(read) => {
+                if matches!(&read.operation, FeatureOperation::Hole(_))
+                    && double_slot(cluster, types, &object, end, SIDE_AFTER_NAME_HOLE, "side")
+                        .is_ok_and(|side| is(side, SIDE_ASSUMED_AGAINST))
+                {
+                    losses.push(SolidEdgeLossCode::FeatureHoleSideAssumed.note(format!(
+                        "feature object {:#x}: hole side 3 is assumed to drill against the profile normal",
+                        entry.object
+                    )));
+                }
+                let next_face = match &read.operation {
+                    FeatureOperation::Hole(hole) => matches!(hole.extent, Some(Limit::Next)),
+                    _ => false,
+                };
+                if next_face {
+                    losses.push(SolidEdgeLossCode::FeatureHoleExtentAssumed.note(format!(
+                        "feature object {:#x}: hole extent kind 14 is assumed to end at the next \
+                         face",
+                        entry.object
+                    )));
+                }
                 if let Some(feature) = ir.design.features.iter_mut().find(|f| f.id == id) {
                     feature.definition.operation = read.operation;
+                    if read.thread_unread {
+                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+                    }
                     selections += usize::from(read.selection_unread);
                     threads += usize::from(read.thread_unread);
+                    depths += usize::from(read.thread_depth_assumed);
                 }
             }
             Err(reason) => losses.push(SolidEdgeLossCode::FeatureDressupUnread.note(format!(
@@ -745,14 +885,20 @@ pub(crate) fn project(
     }
     if selections > 0 {
         losses.push(SolidEdgeLossCode::FeatureSelectionUnread.note(format!(
-            "{selections} feature(s) select edges that are not read; each states an unread \
-             selection"
+            "{selections} feature(s) select edges or faces that are not read; each states an \
+             unread selection"
         )));
     }
     if threads > 0 {
         losses.push(SolidEdgeLossCode::FeatureThreadUnread.note(format!(
             "{threads} tapped hole feature(s) store a thread that is not read; each states its \
              tap drill bore without a thread"
+        )));
+    }
+    if depths > 0 {
+        losses.push(SolidEdgeLossCode::FeatureThreadDepthAssumed.note(format!(
+            "{depths} tapped hole feature(s) store a thread depth and no known thread depth \
+             method; each states the depth as a blind thread length"
         )));
     }
 }

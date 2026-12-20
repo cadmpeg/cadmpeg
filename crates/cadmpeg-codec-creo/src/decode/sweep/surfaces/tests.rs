@@ -690,3 +690,385 @@ fn hole_circle_intervals_require_owned_paired_samples() {
     })
     .expect("sampled hole interval proof");
 }
+
+/// A protrusion edge, curve 9, between a cylinder (face 7) and a plane
+/// (face 8) that share one circle, with the paired chart samples given.
+fn sampled_circle_fixture(
+    samples: Vec<[[f64; 2]; 2]>,
+) -> (crate::container::ContainerScan<'static>, CadIr) {
+    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("sampled", &[]));
+    scan.features.rows.push(crate::feature::rows::FeatureRow {
+        feature_id: 3,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+        stream_offset: 0,
+        body: vec![0; 2].try_into().expect("feature row"),
+        body_offset: 0,
+        offset: 0,
+    });
+    scan.curves
+        .topology_rows
+        .push(crate::curve::CurveTopologyRow {
+            id: 9,
+            type_byte: 0,
+            feature_id: 3,
+            directions: [0x01, 0xf6],
+            faces: [7, 8].map(std::num::NonZeroU32::new),
+            next_edges: [9, 9],
+            offset: 11,
+        });
+    scan.curves
+        .two_chart_pcurves
+        .push(crate::curve::TwoChartPcurveSamples {
+            curve_id: 9,
+            faces: [7, 8],
+            offset: 13,
+            samples,
+        });
+    scan.curves.angular_two_chart_curve_ids.insert(9);
+    let side = |side| crate::topology::HalfEdgeId { curve_id: 9, side };
+    scan.topology.half_edges = vec![
+        crate::topology::HalfEdge {
+            id: side(crate::topology::Side::Zero),
+            face_id: std::num::NonZeroU32::new(7),
+            next: None,
+        },
+        crate::topology::HalfEdge {
+            id: side(crate::topology::Side::One),
+            face_id: std::num::NonZeroU32::new(8),
+            next: None,
+        },
+    ];
+    scan.topology.vertices = [
+        (1, crate::topology::Side::Zero),
+        (2, crate::topology::Side::One),
+    ]
+    .into_iter()
+    .map(|(id, half_edge)| {
+        crate::topology::TopologicalVertex::new_for_test(id, vec![side(half_edge)])
+            .expect("vertex fixture")
+    })
+    .collect();
+    scan.topology.half_edge_vertex_incidence = [
+        (1, 2, crate::topology::Side::Zero),
+        (2, 1, crate::topology::Side::One),
+    ]
+    .into_iter()
+    .map(
+        |(start, end, half_edge)| crate::topology::HalfEdgeVertexIncidence {
+            half_edge: side(half_edge),
+            start_vertex_id: std::num::NonZeroU32::new(start).expect("vertex id"),
+            end_vertex_id: std::num::NonZeroU32::new(end),
+        },
+    )
+    .collect();
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces = vec![
+        Surface {
+            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#7").expect("surface"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0., 0., 0.),
+                    Vector3::new(0., 0., 1.),
+                    Vector3::new(1., 0., 0.),
+                    3.,
+                )
+                .expect("cylinder"),
+            )),
+            source_object: None,
+        },
+        Surface {
+            id: cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#8").expect("surface"),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0., 0., 0.),
+                    Vector3::new(0., 0., 1.),
+                    Vector3::new(1., 0., 0.),
+                )
+                .expect("plane"),
+            )),
+            source_object: None,
+        },
+    ];
+    (scan, ir)
+}
+
+/// The sample at angle `theta` on the radius-3 circle, one chart point on the
+/// cylinder and one on the plane.
+fn circle_sample(theta: f64) -> [[f64; 2]; 2] {
+    [[theta, 0.], [3. * theta.cos(), 3. * theta.sin()]]
+}
+
+fn run_sampled_circles(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &mut CadIr,
+) -> (usize, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut losses = Vec::new();
+    let mut source = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let transferred = crate::decode::with_service_context(|ctx| {
+        super::transfer_sampled_sweep_circles(
+            ctx,
+            scan,
+            ir,
+            &mut AnnotationBuilder::new(),
+            &mut losses,
+            &mut source,
+        )
+    })
+    .expect("sampled sweep circles");
+    (transferred, losses)
+}
+
+fn charged_messages(
+    losses: &[cadmpeg_ir::report::loss::LossNote],
+    code: crate::loss::CreoLossCode,
+) -> Vec<&str> {
+    losses
+        .iter()
+        .filter(|loss| loss.code == code.kind())
+        .map(|loss| loss.message.as_str())
+        .collect()
+}
+
+#[test]
+fn complete_paired_sweep_charts_transfer_one_circle_and_charge_the_summary() {
+    let pi = std::f64::consts::PI;
+    let (scan, mut ir) =
+        sampled_circle_fixture([0., pi / 2., pi].into_iter().map(circle_sample).collect());
+    let (transferred, losses) = run_sampled_circles(&scan, &mut ir);
+    assert_eq!(transferred, 1);
+    assert_eq!(ir.geometry.curves.len(), 1);
+    assert_eq!(ir.geometry.curves[0].id.as_str(), "creo:visibgeom:curve#9");
+    let summary = charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::CarrierSampledSweepCircles,
+    );
+    assert_eq!(summary.len(), 1);
+    assert!(summary[0].contains("Transferred 1 circular boundaries"));
+}
+
+#[test]
+fn repeated_sweep_sample_paths_leave_the_circle_native() {
+    let pi = std::f64::consts::PI;
+    let (mut scan, mut ir) =
+        sampled_circle_fixture([0., pi / 2., pi].into_iter().map(circle_sample).collect());
+    let repeated = scan.curves.two_chart_pcurves[0].clone();
+    scan.curves.two_chart_pcurves.push(repeated);
+    let (transferred, losses) = run_sampled_circles(&scan, &mut ir);
+    assert_eq!(transferred, 0);
+    assert!(ir.geometry.curves.is_empty());
+    assert!(charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::CarrierSampledSweepCircles
+    )
+    .is_empty());
+    let refused = charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved,
+    );
+    assert!(!refused.is_empty());
+    assert!(refused
+        .iter()
+        .all(|message| message.contains("multiple complete sweep sample paths")));
+}
+
+#[test]
+fn unordered_sweep_samples_leave_the_circle_native() {
+    let pi = std::f64::consts::PI;
+    let (scan, mut ir) = sampled_circle_fixture(
+        [0., pi / 2., pi / 4., pi]
+            .into_iter()
+            .map(circle_sample)
+            .collect(),
+    );
+    let (transferred, losses) = run_sampled_circles(&scan, &mut ir);
+    assert_eq!(transferred, 0);
+    assert!(ir.geometry.curves.is_empty());
+    assert!(charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::CarrierSampledSweepCircles
+    )
+    .is_empty());
+    let refused = charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::SampledPcurveCarrierUnresolved,
+    );
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].contains("no unique circular sweep construction"));
+}
+
+const CYLINDER_ENVELOPE_BODY: [u8; 18] = [
+    0x18, 0xe4, 0x11, 0x2f, 0x10, 0x00, 0x48, 0x08, 0x00, 0x18, 0xe4, 0x2f, 0x08, 0x00, 0xe4, 0x2f,
+    0x10, 0x00,
+];
+
+/// A new-layout part whose protrusion feature 3 states cylinder rows at the
+/// given offsets from its section start, one cylinder prototype record at
+/// each of `prototypes`, and an envelope body for the last row.
+fn envelope_replay_scan(
+    rows: &[(u32, usize)],
+    prototypes: &[usize],
+) -> crate::container::ContainerScan<'static> {
+    let mut scan = crate::container::scan_bytes_ok(crate::test_support::build_prt(
+        "envelope",
+        &[("ND:0:VisibGeom:0", vec![0; 64])],
+    ));
+    let base = scan.framing.sections.first().expect("one section").offset();
+    scan.framing.data = Vec::new().into();
+    scan.framing.layout = crate::container::Layout::Nd;
+    scan.features.rows.push(crate::feature::rows::FeatureRow {
+        feature_id: 3,
+        root_schema_class: Some(crate::feature::schema::SchemaClass::Protrusion),
+        stream_offset: 0,
+        body: vec![0; 2].try_into().expect("feature row"),
+        body_offset: 0,
+        offset: 0,
+    });
+    scan.surfaces.rows = rows
+        .iter()
+        .map(|(id, offset)| crate::surface::SurfaceRow {
+            id: *id,
+            kind: crate::surface::SurfaceKind::Cylinder,
+            feature_id: 3,
+            reversed: false,
+            boundary_type: crate::surface::BoundaryType::Code00,
+            next_surface: 0,
+            offset: base + offset,
+        })
+        .collect();
+    scan.surfaces.prototype_records = prototypes
+        .iter()
+        .map(|offset| crate::surface::SurfacePrototypeRecord {
+            family: crate::surface::SurfacePrototypeFamily::Cylinder,
+            parameters: Vec::new(),
+            offset: base + offset,
+        })
+        .collect();
+    let (last, last_offset) = rows.last().expect("a replay row");
+    scan.surfaces
+        .parameters
+        .push(crate::surface::SurfaceParameterRecord {
+            surface_id: *last,
+            body: CYLINDER_ENVELOPE_BODY.to_vec(),
+            scalar_tokens: Vec::new(),
+            opaque_spans: Vec::new(),
+            scalar_frames: Vec::new(),
+            carrier: crate::surface::SurfaceParameterCarrier::Unresolved(
+                crate::surface::SurfaceKind::Cylinder,
+            ),
+            type26_minor_radius: crate::surface::InlineType26MinorRadius::Absent,
+            boundary: crate::surface::SurfaceBodyBoundary::CompoundClose,
+            offset: base + last_offset,
+            body_offset: base + last_offset,
+        });
+    scan
+}
+
+fn first_instance_cylinder(id: u32) -> cadmpeg_ir::geometry::Surface {
+    use cadmpeg_ir::geometry::analytic::CylinderSurface;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::math::{Point3, Vector3};
+    Surface {
+        id: cadmpeg_ir::ids::SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
+            .expect("surface"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                Point3::new(0., 0., 0.),
+                Vector3::new(0., 0., 1.),
+                Vector3::new(1., 0., 0.),
+                3.,
+            )
+            .expect("cylinder"),
+        )),
+        source_object: None,
+    }
+}
+
+fn run_envelope_replays(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &mut CadIr,
+) -> (usize, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let mut losses = Vec::new();
+    let mut source = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let transferred = crate::decode::with_service_context(|ctx| {
+        super::transfer_envelope_replay_surfaces(
+            ctx,
+            scan,
+            ir,
+            &mut AnnotationBuilder::new(),
+            &mut losses,
+            &mut source,
+        )
+    })
+    .expect("envelope replay surfaces");
+    (transferred, losses)
+}
+
+#[test]
+fn a_matching_angular_envelope_replays_the_first_instance_carrier_and_charges_the_summary() {
+    let scan = envelope_replay_scan(&[(7, 10), (8, 30)], &[20]);
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(first_instance_cylinder(7));
+    let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
+    assert_eq!(transferred, 1);
+    assert_eq!(ir.geometry.surfaces.len(), 2);
+    assert_eq!(
+        ir.geometry.surfaces[1].id.as_str(),
+        "creo:visibgeom:surface#8"
+    );
+    assert_eq!(
+        ir.geometry.surfaces[1].geometry,
+        ir.geometry.surfaces[0].geometry
+    );
+    let summary = charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::CarrierSweepEnvelopeReplays,
+    );
+    assert_eq!(summary.len(), 1);
+    assert!(summary[0].contains("Transferred 1 analytic surfaces"));
+}
+
+#[test]
+fn an_envelope_replay_without_a_resolved_first_instance_stays_native() {
+    let scan = envelope_replay_scan(&[(7, 10), (8, 30)], &[20]);
+    let mut ir = CadIr::empty();
+    let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
+    assert_eq!(transferred, 0);
+    assert!(ir.geometry.surfaces.is_empty());
+    assert!(charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::CarrierSweepEnvelopeReplays
+    )
+    .is_empty());
+    let refused = charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::SweepEnvelopeReplayUnresolved,
+    );
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].contains("no resolved first-instance carrier for surface 7"));
+}
+
+#[test]
+fn an_envelope_replay_with_two_qualifying_prototypes_stays_native() {
+    let scan = envelope_replay_scan(&[(6, 5), (7, 10), (8, 30)], &[8, 20]);
+    let mut ir = CadIr::empty();
+    ir.geometry
+        .surfaces
+        .extend([first_instance_cylinder(6), first_instance_cylinder(7)]);
+    let (transferred, losses) = run_envelope_replays(&scan, &mut ir);
+    assert_eq!(transferred, 0);
+    assert_eq!(ir.geometry.surfaces.len(), 2);
+    assert!(charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::CarrierSweepEnvelopeReplays
+    )
+    .is_empty());
+    let refused = charged_messages(
+        &losses,
+        crate::loss::CreoLossCode::SweepEnvelopeReplayUnresolved,
+    );
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].contains("has 2 qualifying first-instance prototypes"));
+}

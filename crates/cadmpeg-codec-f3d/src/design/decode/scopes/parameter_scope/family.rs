@@ -132,6 +132,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::Move,
     ),
     (
+        "74479086-4D54-4F6B-9A6A-0804C300DA08",
+        DesignFeatureKind::Move,
+    ),
+    (
         "21B67709-045F-4903-B3FA-FD82E3DC3ADA",
         DesignFeatureKind::MoveFace,
     ),

@@ -389,7 +389,7 @@ fn generated_law_intcurve_decodes_and_writes_recursive_formulas() {
         ..
     } = procedural.definition()
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(context.parameter_range().endpoints(), [-1.0, 2.0]);
     assert_eq!(*extension, 0);
@@ -547,7 +547,7 @@ fn generated_vector_offset_curve_decodes_and_writes_source_less() {
             let source = definition_payload.source();
             source.clone()
         }
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     source_less
         .geometry
@@ -658,7 +658,7 @@ fn generated_subset_curve_decodes_edits_and_writes_source_less() {
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::Subset(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut parameter_range_value = definition_payload.parameter_range().endpoints();
         let parameter_range = &mut parameter_range_value;
@@ -707,7 +707,7 @@ fn generated_subset_curve_decodes_edits_and_writes_source_less() {
             let source = definition_payload.source();
             source.clone()
         }
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     };
     source_less
         .geometry
@@ -1133,7 +1133,7 @@ fn generated_compound_intcurve_decodes_and_writes_source_less() {
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::Compound(compound) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut components = compound
             .components()
@@ -1292,7 +1292,7 @@ fn generated_two_sided_offset_decodes_and_writes_source_less() {
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::TwoSidedOffset(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut context_value = definition_payload.context().clone();
         let context = &mut context_value;
@@ -1419,7 +1419,7 @@ fn generated_embedded_offset_supports_decode_and_write_source_less() {
     let mut retained = result.ir().clone();
     retained.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::TwoSidedOffset(definition_payload) = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let mut context_value = definition_payload.context().clone();
         let context = &mut context_value;
@@ -1508,7 +1508,7 @@ fn generated_embedded_offset_supports_decode_and_write_source_less() {
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .expect("source-less embedded offset-support round trip");
     let ProceduralCurveDefinition::TwoSidedOffset(expected_payload) = &mut expected else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let mut expected_context = expected_payload.context().clone();
     let ProceduralCurveDefinition::TwoSidedOffset(definition_payload) =
@@ -1809,7 +1809,7 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::Intersection { context, asm, .. } = definition else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
