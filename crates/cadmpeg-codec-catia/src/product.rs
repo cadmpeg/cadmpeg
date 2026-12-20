@@ -106,8 +106,8 @@ pub(crate) enum ProductAdmission {
 struct Instance {
     name: String,
     part_number: String,
-    /// Rigid position bound to this instance. The occurrence does not receive it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Bound rigid position. Present in tests; the occurrence does not receive it.
+    #[cfg(test)]
     transform: Option<Transform>,
 }
 
@@ -419,6 +419,7 @@ fn push_instance(instances: &mut Vec<Instance>, name: &str, part_number: &str) {
     instances.push(Instance {
         name: name.to_owned(),
         part_number,
+        #[cfg(test)]
         transform: None,
     });
 }
@@ -702,7 +703,15 @@ fn attach_placements(data: &[u8], items: &[Item], instances: &mut [Instance]) {
         .collect();
     for index in unique {
         if let Some(Some(transform)) = placed.get(&instances[index].name) {
-            instances[index].transform = Some(*transform);
+            #[cfg(test)]
+            {
+                instances[index].transform = Some(*transform);
+            }
+            #[cfg(not(test))]
+            {
+                // discarded-value: the bound matrix is not an occurrence placement; its orientation is not identified
+                let _ = transform;
+            }
         }
     }
 }
