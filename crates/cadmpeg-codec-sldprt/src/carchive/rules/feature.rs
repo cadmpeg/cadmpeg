@@ -17,6 +17,7 @@ pub(crate) mod mirror_stock;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
+mod sketched_bend;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -1782,6 +1783,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         }
     }
     if count != 0 && closing_references(reader)? {
+        return Ok(V::from(kids));
+    }
+    if class == "moSM3dBend_c" && sketched_bend::further_children(reader, &mut kids)? {
         return Ok(V::from(kids));
     }
     while class == "moFoldUpDownSketchFolder_c" && isclass(reader, reader.p, &["moProfileRef_w"])? {
