@@ -66,8 +66,18 @@ fn part_run() -> Vec<u8> {
     bytes
 }
 
+fn unequal_class_tail(bytes: &mut Vec<u8>, class_name: &str) {
+    bytes.push(u8::try_from(class_name.len() + 1).expect("short class"));
+    bytes.extend(class_name.as_bytes());
+    for word in [0x1932_u32, 1, 2, 3] {
+        bytes.push(0x80);
+        bytes.extend(word.to_le_bytes());
+    }
+    bytes.extend([0x00, 0x01, 0x00, 0x82]);
+}
+
 #[test]
-fn class_suffix_reads_the_longest_name_and_rejects_an_unequal_word() {
+fn class_suffix_reads_equal_page_and_unequal_four_word_names() {
     let mut bytes = vec![0xea, 1, 0, 0, 0, 0x81, 0xfd, 0x97, 0xfe];
     class_tail(&mut bytes, "EdgeFillet", 0x1b1d);
     assert_eq!(class_suffix(&bytes).as_deref(), Some("EdgeFillet"));
@@ -76,17 +86,71 @@ fn class_suffix_reads_the_longest_name_and_rejects_an_unequal_word() {
     class_tail(&mut dotted, "Formula.1", 0x10);
     assert_eq!(class_suffix(&dotted).as_deref(), Some("Formula.1"));
 
-    let mut rejected = vec![0xea, 1, 0, 0, 0, 0x81];
-    rejected.extend([0x04, b'P', b'a', b'd', 0x80]);
-    rejected.extend(0x1932_u32.to_le_bytes());
-    rejected.extend([0x80]);
-    rejected.extend(1_u32.to_le_bytes());
-    rejected.extend([0x80]);
-    rejected.extend(2_u32.to_le_bytes());
-    rejected.extend([0x80]);
-    rejected.extend(3_u32.to_le_bytes());
-    rejected.extend([0x00, 0x01, 0x00, 0x82]);
-    assert_eq!(class_suffix(&rejected), None);
+    let mut unequal = vec![0xea, 1, 0, 0, 0, 0x81];
+    unequal_class_tail(&mut unequal, "Pad");
+    assert_eq!(class_suffix(&unequal).as_deref(), Some("Pad"));
+
+    let word = 0x3739_82e7_u32;
+    let mut paged = vec![0xea, 1, 0, 0, 0, 0x81, 0x04, b'P', b'a', b'd', 0xd1, 0x01];
+    for value in [word, word, 0x62f1_99f1] {
+        paged.push(0x80);
+        paged.extend(value.to_le_bytes());
+    }
+    paged.extend([0x00, 0x01, 0x00, 0x82]);
+    assert_eq!(class_suffix(&paged).as_deref(), Some("Pad"));
+
+    let mut page_unequal = vec![0xea, 1, 0, 0, 0, 0x81, 0x04, b'P', b'a', b'd', 0xd1, 0x01];
+    for value in [1_u32, 2, 3] {
+        page_unequal.push(0x80);
+        page_unequal.extend(value.to_le_bytes());
+    }
+    page_unequal.extend([0x00, 0x01, 0x00, 0x82]);
+    assert_eq!(class_suffix(&page_unequal), None);
+
+    let mut zero_selector = vec![0xea, 1, 0, 0, 0, 0x81, 0x04, b'P', b'a', b'd'];
+    for value in [0_u32, 1, 2, 3] {
+        zero_selector.push(0x80);
+        zero_selector.extend(value.to_le_bytes());
+    }
+    zero_selector.extend([0x00, 0x01, 0x00, 0x82]);
+    assert_eq!(class_suffix(&zero_selector), None);
+}
+
+#[test]
+fn an_unequal_four_word_suffix_transfers_in_identity_order() {
+    let mut bytes = Vec::new();
+    identity(&mut bytes, 1);
+    unequal_class_tail(&mut bytes, "Sketch");
+    identity(&mut bytes, 2);
+    unequal_class_tail(&mut bytes, "Pad");
+    catalog(&mut bytes);
+    let (framed, _) = outer_container_catpart(&bytes);
+    let decoded = CatiaCodec
+        .decode(&mut Cursor::new(framed), &DecodeOptions::default())
+        .expect("decode unequal class suffix");
+    let [sketch, pad] = decoded.ir().design.features.as_slice() else {
+        panic!(
+            "sketch then pad, got {:?}",
+            decoded
+                .ir()
+                .design
+                .features
+                .iter()
+                .map(|feature| feature.name.clone())
+                .collect::<Vec<_>>()
+        );
+    };
+    assert_eq!(sketch.name.as_deref(), Some("Sketch"));
+    assert_eq!(
+        sketch.definition.operation,
+        FeatureOperation::unresolved(OperationFamily::Sketch)
+    );
+    assert_eq!(pad.name.as_deref(), Some("Pad"));
+    assert!(matches!(
+        pad.definition.operation,
+        FeatureOperation::Extrude(_)
+    ));
+    assert!(sketch.id < pad.id);
 }
 
 #[test]

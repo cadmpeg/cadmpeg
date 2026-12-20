@@ -1707,10 +1707,12 @@ fn text_value_allow_empty(bytes: &[u8]) -> Option<&str> {
 
 /// The class name at the end of one identity interval.
 ///
-/// The interval ends with `<inclusive-length> <name> <selector> 80 <B>
-/// 80 <B> 80 <C> 00 <a> 00 <b>`. The two `B` words are equal and nonzero.
-/// `selector` is `80 <A>` with `A` nonzero, or a page byte `D1..E4` and one
-/// low byte. The name is the longest token that the length byte frames.
+/// Equal form: `<inclusive-length> <name> <selector> 80 <B> 80 <B> 80 <C>
+/// 00 <a> 00 <b>`. The two `B` words are equal and nonzero. `selector` is
+/// `80 <A>` with `A` nonzero, or a page byte `D1..E4` and one low byte.
+/// Four-word form: `<inclusive-length> <name> 80 <A> 80 <W> 80 <X> 80 <Y>
+/// 00 <a> 00 <b>` with `A` nonzero. `W`, `X`, and `Y` need not match.
+/// The name is the longest token that the length byte frames.
 pub(crate) fn class_suffix(interval: &[u8]) -> Option<String> {
     let mut end = interval.len().checked_sub(4)?;
     let closer = interval.get(end..end + 4)?;
@@ -1725,15 +1727,13 @@ pub(crate) fn class_suffix(interval: &[u8]) -> Option<String> {
         *word = View::u32_le_at(interval, end - 4)?;
         end -= 5;
     }
-    if words[1] == 0 || words[1] != words[2] {
-        return None;
-    }
+    let equal = words[1] != 0 && words[1] == words[2];
     if end >= 5 && interval[end - 5] == 0x80 {
         if View::u32_le_at(interval, end - 4)? == 0 {
             return None;
         }
         end -= 5;
-    } else if end >= 2 && (0xd1..=0xe4).contains(&interval[end - 2]) {
+    } else if equal && end >= 2 && (0xd1..=0xe4).contains(&interval[end - 2]) {
         end -= 2;
     } else {
         return None;

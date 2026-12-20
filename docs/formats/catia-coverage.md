@@ -177,10 +177,12 @@ current levels require those matrices and representative fixtures.
   container; unbound runs remain eligible only in declaration-free fragments.
   When the modeling scope is unresolved and exactly one legacy run is bound to
   `CATPrtCont`, an identity that ends in a class suffix transfers a feature of
-  that class when the feature-class table maps the name. The feature keeps the
-  stored name and leaves every operand unresolved. An inline value in that
-  same identity is owned by the feature; an inline value in another identity
-  stays at document scope. A class the table does not map stays in the run.
+  that class when the feature-class table maps the name. The suffix is the
+  equal-`B` form, including its page selector, or four `80` words whose first
+  word is a nonzero selector. The feature keeps the stored name and leaves
+  every operand unresolved. An inline value in that same identity is owned by
+  the feature; an inline value in another identity stays at document scope. A
+  class the table does not map stays in the run.
 - Complete numeric parameters and formula relations transfer when their type,
   owner, evaluation state, expression, and dependency identities resolve
   exactly. Typed unset inputs transfer independently while preventing formula
