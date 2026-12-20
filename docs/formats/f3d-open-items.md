@@ -1350,6 +1350,157 @@ In a design with three solid bodies, records 193 to 200 are the further design b
 
 **Need.** Allocate the profile group of a written `Extrude` as the groups of a `Revolve` are allocated: the record-timestamp table at `G + 1` and the item-tail companion at `G + 2`. Then state the relation in `f3d.md` §3.1 "**Profile group.**", and compare the records of each written `Extrude` before and after the change. The same comparison of the `Extrude` start record against stored `Extrude` start records would show whether its record-timestamp table and item-tail companion also belong at the next two records.
 
+
+### DR-4065. Sketch derivation records with unresolved model sources or unbound results
+
+**Question.** How does a sketch derivation record bind its source selection record to model geometry, and which relation joins a derivation result entry that names no decoded sketch point or curve record?
+
+**Known.** A derivation record of type `F1451EC8-11A4-4952-84ED-5AB7C13E2E83` references a result map (`CA72DD8E-2861-4DDD-9721-03039B5FB113`), a `Sketch` scope (`8DA771B7-52ED-42FC-94E2-2353FE141373`), and a source selection (`2CA5A1CD-C99B-4C9B-91AF-57989148E841`). The result map closes with `[1, 0, 0, 0, 0, 0, 0, 0]`. Some derivation records do not close the grammar, some result entries name no decoded sketch point or curve record, and decoded derived entities leave their source selection record native without resolving the picked model entities.
+
+**Need.** Controlled saves that project a model face, edge, and vertex into a sketch, and include and intersect curves across sketches, with the derivation, result-map, and source-selection frames compared before and after editing the source model entity.
+
+**Note.** Unresolved source selections report `design.sketch-derivation-source-native`. Undecoded derivation records and result entries without a decoded sketch entity report `sketch.derivation-undecoded` and keep the sketch records as free entities.
+
+### DR-4065A. Zero-based prefix-reference reading of one-sided edge recipes
+
+**Question.** Which field or record version selects zero-based rather than one-based prefix-reference ordinals in a one-sided edge recipe?
+
+**Known.** A one-sided edge recipe stores two ordinal values that name prefix references of its edge operand. When one-based first-side readings select no edge of the preceding history state, the decoder re-reads both values as zero-based prefix-reference ordinals and charges `feature.edge-recipe-one-side-zero-based-assumed`.
+
+**Need.** Paired saves of a constant-radius Fillet or Chamfer that produce a one-sided edge recipe whose ordinals resolve only under zero-based indexing, compared with a one-sided recipe using one-based ordinals in the same design generation.
+
+**Note.** The decoder retains the assumed edge-slot binding with `feature.edge-recipe-one-side-zero-based-assumed`.
+
+### DR-4065B. Construction flag of spatial sketch entities
+
+**Question.** Which byte or field of a spatial (3D) sketch entity record stores its construction flag?
+
+**Known.** A spatial sketch entity decoded outside the planar sketch container frame exposes no decoded construction flag in the current reader. The decoder reads every such entity as non-construction geometry.
+
+**Need.** Controlled saves of a 3D sketch holding one line and one spline saved once as normal geometry and once toggled to construction, comparing the entity record bytes byte for byte.
+
+**Note.** Entities without a decoded construction flag report `sketch.spatial-construction-assumed`.
+
+### DR-4065C. Flag byte of a flagged `NewComponent` creation-step relation
+
+**Question.** What does the flag byte of a flagged `NewComponent` creation-step relation record encode?
+
+**Known.** A `NewComponent` creation step can store a flagged relation form whose carrier reference names the component's occurrence record. The decoder ignores the flag byte and binds the occurrence through the carrier reference.
+
+**Need.** Paired saves that create a new internal component once in the root component and once below a nested component, varying activation, grounding, and visibility at creation time, comparing the creation-step relation records.
+
+**Note.** Flagged steps report `history.new-component-step-flag-assumed`.
+
+### DR-4065D. Unresolved `Extrude` start-face and span-end limit picks
+
+**Question.** Which bounded-face or body recipe rule binds an `Extrude` start-face or span-end limit pick when no unique preceding-state face or body resolves?
+
+**Known.** The decoder resolves `Extrude` start-face and extent-limit operands against the preceding history state as face-or-body picks. When a bounded-face operand leaves no unique face or body candidate, the pick keeps its native identity.
+
+**Need.** Controlled saves of `Extrude` with `From Object` and `To Object` terminations against a planar face, a cylindrical face, and a split face whose target is changed later in the timeline, recording the bounded-face operand and preceding history state.
+
+**Note.** Unresolved start-face and limit picks report `feature.extrude-limit-face-unresolved`.
+
+### DR-4065E. Hole inclusion and concentric circle-ring rules for unresolved `Extrude` profiles
+
+**Question.** Which stored field indicates whether an inserted region's interior holes belong to an `Extrude` profile selection, and which field selects a concentric sketch-circle ring covering a cap bounded by a preceding body cylinder?
+
+**Known.** Some `Extrude` profile selections do not close uniquely in the sketch arrangement and keep their native pick. When an inserted region encloses holes, the decoder assumes the holes belong to the profile. When a cap is bounded by a preceding body cylinder, the decoder selects the smallest concentric sketch-circle ring set covering that cap.
+
+**Need.** Controlled saves of an `Extrude` on a sketch with concentric circles and interior islands, saved once with each island included and once excluded, and once starting on a cylindrical body cap, comparing the stored profile-selection groups.
+
+**Note.** Unresolved profile picks report `feature.profile-region-unresolved`; the assumed readings report `feature.profile-region-hole-inferred` and `feature.profile-body-circle-rings-assumed`.
+
+### DR-4065F. History disambiguation for state pairs shared by several `.smbh` histories
+
+**Question.** Which Design field binds a body-recipe operand or an edge-recipe scope to its `.smbh` history when its `(previous, current)` state-identity pair exists in more than one history?
+
+**Known.** Two or more `.smbh` histories in one design can reuse the same numeric state-identity pair. For a body-recipe operand, the decoder picks the history whose BREP holds every candidate face of the operand. For an edge-recipe scope, the decoder picks the history whose BREP agrees with every qualified edge-recipe face candidate, or the only remaining candidate history not held by another scope sharing that state pair.
+
+**Need.** Controlled saves of a multi-component design with at least two separate `.smbh` histories whose state-identity counters overlap, tracing any explicit history-blob reference on the scope or operand records.
+
+**Note.** Inferred bindings report `history.body-recipe-history-inferred` and `history.edge-recipe-history-inferred`.
+
+### DR-4065G. `SplitFace` tool-group members selecting Sketch curves
+
+**Question.** How does a `SplitFace` tool-group member whose selection names a Sketch curve state the splitting face or extrusion direction?
+
+**Known.** A `SplitFace` tool group can contain members that select Sketch curves directly rather than planar faces or construction planes. When a member resolves to no splitting face, the tool group retains its native picks.
+
+**Need.** Controlled saves of `SplitFace` using a single sketch line, a closed sketch profile, and an offset sketch plane as splitting tools, comparing the tool-group members and projection-direction fields.
+
+**Note.** Unresolved Sketch-curve tool members report `feature.split-tool-face-unresolved`.
+
+### DR-4065H. `CoilPrimitive` placement selection identity
+
+**Question.** Which record confirms that a `CoilPrimitive` placement selection's sole persistent identity names a registered origin plane rather than a construction plane or planar face?
+
+**Known.** A `CoilPrimitive` scope stores a placement selection whose sole persistent identity is read as its registered origin plane when no further support record confirms the plane carrier.
+
+**Need.** Controlled saves of a `CoilPrimitive` placed on the XY origin plane, on an offset construction plane, and on a solid planar face, comparing the placement selection record and its persistent identity target.
+
+**Note.** Unconfirmed origin-plane readings report `feature.coil-support-selection-assumed`.
+
+### DR-4065I. Member ordering of constant-radius `Fillet` edges read from output-state blends
+
+**Question.** Which stored field orders the members of a constant-radius `Fillet` construction-operand group when its edges are recovered from output-state blends?
+
+**Known.** When individual members of a constant-radius `Fillet` group do not bind uniquely before the transition, the decoder collects matching blend edges from the output state at that radius and assigns unresolved members in increasing stable-slot order.
+
+**Need.** Controlled saves of a constant-radius `Fillet` selecting three edges in two distinct pick orders, comparing the construction-operand group member order and output-state blend slots.
+
+**Note.** Assumed slot-order assignments report `feature.fillet-member-edge-order-assumed`.
+
+### DR-4065J. Trailing unindexed record headers in a `BulkStream.dat` segment
+
+**Question.** What do record headers stored after the last indexed record of a `BulkStream.dat` segment represent, and why does their record index restart?
+
+**Known.** A `BulkStream.dat` segment can contain one or more record headers in bytes trailing its last `MetaStream`-indexed record, restarting at a lower record index. The decoder does not parse these headers and retains their bytes natively.
+
+**Need.** Paired saves of a design before and after deleting, rolling back, or purging features, comparing the trailing bytes after the last primary-indexed record against the `MetaStream` index table.
+
+**Note.** Trailing unindexed runs report `source.unindexed-records-retained`.
+
+### DR-4065K. `Sketch` owner scope tails storing no history state
+
+**Question.** Which field orders a `Sketch` owner scope in history order when its scope tail stores no state identity of a timeline item?
+
+**Known.** A `Sketch` owner whose scope tail references no timeline-item state identity has no state-based position in the history order. The decoder places such an owner at index `0` (the start of the history order).
+
+**Need.** Controlled saves containing a `Sketch` with no history-state tail created before a feature, between two features, and after a feature, comparing the scope timeline links and owner order.
+
+**Note.** Owners placed by fallback report `history.sketch-owner-assumed`.
+
+### DR-4065L. `Extrude` face operands binding several complete counted boundaries
+
+**Question.** Which rule selects the single intended preceding-state face when an `Extrude` face operand binds several complete counted boundaries?
+
+**Known.** When an `Extrude` face operand matches multiple complete counted boundaries in the preceding state, the decoder selects the face whose nodes bind faces carrying every persistent name of their prefix operands.
+
+**Need.** Controlled saves of an `Extrude` selecting a face that shares identical counted boundary curves with an adjacent or mirrored face, recording the prefix operand persistent names and selected face slot.
+
+**Note.** Selections made by the every-name rule report `feature.extrude-face-recipe-every-name-assumed`.
+
+### DR-4065M. `Optimized` Compute option of a rectangular pattern
+
+**Question.** How does the `Optimized` Compute option of a rectangular pattern differ on the wire from `Adjust`, and which stored instance differences depend on it?
+
+**Known.** A rectangular pattern stores a Compute option value representing `Optimized`. The decoder reads `Optimized` as the `Adjust` method because no separate neutral option distinguishes them.
+
+**Need.** Three saves of the same rectangular pattern over a hole or extrusion with Compute set to `Optimized`, `Identical`, and `Adjust`, comparing the pattern scope bytes, Compute option word, and output instance faces.
+
+**Note.** The assumed mapping reports `feature.pattern-optimized-compute-assumed`.
+
+### DR-4065N. Unreadable or unrecognized `AssetSettings` direction pairs
+
+**Question.** Which record layouts store the document up axis when record `0` or the registered `AssetSettings` record holds no readable direction pairs, or holds unrecognized pair values?
+
+**Known.** The decoder reads the up axis from direction pairs in record `0` or in the record registered as `AssetSettings` in the type table. When that record is missing, holds no readable direction pairs, or holds unrecognized pair values, the document states no up axis.
+
+**Need.** Controlled saves across Y-up and Z-up defaults in older and current Fusion versions whose `AssetSettings` records differ from the settled direction-pair layout, comparing the full `AssetSettings` payload bytes.
+
+**Note.** Unreadable and unrecognized records report `settings.up-axis-record-unreadable` and `settings.up-axis-unrecognized`.
+
 ## 2. External references
 
 ### DR-1077. Closing bytes of a legacy typed occurrence placement
@@ -1554,6 +1705,17 @@ The first closing reference run identifies a direct contained child by its local
 
 **Note.** The occurrence keeps its placement while its member stays unresolved; the merge continues with the remaining members.
 
+
+### DR-4065O. Joint scopes binding no motion record alongside unbound freedom entries
+
+**Question.** Which link binds an unbound freedom-entry record to its joint scope when the scope binds no motion record through its adjacent joint record, or when two or more motion records bind to one scope?
+
+**Known.** A Design stream can hold joint scopes that bind no motion record through the standard adjacent-index or self-reference rules while freedom-entry records exist in the same stream without a bound joint record. Separately, two or more motion records can bind to one joint scope. In both cases the decoder treats the joint as rigid (or keeps the motion of its joint kind).
+
+**Need.** Controlled assembly saves with multiple non-rigid joints of different types and a save containing reordered or edited joints, comparing every joint scope reference, joint record index, and freedom-entry record backlink.
+
+**Note.** Both fallback cases report `assembly.joint-motion-assumed-rigid`.
+
 ## 3. Material assets
 
 ### MA-04. Texture map-channel values
@@ -1633,6 +1795,17 @@ The first closing reference run identifies a direct contained child by its local
 **Need.** A bitmap with a nonzero offset, a scale that differs along the two axes, and an angle off the axes, with the displayed image.
 
 **Note.** The decoder copies the values and marks each copy `inferred` (`crates/cadmpeg-protein/src/appearance.rs`). A mapping states only the properties that the record holds.
+
+
+### DR-4065P. Precedence among multiple differing body-override appearance records
+
+**Question.** When two or more body-override appearance records name the same body with different appearances, which stored field determines which override wins?
+
+**Known.** `DR-1014` covers precedence between a body's material assignment and a single body-override appearance. When several body-override appearance records name one body with differing appearances, no stored priority or timestamp order is established. The decoder assumes the first override in decode order binds and skips later differing overrides.
+
+**Need.** Controlled saves that assign one body-level appearance override, replace it with a second appearance, and toggle visibility or reassign material between overrides, comparing all body-override records for that body with the displayed appearance.
+
+**Note.** Skipped differing overrides report `appearance.body-override-superseded`.
 
 ## 4. T-splines
 
@@ -4687,3 +4860,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Conflict.** None.
 
 **Note.** The decoder binds a `Loft` section face when its recipe binds one complete boundary under the ordinary reading. Other section faces stay native.
+
+### DR-4065Q. Untyped T-spline record kinds and unresolved radial symmetry pairs
+
+**Question.** What are the binary layout and semantics of untyped T-spline cage records such as `105isolate`, and how do radial symmetry pair identifiers map unambiguously to cage topology?
+
+**Known.** When parsing `.tsm` cages inside `TSplines.BlobParts`, the decoder encounters record kinds without typed semantics (including `105isolate`) and retains them untyped. Radial symmetry records can also carry identifiers that match no unambiguous pair of cage topology elements.
+
+**Need.** Controlled Form saves that enable and disable `Isolate` on a T-spline body and that apply radial symmetry across odd and even fold counts, comparing the raw `.tsm` record stream bytes before and after each change.
+
+**Note.** Untyped records report `tspline.record-untyped` and unresolved radial correspondences report `tspline.radial-map-unresolved`.

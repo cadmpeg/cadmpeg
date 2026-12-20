@@ -640,6 +640,89 @@ radius-slot lane (`0d` for `0.25`, `2d <tail7>` for `40 <tail7>`,
 **Need.** Type-26 positional rows that all three forms reject, with
 independently known center, axis, and radii.
 
+### GS-4065. Undefined scalar lead bytes in named surface-prototype fields
+
+**Question.** Which scalar forms and numeric values correspond to the undefined
+lead bytes that occur in named `fillet_srf`, `torus`, `plane`, and `splsrf`
+prototype fields?
+
+**Known.** Named surface-prototype scalar fields retain their bounded payload
+opaque when a slot starts with a byte that the field's scalar lane does not
+define (`geometry.surface-prototype-field-retained`). Undefined lead bytes
+include `0x4f`, `0x53`, and `0x58` in `fillet_srf.end_tangts`; `0x1b`, `0x3b`,
+and `0x52` in `torus.local_sys`; `0x18`, `0x19`, and `0x32` in
+`plane.local_sys`; and `0x00` in `splsrf.v_params`.
+
+**Need.** Controlled saves that produce each lead byte in the named field with
+an independently known tangent, frame entry, or knot value, compared byte for
+byte against the admitted scalar lanes in `creo_prt.md` §3.
+
+### GS-4065A. Angular wall-frame, endpoint-literal, and rotation-cylinder envelope mismatches
+
+**Question.** Which complete scalar productions and sign rules resolve angular
+plane local systems, full-width subunit literals in angular endpoint bodies,
+and signed rotation-cylinder frames whose decoded frame conflicts with the
+stored envelope?
+
+**Known.** Three angular-frame lanes leave source bytes native:
+- Plane local systems selected for the angular rotation-field production fail
+  complete field admission (`geometry.plane-angular-frame-unresolved`).
+- Angular endpoint bodies contain full-width subunit literals whose signed
+  ownership is unresolved (`geometry.angular-endpoint-literal-unresolved`).
+- Rotation-cylinder records carry a complete signed frame and radius that
+  disagree with the stored bounded envelope
+  (`geometry.cylinder-rotation-envelope-unresolved`).
+
+**Need.** Controlled saves varying only the plane orientation, endpoint angle,
+or cylinder axis sign and comparing the local-system slots, endpoint scalar
+bytes, and bounded envelope values.
+
+### GS-4065B. Revolution carrier rotation fields and boundary circle intervals
+
+**Question.** Which stored fields supply an agreeing revolution rotation frame,
+positive radius, and bounded envelope for unresolved cylinder rows, and which
+fields select a unique circle parameter interval on a revolution face?
+
+**Known.** Unresolved cylinder rows fail the agreeing rotation-field,
+positive-radius, and bounded-envelope gate
+(`geometry.revolution-carrier-unresolved`), leaving their source records
+native. On revolution faces, boundary curves can have no unique circle interval
+inside the stored revolution domains
+(`geometry.revolution-boundary-interval-unresolved`).
+
+**Need.** Controlled partial-revolution saves varying the start angle, sweep
+angle, and axis orientation separately, comparing the cylinder rotation field,
+domain bounds, and boundary-curve records.
+
+### GS-4065C. Hole circle-interval and generator carrier records
+
+**Question.** Which stored fields bind a hole boundary curve to an owned
+plane/sample pair or ordered circle parameter interval?
+
+**Known.** Hole curve rows can retain an unresolved owned plane/sample pair or
+ordered circle interval (`geometry.hole-circle-interval-unresolved`), and hole
+generators without a complete carrier record remain unresolved
+(`geometry.hole-generator-unresolved`).
+
+**Need.** Controlled drilled-hole saves varying the entry plane, hole depth,
+and circle start angle separately, comparing the hole curve rows and their
+owned plane references.
+
+### GS-4065D. Positional `MdlRefInfo` ellipse flip prefix
+
+**Question.** Which grammar reads a positional ellipse `flip` prefix in
+`MdlRefInfo` when the bytes do not form a complete compact integer?
+
+**Known.** `crates/cadmpeg-codec-creo/src/container.rs:2760-2767` scans
+`MdlRefInfo` for positional conic records. When an ellipse record carries a
+`flip` prefix outside the compact-integer encoding, the decoder retains the
+entire `MdlRefInfo` section opaque (`reference.conic-prefix-unresolved`) and
+transfers no reference ellipses from it.
+
+**Need.** Save a model containing an elliptical reference curve with its flip
+state reversed between saves, and compare the bytes immediately preceding the
+ellipse frame in `MdlRefInfo`.
+
 ## 3. Section solving and feature placement
 
 **Note.** The extended `order_table.rg_ref_id` form is defined only for its
@@ -1200,6 +1283,38 @@ No single save changes only the attachment edge, so no stored field is proved to
 
 **Need.** Save a flat wall with one flange. Change only its attachment edge to a different edge of the same face, then to an edge of another face, and compare the roster and the feature production for the field that follows the edge. Repeat with a sketched flange section. Save the flange with each height datum option in turn, keeping height 20, to map the type and attribute word to the option. Save a flange with the bend radius set by the flange and not by the sheet, and compare its type-`3` element and attribute word. Save a corner relief of each shape with the same size to learn which elements the shape disables. Change only bend direction in a separate save.
 
+### SP-4065. Extrusion travel direction and profile-relative start offset
+
+**Question.** Which stored fields state the travel direction and the
+profile-relative start offset of an extrusion feature when no cap-plane fit
+supplies them?
+
+**Known.** `crates/cadmpeg-codec-creo/src/decode/build/design_v11.rs:97-132`
+emits `feature.extrude-direction-unresolved` when a decoded extrusion leaves
+`direction` unset and `feature.extrude-start-unresolved` when it leaves
+`origin` unset. The source feature records remain native for the missing
+operand.
+
+**Need.** Save one extruded feature on a fixed sketch plane with direction
+reversed, then symmetric, then with a non-zero start offset, and compare the
+feature definition choice vectors and placement records across saves.
+
+### SP-4065A. Unresolved surface-operation and recognized non-sweep operands
+
+**Question.** Which feature-definition fields carry the required construction
+operands of `knit`, `thicken`, `draft`, `fillet`, and `section shape` features?
+
+**Known.** Surface construction records leave `knit` and `thicken` operands
+unresolved (`feature.surface-operation-incomplete`), construction records leave
+section-shape operands incomplete (`feature.construction-incomplete`), and
+recognized non-sweep definitions leave `draft`, `fillet`, and `hole` operands
+incomplete (`feature.recognized-incomplete`).
+
+**Need.** Controlled single-feature saves for `knit`, `thicken`, `draft`,
+`fillet`, and section-shape features, changing one operand per save (target
+quilt, thickness, draft angle, neutral plane, or radius) and comparing the
+feature definition fields.
+
 ## 4. Topology and appearance
 
 ### TP-01. Current feature-to-body binding
@@ -1559,6 +1674,35 @@ suffix of each missing successor target in its owning namespace. Join those
 rows by their stored identities and prove complete same-face cycles before
 admitting the face.
 
+### TP-4065. Visibility flag for non-visible surface carriers
+
+**Question.** Which stored attribute marks a surface carrier in the non-visible
+geometry namespace as hidden or construction geometry independently of its
+source namespace?
+
+**Known.** Carriers decoded from the non-visible geometry namespace carry no
+color binding or visibility flag
+(`presentation.non-visible-carrier-visibility-not-stated`); visibility is
+distinguishable only from the source object identity.
+
+**Need.** Save a model with one construction plane or quilt visible and then
+hidden, and compare the non-visible surface row flags and any display-control
+records.
+
+### TP-4065A. Disagreement between stored face sense and loop winding
+
+**Question.** Which stored bit or convention reconciles a decoded face whose
+face sense produces a surface normal opposite to the normal given by its loop
+winding?
+
+**Known.** After B-rep transfer, geometric checking reports faces whose stored
+sense gives the surface normal while loop winding gives the reversed normal,
+and closed bodies whose volume readings disagree under orientation checks.
+
+**Need.** Compare the surface-row orientation field, `crv_array` side and
+successor order, and `lo_array` attributes on an oriented closed solid with
+known outward normals before and after reversing a surface's sense.
+
 ## 5. Packed persistence data
 
 ### PP-01. Hybrid visibility geometry and scalar values
@@ -1867,6 +2011,66 @@ its cells are scalars of the attribute real lane.
 **Need.** The framing of the rows and the cells of `p_general`. Without it a
 binary record with a class states no linear rule.
 
+### PP-4065. Other `#UGC:2` intervening tokens and model-kind suffixes
+
+**Question.** What do `#UGC:2` intervening decimal tokens outside `800` and
+`802` declare, and which record rules differ for slash-qualified model-kind
+tokens?
+
+**Known.** Beyond `800` and `802` (`PP-21`), `#UGC:2` headers store `-1`, `0`,
+`803`, `804`, `805`, `811`, and `817` at the intervening token position. The
+model-kind field also takes slash-qualified forms such as `PART/SCAN_SET`,
+`ASSEMBLY/SUBST_INTCHG`, and `ASSEMBLY/ASSEM_MFG`, and `DRAWING`.
+
+**Need.** Controlled saves from successive releases and model subtypes
+comparing the `#UGC:2` header line and the section directory layout.
+
+### PP-4065A. Early `#P_OBJECT` binary layout discriminant
+
+**Question.** Which header or TOC discriminant selects the layout of binary PSB
+containers that carry `#P_OBJECT` / `#END_OF_P_OBJECT` and section names such
+as `#BasicData`, `#BasicText`, `#GeomDepen`, `#DispCntrl`, `#DisplData`,
+`#LargeText`, `#FamilyInf`, and `#VisibGeom`?
+
+**Known.** The layout selector recognizes `DEPDB_DATA` with a `p_dep_db` root
+record, `ND:` section-name decoration, and legacy ASCII `P_OBJECT` frames.
+Containers using bare `#`-prefixed section names without `DEPDB_DATA` or `ND:`
+match none of these discriminants and emit `source.dialect-unverified`.
+
+**Need.** Document the complete header, TOC framing, and payload encoding of
+these bare `#`-prefixed sections relative to `DEPDB` and `ND:` layouts.
+
+### PP-4065B. General tolerance `standard` codes other than `0` and `1`
+
+**Question.** Which tolerance standard does each `tol_default_ptr.standard`
+value other than `0` and `1` select, and what record fields define its linear
+tolerance table?
+
+**Known.** `crates/cadmpeg-codec-creo/src/general_tolerance.rs:125-143` and
+`266-288` decode `standard = 0` (by decimal places) and `standard = 1` (ISO
+2768, with no class or text ISO 2768-1 table 1). Any other `standard` value
+leaves the linear general tolerance unstated
+(`product.general-tolerance-unresolved`).
+
+**Need.** Save a part with each selectable general-tolerance standard enabled
+(for example ANSI, ASME, DIN, or custom tables), and compare
+`tol_default_ptr.standard` and the following table fields.
+
+### PP-4065C. Unresolved section dimension `dim_type` quantity codes
+
+**Question.** Which physical quantity (length, angle, radius, diameter, or
+other) does each unmapped section dimension `dim_type` value store?
+
+**Known.** Section dimension parameter projection leaves `dim_type` codes
+outside the mapped set native (`design.parameter-kind-unresolved`), including
+codes `7`, `8`, `13`, `14`, `20`, `22`, `41`, `42`, `44`, `72`, `85`, and
+`128`.
+
+**Need.** Save one sketch containing a controlled dimension of each Creo
+dimension kind (linear, radial, diametral, angular, arc-length, chamfer,
+coordinate, ordinate, and reference) and record its stored `dim_type` and
+unit.
+
 ## 6. Assembly component table
 
 ### AS-01. Other `ee` frame-slot fills
@@ -1920,6 +2124,35 @@ use, and what does it reference?
 part.
 
 **Need.** A row with another type transfers with an unresolved prototype.
+
+### AS-4065. Assembly component table outside `NeuAsmSld`
+
+**Question.** Which section and record grammar store component occurrences in a
+`#UGC:2 ASSEMBLY` container that contains no `NeuAsmSld` section?
+
+**Known.** `crates/cadmpeg-codec-creo/src/decode/assembly.rs:40-46` searches
+only `NeuAsmSld` sections for the `members` component table. Early
+`#UGC:2 ASSEMBLY` containers carrying `#P_OBJECT`, `#END_OF_P_OBJECT`, and
+`#END_OF_UGC` contain no `NeuAsmSld` section, emit
+`assembly.member-table-unread`, and transfer zero component occurrences.
+
+**Need.** Save a minimal two-part assembly in an early release without
+`NeuAsmSld` and move one component by a known translation to identify the
+section and record holding member names and transforms.
+
+### AS-4065A. Assembly component placement constraint records
+
+**Question.** Which records store component placement constraints (coincident,
+distance, angle, parallel, normal, offset, or fixed) in binary `.asm`
+containers, and how do their references name parent and child geometry?
+
+**Known.** The `NeuAsmSld.members` table transfers only each component's rigid
+frame (`e1`, `e2`, `e3`, `origin`); placement constraints are not decoded
+(`assembly.constraints-not-transferred`).
+
+**Need.** Save a two-part assembly with one mate changed at a time (coincident,
+distance with a known offset, angle with a known value, and fixed) and compare
+the assembly sections outside `NeuAsmSld.members`.
 
 ### DE-41. Round edges that a later feature consumes
 

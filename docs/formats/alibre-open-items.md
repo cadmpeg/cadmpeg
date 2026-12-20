@@ -215,3 +215,35 @@ This document uses ASD-STE100 Simplified Technical English.
 **Known.** `DESIGNDIMENSION` references a presentation, a plane, and a parameter at attributes 1, 2, and 3. `LINEARDIMENSION` repeats the parameter at attribute 2, references planar points at attributes 16, 17, and 21, and references `OWNEDAXISUV` at attribute 18. `DIMENSIONANNOTATION` references a point holder, a composite measurement, and text bundles. The decoder retains the plane and three points under `alibre:dimension-placements` in the design parameter's native options (in millimetres with local z zero). The extent parameter is bound through the operation end condition. No sketch entity reference occurs in these fields. The decoder reports `alibre/history.dimension-annotation-unmapped` for the remaining axis role, style, and measurement-format fields, or for an unread dimension record.
 
 **Need.** Save an extrusion with only dimension text moved, then with its witness-line spacing changed, then with its measurement unit, decimal count, and tolerance changed separately. Compare the three point fields, the owned axis, the annotation point holder, and the measurement and text records. Repeat for a revolution with a displayed angle dimension.
+
+### ALB-4065. Bend relief type codes and sheet-metal parameter kinds
+
+**Question.** Which bend relief shape does each integer value of `AD_BendReliefType` select, and what rules govern non-standard kinds on sheet-metal parameters?
+
+**Known.** A sheet-metal part stores its settings in `PARAMETERTABLE` (`alibre.md` §4.4.1). The decoder maps `AD_Thickness`, `AD_GlobalBendRadius`, `AD_BendReliefWidth`, `AD_BendReliefDepth`, and `AD_KFactor` into the neutral sheet-metal rule, and stores `AD_MinimumBendRadius`, `AD_MINIMUM_RIP_WIDTH`, and `AD_BendReliefType` as native options. It reports `alibre/history.sheet-metal-settings-unmapped` for every `AD_BendReliefType` code (no relief shape is mapped) and for any sheet-metal parameter outside its expected kind (positive length, non-negative length for `AD_GlobalBendRadius`, unitless real for `AD_KFactor`, integer for `AD_BendReliefType`).
+
+**Need.** Save a sheet-metal part with each bend relief shape (rectangular, round, tear, and any other offered option) in separate saves, with all other settings unchanged. Compare `AD_BendReliefType` and the relief geometry.
+
+### ALB-4065A. Parameter equation grammar
+
+**Question.** Which operators, functions, constants, and unit terms can `DOUBLEPARAMETER` attribute 1 store in parameter equations?
+
+**Known.** `alibre.md` §4.4 states that the decoder translates only an equation consisting of one parameter name optionally followed by `/` or `*` and a positive number. All other equations keep the cached evaluated value in attribute 11 and report `alibre/history.parameter-equation-unmapped`.
+
+**Need.** Save a part with parameters using addition, subtraction, parentheses, negation, trigonometric functions, unit suffixes, and cross-parameter multiplication or division, one control per parameter. Compare attribute 1 text and unit codes.
+
+### ALB-4065B. Assembly workspace units, datums, and extra lists
+
+**Question.** Which unit tokens can `Default Units` in `DESIGNWORKSPACE` hold, what do non-empty lists at `DESIGNASSEMBLY` attributes 22 and 23 store, and when can assembly origin datums lie off the origin?
+
+**Known.** `alibre.md` §5.2 and §5.4 accept only `cm` for `Default Units` (reporting `alibre/assembly.unit-unverified` otherwise, while still reading lengths in centimetres), expect origin datums at the origin (`alibre/assembly.datums-unread` otherwise), and expect empty lists at `DESIGNASSEMBLY` attributes 22 and 23 (`alibre/assembly.entities-unread` otherwise, and for any unknown assembly entity class).
+
+**Need.** Save an assembly with workspace units changed to millimetres and inches, one with assembly-level features or reference geometry, and one with an assembly-level sketch or section view. Compare `Default Units`, origin datums, attributes 22 and 23, and new entity classes.
+
+### ALB-4065C. Non-default `DESIGNINCLUSION` fields and unlinked member GUIDs
+
+**Question.** What do `DESIGNINCLUSION` attributes 0, 4, 6, 8, 11, 12, 13, and any attributes past index 14 store when non-default, and when can an inclusion omit attribute 9 while its `DESIGNMEMBER` records carry GUIDs?
+
+**Known.** `alibre.md` §5.2 and §5.4 describe attributes 0 (empty list), 4, 6, 8, 13 (null), 11 (empty `PROFILE`), and 12 (`0`). Non-default values, a non-empty or non-`PROFILE` attribute 11, a missing GUID at attribute 9, or extra attributes past index 14 report `alibre/assembly.inclusion-field-unmapped`. When attribute 9 is absent, `DESIGNMEMBER` GUIDs at attributes 5 and 6 have no native inclusion record and report `alibre/assembly.member-guid-unmapped`.
+
+**Need.** Save assemblies with a patterned component, a mirrored component, a suppressed/reference/virtual component, and a non-default inclusion property or override, one change per save. Compare `DESIGNINCLUSION` attributes and `DESIGNMEMBER` GUIDs.

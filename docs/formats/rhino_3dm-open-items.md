@@ -889,3 +889,103 @@ these incremental-admission changes.
 full-model fallback on shared-reference candidates or batch candidates before
 commit, and add a scaling benchmark that varies accumulated entity count and
 object count with a regression ceiling.
+
+### BR-4065. `ON_Mesh` minor-5 tri-state flags outside `0..=2`
+
+**Question.** Which values are valid for the three `u8` tri-state flag bytes
+in a major-3, minor-5-or-later `ON_Mesh` post-2006 tail, and what semantics do
+values above `2` carry?
+
+**Known.** `mesh.rs:348-361` reads three consecutive `u8` bytes after the
+mapping tag when `major == 3`, `minor >= 5`, and the archive writer version is
+at least `200_606_010`. Any byte value greater than `2` appends
+`invalid mesh tri-state flag retained` to `object.decode-diagnostic` without
+typing the flags or rejecting the mesh. Valid `.3dm` files frequently store
+bytes above `2` at these positions.
+
+**Need.** Confirm whether these three bytes encode signed values (for example
+`-1` stored as `0xff`), packed bitfields, or an offset table rather than three
+unsigned `0..=2` tri-states, by saving meshes with each orientation/validity
+flag toggled and comparing the three bytes.
+
+### BR-4065A. Brep faces whose first serialized loop is not `Outer`
+
+**Question.** What neutral loop topology applies when a serialized `ON_BrepFace`
+lists a loop of a type other than `Outer` at index `0`?
+
+**Known.** `brep.rs:745-754` checks `raw.loops[*outer].loop_type != RawLoopKind::Outer`
+and rejects the complete Brep topology with `topology.brep-fallback`
+(`face first loop is not outer`), retaining only decoded child carriers.
+Distinct from `BR-02` (invalid face surface slot), saved Breps can list an
+inner, slit, curve-on-surface, or unknown loop first.
+
+**Need.** Save a valid trimmed Brep with multiple loops where the outer loop is
+not at index `0`, or isolate a Brep whose first loop is `Inner`/`Slit`/
+`Unknown`, and determine whether loop-array order is non-authoritative or
+whether the face is invalid in OpenNURBS.
+
+### DR-4065. Redundant `ON_InstanceDefinition` unit-detail fields contradicting the unit code
+
+**Question.** Which unit field is authoritative when an `ON_InstanceDefinition`
+unit-detail anonymous chunk stores a standard unit code (`unit != 11`) paired
+with a nonempty `custom_name` or a `meters_per_unit` value that disagrees with
+that unit code?
+
+**Known.** `instances.rs:446-474` reads `unit: u32`, `meters_per_unit: f64`,
+and `custom_name` (UTF-16 string) from the anonymous unit-detail chunk. When
+`unit != 11` and either `custom_name` is nonempty or the standard scale for
+`unit` differs from `meters_per_unit`, the decoder emits
+`container.redundant-field-repaired` and retains both `meters_per_unit` and
+`custom_name` verbatim.
+
+**Need.** Save a linked instance definition with a standard unit, change its
+unit system and custom name independently, and check which field OpenNURBS
+prefers when reopening the block with a mismatched `meters_per_unit` or
+nonempty `custom_name`.
+
+### DR-4065A. Post-2006 `ON_Mesh` and `ON_Layer` fields omitted without a writer-version stamp
+
+**Question.** How can a decoder distinguish the presence of post-2006
+`ON_Mesh` tail fields (mapping tag, n-gons, double vertices) and `ON_Layer`
+parent-link/expanded fields when an archive omits the writer-version stamp?
+
+**Known.** When `writer_version` is absent (`None`), `mesh.rs:452` drops
+trailing post-2006 bytes and `settings.rs:2427` skips reading the layer parent
+link and expanded state, each charging `source.writer-stamp-unverified`. The
+archive minor version alone does not gate those fields.
+
+**Need.** Compare stamped and unstamped archives across the same minor versions
+to verify whether minor-gated framing alone safely distinguishes the present
+fields from older layouts without relying on the writer-version stamp.
+
+### DR-4065B. Unresolved material and parent color sources and nil object UUIDs
+
+**Question.** Which color value applies when an object's `ColorSource` is
+`Material` or `Parent` (for a definition member), and how should object
+identity behave when an object record stores a nil UUID?
+
+**Known.** `objects.rs:1660-1670` leaves object color unresolved (`None`) and
+emits `container.scan-diagnostic` when `color_selector` is
+`ColorSource::Material`, or when `ColorSource::Parent` appears on a
+definition member. Saved archives also contain object records with the nil
+object UUID, which emit `container.scan-diagnostic`.
+
+**Need.** Confirm the precedence chain for `ColorSource::Material` (material
+diffuse vs display color) and `ColorSource::Parent` on definition members,
+and define the neutral identity rule for objects serialized with a nil UUID.
+
+### AN-4065. Dimension style overrides retained without application
+
+**Question.** How are per-dimension style overrides framed and applied to
+neutral dimension values and formatting?
+
+**Known.** `decode/annotations.rs:353-360` checks `dimension.override_present`
+and emits `dimension.override-dropped` without applying the override fields to
+the projected dimension. Distinct from `AN-01` (resolving the base style
+reference), the dimension resolves to its base style or no style while its
+per-object overrides stay unapplied.
+
+**Need.** Save a linear and angular dimension referencing the same dimension
+style, override one formatting field (for example text height, tolerance, or
+unit rounding) on one dimension only, and compare the override payload and its
+neutral projection mapping.

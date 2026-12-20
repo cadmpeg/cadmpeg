@@ -47,6 +47,22 @@ independently.
 
 **Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:11-13,54-95` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:131-141`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
 
+## TD-4065. Equal-matrix edge pcurves without a matching native location chain
+
+**Question.** Which pcurve applies when an edge stores multiple parameter-space curves whose evaluated transforms yield equal matrices, but none matches the native location chain of the owning face?
+
+**Known.** `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:1885-1904` omits the pcurve and emits `fcstd/pcurve.location-ambiguous` when equal-matrix candidates share no matching native location chain.
+
+**Need.** A saved shape whose edge stores equal-matrix pcurves under distinct location chains, together with the surface binding that FreeCAD selects on reopen.
+
+## TD-4065A. `ShapeAppearance` material count mismatch against mapped face subelements
+
+**Question.** How does FreeCAD assign per-face materials when a provider's `ShapeAppearance` material list length differs from the number of mapped `Face` subelements?
+
+**Known.** `crates/cadmpeg-codec-freecad/src/gui.rs:3543,4064` retains the native material list, withholds the neutral face override, and emits `fcstd/appearance.topology-color-count-mismatch` when the counts differ.
+
+**Need.** Saved objects (such as arrayed or patterned shapes) whose `ShapeAppearance` length is smaller or larger than the mapped face count, compared against the rendered per-face colors after reopen.
+
 ## REV-01. Midplane with a nonzero revolution Type
 
 **Question.** Which angular sides apply when a PartDesign Revolution or Groove has
@@ -89,3 +105,35 @@ that identify the side of the travel.
 **Conflict.** Both paths can identify the same constraint; their precedence is not established.
 
 **Note.** The neutral projection reports a conflict and retains both native records.
+
+## EX-4065. Expression dependencies lacking source reference tokens
+
+**Question.** How should parameter dependencies resolve when an `ExpressionEngine` formula references a property (such as a `VarSet` member) without a matching source reference token?
+
+**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/parameters.rs:1242` keeps the source text, drops the structured dependency link, and emits `fcstd/parameter.dependency-dropped`.
+
+**Need.** A saved document with expressions referencing `VarSet` or dynamic properties, showing how FreeCAD stores the object and property target tokens in the expression tree.
+
+## EX-4065A. Sketch constraints referencing unplaced curve loci
+
+**Question.** How should a sketch constraint encode a reference to a curve's start, end, or center when the referenced geometry record stores no explicit coordinate for that locus?
+
+**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs:459,465` emits `fcstd/design.sketch-locus-unplaced` when a constraint names a start, end, or center absent from the curve record, and `fcstd/design.sketch-relation-native` when the stored operands have no typed neutral relation.
+
+**Need.** Saved sketches containing constraints on endpoints or centers of non-line curves (arcs, conics, B-splines, or external geometry), recording which locus selector index identifies each implicit point.
+
+## EX-4065B. Sketch attachment modes without a mapped input role
+
+**Question.** Which semantic input roles correspond to sketch attachment modes such as `NormalToEdge` and `InertialCS` when a sketch links reference subelements?
+
+**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/sketches.rs:1869,1933` emits `fcstd/design.sketch-support-unread` and leaves the support input without a role when the attachment mode maps to no defined neutral input role.
+
+**Need.** Saved sketches attached with `NormalToEdge`, `InertialCS`, and other unmapped attachment modes, together with how each reference subelement participates in the computed attachment plane.
+
+## EX-4065C. Feature output bodies absent from design state records
+
+**Question.** Which design state owns the output body of a feature whose stored shape body is not identified by any state record?
+
+**Known.** `crates/cadmpeg-codec-freecad/src/design/v11/omissions.rs:74` emits `fcstd/feature.output-not-stated` when a feature names output bodies that no design state identifies as its own.
+
+**Need.** Saved parametric documents containing sketches and features whose output bodies trigger `fcstd/feature.output-not-stated`, identifying whether those shapes represent standalone intermediate results, tip aliases, or non-body helpers.

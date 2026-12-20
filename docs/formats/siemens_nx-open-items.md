@@ -191,6 +191,22 @@ with the schema token of its Parasolid streams.
 
 **Need.** Save a part whose stream holds a compact type-136 or short type-126 B-spline surface. Move one control point and save again. Compare the two streams to locate the type-45 node that holds the moved value, and compare its XMT with the bytes at `+21` or `+34`.
 
+### PS-4065. Legacy NX 9 zlib-compressed sections inside `UG_PART/UG_PART`
+
+**Question.** Which header bytes or flags distinguish zlib-compressed Parasolid sections inside a legacy CFB `UG_PART/UG_PART` payload from clear and text-wrapped sections, and can one payload mix them?
+
+**Known.** `siemens_nx.md` §2.4 documents clear and text-wrapped sections inside legacy CFB `UG_PART/UG_PART` payloads. The decoder reads zlib-compressed members (`append_all_zlib_streams`) when a legacy payload holds neither clear nor text-wrapped sections.
+
+**Need.** Save a part with multiple Parasolid partitions in NX 9 and compare the `UG_PART/UG_PART` payload prefix and section boundaries with clear and text-wrapped legacy payloads.
+
+### PS-4065A. Uncertified intersection pcurve lanes on blend supports
+
+**Question.** Which serialized witness selects the surface-parameter lane when an interior `CHART_s` sample on a `BLEND_SURF` support has no `(t, s)` pair within the effective fit tolerance?
+
+**Known.** Completion emits `nx/intersection.pcurve-completion-unresolved` (or `xt/geometry.pcurve-completion-unresolved`) when an interior chart sample on a blend support fails to reach tolerance, and `nx/intersection.cache-tolerance-unverified` when a completed lane reaches its work bound before checking its ends.
+
+**Need.** Save a model with an edge where an intersection chart crosses a rolling-ball blend face, transmitted as a partition with its Deltas. Compare the `ext11` support-UV lanes and `chordal_error` with the blend canal evaluation at the interior sample.
+
 ## 2. Object model and body composition
 
 ### OM-01. Per-class OM field serialization
@@ -798,6 +814,46 @@ A part can hold one partition solid and ten plain-stream sheets; the partition s
 
 **Need.** Identify the placement kind, the plane frame, the curve and face selections, and the text height, length and width scale. The payload grows with the outlines of the characters, so a fixed offset from its end locates none of these fields.
 
+### OM-4065. Native feature labels without construction grammar
+
+**Question.** Which serialized payload frames and owning class selectors encode the operands of `OFFSET_CURVE`, `MIRROR_SET`, and `ABSOLUTE_DATUM_PLANE` operations?
+
+**Known.** The decoder retains these operation labels under `nx/feature.native-kind-retained` without a typed neutral construction definition or operand binding.
+
+**Need.** Save a part with one `OFFSET_CURVE`, one `MIRROR_SET`, and one `ABSOLUTE_DATUM_PLANE`, changing one operand or placement control per save. Compare the operation payloads and owning OM class declarations.
+
+### OM-4065A. `IDENTICAL INSTANCE OUTPUT` and `Instance Feature` seed and instance roles
+
+**Question.** Which serialized relations bind the compact selectors in `IDENTICAL INSTANCE OUTPUT` and the payloads of `Instance Feature` operations to the seed geometry, transform rows, and result bodies?
+
+**Known.** `siemens_nx.md` §7.1 defines the counted selector lane of `IDENTICAL INSTANCE OUTPUT` (`row[count-1]`, ordinals `2..count`) and records both labels as pattern-history families. The decoder maps both labels to an unresolved pattern definition under `nx/feature.family-construction-unresolved`.
+
+**Need.** Save a linear pattern producing identical instances, then change the count and suppress one instance. Compare the `IDENTICAL INSTANCE OUTPUT` selector lane and `Instance Feature` records with the owning `Pattern Feature` and result bodies.
+
+### OM-4065B. Merged entity names across multiple feature result `GROUP`s
+
+**Question.** Which rule assigns the canonical persistent name of a current topology entity that belongs to the result `GROUP`s of two or more feature operations?
+
+**Known.** When a current entity appears in the result `GROUP`s of several features, the decoder merges their generated names and charges `nx/history.name-merged-from-groups`. The `GROUP` relation states no merge order or precedence.
+
+**Need.** Save a part where two features both write or modify the same face, then rename each feature independently. Compare the stored `GROUP` memberships and any persistent naming records against the name that the application reports for that face.
+
+### OM-4065C. Stored Parasolid Deltas marks as design evaluations
+
+**Question.** Which metadata joins each Parasolid Deltas `PMARK` node to its corresponding NX feature-history operation and determines whether a mark represents a committed feature step, a rollback point, or an internal edit?
+
+**Known.** `parasolid.md` §4.2 defines `PMARK` replay and the `GROUP`-creation feature join. The NX decoder leaves stored Deltas marks out of `design.evaluations` and charges `nx/history.stored-state-unread`.
+
+**Need.** Save a part after adding one feature, then roll back one feature and save again. Compare the `PMARK` chain, `GROUP` creation maps, and feature-history journal records to confirm the one-to-one mark-to-feature mapping.
+
+### OM-4065D. Incomplete operand binding for core solid and dress-up features
+
+**Question.** Which serialized OM fields bind the unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLOCK`, and `RIB` operations (such as section profiles, hole standards and depths, chamfer edge selections and distances, block origin and corner dimensions, and rib wall thickness)?
+
+**Known.** The decoder projects these operations to typed neutral feature definitions and charges `nx/feature.construction-incomplete` for operands not read from the OM payload.
+
+**Need.** For each family, save a minimal single-feature part twice, changing one authored control (dimension, edge selection, start/end limit, or direction) per save, and compare the operation payload frames and referenced expression nodes.
+
 ## 3. Assembly and material data
 
 ### AM-01. Fast-load structure stream
@@ -923,3 +979,19 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 **Known.** `siemens_nx.md` §2.3 retains ambient, diffuse, specular, and emission RGBA vectors with shininess and optional reflectivity, and transfers only the effective diffuse RGBA value to the tessellation source-object color. The accumulation test covers diffuse inhibit, final, and force behavior. `loss.rs` carries no material or appearance code. AM-10 records the missing physical-material binding.
 
 **Need.** We must add the code before a dropped emission, specular, or material binding becomes a silent loss.
+
+### AM-4065. External component source directory resolution
+
+**Question.** Which field in `EXTREFSTREAM` or `/Root/FastLoad/Structure` stores the source directory or relative search path of an external component `.prt` reference?
+
+**Known.** `siemens_nx.md` §9.1 defines the `EXTREFSTREAM` string slots. When joining an occurrence to an external reference by a unique case-insensitive filename stem, the decoder leaves the source directory unresolved and charges `nx/assembly.external-filename-assumed`.
+
+**Need.** Save an assembly referencing two identically named child parts located in different subdirectories, then move one child to a third directory and save again. Compare the `EXTREFSTREAM` string slots and tail tokens with `/Root/FastLoad/Structure`.
+
+### AM-4065A. Unread JT display-mesh encodings and bounded arithmetic lanes
+
+**Question.** Which JT segment or element encodings cause embedded `/Root/UG_PART/DisplayJT` polygon meshes to fail resolution, and what bounds apply to arithmetic-coded JT lanes?
+
+**Known.** The decoder reports `nx/container.display-jt-arithmetic-lane-bounded` when an arithmetic-coded Display-JT lane hits its decoder work limit, and `nx/carrier.display-jt-tessellations-dropped` when a polygon mesh does not resolve to a tessellation.
+
+**Need.** Save parts producing dropped Display-JT polygon meshes or bounded arithmetic lanes with varying facet resolution and JT compression settings, and compare the compressed packet headers and element counts.

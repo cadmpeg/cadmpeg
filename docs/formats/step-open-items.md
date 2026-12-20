@@ -90,6 +90,14 @@ emitted files without breaking a golden. The answer records which export
 branches lack a frozen witness and adds the missing goldens, or records the
 coverage boundary so a passing suite reads as a bounded proof.
 
+### ER-4065. Negative object identifier components in legacy `FILE_SCHEMA` declarations
+
+**Question.** What schema edition does a `FILE_SCHEMA` declaration identify when its object identifier contains `-1` (for example in `AUTOMOTIVE_DESIGN_CC1` or `AUTOMOTIVE_DESIGN_CC2`)?
+
+**Known.** `crates/cadmpeg-codec-step/src/parse.rs:829,2315` rejects out-of-range object identifier components such as `-1` with `metadata.schema-object-identifier-out-of-range` and does not admit the object identifier. When the schema name matches a declared AP214 alias, the document reads under `step:ap214`; otherwise it falls back to `step:unknown` with `source.dialect-unverified`.
+
+**Need.** Authoritative producer documentation or historical AP214 draft specifications that establish whether `-1` acts as a placeholder revision marker and whether any edition-specific entity vocabulary depends on it.
+
 ## 2. Geometry and curves
 
 ### GC-16. Invalid placement with a fabricated reference direction
@@ -132,6 +140,22 @@ decoder's geometric inversion and tolerance policy. The answer states whether
 the other selector is authoritative in this malformed case. If it is a salvage
 result, its status must remain attached to the transferred curve and not only
 to a document warning.
+
+### GC-4065. Logical `UNKNOWN` periodicity on B-spline curves and surfaces
+
+**Question.** Should a `B_SPLINE_CURVE` or `B_SPLINE_SURFACE_WITH_KNOTS` whose `closed_curve`, `u_closed`, or `v_closed` flag is `.U.` (`UNKNOWN`) be treated as non-periodic, or should periodicity be inferred from the knot vector and end control points?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4995-5011` decodes logical `.U.` periodicity as non-periodic (`false`) and emits `step/decode.warning`.
+
+**Need.** Exports with `.U.` periodicity flags on geometrically closed periodic and non-periodic splines, compared in receiving CAD systems to establish whether receivers inspect geometry or default to non-periodic.
+
+### GC-4065A. Inner versus outer sheet selection on a spindle `TOROIDAL_SURFACE`
+
+**Question.** When a spindle `TOROIDAL_SURFACE` (minor radius greater than major radius) carries a face whose boundary geometry leaves the nearer sheet ambiguous, which sheet is authoritative?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/torus_sheet.rs:17-41` selects the nearer (inner) sheet and charges `geometry.torus-sheet-assumed` when the boundary does not distinguish the two sheets, and emits `geometry.torus-sheet-unresolved` when no sheet can be selected. `step.md` records the sheet-selection rule.
+
+**Need.** Saved spindle-torus faces on both inner and outer sheets from the same producer, comparing their boundary curves and face normals to confirm the disambiguation rule.
 
 ### GC-18. Edge vertex off its carrier without a specification rule
 
@@ -213,6 +237,22 @@ specifies the pairing and the copy identity as the exchange form for
 non-manifold edges, or records the split on each emitted copy so the exchange
 form stays traceable to its source edge.
 
+### TP-4065. Multiple non-seam pcurves associating one edge curve with one face surface
+
+**Question.** Which pcurve applies when a non-seam edge curve associates two or more pcurves with the same face surface?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3839` omits the pcurve and charges `topology.pcurve-association-ambiguous` because ISO 10303-42 provides no non-seam selector between multiple associated pcurves on the same surface. `step.md` records that the reader does not select by mapped comparison or source order.
+
+**Need.** A producer export containing a non-seam edge with multiple pcurves on one face surface, together with receiving-system behavior establishing which pcurve governs trimming or whether the ambiguity is invalid.
+
+### TP-4065A. Face declaring more than one `FACE_OUTER_BOUND` loop
+
+**Question.** Which bound loop is the outer boundary when a single face declares two or more `FACE_OUTER_BOUND` records?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3454-3467` keeps every bound loop in source order without outer/inner classification and charges `topology.face-multiple-outer-bounds`. `step.md` documents this rule.
+
+**Need.** Exports containing faces with multiple `FACE_OUTER_BOUND` loops opened in receiving CAD systems to determine whether receivers infer outer loops geometrically or treat all bounds as co-equal outer islands.
+
 ### TP-16. Wire-shell free vertices without an export carrier
 
 **Question.** Where does a wire-shell free vertex go when no STEP edge can
@@ -264,6 +304,14 @@ consistency checks, so a caller that repairs or examines the document must know
 that a declared measure was dropped. The answer gives the count of measures that
 do not resolve to the transferred-value result, or gives the reason that a
 dropped measure needs no record.
+
+### UM-4065. Non-exact degree conversion factors on `CONVERSION_BASED_UNIT`
+
+**Question.** When a plane-angle `CONVERSION_BASED_UNIT` named degree states a conversion factor that differs from `π/180` beyond the relative tolerance, should a receiver honor the declared factor or normalize it to `π/180`?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4262-4283` replaces any degree factor differing from `π/180` by more than `DEGREE_FACTOR_RELATIVE_TOLERANCE` with `π/180` and charges `geometry.angle-unit-factor-corrected`. `step.md` records the `10⁻⁹` threshold.
+
+**Need.** Exports with truncated decimal degree factors compared in receiving CAD systems to establish whether receivers normalize degree units or evaluate angles with the literal stored factor.
 
 ## 7. Annotation, presentation, and tessellation
 
@@ -410,3 +458,19 @@ items of its datum and reports `pmi.datum-feature-items-assumed`.
 with the datum feature linked to the face and once with only the datum linked,
 from the same system. Compare the usages and the callout associations of the
 two exports.
+
+### AP-4065. Presentation annotations with multiple unordered text or placement carriers
+
+**Question.** When a presentation annotation reaches multiple text carriers with no order, or multiple placement carriers with no unique placement, how should the annotation compose its text and select its frame?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:280,708,729` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
+
+**Need.** Exports of multi-line or multi-placement PMI annotations from systems that produce multiple reachable carriers, compared in receiving viewers to determine the composition order and active placement.
+
+### AP-4065A. Tessellation items without an owning decoded body
+
+**Question.** How should a receiver associate an AP242 tessellation item with a product or solid when its representation links to no decoded body?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/tessellation.rs:213` retains the mesh as detached and charges `tessellation.item-body-unresolved` when the tessellation item does not resolve to one decoded body.
+
+**Need.** AP242 exports containing both exact and tessellated representations where tessellation items lack a direct body link, inspected to identify the indirect association path used by receiving viewers.

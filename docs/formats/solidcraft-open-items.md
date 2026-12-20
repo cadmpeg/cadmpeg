@@ -84,6 +84,32 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Question.** How should the decoder record exactness and transfer losses for defaults synthesized while upgrading an earlier format, and for stored-name upgrade steps that are not applied?
 
-**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`), `participants` set to `["*"]` on non-sketch features in component designs before format 5, format-3 body look records with name `"Custom"` and opacity `1.0`, and `through_all_by_direction` set to `true` on `extrude` features with `through_all: true` and no `to` target before format 52. Those upgraded fields currently enter the neutral IR without `Inferred` exactness notes or migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
+**Known.** Upgrading an earlier document to the current format (`solidcraft.md` section 3.10, `src/migrate.rs`) synthesizes default values that the file did not store: the pre-format-6 XZ origin plane frame (`+X`, `+Z`), `participants` set to `["*"]` on non-sketch features in component designs before format 5, format-3 body look records with name `"Custom"` and opacity `1.0`, and `through_all_by_direction` set to `true` on `extrude` features with `through_all: true` and no `to` target before format 52. Those upgraded fields enter the neutral IR without `Inferred` exactness notes or migration loss codes. The upgrade steps that only mark stored topology names (the legacy `?` mark on face names before format 14 and the piece order of a split) are not applied, so those stored names remain as written in the source document.
 
 **Need.** Exactness annotations or migration loss codes for synthesized upgrade defaults, and a specification decision on whether stored-name upgrade marks belong in decoded native selections.
+
+## 6. Pending format changes and cache reductions
+
+### SC-4065. Unread `format_pending` change names
+
+**Question.** What document schema, geometry, and constraint semantics do the ten unread format-58 `format_pending` changes define?
+
+**Known.** `solidcraft.md` §3.14 lists eleven admitted `format_pending` names on format 58. Only `joint-lateral-offsets` is applied (`offset_xy` on joints). The remaining ten (`bounding-solid-side-margins`, `move-rotate-about-edge`, `render-coat-flakes`, `sketch-3d-constraints`, `sketch-3d-dimensions`, `sketch-3d-relations`, `sketch-reference-placements`, `step-import-solid-items`, `surface-sweep-exact-spline-path`, and `whole-profile-holes-share-a-curve`) stay in the retained document and report `solidcraft/document.pending-change-unread`.
+
+**Need.** The schema and semantic definition of each pending change as it lands in a numbered format release.
+
+### SC-4065A. Split-piece side inference from witness point
+
+**Question.** Does a split-piece qualifier in a stored topology name carry an explicit side indicator relative to the splitting plane, or must readers always evaluate a saved witness point?
+
+**Known.** When projecting split-piece references, the writer computes the signed distance of a saved witness point from the splitting plane normal and infers `+` or `-`, reporting `solidcraft/history.split-side-inferred`. If the witness lies within tolerance of the splitting plane, the projection fails.
+
+**Need.** Specification of the stored split-piece side encoding and tie-breaking rule when a piece witness lies near the splitting plane.
+
+### SC-4065B. Reduced cached blend, sweep, and intersection-edge carriers
+
+**Question.** Which field conventions map `SCBREP05` blend and sweep procedural surface definitions and surface-intersection edge definitions to neutral carriers without falling back to their cached nets or leader curves?
+
+**Known.** In the model cache (`solidcraft.md` §2.4), `blend` and `sweep` faces emit their NURBS net as the neutral carrier and report `solidcraft/geometry.blend-reduced` or `solidcraft/geometry.sweep-reduced`. Surface-intersection edges emit their leader curve as carrier and report `solidcraft/geometry.curve-approximated`. The procedural definitions stay in the retained cache.
+
+**Need.** The exact parameterization and field mapping for `SCBREP05` blend, sweep, and surface-intersection records against neutral procedural types.

@@ -331,6 +331,14 @@ the record grammar does not identify one construction.
 
 **Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.
 
+### GC-4065. Zero tolerance stored in a legacy `tvertex-vertex` record
+
+**Question.** What does a tolerance value of `0` in a save-format 600 `tvertex-vertex` record state?
+
+**Known.** `asm.md` §5.2 "**Tolerant vertex:**" states that a set tolerance slot is never zero and is bounded below by `1e-11`. Save-format 600 text streams store `tvertex-vertex` records carrying the single tolerance value `0` after the attribute, owning-edge, and point references (for example `tvertex-vertex $-1 $31 $76 0 #`). The SAT decoder leaves the tolerance unset and charges `sat/vertex.tolerance-unresolved`.
+
+**Need.** Save a model with an exact vertex converted to a tolerant vertex in a save-format 600 writer, then adjust only the vertex tolerance to zero and a small positive value. Compare the stored tolerance field and the adjacent edge tolerances to determine whether `0` means exact, unset, or a default tolerance.
+
 ## 2. Topology
 
 ### TG-01. Missing partner coedge substitution
@@ -369,6 +377,14 @@ If the directrix normal is opposite the chosen cylinder axis, the point set is u
 
 **Note.** QA sweep locations: `crates/cadmpeg-asm/src/brep/geometry.rs:740-820` (`analytic_procedural_surface`, `analytic_rolling_ball_surface`) and `crates/cadmpeg-asm/src/brep/emit.rs:5208` (`emit_faces_dense`). Existing tests deliberately use an antiparallel extrusion and therefore prove only that the implementation accepts it.
 
+### TG-4065. Invalid `previous coedge` ring link in save-format 103 text streams
+
+**Question.** Which `previous coedge` convention does a save-format 103 text stream use when its stored link names a record outside the owning loop's ring?
+
+**Known.** `asm.md` §7.5 gives the save-format 102–600 `coedge` field sequence as `next`, `previous`, `partner`, `edge`, `sense`, `loop`, and `pcurve`. Save-format 103 text streams can contain a `coedge` whose `previous` reference fails ring membership validation; the decoder rejects the record as `decode/record.unreadable` and drops the owning entity subtree.
+
+**Need.** Save a simple closed solid in save format 103 with a single-coedge loop and a multi-coedge loop. Compare the `next`, `previous`, and `partner` links of every `coedge` record to establish whether save format 103 permits an alternate terminator or cross-loop link.
+
 ## 3. Attributes
 
 ### AT-01. Precedence of multiple colour attributes
@@ -406,6 +422,22 @@ without changing the set of name attributes.
 **Note.** Preserve every native name attribute independently of the single neutral display-name
 projection.
 
+### AT-4065. Unspecified colour attributes and extended `gen-attrib` flag runs
+
+**Question.** What do `color-adesk-attrib` and `colour-tsl-attrib` store, and what do the 18 integer migration flags in a save-format 2500 `integer_attrib-name_attrib-gen-attrib` record select?
+
+**Known.** `asm.md` §5.6 defines `rgb_color-st-attrib`, `truecolor-adesk-attrib`, `entatt_color-bt-attrib`, and the four-flag `string_attrib-name_attrib-gen-attrib` layout. Text streams also carry `color-adesk-attrib` records storing four references and one integer (such as `256`), `colour-tsl-attrib` records, and save-format 2500 `integer_attrib-name_attrib-gen-attrib` records storing 18 integer flags before the `@`-counted name string and trailing integer value (for example `... 2 1 2 1 1 1 1 1 1 1 1 1 1 1 0 1 1 1 @<len> <name> 0 #`). The decoder retains these records without neutral projection.
+
+**Need.** Save a part with indexed display colour set to inherited, fixed palette index, and direct RGB; compare `color-adesk-attrib` and `colour-tsl-attrib` payloads. Save a part with an integer named attribute in save format 2500 and toggle each copy, merge, split, and transform behaviour individually to map each of the 18 integer slots.
+
+### AT-4065A. Spatial PMI attribute records in save-format 2500 text streams
+
+**Question.** What are the field layouts of `datum-spaxpmi-attrib` and `geom_tol-spaxpmi-attrib` records and their referenced `datum`, `drf`, and `dimension-collection` records?
+
+**Known.** Save-format 2500 text streams carry `datum-spaxpmi-attrib` and `geom_tol-spaxpmi-attrib` records with an extended 18-integer migration-flag run after the owner reference. A `datum-spaxpmi-attrib` ends with a reference to a `datum` record. A `geom_tol-spaxpmi-attrib` appends a characteristic integer, a modifier integer, a tolerance value double, eight integer flags, a nullable `drf` reference, two integers, a format version integer (`2500`), a null reference, and a counted string. Neither record family is projected into neutral PMI.
+
+**Need.** Save a part with one datum feature and one geometric tolerance, then change one field per copy (characteristic type, tolerance value, material condition, datum reference frame, and attached text). Compare the attribute and referenced `datum`/`drf` records to map every field.
+
 ## 4. Text encoding
 
 ### TE-01. Migration-flag words of a `gen-attrib` record in the text encoding
@@ -431,6 +463,22 @@ projection.
 **Known.** `asm.md` §7.5 "The `exactcur`" gives its position: after the two degree fields and before the closure words. The word is optional. The decoder keeps it as a text token and does not change the control grid for it.
 
 **Need.** If the word selects a rational or periodic direction, the decoder must apply it to the grid to give the exact surface.
+
+### TE-4065. Save-format 2200–2500 text-stream framing extensions
+
+**Question.** What do the leading integer before `full` and the singularity word `low` in a save-format 2500 `exactsur` block, the trailing logical on a save-format 2200 `body` record, and the text header extension string `T @52 <token>` encode?
+
+**Known.** `asm.md` §7.2 states only `none` for singularity slots and omits a leading integer before `full` in `exactsur`. Save-format 2500 streams store a header extension line `T @<len> <token>` with a 52-byte alphanumeric token (shorter than the 77-byte binary token of `BE-01`) and `exactsur` blocks of the form `{ exactsur 0 full nurbs 2 2 both open open low none ... }`. Save-format 2200 `body` records append a trailing logical (`F`) after the transform and attribute fields (`body <lump> -1 -1 $-1 <transform> $-1 $-1 F #`).
+
+**Need.** Save models in save formats 2200 and 2500 with open, closed, low-singular, high-singular, and doubly singular surfaces, and with the header extension toggled. Compare the `exactsur` header tokens, singularity vocabulary, `body` trailing logical, and header extension string.
+
+### TE-4065A. Legacy save-format 106–500 spline-surface subtype layouts
+
+**Question.** What field layouts do legacy `pipesur`, `sumsur`, `skinsur`, `rbblnsur`, `netsur`, and `srfsrfblndsur` subtypes use in save-format 106–500 text streams?
+
+**Known.** `asm.md` §6.3 and §6.6 describe the modern and revision-gated layouts of these families. Legacy text streams store shorter or differently ordered layouts: save-format 106 `pipesur` opens with a signed radius double followed by `intcurve`; save-format 106 `sumsur` opens directly with `intcurve`; save-format 400 `skinsur` opens with `FALSE ISO SKIN 5 -1 -1 -1 -1 0` before the first curve; save-format 500 `netsur` opens with an integer `2` and `0` before `intcurve`; save-format 400–500 `rbblnsur` and `srfsrfblndsur` open each side with a byte-counted label (`11 blendsupsur`) and omit the serializer revision integer. The decoder retains these faces as untyped procedural surfaces (`sat/geometry.procedural-surface-untyped`).
+
+**Need.** Save each surface family in save formats 106 through 500 with its construction curves and supports, and compare each subtype's fields against the modern layout in `asm.md` §6.3 and §6.6.
 
 ## 5. Law formulas
 

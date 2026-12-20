@@ -98,6 +98,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We must know the complete grammar, including the elements for the binary auxiliary elements of §3.12, to decode an XML PVS without loss.
 
+### PVZ-4065. Undefined occurrence placement encoding nibbles
+
+**Question.** Which placement encodings do low four-bit nibbles of the occurrence placement kind outside `0x8`, `0xa`, `0xc`, and `0xe` select?
+
+**Known.** `creo_view_pvz.md` §3.9 defines nibbles `0x8` (identity), `0xa` (translation), `0xc` (basis), and `0xe` (translation and basis). `crates/cadmpeg-codec-pvz/src/pvs/structure.rs:192-210` leaves any other low nibble unplaced and records `structure.occurrence-undecoded`.
+
+**Need.** Save an assembly with scaled, mirrored, or constrained placements to determine whether any producer writes another low nibble and what scalar count follows it.
+
 ## 2. OL container and attribute stream
 
 ### PVZ-11. OL preamble block
@@ -321,3 +329,19 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Need.** We must join palette entries to definitions before deciding between rejection and clamping, keeping per-member appearance rejection distinct from structure-level palette overrides.
 
 **Note.** This item touches PVZ-07. Keep that item until the palette semantics are settled.
+
+### PVZ-4065A. Secondary pcurve transfer onto analytic face carriers
+
+**Question.** Does an OL exact stream define an explicit parameter map or normal-side flag between an analytic face carrier and its embedded B-spline representation?
+
+**Known.** `creo_view_pvz.md` §8.10 and §8.12 place secondary pcurves in the embedded B-spline parameter domain. When an analytic face has secondary pcurves and no native pcurves, `crates/cadmpeg-codec-pvz/src/brep/emit.rs:377-403` omits the pcurves on the analytic carrier (`exact.secondary-pcurve-omitted`) and selects the normal-side sign by majority vote over loop samples (`brep/emit.rs:468-519`).
+
+**Need.** Determine whether the stream encodes a parameter reparameterization or side flag, or whether analytic carriers require projecting secondary pcurves from the embedded B-spline domain.
+
+### PVZ-4065B. Embedded B-spline fallback for horn/spindle tori and edgeless analytic faces
+
+**Question.** When must an exact-stream decoder use the embedded B-spline surface in place of the analytic record for a horn/spindle torus or an edgeless analytic face?
+
+**Known.** `crates/cadmpeg-codec-pvz/src/brep/emit.rs:378-389, 423-461` falls back to the embedded B-spline carrier (`exact.surface-as-bspline`) when a secondary-pcurve analytic face has edgeless coedges or a torus with `|major_cos| <= |minor_cos|`, or when `frames::analytic_chart` refuses the analytic record.
+
+**Need.** Obtain exact streams with horn/spindle tori and edgeless analytic faces to verify whether the analytic record and embedded B-spline remain geometrically equivalent and whether the embedded B-spline is the intended primary carrier.

@@ -398,3 +398,51 @@ fields. Use separate views with repeated geometry to compare ownership routes.
 **Known.** The side and extent operands remain present when the profile-side slot is null. The profile side does not affect the feature geometry (§6.2). The decoder assumes no selection and charges `feature.profile-side-assumed`. A nonzero slot still requires a readable scalar object.
 
 **Need.** Save a base protrusion with two profiles and no selected profile side. Save one copy with only the profile-side selection changed and one with only the extent side changed. Compare the profile-side reference and exported geometry.
+
+### DR-4065. Unsupported recursive `BLEND_SURF` and `BLEND_BOUND` carriers
+
+**Question.** How should the decoder project a `BLEND_SURF` (node type `56`, `blend_type` `'R'`) whose support list references another `BLEND_SURF`, and its wrapping `BLEND_BOUND` (node type `59`)?
+
+**Known.** `surface_carriers.rs` admits only constant-radius `BLEND_SURF` nodes with `blend_type` `'R'` or `'E'`, finite equal radii magnitudes (or zero-radius canal `'R'`), and resolved supports and `INTERSECTION` (type `38`) spines. Saved parts carry chains of `BLEND_SURF` nodes (`blend_type` `'R'`, nonzero `range`) where one support is a `PLANE` (`50`) or `CYLINDER` (`51`) and the second support is another `BLEND_SURF` (`56`), paired with `BLEND_BOUND` (`59`) wrappers. These nodes fail dependency resolution and drop with `surface.unsupported`.
+
+**Need.** Save a part with a blend that overlaps a prior fillet on two planar/cylindrical faces, then a copy with a variable-radius blend and a copy with `blend_type` `'E'`. Compare the `BLEND_SURF` `blend_type`, `range`, `thumb_weight`, `surface`, and `spine` fields and the referencing `BLEND_BOUND` nodes.
+
+### DR-4065A. Unsupported feature navigator entry form
+
+**Question.** Which navigator entry layout fails the fixed `features.rs` parser and drops the entire feature order?
+
+**Known.** `solidedge.md` §4.1 states the navigator entry-pair layout and the optional 0-, 4-, or 32-byte tail. Saved parts carry a navigator object whose entry region fails `entries()` at the counted entry boundary, leaving the entire feature timeline undecoded with `feature.storage-unread` ("unsupported entry form").
+
+**Need.** Save a part with a minimal feature tree, then add one feature of each non-basic kind (folder, assembly copy, sheet-metal rule, or body-level command) per copy. Compare the bytes at the navigator entry boundary to locate the alternate entry record size or tag.
+
+### DR-4065B. Intersection-curve chart reduction and tolerant-edge carrier widening
+
+**Question.** What do the angular and parameter error fields of an `INTERSECTION` chart store, and when does a tolerant edge widen its tolerance past the document tolerance?
+
+**Known.** `solidedge.md` and `brep.rs` retain `INTERSECTION` constructions and move their chart caches onto their support surfaces, charging `curve.intersection-chart-reduced` because the chart's angular and parameter error fields have no neutral mapping. Tolerant edges whose model-space carrier is sampled through a support surface charge `curve.edge-carrier-sampled`, and edges whose carrier departs from its support surfaces or curve by more than the document tolerance widen their stated edge tolerance with `edge.tolerance-widened`.
+
+**Need.** Save a part with a high-curvature free-form intersection edge at two different model tolerances. Compare the chart error fields, edge tolerance, and sampled carrier deviation against exported reference geometry.
+
+### DR-4065C. `PartsLiteData` body naming, construction bodies, and undecoded body colours
+
+**Question.** Which field in `PartsLiteData` separates a body's internal name from its display name, how is a construction body distinguished in neutral output, and where are body colours stored?
+
+**Known.** `parts_lite.rs` reads body names from `PartsLiteData` entries (`body.name-assumed`), classifies kind-2 entries as construction bodies (`body.construction`), and leaves body colours undecoded (`attributes.decode-pending`). `solidedge.md` §12.2 documents the entry flags `0x0800` (displayed) and `0x00100000` (full entry).
+
+**Need.** Save a part with one design body and one construction body, then save copies changing only the body's display name and only its assigned colour (with unchanged face colours). Compare `PartsLiteData` and attribute streams to isolate the display-name field and colour encoding.
+
+### DR-4065D. Unread sheet-metal rule, bend, flange, hem, contour-flange, and corner fields
+
+**Question.** Which stored fields carry the unread sheet-metal rule parameters, bend methods, relief controls, and secondary flange/hem/contour-flange/corner operands?
+
+**Known.** `crates/cadmpeg-codec-solidedge/src/loss.rs` defines ten `sheet-metal.*` loss codes covering undecoded or unstated fields in sheet-metal documents: `rule-unread`, `bend-method-unread`, `bend-operand-unread`, `bend-value-unstated`, `relief-unstated`, `base-tab-unread`, `flange-field-unread`, `hem-field-unread`, `contour-flange-unread`, and `corner-field-unread`.
+
+**Need.** Save a baseline sheet-metal part with one base tab, flange, hem, contour flange, and corner treatment, then save one variant per changed rule or feature option (bend method, bend allowance/deduction, relief type, flange width/offset, hem style, corner break). Compare the changed slots in the sheet-metal rule and function objects.
+
+### DR-4065E. Unread secondary and tertiary unit settings
+
+**Question.** Where are `DefaultDistanceSecondary`, `DefaultDistanceTertiary`, `DefaultDistancePrecision`, `DefaultAngleSecondary`, `DefaultAngleTertiary`, and `DefaultAnglePrecision` projected, and which values encode each precision/unit selection?
+
+**Known.** The Solid Edge decoder reads the primary unit settings and reports the six secondary/tertiary distance and angle unit/precision settings as `settings.not-transferred`.
+
+**Need.** Save a part template and change only one of the six settings per copy. Compare the settings stream and neutral document metadata to confirm the enum values and whether secondary/tertiary settings affect stored numeric values.

@@ -230,3 +230,59 @@ Need: Create text with flat capital letters and ascenders. Change its font, heig
 Conflict: Font ascent and cap height can differ.
 
 Note: The decoder reads ascent in metres as cap height, the baseline vector in the text advance direction, and the font name as the IR font identifier. It charges `sketch.text-assumed`.
+
+## ONSHAPE-4065 — Sweep scale interpolation law
+
+Question: How does a `sweep` feature with `hasScale: true` interpolate the cross-section scale from the start of the path to `scaleFactor`?
+
+Known: `sweep` stores Boolean `hasScale` and numeric `scaleFactor` with no stored interpolation-law enum (`onshape.md` §4).
+
+Need: Build a sweep along a straight line with `hasScale: true` and `scaleFactor` equal to `2`, and compare intermediate cross-section radii in the final STEP body at one-quarter, one-half, and three-quarters along the path.
+
+Note: Typed design sweeps with `hasScale: true` assume a linear ramp from `1.0` to `scaleFactor` and charge `sweep.scale-interpolation-assumed`.
+
+## ONSHAPE-4065A — Variable fillet omitted end radius and cross-section defaults
+
+Question: When a variable fillet `vertexSettings` entry names only one endpoint of a selected edge, does the unnamed endpoint take the feature `radius`, and does an omitted `crossSection` on a constant fillet always select `CIRCULAR`?
+
+Known: `fillet` stores `radius`, optional `crossSection`, and (when `isVariable: true`) `vertexSettings` items pairing a `vertex` query with `vertexRadius` (`onshape.md` §4).
+
+Need: Save a variable fillet where one edge has only one vertex item and a distinct feature `radius`, and a constant fillet with `crossSection` omitted; compare final blend radii and cross-section shapes against explicit controls.
+
+Note: The decoder assumes `radius` for an unnamed edge end (`history.fillet-end-radius-assumed`) and `CIRCULAR` for an omitted `crossSection` (`history.fillet-cross-section-assumed`).
+
+## ONSHAPE-4065B — Helix frame on a cylindrical face
+
+Question: Which stored fields establish the advance direction and zero-angle reference of a `helix` defined on a cylindrical face without `axisType`?
+
+Known: A `helix` record with no `axisType` and an `entities` query selecting a cylindrical face stores `helixType: "TURNS"`, `revolutions`, an unused `helicalPitch`, `oppositeDirection`, `startAngle`, and `handedness` (`onshape.md` §4). The face stores its cylinder `origin`, `axis`, and `radius`, with no reference direction.
+
+Need: Build helices on vertical and tilted cylindrical faces with `startAngle` equal to `0` and non-zero, and with `oppositeDirection` toggled. Compare the helix start point and tangent in the exported STEP body against the stored face `axis` and world axes.
+
+Note: The decoder advances along the stored face axis across the axial extent of its boundary edges, takes zero angle from the cross product of the least-magnitude world axis with the face axis, and charges `history.helix-face-frame-assumed`.
+
+## ONSHAPE-4065C — Directed sketch region inference and tied-loop selection
+
+Question: Which stored query fields resolve ambiguous circle-angle `ORDER` crossings, partial boundary edge lists, whole-loop edge picks, and tied line nets without relying on geometric inference?
+
+Known: `onshape.md` §4 documents canonical circle-angle `ORDER` crossing selection (`sketch.region-crossing-order-assumed`), three geometric closures for partial boundaries or whole-loop picks (`sketch.region-boundary-inferred`), and the Euler-count whole-sketch rule for tied line nets under `qSketchRegion(sketch, true)` (`sketch.region-tied-loops-assumed`). None of these forms stores an explicit face-to-deterministic-ID mapping in the query text.
+
+Need: Save sketches exercising each form with non-symmetric adjacent regions and changed sketch-entity order. Compare deterministic IDs and selected regions in rollback body details against the query payloads.
+
+## ONSHAPE-4065D — Unsupported solid, surface, and shell control conventions
+
+Question: Which sign, material-side, containment, and frame conventions govern `draft`, `rib`, `enclose`, non-default `shell`, `fill`, `boundarySurface`, and `ruledSurface` features?
+
+Known: `onshape.md` §4 records the parameter lists retained natively for `draft` (`draft.form-unsupported`: angle sign and pull-side convention), `rib` (`rib.form-unsupported`: merge scope and wall-side convention), `enclose` (`enclose.cells-unresolved`: cell containment selection), `shell` (`shell.not-supported`: `isHollow` and `oppositeDirection: true`), `fill` (`surface.fill-boundary-unresolved`: traversal and support-side conditions), `boundarySurface` (`surface.boundary-network-unsupported`: u/v profile network), and `ruledSurface` (`surface.ruled-frame-unsupported`: station frames, corner treatment, and vertex overrides).
+
+Need: Save minimal single-feature parts toggling each sign, side, cell, or continuity control separately, with before/after rollback states and final STEP exports.
+
+## ONSHAPE-4065E — Rollback reference-direction convention
+
+Question: Do rollback `PLANE` and `CYLINDER` surfaces and `CIRCLE` edges carry a reference direction outside `normal`/`axis`, or is the frame defined purely by an undocumented canonical basis?
+
+Known: Rollback body-detail responses store `origin` and `normal` for `PLANE`, and `origin`, `axis`, and `radius` for `CYLINDER` and `CIRCLE`, with no stored in-plane or zero-angle reference vector (`onshape.md` §4, `Part Studio rollback evaluations`).
+
+Need: Save a part with planar faces, cylinders, and circular edges rotated to align with each world axis, and compare rollback surface/curve records and exported STEP axis placements.
+
+Note: Rollback evaluations synthesize the reference direction as the axis crossed with world `+X` (or `+Y` when `|axis.x| >= 0.9`) and charge `history.evaluation-reference-direction-assumed`.
