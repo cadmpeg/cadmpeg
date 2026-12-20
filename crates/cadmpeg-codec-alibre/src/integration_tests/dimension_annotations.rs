@@ -295,7 +295,7 @@ fn box_dimension_points_use_millimetres_in_the_annotation_plane() {
         let point = cadmpeg_core::serde_erase::json::to_value(point).unwrap();
         assert_eq!(
             point,
-            serde_json::json!({"x": expected[0], "y": expected[1], "z": 0.0})
+            cadmpeg_core::json!({"x": expected[0], "y": expected[1], "z": 0.0})
         );
     }
 }
