@@ -1673,7 +1673,7 @@ fn a_native_relation_keeps_an_unresolved_operand_in_order() {
     let ir = decode(&document);
     let relation = relations(&ir).into_iter().find(|relation| matches!(relation, SketchRelation::Native { kind, .. } if kind.as_str() == "fcstd:snells_law")).unwrap();
     let SketchRelation::Native { operands, .. } = relation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert_eq!(operands.len(), 3);
     assert!(matches!(&operands[0], Operand::Entity(_)));

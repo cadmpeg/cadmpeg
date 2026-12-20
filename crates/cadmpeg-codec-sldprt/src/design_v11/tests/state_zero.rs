@@ -397,7 +397,7 @@ fn an_extrude_picks_its_whole_sketch() {
         typed.state_construction
     );
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -447,7 +447,7 @@ fn a_curve_of_state_zero_is_construction() {
     );
     assert!(note.message.contains(entity("diagonal").as_str()));
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -526,7 +526,7 @@ fn a_sketch_whose_regions_are_the_stored_profile_charges_nothing() {
     set_read_profiles(&mut read, PROFILE);
     let (_, typed) = project_read(&mut ir, &read, &HashSet::new());
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());
@@ -552,11 +552,9 @@ fn a_line_closing_a_c_ring_charges_an_extra_region() {
         targets(&extrude),
         vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
-    let note = noted(
-        &typed.operations,
-        SldprtLossCode::DesignExtrudeProfileDiffers,
-    )
-    .expect("the difference from the stored profile is reported");
+    let notes = typed.operation_notes();
+    let note = noted(&notes, SldprtLossCode::DesignExtrudeProfileDiffers)
+        .expect("the difference from the stored profile is reported");
     assert_eq!(
         note.code,
         SldprtLossCode::DesignExtrudeProfileDiffers.kind()
@@ -600,11 +598,9 @@ fn a_curve_of_state_zero_that_closes_the_profile_stays_profile_geometry() {
         "{:?}",
         typed.state_construction
     );
-    let note = noted(
-        &typed.operations,
-        SldprtLossCode::DesignExtrudeProfileDiffers,
-    )
-    .expect("the difference from the stored profile is reported");
+    let notes = typed.operation_notes();
+    let note = noted(&notes, SldprtLossCode::DesignExtrudeProfileDiffers)
+        .expect("the difference from the stored profile is reported");
     assert!(
         note.message
             .contains("(extra region outside the stored profile; missing region, the pick leaves out a region of the stored profile)"),
@@ -625,7 +621,7 @@ fn an_extrude_whose_sketch_has_no_stored_loop_is_reported_unchecked() {
         vec![PickTarget::Sketch(read.sketches[0].id.clone())]
     );
     assert!(noted(
-        &typed.operations,
+        &typed.operation_notes(),
         SldprtLossCode::DesignExtrudeProfileDiffers
     )
     .is_none());

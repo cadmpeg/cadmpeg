@@ -25,21 +25,19 @@ class SharedScan(unittest.TestCase):
         first, second = spans()
         self.assertIs(first, second)
 
-    def test_all_three_findings_share_one_source_read(self):
+    def test_both_findings_share_one_source_read(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "crates/demo/src/lib.rs"
             source.parent.mkdir(parents=True)
             source.write_text('''#[allow(dead_code)]
 const MAX_BAD: usize = 1;
-fn f() { panic!("failure"); }
 ''' + "// /" + "home/example/work/\n")
             doc = root / "docs/decode-resource-caps.md"
             doc.parent.mkdir(parents=True)
             doc.write_text("# Resource caps\n")
             with patch.object(check.policy, "ROOT", root), \
-                    patch.object(check.caps, "ROOT", root), \
-                    patch.object(check.panic, "ROOT", root):
+                    patch.object(check.caps, "ROOT", root):
                 reads = []
                 original = Path.read_text
                 def record(path, *args, **kwargs):
@@ -48,11 +46,10 @@ fn f() { panic!("failure"); }
                     return original(path, *args, **kwargs)
                 with patch.object(Path, "read_text", record), \
                         patch.object(check.policy, "ProcessPoolExecutor", side_effect=AssertionError("forked")):
-                    source_findings, cap_findings, panic_findings = check.scan()
+                    source_findings, cap_findings = check.scan()
             self.assertTrue(any(f.rule == "lint_suppression" for f in source_findings))
             self.assertTrue(any(f.rule == "authoring_path" for f in source_findings))
             self.assertTrue(any("missing resource-cap marker" in f for f in cap_findings))
-            self.assertTrue(any("runtime panic macro" in f for f in panic_findings))
             self.assertEqual(len(reads), 1)
 
 

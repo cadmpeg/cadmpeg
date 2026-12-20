@@ -742,3 +742,83 @@ fn a_support_surface_distance_over_the_linear_resolution_states_the_deviation() 
         [support_note(1, 0, LEVELLED_HEIGHT)]
     );
 }
+
+#[test]
+fn intersection_side_pcurves_match_across_serial_and_parallel_worker_counts() {
+    let mut model = Topology::default();
+    let surface_id = SurfaceId::mint(PLANE_SUPPORTS[0]).unwrap();
+    model.surfaces.push(Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            PlaneSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    });
+    for index in 0..24 {
+        let proc_id = ProceduralCurveId::mint(format!("sldprt:brep:proc#{index}")).unwrap();
+        let curve_id = CurveId::mint(format!("sldprt:brep:crv#{index}")).unwrap();
+        let offset = if index % 3 == 0 {
+            0.05 + 0.01 * f64::from(index)
+        } else {
+            0.0
+        };
+        let pcurve = if index % 5 == 0 {
+            cancelling_chart()
+        } else {
+            domed_chart(0.5)
+        };
+        model.procedural_curves.push(ProceduralCurve::new(
+            proc_id.clone(),
+            ProceduralCurveDefinition::Intersection {
+                context: IntcurveSupportContext::try_new(
+                    [
+                        IntcurveSupportSide {
+                            surface: Some(surface_id.clone()),
+                            pcurve: Some(chord_lane(offset)),
+                        },
+                        IntcurveSupportSide {
+                            surface: None,
+                            pcurve: None,
+                        },
+                    ],
+                    [0.0, 1.0],
+                    [Vec::new(), Vec::new(), Vec::new()],
+                )
+                .unwrap(),
+                asm: None,
+                cache: Some(LegacyCache::try_new(FIT_TOLERANCE_MM).unwrap()),
+            },
+        ));
+        model.curves.push(Curve {
+            id: curve_id,
+            source_object: None,
+            geometry: CurveGeometry::Procedural {
+                construction: proc_id,
+                cache: Some(SolvedCurveGeometry::Nurbs(pcurve)),
+            },
+            parameter_range: None,
+        });
+    }
+    let measure = |workers| {
+        let solves = ReplaySolves::default();
+        let mut counts = ApproximationCounts::default();
+        counts
+            .intersection_side_pcurves_with_workers(&model, Some(&solves), workers)
+            .unwrap();
+        counts
+            .take_notes()
+            .into_iter()
+            .map(|note| (note.code, note.message))
+            .collect::<Vec<_>>()
+    };
+    let serial = measure(1);
+    assert!(!serial.is_empty());
+    for workers in [2, 4, 8] {
+        assert_eq!(measure(workers), serial, "workers={workers}");
+    }
+}

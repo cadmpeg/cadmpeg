@@ -1086,3 +1086,68 @@ fn a_compound_file_states_no_outer_version_word() {
         .iter()
         .any(|loss| loss.message.starts_with("the outer version word")));
 }
+
+#[test]
+fn scrub_property_container_preserves_other_bytes() {
+    let mut source = crate::test_support::container::scrub_property_fixture(65001, b"Example\0");
+    let (output, report) = crate::scrub::scrub(&source).unwrap();
+    assert!(!report.clean);
+    assert_eq!(report.changed.len(), 1);
+    assert!(!report.unchecked.is_empty());
+    assert_eq!(&output[1112..1120], b"       \0");
+    source[1112..1120].copy_from_slice(b"       \0");
+    assert_eq!(output, source);
+    let (again, report) = crate::scrub::scrub(&output).unwrap();
+    assert_eq!(again, output);
+    assert!(report.changed.is_empty());
+}
+
+#[test]
+fn scrub_unknown_stream_is_unchecked_and_unchanged() {
+    let source = cadmpeg_test_support::compound::compound_fixture();
+    let (output, report) = crate::scrub::scrub(&source).unwrap();
+    assert_eq!(output, source);
+    assert!(report.changed.is_empty());
+    assert!(report.unchecked.iter().any(|field| field == "Payload"));
+    assert!(!report.clean);
+}
+
+#[test]
+fn scrub_codepage_1200_lpstr_clears_every_code_unit() {
+    let text: Vec<u8> = "Example\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut source = crate::test_support::container::scrub_property_fixture(1200, &text);
+    let (output, report) = crate::scrub::scrub(&source).unwrap();
+    assert_eq!(report.changed.len(), 1);
+    let expected: Vec<u8> = "       \0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(&output[1112..1128], expected);
+    source[1112..1128].copy_from_slice(&expected);
+    assert_eq!(output, source);
+}
+
+#[test]
+fn scrub_invalid_codepage_control_leaves_set_unchecked() {
+    for (offset, replacement) in [
+        (56, 9_u32.to_le_bytes()),
+        (64, 1_u32.to_le_bytes()),
+        (72, 3_u32.to_le_bytes()),
+        (72, 0x0001_0002_u32.to_le_bytes()),
+        (76, 1252_u32.to_le_bytes()),
+    ] {
+        let mut source =
+            crate::test_support::container::scrub_property_fixture(65001, b"Example\0");
+        source[1024 + offset..1024 + offset + replacement.len()].copy_from_slice(&replacement);
+        let (output, report) = crate::scrub::scrub(&source).unwrap();
+        assert_eq!(output, source);
+        assert!(report.changed.is_empty());
+        assert!(report
+            .unchecked
+            .iter()
+            .any(|field| field.ends_with(": malformed property set")));
+    }
+}

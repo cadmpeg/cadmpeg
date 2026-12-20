@@ -1486,6 +1486,27 @@ pub(super) fn check_references_with<'ir>(
                     );
                 }
             }
+            ProceduralSurfaceDefinition::RevisionSkin { construction } => {
+                let check_curve = |curve: &crate::ids::CurveId, findings: &mut Vec<Finding>| {
+                    if ids
+                        .curves(curve.as_str(), crate::index::StandardIndex)
+                        .is_none()
+                    {
+                        ref_error(findings, procedural.id.as_str(), "curve", curve.as_str());
+                    }
+                };
+                for entry in &construction.entries {
+                    for member in &entry.members {
+                        check_curve(&member.curve, findings);
+                    }
+                    if let Some(path) = &entry.path {
+                        check_curve(path, findings);
+                    }
+                    for curve in &entry.auxiliaries {
+                        check_curve(curve, findings);
+                    }
+                }
+            }
             ProceduralSurfaceDefinition::RollingBallJet(_)
             | ProceduralSurfaceDefinition::Helix { .. }
             | ProceduralSurfaceDefinition::TSpline { .. }

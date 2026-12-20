@@ -1459,15 +1459,7 @@
           "edge": "alibre:brep:entity#36",
           "id": "alibre:brep:entity#23",
           "owner_loop": "alibre:brep:entity#8",
-          "pcurves": [
-            {
-              "parameter_range": [
-                -1.0000000001358904,
-                -7.31144797483374e-11
-              ],
-              "pcurve": "alibre:brep:entity#38"
-            }
-          ],
+          "pcurves": [],
           "radial_next": "alibre:brep:entity#22",
           "sense": "forward"
         },
@@ -1475,15 +1467,7 @@
           "edge": "alibre:brep:entity#40",
           "id": "alibre:brep:entity#24",
           "owner_loop": "alibre:brep:entity#8",
-          "pcurves": [
-            {
-              "parameter_range": [
-                4.4463731307953225e-11,
-                1.0000000000797844
-              ],
-              "pcurve": "alibre:brep:entity#41"
-            }
-          ],
+          "pcurves": [],
           "radial_next": "alibre:brep:entity#39",
           "sense": "forward"
         },
@@ -2814,78 +2798,6 @@
                 0.0
               ],
               "wrapper_reversed": false
-            },
-            "kind": "general"
-          }
-        },
-        {
-          "geometry": {
-            "degree": 1,
-            "kind": "nurbs",
-            "knots": [
-              -1.0000000001358904,
-              -1.0000000001358904,
-              -7.31144797483374e-11,
-              -7.31144797483374e-11
-            ],
-            "periodic": false,
-            "poles": {
-              "kind": "polynomial",
-              "points": [
-                {
-                  "u": 0.0,
-                  "v": 1.0000000001358904
-                },
-                {
-                  "u": 0.0,
-                  "v": 7.31144866872313e-11
-                }
-              ]
-            }
-          },
-          "id": "alibre:brep:entity#38",
-          "metadata": {
-            "form": {
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
-            },
-            "kind": "general"
-          }
-        },
-        {
-          "geometry": {
-            "degree": 1,
-            "kind": "nurbs",
-            "knots": [
-              4.4463731307953225e-11,
-              4.4463731307953225e-11,
-              1.0000000000797844,
-              1.0000000000797844
-            ],
-            "periodic": false,
-            "poles": {
-              "kind": "polynomial",
-              "points": [
-                {
-                  "u": 1.0,
-                  "v": 4.446373824684713e-11
-                },
-                {
-                  "u": 1.0,
-                  "v": 1.0000000000797844
-                }
-              ]
-            }
-          },
-          "id": "alibre:brep:entity#41",
-          "metadata": {
-            "form": {
-              "uv_offset": [
-                0.0,
-                0.0
-              ]
             },
             "kind": "general"
           }
@@ -5494,6 +5406,7 @@
           "bom_properties": {},
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
+          "kind": "part",
           "occurrences": [],
           "storage": {
             "document": {},
@@ -5920,18 +5833,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "source.record-extensions-unprojected",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the extended entity base stores an integer in 110 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "source.streams-undecoded",
             "kind": "metadata_not_transferred",
             "namespace": "alibre"
@@ -5968,12 +5869,24 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.pcurve-undecoded",
+            "kind": "geometry_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "2 coedge(s) name a pcurve record with no decodable 2D carrier; those coedges carry no pcurve. Source kinds: pcurve=2",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"
           }
         },
-        "message": "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
+        "message": "document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
         "severity": "warning"
       },
       {
@@ -6689,11 +6602,6 @@
           "stream": "alibre:SAB_DATA",
           "tag": "coedge"
         },
-        "alibre:brep:entity#38": {
-          "offset": 7527,
-          "stream": "alibre:SAB_DATA",
-          "tag": "pcurve"
-        },
         "alibre:brep:entity#39": {
           "offset": 7583,
           "stream": "alibre:SAB_DATA",
@@ -6708,11 +6616,6 @@
           "offset": 7642,
           "stream": "alibre:SAB_DATA",
           "tag": "edge"
-        },
-        "alibre:brep:entity#41": {
-          "offset": 7769,
-          "stream": "alibre:SAB_DATA",
-          "tag": "pcurve"
         },
         "alibre:brep:entity#42": {
           "offset": 7825,
@@ -6972,7 +6875,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "7cdf880b0192f3d633add86ada5f503b774c0dae008bd75e439dc164bbebe8f2",
+    "content_digest": "2ffcb25a5c23776442202d52091a135d903719902470d879f43281dfcbc03aa8",
     "decode_digest": "3d546126b54b07fd2c03b5f3c9ba1f8a409d1dec335bffabd842ac08cdf42f57",
     "file_digests": {},
     "retained_records": {

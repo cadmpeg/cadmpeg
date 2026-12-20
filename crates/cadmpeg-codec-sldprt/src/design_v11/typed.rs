@@ -60,6 +60,10 @@ pub(super) struct Typed<'a> {
     pub(super) sketch_notes: SketchNotes,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
+    /// The extrudes whose `Sketch` pick's closed regions differ from the
+    /// stored profile loops, noted ([`profile_differs`]) once the stored
+    /// states settle each extrude's picks.
+    pub(super) extrude_profiles_differ: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     /// The features as the lane of each configuration states them.
     pub(super) configured: Vec<Stated>,
     /// The features as the lane of the active configuration states them and
@@ -69,6 +73,48 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+}
+
+impl Typed<'_> {
+    /// The notes of the operations, the extrude profile note included, as
+    /// they stand before the stored states settle any pick.
+    #[cfg(test)]
+    pub(super) fn operation_notes(&self) -> Vec<LossNote> {
+        let mut notes = self.operations.clone();
+        notes.extend(extrude_profiles_differ(&self.extrude_profiles_differ, &[]));
+        notes
+    }
+}
+
+/// The note on the extrudes of `differs` that still pick their whole sketch
+/// in `features`. An extrude that `features` does not hold keeps its entry.
+pub(super) fn extrude_profiles_differ(
+    differs: &[(FeatureId, Option<String>, Vec<Difference>)],
+    features: &[Feature],
+) -> Option<LossNote> {
+    let whole_sketch = |id: &FeatureId| {
+        features
+            .iter()
+            .find(|feature| &feature.id == id)
+            .is_none_or(|feature| match &feature.definition.operation {
+                FeatureOperation::Extrude(extrude) => matches!(
+                    &extrude.profile.picks,
+                    Picks::Named(picks)
+                        if matches!(picks.as_slice(), [only] if matches!(only.target, PickTarget::Sketch(_)))
+                ),
+                _ => true,
+            })
+    };
+    let differs = differs
+        .iter()
+        .filter(|(feature, _, _)| whole_sketch(feature))
+        .cloned()
+        .collect::<Vec<_>>();
+    profile_differs(
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+        "extrudes",
+        &differs,
+    )
 }
 
 /// The scope the typed records belong to, and what the decoder read of
@@ -366,6 +412,7 @@ pub(super) fn project<'a>(
         dimension_circles,
         sketch_notes,
         operations: notes,
+        extrude_profiles_differ: operations.extrude_profiles_differ(),
         configured,
         active,
         named,
@@ -922,7 +969,18 @@ mod tests {
     use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
     use cadmpeg_ir::design::options::NativeOptions;
 
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::Boolean;
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_test_support::design::{
+        cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
+    };
+
+    use super::super::profile_check::Difference;
+    use super::super::sketch::{pick, selection};
     use super::Sketches;
+    use crate::loss::SldprtLossCode;
 
     /// An empty planar sketch of the part.
     fn empty_sketch() -> Sketch {
@@ -941,6 +999,56 @@ mod tests {
             source_settings: NativeOptions::new(),
             native_ref: None,
         }
+    }
+
+    /// The profile note names an extrude that picks its whole sketch, and
+    /// not one whose caps replaced that pick with the regions they bound.
+    #[test]
+    fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {
+        let mut ir = cube();
+        // The 10 mm square the extrusion extrudes and a strip beside it.
+        let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+        curves.extend([
+            line([10.0, 0.0], [14.0, 0.0]),
+            line([14.0, 0.0], [14.0, 10.0]),
+            line([14.0, 10.0], [10.0, 10.0]),
+        ]);
+        push_sketch(&mut ir, "Profile", frame(UnitVector3::Z_AXIS), curves);
+        push_extrusion(&mut ir, "Boss", "Profile", Boolean::NewBody, 10.0);
+        let differs = vec![(feature_id("Boss"), None, vec![Difference::Extra])];
+        let note = super::extrude_profiles_differ(&differs, &ir.design.features)
+            .expect("the whole-sketch pick is noted");
+        assert_eq!(
+            note.code,
+            SldprtLossCode::DesignExtrudeProfileDiffers.kind()
+        );
+
+        let square = ir.design.sketch_entities[..4]
+            .iter()
+            .map(|entity| BoundaryUse {
+                entity: entity.id.clone(),
+                fragment: None,
+                reversed: None,
+            })
+            .collect();
+        let boss = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|feature| feature.id == feature_id("Boss"))
+            .expect("the extrusion");
+        let FeatureOperation::Extrude(extrude) = &mut boss.definition.operation else {
+            panic!("an extrusion");
+        };
+        extrude.profile = selection(vec![pick(PickTarget::SketchRegion {
+            sketch: sketch_id("Profile"),
+            region: SketchRegion {
+                outer: square,
+                holes: Vec::new(),
+            },
+        })])
+        .expect("one pick");
+        assert!(super::extrude_profiles_differ(&differs, &ir.design.features).is_none());
     }
 
     /// A sketch that no feature picks states no unread records, and one that

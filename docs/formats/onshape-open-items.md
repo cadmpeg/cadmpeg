@@ -191,11 +191,13 @@ Need: The lookup path encoding and table entries for paths that omit resolved di
 
 ## ONSHAPE-032 — Face selection witnesses
 
-Question: Which analytic frame or surface from a rollback face can accompany its deterministic id in a design selection?
+Question: Which reference direction and trim domain of a rollback face can accompany its deterministic id in a design selection?
 
-Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a planar face's surface has an origin and a normal in metres and model coordinates. The face's loops name edges of the same rollback body.
+Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a face surface has a type, an origin in metres and model coordinates, and, for a plane, a normal. A cylinder surface has a radius. The selection carries the origin and the unit plane normal as its witness point and direction. The face's loops name edges of the same rollback body.
 
-Need: The public contract for the face surface and trim domains on the rollback body-details response and their frames in a Part Studio.
+Need: Save a cylindrical face and compare its rollback surface fields to establish the cylinder axis field. Establish the reference direction of a plane or cylinder, the cone, sphere and torus fields, and the face trim domains on the rollback body-details response, with their frames in a Part Studio.
+
+Note: The decoder assumes that `axis` gives the cylinder direction and charges `topology.cylinder-axis-assumed`.
 
 ## ONSHAPE-033 — Centered pattern counts
 

@@ -111,6 +111,10 @@ pub(crate) struct PmAppRenderingStyle<'a> {
     pub(crate) comment: String,
     pub(crate) long_name: String,
     pub(crate) extension: Option<RenderingStyleExtension>,
+    /// The style's own color vectors, read from the start of the suffix when
+    /// the extension is present. The four vectors are the ambient, diffuse,
+    /// specular, and emissive channels, in that order.
+    pub(crate) colors: Option<[[cadmpeg_ir::scalar::FiniteBinary32; 4]; 4]>,
     pub(crate) suffix: View<'a>,
 }
 
@@ -150,7 +154,8 @@ pub(crate) struct PresentationProjection {
     pub(crate) appearances: Vec<Appearance>,
     pub(crate) bindings: Vec<AppearanceBinding>,
     pub(crate) unresolved_defaults: usize,
-    pub(crate) assumed_diffuse_bindings: usize,
+    /// Appearances projected from `PmGraphics` primary-color styles.
+    pub(crate) face_color_appearances: usize,
     pub(crate) additional_style_bindings: usize,
     pub(crate) unresolved_face_overrides: BTreeMap<UnresolvedCause, NonZeroUsize>,
 }
@@ -193,7 +198,7 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
-            assumed_diffuse_bindings: 0,
+            face_color_appearances: 0,
             additional_style_bindings: 0,
             unresolved_defaults: usize::from(!inventory.default_styles.is_empty()),
             unresolved_face_overrides: BTreeMap::new(),
@@ -219,58 +224,85 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
-            assumed_diffuse_bindings: 0,
+            face_color_appearances: 0,
             additional_style_bindings: 0,
             unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
     };
-    let Some(asset_guid) = style
-        .extension
-        .as_ref()
+    let extension = style.extension.as_ref();
+    let asset_guid = extension
         .map(|extension| extension.asset_guid.as_str())
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(PresentationProjection {
-            appearances: Vec::new(),
-            bindings: Vec::new(),
-            assumed_diffuse_bindings: 0,
-            additional_style_bindings: 0,
-            unresolved_defaults: 1,
-            unresolved_face_overrides: BTreeMap::new(),
-        });
+        .filter(|value| !value.is_empty());
+    let library_id = extension.map(|extension| extension.asset_library_id.as_str());
+    let matches = match asset_guid {
+        Some(asset_guid) => appearances
+            .iter()
+            .filter(|appearance| {
+                appearance
+                    .asset_guid
+                    .as_deref()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(asset_guid))
+            })
+            .filter(|appearance| match library_id {
+                Some(value) if !value.is_empty() => appearance
+                    .library_id
+                    .as_deref()
+                    .is_some_and(|library| library.eq_ignore_ascii_case(value)),
+                _ => true,
+            })
+            .collect::<Vec<_>>(),
+        None => Vec::new(),
     };
-    let library_id = style
-        .extension
-        .as_ref()
-        .map(|extension| extension.asset_library_id.as_str());
-    let matches = appearances
-        .iter()
-        .filter(|appearance| {
-            appearance
-                .asset_guid
-                .as_deref()
-                .is_some_and(|value| value.eq_ignore_ascii_case(asset_guid))
-        })
-        .filter(|appearance| match library_id {
-            Some(value) if !value.is_empty() => appearance
-                .library_id
-                .as_deref()
-                .is_some_and(|library| library.eq_ignore_ascii_case(value)),
-            _ => true,
-        })
-        .collect::<Vec<_>>();
-    if matches.len() != 1 {
-        return Ok(PresentationProjection {
-            appearances: Vec::new(),
-            bindings: Vec::new(),
-            assumed_diffuse_bindings: 0,
-            additional_style_bindings: 0,
-            unresolved_defaults: 1,
-            unresolved_face_overrides: BTreeMap::new(),
-        });
-    }
-    let appearance = &matches[0].id;
+    let mut projection = PresentationProjection {
+        appearances: Vec::new(),
+        bindings: Vec::new(),
+        face_color_appearances: 0,
+        additional_style_bindings: 0,
+        unresolved_defaults: 0,
+        unresolved_face_overrides: BTreeMap::new(),
+    };
+    let appearance = match matches.as_slice() {
+        [only] => only.id.clone(),
+        [] => {
+            // No catalog entry joins the style: its own stored diffuse vector
+            // supplies the default appearance.
+            let Some(colors) = style.colors else {
+                projection.unresolved_defaults = 1;
+                return Ok(projection);
+            };
+            let [r, g, b, a] = colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get);
+            let Some(color) = Color::new(f64::from(r), f64::from(g), f64::from(b), f64::from(a))
+            else {
+                projection.unresolved_defaults = 1;
+                return Ok(projection);
+            };
+            ctx.charge_entities(1, "project Inventor default appearance")?;
+            let id = AppearanceId::compose(
+                &cadmpeg_ir::identity_namespace!("inventor", "presentation", "default-color"),
+                style.identity.key()?,
+            );
+            projection.appearances.push(Appearance {
+                id: id.clone(),
+                name: Some(style.name.clone()),
+                asset_guid: None,
+                library_id: None,
+                visual_guid: None,
+                physical_token: None,
+                schema: Some("InventorRenderingStyle".into()),
+                category: None,
+                base_color: Some(color),
+                properties: BTreeMap::default(),
+                textures: Vec::new(),
+            });
+            id
+        }
+        _ => {
+            // An ambiguous catalog join states no unique default appearance.
+            projection.unresolved_defaults = 1;
+            return Ok(projection);
+        }
+    };
     let mut bindings = Vec::new();
     for body in bodies {
         ctx.charge_entities(1, "project Inventor default appearance binding")?;
@@ -288,14 +320,8 @@ fn project_default_bindings(
             native_ref: native_record_id(default_style_id(&default.identity)),
         });
     }
-    Ok(PresentationProjection {
-        appearances: Vec::new(),
-        bindings,
-        assumed_diffuse_bindings: 0,
-        additional_style_bindings: 0,
-        unresolved_defaults: 0,
-        unresolved_face_overrides: BTreeMap::new(),
-    })
+    projection.bindings = bindings;
+    Ok(projection)
 }
 
 fn project_face_bindings(
@@ -371,6 +397,10 @@ fn project_face_bindings(
             continue;
         }
         let collection = collections[0];
+        // An empty member list stores no style. The face keeps the document default.
+        if collection.style_references.references().is_empty() {
+            continue;
+        }
         let mut color_styles = Vec::new();
         let mut additional_styles = false;
         for ordinal in collection
@@ -423,6 +453,7 @@ fn project_face_bindings(
                 &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-color"),
                 style.identity.key()?,
             );
+            projection.face_color_appearances += 1;
             projection.appearances.push(Appearance {
                 id: id.clone(),
                 name: None,
@@ -440,7 +471,6 @@ fn project_face_bindings(
             id
         };
         ctx.charge_entities(1, "project Inventor face appearance binding")?;
-        projection.assumed_diffuse_bindings += 1;
         projection.additional_style_bindings += usize::from(additional_styles);
         projection.bindings.push(AppearanceBinding {
             id: AppearanceBindingId::compose(
@@ -716,11 +746,12 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
         "graphics-face legacy bounds padding",
     )?;
     let key = cursor.u32("graphics-face key")?;
-    // Segment major versions 10 and below store one trailing value; the
-    // second retained value is then zero.
+    // Segment major versions 12 and below store one trailing value; the
+    // second retained value is then zero. From major version 13 the face
+    // stores two values.
     let values = [
         cursor.u32("graphics-face value 0")?,
-        if version <= COMPACT_FORM_MAX_MAJOR {
+        if version < FACE_TWO_VALUES_MIN_MAJOR {
             0
         } else {
             cursor.u32("graphics-face value 1")?
@@ -780,16 +811,10 @@ fn parse_default_style(source: View<'_>, version: u8) -> Result<PmAppDefaultStyl
         *reference = cursor.reference(field)?;
     }
     let state = cursor.u8("default-style state")?;
-    // Segment major versions 11 through 14 store one more record reference
-    // after the state. Major versions 10 and below do not.
-    if version > COMPACT_FORM_MAX_MAJOR {
-        cursor.skip(
-            legacy_block_len(version),
-            "default-style legacy state reference",
-        )?;
-    }
-    if version == 15 {
-        cursor.skip(4, "default-style version-15 padding")?;
+    // Segment major versions 12 through 15 store one more record reference
+    // after the state. Major versions 11 and below, and 16 and later, do not.
+    if (STATE_REFERENCE_MIN_MAJOR..=STATE_REFERENCE_MAX_MAJOR).contains(&version) {
+        cursor.skip(4, "default-style state reference")?;
     }
     let terminal_reference = cursor.reference("default-style terminal reference")?;
     if version > 19 {
@@ -876,6 +901,11 @@ fn parse_rendering_style<'a>(
         None
     };
     let suffix = cursor.remainder()?;
+    let colors = if extension.is_some() {
+        suffix_colors(suffix)
+    } else {
+        None
+    };
     Ok(PmAppRenderingStyle {
         segment_version_major: version,
         header_value,
@@ -890,14 +920,32 @@ fn parse_rendering_style<'a>(
         comment,
         long_name,
         extension,
+        colors,
         suffix,
     })
 }
 
-/// The highest segment major version of the compact presentation form: its
-/// graphics faces store one trailing value, and its default styles store no
-/// record reference after the state.
-const COMPACT_FORM_MAX_MAJOR: u8 = 10;
+/// The color quadruple at the start of a rendering-style suffix. A suffix
+/// too short to hold the four vectors, or holding a non-finite component,
+/// states no readable colors.
+fn suffix_colors(suffix: View<'_>) -> Option<[[cadmpeg_ir::scalar::FiniteBinary32; 4]; 4]> {
+    let mut source = suffix;
+    let mut colors = [[cadmpeg_ir::scalar::FiniteBinary32::ZERO; 4]; 4];
+    for component in colors.iter_mut().flatten() {
+        let value = source.req_f32_le().ok()?;
+        *component = cadmpeg_ir::scalar::FiniteBinary32::new(value)?;
+    }
+    Some(colors)
+}
+
+/// The first segment major version whose graphics face stores two trailing
+/// values after the key.
+const FACE_TWO_VALUES_MIN_MAJOR: u8 = 13;
+
+/// The segment major versions whose default style stores a record reference
+/// between the state and the terminal reference.
+const STATE_REFERENCE_MIN_MAJOR: u8 = 12;
+const STATE_REFERENCE_MAX_MAJOR: u8 = 15;
 
 const fn legacy_block_len(version: u8) -> usize {
     if version <= 14 {
@@ -1091,10 +1139,10 @@ mod tests {
     use super::{
         inventory, parse_default_style, parse_graphics_face, parse_graphics_primary_color_style,
         parse_graphics_style_collection, parse_rendering_style, project_bindings,
-        project_default_bindings, Cursor, PmGraphicsFace, PmGraphicsPrimaryColorStyle,
-        PmGraphicsStyleCollection, PresentationInventory, UnresolvedCause, DEFAULT_STYLE_TYPE,
-        GRAPHICS_FACE_TYPE, GRAPHICS_PRIMARY_COLOR_STYLE_TYPE, GRAPHICS_STYLE_COLLECTION_TYPE,
-        RENDERING_STYLE_TYPE,
+        project_default_bindings, Cursor, PmAppDefaultStyle, PmAppRenderingStyle, PmGraphicsFace,
+        PmGraphicsPrimaryColorStyle, PmGraphicsStyleCollection, PresentationInventory,
+        UnresolvedCause, DEFAULT_STYLE_TYPE, GRAPHICS_FACE_TYPE, GRAPHICS_PRIMARY_COLOR_STYLE_TYPE,
+        GRAPHICS_STYLE_COLLECTION_TYPE, RENDERING_STYLE_TYPE,
     };
     use crate::container::InventorContainer;
     use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
@@ -1440,6 +1488,43 @@ mod tests {
             "afefc330-5e61-4e24-814f-ae810148b79d"
         );
         assert_eq!(style.suffix.window(), &[0xaa, 0x55]);
+        assert!(style.colors.is_none());
+    }
+
+    #[test]
+    fn parses_rendering_style_own_color_quadruple_from_the_suffix() {
+        let bytes = rendering_style_fixture_with("", &color_suffix([0.2, 0.4, 0.6, 0.8]));
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic rendering style fits policy");
+
+        let style = parse_rendering_style(&ctx, root, 26).expect("rendering style parses");
+
+        let colors = style.colors.expect("the suffix holds a color quadruple");
+        assert_eq!(
+            colors[0].map(cadmpeg_ir::scalar::FiniteBinary32::get),
+            [0.1_f32; 4]
+        );
+        assert_eq!(
+            colors[1].map(cadmpeg_ir::scalar::FiniteBinary32::get),
+            [0.2_f32, 0.4_f32, 0.6_f32, 0.8_f32]
+        );
+        assert_eq!(
+            colors[3].map(cadmpeg_ir::scalar::FiniteBinary32::get),
+            [0.0, 0.0, 0.0, 1.0]
+        );
+    }
+
+    #[test]
+    fn rendering_style_suffix_too_short_for_the_quadruple_states_no_colors() {
+        let bytes = rendering_style_fixture_with("", &[0xaa, 0x55]);
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic rendering style fits policy");
+
+        let style = parse_rendering_style(&ctx, root, 26).expect("rendering style parses");
+
+        assert!(style.colors.is_none());
     }
 
     #[test]
@@ -1520,6 +1605,144 @@ mod tests {
                 .map(cadmpeg_ir::ids::Identity::as_str),
             Some("inventor:presentation:default-style#segment-0")
         );
+    }
+
+    fn default_inventory<'a>(
+        default: PmAppDefaultStyle<'a>,
+        style: PmAppRenderingStyle<'a>,
+    ) -> PresentationInventory<'a> {
+        PresentationInventory {
+            default_styles: vec![Located::new(
+                default,
+                crate::record_identity::RecordTypeId::from_bytes(DEFAULT_STYLE_TYPE),
+                cadmpeg_ir::identity_key!("segment"),
+                0,
+            )],
+            rendering_styles: vec![Located::new(
+                style,
+                crate::record_identity::RecordTypeId::from_bytes(RENDERING_STYLE_TYPE),
+                cadmpeg_ir::identity_key!("segment"),
+                8,
+            )],
+            graphics_faces: Vec::new(),
+            graphics_style_collections: Vec::new(),
+            graphics_primary_color_styles: Vec::new(),
+            issues: Vec::new(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
+        }
+    }
+
+    fn parse_default_and_style<'a>(
+        arena: &'a DecodeArena,
+        default_bytes: &'a [u8],
+        style_bytes: &'a [u8],
+    ) -> PresentationInventory<'a> {
+        let (ctx, default_root) =
+            DecodeContext::from_root_bytes(default_bytes, arena, &DecodePolicy::default())
+                .expect("synthetic default style fits policy");
+        let (_, style_root) =
+            DecodeContext::from_root_bytes(style_bytes, arena, &DecodePolicy::default())
+                .expect("synthetic rendering style fits policy");
+        let default = parse_default_style(default_root, 26).expect("default parses");
+        let style = parse_rendering_style(&ctx, style_root, 26).expect("style parses");
+        default_inventory(default, style)
+    }
+
+    #[test]
+    fn default_binding_falls_back_to_the_style_own_colors_without_a_catalog_entry() {
+        let arena = DecodeArena::new();
+        let default_bytes = default_style_fixture();
+        let style_bytes = rendering_style_fixture_with("", &color_suffix([0.2, 0.4, 0.6, 0.8]));
+        let inventory = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let body = BodyId::mint("inventor:test:body#1").expect("identity grammar");
+
+        let projection =
+            project_default_bindings(&ctx, &inventory, &[], std::slice::from_ref(&body))
+                .expect("default binding projection");
+
+        assert_eq!(projection.unresolved_defaults, 0);
+        let [appearance] = projection.appearances.as_slice() else {
+            panic!("one fallback appearance must be projected");
+        };
+        assert_eq!(appearance.name.as_deref(), Some("Steel"));
+        assert_eq!(
+            appearance.base_color,
+            Some(
+                Color::new(
+                    f64::from(0.2_f32),
+                    f64::from(0.4_f32),
+                    f64::from(0.6_f32),
+                    f64::from(0.8_f32)
+                )
+                .expect("valid color")
+            )
+        );
+        let [binding] = projection.bindings.as_slice() else {
+            panic!("one body binding must be projected");
+        };
+        assert_eq!(binding.appearance, appearance.id);
+        assert_eq!(binding.target, AppearanceTarget::Body(body).into());
+    }
+
+    #[test]
+    fn default_binding_without_readable_style_colors_stays_unresolved() {
+        let arena = DecodeArena::new();
+        let default_bytes = default_style_fixture();
+        let style_bytes = rendering_style_fixture_with("", &[0xaa, 0x55]);
+        let inventory = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let body = BodyId::mint("inventor:test:body#1").expect("identity grammar");
+
+        let projection = project_default_bindings(&ctx, &inventory, &[], &[body])
+            .expect("default binding projection");
+
+        assert_eq!(projection.unresolved_defaults, 1);
+        assert!(projection.bindings.is_empty());
+        assert!(projection.appearances.is_empty());
+    }
+
+    #[test]
+    fn default_binding_refuses_an_ambiguous_catalog_join() {
+        let arena = DecodeArena::new();
+        let default_bytes = default_style_fixture();
+        let style_bytes = rendering_style_fixture_with(
+            "d3c6130d-6c0f-4525-b268-53517ab46a78",
+            &color_suffix([0.2, 0.4, 0.6, 0.8]),
+        );
+        let inventory = parse_default_and_style(&arena, &default_bytes, &style_bytes);
+        let catalog_appearance = |id: &str| Appearance {
+            id: AppearanceId::mint(id).expect("identity grammar"),
+            name: None,
+            asset_guid: Some("d3c6130d-6c0f-4525-b268-53517ab46a78".into()),
+            library_id: Some("afefc330-5e61-4e24-814f-ae810148b79d".into()),
+            visual_guid: None,
+            physical_token: None,
+            schema: None,
+            category: None,
+            base_color: None,
+            properties: BTreeMap::new(),
+            textures: Vec::new(),
+        };
+        let appearances = [
+            catalog_appearance("inventor:test:appearance#1"),
+            catalog_appearance("inventor:test:appearance#2"),
+        ];
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let body = BodyId::mint("inventor:test:body#1").expect("identity grammar");
+
+        let projection = project_default_bindings(&ctx, &inventory, &appearances, &[body])
+            .expect("default binding projection");
+
+        assert_eq!(projection.unresolved_defaults, 1);
+        assert!(projection.bindings.is_empty());
+        assert!(projection.appearances.is_empty());
     }
 
     fn default_style_fixture() -> Vec<u8> {
@@ -1760,7 +1983,6 @@ mod tests {
             .expect("face binding projection");
 
         assert!(projection.unresolved_face_overrides.is_empty());
-        assert_eq!(projection.assumed_diffuse_bindings, 1);
         assert_eq!(projection.additional_style_bindings, 0);
         let [appearance] = projection.appearances.as_slice() else {
             panic!("one primary-color appearance must be projected");
@@ -1814,8 +2036,27 @@ mod tests {
         let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
             .expect("face binding projection");
         assert_eq!(projection.bindings.len(), 1);
-        assert_eq!(projection.assumed_diffuse_bindings, 1);
         assert_eq!(projection.additional_style_bindings, 1);
+        assert!(projection.unresolved_face_overrides.is_empty());
+    }
+
+    #[test]
+    fn empty_style_collection_keeps_the_document_default() {
+        let mut inventory = face_override_inventory(42, true);
+        inventory.graphics_style_collections[0].edit(|collection| {
+            collection.style_references =
+                PmDcPairedReferenceList::new(None, Vec::new()).expect("empty style list");
+        });
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("empty collection projection");
+        assert!(projection.bindings.is_empty());
+        assert!(projection.appearances.is_empty());
+        assert_eq!(projection.additional_style_bindings, 0);
         assert!(projection.unresolved_face_overrides.is_empty());
     }
 
@@ -1830,7 +2071,6 @@ mod tests {
         let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
             .expect("face binding projection");
         assert!(projection.bindings.is_empty());
-        assert_eq!(projection.assumed_diffuse_bindings, 0);
         assert_eq!(projection.additional_style_bindings, 0);
     }
 
@@ -1849,7 +2089,6 @@ mod tests {
         let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
             .expect("face binding projection");
         assert!(projection.bindings.is_empty());
-        assert_eq!(projection.assumed_diffuse_bindings, 0);
         assert_eq!(projection.additional_style_bindings, 0);
         assert_eq!(
             projection
@@ -2003,6 +2242,10 @@ mod tests {
         assert_eq!(face.edge_references.references().len(), 1);
         assert_eq!(face.key, 15);
         assert_eq!(face.values, [16, 0]);
+        let (_, root) = DecodeContext::from_root_bytes(&compact, &arena, &DecodePolicy::default())
+            .expect("synthetic graphics face fits policy");
+        let face = parse_graphics_face(root, 12).expect("version 12 graphics face parses");
+        assert_eq!(face.values, [16, 0]);
         assert!(parse_graphics_face(root, 13).is_err());
 
         let legacy = legacy_graphics_face_fixture(&[16, 17]);
@@ -2011,6 +2254,7 @@ mod tests {
         let face = parse_graphics_face(root, 13).expect("legacy graphics face parses");
         assert_eq!(face.key, 15);
         assert_eq!(face.values, [16, 17]);
+        assert!(parse_graphics_face(root, 12).is_err());
         assert!(parse_graphics_face(root, 10).is_err());
     }
 
@@ -2035,7 +2279,7 @@ mod tests {
     #[test]
     fn compact_default_style_stores_no_state_reference() {
         let arena = DecodeArena::new();
-        for (version, state_reference) in [(10, false), (13, true)] {
+        for (version, state_reference) in [(10, false), (11, false), (12, true), (13, true)] {
             let bytes = legacy_default_style_fixture(state_reference);
             let (_, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
@@ -2051,7 +2295,41 @@ mod tests {
         let bytes = legacy_default_style_fixture(false);
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic default style fits policy");
+        assert!(parse_default_style(root, 12).is_err());
         assert!(parse_default_style(root, 13).is_err());
+        let bytes = legacy_default_style_fixture(true);
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic default style fits policy");
+        assert!(parse_default_style(root, 11).is_err());
+    }
+
+    #[test]
+    fn version_15_default_style_stores_the_state_reference_without_the_legacy_word() {
+        let mut bytes = Vec::new();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        for reference in 8_u32..=16 {
+            bytes.extend((reference | 0x8000_0000).to_le_bytes());
+        }
+        bytes.push(1);
+        bytes.extend(0x8000_0011_u32.to_le_bytes());
+        bytes.extend(0x8000_0012_u32.to_le_bytes());
+        let arena = DecodeArena::new();
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic default style fits policy");
+        let style = parse_default_style(root, 15).expect("version 15 default style parses");
+        assert_eq!(style.material_reference, 8);
+        assert_eq!(style.rendering_style_reference, 9);
+        assert_eq!(style.related_references, [10, 11, 12, 13, 14, 15, 16]);
+        assert_eq!(style.state, 1);
+        assert_eq!(style.terminal_reference, 0x12);
+        assert!(style.suffix.window().is_empty());
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic default style fits policy");
+        assert!(parse_default_style(root, 14).is_err());
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic default style fits policy");
+        assert!(parse_default_style(root, 16).is_err());
     }
 
     #[test]
@@ -2078,6 +2356,10 @@ mod tests {
     }
 
     fn rendering_style_fixture() -> Vec<u8> {
+        rendering_style_fixture_with("d3c6130d-6c0f-4525-b268-53517ab46a78", &[0xaa, 0x55])
+    }
+
+    fn rendering_style_fixture_with(asset_guid: &str, suffix: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend(0_u32.to_le_bytes());
         bytes.extend(7_u16.to_le_bytes());
@@ -2093,7 +2375,7 @@ mod tests {
         utf16(&mut bytes, "Generic material");
         bytes.extend(0_u16.to_le_bytes());
         utf16(&mut bytes, "1:Steel");
-        utf16(&mut bytes, "d3c6130d-6c0f-4525-b268-53517ab46a78");
+        utf16(&mut bytes, asset_guid);
         utf16(&mut bytes, "InvGen-066");
         utf16(&mut bytes, "afefc330-5e61-4e24-814f-ae810148b79d");
         bytes.extend(0_u16.to_le_bytes());
@@ -2102,7 +2384,19 @@ mod tests {
             0xf0, 0x23, 0x1c, 0x26, 0xcd, 0x46, 0x2d, 0x79, 0x3e, 0x2d, 0x3d, 0x21, 0x13, 0xbd,
             0x6b, 0xac,
         ]);
-        bytes.extend([0xaa, 0x55]);
+        bytes.extend(suffix);
+        bytes
+    }
+
+    /// A suffix holding the four color vectors and a shininess value.
+    fn color_suffix(diffuse: [f32; 4]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for color in [[0.1_f32; 4], diffuse, [0.7_f32; 4], [0.0, 0.0, 0.0, 1.0]] {
+            for component in color {
+                bytes.extend(component.to_le_bytes());
+            }
+        }
+        bytes.extend(60.0_f32.to_le_bytes());
         bytes
     }
 

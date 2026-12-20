@@ -19,6 +19,7 @@ use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::profile_check::Difference;
 use super::swept::{changes_body, Context};
 use super::typed::listed;
 use crate::loss::SldprtLossCode;
@@ -105,6 +106,14 @@ impl Out {
             .chain(self.revolves.profiles.picked.iter())
             .cloned()
             .collect()
+    }
+
+    /// The extrudes whose `Sketch` pick's closed regions differ from the
+    /// stored profile loops, with their name and how they differ.
+    pub(super) fn extrude_profiles_differ(
+        &self,
+    ) -> Vec<(FeatureId, Option<String>, Vec<Difference>)> {
+        self.extrudes.profiles.differs.clone()
     }
 
     pub(super) fn notes(&self) -> Vec<LossNote> {
@@ -306,6 +315,22 @@ impl Out {
                 Some((_, features)) => features.push(feature),
                 None => operands.push((operand, vec![feature])),
             }
+        }
+        for (operand, features) in &operands {
+            let code = match *operand {
+                "the seeds of a pattern" => SldprtLossCode::DesignPatternSeedsUnread,
+                "the axis of a circular pattern" => SldprtLossCode::DesignPatternAxisUnread,
+                "the count of a pattern" => SldprtLossCode::DesignPatternCountUnread,
+                "the angle of a circular pattern" => SldprtLossCode::DesignPatternAngleUnread,
+                "the spacing interpretation of a circular pattern" => {
+                    SldprtLossCode::DesignPatternSpacingNative
+                }
+                _ => continue,
+            };
+            notes.push(code.note(format!(
+                "{operand}: {}",
+                listed(features.iter().map(|feature| feature.as_str().to_owned()))
+            )));
         }
         if !operands.is_empty() {
             let operands = operands
@@ -516,6 +541,39 @@ fn read(family: OperationFamily, reader: Reader<'_>) -> Option<FeatureOperation>
 #[cfg(test)]
 mod tests {
     use super::{Out, SldprtLossCode};
+
+    #[test]
+    fn missing_pattern_operands_have_distinct_loss_codes() {
+        for (operand, code) in [
+            (
+                "the seeds of a pattern",
+                SldprtLossCode::DesignPatternSeedsUnread,
+            ),
+            (
+                "the axis of a circular pattern",
+                SldprtLossCode::DesignPatternAxisUnread,
+            ),
+            (
+                "the count of a pattern",
+                SldprtLossCode::DesignPatternCountUnread,
+            ),
+            (
+                "the angle of a circular pattern",
+                SldprtLossCode::DesignPatternAngleUnread,
+            ),
+            (
+                "the spacing interpretation of a circular pattern",
+                SldprtLossCode::DesignPatternSpacingNative,
+            ),
+        ] {
+            let mut out = Out::default();
+            out.unread.push((
+                "sldprt:model:feature#1:1".to_owned().try_into().unwrap(),
+                operand,
+            ));
+            assert!(out.notes().iter().any(|note| note.code == code.kind()));
+        }
+    }
 
     #[test]
     fn unresolved_extrude_profile_has_a_specific_loss() {

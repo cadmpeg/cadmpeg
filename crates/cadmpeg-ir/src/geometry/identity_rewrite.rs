@@ -48,7 +48,8 @@ use super::revision_forms::{
     VariableBlendCache,
 };
 use super::skin_surfaces::{
-    NetSurfaceConstruction, SkinSurfaceConstruction, SkinSurfaceLayout, SkinSurfaceProfile,
+    NetSurfaceConstruction, RevisionSkinConstruction, RevisionSkinEntry, RevisionSkinMember,
+    SkinSurfaceConstruction, SkinSurfaceLayout, SkinSurfaceProfile,
 };
 use super::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, ParametricSurfaceCurveFlags,
@@ -285,6 +286,7 @@ rewrite_enum!(ProceduralSurfaceDefinition, []; {
     RevisionCompoundLoft {construction},
     ScaledCompoundLoft(field0),
     Skin(field0),
+    RevisionSkin {construction},
     Law(field0),
     Net(field0),
     G2Blend(field0),
@@ -361,6 +363,9 @@ rewrite_enum!(SilhouetteKind, []; {
     Taper {draft_factor},
 });
 rewrite_record!(SkinSurfaceConstruction<R, V, P>, [R, V, P]; {surface_boolean, surface_normal, surface_direction, count, parameter, layout, direction, trailing_parameter, formula, parameter_curve, discontinuities, discontinuity_flag});
+rewrite_record!(RevisionSkinConstruction, []; {revision, flags, entries, closing, cache, discontinuities, tail_flag});
+rewrite_record!(RevisionSkinEntry, []; {scalars, members, path, path_endpoints, auxiliaries, flag, vector, scalar});
+rewrite_record!(RevisionSkinMember, []; {type_code, curve, endpoints, first_flag, asm_extension, subdata, vector});
 rewrite_enum!(SkinSurfaceLayout<R, V>, [R, V]; {
     Profiles {profiles, path, tail},
     Compact {inner_count, curve, subdata, first_tail, secondary_curve, second_tail},

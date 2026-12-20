@@ -279,7 +279,7 @@ fn face_target_requires_the_termination_flag_class() {
 }
 
 #[test]
-fn two_face_surface_targets_have_two_identity_losses() {
+fn two_face_surface_targets_state_both_planes() {
     let mut first = plane_surface(21);
     let mut second = plane_surface(22);
     for (surface, height) in [(&mut first, 1.0), (&mut second, 4.0)] {
@@ -310,4 +310,16 @@ fn two_face_surface_targets_have_two_identity_losses() {
     )
     .expect("two face targets");
     assert_eq!(super::face_targets::native_face_targets(&feature), 2);
+    let (extent, origin) = extrude_definition(&feature);
+    assert!(matches!(
+        origin,
+        ExtrudeOrigin::Plane(target) if target.source == PlaneSource::FaceSurface
+    ));
+    let Extent::One(side) = extent else {
+        panic!("one-sided extent")
+    };
+    assert!(matches!(
+        &side.termination,
+        Termination::ToPlane(target) if target.source == PlaneSource::FaceSurface
+    ));
 }

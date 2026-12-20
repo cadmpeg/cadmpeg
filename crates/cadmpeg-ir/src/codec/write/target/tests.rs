@@ -9,7 +9,7 @@ use cadmpeg_core::dialect::{DialectId, DialectLayers, DialectMatch};
 use cadmpeg_core::CodecError;
 use std::collections::BTreeMap;
 
-const CATALOG_WRITE_CATALOG: Catalog = Catalog::new(CATALOG_WRITE_TARGETS, Some(1));
+const CATALOG_WRITE_CATALOG: Catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, Some(1));
 
 fn catalog_write_ir(source: Option<(&str, Option<&'static str>)>) -> CadIr {
     let mut ir = CadIr::empty();
@@ -86,7 +86,7 @@ fn an_explicit_replay_row_is_written_as_the_default_and_flagged() {
 #[test]
 fn an_explicit_replay_row_of_a_catalog_with_no_default_takes_the_newest_row() {
     const REPLAY: &[DialectId] = &[cadmpeg_core::dialect_id!("test:archive")];
-    let catalog = Catalog::new(CATALOG_WRITE_TARGETS, None).with_replay_rows(REPLAY);
+    let catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, None).with_replay_rows(REPLAY);
     let ir = catalog_write_ir(None);
     let archive = || {
         Some(WrittenRow {
@@ -200,7 +200,7 @@ fn write_request_inherit_writes_a_same_format_unrecorded_source_as_the_default()
 /// recorded dialect to its newest row, and the writer writes a file.
 #[test]
 fn write_request_inherit_with_no_default_takes_the_newest_row() {
-    let catalog = Catalog::new(CATALOG_WRITE_TARGETS, None);
+    let catalog = crate::write_catalog!(CATALOG_WRITE_TARGETS, None);
     let unrecorded = catalog_write_ir(Some(("test", None)));
     let resolved = resolve_write_request(&unrecorded, TargetRequest::Inherit, catalog)
         .expect("a catalog without a default still resolves");

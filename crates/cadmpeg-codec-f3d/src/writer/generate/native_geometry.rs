@@ -1412,7 +1412,8 @@ fn native_procedural_surface_definition(
                 procedural.id
             )));
         }
-        ProceduralSurfaceDefinition::Unknown { .. } => {
+        ProceduralSurfaceDefinition::RevisionSkin { .. }
+        | ProceduralSurfaceDefinition::Unknown { .. } => {
             return Err(CodecError::NotImplemented(format!(
                 "source-less F3D procedural surface {} has no lossless native encoding",
                 procedural.id
