@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Planar sketch statements from the curves and relations read with the sketch.
 
+pub(super) mod spatial;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
@@ -10,8 +12,8 @@ use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, EntityRole, Planar, PlanarCurve, Sketch,
-    SketchEntity, SketchPlane, SketchSolve,
+    DefiningRole, Derivation, DerivationMode, EntityDefinition, EntityForm, EntityRole, Planar,
+    PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::math::{portable::Portable, Point2};
@@ -36,20 +38,25 @@ pub(super) fn project(
         ..
     } = reads;
     let mut losses = Vec::new();
-    let roles = endpoint_roles(&reads.entities);
-    let stored_points = unique_index(reads.entities.iter().filter_map(|entity| {
+    let curves = reads.curve_entities();
+    let roles = endpoint_roles(curves.as_ref());
+    let stored_points = unique_index(curves.iter().filter_map(|entity| {
         if !matches!(entity.curve.planar, Some(PlanarCurve::Point(_))) {
             return None;
         }
         Some(((&entity.sketch, entity.native_ref.as_deref()?), &entity.id))
     }));
-    let mut taken = reads
-        .entities
+    let mut taken = curves
         .iter()
         .map(|entity| entity.id.clone())
         .collect::<HashSet<_>>();
     let tolerance = ir.tolerances.linear.get();
-    let centers = center_roles(&reads.entities, &reads.constraints, tolerance);
+    let centers = center_roles(curves.as_ref(), &reads.constraints, tolerance);
+    let projected_edges = reads
+        .projected_edges
+        .iter()
+        .map(|(native, edge)| (native.as_str(), *edge))
+        .collect::<HashMap<_, _>>();
     for (source, partial) in reads
         .sketches
         .iter()
@@ -130,14 +137,26 @@ pub(super) fn project(
                 )),
             );
         }
-        for entity in reads
-            .entities
-            .iter()
-            .filter(|entity| entity.sketch == source.id)
-        {
+        for entity in curves.iter().filter(|entity| entity.sketch == source.id) {
             ctx.charge_entities(1, "project Inventor v11 sketch entity")?;
             let definition = match &entity.curve.planar {
-                Some(curve) => EntityDefinition::Free(curve.clone()),
+                Some(curve) => match entity
+                    .native_ref
+                    .as_deref()
+                    .and_then(|native| projected_edges.get(native))
+                {
+                    Some(edge) => EntityDefinition::Defined {
+                        form: Box::new(EntityForm::Derived(Box::new(Derivation {
+                            mode: DerivationMode::Project,
+                            source: super::operations::projected_source(*edge)
+                                .map_err(CodecError::malformed)?,
+                            piece: None,
+                            link: None,
+                        }))),
+                        solved: Some(curve.clone()),
+                    },
+                    None => EntityDefinition::Free(curve.clone()),
+                },
                 None => EntityDefinition::Defined {
                     form: Box::new(EntityForm::Native(
                         entity.curve.native_kind.clone().unwrap_or_else(|| {

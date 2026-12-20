@@ -28,7 +28,7 @@ use crate::rse::{
     SegmentKind,
 };
 
-pub(crate) const SUPPRESSED_REFERENCE_STATE: u16 = 0x2000;
+const SUPPRESSED_OCCURRENCE_FLAG: u32 = 0x0000_0100;
 const INVENTOR_LENGTH_TO_MILLIMETRES: f64 = 10.0;
 
 const OCCURRENCE_TYPE: [u8; 16] = [
@@ -39,6 +39,9 @@ const PLACEMENT_TYPE_CA: [u8; 16] = [
 ];
 const PLACEMENT_TYPE_B9: [u8; 16] = [
     0x07, 0xd0, 0xd0, 0xb9, 0xd4, 0x11, 0x2d, 0x5f, 0x60, 0x00, 0xf8, 0x83, 0x0e, 0x73, 0xfc, 0xb0,
+];
+const OCCURRENCE_PATH_TYPE: [u8; 16] = [
+    0x55, 0x3a, 0x6b, 0x21, 0xd3, 0x11, 0x23, 0x65, 0x60, 0x00, 0xf5, 0x87, 0x34, 0x6b, 0xfb, 0xb0,
 ];
 const DESIGN_VIEW_REPRESENTATION_TYPE: [u8; 16] = [
     0x41, 0xa2, 0xc2, 0x9d, 0xd2, 0x11, 0xcc, 0x99, 0xa0, 0x00, 0x2a, 0xa9, 0x76, 0xd4, 0x56, 0xc9,
@@ -59,11 +62,15 @@ const COMPONENT_REFERENCE_TYPE: [u8; 16] = [
 /// component instance record.
 const COMPONENT_INSTANCE_STATE_LEN: usize = 101;
 const GROUNDED_FLAGS_BIT: u32 = 0x0200_0000;
+/// Occurrence identity that stores the `"DCx"` label and a trailer.
+const IDENTITY_MODE_LABEL: u16 = 0x0200;
+/// Occurrence identity that stores one record reference and then ends.
+const IDENTITY_MODE_REFERENCE: u16 = 0x0202;
 /// The last segment major version whose `AmRx` segment stores component
 /// instance records and whose placement records store no graphics label.
 const LAST_COMPONENT_INSTANCE_MAJOR: u8 = 10;
 /// The first segment major version whose assembly records store no version words.
-const FIRST_MAJOR_WITHOUT_VERSION_WORDS: u8 = 16;
+const FIRST_MAJOR_WITHOUT_VERSION_WORDS: u8 = 15;
 
 /// Whether assembly records of a segment major version store u32 version words.
 ///
@@ -79,6 +86,11 @@ const fn stores_version_words(version: u8) -> bool {
 const fn stores_component_instances(version: u8) -> bool {
     version != 0 && version <= LAST_COMPONENT_INSTANCE_MAJOR
 }
+
+pub(crate) mod changed_solids;
+pub(crate) mod constraints;
+pub(crate) mod features;
+pub(crate) mod work_geometry;
 
 #[derive(Debug)]
 pub(crate) struct AssemblyInventory<'a> {
@@ -156,6 +168,11 @@ pub(crate) struct DesignViewVisibilityOff<'a> {
     pub(crate) segment_token: String,
     pub(crate) record_ordinal: u32,
     pub(crate) occurrence_path: Vec<u32>,
+    /// The state byte that follows the path: 0 hides the occurrence in the
+    /// view, 1 shows it.
+    pub(crate) value: u8,
+    /// The bytes after the key list of the path node that the record selects.
+    pub(crate) path_tail: View<'a>,
     pub(crate) suffix: View<'a>,
 }
 
@@ -266,6 +283,10 @@ pub(crate) struct AssemblyProjection {
     pub(crate) grounded: BTreeSet<OccurrenceId>,
     /// Hidden occurrences below a root occurrence; they stay in native records.
     pub(crate) nested_hidden: usize,
+    /// Occurrences whose state record carries the suppressed flag.
+    pub(crate) suppressed_flagged: usize,
+    /// Occurrence identity records that no `UFRxDoc` occurrence names.
+    pub(crate) unblocked: usize,
     pub(crate) unresolved_placements: BTreeMap<UnresolvedCause, NonZeroUsize>,
     /// The ids of the occurrences the projection drops, each with the
     /// first cause that drops it. An id that another `UFRx` record builds
@@ -302,10 +323,10 @@ pub(crate) fn project_occurrences(
             .map(|record| (record.occurrence_id, record)),
     );
     let hidden_paths = active_hidden_paths(&states);
-    let hidden_keys: HashSet<u32> = hidden_paths
+    let hidden_ids: HashSet<u32> = hidden_paths
         .iter()
         .filter_map(|path| match path {
-            [key] => Some(*key),
+            [id] => Some(*id),
             _ => None,
         })
         .collect();
@@ -322,6 +343,7 @@ pub(crate) fn project_occurrences(
     let mut grounded = BTreeSet::new();
     let mut unresolved_placements = BTreeMap::new();
     let mut unbuilt_placements = Vec::new();
+    let mut suppressed_flagged = 0;
 
     for source in ufrx_occurrences {
         if source.is_document_entry() {
@@ -357,8 +379,20 @@ pub(crate) fn project_occurrences(
         }
         emitted_ids.insert(source.occurrence_id);
 
-        let suppressed = reference.state[0] & SUPPRESSED_REFERENCE_STATE != 0;
-        let hidden = hidden_keys.contains(&source.occurrence_key);
+        let state_records = states
+            .record_ordinals
+            .map(|positions| linked_state_records(occurrence_record, &grounding_records, positions))
+            .unwrap_or_default();
+        let suppressed = state_records
+            .iter()
+            .any(|record| record.flags & SUPPRESSED_OCCURRENCE_FLAG != 0);
+        if suppressed {
+            suppressed_flagged += 1;
+        }
+        let grounded_state = state_records
+            .iter()
+            .any(|record| record.flags & GROUNDED_FLAGS_BIT != 0);
+        let hidden = hidden_ids.contains(&source.occurrence_id);
         let occurrence_id = source.occurrence_id;
         let transform = match placements.get(&source.occurrence_id) {
             Some(Some(placement)) => {
@@ -405,13 +439,7 @@ pub(crate) fn project_occurrences(
         occurrence.visible = hidden.then_some(false);
         occurrence.native_ref = native_record_id(source.id.clone());
         occurrences.push(occurrence);
-        if grounded_record(
-            occurrence_record,
-            &grounding_records,
-            states.record_ordinals,
-        )
-        .is_some()
-        {
+        if grounded_state {
             ctx.charge_entities(1, "project Inventor occurrence grounding")?;
             grounded.insert(id);
         }
@@ -433,11 +461,21 @@ pub(crate) fn project_occurrences(
                 .then(|| (id.as_str().to_owned(), cause))
         })
         .collect();
+    let blocked: HashSet<u32> = ufrx_occurrences
+        .iter()
+        .map(|occurrence| occurrence.occurrence_id)
+        .collect();
+    let unblocked = occurrence_records
+        .keys()
+        .filter(|id| !blocked.contains(*id))
+        .count();
     Ok(AssemblyProjection {
         definitions: definitions.into_values().collect(),
         occurrences,
         grounded,
         nested_hidden,
+        suppressed_flagged,
+        unblocked,
         unresolved_placements,
         unbuilt_placements,
     })
@@ -594,6 +632,8 @@ pub(crate) fn project_component_instances(
         occurrences,
         grounded,
         nested_hidden: 0,
+        suppressed_flagged: 0,
+        unblocked: 0,
         unresolved_placements,
         unbuilt_placements,
     })
@@ -667,21 +707,21 @@ fn active_hidden_paths<'a>(states: &OccurrenceStates<'a>) -> Vec<&'a [u32]> {
     states
         .visibility_off
         .iter()
-        .filter(|state| members.contains(&(state.segment_token.clone(), state.record_ordinal)))
+        .filter(|state| {
+            state.value == 0
+                && members.contains(&(state.segment_token.clone(), state.record_ordinal))
+        })
         .map(|state| state.occurrence_path.as_slice())
         .collect()
 }
 
-/// Selects the grounding record that grounds an occurrence.
-///
-/// The occurrence's related references select its state records in the same
-/// segment. Only a state record whose flags carry the grounded bit grounds.
-fn grounded_record<'b>(
+/// The state records that an occurrence's related references select in its
+/// segment.
+fn linked_state_records<'b>(
     occurrence: &AssemblyOccurrenceRecord,
     groundings: &HashMap<(String, u32), Option<&'b AssemblyGroundingRecord>>,
-    positions: Option<&RecordReferenceTargets>,
-) -> Option<&'b AssemblyGroundingRecord> {
-    let positions = positions?;
+    positions: &RecordReferenceTargets,
+) -> Vec<&'b AssemblyGroundingRecord> {
     occurrence
         .related_references
         .iter()
@@ -691,7 +731,7 @@ fn grounded_record<'b>(
                 .map(|ordinal| (occurrence.segment_token.clone(), ordinal))
         })
         .filter_map(|key| groundings.get(&key).and_then(Option::as_ref).copied())
-        .find(|grounding| grounding.flags & GROUNDED_FLAGS_BIT != 0)
+        .collect()
 }
 
 pub(crate) fn inventory<'a>(
@@ -705,6 +745,8 @@ pub(crate) fn inventory<'a>(
     let mut groundings = Vec::new();
     let mut instances = Vec::new();
     let mut issues = Vec::new();
+    let mut paths = HashMap::new();
+    let mut positions = None;
     for segment in &document.segments {
         let relevant = matches!(
             segment.kind,
@@ -723,6 +765,24 @@ pub(crate) fn inventory<'a>(
             continue;
         };
         let version = segment.registry.map_or(0, |join| join.version_major);
+        if segment.kind == SegmentKind::DesignView {
+            paths.clear();
+            let mut targets = RecordReferenceTargets::default();
+            targets.add_segment(
+                segment.pair.token.as_str(),
+                version,
+                table.records.iter().map(|record| record.ordinal),
+            );
+            positions = Some(targets);
+            for record in &table.records {
+                if record.type_id != OCCURRENCE_PATH_TYPE {
+                    continue;
+                }
+                if let Ok(entry) = parse_occurrence_path(record.payload, version) {
+                    paths.insert(record.ordinal, entry);
+                }
+            }
+        }
         if segment.kind == SegmentKind::AmRx {
             if stores_component_instances(version) {
                 component_instances(ctx, segment, table, version, &mut instances, &mut issues)?;
@@ -766,7 +826,14 @@ pub(crate) fn inventory<'a>(
                 && record.type_id == VISIBILITY_OFF_TYPE
                 && !stores_component_instances(version)
             {
-                parse_visibility_off(record.payload).map(|mut state| {
+                parse_visibility_off(
+                    record.payload,
+                    version,
+                    &paths,
+                    positions.as_ref(),
+                    segment.pair.token.as_str(),
+                )
+                .map(|mut state| {
                     state.segment_token = segment.pair.token.as_str().into();
                     state.record_ordinal = record.ordinal;
                     visibility_off.push(state);
@@ -981,24 +1048,34 @@ fn parse_occurrence<'a>(
         }
     }
     let child_reference = cursor.u32("occurrence child reference")?;
-    require(
-        u32::from(cursor.u16("occurrence identity mode")?),
-        0x0200,
-        "occurrence identity mode",
-    )?;
+    let identity_mode = cursor.u16("occurrence identity mode")?;
     let occurrence_id = cursor.u32("occurrence id")?;
-    let label = cursor.utf16(ctx, "occurrence record label", 256)?;
-    if label != "DCx" {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor occurrence record label is {label:?}, expected \"DCx\""
-        )));
+    if identity_mode == IDENTITY_MODE_REFERENCE {
+        let reference = cursor.u32("occurrence identity reference")?;
+        if reference & 0x8000_0000 == 0 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor occurrence identity reference is {reference:#010x}, expected a record reference"
+            )));
+        }
+    } else {
+        require(
+            u32::from(identity_mode),
+            u32::from(IDENTITY_MODE_LABEL),
+            "occurrence identity mode",
+        )?;
+        let label = cursor.utf16(ctx, "occurrence record label", 256)?;
+        if label != "DCx" {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor occurrence record label is {label:?}, expected \"DCx\""
+            )));
+        }
+        require(
+            u32::from(cursor.u16("occurrence trailer")?),
+            1,
+            "occurrence trailer",
+        )?;
+        cursor.version_word(words, "occurrence trailer version word")?;
     }
-    require(
-        u32::from(cursor.u16("occurrence trailer")?),
-        1,
-        "occurrence trailer",
-    )?;
-    cursor.version_word(words, "occurrence trailer version word")?;
     if !cursor.remaining("occurrence suffix")?.window().is_empty() {
         return Err(CodecError::Malformed(
             "Inventor occurrence record has trailing bytes".into(),
@@ -1063,25 +1140,33 @@ fn parse_placement<'a>(
     let branch = cursor.u8("placement branch")?;
     let graphics_state = cursor.u8("placement graphics state")?;
     let occurrence_id = cursor.u32("placement occurrence id")?;
-    let label = cursor.utf16(ctx, "placement record label", 256)?;
-    if label != "GRx" {
-        return Err(CodecError::malformed(format_args!(
-            "Inventor placement record label is {label:?}, expected \"GRx\""
-        )));
-    }
-    require(
-        u32::from(cursor.u16("placement invariant")?),
-        1,
-        "placement invariant",
-    )?;
-    if words {
-        cursor.version_word(words, "placement graphics version word")?;
-        let offset = cursor.payload_offset("placement graphics offset")?;
+    let reference_form = {
+        let mut peek = cursor.source;
+        matches!(peek.u32_le(), Some(word) if word & 0x8000_0000 != 0)
+    };
+    if reference_form {
+        cursor.u32("placement identity reference")?;
+    } else {
+        let label = cursor.utf16(ctx, "placement record label", 256)?;
+        if label != "GRx" {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor placement record label is {label:?}, expected \"GRx\""
+            )));
+        }
         require(
-            cursor.u32("placement graphics offset")?,
-            offset,
-            "placement graphics offset",
+            u32::from(cursor.u16("placement invariant")?),
+            1,
+            "placement invariant",
         )?;
+        if words {
+            cursor.version_word(words, "placement graphics version word")?;
+            let offset = cursor.payload_offset("placement graphics offset")?;
+            require(
+                cursor.u32("placement graphics offset")?,
+                offset,
+                "placement graphics offset",
+            )?;
+        }
     }
     let graphics_index = cursor.u32("placement graphics index")?;
     let object_reference = cursor.u32("placement object reference")?;
@@ -1162,15 +1247,51 @@ fn parse_design_view_representation<'a>(
     })
 }
 
-fn parse_visibility_off(payload: View<'_>) -> Result<DesignViewVisibilityOff<'_>, CodecError> {
+/// Reads a visibility-off record. The record stores its occurrence path as a
+/// reference to an occurrence-path node when the segment does not store the key
+/// list inline.
+fn parse_visibility_off<'a>(
+    payload: View<'a>,
+    version: u8,
+    paths: &HashMap<u32, (Vec<u32>, View<'a>)>,
+    positions: Option<&RecordReferenceTargets>,
+    token: &str,
+) -> Result<DesignViewVisibilityOff<'a>, CodecError> {
     let mut cursor = Cursor::new(payload);
     let _header_value = cursor.u32("design-view visibility header value")?;
     let _kind = cursor.u16("design-view visibility kind")?;
-    require(
-        u32::from(cursor.u16("design-view visibility member-list marker")?),
-        2,
-        "design-view visibility member-list marker",
+    cursor.version_word(
+        stores_version_words(version),
+        "design-view visibility version word",
     )?;
+    let after_header = cursor.source;
+    let marker = cursor.u16("design-view visibility member-list marker")?;
+    if marker != 2 {
+        let mut cursor = Cursor::new(after_header);
+        let reference = cursor.u32("design-view visibility path reference")?;
+        let value = cursor.state_byte("design-view visibility value")?;
+        let ordinal = positions
+            .and_then(|positions| positions.resolve(token, reference))
+            .ok_or_else(|| {
+                CodecError::malformed(format_args!(
+                    "Inventor design-view visibility path reference {reference:#010x} selects no record"
+                ))
+            })?;
+        let (occurrence_path, path_tail) = paths.get(&ordinal).cloned().ok_or_else(|| {
+            CodecError::malformed(format_args!(
+                "Inventor design-view visibility path reference {reference:#010x} selects no occurrence path"
+            ))
+        })?;
+        let suffix = cursor.remaining("design-view visibility suffix")?;
+        return Ok(DesignViewVisibilityOff {
+            segment_token: String::new(),
+            record_ordinal: 0,
+            occurrence_path,
+            value,
+            path_tail,
+            suffix,
+        });
+    }
     require(
         u32::from(cursor.u16("design-view visibility member-list signature")?),
         0x3000,
@@ -1189,18 +1310,55 @@ fn parse_visibility_off(payload: View<'_>) -> Result<DesignViewVisibilityOff<'_>
     for _ in 0..member_count {
         occurrence_path.push(cursor.u32("design-view visibility occurrence key")?);
     }
-    require(
-        u32::from(cursor.u8("design-view visibility trailer")?),
-        0,
-        "design-view visibility trailer",
-    )?;
+    let value = cursor.state_byte("design-view visibility value")?;
     let suffix = cursor.remaining("design-view visibility suffix")?;
     Ok(DesignViewVisibilityOff {
         segment_token: String::new(),
         record_ordinal: 0,
         occurrence_path,
+        value,
+        path_tail: View::over_retained(&[]),
         suffix,
     })
+}
+
+/// Reads the key list and the trailing bytes of an occurrence-path record.
+fn parse_occurrence_path(
+    payload: View<'_>,
+    version: u8,
+) -> Result<(Vec<u32>, View<'_>), CodecError> {
+    let mut cursor = Cursor::new(payload);
+    cursor.u32("occurrence path header value")?;
+    cursor.u16("occurrence path header id")?;
+    cursor.version_word(
+        stores_version_words(version),
+        "occurrence path version word",
+    )?;
+    require(
+        u32::from(cursor.u16("occurrence path list marker")?),
+        2,
+        "occurrence path list marker",
+    )?;
+    require(
+        u32::from(cursor.u16("occurrence path list signature")?),
+        0x3000,
+        "occurrence path list signature",
+    )?;
+    let key_count = cursor.count32("occurrence path key count", 65_536)?;
+    if key_count == 0 {
+        return Err(CodecError::malformed(
+            "Inventor occurrence path record names no occurrence",
+        ));
+    }
+    cursor.u32("occurrence path list metadata")?;
+    cursor.u32("occurrence path list metadata")?;
+    cursor.require_words(key_count, "occurrence path keys")?;
+    let mut keys = Vec::new();
+    for _ in 0..key_count {
+        keys.push(cursor.u32("occurrence path key")?);
+    }
+    let tail = cursor.remaining("occurrence path tail")?;
+    Ok((keys, tail))
 }
 
 fn parse_grounding(payload: View<'_>, version: u8) -> Result<OccurrenceGrounding<'_>, CodecError> {
@@ -1279,6 +1437,17 @@ impl<'a> Cursor<'a> {
             .checked_sub(self.source.start())
             .and_then(|offset| u32::try_from(offset).ok())
             .ok_or_else(|| CodecError::malformed(format_args!("Inventor {field} is out of range")))
+    }
+
+    /// Reads the state byte that a design-view record stores for an item.
+    fn state_byte(&mut self, field: &'static str) -> Result<u8, CodecError> {
+        let value = self.u8(field)?;
+        if value > 1 {
+            return Err(CodecError::malformed(format_args!(
+                "Inventor {field} is {value}, expected 0 or 1"
+            )));
+        }
+        Ok(value)
     }
 
     fn count32(&mut self, field: &'static str, maximum: usize) -> Result<usize, CodecError> {
@@ -1363,9 +1532,9 @@ mod tests {
 
     use super::{
         inventory, parse_design_view_representation, parse_grounding, parse_occurrence,
-        parse_placement, parse_visibility_off, DESIGN_VIEW_REPRESENTATION_TYPE,
-        OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE, PLACEMENT_TYPE_CA, SUPPRESSED_REFERENCE_STATE,
-        VISIBILITY_OFF_TYPE,
+        parse_occurrence_path, parse_placement, parse_visibility_off,
+        DESIGN_VIEW_REPRESENTATION_TYPE, OCCURRENCE_GROUNDING_TYPE, OCCURRENCE_TYPE,
+        PLACEMENT_TYPE_CA, VISIBILITY_OFF_TYPE,
     };
     use crate::compact_matrix::CompactMatrix;
     use crate::native::ufrx::{ExternalReferenceRecord, UfrxOccurrenceRecord};
@@ -1377,7 +1546,12 @@ mod tests {
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_ir::transform::Transform;
     use std::collections::BTreeMap;
+    use std::collections::HashMap;
     use std::num::NonZeroUsize;
+
+    mod reference_form;
+    mod segment_versions;
+    mod visibility;
 
     #[test]
     fn assembly_utf16_text_decodes_and_advances() {
@@ -1937,15 +2111,21 @@ mod tests {
     fn projects_suppressed_occurrence_without_graphics_placement() {
         let ufrx = ufrx_occurrence(4, 7, 0);
         let expected_document_id = fixture_document_id(4);
-        let reference = external_reference_with_document_id(
-            4,
-            "",
-            [SUPPRESSED_REFERENCE_STATE, 0],
-            &expected_document_id,
-        );
-        let occurrence = assembly_occurrence(7);
+        let reference = external_reference_with_document_id(4, "", [0, 0], &expected_document_id);
+        let mut occurrence = assembly_occurrence(7);
+        occurrence.related_references = vec![0x8000_0009];
 
-        let projection = project_under_service(&[ufrx], &[reference], &[occurrence], &[]);
+        let projection = project_under_service_full(
+            &[ufrx],
+            &[reference],
+            &[occurrence],
+            &[],
+            super::OccurrenceStates {
+                record_ordinals: Some(&every_record_stored()),
+                groundings: &[grounding_record(8, 0x0000_0300)],
+                ..Default::default()
+            },
+        );
 
         assert!(projection.unresolved_placements.is_empty());
         let [projected] = projection.occurrences.as_slice() else {
@@ -1966,15 +2146,13 @@ mod tests {
     fn suppressed_occurrence_keeps_placement_and_independent_visibility() {
         for (hidden, expected_visibility) in [(false, None), (true, Some(false))] {
             let representation = design_view_representation_record("Default", 1, &[0x8000_0003]);
-            let visibility = visibility_off_record(2, &[1]);
+            let visibility = visibility_off_record(2, &[7]);
+            let mut occurrence = assembly_occurrence(7);
+            occurrence.related_references = vec![0x8000_0009];
             let projection = project_under_service_full(
                 &[ufrx_occurrence(4, 7, 0)],
-                &[external_reference(
-                    4,
-                    "part.ipt",
-                    [SUPPRESSED_REFERENCE_STATE, 0],
-                )],
-                &[assembly_occurrence(7)],
+                &[external_reference(4, "part.ipt", [0, 0])],
+                &[occurrence],
                 &[assembly_placement(7)],
                 super::OccurrenceStates {
                     record_ordinals: Some(&every_record_stored()),
@@ -1985,7 +2163,7 @@ mod tests {
                     } else {
                         &[]
                     },
-                    ..Default::default()
+                    groundings: &[grounding_record(8, 0x0000_0300)],
                 },
             );
             let [occurrence] = projection.occurrences.as_slice() else {
@@ -2003,16 +2181,12 @@ mod tests {
         occurrence.related_references = vec![0x8000_0009];
         let projection = project_under_service_full(
             &[ufrx_occurrence(4, 7, 0)],
-            &[external_reference(
-                4,
-                "part.ipt",
-                [SUPPRESSED_REFERENCE_STATE, 0],
-            )],
+            &[external_reference(4, "part.ipt", [0, 0])],
             &[occurrence],
             &[],
             super::OccurrenceStates {
                 record_ordinals: Some(&every_record_stored()),
-                groundings: &[grounding_record(8, 0x0200_0200)],
+                groundings: &[grounding_record(8, 0x0200_0300)],
                 ..Default::default()
             },
         );
@@ -2129,6 +2303,8 @@ mod tests {
             occurrence_count: 1,
             version: 0,
             flags: 0,
+            member_row: None,
+            member_value: None,
         })
         .expect("valid reference fixture")
     }
@@ -2323,7 +2499,8 @@ mod tests {
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic visibility state fits policy");
-        let state = parse_visibility_off(root).expect("visibility state parses");
+        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
+            .expect("visibility state parses");
         assert_eq!(state.occurrence_path, vec![2]);
 
         let mut truncated = visibility_off_fixture(2);
@@ -2331,7 +2508,7 @@ mod tests {
         let (_, root) =
             DecodeContext::from_root_bytes(&truncated, &arena, &DecodePolicy::default())
                 .expect("truncated visibility state fits policy");
-        assert!(parse_visibility_off(root).is_err());
+        assert!(parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic").is_err());
     }
 
     #[test]
@@ -2342,7 +2519,7 @@ mod tests {
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("empty visibility state fits policy");
-        assert!(parse_visibility_off(root).is_err());
+        assert!(parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic").is_err());
     }
 
     #[test]
@@ -2353,7 +2530,8 @@ mod tests {
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("nested visibility state fits policy");
-        let state = parse_visibility_off(root).expect("nested path parses");
+        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
+            .expect("nested path parses");
         assert_eq!(state.occurrence_path, vec![2, 9]);
     }
 
@@ -2366,14 +2544,15 @@ mod tests {
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic visibility state fits policy");
-        let state = parse_visibility_off(root).expect("path and suffix parse");
+        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
+            .expect("path and suffix parse");
         assert_eq!(state.occurrence_path, vec![17, 4, 29]);
         assert_eq!(state.suffix.window(), &[0xa5, 0x5a, 0x71]);
         for end in 22..35 {
             let (_, root) =
                 DecodeContext::from_root_bytes(&bytes[..end], &arena, &DecodePolicy::default())
                     .expect("truncated state fits policy");
-            assert!(parse_visibility_off(root).is_err());
+            assert!(parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic").is_err());
         }
     }
 
@@ -2434,6 +2613,9 @@ mod tests {
             segment_token: "synthetic".into(),
             record_ordinal,
             occurrence_path: occurrence_path.to_vec(),
+            value: 0,
+            path_tail_len: 0,
+            path_tail_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
             suffix_len: 0,
             suffix_sha256: cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
         }
@@ -2465,7 +2647,7 @@ mod tests {
             1,
             &[0x8000_0003],
         )];
-        let visibility = [visibility_off_record(2, &[2])];
+        let visibility = [visibility_off_record(2, &[8])];
 
         let projection = project_under_service_full(
             &ufrx,
@@ -2499,7 +2681,7 @@ mod tests {
             1,
             &[0x8000_0003],
         )];
-        let visibility = [visibility_off_record(2, &[2])];
+        let visibility = [visibility_off_record(2, &[8])];
 
         for active in [None, Some("Other")] {
             let projection = project_under_service_full(
@@ -2677,7 +2859,7 @@ mod tests {
                     1,
                     &[0x8000_0003],
                 )],
-                visibility_off: &[visibility_off_record(2, &[1])],
+                visibility_off: &[visibility_off_record(2, &[7])],
                 ..Default::default()
             },
         );
@@ -2719,7 +2901,7 @@ mod tests {
                 &[0x8000_0006, 0x8000_0007, 0x8000_0008],
             ),
         ];
-        let visibility = [visibility_off_record(7, &[2])];
+        let visibility = [visibility_off_record(7, &[8])];
         for (active, hidden) in [
             (Some("TestView"), vec![None, Some(false)]),
             (Some("Default"), vec![None, None]),
@@ -2749,7 +2931,8 @@ mod tests {
         let arena = DecodeArena::new();
         let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("extended visibility state fits policy");
-        let state = parse_visibility_off(root).expect("extended visibility state parses");
+        let state = parse_visibility_off(root, 22, &HashMap::new(), None, "synthetic")
+            .expect("extended visibility state parses");
         assert_eq!(state.occurrence_path, vec![2]);
         assert_eq!(state.suffix.window(), &[7, 8, 9]);
     }
@@ -2839,7 +3022,7 @@ mod tests {
     }
 
     /// An occurrence record with the version words of segment major versions
-    /// before 16.
+    /// before 15.
     fn version_word_occurrence_fixture(occurrence_id: u32, related: &[u32]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 6);
@@ -2881,7 +3064,7 @@ mod tests {
     }
 
     /// A placement record with the version words and the graphics offset of
-    /// segment major versions before 16.
+    /// segment major versions before 15.
     fn version_word_placement_fixture(occurrence_id: u32, translation: [f64; 3]) -> Vec<u8> {
         let mut bytes = Vec::new();
         push_u32(&mut bytes, 0);
@@ -2932,6 +3115,7 @@ mod tests {
             let (ctx, root) =
                 DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
                     .expect("synthetic occurrence fits policy");
+            assert!(parse_occurrence(&ctx, root, 15).is_err());
             assert!(parse_occurrence(&ctx, root, 16).is_err());
         }
         let current = occurrence_fixture(42, &[]);
@@ -2939,6 +3123,11 @@ mod tests {
             DecodeContext::from_root_bytes(&current, &arena, &DecodePolicy::default())
                 .expect("synthetic occurrence fits policy");
         assert!(parse_occurrence(&ctx, root, 13).is_err());
+        let (ctx, root) =
+            DecodeContext::from_root_bytes(&current, &arena, &DecodePolicy::default())
+                .expect("synthetic occurrence fits policy");
+        let occurrence = parse_occurrence(&ctx, root, 15).expect("version 15 occurrence");
+        assert_eq!(occurrence.occurrence_id, 42);
     }
 
     #[test]
@@ -2966,6 +3155,7 @@ mod tests {
         assert!(parse_placement(&ctx, root, 13).is_err());
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic placement fits policy");
+        assert!(parse_placement(&ctx, root, 15).is_err());
         assert!(parse_placement(&ctx, root, 16).is_err());
     }
 
@@ -2999,6 +3189,9 @@ mod tests {
             parse_design_view_representation(&ctx, root, 13).expect("version 13 representation");
         assert_eq!(representation.name, "Default");
         assert_eq!(representation.member_references, vec![0x8000_0002]);
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic representation fits policy");
+        assert!(parse_design_view_representation(&ctx, root, 15).is_err());
     }
 
     #[test]

@@ -77,6 +77,7 @@ fn extrude_record() -> operation::Operation {
         }),
         op: operation::BodyBoolean::Cut,
         solid: true,
+        bodies: maps::BodyOperand::set(Vec::new()),
     }
 }
 
@@ -191,9 +192,7 @@ fn project_sketched(
     let key = ir.node.record.clone();
     let sketches = crate::sketch::read::SketchReads {
         sketches,
-        partial_sketches: Vec::new(),
-        entities: Vec::new(),
-        constraints: Vec::new(),
+        ..crate::sketch::read::SketchReads::EMPTY
     };
     let reads = super::super::Reads {
         sketches: &sketches,
@@ -249,6 +248,7 @@ fn extrude_keeps_direction_sides_and_output() {
     };
     assert_eq!(direction.resolved.expect("direction").as_raw().z, -1.0);
 }
+
 #[test]
 fn symmetric_extrude_keeps_total_travel() {
     let mut recorded = extrude_record();
@@ -478,6 +478,7 @@ fn hole_record() -> operation::Operation {
         points: vec![point(1.0, 2.0, 3.0), point(4.0, 2.0, 3.0)],
         direction: unit(0.0, 0.0, -1.0),
         end: operands::HoleEnd::Blind(positive(8.0)),
+        thread: None,
     }))
 }
 
@@ -576,14 +577,18 @@ fn rectangular_pattern_keeps_grid_counts_spacing_and_omissions() {
             direction: Some(direction(-1.0, 0.0, 0.0)),
             spacing: positive(3.0),
             count: 4,
+            count_parameter: None,
             symmetric: false,
             second: Some(operation::LinearAxis {
                 direction: direction(0.0, 1.0, 0.0),
                 spacing: positive(5.0),
                 count: 2,
+                count_parameter: None,
                 symmetric: false,
+                whole_length: false,
             }),
             omitted: vec![[2, 1]],
+            whole_length: false,
         },
     }) else {
         panic!("pattern");
@@ -762,6 +767,9 @@ fn part(_recorded: &operation::Operation) -> Fixture {
             placed: false,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: NodeKind::Feature("InventorFeature".to_owned()),
         },
     }
@@ -1465,9 +1473,11 @@ fn unsupported_symmetric_indices_stay_native() {
             direction: Some(direction(1.0, 0.0, 0.0)),
             spacing: positive(3.0),
             count: 3,
+            count_parameter: None,
             symmetric: true,
             second: None,
             omitted: Vec::new(),
+            whole_length: false,
         },
     };
     let (ir, losses) = projected(&recorded);
@@ -1827,6 +1837,7 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     **extent = operation::Extent::One(operation::Side {
         termination: operation::Termination::ToFace {
             native: SELECTION.to_owned(),
+            source: operation::FaceSelection::Surface,
         },
         draft: None,
     });
@@ -1844,7 +1855,9 @@ fn an_extrude_to_a_native_face_projects_a_geometry_limit_and_validates() {
     assert_eq!(neutral.error_count(), 0, "{:?}", neutral.findings);
 }
 
+mod extrude_bodies;
 mod pattern_pitches;
+mod pattern_runs;
 mod review;
 mod shell;
 

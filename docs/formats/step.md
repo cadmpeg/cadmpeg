@@ -1404,6 +1404,36 @@ half-angle magnitude is `pi/2`, have no STEP surface: each face on the cone is
 left out with `geometry.unknown-surface-face-omitted`, the cone with
 `geometry.carrier-not-written`, and the rest of the file is written.
 
+A cone whose half-angle is not zero and whose section ratio is not one is an
+elliptical cone, and `CONICAL_SURFACE` states a circular section. The writer
+emits the exact surface as a rational `B_SPLINE_SURFACE_WITH_KNOTS`. The
+closed `u` direction is four quarter arcs of the section ellipse: nine
+control points at the section angle of the first pole and at each half
+quarter turn from it, every second one the corner beyond the ellipse at
+`sqrt(2)` times the section radius with weight `sqrt(1/2)`, and the full knot
+vector in radians: the section angle `start` of the first pole three times,
+then `start + π/2`, `start + π`, and `start + 3π/2` twice each, and
+`start + 2π` three times.
+The `v` direction is one span of degree one from the lowest to the highest
+height over the axis. Every control point is a section at one of the two
+heights, and the section radius is affine in the height, so the net is the
+surface exactly as a point set. `v` stays the height over the axis. The `u`
+parameter runs over the four quarter arcs and is not the section angle, so
+the pcurves a face stores in the cone's chart are not written for a net
+surface: the writer omits them with `pcurve.on-elliptical-cone-net`, and the
+face boundary stays exact through the 3D edge curves. The heights cover the
+vertices and three interior points of each edge of every face on the cone,
+each end widened by a quarter of the span and by a thousandth of the section
+radius, and stopped halfway between its face and the apex, or at the apex
+itself when the face reaches it. The first pole
+keeps clear of the ellipse's axes and of the face vertices. The written
+normal of the net is `du x dv`; it opposes the cone's normal on a span that
+lies beyond the apex.
+
+A cone under a placement, and a span that crosses the apex where the section
+radius changes sign, state no net: the writer emits the circular
+`CONICAL_SURFACE` with `geometry.elliptical-cone-reduced`.
+
 A carrier that only constructs other geometry is not a shape loss when the
 file holds that geometry. The writer charges `geometry.construction-carrier-not-written`
 at Info, in place of `geometry.carrier-not-written`, for a carrier that is

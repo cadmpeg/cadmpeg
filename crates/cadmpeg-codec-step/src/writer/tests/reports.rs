@@ -1650,8 +1650,9 @@ fn a_reversed_torus_parameter_frame_is_reported_as_normalized() {
 
 #[test]
 fn elliptical_cone_reduction_is_reported() {
-    let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+    // A placed elliptical cone states no net, so the circular reduction is
+    // reported.
+    let cone = SolvedSurfaceGeometry::Cone(
         cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
@@ -1661,17 +1662,8 @@ fn elliptical_cone_reduction_is_reported() {
             0.5,
         )
         .unwrap(),
-    ));
-
-    let mut buf = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut buf,
-        StepSchema::Ap214,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-
+    );
+    let (report, _) = transformed_surface_report(cone);
     assert!(report.losses.iter().any(|loss| {
         loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
             && loss.message.contains("elliptical cone surface(s)")

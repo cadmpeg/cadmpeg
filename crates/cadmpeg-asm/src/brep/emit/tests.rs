@@ -163,74 +163,6 @@ fn face_sidedness_retains_the_decode_time_carrier_flip() {
 }
 
 #[test]
-fn tolerant_coedge_extension_retains_the_release_band() {
-    for (major, suffix, expected) in [
-        (214, vec![], TolerantCoedgeExtension::None {}),
-        (
-            215,
-            vec![Token::Ref(-1)],
-            TolerantCoedgeExtension::Reference { target: None },
-        ),
-        (
-            219,
-            vec![Token::Ref(-1)],
-            TolerantCoedgeExtension::Reference { target: None },
-        ),
-        (
-            220,
-            vec![Token::Ref(-1), Token::Long(0), Token::Long(0)],
-            TolerantCoedgeExtension::Empty { target: None },
-        ),
-    ] {
-        let mut tokens = vec![
-            Token::Ref(-1),
-            Token::Long(-1),
-            Token::Ref(-1),
-            Token::Ref(0),
-            Token::Ref(0),
-            Token::Ref(-1),
-            Token::Ref(1),
-            Token::False,
-            Token::Ref(2),
-            Token::Long(0),
-            Token::Ref(-1),
-            Token::Double(0.0),
-            Token::Double(1.0),
-        ];
-        tokens.extend(suffix);
-        let records = [Record {
-            index: 0,
-            name: "tcoedge".into(),
-            tokens: tokens.into(),
-            offset: 0,
-            len: 0,
-        }];
-        let table = subtype_table(&records);
-        let reach = Reachable {
-            coedges: FastSet::from_iter([0]),
-            edges: FastSet::from_iter([1]),
-            loops: FastSet::from_iter([2]),
-            ..Reachable::default()
-        };
-        let mut out = AsmBrep::default();
-        emit_coedges(
-            &mut out,
-            &records,
-            CoedgeDecodeInputs {
-                token_table: &table,
-                save_format_major: Some(major),
-            },
-            &Carriers::default(),
-            &reach,
-            crate::asm_format!("f3d"),
-        )
-        .unwrap();
-        assert_eq!(out.tolerant_coedge_parameters.len(), 1);
-        assert_eq!(out.tolerant_coedge_parameters[0].extension, expected);
-    }
-}
-
-#[test]
 fn tolerant_coedge_source_refuses_nonfinite_interval() {
     let records = [Record {
         index: 0,
@@ -976,6 +908,7 @@ fn failed_procedural_curves_discard_only_their_candidate_children() {
     }
 }
 
+mod tcoedge_extension;
 mod tspline;
 
 #[test]
@@ -1050,7 +983,8 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
         &records,
         CoedgeDecodeInputs {
             token_table: &table,
-            save_format_major: Some(220),
+            // Save format 225 stores the terminating LONG zero on this record.
+            save_format_major: Some(225),
         },
         &Carriers::default(),
         &reach,

@@ -159,6 +159,9 @@ fn write_step_outcome_inner(
     if let Some(error) = b.edge_split_error.take() {
         return Err(error);
     }
+    if let Some(error) = b.surface_error.take() {
+        return Err(error);
+    }
     if let Some(limit) = b.approximations.resource_limit() {
         return Err(limit.into());
     }
@@ -244,6 +247,47 @@ mod tests {
     fn triangle_index_widens_before_one_based_conversion() {
         assert_eq!(super::step_triangle_index(0), 1);
         assert_eq!(super::step_triangle_index(u32::MAX), 4_294_967_296);
+    }
+
+    /// A resource limit that refuses the elliptical cone net propagates out
+    /// of the surface emission instead of reducing the cone to a circular
+    /// carrier.
+    #[test]
+    fn a_refused_elliptical_cone_net_propagates_its_limit() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
+        use cadmpeg_ir::examples::unit_cube;
+        use cadmpeg_ir::geometry::analytic::ConeSurface;
+        use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use std::collections::HashSet;
+
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                2.0,
+                0.4,
+                0.5,
+            )
+            .expect("finite elliptical cone"),
+        ));
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_entities = 0;
+        let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        assert!(context.charge_entities(1, "test charge").is_err());
+        let surface_id = ir.geometry.surfaces[0].id.as_str();
+        let mut builder =
+            super::Builder::new(&ir, crate::StepSchema::Ap214, HashSet::new(), &context)
+                .expect("builder over the cone cube");
+        let written = super::face_emit::emit_surface_with(&mut builder, surface_id);
+        assert!(
+            written.is_none(),
+            "a refused net writes no circular carrier"
+        );
+        assert!(builder.surface_error.is_some(), "the refusal is recorded");
     }
 }
 
@@ -428,6 +472,7 @@ pub(crate) struct Builder<'a> {
     context: &'a cadmpeg_core::decode::DecodeContext<'a>,
     precompute_error: Option<cadmpeg_core::CodecError>,
     edge_split_error: Option<cadmpeg_core::CodecError>,
+    surface_error: Option<cadmpeg_core::CodecError>,
     edge_occurrence_refs: FastMap<(&'a str, usize), Vec<Ref>>,
     vertex_refs: FastMap<&'a str, Ref>,
     point_refs: FastMap<&'a str, Ref>,
@@ -448,6 +493,11 @@ pub(crate) struct Builder<'a> {
     failed_helix_fits: BTreeMap<String, &'static str>,
     /// Pcurves omitted because their surface is a fitted helix surface.
     fitted_surface_pcurves: BTreeSet<String>,
+    /// Elliptical cone surfaces written as rational nets, whose u parameter
+    /// is not the stored section angle.
+    elliptical_cone_net_surfaces: BTreeSet<String>,
+    /// Pcurves omitted because their surface is an elliptical cone net.
+    elliptical_cone_net_pcurves: BTreeSet<String>,
     /// Procedural surface constructions written as sampled B-spline
     /// carriers.
     sampled_surfaces: BTreeSet<String>,
@@ -1117,6 +1167,7 @@ impl<'a> Builder<'a> {
             context,
             precompute_error: None,
             edge_split_error: None,
+            surface_error: None,
             edge_occurrence_refs: FastMap::default(),
             vertex_refs: FastMap::with_capacity_and_hasher(
                 geom.vertices.len(),
@@ -1136,6 +1187,8 @@ impl<'a> Builder<'a> {
             fitted_helix_surfaces: BTreeSet::new(),
             failed_helix_fits: BTreeMap::new(),
             fitted_surface_pcurves: BTreeSet::new(),
+            elliptical_cone_net_surfaces: BTreeSet::new(),
+            elliptical_cone_net_pcurves: BTreeSet::new(),
             sampled_surfaces: BTreeSet::new(),
             sampled_curves: BTreeSet::new(),
             written_analytic_surfaces: Vec::new(),
@@ -4661,6 +4714,10 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
             .is_some_and(|procedural| self.fitted_helix_surfaces.contains(procedural.id.as_str()))
     }
 
+    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
+        self.elliptical_cone_net_surfaces.contains(surface_id)
+    }
+
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
         self.curve_refs.get(id).copied()
     }
@@ -4867,12 +4924,24 @@ impl<'a> face_emit::EmitStore<'a> for Builder<'a> {
         self.fitted_surface_pcurves.insert(id.to_owned());
     }
 
+    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
+        self.elliptical_cone_net_surfaces.insert(id.to_owned());
+    }
+
+    fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {
+        self.elliptical_cone_net_pcurves.insert(id.to_owned());
+    }
+
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str) {
         self.unwritten_pcurve_carriers.insert(id.to_owned());
     }
 
     fn record_edge_split_error(&mut self, error: cadmpeg_core::CodecError) {
         self.edge_split_error.get_or_insert(error);
+    }
+
+    fn record_surface_error(&mut self, error: cadmpeg_core::CodecError) {
+        self.surface_error.get_or_insert(error);
     }
 
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
@@ -5125,7 +5194,8 @@ impl Builder<'_> {
             self.loss(
                 StepLossCode::EllipticalConeReduced,
                 format!(
-                    "{elliptical_cones} elliptical cone surface(s) were reduced to circular STEP CONICAL_SURFACE carriers"
+                    "{elliptical_cones} elliptical cone surface(s) state no writable exact net \
+                     and were reduced to circular STEP CONICAL_SURFACE carriers"
                 ),
             );
         }
@@ -5995,6 +6065,15 @@ impl Builder<'_> {
                 format!(
                     "{} pcurve(s) on fitted helix surfaces were not written; the fitted surface does not keep the native profile parameter",
                     self.fitted_surface_pcurves.len()
+                ),
+            );
+        }
+        if !self.elliptical_cone_net_pcurves.is_empty() {
+            self.loss(
+                StepLossCode::PcurveOnEllipticalConeNet,
+                format!(
+                    "{} pcurve(s) on elliptical cone surfaces written as rational nets were not written; the net parameter is not the stored section angle",
+                    self.elliptical_cone_net_pcurves.len()
                 ),
             );
         }

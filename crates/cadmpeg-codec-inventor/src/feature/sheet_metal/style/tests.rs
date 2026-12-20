@@ -26,10 +26,15 @@ fn fixture(prefix: usize) -> Vec<u8> {
 #[test]
 fn style_prefix_versions_preserve_operands_qualifiers_and_opaque_fields() {
     for (version, prefix, words) in [
+        (17, 26, 8),
+        (18, 26, 8),
         (19, 26, 8),
         (20, 26, 3),
+        (21, 26, 3),
         (23, 26, 3),
         (25, 26, 3),
+        (26, 26, 3),
+        (27, 26, 3),
         (28, 30, 3),
         (29, 30, 3),
         (30, 30, 3),
@@ -71,23 +76,28 @@ fn style_prefix_versions_preserve_operands_qualifiers_and_opaque_fields() {
 
 #[test]
 fn style_prefix_rejects_other_version_grammars() {
-    for version in [15, 21, 22, 24, 26, 27, 32] {
+    for version in [15, 22, 24, 32] {
         assert!(prefix_len(version).is_none());
         assert!(with_view(&fixture(30), |ctx, view| parse(ctx, view, version)).is_err());
     }
 }
 
 #[test]
-fn version_19_style_reads_eight_raw_words_before_the_transition_form() {
+fn eight_word_style_prefixes_keep_the_transition_form_after_the_raw_words() {
     let short = fixture(26);
-    assert!(with_view(&short, |ctx, view| parse(ctx, view, 19)).is_err());
     let long = fixture_with(26, &raw_words(8));
-    let legacy = with_view(&long, |ctx, view| parse(ctx, view, 20)).expect("legacy");
-    assert_ne!(legacy.transition_form.index(), 14);
-    let wide = with_view(&long, |ctx, view| parse(ctx, view, 19)).expect("style");
-    assert_eq!(wide.transition_form.index(), 14);
-    assert_eq!(wide.transition_radius.index(), 15);
-    assert_eq!(prefix_len(19), Some(26));
+    for version in [17, 18, 19] {
+        assert!(with_view(&short, |ctx, view| parse(ctx, view, version)).is_err());
+        let wide = with_view(&long, |ctx, view| parse(ctx, view, version)).expect("style");
+        assert_eq!(wide.transition_form.index(), 14);
+        assert_eq!(wide.transition_radius.index(), 15);
+        assert_eq!(prefix_len(version), Some(26));
+    }
+    for version in [20, 21, 23, 25, 26, 27] {
+        let legacy = with_view(&long, |ctx, view| parse(ctx, view, version)).expect("legacy");
+        assert_ne!(legacy.transition_form.index(), 14);
+        assert_eq!(prefix_len(version), Some(26));
+    }
 }
 
 #[test]
