@@ -165,6 +165,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDirectionSpec_c" => |r| feature::directionspec(r),
         "moDraft_c" => |r| feature::framedfeature(r),
         "moSM3dBend_c" => |r| feature::framedfeature(r),
+        "moSMMiteredFlange_c" => |r| feature::framedfeature(r),
+        "moSketchBend_c" => |r| feature::framedfeature(r),
         "moEmboss_c" | "moDeform_c" => |r| feature::framedfeature(r),
         "moDimText_c" => |r| sketch::dimtext(r),
         "moDimController" => |r| feature::dim_controller(r),

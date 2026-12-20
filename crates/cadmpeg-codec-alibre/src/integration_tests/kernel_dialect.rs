@@ -52,12 +52,6 @@ const SAVE_FORMAT_33_PARTS: [&str; 28] = [
     "varfillet_revolve.AD_PRT",
 ];
 
-/// Parts whose surface records the decoder keeps verbatim, with the count of
-/// those records. The revolved variable-radius fillet has one
-/// surface-to-surface blend face. It is reported, and it has no model-space
-/// reading in this decode of the record itself.
-const RETAINED_SURFACE_RECORDS: [(&str, usize); 1] = [("varfillet_revolve.AD_PRT", 1)];
-
 /// Assemblies of the corpus. Their components are the parts above.
 const ASSEMBLIES: [&str; 16] = [
     "M01a.AD_ASM",
@@ -165,11 +159,7 @@ fn every_part_frames_to_its_terminator_and_closes_its_shells() {
         let sab = container.stream(&ctx, SAB_STREAM).unwrap();
         let kernel = kernel_stream(sab.window()).unwrap();
         let (brep, _) = decode_kernel_stream(&ctx, sab.window(), &kernel).unwrap();
-        let retained = RETAINED_SURFACE_RECORDS
-            .iter()
-            .find(|(part, _)| *part == name)
-            .map_or(0, |(_, count)| *count);
-        assert_eq!(brep.unknowns.len(), retained, "{name}: retained records");
+        assert!(brep.unknowns.is_empty(), "{name}: retained records");
         assert!(brep.withheld.is_empty(), "{name}: withheld records");
         assert_eq!(
             brep.stats.other_record_kinds.get("End-of-ACIS-data"),

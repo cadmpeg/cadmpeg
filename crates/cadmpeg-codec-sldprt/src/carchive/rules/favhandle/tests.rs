@@ -567,3 +567,46 @@ fn a_flag_word_with_bit_seven_ends_after_its_string_with_and_without_the_zero_le
         assert_eq!(reader.p, bytes.len(), "version {version}, lead {lead}");
     }
 }
+
+/// A flag word `1`, u32 `word`, three zero bytes and a pair of view frames: u32 `1`, u16 `0`,
+/// then a flag byte `1`, twelve f64 and f64 `1`, a zero byte and the second frame.
+fn word_frames(word: u32, scale: f64) -> (Vec<u8>, usize) {
+    let mut bytes = word.to_le_bytes().to_vec();
+    bytes.extend([0; 3]);
+    bytes.extend([1, 0, 0, 0, 0, 0]);
+    for frame in 0..2 {
+        if frame != 0 {
+            bytes.push(0);
+        }
+        bytes.push(1);
+        for value in 0..12_u8 {
+            bytes.extend((f64::from(value) / 16.0).to_le_bytes());
+        }
+        bytes.extend(scale.to_le_bytes());
+    }
+    let end = bytes.len();
+    bytes.extend([0xaa; 16]);
+    (bytes, end)
+}
+
+#[test]
+fn a_flag_word_one_can_write_a_small_word_and_view_frames() {
+    let arena = DecodeArena::new();
+    for (word, scale, flag, expected) in [
+        (5, 1.0, 1, true),
+        (16, 1.0, 1, true),
+        (17, 1.0, 1, false),
+        (5, 2.0, 1, false),
+        (5, 1.0, 0, false),
+    ] {
+        let (bytes, end) = word_frames(word, scale);
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        assert_eq!(
+            super::word_view_frames_end(&reader, flag),
+            expected.then_some(end),
+            "{word} {scale} {flag}"
+        );
+    }
+}

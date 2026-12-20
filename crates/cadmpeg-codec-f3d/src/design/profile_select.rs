@@ -302,9 +302,7 @@ pub(crate) fn bind_extrude_profile_selections(
             // serially, and the rest fork again. A round that admits its whole
             // window doubles the next window. A round that stops early limits
             // the next window to one more than it admitted, so that fewer
-            // forks run past the next stop. After a round that admits or
-            // starts no fork, twice as many extrusions bind serially.
-            let mut serial = 1;
+            // forks run past the next stop.
             let mut ahead: usize = 2;
             let mut limit: Option<usize> = None;
             while done < extrusions.len() {
@@ -384,12 +382,7 @@ pub(crate) fn bind_extrude_profile_selections(
                     limit = Some((done - start + 1).max(2));
                 }
                 ahead = 2;
-                serial = if done == start {
-                    (serial * 2).min(extrusions.len())
-                } else {
-                    1
-                };
-                let end = extrusions.len().min(done + serial);
+                let end = extrusions.len().min(done + 1);
                 for extrusion in &mut extrusions[done..end] {
                     bind_one_extrude_profile_selection_indexed(
                         extrusion,
