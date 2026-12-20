@@ -294,3 +294,105 @@ fn a_segment_major_10_model_root_stores_identifiers_among_its_values() {
         assert!(parse_model_root(ctx, view, 15).is_err());
     });
 }
+
+/// A segment-major-12 model-root payload without its class-offset words: 11
+/// values with the parameter table at index 4, four identifiers, four values,
+/// and one further u32 after the terminal value.
+fn model_root_v12_bytes(table: u32, repeat: u32, trailing: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, 0);
+    push_u16(&mut bytes, 2);
+    push_u32(&mut bytes, 0x8000_0002);
+    push_u32(&mut bytes, 0x40);
+    bytes.extend_from_slice(&[0x11; 16]);
+    push_utf16(&mut bytes, "Part");
+    push_u16(&mut bytes, 2);
+    push_u16(&mut bytes, 0x3000);
+    push_u32(&mut bytes, 0);
+    for index in 0..11 {
+        push_u32(
+            &mut bytes,
+            match index {
+                4 => table,
+                9 => repeat,
+                _ => 0,
+            },
+        );
+    }
+    for identifier in [0x21_u8, 0x22, 0x23, 0x24] {
+        bytes.extend_from_slice(&[identifier; 16]);
+    }
+    for _ in 0..4 {
+        push_u32(&mut bytes, 0);
+    }
+    push_utf16(&mut bytes, DOCUMENT_SEGMENT);
+    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    push_u32(&mut bytes, 0);
+    push_u32(&mut bytes, trailing);
+    bytes
+}
+
+#[test]
+fn a_segment_major_12_model_root_stores_a_value_after_its_terminal_value() {
+    let bytes = model_root_v12_bytes(0x8000_0004, 0x8000_0004, 0x8000_000a);
+    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
+        parse_model_root(ctx, view, 12).expect("segment-major-12 model root parses")
+    });
+    assert_eq!(root.parameter_table.record_ordinal(), Some(3));
+    assert_eq!(root.values.len(), 15);
+    assert_eq!(root.identifiers.len(), 4);
+    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
+    assert_eq!(root.trailing_value, Some(0x8000_000a));
+    // The version-10 layout takes five values after the identifiers and reads
+    // the same bytes as a different record.
+    with_view(&bytes, |ctx, view| {
+        assert!(parse_model_root(ctx, view, 10).is_err());
+    });
+    with_view(&bytes, |ctx, view| {
+        assert!(parse_model_root(ctx, view, 15).is_err());
+    });
+    // A repeated parameter table that differs from the table value is
+    // malformed in this version too.
+    let bytes = model_root_v12_bytes(0x8000_0004, 0x8000_0005, 0);
+    with_view(&bytes, |ctx, view| {
+        assert!(parse_model_root(ctx, view, 12).is_err());
+    });
+}
+
+#[test]
+fn assembly_table_nodes_name_the_browser_root_as_their_owner() {
+    use super::{resolve_assembly_scopes, ParameterScopes};
+    use crate::design::ASSEMBLY_ROOT_TYPE;
+    use crate::record_identity::RecordIdentity;
+
+    let root = |ordinal: u32| RecordIdentity {
+        segment_token: cadmpeg_ir::identity_key!("segment"),
+        record_ordinal: ordinal,
+        type_id: RecordTypeId::from_bytes(ASSEMBLY_ROOT_TYPE),
+    };
+    // The table at ordinal 5 whose context is the one-based reference 1, so
+    // the browser root at ordinal 0; its name map lists the parameter at
+    // ordinal 15 under the name "Thickness".
+    let tables = vec![table(5, 1)];
+    let context = PmDcReference::new(6, true).expect("table reference");
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[root(0)], &tables, &mut scopes);
+    assert_eq!(
+        scopes.of("segment", context, 15, "Thickness"),
+        Some(&ParameterScope::Document)
+    );
+    assert!(scopes.of("segment", context, 15, "Other").is_none());
+    assert!(scopes.of("segment", context, 16, "Thickness").is_none());
+    // No browser root: no table resolves.
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[], &tables, &mut scopes);
+    assert!(scopes.of("segment", context, 15, "Thickness").is_none());
+    // Two browser roots in one segment: no table resolves.
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[root(0), root(1)], &tables, &mut scopes);
+    assert!(scopes.of("segment", context, 15, "Thickness").is_none());
+    // A table whose context names no browser root resolves no owner.
+    let mut scopes = ParameterScopes::default();
+    resolve_assembly_scopes(&[root(0)], &[table(5, 2)], &mut scopes);
+    assert!(scopes.of("segment", context, 15, "Thickness").is_none());
+}

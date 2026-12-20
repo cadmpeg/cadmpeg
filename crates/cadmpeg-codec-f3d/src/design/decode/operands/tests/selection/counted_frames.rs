@@ -587,6 +587,7 @@ fn extrude_selection_group_and_members_have_exact_counted_frames() {
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
+            origin: None,
             profiles: vec![vec![SketchEntityUse {
                 entity: neutral_sketch_curve_id(&sketch_id, 586, 0),
                 reversed: false,

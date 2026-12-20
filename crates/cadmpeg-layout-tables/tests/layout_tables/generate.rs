@@ -715,7 +715,7 @@ fn emit_layout_source(file: &LayoutFile, reads: &read_set::Reads) -> Result<Stri
                             TokenConst::U16(v) => rust_hex(u64::from(*v), 4),
                             TokenConst::U32(v) => rust_hex(u64::from(*v), 8),
                             TokenConst::U64(v) => rust_hex(*v, 16),
-                            TokenConst::Bytes(_) => unreachable!(),
+                            TokenConst::Bytes(_) => panic!("unexpected branch"),
                         }
                     )?;
                 }

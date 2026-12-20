@@ -108,6 +108,7 @@ fn spline_triangle_sketch(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -249,6 +250,7 @@ fn square_sketch() -> (Sketch, Vec<SketchEntity>) {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };

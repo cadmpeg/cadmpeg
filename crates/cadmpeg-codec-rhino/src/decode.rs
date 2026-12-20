@@ -6202,7 +6202,7 @@ pub(crate) fn seal_for_test(
     struct TestBackend(Decoded);
 
     impl CodecBackend for TestBackend {
-        const FORMAT: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
+        const FORMAT: FormatId = cadmpeg_ir::format_id!(crate::dialect::registry_ids::FORMAT);
 
         fn detect_impl(
             &self,
@@ -6217,7 +6217,7 @@ pub(crate) fn seal_for_test(
             _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
             _root: cadmpeg_core::decode::View<'_>,
         ) -> Result<cadmpeg_ir::ContainerSummary, cadmpeg_core::CodecError> {
-            unreachable!("test backend is decode-only")
+            panic!("test backend is decode-only")
         }
 
         fn decode_impl(

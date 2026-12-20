@@ -46,6 +46,7 @@ fn an_unlisted_corner_arc_closes_the_selected_region() {
         name: None,
         visible: None,
         frame: xy_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -175,6 +176,7 @@ fn sketch_of(id: SketchId) -> Sketch {
         name: None,
         visible: None,
         frame: xy_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }
@@ -363,4 +365,133 @@ fn a_region_refused_only_by_an_assumption_gate_is_not_bridged() {
         outcomes(4, &sketch_of(id), &entities, &curves),
         [false, true, false]
     );
+}
+
+fn with_resolution<T>(
+    entities: &[SketchEntity],
+    check: impl FnOnce(
+        &crate::design::geometry::ProfileGeometryWork,
+        crate::design::profile_select::ScopedExtrudeProfileResolution<'_>,
+    ) -> Result<T, CodecError>,
+) -> T {
+    crate::test_support::with_decode_context(|ctx| {
+        let work = crate::design::geometry::ProfileGeometryWork::new();
+        let histories = std::collections::HashMap::new();
+        let resolution = crate::design::profile_select::ExtrudeProfileResolution {
+            entities,
+            spatial_sketches: &[],
+            spatial_entities: &[],
+            histories: &[],
+            scope_histories: &histories,
+            linear_tolerance: 1.0e-7,
+            angular_tolerance: 1.0e-9,
+            profile_work: &work,
+            ctx,
+        }
+        .scoped(&[]);
+        check(&work, resolution)
+    })
+    .unwrap()
+}
+
+fn later_loss_charged(work: &crate::design::geometry::ProfileGeometryWork) -> bool {
+    work.losses()
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.profile-later-curve-boundary-assumed")
+}
+
+#[test]
+fn an_arc_bridge_precedes_the_later_curve_reading() {
+    let id = rounded_id();
+    let mut entities = vec![
+        line(&id, 1, (0., 0.), (2., 0.)),
+        line(&id, 2, (2., 0.), (2., 1.)),
+        line(&id, 3, (1., 2.), (0., 2.)),
+        line(&id, 4, (0., 2.), (0., 0.)),
+        arc(&id, 5, (1., 1.), 1., (0., std::f64::consts::FRAC_PI_2)),
+    ];
+    entities[4].native_ref = Some("stream:curve-5".to_owned());
+    let curves = (1u32..=5)
+        .map(|primary| curve_identity(primary, None))
+        .collect::<Vec<_>>();
+    let sketch = sketch_of(id);
+    let profile = operand(4);
+    with_resolution(&entities, |work, resolution| {
+        for allow in [false, true] {
+            assert!(
+                resolve("stream", &profile, &sketch, &curves, &entities, resolution, allow)?
+                    .is_none()
+            );
+        }
+        let (selected, bridge) = resolve_assumed_boundary(
+            "stream", &profile, &sketch, &curves, &entities, resolution, None,
+        )?;
+        assert!(selected.is_some());
+        assert_eq!(
+            bridge.expect("the arc-bridge loss").code.local_code(),
+            "feature.profile-arc-bridge-assumed"
+        );
+        assert!(!work.assumed_flags()[12]);
+        assert!(!later_loss_charged(work));
+        Ok(())
+    });
+}
+
+/// A rectangle whose top-left corner is cut by curve 5, which no member of
+/// the list names. Curve 6 is an ellipse that crosses the right side; the
+/// face closes only when the island absence of the ellipse is assumed.
+fn chamfered_rectangle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
+    let id = rounded_id();
+    let mut entities = vec![
+        line(&id, 1, (0., 0.), (2., 0.)),
+        line(&id, 2, (2., 0.), (2., 2.)),
+        line(&id, 3, (2., 2.), (0.5, 2.)),
+        line(&id, 4, (0., 1.5), (0., 0.)),
+        line(&id, 5, (0.5, 2.), (0., 1.5)),
+    ];
+    entities[4].native_ref = Some("stream:curve-5".to_owned());
+    entities.push(SketchEntity::new(
+        crate::ids::neutral_sketch_curve_id(&id, 6, 0),
+        id.clone(),
+        SketchGeometry::Curve(PlanarCurve::Ellipse {
+            center: FinitePoint2::new(Point2::new(2.5, 1.)).unwrap(),
+            major: UnitVector2::new([1., 0.]).unwrap(),
+            radii: [1., 0.5].map(|size| PositiveLength::new(size).unwrap()),
+            range: None,
+        }),
+    ));
+    let curves = (1u32..=6)
+        .map(|primary| curve_identity(primary, None))
+        .collect::<Vec<_>>();
+    (sketch_of(id), entities, curves)
+}
+
+#[test]
+fn a_later_match_refused_by_the_assumption_gate_charges_no_later_curve_loss() {
+    let (sketch, entities, curves) = chamfered_rectangle();
+    let profile = operand(4);
+    with_resolution(&entities, |work, resolution| {
+        let flags = work.assumed_flags();
+        let refused =
+            resolve_counted_later("stream", &profile, &sketch, &curves, &entities, resolution)?;
+        assert!(refused.is_none());
+        assert_eq!(work.assumed_flags(), flags);
+        work.finish_selection();
+        assert!(!later_loss_charged(work));
+        Ok(())
+    });
+    with_resolution(&entities, |work, resolution| {
+        let allowed = resolve_with_bridge(
+            "stream",
+            &profile,
+            &sketch,
+            &curves,
+            &entities,
+            resolution,
+            (true, None, true),
+        )?;
+        assert!(allowed.is_some());
+        assert!(work.assumed_flags()[12]);
+        Ok(())
+    });
 }

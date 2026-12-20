@@ -39,7 +39,7 @@ fn fusion_cube() -> CadIr {
     );
     design::push_extrusion(&mut ir, "Boss", "Base", Boolean::NewBody, 10.0);
     let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
-        unreachable!("the sketch is placed");
+        panic!("the sketch is placed");
     };
     plane.inputs = vec![ConstructionInput {
         role: Some(InputRole {

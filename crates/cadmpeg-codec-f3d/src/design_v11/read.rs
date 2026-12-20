@@ -1581,6 +1581,57 @@ impl<'a> Read<'a> {
         self.datum(plane)
     }
 
+    /// The plane of the Sketch that the primary identity of `selection` names,
+    /// where the selection has no secondary identity and the Sketch is a
+    /// planar Sketch of the design.
+    pub(super) fn selected_sketch_plane(
+        &self,
+        scope: &'a DesignParameterScope,
+        selection: &DesignHoleFaceSelection,
+    ) -> Option<Picked> {
+        if selection.secondary.is_some() {
+            return None;
+        }
+        let stream = native_stream(&scope.id)?;
+        let PickTarget::Native {
+            within: Some(NativeOwner::Sketch(sketch)),
+        } = self.within(stream, selection.primary_identity)?
+        else {
+            return None;
+        };
+        Some(named(
+            PickTarget::SketchFrame {
+                sketch,
+                entity: PrincipalEntity::XyPlane,
+            },
+            selection.record_index,
+        ))
+    }
+
+    pub(super) fn coil_support(
+        &self,
+        scope: &'a DesignParameterScope,
+        placement: &crate::records::feature::coil::DesignCoilPlacement,
+    ) -> Option<Picked> {
+        use crate::records::feature::coil::DesignCoilSelection;
+        let DesignCoilSelection::Persistent {
+            primary_identity,
+            secondary: None,
+            ..
+        } = &placement.selection
+        else {
+            return None;
+        };
+        let origins = self.index.origins.get(native_stream(&scope.id)?)?;
+        if origins.len() != 6 {
+            return None;
+        }
+        let entity @ OriginEntity::Plane(_) = *origins.get(primary_identity)? else {
+            return None;
+        };
+        Some(self.origin_pick(scope, placement.selection_record_index, entity))
+    }
+
     /// The work plane that the operand at `record` names.
     pub(super) fn named_work_plane(
         &self,

@@ -15,6 +15,7 @@ cargo-fuzz = true
 
 # This crate builds outside the workspace, so it states its own lint levels.
 [lints.rust]
+unsafe_code = "forbid"
 # `unreachable_pub` is allow-by-default. A `pub` item that no `pub mod`/`pub use`
 # chain carries to the crate root is not public API; it spells more reach than
 # any reader needs.

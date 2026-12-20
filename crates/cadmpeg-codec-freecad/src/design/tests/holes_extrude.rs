@@ -600,7 +600,7 @@ fn distinguishes_absent_and_malformed_hole_flags() {
             "BaseProfileType" => assert!(
                 matches!(&hole.positions, HolePositions::Points { centers: Some(centers), .. } if centers.iter().copied().collect::<Vec<_>>() == [CenterSource::Circles, CenterSource::Arcs])
             ),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
 
@@ -708,7 +708,7 @@ fn distinguishes_absent_and_malformed_hole_flags() {
             "BaseProfileType" => assert!(
                 matches!(&hole.positions, HolePositions::Points { centers: Some(centers), .. } if centers.iter().copied().collect::<Vec<_>>() == [CenterSource::Points])
             ),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
     }
 
@@ -1702,7 +1702,7 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
                 "UseCustomVector" => assert!(
                     matches!(&value.direction, Some(ExtrudeDirection::ProfileNormal { reversed: Some(Dimension::Literal(reversed)) }) if *reversed == (name == "Pocket"))
                 ),
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         }
         assert_valid_document(absent.ir());
@@ -1741,7 +1741,7 @@ fn distinguishes_absent_and_malformed_partdesign_extrusion_flags() {
                 "UseCustomVector" => assert!(
                     matches!(&value.direction, Some(ExtrudeDirection::Along { direction, .. }) if direction.resolved.as_ref().unwrap().as_raw().x == 1.0)
                 ),
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
         }
         assert_valid_document(valid.ir());
@@ -1928,11 +1928,11 @@ fn transfers_sketch_pad_and_pocket_design_history() {
         );
     }
     let Operation::Extrude(pad_op) = &pad.definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(matches!(pad_op.output.boolean, Some(Boolean::NewBody)));
     let Operation::Extrude(pocket_op) = &pocket.definition.operation else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     assert!(matches!(
         pocket_op.output.boolean,

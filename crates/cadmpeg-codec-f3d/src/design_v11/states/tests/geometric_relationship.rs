@@ -43,7 +43,7 @@ fn an_eight_item_timeline_walks_past_geometric_relationship_features() {
         &[Consumed::default()],
         &no_fidelity(),
     );
-    assert_eq!(outcome.evaluations.len(), 6, "{:#?}", outcome.losses);
+    assert_eq!(outcome.evaluations.len(), 7, "{:#?}", outcome.losses);
     let native_gr = FeatureOperation::Native {
         kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "GeometricRelationship")
             .expect("codec name"),

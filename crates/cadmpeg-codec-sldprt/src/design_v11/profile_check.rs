@@ -193,6 +193,27 @@ fn borders<'a>(arrangement: &'a Arrangement, entity: &SketchEntityId) -> &'a [Op
     arrangement.borders(entity).unwrap_or_default()
 }
 
+/// The curves that bound each closed region of the sketch whose curves are
+/// `curves`.
+pub(crate) fn region_curves(
+    sketch: &SketchId,
+    curves: &Curves<'_>,
+) -> Option<Vec<HashSet<SketchEntityId>>> {
+    let arrangement = arrange(sketch, curves, |_| false).ok()?;
+    Some(
+        faces(&arrangement)
+            .ok()?
+            .iter()
+            .map(|face| {
+                rings(face)
+                    .flatten()
+                    .map(|usage| usage.entity.clone())
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
 /// The faces that `picks` take.
 pub(crate) fn taken(
     arrangement: &Arrangement,
@@ -391,6 +412,51 @@ pub(super) fn stored_regions(
         holes: holes.into_iter().map(uses).collect(),
     });
     Some(regions.collect())
+}
+
+/// The faces of the arrangement of `curves` that the stored profile `loops`
+/// bound, each as a region of the pieces of curves its rings run. Unlike
+/// [`stored_regions`], the loops can run parts of curves that other curves
+/// cut. `None` where the loops bound no face.
+pub(super) fn bounded_regions(
+    sketch: &SketchId,
+    loops: &[Vec<SketchEntityId>],
+    curves: &Curves<'_>,
+) -> Option<Vec<SketchRegion>> {
+    let stored = loops.iter().flatten().collect::<HashSet<_>>();
+    let arrangement = arrange(sketch, curves, |entity| stored.contains(entity)).ok()?;
+    let faces = faces(&arrangement).ok()?;
+    let drawn = stored
+        .iter()
+        .filter(|entity| curves.contains_key(**entity))
+        .map(|entity| PickTarget::SketchEntity((*entity).clone()));
+    let bounded = taken(&arrangement, drawn)?
+        .into_iter()
+        .flatten()
+        .collect::<BTreeSet<_>>();
+    if bounded.is_empty() {
+        return None;
+    }
+    let uses = |ring: &Vec<FaceUse>| {
+        ring.iter()
+            .map(|usage| BoundaryUse {
+                entity: usage.entity.clone(),
+                fragment: usage.fragment,
+                reversed: Some(usage.reversed),
+            })
+            .collect::<Vec<_>>()
+    };
+    let regions = bounded
+        .into_iter()
+        .map(|face| {
+            let face = faces.get(face)?;
+            Some(SketchRegion {
+                outer: uses(&face.outer),
+                holes: face.holes.iter().map(uses).collect(),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(regions)
 }
 
 /// The curves of `state_zero`, where a curve of `live` closes in the whole

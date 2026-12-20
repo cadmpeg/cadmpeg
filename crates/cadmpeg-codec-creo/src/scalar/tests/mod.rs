@@ -1851,3 +1851,54 @@ fn surface_row_frame_lanes_decode_near_zero_tokens_and_preceding_zeros() {
         assert_eq!(torus.get()[1].to_bits(), bits);
     }
 }
+
+#[test]
+fn cylinder_rotation_reads_tiny_surface_literals_and_pcurve_constants() {
+    let cache = ScalarCache::default();
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &[0x39, 0x08, 0x00],
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::CylinderRotation,
+    )
+    .expect("cylinder rotation tiny literal");
+    assert_eq!((repeat, end), (1, 3));
+    assert!(value.is_finite() && value < 0.0);
+
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &[0x02, 0x11, 0xbd, 0xe6, 0x08],
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::Pcurve,
+    )
+    .expect("pcurve constant replacement");
+    assert_eq!((repeat, end), (1, 5));
+    assert_eq!(
+        value.to_bits(),
+        f64::from_be_bytes([0x40, 0x09, 0x21, 0xfb, 0x54, 0xbd, 0xe6, 0x08]).to_bits()
+    );
+
+    let (value, repeat, end) = crate::scalar::decode_stateful_scalar_run(
+        &[0x41, 0xcf, 0x65, 0x3d, 0x46, 0x90, 0xbc, 0x40],
+        0,
+        None,
+        &cache,
+        crate::scalar::StatefulScalarKind::CylinderRotation,
+    )
+    .expect("cylinder rotation negative 41 literal");
+    assert_eq!((repeat, end), (1, 8));
+    assert_eq!(value.to_bits(), 0xbfcf_653d_4690_bc40);
+}
+
+#[test]
+fn lattice_form_three_consumes_four_bytes() {
+    let (value, end) = crate::scalar::grouped_lattice_literal(&[0x26, 0x2e, 0x6e, 0x3d, 0xfb], 0)
+        .expect("four-byte lattice form 3");
+    assert_eq!(end, 4);
+    assert_eq!(
+        value.to_bits(),
+        f64::from_be_bytes([0x3e, 0x2e, 0x6e, 0x3d, 0, 0, 0, 0]).to_bits()
+    );
+}

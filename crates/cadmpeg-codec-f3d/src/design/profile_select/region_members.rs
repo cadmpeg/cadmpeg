@@ -27,7 +27,30 @@ pub(super) fn resolve(
         curves,
         entities,
         resolution,
-        (allow_assumptions, None),
+        (allow_assumptions, None, false),
+    )
+}
+
+/// The selection of a counted member list that closes once the curves that
+/// the Sketch gained after the selection was stored are dropped from the
+/// walk. The strict assumption gate applies. Only the assumed-boundary path
+/// calls it, after the arc-bridge reading.
+fn resolve_counted_later(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    resolve_with_bridge(
+        stream,
+        profile,
+        sketch,
+        curves,
+        entities,
+        resolution,
+        (false, None, true),
     )
 }
 
@@ -66,9 +89,9 @@ fn resolve_with_bridge(
     curves: &[SketchCurveIdentity],
     entities: &[SketchEntity],
     resolution: ScopedExtrudeProfileResolution<'_>,
-    policy: (bool, Option<SketchEntityUse>),
+    policy: (bool, Option<SketchEntityUse>, bool),
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
-    let (allow_assumptions, bridge) = policy;
+    let (allow_assumptions, bridge, later_retry) = policy;
     let Some(selection) = profile.planar_region_selection() else {
         return Ok(None);
     };
@@ -150,16 +173,28 @@ fn resolve_with_bridge(
         };
         ring.push((bridge, [1, 1]));
     }
-    let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
+    let unnamed = unnamed_curves(curves, sketch, entities);
+    let later = if later_retry {
+        later_curves(stream, owner, profile, curves, sketch, entities)
+    } else {
+        std::collections::HashSet::new()
+    };
+    if later_retry && later.is_empty() {
+        return Ok(None);
+    }
+    let selected = crate::design::geometry::arrangement_regions_matching_counted_rings(
         sketch,
         entities,
         &rings,
-        &unnamed_curves(curves, sketch, entities),
+        (&unnamed, &later),
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
-    )?
-    else {
+    )?;
+    let Some(selected) = selected else {
+        if later_retry {
+            return Ok(None);
+        }
         if let Some(resolved) = crate::design::geometry::member_loop_union::resolve_rings(
             sketch,
             entities,
@@ -196,6 +231,9 @@ fn resolve_with_bridge(
     }
     let profile = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
     if profile.is_some() {
+        if later_retry {
+            resolution.profile_work.note_later_curve_boundary_assumed();
+        }
         if crossing_runs_assumed {
             resolution.profile_work.note_crossing_runs_assumed();
         }
@@ -286,7 +324,7 @@ fn resolve_atomic_regions(
                     sketch,
                     entities,
                     &rings,
-                    &unnamed,
+                    (&unnamed, &std::collections::HashSet::new()),
                     resolution.linear_tolerance,
                     resolution.profile_work,
                     resolution.ctx,
@@ -378,7 +416,12 @@ pub(super) fn resolve_assumed_boundary(
         ));
     }
     let selected =
-        resolve_later_curve_boundary(stream, profile, sketch, curves, entities, resolution, axis)?;
+        match resolve_counted_later(stream, profile, sketch, curves, entities, resolution)? {
+            Some(selected) => Some(selected),
+            None => resolve_later_curve_boundary(
+                stream, profile, sketch, curves, entities, resolution, axis,
+            )?,
+        };
     if selected.is_some() {
         resolution.profile_work.finish_selection();
     }
@@ -813,7 +856,7 @@ pub(super) fn resolve_arc_bridges(
         curves,
         entities,
         resolution,
-        (true, None),
+        (true, None, false),
     )?
     .is_some();
     resolution.profile_work.set_assumed_flags(flags);
@@ -879,6 +922,7 @@ pub(super) fn resolve_arc_bridges(
                     entity: bridge.clone(),
                     reversed,
                 }),
+                false,
             ),
         )?;
         if selected.is_some() {
@@ -890,3 +934,52 @@ pub(super) fn resolve_arc_bridges(
 
 #[cfg(test)]
 mod tests;
+
+/// The entities of `sketch` whose curve records belong to the owner of
+/// `profile` and carry a persistent identity above every identity that the
+/// member lists name. Curves with tail marker `1` are not later.
+fn later_curves(
+    stream: &str,
+    owner: u32,
+    profile: &DesignSketchProfileOperand,
+    curves: &[SketchCurveIdentity],
+    sketch: &Sketch,
+    entities: &[SketchEntity],
+) -> std::collections::HashSet<cadmpeg_ir::design::ids::SketchEntityId> {
+    let Some(regions) = profile
+        .planar_region_selection()
+        .and_then(crate::records::topology::sketch_profile::DesignSketchProfileRegionSelection::resolution_regions)
+    else {
+        return std::collections::HashSet::new();
+    };
+    let named = regions
+        .iter()
+        .flat_map(|region| &region.members)
+        .map(|member| u64::from(member.curve_primary_id.get()))
+        .collect::<std::collections::HashSet<_>>();
+    let Some(highest) = named.iter().copied().max() else {
+        return std::collections::HashSet::new();
+    };
+    let later = curves
+        .iter()
+        .filter(|curve| {
+            crate::ids::native_stream(&curve.id) == Some(stream)
+                && curve.owner_reference == Some(owner)
+                && curve.tail_marker != Some(1)
+                && curve.primary_id.get() > highest
+                && !named.contains(&curve.primary_id.get())
+        })
+        .map(|curve| curve.id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    entities
+        .iter()
+        .filter(|entity| entity.sketch == sketch.id)
+        .filter(|entity| {
+            entity
+                .native_ref
+                .as_deref()
+                .is_some_and(|native| later.contains(native))
+        })
+        .map(|entity| entity.id().clone())
+        .collect()
+}

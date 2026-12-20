@@ -247,6 +247,33 @@ fn dimensions_require_resolved_lengths_and_their_ir_domains() {
 }
 
 #[test]
+fn the_unstated_bend_control_belongs_to_save_version_twenty() {
+    let unstated = |fixture: &mut Fixture| {
+        fixture.edit(44, |kind| {
+            if let PmDcFeaturePropertyKind::SheetMetal {
+                definition: SheetMetalProperty::BendControl { value, state },
+            } = kind
+            {
+                *value = 0;
+                *state = None;
+            }
+        });
+    };
+    let mut fixture = Fixture::new();
+    unstated(&mut fixture);
+    assert!(!bend(&fixture.plate, &fixture.bend, |r| fixture.property(r)));
+    let slots = fixture
+        .bend
+        .properties
+        .references()
+        .iter()
+        .map(|r| r.index())
+        .collect::<Vec<_>>();
+    fixture.bend = crate::test_support::sheet_metal::feature_in_version(200, &slots, 20);
+    assert!(bend(&fixture.plate, &fixture.bend, |r| fixture.property(r)));
+}
+
+#[test]
 fn bend_state_and_repeated_operand_mismatches_stay_native() {
     let mut fixture = Fixture::new();
     fixture.edit(44, |kind| {

@@ -25,11 +25,18 @@ use crate::records::{Feature, FeatureSource};
 /// definition.
 pub(super) const BASE_BODY_CLASS: &str = "moBaseBody_c";
 
+/// The class of a planar surface, which makes the plane through its boundary.
+pub(super) const PLANAR_SURFACE_CLASS: &str = "moPlanarSurface_c";
+
+/// The class of a body split, which cuts bodies into pieces.
+pub(super) const BODY_SPLIT_CLASS: &str = "moSplit_c";
+
 /// The operation of `feature`, a node of `history` that is a feature.
 ///
 /// A family whose operands this unit does not read is `Unresolved`. Base
-/// bodies enter the stored-geometry projection as `Native`. A node of no
-/// established class is `Native`.
+/// bodies enter the stored-geometry projection as `Native`. A planar surface
+/// is a patch and a body split is a split. A node of no established class is
+/// `Native`.
 pub(super) fn operation(
     feature: &Feature,
     history: &[Feature],
@@ -42,8 +49,11 @@ pub(super) fn operation(
             source_settings: NativeOptions::new(),
         }));
     }
-    if feature.input_class.as_deref() == Some(BASE_BODY_CLASS) {
-        return native(feature);
+    match feature.input_class.as_deref() {
+        Some(BASE_BODY_CLASS) => return native(feature),
+        Some(PLANAR_SURFACE_CLASS) => return unresolved(OperationFamily::Patch),
+        Some(BODY_SPLIT_CLASS) => return unresolved(OperationFamily::Split),
+        _ => {}
     }
     if let Some(plane) = principal_plane_with_siblings(feature, history)
         .or_else(|| principal_plane_in_history(feature, by_source, history))
@@ -91,7 +101,7 @@ fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
 
 /// A construction with one `Whole` `Coincident` input on a principal entity
 /// of the definition, and no steps.
-fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
+pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
     let pick = Picked {
         target: PickTarget::Principal {
             entity,
