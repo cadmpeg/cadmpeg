@@ -194,6 +194,18 @@ class ContextTests(FixtureCase):
         self.assertTrue(preflight.is_test_path("crates/x/src/foo/foo_tests/parsing.rs"))
         self.assertFalse(preflight.is_test_path("crates/x/src/foo.rs"))
 
+    def test_rev_mismatch(self) -> None:
+        self.repo.commit({"a.txt": "a\n"})
+        self.repo.branch()
+        first = self.repo.commit({"a.txt": "b\n"})
+        second = self.repo.commit({"a.txt": "c\n"})
+        self.assertIsNone(self.repo.context().rev_mismatch())
+        self.assertIsNone(self.repo.context(rev="HEAD").rev_mismatch())
+        self.assertIsNone(self.repo.context(rev=second).rev_mismatch())
+        self.assertIn("differs from HEAD", self.repo.context(rev=first).rev_mismatch() or "")
+        self.repo.write({"a.txt": "dirty\n"})
+        self.assertIn("uncommitted changes", self.repo.context(rev="HEAD").rev_mismatch() or "")
+
 
 class PythonChildTests(FixtureCase):
     def test_python_children_run_under_the_current_interpreter(self) -> None:

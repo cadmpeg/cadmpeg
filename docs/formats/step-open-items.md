@@ -25,9 +25,9 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Known.** `step.md` §6 lists the supported schema identifiers through AP242
 Edition 3 (`{ 1 0 10303 442 4 1 4 }`).
-`crates/cadmpeg-codec-step/src/options.rs:61-71` defines `StepSchema` through
+`crates/cadmpeg-codec-step/src/options.rs:73-86` defines `StepSchema` through
 `Ap242Edition3` with no Edition 4 variant, and
-`crates/cadmpeg-codec-step/src/dialect.rs:247-256` maps the Edition 1
+`crates/cadmpeg-codec-step/src/dialect.rs:252-261` maps the Edition 1
 through 3 object identifiers and the ISO/TS 10303-442:2018 identifier
 (`442 2`, as Edition 2) to rows. An Edition 4 declaration
 (`{ 1 0 10303 442 7 1 4 }`) therefore classifies as `Unknown` and is read
@@ -90,6 +90,14 @@ emitted files without breaking a golden. The answer records which export
 branches lack a frozen witness and adds the missing goldens, or records the
 coverage boundary so a passing suite reads as a bounded proof.
 
+### ER-4065. Negative object identifier components in legacy `FILE_SCHEMA` declarations
+
+**Question.** What schema edition does a `FILE_SCHEMA` declaration identify when its object identifier contains `-1` (for example in `AUTOMOTIVE_DESIGN_CC1` or `AUTOMOTIVE_DESIGN_CC2`)?
+
+**Known.** `crates/cadmpeg-codec-step/src/parse.rs:829,2315` rejects out-of-range object identifier components such as `-1` with `metadata.schema-object-identifier-out-of-range` and does not admit the object identifier. When the schema name matches a declared AP214 alias, the document reads under `step:ap214`; otherwise it falls back to `step:unknown` with `source.dialect-unverified`.
+
+**Need.** Authoritative producer documentation or historical AP214 draft specifications that establish whether `-1` acts as a placeholder revision marker and whether any edition-specific entity vocabulary depends on it.
+
 ## 2. Geometry and curves
 
 ### GC-16. Invalid placement with a fabricated reference direction
@@ -103,7 +111,7 @@ transfer when its supplied `ref_direction` is parallel or anti-parallel to its
 reference direction that is parallel to the axis. `step.md` §8 instead defines
 a salvage rule: the decoder reports `geometry.placement-reference-inferred`,
 discards the supplied reference direction, and constructs the default
-orthogonal reference. `crates/cadmpeg-codec-step/src/reader/geometry.rs:777-814`
+orthogonal reference. `crates/cadmpeg-codec-step/src/reader/geometry.rs:920-948`
 implements that rule and inserts the resulting placement into the ordinary
 placement map. Geometry and transformations that reference it then consume the
 fabricated frame as their carrier.
@@ -121,7 +129,7 @@ consumer cannot mistake for the placement declared by the source.
 
 **Known.** A trim select can contain parameter values, Cartesian points, or
 both, and `master_representation` identifies the preferred representation.
-`crates/cadmpeg-codec-step/src/reader/geometry.rs:4133-4178` uses the requested
+`crates/cadmpeg-codec-step/src/reader/geometry.rs:4604-4653` uses the requested
 form when it is present. When it is absent, the decoder evaluates the other
 form and uses that result as the trim endpoint. It reports the substitution in
 a document warning, but the resulting neutral curve carries no per-curve
@@ -133,16 +141,32 @@ the other selector is authoritative in this malformed case. If it is a salvage
 result, its status must remain attached to the transferred curve and not only
 to a document warning.
 
+### GC-4065. Logical `UNKNOWN` periodicity on B-spline curves and surfaces
+
+**Question.** Should a `B_SPLINE_CURVE` or `B_SPLINE_SURFACE_WITH_KNOTS` whose `closed_curve`, `u_closed`, or `v_closed` flag is `.U.` (`UNKNOWN`) be treated as non-periodic, or should periodicity be inferred from the knot vector and end control points?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4995-5011` decodes logical `.U.` periodicity as non-periodic (`false`) and emits `step/decode.warning`.
+
+**Need.** Exports with `.U.` periodicity flags on geometrically closed periodic and non-periodic splines, compared in receiving CAD systems to establish whether receivers inspect geometry or default to non-periodic.
+
+### GC-4065A. Inner versus outer sheet selection on a spindle `TOROIDAL_SURFACE`
+
+**Question.** When a spindle `TOROIDAL_SURFACE` (minor radius greater than major radius) carries a face whose boundary geometry leaves the nearer sheet ambiguous, which sheet is authoritative?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/torus_sheet.rs:17-41` selects the nearer (inner) sheet and charges `geometry.torus-sheet-assumed` when the boundary does not distinguish the two sheets, and emits `geometry.torus-sheet-unresolved` when no sheet can be selected. `step.md` records the sheet-selection rule.
+
+**Need.** Saved spindle-torus faces on both inner and outer sheets from the same producer, comparing their boundary curves and face normals to confirm the disambiguation rule.
+
 ### GC-18. Edge vertex off its carrier without a specification rule
 
 **Question.** What does a vertex position state for a vertex off its edge's
 carrier?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:195-232` measures
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:193-315` measures
 each edge vertex against its circular carrier. When the miss exceeds the
 document accuracy, the decoder derives the arc parameter range from the
-carrier's closed form, transfers the vertex as authored, loosens the edge
-tolerance to cover the miss, and reports
+carrier's closed form, transfers the vertex as authored, sets the edge
+tolerance to `tolerance + worst` (line 300), and reports
 `geometry.edge-vertex-off-carrier`. Which value is authoritative, and whether
 the loosened tolerance counts as an edge-tolerance source, stays open.
 
@@ -164,26 +188,26 @@ or refuses the disagreeing edge.
 **Question.** Which channel gives the verification status of one admitted
 pcurve relation?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3109-3113`
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3823`
 records each admitted relation,
-`crates/cadmpeg-codec-step/src/reader/topology.rs:3518` attaches the collected
-relations to the committed body,
 `crates/cadmpeg-codec-step/src/reader/topology/admissions.rs:27-36` formats the
 one document warning that names the first 8
 (`PCURVE_UNPROVED_NOTE_EXEMPLARS`,
 `crates/cadmpeg-codec-step/src/reader/topology/admissions.rs:13`), and
-`crates/cadmpeg-codec-step/src/reader/topology.rs:710` reports it. That warning
-is the only record of admitted relations. The exactness map (`crates/cadmpeg-ir/src/annotations.rs:20-35`) is
-the per-entity trust channel, and it uses a globally unique entity identity as
-its key. A pcurve relation is a `PcurveUse` field of a `Coedge`
-(`crates/cadmpeg-ir/src/topology.rs:644-661`); the map keys entities, so one
+`crates/cadmpeg-codec-step/src/reader/topology.rs:912` reports it. That warning
+is the only record of admitted relations. The exactness map (`crates/cadmpeg-ir/src/annotations.rs:25-50`) is
+the per-entity trust channel, and it uses an `AnnotationKey` (top-level entity
+identity, or evaluation/process delta record identity) as its key. A pcurve
+relation is a `PcurveUse` field of a `Coedge`
+(`crates/cadmpeg-ir/src/topology.rs:1016`); the map keys entities, so one
 relation stays keyless. `Exactness`
-(`crates/cadmpeg-ir/src/provenance.rs:614-623`) holds `ByteExact`, `Derived`,
+(`crates/cadmpeg-ir/src/provenance.rs:427-437`) holds `ByteExact`, `Derived`,
 `Inferred`, and `Unknown`. An admitted relation transfers the source value as-is with its global
-invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-ir/src/draft.rs:403-411`)
-writes an entity value only. The STEP reader leaves exactness at default:
-`crates/cadmpeg-codec-step/src/reader/mod.rs:341` builds
-`SourceFidelity::default()`.
+invariant unproved; `Exactness` offers no transferred-unproved value. `ModelDraft::exactness` (`crates/cadmpeg-ir/src/draft.rs:502-509`)
+writes an entity value only. `crates/cadmpeg-codec-step/src/reader/mod.rs:610-618`
+builds `SourceFidelity::new(decode_digest)` and records `Exactness::Derived`
+for `csg.value.derived` entities only; admitted pcurve relations carry no
+exactness entry.
 
 **Need.** A consumer that repairs or reviews one coedge must know whether its
 pcurve relation holds an unproved invariant. The document warning gives a count
@@ -199,9 +223,9 @@ shell uses its edge more than twice?
 **Known.** `step.md` §8 states that recoverable non-manifold incidence remains
 attached and is reported; that rule covers the decode graph, not the emitted
 STEP text. The writer instead splits the edge:
-`crates/cadmpeg-codec-step/src/export.rs:2815-2864` assigns the coedges of an
+`crates/cadmpeg-codec-step/src/export/parallel.rs:2097-2145` assigns the coedges of an
 edge used more than twice to forward and reversed use pairs
-(`crates/cadmpeg-codec-step/src/export/non_manifold.rs:14-43`, in
+(`crates/cadmpeg-codec-step/src/export/non_manifold.rs:14-58`, in
 `radial_next` ring order when the ring walk visits exactly them, else in the
 given order) and writes each pair as its own `EDGE_CURVE`. This split, its
 pairing order, and the identity of the emitted copies are unspecified;
@@ -213,12 +237,28 @@ specifies the pairing and the copy identity as the exchange form for
 non-manifold edges, or records the split on each emitted copy so the exchange
 form stays traceable to its source edge.
 
+### TP-4065. Multiple non-seam pcurves associating one edge curve with one face surface
+
+**Question.** Which pcurve applies when a non-seam edge curve associates two or more pcurves with the same face surface?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3839` omits the pcurve and charges `topology.pcurve-association-ambiguous` because ISO 10303-42 provides no non-seam selector between multiple associated pcurves on the same surface. `step.md` records that the reader does not select by mapped comparison or source order.
+
+**Need.** A producer export containing a non-seam edge with multiple pcurves on one face surface, together with receiving-system behavior establishing which pcurve governs trimming or whether the ambiguity is invalid.
+
+### TP-4065A. Face declaring more than one `FACE_OUTER_BOUND` loop
+
+**Question.** Which bound loop is the outer boundary when a single face declares two or more `FACE_OUTER_BOUND` records?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3454-3467` keeps every bound loop in source order without outer/inner classification and charges `topology.face-multiple-outer-bounds`. `step.md` documents this rule.
+
+**Need.** Exports containing faces with multiple `FACE_OUTER_BOUND` loops opened in receiving CAD systems to determine whether receivers infer outer loops geometrically or treat all bounds as co-equal outer islands.
+
 ### TP-16. Wire-shell free vertices without an export carrier
 
 **Question.** Where does a wire-shell free vertex go when no STEP edge can
 carry it?
 
-**Known.** `crates/cadmpeg-codec-step/src/export.rs:2367-2377` reports
+**Known.** `crates/cadmpeg-codec-step/src/export.rs:3984-3993` reports
 `topology.wire-shell-free-vertices` for each free vertex of an emitted wire
 shell and writes only the shell's wire edges. `step.md` §8 gives the decode
 ownership of wire shells. The export rule for vertices outside every emitted
@@ -236,22 +276,23 @@ consumer knows the emitted shell is not the complete neutral shell.
 **Question.** Which channel reports a linear uncertainty measure that does not
 resolve, when the document projection transfers a value?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:3979-4047` counts
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4371-4489` counts
 each `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` measure that does not resolve. A
 measure does not resolve when its record is absent, when it holds no number,
 when it holds no unit reference, when its unit is not a length unit and not a
 plane-angle unit, or when its scaled value is not finite or is not more than
-zero. `crates/cadmpeg-codec-step/src/reader/geometry.rs:4064-4106` adds these
+zero. `linear_uncertainty` (`crates/cadmpeg-codec-step/src/reader/geometry.rs:4448-4489`) adds these
 counts across all contexts and gives `LinearUncertainty::Value`, `Empty`, or
 `Ambiguous`. Only `Empty` and `Ambiguous` keep the count.
-`crates/cadmpeg-codec-step/src/reader/geometry.rs:571-595` reports
+`crates/cadmpeg-codec-step/src/reader/geometry.rs:648-666` reports
 `geometry.uncertainty-length-unresolved` for `Empty`.
-`crates/cadmpeg-codec-step/src/reader/topology/tolerances.rs` reports
-`geometry.uncertainty-length-ambiguous` for `Ambiguous` when the count is
-positive, and names the count in the note. The `Value`
-arm writes `ir.tolerances.linear` and reports nothing. `step.md` §8 "CADIR decision:
-`Tolerances.linear` is the document projection of the" gives the same rule: it
-asks for a note only when no candidate resolves.
+`crates/cadmpeg-codec-step/src/reader/topology/tolerances.rs:210` reports
+`geometry.uncertainty-length-ambiguous` for `Ambiguous` when a value is not
+carried or the unresolved count is positive, and names the count in the note. The `Value`
+arm writes `ir.tolerances.linear` and reports nothing. `step.md` §8 "CADIR decision: `Tolerances.linear` is the document projection of the"
+states the same rule: it emits `geometry.uncertainty-length-unresolved` when no
+candidate resolves, and `geometry.uncertainty-length-ambiguous` when multiple
+distinct values exist and a value is not carried or a measure is unresolved.
 
 **Need.** A measure that does not resolve is a candidate that cannot compete.
 One distinct resolved value therefore does not show that the contexts agree. A
@@ -264,6 +305,14 @@ that a declared measure was dropped. The answer gives the count of measures that
 do not resolve to the transferred-value result, or gives the reason that a
 dropped measure needs no record.
 
+### UM-4065. Non-exact degree conversion factors on `CONVERSION_BASED_UNIT`
+
+**Question.** When a plane-angle `CONVERSION_BASED_UNIT` named degree states a conversion factor that differs from `π/180` beyond the relative tolerance, should a receiver honor the declared factor or normalize it to `π/180`?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/geometry.rs:4262-4283` replaces any degree factor differing from `π/180` by more than `DEGREE_FACTOR_RELATIVE_TOLERANCE` with `π/180` and charges `geometry.angle-unit-factor-corrected`. `step.md` records the `10⁻⁹` threshold.
+
+**Need.** Exports with truncated decimal degree factors compared in receiving CAD systems to establish whether receivers normalize degree units or evaluate angles with the literal stored factor.
+
 ## 7. Annotation, presentation, and tessellation
 
 ### AP-14. Override precedence for a complex styled item
@@ -275,13 +324,13 @@ dropped measure needs no record.
 relation: its style takes" gives the override precedence. In a complex instance,
 each simple record holds the attributes of its own entity type only.
 `OVER_RIDING_STYLED_ITEM` gives one attribute of its own, so its partial holds
-one parameter. `crates/cadmpeg-codec-step/src/reader/presentation.rs:982-996`
+one parameter. `crates/cadmpeg-codec-step/src/reader/presentation.rs:1111-1126`
 reads the target from position `len - 2` and the style set from position
 `len - 3` of that partial. Both positions are absent when the partial holds one
 parameter, and the `?` operator then gives `None` for the full function, so the
 `STYLED_ITEM` branch at
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:997-1010` does not run.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:231-244` collects only the
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1127-1139` does not run.
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:301-327` collects only the
 records that give parts, and then makes the set of overridden records from that
 collection. A complex `OVER_RIDING_STYLED_ITEM` is therefore absent from both
 sets: its style does not apply, its `over_ridden_style` is not marked, and the
@@ -309,10 +358,10 @@ that is finite and outside `0..=1`?
 **Known.** `step.md` §8 "CADIR decision: if a malformed rendering record contains
 multiple finite" makes more than one finite value a conflict that omits
 transparency and records `presentation.surface-transparency-conflict`.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1526-1549` admits
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1671-1698` admits
 values that `Fraction` accepts, so a value outside `0..=1` stays out of the
 candidates.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1551-1559` counts what
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1699-1708` counts what
 remains. A record with two finite values, of which one is outside the range,
 therefore keeps one candidate and applies it, and no conflict loss is reported. A
 record with one finite value outside the range keeps no candidate, so the
@@ -337,9 +386,10 @@ surface-side applicability. It defines no precedence between valid styles on
 opposite sides. `step.md` §8 instead defines a scalar projection that ranks
 `.BOTH.` before `.POSITIVE.` before `.NEGATIVE.` because one neutral surface
 color cannot express two sided appearances.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1562-1595` and
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1314-1322` define and
-apply that rank. A lower-ranked valid appearance remains in retained source data and
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1256` and
+`crates/cadmpeg-codec-step/src/reader/presentation.rs:1711-1740` define that
+rank, and `crates/cadmpeg-codec-step/src/reader/presentation.rs:1550-1615`
+applies it. A lower-ranked valid appearance remains in retained source data and
 appearance bindings, but the ordinary scalar surface color presents the
 higher-ranked branch as the surface appearance.
 
@@ -373,7 +423,7 @@ for this malformed case.
 **Question.** Which neutral layer member does the writer drop when no STEP
 record can carry it, and where is that decision recorded?
 
-**Known.** `crates/cadmpeg-codec-step/src/export.rs:1270-1297` maps each layer
+**Known.** `crates/cadmpeg-codec-step/src/export.rs:2204-2218` maps each layer
 item to writable STEP references. Items with no carrier increment an
 `unsupported` count; when that count is more than zero the writer reports
 `layer.item-without-carrier` with the layer name and the dropped count, and
@@ -408,3 +458,19 @@ items of its datum and reports `pmi.datum-feature-items-assumed`.
 with the datum feature linked to the face and once with only the datum linked,
 from the same system. Compare the usages and the callout associations of the
 two exports.
+
+### AP-4065. Presentation annotations with multiple unordered text or placement carriers
+
+**Question.** When a presentation annotation reaches multiple text carriers with no order, or multiple placement carriers with no unique placement, how should the annotation compose its text and select its frame?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/pmi/presentations.rs:280,708,729` charges `pmi.presentation-annotation-text-unordered` when multiple reachable text carriers lack ordering and `pmi.presentation-annotation-placement-ambiguous` when multiple reachable placement carriers lack uniqueness.
+
+**Need.** Exports of multi-line or multi-placement PMI annotations from systems that produce multiple reachable carriers, compared in receiving viewers to determine the composition order and active placement.
+
+### AP-4065A. Tessellation items without an owning decoded body
+
+**Question.** How should a receiver associate an AP242 tessellation item with a product or solid when its representation links to no decoded body?
+
+**Known.** `crates/cadmpeg-codec-step/src/reader/tessellation.rs:213` retains the mesh as detached and charges `tessellation.item-body-unresolved` when the tessellation item does not resolve to one decoded body.
+
+**Need.** AP242 exports containing both exact and tessellated representations where tessellation items lack a direct body link, inspected to identify the indirect association path used by receiving viewers.

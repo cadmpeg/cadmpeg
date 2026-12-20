@@ -3125,7 +3125,8 @@ ends before that trailer and the trailer supplies no scalar slot.
 The other explicit coordinates use the signed first-coordinate lane, except
 that in the legacy two-chart production a second-coordinate
 `4f <tail6>`, `50 <tail6>`, or `57 <tail6>` reconstructs `3f c1 <tail6>`,
-`3f c2 <tail6>`, or `3f ca <tail6>`. In a legacy two-chart production,
+`3f c2 <tail6>`, or `3f ca <tail6>`. Seven-byte DICT prefixes `4b..df` except
+`a4` use the DICT table of §2.3 in these scalar streams; a legacy two-chart production's
 `53 <tail6>` in the first chart's first coordinate reconstructs
 `3f c5 <tail6>`. In these bodies and in the legacy and
 angular two-chart productions, `41 <tail7>` gives `bf <tail7>`, and
@@ -3210,7 +3211,10 @@ surfaces are available, corresponding model-space points must agree. In the lega
 in the available face chart; that path supplies one-sided, non-authoritative
 endpoint evidence. An angular-selected frame whose legacy production decodes
 identical scalar slots retains that one-sided endpoint evidence when angular
-chart admission fails; its model constraints remain withheld. Two agreeing
+chart admission fails; its model constraints remain withheld. An
+angular-selected frame whose other stored face reference is zero likewise
+retains the complete path in its one available face chart as one-sided,
+non-authoritative endpoint evidence, with its model constraints withheld. Two agreeing
 complete paths supply authoritative endpoint evidence. A nonperiodic spline
 sample marginally outside its stored parameter interval is evaluated with the
 polynomial of the adjacent boundary knot span. It is not clamped or rejected.

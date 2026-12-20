@@ -137,6 +137,7 @@ base types are:
 
 | Type | Name | Effective fields in wire order |
 | ---: | --- | --- |
+| 10 | ASSEMBLY | the base fields with pointers `mesh` 1006 and `polyline` 1008 inserted after `point` and pointer `mesh_offset_data` 206 appended |
 | 12 | BODY | `highest_node_id` u32; pointers `attributes_features` 1019, `attribute_chains` 70, `surface` 1006, `curve` 1008, `point` 29, `mesh` 1006, `polyline` 1008, `key` 102; reals `res_size`, `res_linear`; pointers `ref_instance` 11, `next` 12, `previous` 12; byte `state`; pointer `owner` 1040; bytes `body_type`, `nom_geom_state`; pointers `shell` 13, `boundary_surface` 1006, `boundary_curve` 1008, `boundary_point` 29, `boundary_mesh` 1006, `boundary_polyline` 1008, `region` 19, `edge` 16, `vertex` 18; u32 `index_map_offset`; pointers `index_map` 82, `node_id_index_map` 82, `schema_embedding_map` 82, `child` 12; u32 `lowest_node_id`; pointer `mesh_offset_data` 206 |
 | 19 | REGION | the base fields, then pointer `owner` 12 |
 | 38 | INTERSECTION | the base fields, then pointer `intersection_data` 204 |

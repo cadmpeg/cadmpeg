@@ -161,7 +161,8 @@ class RemoteTags(unittest.TestCase):
 
             def git(*args: str, cwd: Path = work) -> str:
                 return subprocess.run(
-                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                    ["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                     "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
                     cwd=cwd, check=True, stdout=subprocess.PIPE, text=True,
                 ).stdout.strip()
 
