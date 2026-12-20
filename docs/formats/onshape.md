@@ -1469,8 +1469,10 @@ scope for it.
 ### Part Studio rollback evaluations
 
 For each captured rollback index before a decoded feature, the reader adds a
-`design.evaluations` state at the preceding timeline member, or at the timeline
-start for the first member. Each state uses an empty base and stores its own
+`design.evaluations` state after the last earlier feature that can change the
+state, or at the timeline start when no such feature precedes it. A rollback
+index whose position an earlier index already gave, or whose position is a
+current state of the Part Studio, adds no state. Each state uses an empty base and stores its own
 body membership and carrier records. An empty response gives a stored empty
 state. Evaluation ids use the Part Studio path and rollback index.
 

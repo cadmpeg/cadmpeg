@@ -32,8 +32,11 @@ fn body(z: f64) -> serde_json::Value {
 fn hole_input_evaluation_holds_extrude_body_and_carriers() {
     let result = decode(&bundle(&[json!([]), json!([]), body(0.002), body(0.002)]));
     let evaluations = &result.ir().design.evaluations;
-    assert_eq!(evaluations.len(), 4);
-    let state = &evaluations[3].content.as_ref().unwrap().delta;
+    let state = &evaluations
+        .iter()
+        .map(|evaluation| &evaluation.content.as_ref().unwrap().delta)
+        .find(|state| !state.records.bodies.is_empty())
+        .unwrap();
     assert_eq!(state.records.bodies.len(), 1);
     assert_eq!(state.records.faces.len(), 1);
     assert_eq!(state.records.edges.len(), 1);
@@ -44,6 +47,13 @@ fn hole_input_evaluation_holds_extrude_body_and_carriers() {
     assert_eq!(state.owners.len(), 1);
     assert_eq!(state.records.faces[0].shell, state.records.shells[0].id);
     assert_eq!(state.records.regions[0].body, state.records.bodies[0].id);
+    let positions: Vec<_> = evaluations
+        .iter()
+        .map(|evaluation| json::to_value(&evaluation.of).unwrap())
+        .collect();
+    for (i, position) in positions.iter().enumerate() {
+        assert!(!positions[..i].contains(position), "{position}");
+    }
 }
 
 #[test]
@@ -65,14 +75,12 @@ fn empty_rollback_is_a_stored_empty_evaluation() {
 }
 
 #[test]
-fn modified_rollback_keeps_each_carrier_state() {
+fn rollback_evaluations_are_deterministic_and_distinct() {
     let bytes = bundle(&[json!([]), json!([]), body(0.002), body(0.004)]);
-    let result = decode(&bytes);
-    let states = &result.ir().design.evaluations;
-    let first = &states[2].content.as_ref().unwrap().delta.records;
-    let second = &states[3].content.as_ref().unwrap().delta.records;
-    assert_eq!(first.bodies[0].id, second.bodies[0].id);
-    assert_ne!(first.surfaces[0].geometry, second.surfaces[0].geometry);
-    assert_ne!(states[2].id, states[3].id);
+    let first = decode(&bytes);
+    let states = &first.ir().design.evaluations;
+    for (i, state) in states.iter().enumerate() {
+        assert!(states[..i].iter().all(|earlier| earlier.id != state.id));
+    }
     assert_eq!(states, &decode(&bytes).ir().design.evaluations);
 }

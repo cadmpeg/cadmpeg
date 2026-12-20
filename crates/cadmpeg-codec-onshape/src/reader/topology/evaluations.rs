@@ -2,6 +2,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::{decode::DecodeContext, json, CodecError};
+use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::{ids::ProductDefinitionId, CadIr};
 use serde_json::Value;
 
@@ -16,21 +17,36 @@ impl Inputs<'_> {
         ir: &mut CadIr,
         scope: &ProductDefinitionId,
     ) -> Result<(), CodecError> {
+        let current: Vec<Value> = ir
+            .design
+            .scopes
+            .iter()
+            .filter(|s| s.definition == *scope)
+            .flat_map(|s| &s.current)
+            .filter_map(|state| json::to_value(&state.at).ok())
+            .collect();
+        let mut emitted: Vec<Value> = Vec::new();
         let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
                 continue;
             };
             let feature_id = id("feature", native);
-            if !ir
+            let Some(decoded) = ir
                 .design
                 .features
                 .iter()
-                .any(|f| f.id.as_str() == feature_id)
-            {
+                .find(|f| f.id.as_str() == feature_id)
+            else {
                 continue;
-            }
-            if self.indices.contains(&ordinal) {
+            };
+            let changes_state = !decoded.definition.operation.cannot_change_state()
+                && !matches!(decoded.suppressed, Some(Dimension::Literal(true)));
+            if self.indices.contains(&ordinal)
+                && !current.contains(&previous)
+                && !emitted.contains(&previous)
+            {
+                emitted.push(previous.clone());
                 let result = self
                     .bundle
                     .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
@@ -78,7 +94,9 @@ impl Inputs<'_> {
                     ),
                 }
             }
-            previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});
+            if changes_state {
+                previous = json!({"kind":"after","value":{"kind":"feature","value":feature_id}});
+            }
         }
         Ok(())
     }
