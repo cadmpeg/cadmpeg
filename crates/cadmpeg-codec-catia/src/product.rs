@@ -2,7 +2,8 @@
 //! Framed product structure: the root product and the instances it places.
 //!
 //! The pool is the largest `7C02` frame of `docs/formats/catia.md` §7.2.
-//! Placement bytes in that pool are not read.
+//! A placement is the matrix of the one position object whose class-tail link
+//! occurs in exactly one instance object's definition suffix.
 
 use std::collections::BTreeMap;
 
@@ -14,6 +15,7 @@ use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
+use cadmpeg_ir::transform::Transform;
 
 use crate::container::{ExternalReference, V5DocumentKind};
 use crate::loss::CatiaLossCode;
@@ -95,18 +97,19 @@ pub(crate) enum ProductAdmission {
     Unread,
     /// A root name, instances, or both were transferred.
     Transferred {
-        /// At least one instance was emitted, so its placement is withheld.
+        /// At least one emitted instance has no proven placement.
         placed: bool,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Instance {
     name: String,
     part_number: String,
+    transform: Option<Transform>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Structure {
     root_name: Option<String>,
     instances: Vec<Instance>,
@@ -149,7 +152,7 @@ pub(crate) fn admission(kind: V5DocumentKind, data: &[u8]) -> ProductAdmission {
     }
     match read(data) {
         Some(structure) => ProductAdmission::Transferred {
-            placed: !structure.instances.is_empty(),
+            placed: placements_withheld(&structure),
         },
         None => ProductAdmission::Unread,
     }
@@ -179,16 +182,24 @@ pub(crate) fn apply(
     }
     emit(ctx, ir, &structure, references)?;
     Ok(ProductAdmission::Transferred {
-        placed: !structure.instances.is_empty(),
+        placed: placements_withheld(&structure),
     })
+}
+
+fn placements_withheld(structure: &Structure) -> bool {
+    structure
+        .instances
+        .iter()
+        .any(|instance| instance.transform.is_none())
 }
 
 fn read(data: &[u8]) -> Option<Structure> {
     let items = structure_items(data)?;
-    let (root_name, instances) = pair(&items);
+    let (root_name, mut instances) = pair(&items);
     if root_name.is_none() && instances.is_empty() {
         return None;
     }
+    attach_placements(data, &items, &mut instances);
     Some(Structure {
         root_name,
         instances,
@@ -405,6 +416,7 @@ fn push_instance(instances: &mut Vec<Instance>, name: &str, part_number: &str) {
     instances.push(Instance {
         name: name.to_owned(),
         part_number,
+        transform: None,
     });
 }
 
@@ -446,7 +458,7 @@ fn emit(
             &cadmpeg_ir::identity_namespace!("catia", "product", "occurrence"),
             ordinal,
         );
-        let mut occurrence = Occurrence::new(id.clone(), prototype, None);
+        let mut occurrence = Occurrence::new(id.clone(), prototype, instance.transform);
         occurrence.name = Some(instance.name.clone());
         ir.model.occurrences.push(occurrence);
         occurrence_ids.push(id);
@@ -600,6 +612,338 @@ fn known_filename(name: &str) -> Option<&str> {
         .iter()
         .any(|extension| lower.ends_with(extension))
         .then_some(name)
+}
+
+/// Copy a proven position matrix onto the one occurrence that names its instance.
+fn attach_placements(data: &[u8], items: &[Item], instances: &mut [Instance]) {
+    if instances.is_empty() {
+        return;
+    }
+    let Some(name_ord) = items
+        .iter()
+        .position(|item| item_text(item) == Some("_InstanceName"))
+    else {
+        return;
+    };
+    let Some(position_ord) = items
+        .iter()
+        .position(|item| item_text(item) == Some("_Position"))
+    else {
+        return;
+    };
+    let mut owners: Vec<(String, Vec<u32>)> = Vec::new();
+    let mut positions: Vec<(u32, Transform)> = Vec::new();
+    let mut at = 0;
+    while at + 6 < data.len() {
+        let Some(frame) = product_frame(data, at) else {
+            at += 1;
+            continue;
+        };
+        if let Some(name) = instance_name(frame.value, items, name_ord) {
+            if instances.iter().any(|instance| instance.name == name) {
+                owners.push((name, wide_refs(frame.suffix)));
+            }
+        }
+        if let Some(link) = position_link(frame.suffix) {
+            if let Some(transform) = position_transform(frame.value, position_ord) {
+                positions.push((link, transform));
+            }
+        }
+        at = frame.end;
+    }
+    let mut placed: BTreeMap<String, Option<Transform>> = BTreeMap::new();
+    let mut links: BTreeMap<u32, Vec<Transform>> = BTreeMap::new();
+    for (link, transform) in positions {
+        links.entry(link).or_default().push(transform);
+    }
+    for (link, transforms) in links {
+        let [transform] = transforms.as_slice() else {
+            continue;
+        };
+        let mut names = Vec::new();
+        for (name, refs) in &owners {
+            if refs.contains(&link) {
+                names.push(name.clone());
+            }
+        }
+        let [name] = names.as_slice() else {
+            continue;
+        };
+        placed
+            .entry(name.clone())
+            .and_modify(|slot| *slot = None)
+            .or_insert(Some(*transform));
+    }
+    let unique: Vec<usize> = instances
+        .iter()
+        .enumerate()
+        .filter(|(_, instance)| {
+            instances
+                .iter()
+                .filter(|other| other.name == instance.name)
+                .count()
+                == 1
+        })
+        .map(|(index, _)| index)
+        .collect();
+    for index in unique {
+        if let Some(Some(transform)) = placed.get(&instances[index].name) {
+            instances[index].transform = Some(*transform);
+        }
+    }
+}
+
+struct ProductFrame<'a> {
+    end: usize,
+    suffix: &'a [u8],
+    value: &'a [u8],
+}
+
+/// One length-closed nested `7C05` record. The suffix is empty when it has no `EA` identity.
+fn product_frame(data: &[u8], pos: usize) -> Option<ProductFrame<'_>> {
+    if data.get(pos..pos + 2) != Some(&[0x7c, 0x05]) {
+        return None;
+    }
+    let total = usize::try_from(View::u32_le_at(data, pos + 2)?).ok()?;
+    let end = pos.checked_add(total)?;
+    if total < 19 || end > data.len() || data.get(pos + 6).is_some_and(|lead| *lead > 0x02) {
+        return None;
+    }
+    if data.get(pos + 7..pos + 9) != Some(&[0x7c, 0x06]) {
+        return None;
+    }
+    let definition_len = usize::try_from(View::u32_le_at(data, pos + 9)?).ok()?;
+    let definition_end = pos.checked_add(7)?.checked_add(definition_len)?;
+    if definition_len < 11 || definition_end > end {
+        return None;
+    }
+    if data.get(definition_end..definition_end + 2) != Some(&[0x7c, 0x07]) {
+        return None;
+    }
+    let value_len = usize::try_from(View::u32_le_at(data, definition_end + 2)?).ok()?;
+    let value_end = definition_end.checked_add(value_len)?;
+    if value_len < 6 || value_end > end {
+        return None;
+    }
+    let definition = data.get(pos + 13..definition_end)?;
+    let value = data.get(definition_end + 6..value_end)?;
+    Some(ProductFrame {
+        end,
+        suffix: definition_suffix(definition).unwrap_or(&[]),
+        value,
+    })
+}
+
+fn definition_suffix(definition: &[u8]) -> Option<&[u8]> {
+    let mut at = 0;
+    while at < definition.len() {
+        match definition[at] {
+            0xfe if definition.get(at + 1) == Some(&0xf6) && at + 18 <= definition.len() => {
+                at += 18;
+            }
+            0x32 if at + 5 <= definition.len() => at += 5,
+            0xea if at + 5 <= definition.len() => {
+                let id = View::u32_le_at(definition, at + 1)?;
+                if id != 0 {
+                    return Some(&definition[at + 5..]);
+                }
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    None
+}
+
+/// Wide references in a definition suffix. An `FE F6` field is eighteen bytes.
+fn wide_refs(suffix: &[u8]) -> Vec<u32> {
+    let mut refs = Vec::new();
+    let mut at = 0;
+    while at < suffix.len() {
+        if suffix[at] == 0xfe && suffix.get(at + 1) == Some(&0xf6) && at + 18 <= suffix.len() {
+            at += 18;
+            continue;
+        }
+        if suffix[at] == 0x80 && at + 5 <= suffix.len() {
+            if let Some(link) = View::u32_le_at(suffix, at + 1) {
+                refs.push(link);
+            }
+            at += 5;
+            continue;
+        }
+        at += 1;
+    }
+    refs
+}
+
+/// Class tail of a position object: `80 <link> 02 FD 83` or `<prefix> 80 <link> 03 83`.
+fn position_link(suffix: &[u8]) -> Option<u32> {
+    let n = suffix.len();
+    if n >= 8
+        && suffix[n - 1] == 0x83
+        && suffix[n - 8] == 0x80
+        && suffix[n - 3] == 0x02
+        && suffix[n - 2] == 0xfd
+    {
+        return View::u32_le_at(suffix, n - 7);
+    }
+    if n >= 8 && suffix[n - 1] == 0x83 && suffix[n - 7] == 0x80 && suffix[n - 2] == 0x03 {
+        return View::u32_le_at(suffix, n - 6);
+    }
+    None
+}
+
+fn instance_name(value: &[u8], items: &[Item], name_ord: usize) -> Option<String> {
+    for (ordinal, raw) in attribute_chunks(value) {
+        if ordinal != name_ord {
+            continue;
+        }
+        let Some(at) = raw.windows(2).position(|mark| mark == [0xe8, 0xc0]) else {
+            continue;
+        };
+        if raw.get(at + 3) != Some(&0x37) || at + 4 >= raw.len() {
+            continue;
+        }
+        if at + 5 < raw.len() && raw[at + 5] != 0xfe {
+            continue;
+        }
+        let Some(selector) = raw.get(at + 4).copied() else {
+            continue;
+        };
+        if selector < 0x34 {
+            continue;
+        }
+        let Some(text) = items.get(usize::from(selector - 0x34)).and_then(item_text) else {
+            continue;
+        };
+        if let Some(name) = stated_text(text) {
+            if !is_token(name) && !is_class(name) && !is_constraint(name) {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    None
+}
+
+fn position_transform(value: &[u8], position_ord: usize) -> Option<Transform> {
+    for (ordinal, raw) in attribute_chunks(value) {
+        if ordinal != position_ord {
+            continue;
+        }
+        let Some(at) = raw.windows(2).position(|mark| mark == [0x8d, 0x81]) else {
+            continue;
+        };
+        let Some((coefficients, next)) = read_coefficients(raw, at + 2) else {
+            continue;
+        };
+        if next != raw.len() {
+            continue;
+        }
+        if let Some(transform) = rigid_transform(&coefficients) {
+            return Some(transform);
+        }
+    }
+    None
+}
+
+fn attribute_chunks(value: &[u8]) -> Vec<(usize, &[u8])> {
+    let mut chunks = Vec::new();
+    let mut at = 0;
+    while at < value.len() {
+        if value[at] == 0xfe {
+            at += 1;
+            continue;
+        }
+        let Some((ordinal, next)) = attribute_id(value, at) else {
+            break;
+        };
+        let mut cursor = next;
+        while cursor < value.len() {
+            if value[cursor] == 0xe6 && cursor + 9 <= value.len() {
+                cursor += 9;
+                continue;
+            }
+            if value[cursor] == 0xfe {
+                chunks.push((ordinal, &value[next..cursor]));
+                at = cursor + 1;
+                break;
+            }
+            cursor += 1;
+        }
+        if cursor >= value.len() {
+            chunks.push((ordinal, &value[next..]));
+            break;
+        }
+    }
+    chunks
+}
+
+fn attribute_id(value: &[u8], at: usize) -> Option<(usize, usize)> {
+    if value.get(at) == Some(&0x32) && at + 5 <= value.len() {
+        let ordinal = usize::try_from(View::u32_le_at(value, at + 1)?).ok()?;
+        return Some((ordinal, at + 5));
+    }
+    let byte = *value.get(at)?;
+    if byte < 0x34 {
+        return None;
+    }
+    Some((usize::from(byte - 0x34), at + 1))
+}
+
+fn read_coefficients(data: &[u8], mut at: usize) -> Option<([f64; 12], usize)> {
+    let mut coefficients = [0.0; 12];
+    for coefficient in &mut coefficients {
+        match *data.get(at)? {
+            0xe8 => {
+                *coefficient = 0.0;
+                at += 1;
+            }
+            0xe7 => {
+                *coefficient = 1.0;
+                at += 1;
+            }
+            0xe9 => {
+                *coefficient = -1.0;
+                at += 1;
+            }
+            0xe6 => {
+                let mut bits = [0; 8];
+                bits.copy_from_slice(data.get(at + 1..at + 9)?);
+                let value = f64::from_le_bytes(bits);
+                if !value.is_finite() {
+                    return None;
+                }
+                *coefficient = value;
+                at += 9;
+            }
+            _ => return None,
+        }
+    }
+    Some((coefficients, at))
+}
+
+fn rigid_transform(coefficients: &[f64; 12]) -> Option<Transform> {
+    let transform = Transform::affine([
+        [
+            coefficients[0],
+            coefficients[1],
+            coefficients[2],
+            coefficients[9],
+        ],
+        [
+            coefficients[3],
+            coefficients[4],
+            coefficients[5],
+            coefficients[10],
+        ],
+        [
+            coefficients[6],
+            coefficients[7],
+            coefficients[8],
+            coefficients[11],
+        ],
+    ])?;
+    transform.is_proper_rigid().then_some(transform)
 }
 
 #[cfg(test)]
