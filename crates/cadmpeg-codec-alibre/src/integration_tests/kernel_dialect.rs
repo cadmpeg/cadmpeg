@@ -53,12 +53,10 @@ const SAVE_FORMAT_33_PARTS: [&str; 28] = [
 ];
 
 /// Parts whose surface records the decoder keeps verbatim, with the count of
-/// those records. The loft has four skinned side faces. The revolved
-/// variable-radius fillet has one surface-to-surface blend face. Both are
-/// reported, and neither has a model-space reading in this decode of the
-/// record itself.
-const RETAINED_SURFACE_RECORDS: [(&str, usize); 2] =
-    [("loft.AD_PRT", 4), ("varfillet_revolve.AD_PRT", 1)];
+/// those records. The revolved variable-radius fillet has one
+/// surface-to-surface blend face. It is reported, and it has no model-space
+/// reading in this decode of the record itself.
+const RETAINED_SURFACE_RECORDS: [(&str, usize); 1] = [("varfillet_revolve.AD_PRT", 1)];
 
 /// Assemblies of the corpus. Their components are the parts above.
 const ASSEMBLIES: [&str; 16] = [
