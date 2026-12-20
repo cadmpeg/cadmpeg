@@ -512,7 +512,7 @@ projection.
 - the layout of the other variable-blend subtypes, slice curve types, radius laws, and cross-sections with serializer revision `0`
 - whether a side curve or side pcurve changes the side layout
 
-**Known.** `asm.md` §6.3 "**Variable blend with revision `0`.**" gives the one layout. `corpus/alibre/varfillet_revolve.AD_PRT` stores the integer `58` and the double `-1.0`, a `straight` slice, a single `two_ends` law, and a circular cross-section. The reader leaves every other shape undecoded.
+**Known.** `asm.md` §6.3 "**Variable blend with revision `0`.**" gives the one layout. A save-format 3300 record of this form stores the integer `58` and the double `-1.0`, a `straight` slice, a single `two_ends` law, and a circular cross-section. The reader leaves every other shape undecoded.
 
 **Need.** A revision-`0` record with a curved edge, a multiple-edge chain, or a law other than `two_ends` shows the other shapes. **Settling specimen:** an Alibre part with a variable fillet on a circular edge.
 
@@ -520,6 +520,6 @@ projection.
 
 **Question.** What do the two doubles after the parameter curves and the double in the extension slot of a `surfintcur` record hold?
 
-**Known.** `corpus/alibre/varfillet_revolve.AD_PRT` stores a cache-first context tail with two doubles, the two optional solved-curve interval endpoints, three counted discontinuity arrays, and a double in place of the extension integer. All three doubles are `-1.0`. The shared context parse refuses this shape, so the curve transfers its solved cache with no construction. The spring curves of the same file are ALB-23 in `alibre-open-items.md`.
+**Known.** A save-format 3300 `surfintcur` record stores a cache-first context tail with two doubles, the two optional solved-curve interval endpoints, three counted discontinuity arrays, and a double in place of the extension integer. All three doubles are `-1.0`. The shared context parse refuses this shape, so the curve transfers its solved cache with no construction.
 
 **Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.
