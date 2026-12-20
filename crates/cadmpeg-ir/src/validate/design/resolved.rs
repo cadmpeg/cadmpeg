@@ -423,17 +423,11 @@ pub(super) fn check_resolved_states(
         let wave_size = workers.checked_mul(4).unwrap_or(workers);
         for wave_start in (0..bottoms.len()).step_by(wave_size) {
             let wave_end = (wave_start + wave_size).min(bottoms.len());
-            let wave_len = wave_end - wave_start;
-            let mut dispatch: Vec<(usize, usize)> = (wave_start..wave_end)
-                .map(|idx| (idx - wave_start, idx))
-                .collect();
-            if dispatch.len() < 2 {
+            let wave: Vec<usize> = (wave_start..wave_end).collect();
+            if wave.len() < 2 {
                 break;
             }
-            dispatch.sort_unstable_by(|&(sa, ia), &(sb, ib)| {
-                weights[ib].cmp(&weights[ia]).then_with(|| sa.cmp(&sb))
-            });
-            let forks = ctx.fork_each(workers, &dispatch, |fork_ctx, &(_, idx)| {
+            let forks = ctx.fork_each(workers, &wave, |fork_ctx, &idx| {
                 let weight = weights[idx];
                 let run = || {
                     let (below, roots) = &bottoms[idx];
@@ -482,17 +476,8 @@ pub(super) fn check_resolved_states(
                 }
                 run()
             });
-            let mut ordered: Vec<Option<_>> =
-                std::iter::repeat_with(|| None).take(wave_len).collect();
-            for (&(slot, _), fork) in dispatch.iter().zip(forks) {
-                ordered[slot] = Some(fork);
-            }
-            let mut wave_refused = false;
-            for slot in ordered {
-                let Some(fork) = slot else {
-                    wave_refused = true;
-                    break;
-                };
+            let mut wave_refused = forks.len() < wave.len();
+            for fork in forks {
                 if !ctx.commit_fork(&fork) {
                     wave_refused = true;
                     break;
