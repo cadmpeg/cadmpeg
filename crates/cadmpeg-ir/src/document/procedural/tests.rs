@@ -86,7 +86,7 @@ fn indexed_curve_batch_preserves_single_attachment_rejections() {
                     cache: None,
                 };
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         let before = geometry.clone();
         let mut scanned = geometry.clone();

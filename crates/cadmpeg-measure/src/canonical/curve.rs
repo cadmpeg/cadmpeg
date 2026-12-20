@@ -46,7 +46,7 @@ pub(crate) enum CurveShape {
 }
 
 /// A curve carrier in model space.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub(crate) struct CurveChart<'ir> {
     pub(crate) curve: &'ir Curve,
     pub(crate) kind: CurveKind,
@@ -55,6 +55,24 @@ pub(crate) struct CurveChart<'ir> {
     pub(crate) placement: Placement,
     pub(crate) shape: CurveShape,
     nurbs: Option<&'ir cadmpeg_ir::geometry::nurbs::NurbsCurve>,
+    span_power: Option<std::sync::Mutex<Option<super::column::CurveSpanPower>>>,
+}
+
+impl Clone for CurveChart<'_> {
+    fn clone(&self) -> Self {
+        Self {
+            curve: self.curve,
+            kind: self.kind,
+            body: self.body,
+            placement: self.placement,
+            shape: self.shape.clone(),
+            nurbs: self.nurbs,
+            span_power: self
+                .nurbs
+                .filter(|n| (1..=3).contains(&n.degree()))
+                .map(|_| std::sync::Mutex::new(None)),
+        }
+    }
 }
 
 /// The leaf of a curve's placement chain and the chain's composed placement.
@@ -122,6 +140,9 @@ impl<'ir> CurveChart<'ir> {
                 )
             }
         };
+        let span_power = nurbs
+            .filter(|n| (1..=3).contains(&n.degree()))
+            .map(|_| std::sync::Mutex::new(None));
         Ok(Self {
             curve,
             kind,
@@ -129,6 +150,7 @@ impl<'ir> CurveChart<'ir> {
             placement,
             shape,
             nurbs,
+            span_power,
         })
     }
 
@@ -372,11 +394,12 @@ impl<'ir> CurveChart<'ir> {
                 if let Some(nurbs) = self.nurbs {
                     let before = eval.work.slice().consumed();
                     if let Some((point, tangent)) =
-                        super::column::nurbs_curve_point_and_tangent_fast(
+                        super::column::nurbs_curve_point_and_tangent_cached(
                             eval,
                             nurbs,
                             t,
                             self.placement,
+                            self.span_power.as_ref(),
                         )?
                     {
                         let units = eval.consumed_since(before)?;
@@ -413,11 +436,12 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Degenerate { point } => Ok(*point),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    if let Some((point, _)) = super::column::nurbs_curve_point_and_tangent_fast(
+                    if let Some((point, _)) = super::column::nurbs_curve_point_and_tangent_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
+                        self.span_power.as_ref(),
                     )? {
                         return Ok(point);
                     }
@@ -460,11 +484,12 @@ impl<'ir> CurveChart<'ir> {
             CurveShape::Degenerate { .. } => Ok(Vector3::new(0.0, 0.0, 0.0)),
             CurveShape::Evaluated => {
                 if let Some(nurbs) = self.nurbs {
-                    if let Some((_, tangent)) = super::column::nurbs_curve_point_and_tangent_fast(
+                    if let Some((_, tangent)) = super::column::nurbs_curve_point_and_tangent_cached(
                         eval,
                         nurbs,
                         t,
                         self.placement,
+                        self.span_power.as_ref(),
                     )? {
                         return Ok(tangent);
                     }

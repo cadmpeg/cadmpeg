@@ -107,7 +107,7 @@ fn work_plane_validator_rejects_modern_controls_that_do_not_bind_the_retained_fr
                     1 => unbound.fields.use_u_direction.as_mut().unwrap().value = 2,
                     2 => unbound.fields.z_flip.value = 1,
                     3 => unbound.fields.axis_flipped.as_mut().unwrap().value = 1,
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 }
                 let native = crate::native::F3dNative {
                     design_placement_constructions: vec![unbound],

@@ -25,7 +25,6 @@ mod tests {
     use cadmpeg_core::decode::{DecodeDemand, DecodeDepth, NativeDemand, Product};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::codec::write::target::TargetRequest;
-    use cadmpeg_ir::codec::FormatId;
 
     use super::build_encoder;
     use crate::Format;
@@ -45,7 +44,7 @@ mod tests {
             if targets.is_empty() {
                 assert_eq!(
                     encoder.id(),
-                    FormatId::new("cadir"),
+                    cadmpeg_ir::format_id!("cadir"),
                     "{}: only the neutral encoder may have no synthesis catalog",
                     encoder.id()
                 );

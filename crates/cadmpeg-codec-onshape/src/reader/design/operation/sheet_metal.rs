@@ -393,7 +393,7 @@ fn hem_form(source: &Source<'_>, shared: Option<&Source<'_>>) -> Reading<HemForm
 mod hem_tests {
     use super::{hem_form, HemForm, Source};
     use crate::reader::{history::History, parameter_usage::ParameterUsage};
-    use serde_json::json;
+    use cadmpeg_core::json;
 
     #[test]
     fn explicit_hem_forms() {
@@ -605,7 +605,7 @@ mod shared_tests {
         FiniteReal, HemForm, Length, NonNegativeLength, PositiveLength, Source,
     };
     use crate::reader::{history::History, parameter_usage::ParameterUsage};
-    use serde_json::json;
+    use cadmpeg_core::json;
 
     #[test]
     fn shared_rule_and_minimal_hem_gaps() {

@@ -239,3 +239,35 @@ fn snapshot_sketch_plane_omitting_a_coordinate_without_legacy_plane_reads_it_as_
                 && message.ends_with("subject: side-sketch")
         ));
 }
+
+#[test]
+fn snapshot_sketch_plane_in_metres_and_as_a_matrix_place_the_face_sketch() {
+    let bundle = super::projection::face_sketch_bundle([0.0, 0.0, 1.0], true);
+    let planes = [
+        json!({"origin":{"x":0.04,"y":0.07,"z":0.005},"normal":{"x":0.0,"y":0.0,"z":1.0},"x":{"x":0.0,"y":1.0,"z":0.0}}),
+        json!({"featureId":"side-sketch","sketchMatrix":[
+            0.0, -1.0, 0.0, 0.04, 1.0, 0.0, 0.0, 0.07, 0.0, 0.0, 1.0, 0.005, 0.0, 0.0, 0.0, 1.0
+        ]}),
+    ];
+    for plane in planes {
+        let result = decode(&with_snapshot(&bundle, plane_snapshot(&plane)));
+        let output = wire(&result);
+        let sketch = output["design"]["sketches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|sketch| sketch["id"].as_str().unwrap().contains("side-sketch"))
+            .unwrap();
+        let resolved = &sketch["plane"]["resolved"];
+        for (key, expected) in [("x", 40.0), ("y", 70.0), ("z", 5.0)] {
+            assert!(
+                (resolved["origin"][key].as_f64().unwrap() - expected).abs() < 1e-9,
+                "{plane}: {resolved}"
+            );
+        }
+        assert!(
+            charged(&result, OnshapeLossCode::SnapshotUnreadable).is_empty(),
+            "{plane}"
+        );
+    }
+}

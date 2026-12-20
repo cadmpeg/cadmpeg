@@ -196,7 +196,7 @@ fn removed_added_renamed_and_reidentified_properties_are_charged() {
                 .model
                 .attributes
                 .push(current.model.attributes[0].clone()),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(!charged(&current, &original).is_empty(), "{mutation}");
     }

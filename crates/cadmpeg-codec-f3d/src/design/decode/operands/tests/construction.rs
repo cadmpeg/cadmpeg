@@ -976,7 +976,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                 }])
                 .unwrap();
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         invalid_groups.push(vec![tool, split_target_group.clone()]);
     }
@@ -999,7 +999,7 @@ fn construction_operand_groups_have_exact_counted_and_direct_frames() {
                     }])
                     .unwrap();
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         invalid_groups.push(vec![split_tool_group.clone(), target]);
     }

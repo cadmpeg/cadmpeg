@@ -117,7 +117,7 @@ fn registration_rejects_wrong_family_version_membership_and_physical_offsets() {
                     }
                 }
                 8 => meta.types[index].version = if index == 0 { 2 } else { 1 },
-                _ => unreachable!(),
+                _ => panic!("unexpected branch"),
             }
             assert!(!Registry::new(Arc::new(meta)).supports(&path));
         }
@@ -187,7 +187,7 @@ fn nonconsecutive_transform_requires_typed_membership_and_the_next_active_primar
                     bulk_offset: 18,
                 },
             ),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(!Registry::new(Arc::new(invalid)).supports_transform(&transform));
     }

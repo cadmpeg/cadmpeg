@@ -263,7 +263,7 @@ pub(crate) fn loopless_nodes(kind: u16) -> Vec<(u16, u16, Vec<F>)> {
             V([1.0, 0.0, 0.0]),
         ]),
         50 => surface.extend([V([0.0; 3]), V([0.0, 0.0, 1.0]), V([1.0, 0.0, 0.0])]),
-        _ => unreachable!(),
+        _ => panic!("unexpected branch"),
     }
     #[rustfmt::skip]
     let nodes = vec![

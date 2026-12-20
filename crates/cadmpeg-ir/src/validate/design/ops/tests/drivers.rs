@@ -34,7 +34,7 @@ fn a_member_of_a_pattern_has_no_driver() {
     let mut ir = fixture::document();
     let FeatureOperation::Pattern(mut pattern) = pattern_of("fillet", linear(None, 3), Vec::new())
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     pattern.instances = PatternInstances::Members(vec![PatternMember {
         index: InstanceIndex(vec![1]),

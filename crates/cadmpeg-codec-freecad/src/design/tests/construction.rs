@@ -1794,7 +1794,7 @@ fn distinguishes_absent_and_malformed_shell_and_surface_selectors() {
                     0
                 );
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(non_placement_losses(result.report()).is_empty());
 

@@ -39,7 +39,7 @@ fn face_offset_moves_along_signed_normal() {
             .definition
             .operation;
         let FeatureOperation::Offset(offset) = operation else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let Some(Dimension::Literal(distance)) = &offset.sets[0].distance else {
             panic!("literal offset")

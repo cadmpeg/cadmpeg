@@ -2662,7 +2662,7 @@ mod tests {
                         (u16::try_from(index).expect("fixture value fits u16")).to_le_bytes(),
                     ),
                     4 => bytes.extend(index.to_le_bytes()),
-                    _ => unreachable!(),
+                    _ => panic!("unexpected branch"),
                 }
             }
             {

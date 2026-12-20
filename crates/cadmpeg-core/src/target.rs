@@ -61,6 +61,19 @@ enum CatalogEntries {
     },
 }
 
+/// Rejection reason from [`TargetCatalog::try_new`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetCatalogError {
+    /// No target rows were supplied; use [`TargetCatalog::empty`].
+    Empty,
+    /// Two target rows declare different format namespaces.
+    MixedNamespaces,
+    /// One accepted spelling selects more than one target row.
+    DuplicateSpelling,
+    /// The default row index is outside `targets`.
+    DefaultOutOfBounds,
+}
+
 impl TargetCatalog {
     /// Builds an empty catalog for a dialect-free format.
     #[must_use]
@@ -70,12 +83,14 @@ impl TargetCatalog {
 
     /// Builds a nonempty catalog with one namespace and an optional default row.
     ///
-    /// Panics if rows have different namespaces, a spelling selects multiple
-    /// rows, or the default is out of bounds.
-    #[must_use]
-    pub const fn new(targets: &'static [TargetDescriptor], default: Option<usize>) -> Self {
+    /// Returns an error if `targets` is empty, rows have different namespaces,
+    /// a spelling selects multiple rows, or the default is out of bounds.
+    pub const fn try_new(
+        targets: &'static [TargetDescriptor],
+        default: Option<usize>,
+    ) -> Result<Self, TargetCatalogError> {
         let [first, rest @ ..] = targets else {
-            panic!("use TargetCatalog::empty for a dialect-free format");
+            return Err(TargetCatalogError::Empty);
         };
         let first = first.id.as_str().as_bytes();
         let mut row = 0;
@@ -83,10 +98,9 @@ impl TargetCatalog {
             let other = rest[row].id.as_str().as_bytes();
             let mut byte = 0;
             while byte < first.len() && byte < other.len() {
-                assert!(
-                    first[byte] == other[byte],
-                    "target catalog rows must share a namespace"
-                );
+                if first[byte] != other[byte] {
+                    return Err(TargetCatalogError::MixedNamespaces);
+                }
                 if first[byte] == b':' {
                     break;
                 }
@@ -102,13 +116,12 @@ impl TargetCatalog {
                 while left_token < targets[left].aliases.len() + 2 {
                     let mut right_token = 0;
                     while right_token < targets[right].aliases.len() + 2 {
-                        assert!(
-                            !token_bytes_equal(
-                                targets[left].token_bytes(left_token),
-                                targets[right].token_bytes(right_token),
-                            ),
-                            "target catalog spellings must select one row"
-                        );
+                        if token_bytes_equal(
+                            targets[left].token_bytes(left_token),
+                            targets[right].token_bytes(right_token),
+                        ) {
+                            return Err(TargetCatalogError::DuplicateSpelling);
+                        }
                         right_token += 1;
                     }
                     left_token += 1;
@@ -118,12 +131,11 @@ impl TargetCatalog {
             left += 1;
         }
         if let Some(index) = default {
-            assert!(
-                index < targets.len(),
-                "target catalog default is out of bounds"
-            );
+            if index >= targets.len() {
+                return Err(TargetCatalogError::DefaultOutOfBounds);
+            }
         }
-        Self(CatalogEntries::Rows { targets, default })
+        Ok(Self(CatalogEntries::Rows { targets, default }))
     }
 
     /// Returns the format namespace owned by this catalog.
@@ -429,11 +441,35 @@ impl fmt::Display for TargetRefusal {
 
 impl std::error::Error for TargetRefusal {}
 
+/// Build a checked [`TargetCatalog`] during compilation.
+#[macro_export]
+macro_rules! target_catalog {
+    ($targets:expr, $default:expr $(,)?) => {{
+        const TARGET_CATALOG: $crate::target::TargetCatalog =
+            match $crate::target::TargetCatalog::try_new($targets, $default) {
+                Ok(catalog) => catalog,
+                Err($crate::target::TargetCatalogError::Empty) => {
+                    panic!("use TargetCatalog::empty for a dialect-free format")
+                }
+                Err($crate::target::TargetCatalogError::MixedNamespaces) => {
+                    panic!("target catalog rows must share a namespace")
+                }
+                Err($crate::target::TargetCatalogError::DuplicateSpelling) => {
+                    panic!("target catalog spellings must select one row")
+                }
+                Err($crate::target::TargetCatalogError::DefaultOutOfBounds) => {
+                    panic!("target catalog default is out of bounds")
+                }
+            };
+        TARGET_CATALOG
+    }};
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        DefaultSource, TargetCatalog, TargetDescriptor, TargetRefusal, TargetRefusalKind,
-        TargetToken,
+        DefaultSource, TargetCatalog, TargetCatalogError, TargetDescriptor, TargetRefusal,
+        TargetRefusalKind, TargetToken,
     };
     use crate::dialect::DialectId;
 
@@ -461,7 +497,7 @@ mod tests {
                 requested: TargetToken::new("4"),
                 reason: "the source image cannot be patched".into(),
             },
-            TargetCatalog::new(TARGETS, None),
+            crate::target_catalog!(TARGETS, None),
         );
 
         assert_eq!(
@@ -484,11 +520,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "target catalog rows must share a namespace")]
     fn target_catalog_rejects_mixed_namespaces() {
         static MIXED: &[TargetDescriptor] =
             &[target("fcstd:schema-4", &[]), target("step:ap242-e3", &[])];
-        let _catalog = TargetCatalog::new(MIXED, None);
+        assert_eq!(
+            TargetCatalog::try_new(MIXED, None),
+            Err(TargetCatalogError::MixedNamespaces)
+        );
     }
 
     #[test]
@@ -508,7 +546,7 @@ mod tests {
     #[test]
     fn target_lookup_accepts_each_owned_spelling_and_rejects_a_miss() {
         const TARGETS: &[TargetDescriptor] = &[target("test:first", &["one", "primary"])];
-        let catalog = TargetCatalog::new(TARGETS, None);
+        let catalog = crate::target_catalog!(TARGETS, None);
 
         assert_eq!(
             TARGETS[0].accepted_tokens().collect::<Vec<_>>(),
@@ -525,9 +563,11 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "target catalog default is out of bounds")]
     fn a_target_catalog_rejects_an_invalid_default_index() {
-        let _catalog = TargetCatalog::new(TARGETS, Some(TARGETS.len()));
+        assert_eq!(
+            TargetCatalog::try_new(TARGETS, Some(TARGETS.len())),
+            Err(TargetCatalogError::DefaultOutOfBounds)
+        );
     }
 
     #[test]
@@ -536,7 +576,7 @@ mod tests {
             target("test:first", &["first", "test:first", "one", "one"]),
             target("test:second", &["second", "two"]),
         ];
-        const CATALOG: TargetCatalog = TargetCatalog::new(TARGETS, Some(0));
+        const CATALOG: TargetCatalog = crate::target_catalog!(TARGETS, Some(0));
         for token in ["first", "test:first", "one"] {
             assert_eq!(CATALOG.find(token).map(|(index, _)| index), Some(0));
         }
@@ -546,43 +586,51 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "target catalog spellings must select one row")]
     fn a_target_catalog_rejects_duplicate_ids() {
         const DUPLICATES: &[TargetDescriptor] = &[
             target("test:same", NO_ALIASES),
             target("test:same", NO_ALIASES),
         ];
-        let _catalog = TargetCatalog::new(DUPLICATES, None);
+        assert_eq!(
+            TargetCatalog::try_new(DUPLICATES, None),
+            Err(TargetCatalogError::DuplicateSpelling)
+        );
     }
 
     #[test]
-    #[should_panic(expected = "target catalog spellings must select one row")]
     fn a_target_catalog_rejects_duplicate_aliases() {
         const DUPLICATES: &[TargetDescriptor] = &[
             target("test:first", &["same"]),
             target("test:second", &["same"]),
         ];
-        let _catalog = TargetCatalog::new(DUPLICATES, None);
+        assert_eq!(
+            TargetCatalog::try_new(DUPLICATES, None),
+            Err(TargetCatalogError::DuplicateSpelling)
+        );
     }
 
     #[test]
-    #[should_panic(expected = "target catalog spellings must select one row")]
     fn a_target_catalog_rejects_an_alias_that_is_an_id() {
         const DUPLICATES: &[TargetDescriptor] = &[
             target("test:first", &["test:second"]),
             target("test:second", NO_ALIASES),
         ];
-        let _catalog = TargetCatalog::new(DUPLICATES, None);
+        assert_eq!(
+            TargetCatalog::try_new(DUPLICATES, None),
+            Err(TargetCatalogError::DuplicateSpelling)
+        );
     }
 
     #[test]
-    #[should_panic(expected = "target catalog spellings must select one row")]
     fn a_target_catalog_rejects_an_alias_that_is_another_rows_local_id() {
         const DUPLICATES: &[TargetDescriptor] = &[
             target("test:first", &["second"]),
             target("test:second", NO_ALIASES),
         ];
-        let _catalog = TargetCatalog::new(DUPLICATES, None);
+        assert_eq!(
+            TargetCatalog::try_new(DUPLICATES, None),
+            Err(TargetCatalogError::DuplicateSpelling)
+        );
     }
 
     #[test]
@@ -593,7 +641,7 @@ mod tests {
                 source: DefaultSource::UnrecordedDialect,
                 reason: "no Document.xml is retained".into(),
             },
-            TargetCatalog::new(TARGETS, None),
+            crate::target_catalog!(TARGETS, None),
         );
 
         assert_eq!(

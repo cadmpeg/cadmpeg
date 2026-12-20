@@ -13,10 +13,13 @@ pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod hole_data;
+mod mark_word_guid;
 pub(crate) mod mirror_stock;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
+mod revolve_head;
+mod sketched_bend;
 mod thread;
 
 /// Version preference for the named-object header (DR-1245).
@@ -131,8 +134,16 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("bbox body count"));
     }
     let mut bodies = Vec::new();
-    for _ in 0..count {
+    let mut selectors = Vec::new();
+    for index in 0..count {
         bodies.push(r.ptr(Some(&["moCompSolidBody_c"]))?);
+        selectors.push(
+            if bounding_box::body_selector_len(r, index + 1 == count).is_some() {
+                bounding_box::body_selector(r)?
+            } else {
+                V::None
+            },
+        );
     }
     let count = r.u32()?;
     if count > 4096 {
@@ -142,6 +153,7 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
     let words = u32s(r, 4)?;
     Ok(V::map([
         ("bodies", V::from(bodies)),
+        ("selectors", V::List(selectors)),
         ("ids", list(ids)),
         ("words", list(words)),
     ]))
@@ -1782,6 +1794,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         }
     }
     if count != 0 && closing_references(reader)? {
+        return Ok(V::from(kids));
+    }
+    if class == "moSM3dBend_c" && sketched_bend::further_children(reader, &mut kids)? {
         return Ok(V::from(kids));
     }
     while class == "moFoldUpDownSketchFolder_c" && isclass(reader, reader.p, &["moProfileRef_w"])? {
@@ -4366,6 +4381,12 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
                 reader.ptr(None)?;
             }
             if !found {
+                if let Some(at) = revolve_head::axis_list_after_text(reader)? {
+                    reader.p = at;
+                    found = true;
+                }
+            }
+            if !found {
                 return Err(bad("revolve: no axis list"));
             }
         }
@@ -4661,7 +4682,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     }
     reader.ptr(None)?;
     if reader.p < reader.len() {
-        reader.ptr(None)?;
+        let last = reader.ptr(None)?;
+        if last.obj_class() == Some("moSingleFaceRef_w") && contact::selection_tail_follows(reader)
+        {
+            contact::face_selection_tail(reader)?;
+        }
     }
     Ok(V::map([("n", count), ("dims", V::from(dims))]))
 }
@@ -5420,6 +5445,21 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
             V::List(entries),
             V::from(tail_word),
         ]));
+    }
+    let at = r.p - 4;
+    if let Some(word) = mark_word_guid::word_guid_at(r, at) {
+        // u16 `0`, a word, ten zero bytes and the GUID, then the next object.
+        r.p = at + mark_word_guid::WORD_GUID_LEAD;
+        let guid = r.cstring()?;
+        if objat(r, r.p) {
+            return Ok(V::List(vec![
+                V::from("guid"),
+                V::from(big_x),
+                V::from(guid),
+                V::List(Vec::new()),
+                V::from(word),
+            ]));
+        }
     }
     Err(bad(format!("pmark g {g} at +{}", r.p)))
 }

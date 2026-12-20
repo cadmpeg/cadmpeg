@@ -15,6 +15,7 @@ use crate::nurbs::proc_curve::{
 };
 use crate::nurbs::reader::{normalized, take_native_ident, Nullable, LEN_TO_MM};
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
+use crate::nurbs::two_section_skin::ruled_two_section_skin;
 use crate::sab::Token;
 use cadmpeg_core::decode::bounded_len;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, RollingBallSide, RollingBallSupportCurve};
@@ -3101,6 +3102,15 @@ fn skin_spl_sur(
     let names = ["skin_spl_sur", "skinsur"];
     let (start, _) = toks::find_owned_subtype_marker(toks, &names)?;
     let span = toks::subtype_span(toks, start)?.tokens();
+    if let Some(skin) = ruled_two_section_skin(span) {
+        return Some(Ok(DecodedProceduralSurface::legacy(
+            DecodedProceduralSurfaceDefinition::Ruled {
+                first: skin.first,
+                second: skin.second,
+            },
+            Some(skin.fit_tolerance),
+        )));
+    }
     let mut cur = Cur::at(span, 2);
     if matches!(cur.peek(), Some(Token::Long(_))) {
         let table = resolver?;

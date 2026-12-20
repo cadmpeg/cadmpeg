@@ -5006,8 +5006,16 @@ const IN_CONTEXT_BODY_LEAD: usize = 32;
 const IN_CONTEXT_TAIL_REACH: usize = 64;
 
 /// `entname`: an entity's optional name after its backed-up geometry.
+/// The zero bytes before an entity's name.
+const ENTITY_NAME_LEAD: usize = 6;
+
+/// Whether six zero bytes and the next object, with no name, stand where an entity's name can.
+fn zeros_before_object_at(r: &Reader<'_>) -> bool {
+    r.zeros(r.p, ENTITY_NAME_LEAD) && objat(r, r.p + ENTITY_NAME_LEAD) && !objat(r, r.p + 2)
+}
+
 fn entname(r: &mut Reader<'_>) -> Res<V> {
-    if let Some(z) = [6, ENTITY_NAME_LONG_LEAD]
+    if let Some(z) = [ENTITY_NAME_LEAD, ENTITY_NAME_LONG_LEAD]
         .into_iter()
         .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &[0xff, 0xfe, 0xff]))
     {
@@ -5017,6 +5025,11 @@ fn entname(r: &mut Reader<'_>) -> Res<V> {
     if r.eq(r.p, &[0, 0]) && r.eq(r.p + 2, &[0xff, 0xfe, 0xff]) {
         r.skip(2);
         return Ok(V::Str(r.cstring()?));
+    }
+    if zeros_before_object_at(r) {
+        // Six zero bytes and no name before the next object.
+        r.skip(ENTITY_NAME_LEAD);
+        return Ok(V::None);
     }
     if r.eq(r.p, &[0, 0]) && isclass(r, r.p + 2, &["moSkIntersectInfo_c"])? {
         r.skip(2);
@@ -7393,10 +7406,27 @@ fn contour_groups_at(r: &Reader<'_>, at: usize) -> bool {
 const CONTOUR_GROUP_LIMIT: u32 = 4096;
 
 /// Two hop lists (u16 count and pointers, twice); returns their lengths.
-/// Whether u32 `1` and the next object stand at the reader's position, in place of a chooser's two
-/// hop lists.
+/// The largest u32 that can stand in place of a chooser's two hop lists.
+const CHOOSER_WORD_MAX: u32 = 64;
+/// How far a handle block's i32 `-12345` run can stand after that u32.
+const CHOOSER_WORD_HANDLE_REACH: usize = 40;
+
+/// Whether a small u32 and the next object stand at the reader's position, in place of a
+/// chooser's two hop lists.
 fn chooser_word_one_at(r: &Reader<'_>) -> bool {
-    r.eq(r.p, &1_u32.to_le_bytes()) && objat(r, r.p + 4)
+    r.pu32(r.p)
+        .is_ok_and(|w| (1..=CHOOSER_WORD_MAX).contains(&w))
+        && objat(r, r.p + 4)
+}
+
+/// Whether a small u32 (at least `2`) stands at the reader's position in place of a chooser's two
+/// hop lists, with a handle block's i32 `-12345` run after it and no object between them.
+fn chooser_word_before_handle_block_at(r: &Reader<'_>) -> bool {
+    let start = r.p + 4;
+    r.pu32(r.p)
+        .is_ok_and(|w| (2..=CHOOSER_WORD_MAX).contains(&w))
+        && r.find(&M12345, start, start + CHOOSER_WORD_HANDLE_REACH)
+            .is_some_and(|run| !(start..run).any(|q| objat(r, q)))
 }
 
 fn hops2(r: &mut Reader<'_>) -> Res<(u16, u16)> {
@@ -7725,14 +7755,14 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
             r.ptr(Some(&["suObArray"]))?;
         }
         skip_chooser_tail_word(r);
-        if chooser_word_one_at(r) {
-            // u32 `1` in place of the hop lists, then the next object.
-            r.skip(4);
+        if chooser_word_one_at(r) || chooser_word_before_handle_block_at(r) {
+            // A small u32 in place of the hop lists, then the next object or a handle block.
+            let word = r.u32()?;
             return Ok(V::List(vec![
                 V::Int(0),
                 V::from(count),
                 V::List(vec![triple(bid, 0, 0)]),
-                V::from(1_u32),
+                V::from(word),
             ]));
         }
         let (n, m) = hops2(r)?;
