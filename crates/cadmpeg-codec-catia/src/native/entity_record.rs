@@ -333,7 +333,7 @@ impl CatiaEntityRecord {
         }
     }
 
-    pub(super) fn value_payload(&self) -> &[u8] {
+    pub(crate) fn value_payload(&self) -> &[u8] {
         match &self.body {
             CatiaEntityRecordBody::Inline(_) => &[],
             CatiaEntityRecordBody::Nested { value_payload, .. } => value_payload,

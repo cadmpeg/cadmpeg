@@ -228,6 +228,7 @@ pub(crate) fn transfer_design_features(
         }
     }
 
+    admit_compact_sketches(ctx, native, graph_scope, &mut transfer)?;
     transfer.assign_dependencies(native);
     Ok(transfer)
 }
@@ -305,6 +306,8 @@ fn transfer_sketch(
             feature: feature.clone(),
             native_ref: object.id.clone(),
             frame: None,
+            curves: Vec::new(),
+            geometry_unread: true,
         }))
     })?);
     transfer
@@ -371,6 +374,106 @@ fn principal_plane_candidate<'a>(
             declarations,
             plane,
         })
+}
+
+/// A compact entity whose definition selects `PRTSketch` and then `Sketch`
+/// is a sketch. Its feature identity is the design-object identity of that
+/// entity, the same identity a listed tree member uses. Its native record is
+/// the paired object record. A separator-form sketch already admitted under
+/// that identity is left as it is.
+fn admit_compact_sketches(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    native: &CatiaNative,
+    graph_scope: &crate::decode::ModelingGraphScope,
+    transfer: &mut DesignFeatureTransfer,
+) -> Result<(), CodecError> {
+    let catalogs = native
+        .catalogs
+        .iter()
+        .map(|catalog| (catalog.id.as_str(), catalog))
+        .collect::<HashMap<_, _>>();
+    let graphs = native
+        .object_graphs
+        .iter()
+        .map(|graph| (graph.id.as_str(), graph))
+        .collect::<HashMap<_, _>>();
+    let objects = native
+        .object_graphs
+        .iter()
+        .flat_map(|graph| &graph.records)
+        .collect::<Vec<_>>();
+    let pairs = PairedRecords::new(&native.entity_records, &objects);
+    let mut admitted = transfer
+        .operations
+        .iter()
+        .map(|record| record.id.clone())
+        .collect::<HashSet<_>>();
+    for entity in &native.entity_records {
+        if !graph_scope.contains(entity.object_graph.as_str()) {
+            continue;
+        }
+        let Some(class) = entity.compact_class.as_ref() else {
+            continue;
+        };
+        if design_v11::classes::read(&class.name) != Some(design_v11::classes::SKETCH) {
+            continue;
+        }
+        let Some(graph) = graphs.get(entity.object_graph.as_str()).copied() else {
+            continue;
+        };
+        let Some(catalog) = graph
+            .catalog
+            .as_deref()
+            .and_then(|id| catalogs.get(id))
+            .copied()
+        else {
+            continue;
+        };
+        let Some(second) =
+            crate::native::feature_tree::compact_second_name(entity.definition_prefix(), catalog)
+        else {
+            continue;
+        };
+        if second != "Sketch" {
+            continue;
+        }
+        let Some((_, object)) = pairs.pair(graph.id.as_str(), entity.entity_id) else {
+            continue;
+        };
+        let native_id = crate::native::design_object_id(graph.byte_offset, entity.entity_id);
+        let feature =
+            match neutral_history_id(&native_id, &cadmpeg_ir::identity_component!("feature")) {
+                Ok(id) => FeatureId::from(id),
+                Err(CodecError::Malformed(_)) => continue,
+                Err(error) => return Err(error),
+            };
+        let id = match neutral_history_id(&native_id, &cadmpeg_ir::identity_component!("sketch")) {
+            Ok(id) => SketchId::from(id),
+            Err(CodecError::Malformed(_)) => continue,
+            Err(error) => return Err(error),
+        };
+        if !admitted.insert(feature.clone()) {
+            continue;
+        }
+        ctx.charge_entities(1, "admit CATIA design sketch")?;
+        ctx.charge_entities(1, "admit CATIA design feature")?;
+        let record = object.id.clone();
+        transfer.operations.push(OperationRecord {
+            id: feature.clone(),
+            native_ref: record.clone(),
+            ordinal: entity.byte_offset,
+            operation: Operation::Sketch(Box::new(SketchRecord {
+                id,
+                feature,
+                native_ref: record,
+                frame: None,
+                curves: Vec::new(),
+                geometry_unread: true,
+            })),
+            parents: Vec::new(),
+        });
+    }
+    Ok(())
 }
 
 fn sketch_candidate<'a>(
