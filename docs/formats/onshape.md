@@ -70,14 +70,15 @@ manifest order, including entries without `fetched`. A fetched prefix contains
 `features.json`, final `bodydetails.json` and `export.step`.
 
 A configuration is a map from parameter ID to value string. Its stored string
-is base64 of URL-encoded `id=value` pairs joined by `;`. Omission, the empty
-string and `default` select the empty map. Map equality ignores pair order
+is padded or unpadded base64 of URL-encoded `id=value` pairs joined by `;`.
+Omission, the empty string and `default` select the empty map. Map equality ignores pair order
 and compares value strings directly, with no unit conversion.
 
 An assembly instance or `parts` record binds to a fetched entry when its
 `documentId`, `elementId` and configuration map equal the entry's values.
 Its `documentVersion` equals the entry's `versionId`; when the entry has no
 version, its `documentMicroversion` equals the entry's `microversionId`.
+When both records state a microversion, these values must also match.
 The record's `partId` selects a final body under that prefix. External member
 admission uses the bounds in section 5. A missing member charges
 `external.member-missing`, and an identity mismatch charges

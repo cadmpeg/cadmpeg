@@ -11,6 +11,7 @@ pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
 mod detail_folder;
 pub(crate) mod dimension;
+mod direction_face;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod framed_end;
@@ -9668,7 +9669,14 @@ pub(crate) fn deletebodydata(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn directionspec(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u32()?;
     let n = r.u16()?;
-    let refs = ptrs(r, usize::from(n))?;
+    let mut refs = Vec::new();
+    for _ in 0..n {
+        refs.push(r.ptr(None)?);
+        if let Some(next) = direction_face::face_plane_end(r)? {
+            // The reference's face plane and values up to the next named feature.
+            r.p = next;
+        }
+    }
     Ok(V::map([("kind", V::from(kind)), ("refs", V::from(refs))]))
 }
 

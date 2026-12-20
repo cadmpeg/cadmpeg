@@ -386,6 +386,29 @@ fn the_active_configuration_has_no_evaluation_at_a_current_state() {
 }
 
 #[test]
+fn a_current_state_alias_has_an_empty_delta_and_the_same_current_base() {
+    let mut ir = document();
+    ir.design.evaluations[1].configuration = Some(id("configuration", "base"));
+    let Evaluated::State(position) = ir.design.evaluations[1].of.clone() else {
+        panic!("state evaluation");
+    };
+    ir.design.evaluations[1].content = Some(crate::design::evaluation::StateContent {
+        base: StateBase::Current(position),
+        delta: crate::design::evaluation::StateDelta::default(),
+    });
+    assert_no_design_finding(&ir);
+    ir.design.evaluations[1]
+        .content
+        .as_mut()
+        .unwrap()
+        .delta
+        .records
+        .bodies
+        .push(ir.geometry.bodies[0].clone());
+    assert_finding(&ir, "repeats the current state");
+}
+
+#[test]
 fn state_bases_name_states_with_content() {
     let mut ir = document();
     set_base(&mut ir, 0, StateBase::Current(after("extrude")));

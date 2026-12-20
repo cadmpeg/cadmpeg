@@ -1407,6 +1407,57 @@ fn linear_binding_contradicts(
         > EPS_SECTION_DIMENSION_BINDING * distance.abs().max(value.abs()).max(1.0)
 }
 
+/// Whether a type-5 or type-6 relation names a dimension that another stored
+/// statement of the same radius variable refutes: its `var_arr` scalar, or a
+/// type-14 radial relation on that variable.
+fn radius_binding_contradicts(
+    definition: &crate::feature::definitions::FeatureDefinition,
+    relation: &crate::feature::definitions::FeatureRelation,
+) -> bool {
+    let Some(dimensions) = definition.dimensions.as_ref() else {
+        return false;
+    };
+    // A radial dimension stores the radius, also for the diameter type.
+    let radius_of = |ordinal: u32| {
+        let dimension = dimensions.rows.get(usize::try_from(ordinal).ok()?)?;
+        matches!(dimension.dimension_type, 1..=5)
+            .then(|| dimension.value.resolved())
+            .flatten()
+            .map(f64::abs)
+    };
+    let radius_id = relation.dimension_id;
+    let Some(bound) = radius_of(radius_id) else {
+        return false;
+    };
+    let scalars = definition
+        .variables
+        .iter()
+        .filter(|variables| variables.is_complete())
+        .flat_map(|variables| &variables.rows)
+        .filter(|row| {
+            row.variable_type == crate::feature::definitions::VariableType::Radius
+                && row.key == radius_id
+        })
+        .filter_map(|row| row.value.value());
+    let radial_relations = definition
+        .relations
+        .iter()
+        .flat_map(|relations| &relations.rows)
+        .filter(|row| {
+            row.relation_type == 14
+                && row.sign == 1
+                && row.operand_vectors.is_some_and(|vectors| {
+                    vectors[0] == [Some(radius_id), Some(0), Some(0), Some(0)]
+                        && vectors[1] == [Some(0); 4]
+                        && vectors[2] == [Some(15), Some(0), Some(0), Some(0)]
+                })
+        })
+        .filter_map(|row| radius_of(row.dimension_id));
+    scalars
+        .chain(radial_relations)
+        .any(|stated| linear_binding_contradicts(bound, [0.0; 2], [stated, 0.0], None))
+}
+
 fn linear_locus_point_id(
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
@@ -1923,7 +1974,16 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                 if coordinate_refusal.is_some() {
                     return None;
                 }
-                let mut contradicts = typed.as_ref().zip(dimension.as_ref()).is_some_and(
+                let radius_contradicts = matches!(relation.relation_type, 5 | 6)
+                    && matches!(
+                        typed,
+                        Some(
+                            SectionRelationKind::Radius { .. }
+                                | SectionRelationKind::Diameter { .. }
+                        )
+                    )
+                    && radius_binding_contradicts(definition, relation);
+                let mut distance_contradicts = typed.as_ref().zip(dimension.as_ref()).is_some_and(
                     |(typed, (dimension, _))| {
                         dimension.value.resolved().is_some_and(|value| {
                             linear_constraint_contradicts(
@@ -1938,7 +1998,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                     },
                 );
                 let mut typed = typed;
-                if (contradicts || typed.is_none())
+                if (distance_contradicts || typed.is_none())
                     && unique_relation_id
                     && relation.relation_type == 0
                     && matches!(relation.sign, 0 | 1 | 0xf6)
@@ -1973,12 +2033,12 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                                 )
                             }) {
                                 typed = Some(candidate);
-                                contradicts = false;
+                                distance_contradicts = false;
                             }
                         }
                     }
                 }
-                let typed = if contradicts { None } else { typed };
+                let typed = if distance_contradicts { None } else { typed };
                 let mut constraint_definition = match typed {
                     Some(typed) => typed,
                     None => capture_constraint_refusal(
@@ -1988,15 +2048,23 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                         ),
                     )??,
                 };
-                if contradicts {
+                if distance_contradicts {
                     if let SectionRelationKind::Native { parameter, .. } =
                         &mut constraint_definition
                     {
                         *parameter = None;
                     }
-                    losses.push(crate::loss::CreoLossCode::SectionDimensionBindingContradiction.note(
-                        "Section distance parameter disagrees with solved operand distance; relation retains native operands without the parameter.",
-                    ));
+                    losses.push(
+                        crate::loss::CreoLossCode::SectionDimensionBindingContradiction.note(
+                            "Section distance parameter disagrees with solved operand distance; relation retains native operands without the parameter.",
+                        ),
+                    );
+                } else if radius_contradicts {
+                    losses.push(
+                        crate::loss::CreoLossCode::SectionDimensionBindingContradiction.note(
+                            "Section radius parameter disagrees with the stored radius of its arc; the radial constraint keeps its selected dimension parameter.",
+                        ),
+                    );
                 }
                 let id = if unique_relation_id {
                     sketch_constraint_id(sketch, format_args!("relation:{}", relation.relation_id))?

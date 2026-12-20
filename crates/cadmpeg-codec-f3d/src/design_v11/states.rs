@@ -218,6 +218,10 @@ pub(crate) fn prepare_projection_with_workers(
     };
     let read = reader.read(walk.histories, &mut evaluations, &mut carried);
     let projected_ends = reader.projected_ends;
+    let read = match read {
+        Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
+        other => other,
+    };
     let unfit = || "the walk does not fit the decode's resource limits left".to_owned();
     let outcome = match read {
         _ if local.resource_refusal().is_some() => Err(unfit()),
@@ -270,6 +274,54 @@ pub(crate) fn commit_projection(
             Ok(Projection::default())
         }
     }
+}
+
+fn current_base(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    scope: &Scope,
+    out: &mut Vec<Evaluation>,
+) -> Result<(), CodecError> {
+    let Position::After(Member::Feature(feature)) = &scope.at else {
+        return Ok(());
+    };
+    let Ok(configuration) = configuration(ir, &scope.definition) else {
+        return Ok(());
+    };
+    let Ok(definition) = ir.feature_definition_in(feature, configuration) else {
+        return Ok(());
+    };
+    if !matches!(
+        &definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Stored {
+            bodies: Some(bodies),
+            origin: cadmpeg_ir::design::feature::StoredOrigin::Base {},
+            ..
+        } if !bodies.is_empty()
+    ) || ir.is_stateless(feature, configuration).unwrap_or(true)
+        || out
+            .iter()
+            .any(|evaluation| evaluation.of == Evaluated::State(scope.at.clone()))
+    {
+        return Ok(());
+    }
+    let Some((stream, record)) = scope.items.get(feature) else {
+        return Ok(());
+    };
+    ctx.charge_entities(1, "project F3D current Base Feature state")?;
+    out.push(Evaluation {
+        id: evaluation_id(stream, *record)?,
+        scope: scope.definition.clone(),
+        configuration: configuration.cloned(),
+        of: Evaluated::State(scope.at.clone()),
+        status: EvaluationStatus::Current,
+        content: Some(StateContent {
+            base: StateBase::Current(scope.at.clone()),
+            delta: StateDelta::default(),
+        }),
+        native_ref: None,
+    });
+    Ok(())
 }
 
 /// Pushes to `ir` the evaluations of the stored states of `scope`, read from
