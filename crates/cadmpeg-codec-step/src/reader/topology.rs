@@ -932,7 +932,6 @@ pub(super) fn decode(
                     exchange,
                     carrier_index,
                     index: &index,
-                    surfaces: &document.geometry.surfaces,
                     tolerance: document.tolerances.linear.get(),
                     ctx,
                 },
@@ -1811,7 +1810,6 @@ fn build_geometric_set(
         exchange,
         carrier_index,
         index,
-        surfaces,
         tolerance,
         ctx,
     } = sources;
@@ -1913,9 +1911,8 @@ fn build_geometric_set(
                     CurveBoundedFace::Bare => {
                         // A set member that is a bare surface is a face with
                         // no loop; on an unbounded surface it is partial.
-                        let geometry = surfaces
-                            .iter()
-                            .find(|record| record.id == surface)
+                        let geometry = index
+                            .surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
                             .map(|record| &record.geometry);
                         let (face_loops, unbounded) =
                             cadmpeg_ir::topology::FaceLoops::unspecified_on(Vec::new(), geometry);
@@ -2006,8 +2003,6 @@ struct GeometricSetSources<'a, 'b> {
     exchange: &'a Exchange,
     carrier_index: &'a CarrierIndex,
     index: &'a ModelIndex<'b>,
-    /// The surfaces of the document the set's faces lie on.
-    surfaces: &'a [Surface],
     tolerance: f64,
     ctx: &'a DecodeContext<'a>,
 }

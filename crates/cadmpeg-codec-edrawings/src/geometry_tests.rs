@@ -1073,8 +1073,9 @@ fn mutated_streams_never_panic() {
     const ROUNDS: usize = 1500;
     let original = assembly().stream();
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut bytes = Vec::with_capacity(original.len());
     for round in 0..ROUNDS {
-        let mut bytes = original.clone();
+        bytes.clone_from(&original);
         let edits = 1 + round % 4;
         for _ in 0..edits {
             let at =

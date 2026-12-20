@@ -119,7 +119,8 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
                 let capacity = active.decoder.can_collect().min(CHUNK);
                 budget.retain(u64_from_index(capacity))?;
                 output
-                    .try_reserve_exact(capacity)
+                    .try_reserve(capacity)
+                    .or_else(|_| output.try_reserve_exact(capacity))
                     .map_err(|_| StopReason::RetainedBytes)?;
                 let mut chunk = [0; CHUNK];
                 let count = active

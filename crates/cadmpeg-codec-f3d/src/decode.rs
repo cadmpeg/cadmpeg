@@ -349,6 +349,21 @@ fn design_projection_gaps(
     native: &F3dNative,
     sketches: &crate::design::sketches::Sketches,
 ) -> Result<DesignProjectionGaps, CodecError> {
+    let scope_keys = native
+        .design_parameter_scopes
+        .iter()
+        .filter_map(|scope| Some((crate::ids::native_stream(&scope.id)?, scope.record_index)))
+        .collect::<std::collections::HashSet<_>>();
+    let resolved_owners = native
+        .design_parameter_owners
+        .iter()
+        .filter_map(|owner| {
+            let stream = crate::ids::native_stream(owner.id())?;
+            scope_keys
+                .contains(&(stream, owner.scope_record_index()))
+                .then_some((stream, owner.record_index()))
+        })
+        .collect::<std::collections::HashSet<_>>();
     let projected_constraint_refs = sketches
         .constraints
         .iter()
@@ -583,14 +598,7 @@ fn design_projection_gaps(
                 let Some(stream) = crate::ids::native_stream(&parameter.id) else {
                     return true;
                 };
-                !native.design_parameter_owners.iter().any(|owner| {
-                    crate::ids::native_stream(owner.id()) == Some(stream)
-                        && owner.record_index() == owner_record_index
-                        && native.design_parameter_scopes.iter().any(|scope| {
-                            crate::ids::native_stream(&scope.id) == Some(stream)
-                                && scope.record_index == owner.scope_record_index()
-                        })
-                })
+                !resolved_owners.contains(&(stream, owner_record_index))
             })
             .count(),
         untyped_parameter_units: crate::design::parameters::untyped_parameter_unit_count(

@@ -1524,7 +1524,7 @@ pub(super) fn face_outlines_cover_caps(caps: &[Cap], faces: &[Cap], tolerance: f
             .all(|piece| piece.covered_by(&outline, tolerance))
 }
 
-fn face_cap_indexed(
+pub(super) fn face_cap_indexed(
     frame: &PlaneFrame,
     index: &HistoricalTopologyIndex<'_>,
     face: i64,

@@ -440,7 +440,7 @@ fn read<'b>(
     };
     let rest = Rest {
         mates: r.mates,
-        known: r.known,
+        known: r.known.into_map(),
         counter: r.counter,
         last_tag: r.last_tag,
     };

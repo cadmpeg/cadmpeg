@@ -195,6 +195,14 @@ pub(crate) struct ScannedSection<'a> {
     pub(crate) section: Section,
     /// The section's payload bytes in the file the scan read it from.
     region: &'a [u8],
+    scalars: std::sync::OnceLock<crate::scalar::ScalarCache>,
+}
+
+impl ScannedSection<'_> {
+    fn scalars(&self) -> &crate::scalar::ScalarCache {
+        self.scalars
+            .get_or_init(|| crate::scalar::ScalarCache::from_section_checked(self.region))
+    }
 }
 
 impl Section {
@@ -217,6 +225,7 @@ impl Section {
                 expanded_length,
             },
             region,
+            scalars: std::sync::OnceLock::new(),
         })
     }
 
@@ -1751,8 +1760,13 @@ fn surface_parameters_for_section_rows<'a, 'data: 'a>(
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
         let mut section_losses = Vec::new();
-        let records =
-            surface::parameter_records_for_rows(ctx, section.region, rows, &mut section_losses)?;
+        let records = surface::parameter_records_for_rows_cached(
+            ctx,
+            section.scalars(),
+            section.region,
+            rows,
+            &mut section_losses,
+        )?;
         losses.extend(section_losses.iter().cloned());
         all_records.extend(records.iter().cloned().map(|mut record| {
             record.offset += base;
@@ -1774,7 +1788,13 @@ fn surface_contours_for_section_rows<'a, 'data: 'a>(
     let mut records = Vec::new();
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
-        let decoded = surface::contour_records_for_rows(ctx, section.region, rows, losses)?;
+        let decoded = surface::contour_records_for_rows_cached(
+            ctx,
+            section.scalars(),
+            section.region,
+            rows,
+            losses,
+        )?;
         records.extend(decoded.into_iter().map(|mut record| {
             record.offset += base;
             record.envelope_offset += base;
@@ -1837,8 +1857,9 @@ fn plane_local_systems_for_section_data<'a, 'data: 'a>(
     {
         let base = section.section.offset();
         losses.extend(param_losses.iter().cloned());
-        let decoded = surface::plane_local_systems_for_rows_with_parameters(
+        let decoded = surface::plane_local_systems_for_rows_with_parameters_cached(
             ctx,
+            section.scalars(),
             section.region,
             rows,
             parameters,
@@ -1866,13 +1887,15 @@ fn plane_envelopes_for_section_rows<'a, 'data: 'a>(
     let mut envelopes = Vec::new();
     for (section, rows) in sections.zip(section_rows) {
         let base = section.section.offset();
-        let mut records =
-            surface::plane_envelopes_for_rows(ctx, section.region, rows, losses, &include)?;
-        surface::reconcile_plane_envelope_literals(
-            &mut records,
-            frames,
-            &crate::scalar::ScalarCache::from_section_checked(section.region),
-        );
+        let mut records = surface::plane_envelopes_for_rows_cached(
+            ctx,
+            section.scalars(),
+            section.region,
+            rows,
+            losses,
+            &include,
+        )?;
+        surface::reconcile_plane_envelope_literals(&mut records, frames, section.scalars());
         envelopes.extend(records.into_iter().map(|mut record| {
             record.offset += base;
             if offset_row {

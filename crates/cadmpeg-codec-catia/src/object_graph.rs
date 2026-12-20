@@ -889,6 +889,14 @@ pub(crate) fn parse_all_with_paired_roots(
 ) -> Vec<ObjectGraph> {
     let catalogs = catalog::parse(data).catalogs;
     let value_blocks = value_block::parse(data);
+    parse_with_inventory(data, paired_roots, &catalogs, &value_blocks)
+}
+pub(crate) fn parse_with_inventory(
+    data: &[u8],
+    paired_roots: &HashMap<usize, usize>,
+    catalogs: &[catalog::Catalog],
+    value_blocks: &[value_block::ValueBlock],
+) -> Vec<ObjectGraph> {
     let mut roots = Vec::<ObjectGraph>::new();
     let mut enclosing_end = 0usize;
     for pos in memchr::memchr_iter(0x7c, data) {
@@ -922,7 +930,7 @@ pub(crate) fn parse_all_with_paired_roots(
         roots.push(graph);
     }
     for graph in &mut roots {
-        bind_catalog(graph, &catalogs, &value_blocks);
+        bind_catalog(graph, catalogs, value_blocks);
     }
     roots
 }

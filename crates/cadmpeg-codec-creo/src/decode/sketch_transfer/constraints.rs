@@ -9,9 +9,10 @@ use crate::feature::definitions::SolverSubtable;
 use super::super::feature_history::dimensions::{
     feature_relation_table_complete, resolved_feature_dimension_parameter,
 };
+#[cfg(test)]
+use super::super::sketch::coordinates::resolved_section_coordinates;
 use super::super::sketch::coordinates::{
-    resolved_section_coordinates, saved_section_coordinate_witnesses,
-    section_linear_distance_coordinate,
+    saved_section_coordinate_witnesses, section_linear_distance_coordinate,
 };
 use super::super::sketch::equations_coordinate::{
     approximately_equal, section_equation_function_six_distance_rows,
@@ -738,12 +739,24 @@ fn section_equation_dimension_parameter(
     }
 }
 
+#[cfg(test)]
 pub(in super::super) fn section_equation_function_six_distance_constraints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let coordinates = resolved_section_coordinates(ctx, definition)?;
+    section_equation_function_six_distance_constraints_resolved(
+        &resolved_section_coordinates(ctx, definition)?,
+        definition,
+        sketch,
+    )
+}
+
+pub(super) fn section_equation_function_six_distance_constraints_resolved(
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = definition
         .variables
         .as_ref()
@@ -752,7 +765,7 @@ pub(in super::super) fn section_equation_function_six_distance_constraints(
         .unwrap_or_default();
     let dimension_parameters = section_equation_radius_dimension_parameters(definition, sketch)?;
     collect_constraint_candidates(
-        section_equation_function_six_distance_rows(definition, &coordinates, &ambiguous_point_ids)
+        section_equation_function_six_distance_rows(definition, coordinates, &ambiguous_point_ids)
             .into_iter()
             .map(|equation| {
                 let Some(distance) = equation.constraint_distance() else {
@@ -785,12 +798,24 @@ pub(in super::super) fn section_equation_function_six_distance_constraints(
     )
 }
 
+#[cfg(test)]
 pub(in super::super) fn section_equation_function_forty_two_midpoint_coordinate_constraints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let coordinates = resolved_section_coordinates(ctx, definition)?;
+    section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
+        &resolved_section_coordinates(ctx, definition)?,
+        definition,
+        sketch,
+    )
+}
+
+pub(super) fn section_equation_function_forty_two_midpoint_coordinate_constraints_resolved(
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = definition
         .variables
         .as_ref()
@@ -800,7 +825,7 @@ pub(in super::super) fn section_equation_function_forty_two_midpoint_coordinate_
     collect_constraint_candidates(
         section_equation_function_forty_two_midpoint_coordinate_rows(
             definition,
-            &coordinates,
+            coordinates,
             &ambiguous_point_ids,
         )
         .into_iter()
@@ -837,12 +862,24 @@ pub(in super::super) fn section_equation_function_forty_two_midpoint_coordinate_
     )
 }
 
+#[cfg(test)]
 pub(in super::super) fn section_equation_function_thirty_one_point_coordinate_constraints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let coordinates = resolved_section_coordinates(ctx, definition)?;
+    section_equation_function_thirty_one_point_coordinate_constraints_resolved(
+        &resolved_section_coordinates(ctx, definition)?,
+        definition,
+        sketch,
+    )
+}
+
+pub(super) fn section_equation_function_thirty_one_point_coordinate_constraints_resolved(
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = definition
         .variables
         .as_ref()
@@ -852,7 +889,7 @@ pub(in super::super) fn section_equation_function_thirty_one_point_coordinate_co
     collect_constraint_candidates(
         section_equation_function_thirty_one_point_coordinate_rows(
             definition,
-            &coordinates,
+            coordinates,
             &ambiguous_point_ids,
         )
         .into_iter()
@@ -933,12 +970,24 @@ pub(super) fn section_equation_function_five_scalar_equality_constraints(
     )
 }
 
+#[cfg(test)]
 pub(in super::super) fn section_equation_polar_distance_constraints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
-    let coordinates = resolved_section_coordinates(ctx, definition)?;
+    section_equation_polar_distance_constraints_resolved(
+        &resolved_section_coordinates(ctx, definition)?,
+        definition,
+        sketch,
+    )
+}
+
+pub(super) fn section_equation_polar_distance_constraints_resolved(
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
     let ambiguous_point_ids = definition
         .variables
         .as_ref()
@@ -947,7 +996,7 @@ pub(in super::super) fn section_equation_polar_distance_constraints(
         .unwrap_or_default();
     let dimension_parameters = section_equation_radius_dimension_parameters(definition, sketch)?;
     collect_constraint_candidates(
-        section_equation_radial_constraint_rows(definition, &coordinates, &ambiguous_point_ids)
+        section_equation_radial_constraint_rows(definition, coordinates, &ambiguous_point_ids)
             .into_iter()
             .map(|equation| {
                 let Some(distance) = equation.radius_value else {
@@ -1152,8 +1201,21 @@ pub(in super::super) fn section_equation_point_on_line_constraints(
     )
 }
 
+#[cfg(test)]
 pub(in super::super) fn section_equation_axis_distance_constraints(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
+    section_equation_axis_distance_constraints_resolved(
+        &resolved_section_coordinates(ctx, definition)?,
+        definition,
+        sketch,
+    )
+}
+
+pub(super) fn section_equation_axis_distance_constraints_resolved(
+    coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
 ) -> Result<Vec<(SectionRelation, usize)>, cadmpeg_core::CodecError> {
@@ -1169,7 +1231,7 @@ pub(in super::super) fn section_equation_axis_distance_constraints(
     collect_constraint_candidates(
         section_equation_function_forty_three_axis_distance_rows(
             definition,
-            &resolved_section_coordinates(ctx, definition)?,
+            coordinates,
             &ambiguous_point_ids,
         )
         .into_iter()
@@ -1666,8 +1728,23 @@ fn reference_distance_constraint(
     })
 }
 
+#[cfg(test)]
 pub(in super::super) fn section_dimension_constraints_with_losses(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    definition: &crate::feature::definitions::FeatureDefinition,
+    sketch: &SketchId,
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<Vec<(SectionRelation, usize, usize)>, cadmpeg_core::CodecError> {
+    section_dimension_constraints_with_losses_resolved(
+        &resolved_section_coordinates(ctx, definition)?,
+        definition,
+        sketch,
+        losses,
+    )
+}
+
+pub(super) fn section_dimension_constraints_with_losses_resolved(
+    resolved_coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     definition: &crate::feature::definitions::FeatureDefinition,
     sketch: &SketchId,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1684,7 +1761,6 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
         .filter(|variables| variables.is_complete())
         .map(|variables| variables.reconciled_points().ambiguous)
         .unwrap_or_default();
-    let resolved_coordinates = resolved_section_coordinates(ctx, definition)?;
     let saved_coordinate_witnesses =
         saved_section_coordinate_witnesses(definition, &ambiguous_point_ids);
     let mut constraints = Vec::new();
@@ -1841,7 +1917,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                                     definition,
                                     &segments,
                                     [first_id, second_id],
-                                    &resolved_coordinates,
+                                    resolved_coordinates,
                                     &saved_coordinate_witnesses,
                                     &ambiguous_point_ids,
                                 );
@@ -1991,7 +2067,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                                 definition,
                                 sketch,
                                 relation,
-                                &resolved_coordinates,
+                                resolved_coordinates,
                                 value,
                             )
                         })
@@ -2020,7 +2096,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                                 item_id,
                                 value,
                                 parameter.clone(),
-                                &resolved_coordinates,
+                                resolved_coordinates,
                             )
                             .filter(|candidate| {
                                 !linear_constraint_contradicts(
@@ -2028,7 +2104,7 @@ pub(in super::super) fn section_dimension_constraints_with_losses(
                                     definition,
                                     sketch,
                                     &referenced_relation,
-                                    &resolved_coordinates,
+                                    resolved_coordinates,
                                     value,
                                 )
                             }) {

@@ -4244,13 +4244,13 @@ pub(super) fn feature_operation_body_partition_uses(
     let sole_writes = sole_by_key(writes, |write| write.id.as_str());
     let sole_bindings = sole_by_key(bindings, |binding| binding.id.as_str());
     let partitions = body_history_partition_streams(bindings, streams);
-    let _groups_by_partition_node = group_pairs(groups.iter().filter_map(|group| {
+    let groups_by_partition_node = group_pairs(groups.iter().filter_map(|group| {
         Some((
             (group.origin.partition_stream_ordinal()?, group.node_id),
             group.id.as_str(),
         ))
     }));
-    let _members_by_partition_node = group_pairs(group_members.iter().map(|member| {
+    let members_by_partition_node = group_pairs(group_members.iter().map(|member| {
         (
             (member.primary_stream_ordinal, member.group_node_id),
             member.id.as_str(),
@@ -4274,20 +4274,19 @@ pub(super) fn feature_operation_body_partition_uses(
         else {
             continue;
         };
-        let mut parasolid_group_records = Vec::new();
-        for group in groups.iter().filter(|group| {
-            group.origin.partition_stream_ordinal() == Some(partition_stream_ordinal)
-                && group.node_id == write.frame.group_node().value()
-        }) {
-            parasolid_group_records.push(group.id.clone());
-        }
-        let mut parasolid_group_members = Vec::new();
-        for member in group_members.iter().filter(|member| {
-            member.primary_stream_ordinal == partition_stream_ordinal
-                && member.group_node_id == write.frame.group_node().value()
-        }) {
-            parasolid_group_members.push(member.id.clone());
-        }
+        let key = (partition_stream_ordinal, write.frame.group_node().value());
+        let parasolid_group_records = groups_by_partition_node
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|id| (*id).to_owned())
+            .collect();
+        let parasolid_group_members = members_by_partition_node
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .map(|id| (*id).to_owned())
+            .collect();
         let item = FeatureOperationBodyPartitionUse {
             id: write
                 .id
@@ -4332,15 +4331,15 @@ pub(super) fn feature_body_write_group_partition_uses(
     for write in writes.iter().chain(unlabeled_writes) {
         let id = write.id.as_str();
         let group_node = write.frame.group_node().value();
-        let _node_groups = groups_by_node
+        let node_groups = groups_by_node
             .get(&group_node)
             .map_or(&[][..], Vec::as_slice);
         let mut partition = None;
         let mut valid = true;
-        for group in groups.iter().filter(|group| {
-            group.node_id == group_node
-                && group.origin.stream_kind() != crate::parasolid::StreamKind::Plain
-        }) {
+        for group in node_groups
+            .iter()
+            .filter(|group| group.origin.stream_kind() != crate::parasolid::StreamKind::Plain)
+        {
             match (partition, group.origin.partition_stream_ordinal()) {
                 (None, Some(ordinal)) => partition = Some(ordinal),
                 (Some(expected), Some(actual)) if expected == actual => {}
@@ -4357,17 +4356,18 @@ pub(super) fn feature_body_write_group_partition_uses(
             continue;
         }
         let mut parasolid_group_records = Vec::new();
-        for group in groups.iter().filter(|group| {
-            group.node_id == group_node
-                && group.origin.stream_kind() != crate::parasolid::StreamKind::Plain
-        }) {
+        for group in node_groups
+            .iter()
+            .filter(|group| group.origin.stream_kind() != crate::parasolid::StreamKind::Plain)
+        {
             parasolid_group_records.push(group.id.clone());
         }
         let mut parasolid_group_members = Vec::new();
-        for member in group_members.iter().filter(|member| {
-            member.primary_stream_ordinal == partition_stream_ordinal
-                && member.group_node_id == group_node
-        }) {
+        for member in members_by_partition_node
+            .get(&(partition_stream_ordinal, group_node))
+            .into_iter()
+            .flatten()
+        {
             parasolid_group_members.push(member.id.clone());
         }
         let use_record = FeatureBodyWriteGroupPartitionUse {

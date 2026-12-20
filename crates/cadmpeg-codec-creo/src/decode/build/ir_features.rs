@@ -150,6 +150,7 @@ pub(super) fn emit_model_features(
         source_carriers.admit_feature(FeatureRecord::new(id, datum_operation(scan, datum)))?;
     }
     let mut geometry_generator_feature_count = 0;
+    let mut pending_outputs = false;
     for generator in geometry_generator_features(scan) {
         let feature_id = generator.feature_id;
         let id = compose_feature_id(feature_id)?;
@@ -171,6 +172,10 @@ pub(super) fn emit_model_features(
             .iter()
             .any(|round| round.feature_id == feature_id)
         {
+            // Only round inference reads earlier outputs during generator admission.
+            if pending_outputs {
+                refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+            }
             schema_operation(
                 ctx,
                 scan,
@@ -184,8 +189,11 @@ pub(super) fn emit_model_features(
             Operation::StoredGeometry
         };
         source_carriers.admit_feature(FeatureRecord::new(id, operation))?;
-        refresh_feature_outputs(ctx, &output_index, source_carriers)?;
+        pending_outputs = true;
         geometry_generator_feature_count += 1;
+    }
+    if pending_outputs {
+        refresh_feature_outputs(ctx, &output_index, source_carriers)?;
     }
     for listing in listings {
         match listing {

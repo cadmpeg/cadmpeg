@@ -525,6 +525,23 @@ pub(crate) fn project_component_instances(
             .iter()
             .filter_map(|state| state.placement_key.map(|key| (key, state))),
     );
+    let mut grounded_counts = std::collections::HashMap::new();
+    for (key, state) in grounding_keys {
+        if state.is_some_and(|state| state.flags & GROUNDED_FLAGS_BIT != 0) {
+            grounded_counts.insert(
+                cadmpeg_ir::hash::digest::Sha256Digest::digest(&key.to_le_bytes()),
+                0usize,
+            );
+        }
+    }
+    for placement in placements.values().flatten() {
+        if let Some(count) = placement
+            .component_digest()
+            .and_then(|d| grounded_counts.get_mut(d))
+        {
+            *count += 1;
+        }
+    }
     let mut emitted_ids = HashSet::new();
     let mut definitions = BTreeMap::<u32, ProductDefinition>::new();
     let mut occurrences = Vec::new();
@@ -591,18 +608,11 @@ pub(crate) fn project_component_instances(
             }
         };
         if let Some(Some(placement)) = placements.get(&source.occurrence_id) {
-            if grounding_keys.iter().any(|(key, state)| {
-                state.as_ref().is_some_and(|state| {
-                    state.flags & GROUNDED_FLAGS_BIT != 0
-                        && placement.matches_component_key(*key)
-                        && placements
-                            .values()
-                            .filter_map(Option::as_ref)
-                            .filter(|candidate| candidate.matches_component_key(*key))
-                            .count()
-                            == 1
-                })
-            }) {
+            if placement
+                .component_digest()
+                .and_then(|d| grounded_counts.get(d))
+                == Some(&1)
+            {
                 ctx.charge_entities(1, "project Inventor component grounding")?;
                 grounded.insert(id.clone());
             }

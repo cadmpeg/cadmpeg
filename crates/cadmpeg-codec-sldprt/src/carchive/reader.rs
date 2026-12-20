@@ -548,6 +548,30 @@ pub(crate) enum FilletEnd {
     EndBlock,
 }
 
+/// Snapshots share class tables until a speculative write, including writes
+/// to preseeded indices unrelated to the current object counter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct ClassTable(Arc<HashMap<u32, Arc<str>>>);
+
+impl std::ops::Deref for ClassTable {
+    type Target = HashMap<u32, Arc<str>>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for ClassTable {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl ClassTable {
+    pub(crate) fn into_map(self) -> HashMap<u32, Arc<str>> {
+        Arc::unwrap_or_clone(self.0)
+    }
+}
+
 /// The reader over one stream.
 pub(crate) struct Reader<'b> {
     /// The stream (`r.b`).
@@ -558,11 +582,11 @@ pub(crate) struct Reader<'b> {
     /// The read position (`r.p`).
     pub(crate) p: usize,
     /// Map index to class name (`r.known`).
-    pub(crate) known: HashMap<u32, Arc<str>>,
+    pub(crate) known: ClassTable,
     /// The map counter (`r.counter`).
     pub(crate) counter: u32,
     /// Map index to the class of the object read there (`r.objs`).
-    pub(crate) objs: HashMap<u32, Arc<str>>,
+    pub(crate) objs: ClassTable,
     /// Every object opened, in order (`r.trace`).
     pub(crate) trace: Vec<Trace>,
     /// The file's `swVersion`.
@@ -748,8 +772,8 @@ pub(crate) struct Checkpoint {
 pub(crate) struct Snapshot {
     p: usize,
     counter: u32,
-    objs: HashMap<u32, Arc<str>>,
-    known: HashMap<u32, Arc<str>>,
+    objs: ClassTable,
+    known: ClassTable,
     declared_openings: HashMap<u32, [u8; OPENING_BYTES]>,
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
@@ -807,9 +831,9 @@ impl<'b> Reader<'b> {
             ctx,
             depth_stopped: false,
             p: pos,
-            known,
+            known: ClassTable(Arc::new(known)),
             counter,
-            objs: HashMap::new(),
+            objs: ClassTable::default(),
             trace: Vec::new(),
             ver,
             compact_base_body: false,
@@ -904,7 +928,7 @@ impl<'b> Reader<'b> {
         }
         self.checkpoints.push(Checkpoint {
             at: self.p,
-            known: self.known.clone(),
+            known: (*self.known).clone(),
             counter: self.counter,
         });
     }
@@ -1484,11 +1508,11 @@ impl<'b> Reader<'b> {
             return false;
         };
         let raise = |kept: u32| if kept >= below { kept + shift } else { kept };
-        self.known = std::mem::take(&mut self.known)
+        *self.known = std::mem::take(&mut *self.known)
             .into_iter()
             .map(|(kept, name)| (raise(kept), name))
             .collect();
-        self.objs = std::mem::take(&mut self.objs)
+        *self.objs = std::mem::take(&mut *self.objs)
             .into_iter()
             .map(|(kept, name)| (raise(kept), name))
             .collect();

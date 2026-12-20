@@ -1453,10 +1453,11 @@ impl<'a> Builder<'a> {
     }
 
     fn build_with_workers(&mut self, workers: usize) {
-        self.tables.omitted_prototype_bodies = instances::lower(self.ir)
+        let graph = instances::lower(self.ir);
+        self.tables.omitted_prototype_bodies = graph
             .omitted
-            .into_iter()
-            .flat_map(|(_, bodies)| bodies)
+            .iter()
+            .flat_map(|(_, bodies)| bodies.iter().cloned())
             .collect();
         self.fit_ahead(workers);
         if let Err(limit) = self.precompute_tables(workers) {
@@ -1499,13 +1500,13 @@ impl<'a> Builder<'a> {
         let standalone_items = self.emit_standalone_geometry();
         emitted_items.extend(standalone_items.iter().copied());
         self.model_items.clone_from(&emitted_items);
-        self.emit_tessellations();
+        self.emit_tessellations(&graph);
         self.states_structure =
             cadmpeg_ir::products::stated_definitions(&self.ir.model.product_definitions)
                 .next()
                 .is_some();
         if self.states_structure {
-            self.emit_product_graph(context);
+            self.emit_product_graph(context, &graph);
             if !standalone_items.is_empty() {
                 self.emit_shape_representation(
                     "standalone geometry",
@@ -2280,7 +2281,7 @@ impl<'a> Builder<'a> {
             .emit("PRODUCT_DEFINITION_SHAPE", &format!("'','',{product_def}"))
     }
 
-    fn emit_product_graph(&mut self, context: Ref) {
+    fn emit_product_graph(&mut self, context: Ref, graph: &instances::ProductGraph<'_>) {
         enum OccurrencePlacement {
             Proper { from: Ref, to: Ref },
             Reflected { operator: Ref },
@@ -2311,8 +2312,6 @@ impl<'a> Builder<'a> {
             ),
         );
 
-        let ir = self.ir;
-        let graph = instances::lower(ir);
         for occurrence in &graph.suppressed {
             self.loss(
                 StepLossCode::OccurrenceSuppressedOmitted,
@@ -4234,7 +4233,7 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn emit_tessellations(&mut self) {
+    fn emit_tessellations(&mut self, graph: &instances::ProductGraph<'_>) {
         if self.ir.model.tessellations.is_empty() {
             return;
         }
@@ -4249,7 +4248,6 @@ impl<'a> Builder<'a> {
         }
 
         let ir = self.ir;
-        let graph = instances::lower(ir);
         let has_structure = cadmpeg_ir::products::stated_definitions(&ir.model.product_definitions)
             .next()
             .is_some();
