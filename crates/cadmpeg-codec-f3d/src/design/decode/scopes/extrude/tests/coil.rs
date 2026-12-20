@@ -1204,7 +1204,9 @@ fn legacy_class_415_symmetric_distance_scope_decodes_both_frame_lengths() {
             match operation {
                 DesignExtrudeOperation::Join => 1,
                 DesignExtrudeOperation::NewBody => 4,
-                DesignExtrudeOperation::Cut | DesignExtrudeOperation::Intersect => unreachable!(),
+                DesignExtrudeOperation::Cut | DesignExtrudeOperation::Intersect => {
+                    panic!("unexpected branch")
+                }
             },
         );
         let scope = parse(&bytes, "415");

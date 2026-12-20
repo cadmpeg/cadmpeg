@@ -643,6 +643,7 @@ pub(crate) enum HistoricalEdgeCurve {
 impl HistoricalEdgeCurve {
     /// The carrier of `geometry`, absent for a carrier that refers to other
     /// curves or holds no closed-form shape.
+    #[cfg(test)]
     pub(crate) fn from_solved(
         geometry: &cadmpeg_ir::geometry::SolvedCurveGeometry,
     ) -> Option<Self> {
@@ -663,6 +664,34 @@ impl HistoricalEdgeCurve {
     }
 }
 
+/// Reference-counted NURBS carrier surface shared across historical snapshots.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SharedHistoricalNurbsSurface(
+    pub(crate) std::sync::Arc<cadmpeg_ir::geometry::nurbs::NurbsSurface>,
+);
+
+impl std::ops::Deref for SharedHistoricalNurbsSurface {
+    type Target = cadmpeg_ir::geometry::nurbs::NurbsSurface;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Serialize for SharedHistoricalNurbsSurface {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.as_ref().serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedHistoricalNurbsSurface {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        cadmpeg_ir::geometry::nurbs::NurbsSurface::deserialize(deserializer)
+            .map(std::sync::Arc::new)
+            .map(Self)
+    }
+}
+
 /// Shape of a historical face's carrier surface, in millimetres in the frame
 /// of the body before the feature applies.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -674,7 +703,7 @@ pub(crate) enum HistoricalFaceSurface {
     Cone(cadmpeg_ir::geometry::analytic::ConeSurface),
     Sphere(cadmpeg_ir::geometry::analytic::SphereSurface),
     Torus(cadmpeg_ir::geometry::analytic::TorusSurface),
-    Nurbs(cadmpeg_ir::geometry::nurbs::NurbsSurface),
+    Nurbs(SharedHistoricalNurbsSurface),
 }
 
 impl HistoricalFaceSurface {
@@ -690,7 +719,9 @@ impl HistoricalFaceSurface {
             Solved::Cone(surface) => Some(Self::Cone(*surface)),
             Solved::Sphere(surface) => Some(Self::Sphere(*surface)),
             Solved::Torus(surface) => Some(Self::Torus(*surface)),
-            Solved::Nurbs(surface) => Some(Self::Nurbs(surface.clone())),
+            Solved::Nurbs(surface) => Some(Self::Nurbs(SharedHistoricalNurbsSurface(
+                std::sync::Arc::new(surface.clone()),
+            ))),
             Solved::Polygonal(_) | Solved::Transformed(_) | Solved::Unknown { .. } => None,
         }
     }
@@ -704,7 +735,7 @@ impl HistoricalFaceSurface {
             Self::Cone(surface) => Solved::Cone(*surface),
             Self::Sphere(surface) => Solved::Sphere(*surface),
             Self::Torus(surface) => Solved::Torus(*surface),
-            Self::Nurbs(surface) => Solved::Nurbs(surface.clone()),
+            Self::Nurbs(surface) => Solved::Nurbs(surface.0.as_ref().clone()),
         }
     }
 }

@@ -125,7 +125,7 @@ fn sketch_scope_requires_unique_referenced_placement_and_matching_header() {
             3 => changed.design_placement_constructions[0].record_index = 11,
             4 => changed.design_record_headers[0].byte_offset += 1,
             5 => changed.design_record_headers[0].class_tag = "257".to_owned().try_into().unwrap(),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(!linked(&changed, &scope), "mutation {mutation}");
     }
@@ -156,7 +156,7 @@ fn sketch_scope_requires_the_placement_type_version_and_stream() {
                 )
                 .unwrap();
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         assert!(!linked(&changed, &scope), "mutation {mutation}");
     }

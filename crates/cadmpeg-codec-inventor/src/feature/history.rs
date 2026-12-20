@@ -5,8 +5,10 @@
 //! ordered top level of the browser tree. Wrapper nodes own labels
 //! whose participants are nested nodes. A feature label lists the sketches
 //! the feature consumes; those sketches precede the feature in the history.
-//! A work plane occupies its browser position like a feature. The label of a
-//! work plane lists the work planes it is built from; those precede it.
+//! A work plane, axis, point, or coordinate system occupies its browser
+//! position like a feature. The label of a work item lists the work geometry
+//! it is built from; those precede it. The origin folder is a wrapper node:
+//! its label lists the work geometry it holds.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,14 +16,18 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use super::{
-    FeatureInventory, PmDcFeature, PmDcFeatureLabel, PmDcFeatureTerminator, PmDcPatternFeature,
-    PmDcWorkPlane,
+    FeatureInventory, PmDcFeature, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeatureTerminator,
+    PmDcPatternFeature, PmDcWorkPlane,
 };
 use crate::design::scope::{root_role, BrepSegmentName, BrepSegmentRole, PmDcModelRoot};
 use crate::design::DesignInventory;
+use crate::record_identity::RecordIdentity;
 
 /// Content-header flag bit of a suppressed feature or sketch record.
 pub(crate) const SUPPRESSED_FLAG: u32 = 0x0000_0004;
+
+/// Content-header flag bit of a shown work-plane, work-axis, or work-point record.
+pub(crate) const SHOWN_FLAG: u32 = 0x0000_4000;
 
 /// Kind of a record that occupies a history position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +36,21 @@ pub(crate) enum HistoryNodeKind {
     Pattern,
     Sketch,
     WorkPlane,
+    WorkAxis,
+    WorkPoint,
+    /// A user coordinate system.
+    WorkFrame,
+}
+
+/// The folder that holds a work-geometry record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkGeometryHolder {
+    /// A work item of the user, listed at the top or inside a feature.
+    User,
+    /// The document's own planes, axes, and point, held by the origin folder.
+    OriginFolder,
+    /// An item of a user coordinate system.
+    CoordinateSystem,
 }
 
 /// Position and state of one record in the browser history.
@@ -40,6 +61,8 @@ pub(crate) struct HistoryPlacement {
     pub(crate) below_end_of_part: bool,
     pub(crate) model_history: bool,
     pub(crate) model_root: u32,
+    /// The folder that holds a work-geometry record.
+    pub(crate) holder: WorkGeometryHolder,
 }
 
 /// Ordered history placements keyed by record ordinal in one segment.
@@ -60,6 +83,10 @@ struct Walk<'a, 'b> {
     ctx: &'b DecodeContext<'a>,
     labels: &'b HashMap<u32, &'b PmDcFeatureLabel>,
     kinds: &'b HashMap<u32, Kind>,
+    /// The work-geometry records the origin folder holds.
+    origin_members: &'b HashSet<u32>,
+    /// The work-geometry records a user coordinate system holds.
+    coordinate_system_members: &'b HashSet<u32>,
     visited: HashSet<u32>,
     history: History,
     model_root: u32,
@@ -83,6 +110,7 @@ pub(super) fn build(
     inventory: &FeatureInventory,
     design: &DesignInventory,
     sketches: &[crate::sketch::PmDcSketch],
+    spatial_sketches: &[crate::sketch::spatial::Record],
 ) -> Result<History, CodecError> {
     build_records(
         ctx,
@@ -93,7 +121,11 @@ pub(super) fn build(
             labels: &inventory.labels,
             terminators: &inventory.terminators,
             sketches,
+            spatial_sketches,
             work_planes: &inventory.work_planes,
+            properties: &inventory.properties,
+            origin_folders: &inventory.origin_folders,
+            user_coordinate_systems: &inventory.user_coordinate_systems,
             roots: &design.model_roots,
             segments: &design.brep_segments,
         },
@@ -106,7 +138,14 @@ pub(crate) struct HistoryRecords<'a> {
     pub(crate) labels: &'a [PmDcFeatureLabel],
     pub(crate) terminators: &'a [PmDcFeatureTerminator],
     pub(crate) sketches: &'a [crate::sketch::PmDcSketch],
+    pub(crate) spatial_sketches: &'a [crate::sketch::spatial::Record],
     pub(crate) work_planes: &'a [PmDcWorkPlane],
+    /// The feature properties, among them the work axis and work point records.
+    pub(crate) properties: &'a [PmDcFeatureProperty],
+    /// The origin folders of the segment.
+    pub(crate) origin_folders: &'a [RecordIdentity],
+    /// The user coordinate systems of the segment.
+    pub(crate) user_coordinate_systems: &'a [RecordIdentity],
     pub(crate) roots: &'a [PmDcModelRoot],
     pub(crate) segments: &'a [BrepSegmentName],
 }
@@ -188,6 +227,16 @@ pub(crate) fn build_records(
         );
     }
     for record in records
+        .spatial_sketches
+        .iter()
+        .filter(|record| record.identity.segment_token.as_str() == token)
+    {
+        add_kind(
+            record.identity.record_ordinal,
+            Kind::Node(HistoryNodeKind::Sketch),
+        );
+    }
+    for record in records
         .work_planes
         .iter()
         .filter(|record| record.identity.segment_token.as_str() == token)
@@ -198,16 +247,66 @@ pub(crate) fn build_records(
         );
     }
     for record in records
+        .properties
+        .iter()
+        .filter(|record| record.identity.segment_token.as_str() == token)
+    {
+        let kind = match &record.kind {
+            super::PmDcFeaturePropertyKind::WorkAxis { .. } => HistoryNodeKind::WorkAxis,
+            super::PmDcFeaturePropertyKind::WorkPoint { .. } => HistoryNodeKind::WorkPoint,
+            _ => continue,
+        };
+        add_kind(record.identity.record_ordinal, Kind::Node(kind));
+    }
+    for record in records
+        .user_coordinate_systems
+        .iter()
+        .filter(|record| record.segment_token.as_str() == token)
+    {
+        add_kind(
+            record.record_ordinal,
+            Kind::Node(HistoryNodeKind::WorkFrame),
+        );
+    }
+    for record in records
         .terminators
         .iter()
         .filter(|record| record.identity.segment_token.as_str() == token)
     {
         add_kind(record.identity.record_ordinal, Kind::EndOfPart);
     }
+    // The work-geometry records the origin folder and each user coordinate
+    // system hold are theirs wherever else a label lists them.
+    let mut origin_members = HashSet::new();
+    let mut coordinate_system_members = HashSet::new();
+    for (folders, members) in [
+        (records.origin_folders, &mut origin_members),
+        (
+            records.user_coordinate_systems,
+            &mut coordinate_system_members,
+        ),
+    ] {
+        for folder in folders
+            .iter()
+            .filter(|record| record.segment_token.as_str() == token)
+        {
+            if let Some(label) = labels.get(&folder.record_ordinal) {
+                members.extend(
+                    label
+                        .participants
+                        .references()
+                        .iter()
+                        .filter_map(|reference| reference.record_ordinal()),
+                );
+            }
+        }
+    }
     let mut walk = Walk {
         ctx,
         labels: &labels,
         kinds: &kinds,
+        origin_members: &origin_members,
+        coordinate_system_members: &coordinate_system_members,
         visited: HashSet::new(),
         history: History {
             next_ordinal: 1,
@@ -233,13 +332,22 @@ pub(crate) fn build_records(
 }
 
 /// Whether a history node of `consumer` kind consumes a label participant of
-/// `member` kind. A feature or pattern consumes its sketches. A work plane
-/// also consumes the work planes it is built from; a work plane listed only
-/// in another work plane's label takes its position before that plane.
+/// `member` kind. A feature or pattern consumes its sketches. A work plane,
+/// axis, point, or coordinate system also consumes the work geometry it is
+/// built from; a work item listed only in another work item's label takes its
+/// position before that item.
 fn consumes(consumer: HistoryNodeKind, member: Option<Kind>) -> bool {
     match member {
         Some(Kind::Node(HistoryNodeKind::Sketch)) => true,
-        Some(Kind::Node(HistoryNodeKind::WorkPlane)) => consumer == HistoryNodeKind::WorkPlane,
+        Some(Kind::Node(
+            HistoryNodeKind::WorkPlane | HistoryNodeKind::WorkAxis | HistoryNodeKind::WorkPoint,
+        )) => matches!(
+            consumer,
+            HistoryNodeKind::WorkPlane
+                | HistoryNodeKind::WorkAxis
+                | HistoryNodeKind::WorkPoint
+                | HistoryNodeKind::WorkFrame
+        ),
         _ => false,
     }
 }
@@ -314,6 +422,13 @@ impl Walk<'_, '_> {
         self.history.next_ordinal = ordinal
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("Inventor feature history ordinal overflows"))?;
+        let holder = if self.origin_members.contains(&member) {
+            WorkGeometryHolder::OriginFolder
+        } else if self.coordinate_system_members.contains(&member) {
+            WorkGeometryHolder::CoordinateSystem
+        } else {
+            WorkGeometryHolder::User
+        };
         self.history.placements.insert(
             member,
             HistoryPlacement {
@@ -322,6 +437,7 @@ impl Walk<'_, '_> {
                 below_end_of_part,
                 model_history,
                 model_root: self.model_root,
+                holder,
             },
         );
         self.history.order.push(member);

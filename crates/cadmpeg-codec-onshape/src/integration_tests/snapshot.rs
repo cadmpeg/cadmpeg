@@ -55,6 +55,31 @@ fn invalid_snapshot_falls_back_with_named_loss() {
     }
 }
 
+#[test]
+fn feature_creations_and_the_earlier_created_by_name_read_the_same_snapshot() {
+    let legacy = fixture("hole");
+    let snapshot = |table: Option<&str>| {
+        let mut snapshot = json!({"schemaVersion":1,"entityIds":[],"entities":[],"variables":{},"sketchPlanes":{}});
+        if let Some(table) = table {
+            snapshot[table] = json!({});
+        }
+        decode(&with_snapshot(&legacy, snapshot))
+    };
+    let unreadable = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| OnshapeLossCode::SnapshotUnreadable.matches(loss))
+    };
+    let current = snapshot(Some("featureCreations"));
+    let earlier = snapshot(Some("createdBy"));
+    assert!(!unreadable(&current));
+    assert!(!unreadable(&earlier));
+    assert_eq!(wire(&current)["design"], wire(&earlier)["design"]);
+    assert!(unreadable(&snapshot(None)));
+}
+
 fn with_snapshot(bytes: &[u8], snapshot: Value) -> Vec<u8> {
     members(bytes, |members| {
         members.insert(
@@ -213,4 +238,36 @@ fn snapshot_sketch_plane_omitting_a_coordinate_without_legacy_plane_reads_it_as_
                 && message.contains("read each omitted coordinate as 0")
                 && message.ends_with("subject: side-sketch")
         ));
+}
+
+#[test]
+fn snapshot_sketch_plane_in_metres_and_as_a_matrix_place_the_face_sketch() {
+    let bundle = super::projection::face_sketch_bundle([0.0, 0.0, 1.0], true);
+    let planes = [
+        json!({"origin":{"x":0.04,"y":0.07,"z":0.005},"normal":{"x":0.0,"y":0.0,"z":1.0},"x":{"x":0.0,"y":1.0,"z":0.0}}),
+        json!({"featureId":"side-sketch","sketchMatrix":[
+            0.0, -1.0, 0.0, 0.04, 1.0, 0.0, 0.0, 0.07, 0.0, 0.0, 1.0, 0.005, 0.0, 0.0, 0.0, 1.0
+        ]}),
+    ];
+    for plane in planes {
+        let result = decode(&with_snapshot(&bundle, plane_snapshot(&plane)));
+        let output = wire(&result);
+        let sketch = output["design"]["sketches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|sketch| sketch["id"].as_str().unwrap().contains("side-sketch"))
+            .unwrap();
+        let resolved = &sketch["plane"]["resolved"];
+        for (key, expected) in [("x", 40.0), ("y", 70.0), ("z", 5.0)] {
+            assert!(
+                (resolved["origin"][key].as_f64().unwrap() - expected).abs() < 1e-9,
+                "{plane}: {resolved}"
+            );
+        }
+        assert!(
+            charged(&result, OnshapeLossCode::SnapshotUnreadable).is_empty(),
+            "{plane}"
+        );
+    }
 }

@@ -874,7 +874,7 @@ fn planar_offset_cache_fit_is_certified_over_the_control_net() {
         let mut candidate = affine_nurbs_surface(4.0);
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(candidate)) = &mut candidate
         else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         candidate
             .try_map_control_points(|index, pole| {
@@ -917,7 +917,7 @@ fn adaptive_offset_certification_fails_closed_when_the_work_slice_is_empty() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let support = quadratic_paraboloid_surface();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support)) = &support else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         let budget =
             cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
@@ -1073,12 +1073,12 @@ fn periodic_offset_cache_fit_covers_the_complete_active_domain() {
         let mut candidate = support.clone();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(support_surface)) = &mut support
         else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(candidate_surface)) =
             &mut candidate
         else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         {
             let replacement = true;
@@ -1256,7 +1256,7 @@ fn curved_offset_cache_fit_rejects_an_uncertified_fold() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut support = quadratic_paraboloid_surface();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         let replacement = (0..3)
             .map(|v| surface.control_grid()[1][v])
@@ -1291,7 +1291,7 @@ fn curved_offset_cache_fit_accepts_a_regular_turning_control_net() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut support = quadratic_paraboloid_surface();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         surface
             .try_map_control_points(|index, pole| {
@@ -1344,7 +1344,7 @@ fn curved_offset_cache_fit_certifies_deeply_localized_regularity() {
             .unwrap(),
         ));
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &support else {
-            unreachable!();
+            panic!("unexpected branch");
         };
 
         assert!(translation_net_normal(surface).is_none());
@@ -1383,7 +1383,7 @@ fn curved_offset_cache_fit_certifies_varying_positive_weights() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut support = quadratic_paraboloid_surface();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         let axis_weights = [1.0, 1.01, 1.02];
         let weight_grid = (0..3)
@@ -1439,7 +1439,7 @@ fn rational_offset_cache_bounds_are_translation_invariant() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut support = quadratic_paraboloid_surface();
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) = &mut support else {
-            unreachable!();
+            panic!("unexpected branch");
         };
         surface
             .try_map_control_points(|_, point| {
@@ -1498,7 +1498,7 @@ fn nurbs_surface_fit_uses_the_declared_geometric_tolerance() {
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) =
         quadratic_paraboloid_surface()
     else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let mut point = cadmpeg_ir::eval::decode::nurbs_surface_point(
         cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
@@ -1888,7 +1888,7 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
         let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(second)) =
             &mut ir.geometry.surfaces[1].geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         second
             .try_map_control_points(|index, pole| {

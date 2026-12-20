@@ -14,6 +14,9 @@ const UNREAD_SURFACE_FORM: u32 = 27;
 
 const EPS_SAME_COORDINATE: f64 = 1e-12;
 
+/// A caller slot `(23, NULL_REPEATED_PATCH)` leaves slot 23 null.
+const NULL_REPEATED_PATCH: u32 = u32::MAX;
+
 fn reals(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
     values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite fixture value"))
 }
@@ -63,6 +66,23 @@ fn work_plane(ordinal: u32) -> PmDcWorkPlane {
         segment(),
         ordinal,
     )
+}
+
+/// [`work_plane`] at `origin`, in centimetres, with +x as its u axis and +y as
+/// its v axis.
+fn work_plane_at(ordinal: u32, origin: [f64; 3]) -> PmDcWorkPlane {
+    let mut plane = work_plane(ordinal);
+    plane.edit(|payload| payload.origin = reals(origin));
+    plane
+}
+
+/// [`work_plane`] whose normal tilts from +z by 45 degrees, so the plane is
+/// not perpendicular to a +z travel.
+fn work_plane_tilted(ordinal: u32) -> PmDcWorkPlane {
+    let mut plane = work_plane(ordinal);
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    plane.edit(|payload| payload.v_axis = reals([0.0, s, s]));
+    plane
 }
 
 /// Extrusion fixture with a kernel-entity profile link, a configurable
@@ -131,6 +151,8 @@ fn placed_extent_extrusion(
             extent,
             symmetric,
             solid_input: SolidInput::None,
+            plane_side_assumed: false,
+            slot_count: 30,
         },
         slots,
         extra,
@@ -150,6 +172,12 @@ struct ExtentCase {
     symmetric: bool,
     /// A new-body solid extrusion stores the slot-14 wrapper as its result.
     solid_input: SolidInput,
+    /// The terminating plane states no side of the profile plane, so the
+    /// stored reverse Boolean supplies the travel.
+    plane_side_assumed: bool,
+    /// Property slots of the feature record, at least the highest slot in
+    /// use plus one and at least 30.
+    slot_count: usize,
 }
 
 /// Where the solid extrusion that stores the slot-14 wrapper stands in the
@@ -203,6 +231,8 @@ fn build_extent_extrusion(
         extent,
         symmetric,
         solid_input,
+        plane_side_assumed,
+        slot_count,
     } = case;
     let raw_parameters = vec![
         raw_parameter(70),
@@ -428,6 +458,9 @@ fn build_extent_extrusion(
             property.identity.type_id = crate::record_identity::RecordTypeId::from_bytes(type_id);
         }
     }
+    let null_repeat = slots
+        .iter()
+        .any(|(slot, ordinal)| *slot == 23 && *ordinal == NULL_REPEATED_PATCH);
     let mut all_slots = vec![
         (0, 1),
         (1, 2),
@@ -437,15 +470,29 @@ fn build_extent_extrusion(
         (5, 71),
         (6, 5),
         (7, 6),
-        (23, 2),
-        if output == Output::Surface {
-            (16, 8)
-        } else {
-            (26, 7)
-        },
     ];
-    all_slots.extend_from_slice(slots);
-    let feature = test_feature(100, 30, &all_slots);
+    if !null_repeat {
+        all_slots.push((23, 2));
+    }
+    all_slots.push(if output == Output::Surface {
+        (16, 8)
+    } else {
+        (26, 7)
+    });
+    all_slots.extend(
+        slots
+            .iter()
+            .copied()
+            .filter(|(slot, ordinal)| !(*slot == 23 && *ordinal == NULL_REPEATED_PATCH)),
+    );
+    let slot_count = slot_count.max(
+        all_slots
+            .iter()
+            .map(|(slot, _)| *slot + 1)
+            .max()
+            .unwrap_or(0),
+    );
+    let feature = test_feature(100, slot_count, &all_slots);
     let label = test_label(
         100,
         5,
@@ -486,7 +533,13 @@ fn build_extent_extrusion(
             test_label(101, 6, EXTRUSION_CLASS_ID, &[51]),
         )
     });
-    let planes = vec![work_plane(40), work_plane(41)];
+    let planes = vec![
+        work_plane(40),
+        work_plane(41),
+        work_plane_at(42, [1.0, -2.0, -0.5]),
+        work_plane_at(43, [1.0, -2.0, 0.0]),
+        work_plane_tilted(44),
+    ];
     let mut index = test_projection_index(
         &properties,
         &raw_parameters,
@@ -555,13 +608,38 @@ fn build_extent_extrusion(
             .expect("operation")
             .clone()
     });
-    let face_targets = if projected.is_some() && matches!(extent, 6 | 7) {
+    let unresolved_face = |flag: usize, surface: usize, item: Option<usize>| -> bool {
         let slots = feature.properties.references();
-        usize::from(slots[13].index() != 0 && slots[18].index() != 0)
-            + usize::from(extent == 6 && slots[10].index() != 0 && slots[17].index() != 0)
-    } else {
-        0
+        if slots.get(flag).is_none_or(|slot| slot.index() == 0) {
+            return false;
+        }
+        let kind = |slot: usize| -> Option<&PmDcFeaturePropertyKind> {
+            let ordinal = slots.get(slot)?.index();
+            if ordinal == 0 {
+                return None;
+            }
+            // The feature fixture stores a slot as the property ordinal plus one.
+            properties
+                .iter()
+                .find(|property| property.identity.record_ordinal.saturating_add(1) == ordinal)
+                .map(|property| &property.kind)
+        };
+        matches!(
+            kind(surface),
+            Some(PmDcFeaturePropertyKind::ParametricSurface { .. })
+        ) || item.is_some_and(|item| {
+            matches!(kind(item), Some(PmDcFeaturePropertyKind::FaceItem { .. }))
+        })
     };
+    // A form-25 plane is the stated extent. A parametric surface or a face
+    // item still has no body-face identity.
+    let face_targets =
+        if output == Output::Solid && projected.is_some() && matches!(extent, 6 | 7 | 12) {
+            usize::from(unresolved_face(13, 18, Some(12)))
+                + usize::from(matches!(extent, 6 | 12) && unresolved_face(10, 17, None))
+        } else {
+            0
+        };
     assert_eq!(
         losses
             .iter()
@@ -574,19 +652,36 @@ fn build_extent_extrusion(
         note.code.local_code()
             != crate::loss::InventorLossCode::FeatureExtrusionTargetFaceNative.code()
     });
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|note| note.code.local_code()
+                == crate::loss::InventorLossCode::FeatureExtrusionStartControlUnread.code())
+            .count(),
+        usize::from(output == Output::Solid && extent == 12 && projected.is_some())
+    );
+    losses.retain(|note| {
+        note.code.local_code()
+            != crate::loss::InventorLossCode::FeatureExtrusionStartControlUnread.code()
+    });
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|note| note.code.local_code()
+                == crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code())
+            .count(),
+        usize::from(plane_side_assumed)
+    );
+    losses.retain(|note| {
+        note.code.local_code()
+            != crate::loss::InventorLossCode::FeatureExtrusionPlaneSideAssumed.code()
+    });
     if output == Output::Surface {
         let profile_losses = losses
             .iter()
             .filter(|note| {
                 note.code.local_code()
                     == crate::loss::InventorLossCode::FeatureExtrusionProfileNative.code()
-            })
-            .count();
-        let polarity_losses = losses
-            .iter()
-            .filter(|note| {
-                note.code.local_code()
-                    == crate::loss::InventorLossCode::FeatureSurfaceExtrusionPolarityAssumed.code()
             })
             .count();
         let bound_losses = losses
@@ -597,16 +692,15 @@ fn build_extent_extrusion(
                         .code()
             })
             .count();
-        assert_eq!(
-            losses.len(),
-            profile_losses + polarity_losses + bound_losses
-        );
+        assert_eq!(losses.len(), profile_losses + bound_losses);
         assert_eq!(
             bound_losses,
             usize::from(projected.is_some() && solid_input != SolidInput::None)
         );
-        assert_eq!(profile_losses, usize::from(projected.is_some()));
-        assert_eq!(polarity_losses, usize::from(projected.is_some()));
+        assert_eq!(
+            profile_losses,
+            usize::from(projected.as_ref().is_some_and(has_native_profile))
+        );
     } else if projected.as_ref().is_some_and(has_native_profile) {
         assert!(losses.iter().any(|note| note.code.local_code()
             == crate::loss::InventorLossCode::FeatureExtrusionProfileNative.code()));
@@ -652,8 +746,8 @@ fn plane_surface_with(ordinal: u32, extension: Option<u32>) -> PmDcFeatureProper
             surface_form: PLANE_SURFACE_FORM,
             value: 0,
             origin: reals([0.0, 0.0, 4.0]),
-            u_axis: reals([0.0, 1.0, 0.0]),
-            v_axis: reals([0.0, 0.0, 1.0]),
+            u_axis: reals([1.0, 0.0, 0.0]),
+            v_axis: reals([0.0, 1.0, 0.0]),
         },
     );
     surface.edit(|payload| payload.save_version_major = if extension.is_some() { 22 } else { 19 });
@@ -739,8 +833,8 @@ fn extrusion_extent_branches_project_exactly() {
     assert_to_plane(
         &side.termination,
         [0.0, 0.0, 40.0],
+        [0.0, 0.0, 1.0],
         [1.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0],
         &plane_surface(21).id(),
     );
     assert!(extent_extrusion(
@@ -792,6 +886,7 @@ fn extrusion_extent_branches_project_exactly() {
     .is_none());
 }
 
+/// The profile-normal sense an extrusion states.
 fn push_f64s(bytes: &mut Vec<u8>, values: &[f64]) {
     for value in values {
         bytes.extend_from_slice(&value.to_le_bytes());
@@ -1247,6 +1342,44 @@ fn native_profile_refuses_unequal_patch_references_and_zero_blind_length() {
 }
 
 #[test]
+fn a_null_slot_23_names_the_single_boundary_patch() {
+    let projected = extent_extrusion(1, false, &[(23, NULL_REPEATED_PATCH)], Vec::new())
+        .expect("null slot 23 extrusion");
+    let Operation::Extrude {
+        op: BodyBoolean::Join,
+        extent,
+        ..
+    } = projected
+    else {
+        panic!("extrude");
+    };
+    let Extent::One(side) = *extent else {
+        panic!("one side");
+    };
+    assert!(matches!(side.termination, Termination::Blind(length) if length.get() == 12.0));
+}
+
+#[test]
+fn a_null_slot_23_keeps_the_native_profile_of_slot_1() {
+    let projected = configured_extent_extrusion(
+        1,
+        false,
+        &[(23, NULL_REPEATED_PATCH)],
+        Vec::new(),
+        |index| index.sketch_ids.clear(),
+        assert_native_profile,
+    )
+    .expect("native profile");
+    let Operation::Extrude { profile, .. } = projected else {
+        panic!("extrude");
+    };
+    assert_eq!(
+        profile,
+        ProfileRead::Native("inventor:pmdc:feature-property#generated-2".into())
+    );
+}
+
+#[test]
 fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
     let case = ExtentCase {
         output: Output::Solid,
@@ -1254,6 +1387,8 @@ fn fixed_distance_cut_with_zero_length_keeps_native_operands_and_loss() {
         extent: 1,
         symmetric: false,
         solid_input: SolidInput::None,
+        plane_side_assumed: false,
+        slot_count: 30,
     };
     let reversed = || {
         vec![test_property(
@@ -1764,9 +1899,12 @@ fn parses_work_point_across_header_and_value_count_forms() {
     }
 }
 
+mod face_item;
 mod face_targets;
+mod from_plane_distance;
 mod parametric_face;
 mod plane_controls;
+mod plane_side;
 mod surface;
 mod terminator;
 mod work_point;
@@ -1783,10 +1921,18 @@ fn has_native_profile(operation: &Operation) -> bool {
 
 #[test]
 fn extent_and_hole_form_type_values_follow_the_segment_major_version() {
-    for (major, extent) in [(10, 10), (13, 10), (15, 11), (21, 11), (22, 12), (31, 12)] {
+    for (major, extent) in [
+        (10, 10),
+        (12, 10),
+        (13, 10),
+        (15, 11),
+        (21, 11),
+        (22, 12),
+        (31, 12),
+    ] {
         assert_eq!(crate::feature::extent_type_value(major), extent, "{major}");
     }
-    for (major, hole) in [(10, 2), (13, 3), (16, 3), (31, 3)] {
+    for (major, hole) in [(10, 2), (12, 3), (13, 3), (16, 3), (31, 3)] {
         assert_eq!(crate::feature::hole_type_value(major), hole, "{major}");
     }
 }

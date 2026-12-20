@@ -84,6 +84,16 @@ pub(crate) struct PlaneTarget {
     pub(crate) source: PlaneSource,
 }
 
+/// The stored record that names a face termination.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum FaceSelection {
+    /// A parametric surface record whose class parameters do not identify the
+    /// selected face.
+    Surface,
+    /// A face item that names the selected face by its stored selector.
+    Item,
+}
+
 /// Where one side of an extrusion stops.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Termination {
@@ -92,7 +102,10 @@ pub(crate) enum Termination {
     Blind(NonZeroLength),
     ThroughAll,
     ToPlane(PlaneTarget),
-    ToFace { native: String },
+    ToFace {
+        native: String,
+        source: FaceSelection,
+    },
 }
 
 /// One extrusion side: where it stops, and the draft the record stores.
@@ -124,13 +137,19 @@ pub(crate) enum Seed {
     Bodies(BodyOperand),
 }
 
-/// The second direction of a rectangular pattern.
+/// One direction of a rectangular pattern.
 #[derive(Clone)]
 pub(crate) struct LinearAxis {
     pub(crate) direction: NonzeroVector3,
+    /// The distance from one instance to the next, or the distance from the
+    /// first instance to the last where `whole_length` is true.
     pub(crate) spacing: PositiveLength,
     pub(crate) count: u32,
+    /// The parameter that drives `count`, where the record binds one.
+    pub(crate) count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
     pub(crate) symmetric: bool,
+    /// The stored spacing is the distance from the first instance to the last.
+    pub(crate) whole_length: bool,
 }
 
 /// How a pattern repeats its seeds.
@@ -138,15 +157,36 @@ pub(crate) struct LinearAxis {
 pub(crate) enum PatternLaw {
     Linear {
         direction: Option<NonzeroVector3>,
+        /// The distance from one instance to the next along `direction`, or the
+        /// distance from the first instance to the last where `whole_length` is
+        /// true.
         spacing: PositiveLength,
         count: u32,
+        /// The parameter that drives `count` along `direction`, where the
+        /// record binds one.
+        count_parameter: Option<cadmpeg_ir::design::ids::ParameterId>,
         symmetric: bool,
         second: Option<LinearAxis>,
         omitted: Vec<[u32; 2]>,
+        /// The stored `spacing` is the distance from the first instance to the
+        /// last.
+        whole_length: bool,
     },
     Mirror {
         origin: FinitePoint3,
         normal: NonzeroVector3,
+    },
+    Circular {
+        origin: FinitePoint3,
+        direction: NonzeroVector3,
+        /// The angle the record states: the whole angle of the run, or the
+        /// step from one instance to the next when `step` is set.
+        angle: Angle,
+        count: u32,
+        step: bool,
+        /// The copies the pattern does not make, counted from zero along the
+        /// ring.
+        omitted: Vec<u32>,
     },
 }
 
@@ -242,6 +282,9 @@ pub(crate) enum Operation {
         extent: Box<Extent>,
         op: BodyBoolean,
         solid: bool,
+        /// The bodies the result collection names: the body a new body makes,
+        /// or the bodies a cut, join, or intersection changes.
+        bodies: BodyOperand,
     },
     Coil {
         profile: ProfileRead,
@@ -445,6 +488,15 @@ impl Operation {
         }
     }
 
+    /// Whether the reader resolves an operation's body operands against the
+    /// current bodies. An extrusion's result collection names the bodies a
+    /// cut, join, or intersection changes, and the reader states them as
+    /// targets only where the current state holds several bodies: with one
+    /// body the list names no choice, and the targets stay unread.
+    pub(crate) fn resolves_bodies(&self, current_bodies: usize) -> bool {
+        current_bodies > 1 || !matches!(self, Self::Extrude { .. })
+    }
+
     /// Resolve body operands against the body map and earlier features.
     pub(crate) fn resolve(
         &mut self,
@@ -500,9 +552,19 @@ impl Operation {
                     }
                 }
             }
+            // A new body's list names the body it makes, which the result
+            // states; the other operations name the bodies they change.
+            Self::Extrude {
+                op,
+                bodies: operand,
+                ..
+            } => {
+                if *op != BodyBoolean::NewBody {
+                    operand.resolve(bodies, None, None);
+                }
+            }
             Self::Stitch { .. }
             | Self::SplitFace { .. }
-            | Self::Extrude { .. }
             | Self::Coil { .. }
             | Self::Revolve { .. }
             | Self::Sweep { .. }
@@ -664,6 +726,10 @@ impl Operation {
                 ..
             }
             | Self::MirrorBodies { .. } => "mirror",
+            Self::Pattern {
+                law: PatternLaw::Circular { .. },
+                ..
+            } => "circular_pattern",
             Self::Stitch { .. } => super::stitch::TAG,
             Self::Extrude { .. } => "extrude",
             Self::Coil { .. } => "helical_sweep",

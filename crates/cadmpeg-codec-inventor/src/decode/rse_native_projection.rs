@@ -88,13 +88,18 @@ pub(super) fn project(
                 });
                 for section in &meta.tables.sections {
                     admit_native_items(ctx, 1)?;
+                    let type_indexes =
+                        crate::records::section_five_type_indexes(section, meta.tables.types.len());
+                    let section_five_typed = type_indexes.is_some();
                     projection.meta_sections.push(MetaSectionRecord {
-                        untyped_payload: matches!(
-                            section.number,
-                            crate::records::MetaSectionNumber::Five
-                                | crate::records::MetaSectionNumber::Six
-                        )
+                        untyped_payload: (!section_five_typed
+                            && matches!(
+                                section.number,
+                                crate::records::MetaSectionNumber::Five
+                                    | crate::records::MetaSectionNumber::Six
+                            ))
                         .then(|| section.payload.window().to_vec().into()),
+                        type_indexes: type_indexes.unwrap_or_default(),
                         long_references: if section.number
                             == crate::records::MetaSectionNumber::Seven
                         {

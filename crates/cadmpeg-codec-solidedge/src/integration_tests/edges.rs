@@ -332,7 +332,7 @@ fn tolerant_edges_sample_construction_supports_in_model_parameters() {
             cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve),
         ) = &sampled.geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let points = curve.control_points();
         let a = points.first().unwrap().get();

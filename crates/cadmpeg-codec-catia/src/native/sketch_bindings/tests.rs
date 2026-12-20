@@ -154,7 +154,7 @@ fn sketch_bindings_require_exact_owner_declaration() {
             "head-class" => {
                 record_mut(&mut native, 1).head[3] = crate::object_graph::HeadToken::Reference(5);
             }
-            _ => unreachable!("named control"),
+            _ => panic!("named control"),
         }
         rebind(&mut native);
         assert!(group(&native, 1).sketch_membership.is_none(), "{control}");
@@ -225,7 +225,7 @@ fn sketch_bindings_require_unique_pairs_and_complete_groups() {
                     .fields[0]
                     .push_str(":other");
             }
-            _ => unreachable!("named control"),
+            _ => panic!("named control"),
         }
         rebind(&mut native);
         let membership = group(&native, 1).sketch_membership.as_ref();
@@ -471,7 +471,7 @@ fn local_point_pairs_require_unique_same_graph_ownership() {
             "head-owner" => {
                 record_mut(&mut native, 4).head[2] = crate::object_graph::HeadToken::Reference(77);
             }
-            _ => unreachable!("named control"),
+            _ => panic!("named control"),
         }
         rebind(&mut native);
         assert!(

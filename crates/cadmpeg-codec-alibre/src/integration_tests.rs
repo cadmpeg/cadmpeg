@@ -265,9 +265,11 @@ fn every_specimen_decodes_to_a_checked_solid() {
         let kinds = loss_kinds(&result);
         assert!(kinds.contains(&AlibreLossCode::SourceDialectUnverified.kind()));
         assert!(kinds.contains(&AlibreLossCode::SourceStreamsUndecoded.kind()));
-        // Every specimen is at save format 33.0, which stores the extended entity base.
+        // Every specimen is at save format 33.0, which stores the extended
+        // entity base with the constants -1 and 0 (`alibre.md` §2.4): the
+        // decoder drops no information.
         assert!(
-            kinds.contains(&AlibreLossCode::SourceRecordExtensionsUnprojected.kind()),
+            !kinds.contains(&AlibreLossCode::SourceRecordExtensionsUnprojected.kind()),
             "{name}"
         );
     }
@@ -1062,6 +1064,58 @@ fn position(haystack: &[u8], needle: &[u8]) -> usize {
         .windows(needle.len())
         .position(|window| window == needle)
         .unwrap()
+}
+
+/// The offset of the token with the framed index `token` of the first record
+/// of class `head` in the ACIS binary `stream`.
+fn first_token_of(stream: &[u8], head: &str, token: usize) -> usize {
+    use cadmpeg_asm::kernel_header::RefWidth;
+    use cadmpeg_asm::{acis_header, sab};
+
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(stream, &arena, &policy).unwrap();
+    let kernel = crate::dialect::kernel_stream(stream).unwrap();
+    let header = &kernel.header;
+    let limit = acis_header::solved_record_limit_with_header(stream, header);
+    let records = sab::frame_for_header(
+        &ctx,
+        stream,
+        kernel.records_at,
+        limit.unwrap_or(stream.len()),
+        RefWidth::Four,
+        &header.metadata,
+        limit.is_none(),
+    )
+    .unwrap();
+    let record = records
+        .iter()
+        .find(|record| record.head() == head)
+        .expect("a record of the class");
+    let (at, value) = sab::payload_token(stream, record, RefWidth::Four, token).unwrap();
+    assert!(matches!(value, sab::Token::Long(_)), "an integer token");
+    assert_eq!(stream[at], 0x04, "a four-byte integer tag");
+    at
+}
+
+#[test]
+fn an_extended_base_integer_other_than_the_constant_is_charged_once() {
+    for (head, token, count) in [("face", 2, 1), ("body", 2, 1), ("body", 4, 1)] {
+        let patched = with_sab(BOX, |stream| {
+            let at = first_token_of(stream, head, token);
+            stream[at + 1..at + 5].copy_from_slice(&7_i32.to_le_bytes());
+        });
+        let result = decode(&patched);
+        let charged = loss_kinds(&result)
+            .into_iter()
+            .filter(|kind| *kind == AlibreLossCode::SourceRecordExtensionsUnprojected.kind())
+            .count();
+        assert_eq!(charged, count, "{head} token {token}");
+        assert!(
+            result.report().geometry_transferred(),
+            "{head} token {token}"
+        );
+    }
 }
 
 #[test]

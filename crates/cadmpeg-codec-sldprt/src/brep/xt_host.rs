@@ -18,7 +18,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, StreamName};
 use cadmpeg_parasolid::xt::carrier::geometry_work::projections::Projections;
-use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks, XtSelection};
+use cadmpeg_parasolid::xt::driver::{BlendBoundaries, XtHost, XtHostHooks, XtSelection};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
 use cadmpeg_parasolid::xt::identity::{
     CarrierKey, XtIdScope, XtIdentityKind, XtIdentityProfile, XtProfiles, XtScopeRole,
@@ -503,6 +503,7 @@ fn empty_decode() -> cadmpeg_parasolid::xt::XtDecode {
         given_up: Vec::new(),
         parts: None,
         chart_edges: std::collections::BTreeMap::new(),
+        blend_boundaries: BlendBoundaries::default(),
         completed_rail_orders: cadmpeg_parasolid::xt::carrier::blend::CompletedRailOrders::default(
         ),
     }
@@ -1151,11 +1152,7 @@ fn derive_boundaries(
         .iter()
         .filter(|edge| edge.tolerance.is_some() && edge.curve().is_none())
         .count();
-    extras.approximations.intersection_supports(model, solves)?;
-    extras
-        .approximations
-        .intersection_side_pcurves(model, solves)?;
-    extras.approximations.boundary_pcurves(model);
+    extras.approximations.measure_model(model, solves)?;
     for event in chart_approximations(&model.curves, &model.procedural_curves) {
         extras.approximations.record(event);
     }

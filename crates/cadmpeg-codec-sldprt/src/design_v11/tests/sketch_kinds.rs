@@ -162,6 +162,54 @@ fn a_block_definition_is_a_sketch_without_a_plane_that_its_timeline_feature_owns
 }
 
 #[test]
+fn a_sketch_feature_whose_points_the_decoder_read_in_model_space_owns_the_spatial_sketch() {
+    use crate::design_read::spatial_sketches::SpatialSketch;
+    use cadmpeg_ir::design::ids::SpatialSketchId;
+
+    let (mut ir, native, mut read) = reading();
+    let id = SpatialSketchId::mint("synthetic:test:spatial-sketch#model-space").unwrap();
+    let node = read
+        .nodes
+        .iter_mut()
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
+        .unwrap();
+    let owner = node.id.clone();
+    node.role = Role::SpatialSketch(Some(id.clone()));
+    read.sketches.clear();
+    read.sketch_entities.clear();
+    read.sketch_constraints.clear();
+    read.spatial_sketches.push(SpatialSketch {
+        id: id.clone(),
+        name: Some("Sketch1".into()),
+        configuration: None,
+        native_ref: None,
+    });
+    project_read(
+        &mut ir,
+        &read,
+        &native.feature_histories,
+        &native.feature_input_lanes,
+    );
+
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == owner)
+        .unwrap();
+    assert_eq!(
+        feature.definition.operation,
+        FeatureOperation::SpatialSketch(id.clone())
+    );
+    let [sketch] = ir.design.spatial_sketches.as_slice() else {
+        panic!("one spatial sketch: {:#?}", ir.design.spatial_sketches);
+    };
+    assert_eq!(sketch.owner, owner);
+    assert!(in_timeline(&ir, &owner));
+    assert!(!has_group(&ir), "{:#?}", ir.design.containers);
+}
+
+#[test]
 fn a_sketch_of_one_configuration_lane_is_the_sketch_of_its_timeline_feature() {
     const LANE: &str = "sldprt:model:sketch#markers:2:8";
     let (mut ir, native, mut read) = reading();

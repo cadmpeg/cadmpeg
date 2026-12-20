@@ -7,6 +7,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 
 use super::scalars::{FeatureObjectNames, FeatureObjectStarts};
+use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::layout::feature_object_block_tail as tail;
 use crate::layout::net_blend_controls as controls;
 use crate::layout::net_blend_reference_prefix as prefix;
@@ -86,7 +87,7 @@ fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
         };
         let length = usize::from(length);
         let end = at.checked_add(4 + length * 2)?;
-        if bytes.get(end..end.checked_add(5)?) != Some(&[0, 0xff, 0xff, 0, 0])
+        if !bytes.get(end..).is_some_and(opens_with_tail_marker)
             || View::u16_le_at(bytes, end.checked_add(tail::TWO)?) != Some(2)
         {
             continue;
@@ -248,8 +249,15 @@ mod tests {
             Some((found(), tail::LEN))
         );
         let mut bytes = frame();
-        bytes[4] = 1;
+        bytes[4] = 2;
         assert!(object_inputs(&bytes, tail::LEN).is_none());
+    }
+
+    #[test]
+    fn a_tail_marker_that_opens_with_byte_one_frames_the_native_prefix() {
+        let mut bytes = frame();
+        bytes[4] = 1;
+        assert_eq!(object_inputs(&bytes, tail::LEN), Some((found(), tail::LEN)));
     }
 
     #[test]

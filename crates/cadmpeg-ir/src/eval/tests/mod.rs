@@ -332,7 +332,7 @@ fn rolling_ball_jet_evaluation_interpolates_spine_and_sweeps_arc() {
     }
 
     let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let mut stations = jet.stations().to_vec();
     let terminal = &mut stations[1].site;

@@ -16,7 +16,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
@@ -720,8 +720,8 @@ pub(crate) fn axis_at(
 /// sign is that of `A . (D x (p - c))`. Along an arc that value is
 /// `k0 + k1 cos t + k2 sin t`, so its ends and the two extremes inside its
 /// span bound it. `Err` where the profile has no point off the axis or points
-/// on both sides of it.
-fn towards_normal(axis: &AxisValue, profile: &Profile) -> Result<f64, String> {
+/// on both sides of it for a partial turn.
+fn towards_normal(axis: &AxisValue, profile: &Profile, full_turn: bool) -> Result<f64, String> {
     let normal = Vector3::from(profile.frame.z_axis);
     let direction = Vector3::from(axis.direction);
     let centre = axis.origin.get();
@@ -761,6 +761,7 @@ fn towards_normal(axis: &AxisValue, profile: &Profile) -> Result<f64, String> {
     match (positive, negative) {
         (true, false) => Ok(1.0),
         (false, true) => Ok(-1.0),
+        (true, true) if full_turn => Ok(1.0),
         (true, true) => Err("the profile lies on both sides of the axis".to_owned()),
         (false, false) => Err("the profile has no point off the axis".to_owned()),
     }
@@ -772,6 +773,7 @@ fn revolve(
     object: &Object<'_>,
     end: usize,
     profile: &Profile,
+    losses: &mut Vec<LossNote>,
 ) -> Result<FeatureOperation, String> {
     let kind = double_slot(cluster, types, object, end, KIND_AFTER_NAME, "extent kind")?;
     if !is(kind, KIND_FINITE) {
@@ -793,10 +795,11 @@ fn revolve(
             limit: None,
         }
     } else {
+        let full_turn = is(angle, std::f64::consts::TAU);
         let sign = if is(side, SIDE_ALONG) {
-            towards_normal(&axis, profile)?
+            towards_normal(&axis, profile, full_turn)?
         } else if is(side, SIDE_AGAINST) {
-            -towards_normal(&axis, profile)?
+            -towards_normal(&axis, profile, full_turn)?
         } else {
             return Err(format!("the side value {side} is not 1, 2 or 3"));
         };
@@ -808,6 +811,12 @@ fn revolve(
             ))),
         }
     };
+    if !is(side, SIDE_BOTH) && towards_normal(&axis, profile, false).is_err() {
+        losses.push(SolidEdgeLossCode::FeatureRevolveSenseAssumed.note(format!(
+            "feature object {:#x}: the full-turn profile crosses the axis; positive rotation is assumed for side 2 and negative rotation for side 1; an edit to a partial angle requires a side choice",
+            object.id
+        )));
+    }
     Ok(FeatureOperation::Revolve(Box::new(Revolve {
         profile: profile_selection(&profile.id)?,
         loops: None,
@@ -835,9 +844,9 @@ pub(crate) fn model_point(frame: &FrameValue, u: f64, v: f64) -> Vector3 {
     )
 }
 
-/// The sketch `owner` owns, with sample points of its curves.
-pub(crate) fn profile_of(ir: &CadIr, owner: &FeatureId) -> Option<Profile> {
-    let sketch = ir.design.sketches.iter().find(|s| &s.owner == owner)?;
+/// The sketch with sample points of its curves.
+pub(crate) fn profile_of(ir: &CadIr, id: &SketchId) -> Option<Profile> {
+    let sketch = ir.design.sketches.iter().find(|s| &s.id == id)?;
     let frame = sketch_frame(ir, &sketch.id)?;
     Some(profile_geometry(ir, &sketch.id, frame))
 }
@@ -1005,6 +1014,17 @@ pub(crate) fn project(
                         profiles.len()
                     )));
                 }
+                if profiles.len() > 1
+                    && slot(
+                        &object,
+                        end + (profiles.len() - 1) * crate::sketches::LOFT_SECTION_STRIDE,
+                        multi_profile_slots::PROFILE_SIDE,
+                    )? == 0
+                {
+                    losses.push(SolidEdgeLossCode::FeatureProfileSideAssumed.note(format!(
+                        "feature object {:#x}: the empty profile-side slot is assumed to select no profile side; extent and direction use their stored operands", object.id
+                    )));
+                }
                 if matches!(&operation, FeatureOperation::Extrude(extrude)
                     if matches!(&extrude.span, Some(Span::Between { start, end })
                         if matches!(start.as_ref(), Limit::ToPlane(_)) || matches!(end.as_ref(), Limit::ToPlane(_))))
@@ -1046,10 +1066,21 @@ pub(crate) fn project(
                 Ok(operation)
             })(),
             Shape::Revolve => {
-                let Some(profile) = profile_of(ir, &id) else {
+                let sketch = end
+                    .checked_add(crate::sketches::PROFILE_AFTER_NAME)
+                    .and_then(|at| View::u32_le_at(object.bytes, at))
+                    .and_then(|profile| {
+                        crate::sketches::stated_sketch(ir, &id, profile, "revolution").ok()
+                    })
+                    .or_else(|| {
+                        let owned = ir.design.sketches.iter().find(|sketch| sketch.owner == id);
+                        owned.map(|sketch| sketch.id.clone())
+                    });
+                let Some(profile) = sketch.as_ref().and_then(|sketch| profile_of(ir, sketch))
+                else {
                     continue;
                 };
-                revolve(cluster, types, &object, end, &profile)
+                revolve(cluster, types, &object, end, &profile, losses)
             }
         };
         match read {

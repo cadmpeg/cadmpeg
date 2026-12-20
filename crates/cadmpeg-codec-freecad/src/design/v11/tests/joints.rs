@@ -296,10 +296,10 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
             .as_ref()
             .unwrap()
     else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     let cadmpeg_ir::design::selection::Picks::Named(members) = &selection.picks else {
-        unreachable!();
+        panic!("unexpected branch");
     };
     assert!(members
         .as_slice()

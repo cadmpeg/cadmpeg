@@ -22,7 +22,7 @@ fn pattern_members_belong_to_its_container_and_to_one_generator() {
     let members_of = |seed: &str| {
         let FeatureOperation::Pattern(mut pattern) = pattern_of(seed, linear(None, 3), Vec::new())
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         pattern.instances = PatternInstances::Members(vec![PatternMember {
             index: InstanceIndex(vec![1]),
@@ -51,7 +51,7 @@ fn pattern_members_belong_to_its_container_and_to_one_generator() {
         "pattern member test:design:feature#copy is no member of the pattern's container",
     );
     let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     members.insert(Member::Feature(feature("copy")));
     assert!(!design_findings(&ir).iter().any(|f| f
