@@ -12,6 +12,7 @@ pub(crate) mod component_transform;
 pub(crate) mod dimension;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
+mod framed_end;
 mod hole_data;
 mod mark_word_guid;
 pub(crate) mod mirror_stock;
@@ -8276,6 +8277,14 @@ pub(crate) fn framed_tail_from(
             reader.p = at;
             super::sketch::blob(reader)?;
             continue;
+        }
+        if let Some(next) = objects
+            .then(|| framed_end::named_end(reader, reach, frame))
+            .transpose()?
+            .flatten()
+        {
+            // After the block's objects, the next named feature ends the block.
+            break next;
         }
         if objects || !before_frame.is_empty() {
             if let Some(next) = next_object_within(reader, reader.p, reach)?
