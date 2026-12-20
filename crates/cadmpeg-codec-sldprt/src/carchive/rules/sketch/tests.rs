@@ -88,6 +88,37 @@ fn a_named_plane_record_follows_a_reference_plane() {
     }
 }
 
+/// The bytes after an unnamed temporary axis's values: `lead` zero bytes, two f64 `0.5`, zero
+/// bytes up to 93 and the next object's declaration.
+fn temp_axis_halves(lead: usize, half: f64) -> Vec<u8> {
+    let mut bytes = vec![0; lead];
+    put_f64s(&mut bytes, &[half, half]);
+    bytes.resize(super::TEMP_AXIS_HALVES_BLOCK, 0);
+    bytes.extend(declaration("moRefPlaneParallelGeom_c"));
+    bytes
+}
+
+#[test]
+fn an_unnamed_temporary_axis_can_end_with_two_halves_among_93_zero_bytes() {
+    for lead in [52, 53] {
+        let bytes = temp_axis_halves(lead, 0.5);
+        with_reader(&bytes, |r| {
+            assert_eq!(super::temp_axis_halves_at(r, 0), Some(lead), "{lead}");
+        });
+    }
+    for bytes in [temp_axis_halves(51, 0.5), temp_axis_halves(52, 0.25)] {
+        with_reader(&bytes, |r| {
+            assert_eq!(super::temp_axis_halves_at(r, 0), None);
+        });
+    }
+    let mut bytes = temp_axis_halves(52, 0.5);
+    bytes.truncate(super::TEMP_AXIS_HALVES_BLOCK);
+    bytes.extend([1, 2, 3, 4]);
+    with_reader(&bytes, |r| {
+        assert_eq!(super::temp_axis_halves_at(r, 0), None);
+    });
+}
+
 #[test]
 fn a_named_plane_record_can_follow_a_null_pointer_or_a_converted_entity() {
     use crate::carchive::reader::Ptr;
@@ -1289,6 +1320,27 @@ fn a_line_axis_whose_temporary_axis_holds_the_axis_ends_at_the_next_object() {
     axis.truncate(axis.len() - cstring("n").len());
     bytes.extend(axis);
     bytes.resize(bytes.len() + 52, 0);
+    let next = bytes.len();
+    bytes.extend(inline_declaration("moDisplayDim_c"));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(20000));
+    crate::carchive::rules::feature::lineaxis(&mut reader).expect("the line axis reads");
+    assert_eq!(reader.p, next);
+}
+
+#[test]
+fn a_line_axis_whose_temporary_axis_ends_with_two_halves_ends_at_the_next_object() {
+    let mut bytes = Vec::new();
+    put_f64s(&mut bytes, &[0.0; 14]);
+    bytes.extend(inline_declaration("moTempAxisRef_w"));
+    let mut axis = temp_axis(&handle_pair_block(0x1130, 16), 0);
+    axis.truncate(axis.len() - cstring("n").len());
+    bytes.extend(axis);
+    bytes.resize(bytes.len() + 52, 0);
+    put_f64s(&mut bytes, &[0.5, 0.5]);
+    bytes.resize(bytes.len() + super::TEMP_AXIS_HALVES_BLOCK - 52 - 16, 0);
     let next = bytes.len();
     bytes.extend(inline_declaration("moDisplayDim_c"));
     let arena = DecodeArena::new();
