@@ -359,6 +359,79 @@ fn decode_retains_legacy_relation_synchronous_states() {
 }
 
 #[test]
+fn decode_transfers_literal_role_inline_values() {
+    fn push(bytes: &mut Vec<u8>, name: &str, payload: &[u8]) {
+        let inclusive = u8::try_from(name.len() + 1).expect("role name fits an inclusive length");
+        bytes.push(inclusive);
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.extend_from_slice(&[0x80, 0x01, 0x00, 0x00, 0x00, 0xe8, 0xc0, 0x07, 0x01]);
+        bytes.extend_from_slice(payload);
+    }
+    fn finite_e6(value: f64) -> Vec<u8> {
+        let mut payload = vec![0xe6];
+        payload.extend_from_slice(&value.to_bits().to_le_bytes());
+        payload.push(0xfe);
+        payload
+    }
+
+    let mut bytes = zero_entity_catpart();
+    bytes.push(0xea);
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.push(0x81);
+    bytes.extend([0xfd, 0x8c]);
+    push(&mut bytes, "Hole_Diameter", &finite_e6(9.0));
+    push(&mut bytes, "zoom", &finite_e6(0.5));
+    push(&mut bytes, "Hole_Depth", &[0xe7, 0xfe]);
+    push(&mut bytes, "Chamfer_Angle", &finite_e6(45.0));
+    bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
+
+    let decoded = CatiaCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("decode literal role values");
+    let parameters = decoded.ir().design.parameters.as_slice();
+    let parameter = |expected: &str| {
+        parameters
+            .iter()
+            .find(|parameter| name(parameter) == expected)
+            .unwrap_or_else(|| panic!("missing {expected}"))
+    };
+    let real = |value: f64| {
+        Some(Value::Real(
+            cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"),
+        ))
+    };
+    let diameter = parameter("Hole_Diameter");
+    assert_eq!(
+        stored(diameter),
+        Some(Value::Length(
+            cadmpeg_ir::scalar::Length::new(9.0).expect("finite length")
+        ))
+    );
+    assert_eq!(diameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
+    assert_eq!(text(diameter), "9[mm]");
+    let zoom = parameter("zoom");
+    assert_eq!(stored(zoom), real(0.5));
+    assert_eq!(zoom.kind, Some(ValueKind::Quantity(Quantity::REAL)));
+    let depth = parameter("Hole_Depth");
+    assert_eq!(stored(depth), None);
+    assert!(text(depth).is_empty());
+    assert_eq!(depth.kind, Some(ValueKind::Quantity(Quantity::REAL)));
+    let angle = parameter("Chamfer_Angle");
+    assert_eq!(stored(angle), real(45.0));
+    assert_eq!(angle.kind, Some(ValueKind::Quantity(Quantity::REAL)));
+    assert_eq!(
+        wire::coverage_count(
+            decoded.report(),
+            crate::coverage::TRANSFERRED_LEGACY_PARAMETER_COUNT.as_str()
+        ),
+        4
+    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+}
+
+#[test]
 fn decode_transfers_a_uniquely_named_literal_typed_legacy_parameter() {
     let mut bytes = zero_entity_catpart();
     bytes.push(0xea);

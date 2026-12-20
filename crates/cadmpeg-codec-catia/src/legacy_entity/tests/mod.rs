@@ -13,6 +13,7 @@ use crate::legacy_entity::INTEGER_OPEN;
 use crate::legacy_entity::NAMED_SCALAR_OPEN;
 use crate::legacy_entity::SCALAR_OPEN;
 use crate::legacy_entity::SCHEMA_PROGRAM_FOOTER;
+use crate::legacy_entity::SCHEMA_PROGRAM_FOOTER_BODY;
 use crate::legacy_entity::SCHEMA_PROGRAM_PREFIX;
 use crate::legacy_entity::STRING_OPEN;
 use crate::legacy_entity::TEXT_OPEN;
@@ -143,6 +144,122 @@ fn retains_a_schema_program_closed_by_the_outer_directory() {
             .schema_program
             .is_none()
     );
+}
+
+#[test]
+fn drops_an_identity_that_starts_inside_the_preceding_production() {
+    let mut bytes = Vec::new();
+    identity(&mut bytes, 1);
+    identity(&mut bytes, 0xea);
+    bytes.extend_from_slice(CATALOG_OPEN);
+
+    let runs = parse_runs(&bytes);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        runs[0]
+            .identities()
+            .map(|identity| identity.entity_id)
+            .collect::<Vec<_>>(),
+        [1, 0xea]
+    );
+}
+
+#[test]
+fn retains_a_schema_program_closed_by_the_4d_footer() {
+    assert_eq!(&SCHEMA_PROGRAM_FOOTER[1..], SCHEMA_PROGRAM_FOOTER_BODY);
+    let mut bytes = Vec::new();
+    identity(&mut bytes, 1);
+    bytes.extend_from_slice(CATALOG_OPEN);
+    bytes.extend_from_slice(SCHEMA_PROGRAM_PREFIX);
+    let program_offset = bytes.len();
+    bytes.extend_from_slice(&[0x81, 0x04, b'F', b'o', b'o', 0x84, 0xfe]);
+    let footer_offset = bytes.len();
+    bytes.push(0x4d);
+    bytes.extend_from_slice(SCHEMA_PROGRAM_FOOTER_BODY);
+    bytes.extend_from_slice(&[0x81, 0x04, b'B', b'a', b'r', 0x84, 0xfe]);
+
+    let runs = parse_runs(&bytes);
+    let program = runs[0]
+        .schema_program
+        .as_ref()
+        .expect("4d footer closes the program");
+    assert_eq!(program.offset, program_offset);
+    assert_eq!(program.boundary_offset, footer_offset);
+    assert_eq!(
+        program.boundary,
+        super::LegacySchemaProgramBoundary::VendorFooter
+    );
+    assert_eq!(program.bytes, [0x81, 0x04, b'F', b'o', b'o', 0x84, 0xfe]);
+    assert_eq!(
+        program.identifiers,
+        [super::LegacySchemaIdentifier {
+            offset: program_offset + 1,
+            value: "Foo".to_string(),
+        }]
+    );
+
+    let mut earlier_4e = Vec::new();
+    identity(&mut earlier_4e, 1);
+    earlier_4e.extend_from_slice(CATALOG_OPEN);
+    earlier_4e.extend_from_slice(SCHEMA_PROGRAM_PREFIX);
+    earlier_4e.extend_from_slice(&[0x81, 0x04, b'F', b'o', b'o', 0x84, 0xfe]);
+    let earlier_footer = earlier_4e.len();
+    earlier_4e.extend_from_slice(SCHEMA_PROGRAM_FOOTER);
+    earlier_4e.push(0x4d);
+    earlier_4e.extend_from_slice(SCHEMA_PROGRAM_FOOTER_BODY);
+    assert_eq!(
+        parse_runs(&earlier_4e)[0]
+            .schema_program
+            .as_ref()
+            .expect("earlier 4e footer stays closed")
+            .boundary_offset,
+        earlier_footer
+    );
+}
+
+fn push_literal_role_value(bytes: &mut Vec<u8>, name: &str, payload: &[u8]) {
+    let inclusive = u8::try_from(name.len() + 1).expect("role name fits an inclusive length");
+    bytes.push(inclusive);
+    bytes.extend_from_slice(name.as_bytes());
+    bytes.extend_from_slice(&[0x80, 0x01, 0x00, 0x00, 0x00, 0xe8, 0xc0, 0x07, 0x01]);
+    bytes.extend_from_slice(payload);
+}
+
+fn finite_e6(value: f64) -> Vec<u8> {
+    let mut payload = vec![0xe6];
+    payload.extend_from_slice(&value.to_bits().to_le_bytes());
+    payload.push(0xfe);
+    payload
+}
+
+#[test]
+fn reads_a_literal_role_scalar_and_rejects_a_continued_payload() {
+    let mut bytes = Vec::new();
+    identity(&mut bytes, 1);
+    push_literal_role_value(&mut bytes, "Hole_Diameter", &finite_e6(9.0));
+    push_literal_role_value(&mut bytes, "Hole_Depth", &[0xe7, 0xfe]);
+    bytes.extend_from_slice(CATALOG_OPEN);
+
+    let run = &parse_runs(&bytes)[0];
+    assert_eq!(run.inline_values.len(), 2);
+    assert_eq!(run.inline_values[0].name, "Hole_Diameter");
+    assert_eq!(run.inline_values[0].field_code, 0x07c0);
+    assert_eq!(
+        run.inline_values[0].evaluation,
+        super::LegacyScalarEvaluation::Value(9.0_f64.to_bits())
+    );
+    assert_eq!(
+        run.inline_values[1].evaluation,
+        super::LegacyScalarEvaluation::Unset
+    );
+
+    let mut continued = Vec::new();
+    identity(&mut continued, 1);
+    let mut payload = finite_e6(1.0);
+    payload.extend_from_slice(&finite_e6(2.0));
+    push_literal_role_value(&mut continued, "Matrix", &payload);
+    continued.extend_from_slice(CATALOG_OPEN);
+    assert!(parse_runs(&continued)[0].inline_values.is_empty());
 }
 
 #[test]

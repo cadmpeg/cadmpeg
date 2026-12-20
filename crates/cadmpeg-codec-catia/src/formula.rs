@@ -751,6 +751,85 @@ enum LegacyModelingScope<'a> {
     Container(&'a crate::native::CatiaOuterContainerBinding),
 }
 
+/// A final role segment `Diameter`, `CBDiameter`, or `Radius` is millimetres.
+/// Every other literal role is dimensionless.
+fn inline_parameter_type(name: &str) -> FormulaParameterType {
+    match name.rsplit('_').next().unwrap_or(name) {
+        "Diameter" | "CBDiameter" | "Radius" => FormulaParameterType::Length,
+        _ => FormulaParameterType::Real,
+    }
+}
+
+/// `CATPrtCont` or `CATProdCont` still holds inline values when no modeling graph resolves.
+fn unresolved_document_run(
+    run: &crate::native::CatiaLegacyEntityRun,
+    modeling_scope: LegacyModelingScope<'_>,
+) -> bool {
+    if !matches!(modeling_scope, LegacyModelingScope::Unresolved) {
+        return false;
+    }
+    run.outer_container.as_ref().is_some_and(|container| {
+        matches!(container.class_name.as_str(), "CATPrtCont" | "CATProdCont")
+    })
+}
+
+fn admit_inline_values(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    candidates: &mut BTreeMap<ParameterId, FormulaParameterCandidate>,
+    parameters_by_entity: &mut HashMap<u32, Vec<ParameterId>>,
+    parameters_by_name: &mut HashMap<String, Vec<ParameterId>>,
+    transfer: &mut LegacyParameterTransfer,
+    run: &crate::native::CatiaLegacyEntityRun,
+) -> Result<(), cadmpeg_core::CodecError> {
+    for value in &run.inline_values {
+        let parameter_type = inline_parameter_type(&value.name);
+        let (expression, stored) = match value.evaluation {
+            crate::native::CatiaLegacyScalarEvaluation::Value { bits } => {
+                let Some(stored) = typed_parameter_value(parameter_type, bits) else {
+                    continue;
+                };
+                (parameter_expression(&stored), Some(stored))
+            }
+            crate::native::CatiaLegacyScalarEvaluation::Unset => (String::new(), None),
+        };
+        let id = legacy_parameter_id(&format!("inline-{:016}", value.byte_offset))?;
+        if candidates.contains_key(&id) {
+            continue;
+        }
+        ctx.charge_entities(1, "admit CATIA formula candidate")?;
+        let parameter_id = id.clone();
+        let parameter_name = value.name.clone();
+        let native_ref = run.id.clone();
+        let candidate = FormulaParameterCandidate {
+            literal: false,
+            literal_value: None,
+            parameter: Parameter {
+                id: parameter_id,
+                ordinal: 0,
+                name: parameter_name,
+                expression,
+                value: stored,
+                dependencies: Vec::new(),
+                properties: parameter_properties(parameter_type.as_str(), None)?,
+                native_ref: Some(native_ref),
+            },
+            parameter_type,
+            role: FormulaParameterRole::Input,
+            source_order: value.byte_offset,
+        };
+        insert_legacy_parameter(
+            candidates,
+            parameters_by_entity,
+            parameters_by_name,
+            (value.entity_id, &value.name),
+            id,
+            candidate,
+        );
+        transfer.parameters += 1;
+    }
+    Ok(())
+}
+
 fn legacy_parameter_id(key: &str) -> Result<ParameterId, cadmpeg_core::CodecError> {
     let text = format!("catia:legacy:parameter#{key}");
     ParameterId::mint(text).map_err(cadmpeg_core::CodecError::malformed)
@@ -982,6 +1061,14 @@ fn collect_legacy_parameters(
             transfer.parameters += 1;
             transfer.selector_parameters += usize::from(selected);
         }
+        admit_inline_values(
+            ctx,
+            candidates,
+            &mut parameters_by_entity,
+            &mut parameters_by_name,
+            &mut transfer,
+            run,
+        )?;
         let mut relations_by_parameter =
             HashMap::<u32, Vec<&crate::native::CatiaLegacyRelation>>::new();
         for relation in &run.relations {
@@ -1026,6 +1113,19 @@ fn collect_legacy_parameters(
             candidate.role = FormulaParameterRole::FormulaOutput { fallback: None };
             transfer.formulas += 1;
         }
+    }
+    for run in native.legacy_entity_runs.iter().filter(|run| {
+        !outer_container_in_scope(run.outer_container.as_ref(), modeling_scope)
+            && unresolved_document_run(run, modeling_scope)
+    }) {
+        admit_inline_values(
+            ctx,
+            candidates,
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &mut transfer,
+            run,
+        )?;
     }
     Ok(transfer)
 }
