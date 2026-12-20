@@ -2958,9 +2958,22 @@ pub(crate) fn decode_stateful_scalar_run(
         0x0f => (1.0, 1, cursor + 1),
         0x10 => (-1.0, 1, cursor + 1),
         _ => {
-            let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
-                .or_else(|| grouped_lattice_literal(body, cursor))?;
-            (value, 1, next)
+            let dict = matches!(
+                kind,
+                StatefulScalarKind::Pcurve | StatefulScalarKind::LegacyTwoChart
+            )
+            .then(|| {
+                let head = dict_head(*body.get(cursor)?)?;
+                ieee7_dict(body, cursor, head)
+            })
+            .flatten();
+            if let Some((value, next)) = dict {
+                (value, 1, next)
+            } else {
+                let (value, next) = decode_tabulated_cylinder_first_coordinate(body, cursor, cache)
+                    .or_else(|| grouped_lattice_literal(body, cursor))?;
+                (value, 1, next)
+            }
         }
     };
     (run.0.is_finite() && run.2 > cursor && run.2 <= body.len()).then_some(run)
