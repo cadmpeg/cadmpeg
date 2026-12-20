@@ -57,9 +57,7 @@ pub fn scrub(bytes: &[u8]) -> Result<(Vec<u8>, ScrubReport), CodecError> {
             name.trim_start_matches('\u{5}'),
             "SummaryInformation" | "DocumentSummaryInformation"
         ) {
-            report.unchecked.push(format!(
-                "{name}: opaque carrier; reference paths and preview format not proven safe"
-            ));
+            report.unchecked.push(name.to_owned());
             continue;
         }
         let original = snapshot.open(&ctx, stream)?;

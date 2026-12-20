@@ -21,7 +21,7 @@ fn xml_strings_keep_types_names_and_byte_lengths() {
     let (bytes, report) = patch(xml);
     let expected = String::from_utf8(xml.to_vec())
         .unwrap()
-        .replace("Blue &amp; red", "             ");
+        .replace("Blue &amp; red", &" ".repeat("Blue &amp; red".len()));
     assert_eq!(bytes, expected.as_bytes());
     assert_eq!(bytes.len(), xml.len());
     assert_eq!(report.changed.len(), 1);
@@ -83,26 +83,44 @@ fn opaque_reference_and_preview_streams_are_preserved() {
     assert!(report
         .unchecked
         .iter()
-        .any(|item| item.contains("reference paths and preview")));
+        .any(|item| item == "Payload"));
 }
 
 #[test]
 fn dictionary_names_are_retained_without_dependency_proof() {
-    let mut bytes = vec![0; 80];
-    bytes[..2].copy_from_slice(&[0xfe, 0xff]);
-    bytes[24..28].copy_from_slice(&1_u32.to_le_bytes());
-    bytes[28..44].copy_from_slice(&[
-        0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9,
-        0xae,
-    ]);
-    bytes[44..48].copy_from_slice(&48_u32.to_le_bytes());
-    bytes[48..52].copy_from_slice(&32_u32.to_le_bytes());
-    bytes[52..56].copy_from_slice(&1_u32.to_le_bytes());
-    bytes[60..64].copy_from_slice(&16_u32.to_le_bytes());
-    bytes[64..68].copy_from_slice(&1_u32.to_le_bytes());
-    bytes[68..72].copy_from_slice(&2_u32.to_le_bytes());
-    bytes[72..76].copy_from_slice(&4_u32.to_le_bytes());
-    bytes[76..80].copy_from_slice(b"Key\0");
+    use crate::layout::{
+        oleps_dictionary_entry_prefix as dictionary_entry, oleps_dictionary_header as dictionary,
+    };
+
+    let source = crate::test_support::container::scrub_property_fixture(65001, b"Example\0");
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, root) = DecodeContext::from_root_bytes(&source, &arena, &policy).unwrap();
+    let snapshot = CompoundSnapshot::new(&ctx, root).unwrap();
+    let stream = snapshot.stream("\u{5}SummaryInformation").unwrap();
+    let mut bytes = snapshot.open(&ctx, stream).unwrap().window().to_vec();
+    bytes[header::LEN + descriptor::FMTID..header::LEN + descriptor::SECTION_OFFSET]
+        .copy_from_slice(&[
+            0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9,
+            0xae,
+        ]);
+    let base = word(&bytes, header::LEN + descriptor::SECTION_OFFSET).unwrap();
+    let entry = base + set_header::LEN + directory::LEN;
+    let value = base + word(&bytes, entry + directory::VALUE_OFFSET).unwrap();
+    bytes[entry + directory::PID..entry + directory::PID + size_of::<u32>()]
+        .copy_from_slice(&0_u32.to_le_bytes());
+    let data = &mut bytes[value..];
+    data[..dictionary::LEN + dictionary_entry::LEN + b"Key\0".len()].fill(0);
+    data[dictionary::ENTRY_COUNT..dictionary::ENTRY_COUNT + size_of::<u32>()]
+        .copy_from_slice(&1_u32.to_le_bytes());
+    let entry = dictionary::LEN;
+    data[entry + dictionary_entry::PID..entry + dictionary_entry::PID + size_of::<u32>()]
+        .copy_from_slice(&2_u32.to_le_bytes());
+    data[entry + dictionary_entry::NAME_LENGTH
+        ..entry + dictionary_entry::NAME_LENGTH + size_of::<u32>()]
+        .copy_from_slice(&4_u32.to_le_bytes());
+    let name = entry + dictionary_entry::LEN;
+    data[name..name + 4].copy_from_slice(b"Key\0");
     let original = bytes.clone();
     let mut report = ScrubReport {
         clean: false,
