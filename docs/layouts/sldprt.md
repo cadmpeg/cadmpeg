@@ -5643,6 +5643,23 @@ Unstated regions:
 
 - `0..128` (128 B): f64 values; the rule reads no field of them (DR-1174 holds the 104-byte form).
 
+## `fold_head`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 58 B
+
+The bytes a sheet-metal fold (`moFold_c`) or unfold (`moUnFold_c`) writes after its feature-object block, before its mark record.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sheetmetal.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 14 | `zero_lead` | `bytes[14]` | n/a | spec | fourteen zero bytes and three little-endian u32 |
+
+Unstated regions:
+
+- `14..58` (44 B): Three little-endian u32 with zero bytes between them; the specification does not give their offsets, and the rule reads no field of them.
+
 ## `ui_bend_trailer`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 130 B

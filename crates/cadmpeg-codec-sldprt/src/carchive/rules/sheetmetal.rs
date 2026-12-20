@@ -6,6 +6,7 @@ use super::feature::{
     f64s, feature, framed_tail_from, isblob, isclass, list, next_object_within, objat, ptrs, u32s,
     BLOB_MARK, FRAME_REACH, PMARK,
 };
+use crate::layout::fold_head;
 
 /// The zero bytes before a flat pattern's component list after its feature component.
 const FLAT_PATTERN_COMPONENTS_LEAD: usize = 6;
@@ -294,10 +295,6 @@ pub(crate) fn foldxformproperty(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// The bytes of a fold's or an unfold's own head before its mark record: zero bytes and three
-/// little-endian u32.
-const FOLD_HEAD: usize = 58;
-
 /// The f64 values of an unfold's transform (a 4 by 4 matrix).
 const UNFOLD_TRANSFORM_VALUES: usize = 16;
 
@@ -307,10 +304,10 @@ const UNFOLD_TRANSFORM_VALUES: usize = 16;
 pub(crate) fn fold(r: &mut Reader<'_>) -> Res<V> {
     let unfold = r.last_class().is_some_and(|c| &*c == "moUnFold_c");
     feature(r, "moFold_c")?;
-    if !isclass(r, r.p + FOLD_HEAD, PMARK)? {
+    if !isclass(r, r.p + fold_head::LEN, PMARK)? {
         return Err(bad("fold: no mark record after the head"));
     }
-    r.skip(FOLD_HEAD);
+    r.skip(fold_head::LEN);
     fold_own(r, unfold)
 }
 
