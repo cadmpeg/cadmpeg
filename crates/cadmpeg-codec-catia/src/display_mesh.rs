@@ -152,7 +152,10 @@ fn addressed_faces(
                 .all(|handle| coordinates.lookup(*handle).is_some())
         });
         if !addressed {
-            *skipped = skipped.saturating_add(1);
+            let Some(next) = skipped.checked_add(1) else {
+                return faces;
+            };
+            *skipped = next;
             continue;
         }
         faces.push(EmittedFace {
