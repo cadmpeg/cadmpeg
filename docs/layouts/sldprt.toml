@@ -12805,7 +12805,7 @@ name = "marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "| +0 | `00 ff ff 00 00` |"
+anchor = "| +0 | a byte `0` or `1`, then `ff ff 00 00` |"
 
 [[record.field]]
 name = "slot"
@@ -12892,7 +12892,7 @@ name = "marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "| +0 | `00 ff ff 00 00` |"
+anchor = "| +0 | a byte `0` or `1`, then `ff ff 00 00` |"
 
 [[record.field]]
 name = "slot"
@@ -12971,7 +12971,7 @@ name = "marker"
 offset = 0
 type = "bytes[5]"
 source = "spec"
-anchor = "| +0 | `00 ff ff 00 00` |"
+anchor = "| +0 | a byte `0` or `1`, then `ff ff 00 00` |"
 
 [[record.gap]]
 offset = 5

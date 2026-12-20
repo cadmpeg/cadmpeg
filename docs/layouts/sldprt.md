@@ -3521,7 +3521,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| a byte `0` or `1`, then `ff ff 00 00` \| |
 | 5 | 1 | `slot` | `u8` | little | spec | \| +5 \| one byte, `01` or `03` \| |
 | 6 | 8 | `all_ones` | `bytes[8]` | little | spec | \| +6 \| eight `ff` bytes \| |
 | 14 | 4 | `minus_one` | `f32` | little | spec | \| +14 \| little-endian f32 `-1` \| |
@@ -3544,7 +3544,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| a byte `0` or `1`, then `ff ff 00 00` \| |
 | 5 | 1 | `slot` | `u8` | little | spec | \| +5 \| one byte, `01` or `03` \| |
 | 6 | 8 | `all_ones` | `bytes[8]` | little | spec | \| +6 \| eight `ff` bytes \| |
 | 14 | 4 | `minus_one` | `f32` | little | spec | \| +14 \| little-endian f32 `-1` \| |
@@ -3564,7 +3564,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| `00 ff ff 00 00` \| |
+| 0 | 5 | `marker` | `bytes[5]` | little | spec | \| +0 \| a byte `0` or `1`, then `ff ff 00 00` \| |
 
 Unstated regions:
 

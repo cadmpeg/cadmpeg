@@ -1497,7 +1497,16 @@ pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Res<Option<usize>> {
     }
     let n = usize::from(r.byte(s + 3)?);
     let e = s + 4 + 2 * n;
-    Ok((r.eq(e, &[0x00, 0xff, 0xff, 0x00, 0x00]) && r.eq(e + 54, &[0x02, 0x00])).then_some(e))
+    Ok(
+        (r.b.get(e..).is_some_and(opens_with_tail_marker) && r.eq(e + 54, &[0x02, 0x00]))
+            .then_some(e),
+    )
+}
+
+/// Whether `bytes` opens with a block tail marker: a byte `0` or `1`, then
+/// `ff ff 00 00` (`sldprt.md` §2.3).
+pub(crate) fn opens_with_tail_marker(bytes: &[u8]) -> bool {
+    matches!(bytes, [0 | 1, 0xff, 0xff, 0x00, 0x00, ..])
 }
 
 /// The block bytes between a rebuild message and the block's tail string.
