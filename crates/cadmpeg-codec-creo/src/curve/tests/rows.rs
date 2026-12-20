@@ -1841,3 +1841,43 @@ fn counted_two_chart_prefers_complete_angular_production_when_both_complete() {
     assert_eq!(record.samples[0][1], [0.0, 0.0]);
     assert_eq!(record.samples[1], [[0.0; 2]; 2]);
 }
+
+#[test]
+fn counted_two_chart_tags_angular_frame_with_identical_legacy_slots() {
+    let faces = BTreeSet::from([10, 11]);
+    for (first_row, expected) in [
+        (
+            &[0x11, 0x18, 0x18, 0x18][..],
+            [[std::f64::consts::PI, 0.0], [0.0, 0.0]],
+        ),
+        (
+            &[0x11, 0x00, 0x0f, 0x00, 0x18, 0x18][..],
+            [[std::f64::consts::PI, 1.0], [0.0, 0.0]],
+        ),
+        (
+            &[0x11, 0xe7, 0x03][..],
+            [
+                [std::f64::consts::PI, std::f64::consts::PI],
+                [std::f64::consts::PI, std::f64::consts::PI],
+            ],
+        ),
+    ] {
+        let payload = two_chart_body_payload(2, first_row);
+        let mut losses = Vec::new();
+        let (records, angular_ids) = crate::decode::with_service_context(|ctx| {
+            crate::curve::two_chart_pcurve_samples_with_modes(
+                ctx,
+                &payload,
+                Some(&faces),
+                &mut losses,
+            )
+        })
+        .expect("counted frame");
+        let [record] = records.as_slice() else {
+            panic!("one counted fc 02 frame");
+        };
+        assert_eq!(angular_ids, BTreeSet::from([record.curve_id]));
+        assert_eq!(record.samples[0], expected);
+        assert_eq!(record.samples[1], [[0.0; 2]; 2]);
+    }
+}

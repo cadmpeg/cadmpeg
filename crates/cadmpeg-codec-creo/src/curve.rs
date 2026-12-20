@@ -8152,53 +8152,6 @@ fn two_chart_scalar_lane(
     }))
 }
 
-fn two_chart_legacy_matches_samples(
-    candidate: &[u8],
-    start: usize,
-    samples: &[[[f64; 2]; 2]],
-    cache: &scalar::ScalarCache,
-) -> bool {
-    let Some(count) = u32::try_from(samples.len()).ok() else {
-        return false;
-    };
-    if two_chart_mode_sample_count(candidate, start, count, cache, TwoChartScalarMode::Legacy)
-        .is_none()
-    {
-        return false;
-    }
-    let mut cursor = start;
-    let mut slot = 0usize;
-    let mut previous = None;
-    let mut flat = samples
-        .iter()
-        .flat_map(|sample| sample.iter())
-        .flat_map(|pair| pair.iter());
-    while cursor < candidate.len() {
-        let Some((value, repeat, next)) = two_chart_scalar_run(
-            candidate,
-            cursor,
-            slot,
-            previous,
-            cache,
-            TwoChartScalarMode::Legacy,
-        ) else {
-            return false;
-        };
-        for _ in 0..repeat {
-            let Some(expected) = flat.next() else {
-                return false;
-            };
-            if expected.to_bits() != value.to_bits() {
-                return false;
-            }
-            slot += 1;
-        }
-        previous = Some(value);
-        cursor = next;
-    }
-    cursor == candidate.len() && flat.next().is_none()
-}
-
 #[cfg(test)]
 pub(crate) fn two_chart_pcurve_samples(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -8249,14 +8202,7 @@ pub(crate) fn two_chart_pcurve_samples_with_modes(
         if !complete || cursor != frame.end || repeated != 0 {
             continue;
         }
-        if matches!(frame.mode, TwoChartScalarMode::Angular)
-            && !two_chart_legacy_matches_samples(
-                &frame.body[..frame.end],
-                frame.start,
-                &samples,
-                &cache,
-            )
-        {
+        if matches!(frame.mode, TwoChartScalarMode::Angular) {
             angular_ids.insert(frame.curve_id);
         }
         result.push(TwoChartPcurveSamples {
