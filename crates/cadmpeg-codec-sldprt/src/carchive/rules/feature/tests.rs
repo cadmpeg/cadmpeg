@@ -1848,6 +1848,7 @@ fn a_drafted_extrusion_block_behind_the_reader_needs_a_display_object_at_plus_40
 
 mod axis_tail;
 mod bend;
+mod bend_data;
 mod bend_table;
 mod block_ends;
 mod break_corner;

@@ -5209,6 +5209,28 @@ pub(crate) mod bend_block_trailer {
     pub(crate) const END_MARKS: usize = 55;
 }
 
+/// Byte offsets for the `bend_line_reference_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 93 B.
+pub(crate) mod bend_line_reference_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 93;
+    /// Offset of `zero` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const ZERO: usize = 0;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 4;
+    /// Offset of `version_gap` (`bytes[12]`). Spec §Extrusion feature objects.
+    pub(crate) const VERSION_GAP: usize = 8;
+    /// Offset of `minus_one` (`i32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const MINUS_ONE: usize = 20;
+    /// Offset of `values_lead` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const VALUES_LEAD: usize = 24;
+    /// Offset of `values` (`bytes[56]`). Spec §Extrusion feature objects.
+    pub(crate) const VALUES: usize = 32;
+    /// Offset of `trailer` (`bytes[5]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILER: usize = 88;
+}
+
 /// Byte offsets for the `bend_flange_block_lead` record.
 ///
 /// Spec §Extrusion feature objects. Record length 47 B.

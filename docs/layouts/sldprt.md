@@ -5451,6 +5451,23 @@ Parsed by:
 | 51 | 4 | `word` | `u32` | little | spec | 26 zero bytes, a u32 word of `0` or `1` |
 | 55 | 12 | `end_marks` | `bytes[12]` | n/a | spec | a u32 word of `0` or `1` and twelve `ff` bytes |
 
+## `bend_line_reference_tail`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 93 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature/bend_data.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero` | `u32` | little | spec | u32 `0`, the version · value `0` |
+| 4 | 4 | `version` | `u32` | little | spec | the version, twelve zero bytes |
+| 8 | 12 | `version_gap` | `bytes[12]` | n/a | spec | twelve zero bytes, i32 `-1` |
+| 20 | 4 | `minus_one` | `i32` | little | spec | i32 `-1`, eight zero bytes · value `-1` |
+| 24 | 8 | `values_lead` | `bytes[8]` | n/a | spec | eight zero bytes, seven f64 |
+| 32 | 56 | `values` | `bytes[56]` | n/a | spec | seven f64 (the point, the direction and one more value) |
+| 88 | 5 | `trailer` | `bytes[5]` | n/a | spec | and five zero bytes |
+
 ## `bend_flange_block_lead`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 47 B

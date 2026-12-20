@@ -2823,6 +2823,16 @@ class token after that, in each of these slots. The line reference holds a
 point and a direction, but they do not share the body's frame (CADIR v11
 part 11, item 56), so the decoder does not read the bend's edge from them.
 
+In the archive walk each slot is an object: the `moSingleBendData_c` object
+holds the f64 radius and the u32 flag (`0` or `1`), and each object takes an
+object index, so the class indices that later tags name stay aligned. After
+the entry of the line reference, its tail is bytes up to the -12345 run, then
+the record [bend_line_reference_tail](../layouts/sldprt.md#bend_line_reference_tail):
+u32 `0`, the version, twelve zero bytes, i32 `-1`, eight zero bytes, seven f64
+(the point, the direction and one more value) and five zero bytes. The first
+f64 can hold the bytes of a class tag, so the walk reads the tail by this
+layout and does not search for the next object in it.
+
 The decoder types the conversion as `SheetMetal::Convert` from `Faces` where
 every lane that holds the object reads it the same way and every bend takes
 the default radius: the thickness as a literal, the default radius bound to

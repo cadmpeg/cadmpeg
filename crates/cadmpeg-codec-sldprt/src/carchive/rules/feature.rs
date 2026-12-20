@@ -5,6 +5,7 @@
 
 pub(crate) mod axis;
 pub(crate) mod base_body;
+pub(crate) mod bend_data;
 mod blend;
 mod bounding_box;
 pub(crate) use bounding_box::{bbox, bbox2};
@@ -8468,7 +8469,11 @@ fn read_framed_member(reader: &mut Reader<'_>) -> Res<Ptr> {
     let outer = std::mem::replace(&mut reader.st.core.framed, true);
     let member = reader.ptr(None);
     reader.st.core.framed = outer;
-    member
+    let member = member?;
+    if member.obj_class() == Some("moLineRef_w") && !objat(reader, reader.p) {
+        bend_data::line_tail(reader)?;
+    }
+    Ok(member)
 }
 
 /// How far a framed block's values can run before the next named feature.
