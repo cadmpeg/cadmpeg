@@ -577,6 +577,7 @@ pub(crate) fn transfer_parameters(
         native_only_definition_chain_count,
         relation_program_parameter_count,
         legacy_parameter_count: legacy_transfer.parameters,
+        legacy_inline_unitless_count: legacy_transfer.inline_unitless,
         legacy_selector_parameter_count: legacy_transfer.selector_parameters,
         legacy_formula_count: legacy_transfer.formulas,
         literal_value_count,
@@ -726,6 +727,7 @@ pub(crate) struct FormulaTransfer {
     pub(crate) native_only_definition_chain_count: usize,
     pub(crate) relation_program_parameter_count: usize,
     pub(crate) legacy_parameter_count: usize,
+    pub(crate) legacy_inline_unitless_count: usize,
     pub(crate) legacy_selector_parameter_count: usize,
     pub(crate) legacy_formula_count: usize,
     /// Parameters that publish a stored `E7` or `E8` literal as their value.
@@ -740,6 +742,7 @@ pub(crate) struct FormulaTransfer {
 #[derive(Default)]
 struct LegacyParameterTransfer {
     parameters: usize,
+    inline_unitless: usize,
     selector_parameters: usize,
     formulas: usize,
 }
@@ -752,7 +755,7 @@ enum LegacyModelingScope<'a> {
 }
 
 /// A final role segment `Diameter`, `CBDiameter`, or `Radius` is millimetres.
-/// Every other literal role is dimensionless.
+/// Other literal roles carry the stored real without a unit.
 fn inline_parameter_type(name: &str) -> FormulaParameterType {
     match name.rsplit('_').next().unwrap_or(name) {
         "Diameter" | "CBDiameter" | "Radius" => FormulaParameterType::Length,
@@ -826,6 +829,7 @@ fn admit_inline_values(
             candidate,
         );
         transfer.parameters += 1;
+        transfer.inline_unitless += usize::from(parameter_type == FormulaParameterType::Real);
     }
     Ok(())
 }

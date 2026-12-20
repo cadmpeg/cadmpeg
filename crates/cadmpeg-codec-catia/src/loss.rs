@@ -222,6 +222,9 @@ pub(crate) enum CatiaLossCode {
     /// A feature-suffix `ANGLE` magnitude is read as degrees and transferred
     /// in radians. Open item DI-37 records the unit.
     HistoryFeatureAngleUnitAssumed,
+    /// A legacy inline role value whose role does not establish a physical
+    /// quantity transfers as its stored real number without a unit.
+    HistoryLegacyInlineQuantityUnread,
     /// Parameters that hold an input parameter the decoder resolved as text,
     /// or omit it, and state no dependency on that parameter.
     DesignParameterReferenceAsText,
@@ -407,6 +410,7 @@ impl CatiaLossCode {
             Self::HistoryFeaturesUnread => "history.features-unread",
             Self::HistoryParameterLiteralAssumed => "history.parameter-literal-assumed",
             Self::HistoryFeatureAngleUnitAssumed => "history.feature-angle-unit-assumed",
+            Self::HistoryLegacyInlineQuantityUnread => "history.legacy-inline-quantity-unread",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignTreeRecordsUnstated => "design.tree-records-unstated",
             Self::DesignMemberListUnread => "design.member-list-unread",
@@ -480,6 +484,7 @@ impl CatiaLossCode {
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed
             | Self::HistoryFeatureAngleUnitAssumed
+            | Self::HistoryLegacyInlineQuantityUnread
             | Self::GeometryRollingResultWindowInferred
             | Self::GeometryRollingConstructionReadingInferred
             | Self::GeometryRollingOffsetReadingInferred
@@ -701,6 +706,7 @@ mod tests {
                 "history.features-unread",
                 "history.parameter-literal-assumed",
                 "history.feature-angle-unit-assumed",
+                "history.legacy-inline-quantity-unread",
                 "design.parameter-reference-as-text",
                 "design.tree-records-unstated",
                 "design.member-list-unread",

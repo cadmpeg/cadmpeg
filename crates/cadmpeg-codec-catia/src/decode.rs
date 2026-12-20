@@ -3901,6 +3901,12 @@ fn finish_decode(
             formula_transfer.legacy_formula_count,
         )));
     }
+    if formula_transfer.legacy_inline_unitless_count != 0 {
+        report.losses.push(CatiaLossCode::HistoryLegacyInlineQuantityUnread.note(format!(
+            "{} legacy inline role value(s) transfer as stored reals; their roles do not establish a physical quantity.",
+            formula_transfer.legacy_inline_unitless_count
+        )));
+    }
     if unresolved_dimension_quantity_count != 0 {
         report.losses.push(
             (CatiaLossCode::AttributesDimensionQuantityUnresolved).note(format!(
