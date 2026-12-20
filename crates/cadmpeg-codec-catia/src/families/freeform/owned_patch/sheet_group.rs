@@ -870,7 +870,7 @@ pub(super) fn patches(
         .transpose()?
         .flatten();
     if selection.is_some() && selected.is_none() {
-        refusal.push_body_selection(false, 0);
+        refusal.push_body_selection_unresolved();
     }
     let mut output = Vec::new();
     let mut roots = selected
@@ -908,7 +908,6 @@ pub(super) fn patches(
             groups.entry((selected.source, start)).or_insert(physical);
         }
     }
-    let mut excluded_groups = 0;
     let mut selected_face_count = 0usize;
     let mut unresolved_selected_groups = 0usize;
     let mut selected_wire_count = 0usize;
@@ -923,13 +922,6 @@ pub(super) fn patches(
         if selected.as_ref().is_some_and(|selected| {
             !selected.all_hidden && selected.source == source && !selected.groups.contains(&start)
         }) {
-            let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len())
-            else {
-                continue;
-            };
-            if root(&group, bytes) || backward_root(&group, bytes) {
-                excluded_groups += 1;
-            }
             continue;
         }
         let Some(group) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
@@ -1450,9 +1442,6 @@ pub(super) fn patches(
             refusal.extend(notes);
         }
     }
-    if excluded_groups != 0 {
-        refusal.push_body_selection(true, excluded_groups);
-    }
     Ok(Sheets {
         patches: output,
         wires,
@@ -1545,6 +1534,43 @@ mod tests {
             assert!(selected_groups(ctx, &bytes, &sources, &records, &selection)
                 .expect("selection")
                 .is_none());
+        });
+    }
+
+    #[test]
+    fn resolved_visible_list_omits_unnamed_sheet_root() {
+        let mut bytes = vec![0xb2, 0x13, 0x5b, 29, 5, 0x81, 0x09, 5, 1];
+        bytes.extend([0; 24]);
+        bytes.push(3);
+        let root_at = 0usize;
+        let named_at = bytes.len();
+        bytes.extend([0xb2, 0x13, 0x5b, 0, 5]);
+        let root = parse_consolidated_record(&bytes, root_at, bytes.len()).expect("root");
+        assert!(backward_root(&root, &bytes));
+        let sources = vec![vec![
+            SourceExtent::within(&bytes, 0, bytes.len()).expect("source")
+        ]];
+        let records = crate::wire::records::consolidated_records_in_sources(&bytes, &sources)
+            .expect("records");
+        let named_selection = crate::container::body_selection::BodySelection {
+            source: 0,
+            allocation_ends: vec![2],
+        };
+        let root_selection = crate::container::body_selection::BodySelection {
+            source: 0,
+            allocation_ends: vec![1],
+        };
+        crate::test_support::with_service_context(|ctx| {
+            let named = selected_groups(ctx, &bytes, &sources, &records, &named_selection)
+                .expect("selection")
+                .expect("resolved");
+            assert!(named.groups.contains(&named_at));
+            assert!(!named.groups.contains(&root_at));
+            let root_only = selected_groups(ctx, &bytes, &sources, &records, &root_selection)
+                .expect("selection")
+                .expect("resolved");
+            assert!(root_only.groups.contains(&root_at));
+            assert!(!root_only.groups.contains(&named_at));
         });
     }
 

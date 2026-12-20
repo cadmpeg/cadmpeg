@@ -74,6 +74,11 @@ at the beginning of its contiguous allocated record sequence. The list
 selects visible result bodies independently of the current feature.
 A selected class-`5b` frame with an owned-child reference zero can own the
 adjacent class-`65`/`60`/`61` body chain.
+A resolved list names one set of those frames. The decoder omits every other
+class-`5b` flag-`13` frame on the same source. A body root and a backward
+root follow that omission. The omission is the stored selection. The list is
+unresolved when two allocation windows name different sets, or when no window
+maps the allocation ends.
 
 ### 3.2 Inner `V5_CFV2`
 
