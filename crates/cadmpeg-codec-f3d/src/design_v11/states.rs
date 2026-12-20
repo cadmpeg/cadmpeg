@@ -34,10 +34,12 @@
 //! the walk places has an evaluation of the state after it, whose base is
 //! the state after the next later such item, and `Current` at the scope's
 //! current position for the last of them. An item that stores no state id
+//! and creates, moves, or re-owns occurrences changes no history: its
+//! evaluation holds the state that each history has at it, and a loss
+//! names it. The evaluations before it take the current poses and
+//! membership, and a loss names them. Another item that stores no state id
 //! holds members and poses that the walk does not read: it has no
-//! evaluation, and a loss names it. Where such an item moves, creates, or
-//! re-owns occurrences, the evaluations before it take the current poses
-//! and membership, and a loss names them. An item that stores no scope tail, or
+//! evaluation, and a loss names it. An item that stores no scope tail, or
 //! a `RemoveBody` whose tail stores no state id,
 //! and is the one such item between two items of a history whose stored
 //! states do not meet takes the gap: its state is the state before the
@@ -449,9 +451,8 @@ struct Entry<'a> {
     /// The item changes no state: its feature is stateless (§5.4), or its
     /// role is inert.
     stateless: bool,
-    /// The item moves, creates, or re-owns occurrences, and stores no
-    /// history state.
-    moves: bool,
+    /// What the item does to occurrences.
+    moves: Moves,
     /// What the operation of the item changes.
     role: Role,
     /// The state after the item is the current state: it is at or after the
@@ -461,6 +462,33 @@ struct Entry<'a> {
     /// binds one and the item stores no state id.
     deleted_in: Option<usize>,
     kind: Kind,
+}
+
+/// What a timeline item does to occurrences.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Moves {
+    /// It stores a history state, or changes no occurrence.
+    No,
+    /// It moves, creates, or re-owns occurrences, and stores no history
+    /// state.
+    Yes,
+    /// As `Yes`, for an item with no state id, in a scope with histories: it leaves
+    /// each history at the state the walk stands at.
+    Holds,
+}
+
+impl Moves {
+    /// What an item of `role` whose state lies at `kind` changes of the
+    /// occurrences, in a scope that has histories when `histories` holds.
+    fn of(role: Role, kind: &Kind, histories: bool) -> Self {
+        if !role.moves(kind) {
+            Moves::No
+        } else if *kind == Kind::NoState && histories {
+            Moves::Holds
+        } else {
+            Moves::Yes
+        }
+    }
 }
 
 impl Entry<'_> {
@@ -473,7 +501,9 @@ impl Entry<'_> {
 
     /// The item has an evaluation of the state after it.
     fn evaluated(&self) -> bool {
-        !self.stateless && !self.current && matches!(self.kind, Kind::Bound { .. })
+        !self.stateless
+            && !self.current
+            && (matches!(self.kind, Kind::Bound { .. }) || self.moves == Moves::Holds)
     }
 
     /// The item changes a state that the walk does not read.
@@ -807,6 +837,12 @@ fn plan(entries: &[Entry<'_>], heads: &[Option<i64>], names: &[&str]) -> Plan {
             previous,
         } = entry.kind
         else {
+            if entry.evaluated() && at.iter().all(Option::is_some) {
+                planned.push(Planned {
+                    entry: index,
+                    targets: at.clone(),
+                });
+            }
             continue;
         };
         if let (Some(gap), Some(next)) = (at[history].filter(|gap| *gap > state), later[history]) {
@@ -1080,16 +1116,47 @@ fn wants(
 }
 
 /// The loss of the items of `entries` that change a state the walk does not
-/// read, if any.
-fn unstated(definition: &ProductDefinitionId, entries: &[Entry<'_>]) -> Option<LossNote> {
+/// read, if any: the items with no evaluation in `planned` that store no
+/// history state.
+fn unstated(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    planned: &[Planned],
+) -> Option<LossNote> {
     let features = entries
         .iter()
-        .filter(|entry| entry.unstated())
+        .enumerate()
+        .filter(|(index, entry)| {
+            entry.unstated() && !planned.iter().any(|planned| planned.entry == *index)
+        })
+        .map(|(_, entry)| entry)
         .map(|entry| entry.feature.as_str())
         .collect::<BTreeSet<_>>();
     (!features.is_empty()).then(|| {
         F3dLossCode::HistoryStateUnread.note(format!(
             "scope {definition}: the states after features {} are not stated: they store no history state, and the members and poses after them are not read.",
+            join(features)
+        ))
+    })
+}
+
+/// The loss of the items of `emitted` that store no history state and
+/// create, move, or re-own occurrences, if any: the walk gives each the
+/// state that every history holds at it.
+fn holding(
+    definition: &ProductDefinitionId,
+    entries: &[Entry<'_>],
+    emitted: &[Planned],
+) -> Option<LossNote> {
+    let features = emitted
+        .iter()
+        .map(|planned| &entries[planned.entry])
+        .filter(|entry| entry.moves == Moves::Holds)
+        .map(|entry| entry.feature.as_str())
+        .collect::<BTreeSet<_>>();
+    (!features.is_empty()).then(|| {
+        F3dLossCode::HistoryStateHeld.note(format!(
+            "scope {definition}: features {} store no history state: the state after each is taken to be the state that each history holds at it, as such an item changes no history.",
             join(features)
         ))
     })
@@ -1167,7 +1234,7 @@ fn poses_assumed(
 ) -> Option<LossNote> {
     let movers = entries
         .iter()
-        .filter(|entry| entry.moves && !entry.stateless)
+        .filter(|entry| entry.moves != Moves::No && !entry.stateless)
         .collect::<Vec<_>>();
     let last = movers.iter().map(|entry| entry.position).max()?;
     let before = emitted
@@ -1654,14 +1721,15 @@ impl<'r> Reader<'r, '_> {
         contest(&mut entries, &histories);
         let inferred = resolve(&mut entries, &heads, &histories);
         mark_current(&mut entries, &heads, &others, end);
-        self.losses.extend(unstated(&scope.definition, &entries));
-        self.losses
-            .extend(unresolved(&scope.definition, &entries, &histories));
         let Plan {
             planned,
             gaps,
             stop,
         } = plan(&entries, &heads, &names);
+        self.losses
+            .extend(unstated(&scope.definition, &entries, &planned));
+        self.losses
+            .extend(unresolved(&scope.definition, &entries, &histories));
         self.losses.extend(
             gaps.iter()
                 .filter_map(|gap| bridged(&scope.definition, gap))
@@ -1743,6 +1811,8 @@ impl<'r> Reader<'r, '_> {
             &entries,
             &planned[..out.len()],
         ));
+        self.losses
+            .extend(holding(&scope.definition, &entries, &planned[..out.len()]));
         Ok(Ok(()))
     }
 
@@ -1798,7 +1868,7 @@ impl<'r> Reader<'r, '_> {
             record: *record,
             position,
             stateless,
-            moves: role.moves(&kind),
+            moves: Moves::of(role, &kind, !histories.is_empty()),
             role,
             current: false,
             deleted_in,
