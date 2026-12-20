@@ -36,12 +36,22 @@ fn tail_word_at(r: &Reader<'_>, at: usize) -> bool {
 /// The signature that opens a GIF image.
 const GIF_SIGNATURE: &[u8] = b"GIF8";
 
-/// The end of an image at the reader's position: a GIF whose length the little-endian u16 before
-/// the reader's position states, when the next object follows it.
+/// The bytes before an image's GIF signature: a little-endian u16 and the image's u16 length.
+const GIF_LEAD: usize = 4;
+
+/// The end of a GIF image at `at` whose length the little-endian u16 before `at` states, when the
+/// next object follows it.
+fn gif_end_at(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let len = usize::from(r.pu16(at.checked_sub(2)?).ok()?);
+    let end = at.checked_add(len)?;
+    (r.eq(at, GIF_SIGNATURE) && end <= r.len() && objat(r, end)).then_some(end)
+}
+
+/// The end of an image at the reader's position: a little-endian u16, the image's u16 length and
+/// that many bytes of a GIF before the next object. The reader can also stand at the signature,
+/// after the two u16, which a block's children can take as back-references.
 pub(crate) fn gif_image_end(r: &Reader<'_>) -> Option<usize> {
-    let len = usize::from(r.pu16(r.p.checked_sub(2)?).ok()?);
-    let end = r.p.checked_add(len)?;
-    (r.eq(r.p, GIF_SIGNATURE) && end <= r.len() && objat(r, end)).then_some(end)
+    gif_end_at(r, r.p).or_else(|| gif_end_at(r, r.p + GIF_LEAD))
 }
 /// Magnitude bound of a sketch picture's frame values.
 const BITMAP_VALUE_LIMIT: f64 = 1e6;
