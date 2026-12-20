@@ -907,9 +907,7 @@ fn read_coefficients(data: &[u8], mut at: usize) -> Option<([f64; 12], usize)> {
                 at += 1;
             }
             0xe6 => {
-                let mut bits = [0; 8];
-                bits.copy_from_slice(data.get(at + 1..at + 9)?);
-                let value = f64::from_le_bytes(bits);
+                let value = View::f64_le_at(data, at + 1)?;
                 if !value.is_finite() {
                     return None;
                 }
