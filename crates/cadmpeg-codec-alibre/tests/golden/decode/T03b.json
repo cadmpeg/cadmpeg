@@ -8941,15 +8941,14 @@
           "extra": [
             {
               "admission": {
-                "kind": "unverified",
-                "using": "save-format-217"
+                "kind": "admitted"
               },
               "declared": {
                 "reference_width": "4",
                 "save_format_major": "33",
                 "save_format_minor": "0"
               },
-              "dialect": "acis:save-format-binary-other"
+              "dialect": "acis:save-format-33"
             }
           ],
           "primary": {
@@ -8984,15 +8983,14 @@
         "extra": [
           {
             "admission": {
-              "kind": "unverified",
-              "using": "save-format-217"
+              "kind": "admitted"
             },
             "declared": {
               "reference_width": "4",
               "save_format_major": "33",
               "save_format_minor": "0"
             },
-            "dialect": "acis:save-format-binary-other"
+            "dialect": "acis:save-format-33"
           }
         ],
         "primary": {
@@ -9016,18 +9014,6 @@
           }
         },
         "message": "streams without a decoder: PROP_DATA, VERSION, LIGHT_CONFIGURATION_DATA",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "source.kernel-dialect-unverified",
-            "kind": "source_dialect_unverified",
-            "namespace": "alibre"
-          }
-        },
-        "message": "the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
         "severity": "warning"
       },
       {
@@ -10747,7 +10733,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "d7c70f951ec26155f4a5b162d405504a5adde692d727ae5f24a2dd83b2414897",
+    "content_digest": "853a987428406d45632fdbcfd988515eea95a9fd91d079095a7a56e6d9ef4b7b",
     "decode_digest": "f2a240e49d2467188b681cb52c508b397d517528884522c4c3824456ff66054a",
     "file_digests": {},
     "retained_records": {},
