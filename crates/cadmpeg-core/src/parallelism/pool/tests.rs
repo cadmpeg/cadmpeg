@@ -4,9 +4,27 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Barrier, Mutex};
 use std::thread::ThreadId;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::WorkerPool;
+
+/// Generous ceiling when polling for asynchronous watchdog/worker exit under
+/// loaded CI runners; fast runs finish as soon as the condition holds.
+const IDLE_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if pred() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(IDLE_POLL_INTERVAL);
+    }
+}
 
 /// A pool of `threads` workers that stay while the test runs.
 fn pool(threads: usize) -> WorkerPool {
@@ -182,8 +200,11 @@ fn idle_workers_end_and_calls_start_them_again() {
         ran.into_inner()
     };
     assert_eq!(runs(&pool), 3);
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(pool.live_workers(), 0);
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers() == 0),
+        "expected idle workers to exit, still live: {}",
+        pool.live_workers()
+    );
     assert_eq!(runs(&pool), 3);
 }
 
@@ -278,17 +299,45 @@ fn worker_pool_idle_cleanup_runs_and_warm_core_bounded() {
             barrier.wait();
         },
     );
-    let deadline = std::time::Instant::now() + Duration::from_millis(200);
-    while CLEANUPS.load(Ordering::Relaxed) == before && std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    // Wait briefly past stage-1 idle exit (20 ms) so excess workers drop.
-    std::thread::sleep(Duration::from_millis(30));
-    assert!(CLEANUPS.load(Ordering::Relaxed) > before);
-    assert!(pool.live_workers() <= super::WARM_CORE_WORKERS);
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers()
+            <= super::WARM_CORE_WORKERS),
+        "expected excess workers to drop to at most {}, still live: {}",
+        super::WARM_CORE_WORKERS,
+        pool.live_workers()
+    );
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || pool.live_workers() == 0),
+        "expected idle workers to exit, still live: {}",
+        pool.live_workers()
+    );
+    assert!(
+        wait_until(IDLE_WAIT_TIMEOUT, || CLEANUPS.load(Ordering::Relaxed)
+            >= before + 8),
+        "expected idle cleanup to run on exiting workers (before={before}, after={})",
+        CLEANUPS.load(Ordering::Relaxed)
+    );
+}
 
-    let exit_deadline = std::time::Instant::now() + Duration::from_millis(500);
-    while pool.live_workers() > 0 && std::time::Instant::now() < exit_deadline {
+#[test]
+fn spurious_notify_does_not_reset_idle_exit_deadline() {
+    let pool = WorkerPool::new(2, Duration::from_millis(50));
+    let barrier = Barrier::new(3);
+    pool.join(
+        2,
+        &|| {
+            barrier.wait();
+        },
+        || {
+            barrier.wait();
+        },
+    );
+    let deadline = Instant::now() + IDLE_WAIT_TIMEOUT;
+    while pool.live_workers() > 0 && Instant::now() < deadline {
+        {
+            let _inner = super::lock(&pool.shared.inner);
+            pool.shared.notify.notify_all();
+        }
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(pool.live_workers(), 0);
