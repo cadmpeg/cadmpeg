@@ -1601,6 +1601,9 @@ pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
 }
 
+/// The zero bytes between u32 `1` and the fixed bytes of a block's short head.
+const SHORT_HEAD_ZEROS: usize = 4;
+
 /// How far a feature block's tail string can follow its children when the feature writes its
 /// own values before it.
 const BLOCK_TAIL_REACH: usize = 512;
@@ -1801,11 +1804,17 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     }
     let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
-    if count != 0
+    let short_head = count != 0
         && reader.eq(reader.p, &[1, 0, 0, 0])
-        && (reader.zeros(reader.p + 4, 12) || word_lead_at(reader, reader.p + 4))
-        && tailat(reader, reader.p + 16 + fixed(class))?.is_some()
+        && reader.zeros(reader.p + 4, 4)
+        && tailat(reader, reader.p + 8 + fixed(class))?.is_some();
+    if short_head
+        || (count != 0
+            && reader.eq(reader.p, &[1, 0, 0, 0])
+            && (reader.zeros(reader.p + 4, 12) || word_lead_at(reader, reader.p + 4))
+            && tailat(reader, reader.p + 16 + fixed(class))?.is_some())
     {
+        // u32 `1` before the block's zero bytes; four zero bytes in the short head.
         reader.skip(4);
         word = 0;
     }
@@ -1813,7 +1822,9 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
         ftrlink(reader, &format!("{class} children"))?;
     }
     let inputs_end = reader.p;
-    let mut found = hole_flag.map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class));
+    let mut found = hole_flag
+        .map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class))
+        .or(short_head.then_some(SHORT_HEAD_ZEROS));
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if found.is_none()
             && reader.zeros(reader.p, zeros_)
