@@ -6655,6 +6655,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "geometry.procedural-surface-fields-unprojected",
+            "kind": "geometry_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "1 blend construction(s) decode without their native fields: the revision-0 integer and double, calibrated enum, side support kinds, locations and bounds, subtype bounds, fit tolerances, discontinuity arrays, and trailing curve slot and Booleans",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "history.presentation-unmapped",
             "kind": "feature_history_retained",
             "namespace": "alibre"

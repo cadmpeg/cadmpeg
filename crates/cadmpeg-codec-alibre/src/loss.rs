@@ -368,6 +368,7 @@ mod tests {
                 "container.noncanonical",
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
+                "geometry.procedural-surface-fields-unprojected",
                 "geometry.pcurve-undecoded",
                 "geometry.helix-axis-assumed",
                 "header.scale-unverified",
