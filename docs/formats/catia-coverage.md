@@ -450,6 +450,15 @@ current levels require those matrices and representative fixtures.
   from one, two, or three bytes by landing on the complete counted vertex
   table. A two-handle row is a complete boundary segment; longer rows retain
   flanking endpoint ports around their interior trim handles.
+- A single kind-`0x01` table of `03 <n> 01` point runs, closed by the standard
+  delimiter and followed by the counted vertex table, is the straight-edge
+  table of a planar solid when the surface chain is one plane record per FBB
+  face and a width-1 trim chain lands on that run. The planes within one
+  binary32 ulp of every point of a row are exactly two. The face plane is the
+  trim frame at the plane record's bounding-sphere center when that reading
+  closes, and otherwise the plane of the trim record's vertex handles when
+  that reading closes. The face loop is the degree-2 cycle of the edges on
+  the plane. Any other point-run table stays unresolved (SN-46).
 - E5 plane carriers store a unit orthogonal frame in the class-`0xc8` record.
   A full-rank endpoint set still solves an orthonormal least-squares frame
   within `2e-3` mm, and a rank-one diameter set still uses the known normal

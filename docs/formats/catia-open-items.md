@@ -686,9 +686,9 @@ stored endpoint relation.
 
 **Question.** Which face boundary does a counted table of `03 <n> 01` inline point runs describe?
 
-**Known.** `catia.md` §5.2. Each row is `03 <n:u8> 01` followed by `n` finite `xyz` binary32 points. One counted kind-`0x01` table, or a kind-`0x01` table and a kind-`0x02` table, can follow an FBB run. The standard delimiter `10 24 04 ff ff 00 00 00` closes each table, and a counted `01 06` vertex table follows the last delimiter. The standard and FBB-only grammars admit tag-`02` handle rows only. This row is not an edge-handle row, and a counted table of these rows is not the standard spine.
+**Known.** `catia.md` §5.2. Each row is `03 <n:u8> 01` followed by `n` finite `xyz` binary32 points. One counted kind-`0x01` table, or a kind-`0x01` table and a kind-`0x02` table, can follow an FBB run. The standard delimiter `10 24 04 ff ff 00 00 00` closes each table, and a counted `01 06` vertex table follows the last delimiter. The standard and FBB-only grammars admit tag-`02` handle rows only. A single nonempty kind-`0x01` table, one plane record per face, and a width-1 trim chain that lands on the run is the straight-edge table of a planar solid when the reading in §5.2 closes. A second table, a kind-`0x02` table, or a surface chain that is not one plane record per face is not that solid.
 
-**Need.** A boundary rule that closes each face from these point runs, or that binds the runs to the vertex table, and that emits a closed solid whose box and face count match the stored vertex table or the stored visualization mesh.
+**Need.** A boundary rule for a point-run table that includes a kind-`0x02` table, a second table, or a surface chain other than one plane record per face, that emits a closed solid whose box and face count match the stored vertex table or the stored visualization mesh.
 
 ### SN-47. One-byte edge tables outside the admitted framing
 

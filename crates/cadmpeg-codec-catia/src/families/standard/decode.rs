@@ -1755,6 +1755,15 @@ pub(in crate::families) fn try_decode_standard(
     if scan.brep.is_none() {
         return Ok(None);
     }
+    // A planar point-run solid is this route. The first post-FBB row byte
+    // rejects an ordinary edge table before any surface or trim work.
+    if let (Some(brep), Some(main)) = (scan.brep.as_deref(), scan.main_data_stream()) {
+        if let Some(surfaces) = brep.strip_prefix(main) {
+            if let Some(output) = super::point_run::try_decode(main, surfaces)? {
+                return Ok(Some(output));
+            }
+        }
+    }
     let surface_alias_tags = if matches!(scan.variant, Variant::StandardNested) {
         crate::object_graph::surface_alias_tag_map(&scan.data, &scan.finjpl_segments)
     } else {
