@@ -434,7 +434,37 @@ fn short_visual_tail_end(r: &Reader<'_>, at: usize) -> Res<Option<usize>> {
         };
         q = end;
     }
-    Ok(super::feature::objat(r, q + 4).then_some(q + 4))
+    if super::feature::objat(r, q + 4) {
+        return Ok(Some(q + 4));
+    }
+    Ok(fold_identities_after(r, q + 4))
+}
+
+/// The most zero bytes between a fold's visual properties and the fold's identity list.
+const FOLD_IDENTITIES_LEAD: usize = 32;
+/// The most identities that list counts.
+const FOLD_IDENTITIES: u16 = 64;
+
+/// Where the zero bytes at `at` end when visual properties inside a fold (`moFold_c`,
+/// `moUnFold_c`) are followed by the fold's identity list: a u16 count, that many u16 and the
+/// next object (the fixed face).
+fn fold_identities_after(r: &Reader<'_>, at: usize) -> Option<usize> {
+    if !r
+        .open
+        .iter()
+        .any(|(class, _)| matches!(&**class, "moFold_c" | "moUnFold_c"))
+    {
+        return None;
+    }
+    (0..=FOLD_IDENTITIES_LEAD)
+        .find(|&z| {
+            r.zeros(at, z)
+                && r.pu16(at + z).is_ok_and(|n| {
+                    (1..=FOLD_IDENTITIES).contains(&n)
+                        && super::feature::objat(r, at + z + 2 + 2 * usize::from(n))
+                })
+        })
+        .map(|z| at + z)
 }
 
 /// A visual-properties tail: a `CString`, u32 values, two `CString` values

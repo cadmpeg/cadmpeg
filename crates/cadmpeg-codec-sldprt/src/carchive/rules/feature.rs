@@ -16,13 +16,16 @@ mod direction_face;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
 mod framed_end;
+mod guid_pairs;
 mod hole_data;
 mod mark_word_guid;
 pub(crate) mod mirror_stock;
+mod offset_block;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
 mod revolve_head;
+mod short_head;
 mod sketched_bend;
 mod thread;
 
@@ -1615,9 +1618,6 @@ pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
 }
 
-/// The zero bytes between u32 `1` and the fixed bytes of a block's short head.
-const SHORT_HEAD_ZEROS: usize = 4;
-
 /// How far a feature block's tail string can follow its children when the feature writes its
 /// own values before it.
 const BLOCK_TAIL_REACH: usize = 512;
@@ -1808,6 +1808,12 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     if class == "moSM3dBend_c" && sketched_bend::further_children(reader, &mut kids)? {
         return Ok(V::from(kids));
     }
+    while class == "moTemplateFlatPattern_c"
+        && count != 0
+        && isclass(reader, reader.p, short_head::UI_BEND)?
+    {
+        kids.push(reader.ptr(Some(short_head::UI_BEND))?);
+    }
     while class == "moFoldUpDownSketchFolder_c" && isclass(reader, reader.p, &["moProfileRef_w"])? {
         // A fold folder's profile references after its children.
         kids.push(reader.ptr(Some(&["moProfileRef_w"]))?);
@@ -1826,11 +1832,11 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     }
     let hole_flag = hole_flag_without_input_word(reader, class, count)?;
     let mut word = reader.pu16(reader.p)?;
-    let short_head = count != 0
-        && hole_flag.is_none()
-        && reader.eq(reader.p, &[1, 0, 0, 0])
-        && reader.zeros(reader.p + 4, 4)
-        && tailat(reader, reader.p + 8 + fixed(class))?.is_some();
+    let head_lead = (count != 0 && hole_flag.is_none())
+        .then(|| short_head::lead(reader, fixed(class)))
+        .transpose()?
+        .flatten();
+    let short_head = head_lead == Some(0);
     if short_head
         || (count != 0
             && reader.eq(reader.p, &[1, 0, 0, 0])
@@ -1847,7 +1853,10 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     let inputs_end = reader.p;
     let mut found = hole_flag
         .map(|_| HOLE_INPUTS_END_TO_STRING - fixed(class))
-        .or(short_head.then_some(SHORT_HEAD_ZEROS));
+        .or(short_head.then_some(short_head::ZEROS))
+        .or(head_lead
+            .filter(|&lead| lead != 0)
+            .map(|lead| lead + 4 + short_head::ZEROS));
     for zeros_ in [12_usize, 14, 10, 16, 8, 2] {
         if found.is_none()
             && reader.zeros(reader.p, zeros_)
@@ -4663,6 +4672,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
             || vertex_block_at(reader)
         {
             // The reader stands inside the block's first bytes.
+        } else if offset_block::offset_block_at(reader) {
+            reader.skip(offset_block::LEN);
         } else {
             return Err(bad(format!("extrusion 76-byte block at +{}", reader.p)));
         }
@@ -5222,13 +5233,11 @@ fn pmark_entries_end(r: &Reader<'_>, at: usize) -> Option<usize> {
 /// or ten zero bytes; or, when the lists word is `1`, a GUID `CString` and fourteen zero bytes.
 fn inplace_bare_pmark_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let lists = inplace_pmark_lists_end(r, at)?;
-    let word = r.pu32(lists).ok().filter(|&w| w <= 1)?;
-    let body = lists + 8;
-    if word == 1 && r.eq(body, &FFFEFF) {
-        let end = body + 4 + 2 * usize::from(r.byte(body + 3).ok()?);
-        return (r.zeros(end, PMARK_CLOSE_ZEROS) && objat(r, end + PMARK_CLOSE_ZEROS))
-            .then_some(end + PMARK_CLOSE_ZEROS);
+    if let Some(end) = guid_pairs::pairs_end(r, lists) {
+        return Some(end);
     }
+    let body = lists + 8;
+    r.pu32(lists).ok().filter(|&w| w <= 1)?;
     let close = pmark_entries_end(r, body)?;
     if !r.zeros(close, 4) {
         return None;
