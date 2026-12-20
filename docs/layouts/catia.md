@@ -46,6 +46,32 @@ Parsed by:
 | 24 | 32 | `fill_00` | `bytes[32]` | little | spec | 0x18..0x37 fill_00 = 00 * 32 |
 | 56 | 8 | `hdr_flags` | `bytes[8]` | little | spec | 0x38..0x3F hdr_flags = 8 raw bytes (not constant) |
 
+## `container_declaration_header`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+The two names, the terminal `03 00 f7 00 03 00 00 00`, and the 16-byte identifier follow this header. The record size is `64 + 8*ceil((n1+n2+2)/8)`.
+
+Parsed by:
+- `crates/cadmpeg-codec-catia/src/container.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `stored_word_0` | `u32` | little | spec | a `u32le` at `r+0` |
+| 4 | 4 | `stored_word_1` | `u32` | little | spec | a `u32le` at `r+4` |
+| 8 | 4 | `table_id` | `u32` | little | spec | The table identifier is a `u32le` at `r+8` |
+| 12 | 4 | `ordinal` | `u32` | little | spec | The ordinal is a `u32le` at `r+12` |
+| 16 | 8 | `declaration_prefix` | `bytes[8]` | little | spec | Bytes `r+16..r+24` are `01 00 6c 00 02 00 00 00` · value `[1, 0, 108, 0, 2, 0, 0, 0]` |
+| 24 | 4 | `stored_word_2` | `u32` | little | spec | a `u32le` at `r+24` |
+| 28 | 4 | `zero_word` | `u32` | little | spec | The `u32le` at `r+28` is zero · value `0` |
+| 32 | 4 | `class_anchor` | `bytes[4]` | little | spec | Bytes `r+32..r+36` are `02 00 81 20` · value `[2, 0, 129, 32]` |
+| 36 | 4 | `name_units` | `u32` | little | spec | The `u32le` at `r+36` equals `ceil((n1+n2+2)/8)+1` |
+
+Cross-checked against code:
+
+- `crates/cadmpeg-codec-catia/src/container.rs` — The parser admits the three table identifiers named in §3.1.
+- `crates/cadmpeg-codec-catia/src/container.rs` — The parser checks the name-unit word against the two stored names.
+
 ## `inner_header`
 
 Spec §3.2 · layout: byte offsets · size: 16 B

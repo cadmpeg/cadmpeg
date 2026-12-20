@@ -46,6 +46,15 @@ current levels require those matrices and representative fixtures.
   `[directory_length,directory_offset)` range. The trailing stream directory
   cannot contribute FINJPL segments, E5 census markers, E5 candidates,
   previews, version metadata, or external references.
+- A `CATStorageProperty` block whose tail is `3b 10` and sixteen zero bytes is the
+  document's own save-time name. Exactly one nonempty name becomes the root definition's
+  `source_name` and the source attribute `document_name`. An external-document
+  reference is a different block. The atom `__NULL_POINTER` after the name is neither.
+  A project-flags segment that starts before the outer body still stores the block.
+- Outer `Data` declarations use tables `0x00030001`, `0x00040001`, and `0x00050001`.
+  The `u32le` at `r+36` is `ceil((n1+n2+2)/8)+1`, and the two names occupy
+  `8*ceil((n1+n2+2)/8)` bytes. Table `0x00030001` is published from that frame.
+  The other two tables are published when the identifier selects one logical stream.
 - Stream-directory inspection retains every extent's raw trailing word in logical
   extent order.
 - Admitted outer `Data` declarations bind canonical or leading-underscore

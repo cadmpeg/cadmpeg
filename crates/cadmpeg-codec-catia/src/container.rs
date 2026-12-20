@@ -316,19 +316,36 @@ fn last_save_version_in_segments(
     (versions.len() == 1).then(|| versions.remove(0))
 }
 
-/// Enumerate exact `CATStorageProperty` external-document references from
-/// project-flags segments.
-pub(crate) fn external_references(data: &[u8]) -> Vec<ExternalReference> {
-    let segments = finjpl_segments(&BodyExtent::whole(data));
-    external_references_in_segments(data, &segments)
+struct StorageProperties {
+    external_references: Vec<ExternalReference>,
+    document_name: Option<String>,
 }
 
-fn external_references_in_segments(
-    data: &[u8],
-    segments: &[FinjplSegment],
-) -> Vec<ExternalReference> {
+enum StorageProperty {
+    External { offset: usize, target: String },
+    Identity { name: String },
+}
+
+/// Enumerate external-document references. The file's own zero-identifier name is omitted.
+pub(crate) fn external_references(data: &[u8]) -> Vec<ExternalReference> {
+    storage_properties(data).external_references
+}
+
+/// Save-time document name when the file stores exactly one zero-identifier block.
+#[cfg(test)]
+pub(crate) fn document_name(data: &[u8]) -> Option<String> {
+    storage_properties(data).document_name
+}
+
+fn storage_properties(data: &[u8]) -> StorageProperties {
+    let segments = finjpl_segments(&BodyExtent::whole(data));
+    storage_properties_in_segments(data, &segments)
+}
+
+fn storage_properties_in_segments(data: &[u8], segments: &[FinjplSegment]) -> StorageProperties {
     const STORAGE: &[u8] = b"\x34\x12CATStorageProperty";
-    let mut references = Vec::new();
+    let mut external_references = Vec::new();
+    let mut identities = Vec::new();
     let finder = memchr::memmem::Finder::new(STORAGE);
     for segment in segments
         .iter()
@@ -336,20 +353,29 @@ fn external_references_in_segments(
     {
         let bytes = &data[segment.range.clone()];
         for relative in finder.find_iter(bytes) {
-            if let Some((target_offset, target)) = parse_external_reference(bytes, relative) {
-                let target = target.to_owned();
-                let reference = ExternalReference {
-                    offset: target_offset + segment.range.start,
-                    target,
-                };
-                references.push(reference);
+            match parse_storage_property(bytes, relative) {
+                Some(StorageProperty::External { offset, target }) => {
+                    external_references.push(ExternalReference {
+                        offset: offset + segment.range.start,
+                        target,
+                    });
+                }
+                Some(StorageProperty::Identity { name }) => identities.push(name),
+                None => {}
             }
         }
     }
-    references
+    let document_name = match identities.as_slice() {
+        [name] if !name.is_empty() => Some(name.clone()),
+        _ => None,
+    };
+    StorageProperties {
+        external_references,
+        document_name,
+    }
 }
 
-fn parse_external_reference(data: &[u8], start: usize) -> Option<(usize, &str)> {
+fn parse_storage_property(data: &[u8], start: usize) -> Option<StorageProperty> {
     let mut at = start;
     (length_prefixed_ascii(data, &mut at)? == "CATStorageProperty").then_some(())?;
     (data.get(at..at + 6) == Some(&[0x80, 0x01, 0, 0, 0, 0])).then_some(())?;
@@ -366,8 +392,39 @@ fn parse_external_reference(data: &[u8], start: usize) -> Option<(usize, &str)> 
     at += 6;
     let target_offset = at;
     let target = length_prefixed_ascii(data, &mut at)?;
-    (data.get(at) == Some(&0x9f) && is_catia_document_name(target)).then_some(())?;
-    Some((target_offset, target))
+    (data.get(at) == Some(&0x9f)).then_some(())?;
+    let tail = at + 1;
+    if zero_identifier_tail(data, tail) {
+        if target.is_empty() || is_catia_document_name(target) {
+            return Some(StorageProperty::Identity {
+                name: target.to_owned(),
+            });
+        }
+        return None;
+    }
+    if null_pointer_atom(data, tail) || !is_catia_document_name(target) {
+        return None;
+    }
+    Some(StorageProperty::External {
+        offset: target_offset,
+        target: target.to_owned(),
+    })
+}
+
+/// `3b 10` and sixteen zero bytes.
+fn zero_identifier_tail(data: &[u8], at: usize) -> bool {
+    data.get(at..at + 2) == Some(&[0x3b, 0x10])
+        && data
+            .get(at + 2..at + 18)
+            .is_some_and(|bytes| bytes.iter().all(|byte| *byte == 0))
+}
+
+fn null_pointer_atom(data: &[u8], at: usize) -> bool {
+    if data.get(at) != Some(&0x00) {
+        return false;
+    }
+    let mut cursor = at + 1;
+    length_prefixed_ascii(data, &mut cursor) == Some("__NULL_POINTER")
 }
 
 /// Tag byte plus one-byte length that precede a length-prefixed ASCII string.
@@ -957,11 +1014,14 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) last_save_version: Option<LastSaveVersion>,
     /// External CATIA documents named by storage properties.
     pub(crate) external_references: Vec<ExternalReference>,
+    /// Save-time name from the single zero-identifier document block.
+    pub(crate) document_name: Option<String>,
     /// Every bounded outer FINJPL block in source order.
     pub(crate) finjpl_segments: Vec<FinjplSegment>,
     /// Declarations whose identifiers select a unique outer stream.
     pub(crate) outer_container_declarations: Vec<OuterContainerDeclaration>,
-    /// Complete declaration presence before stream-name resolution.
+    /// A framed primary-table declaration, or a framed declaration of another
+    /// admitted table whose identifier selects one logical stream.
     pub(crate) has_outer_container_declarations: bool,
     /// Record-family census.
     pub(crate) census: Census,
@@ -2158,69 +2218,59 @@ pub(crate) fn outer_container_for_extent<'a>(
     containing.next().is_none().then_some(declaration)
 }
 
+const DECLARATION_TABLES: [[u8; 4]; 3] = [
+    [0x01, 0x00, 0x03, 0x00],
+    [0x01, 0x00, 0x04, 0x00],
+    [0x01, 0x00, 0x05, 0x00],
+];
+const PRIMARY_DECLARATION_TABLE: [u8; 4] = DECLARATION_TABLES[0];
+const DECLARATION_PREFIX: &[u8] = b"\x01\x00\x6c\x00\x02\x00\x00\x00";
+const CLASS_BLOCK: &[u8] = b"\x02\x00\x81\x20";
+const DECLARATION_TERMINAL: &[u8] = b"\x03\x00\xf7\x00\x03\x00\x00\x00";
+
+struct FramedDeclaration<'a> {
+    class_name: &'a str,
+    base_class: &'a str,
+    ordinal: u32,
+    stream_key: String,
+    primary_table: bool,
+}
+
+fn name_unit_word(name_bytes: usize) -> Option<u32> {
+    u32::try_from(name_bytes.div_ceil(8)).ok()?.checked_add(1)
+}
+
 fn parse_outer_container_declarations(
     data: &[u8],
     resolve: impl Fn(&str) -> Option<String>,
 ) -> OuterContainerInventory {
-    const HEADER: &[u8] = b"\x01\x00\x03\x00";
-    const PREFIX: &[u8] = b"\x01\x00\x6c\x00\x02\x00\x00\x00";
-    const CLASS_BLOCK: &[u8] = b"\x02\x00\x81\x20";
-    const TERMINAL: &[u8] = b"\x03\x00\xf7\x00\x03\x00\x00\x00";
-
     let mut inventory = OuterContainerInventory::default();
-    if data.len() < 64 {
+    if data.len() < 72 {
         return inventory;
     }
 
-    for prefix_pos in memchr::memmem::find_iter(data, PREFIX) {
+    for prefix_pos in memchr::memmem::find_iter(data, DECLARATION_PREFIX) {
         let Some(start) = prefix_pos.checked_sub(16) else {
             continue;
         };
-        if start + 64 >= data.len() {
-            break;
+        let Some(framed) = framed_declaration(data, start) else {
+            continue;
+        };
+        let stream_name = resolve(&framed.stream_key);
+        if framed.primary_table || stream_name.is_some() {
+            inventory.has_declarations = true;
+            inventory
+                .declared_classes
+                .push(framed.class_name.to_owned());
         }
-        if data.get(start + 8..start + 12) != Some(HEADER)
-            || data.get(start + 32..start + 36) != Some(CLASS_BLOCK)
-        {
-            continue;
-        }
-        let strings_start = start + 40;
-
-        let Some(relative_terminal) = memchr::memmem::find(&data[strings_start..], TERMINAL) else {
+        let Some(stream_name) = stream_name else {
             continue;
         };
-        let terminal = strings_start + relative_terminal;
-        let Some((class_name, base_class)) = declaration_class_pair(&data[strings_start..terminal])
-        else {
-            continue;
-        };
-        let Some(uuid) = data.get(terminal + TERMINAL.len()..terminal + TERMINAL.len() + 16) else {
-            continue;
-        };
-        let Some((word0, first, middle, last)) = View::u32_be_at(uuid, 0)
-            .zip(View::u32_be_at(uuid, 4))
-            .zip(View::u32_be_at(uuid, 8))
-            .zip(View::u32_be_at(uuid, 12))
-            .map(|(((word0, first), middle), last)| (word0, first, middle, last))
-        else {
-            continue;
-        };
-        inventory.has_declarations = true;
-        inventory.declared_classes.push(class_name.to_owned());
-        let canonical_stream_name = format!("{word0:x}_{first:x}_{middle:08x}_{last:x}");
-        let Some(stream_name) = resolve(&canonical_stream_name) else {
-            continue;
-        };
-        let Some(ordinal) = View::u32_le_at(data, start + 12) else {
-            continue;
-        };
-        let class_name = class_name.to_owned();
-        let base_class = base_class.to_owned();
         inventory.resolved.push(OuterContainerDeclaration {
             data_offset: start,
-            ordinal,
-            class_name,
-            base_class,
+            ordinal: framed.ordinal,
+            class_name: framed.class_name.to_owned(),
+            base_class: framed.base_class.to_owned(),
             stream_name,
         });
     }
@@ -2228,33 +2278,79 @@ fn parse_outer_container_declarations(
         .resolved
         .iter()
         .map(|declaration| declaration.stream_name.as_str())
-        .collect::<std::collections::HashSet<_>>();
+        .collect::<HashSet<_>>();
     if selected_streams.len() != inventory.resolved.len() {
         inventory.resolved.clear();
     }
     inventory
 }
 
-fn declaration_class_pair(data: &[u8]) -> Option<(&str, &str)> {
+fn framed_declaration(data: &[u8], start: usize) -> Option<FramedDeclaration<'_>> {
+    let table = data.get(start + 8..start + 12)?;
+    if !DECLARATION_TABLES
+        .iter()
+        .any(|admitted| admitted.as_slice() == table)
+    {
+        return None;
+    }
+    if data.get(start + 16..start + 24) != Some(DECLARATION_PREFIX)
+        || data.get(start + 28..start + 32) != Some(&[0, 0, 0, 0])
+        || data.get(start + 32..start + 36) != Some(CLASS_BLOCK)
+    {
+        return None;
+    }
+    let (class_name, base_class, consumed) = declaration_names(data.get(start + 40..)?)?;
+    let name_units = name_unit_word(consumed)?;
+    if View::u32_le_at(data, start + 36)? != name_units {
+        return None;
+    }
+    let padded = usize::try_from(name_units.checked_sub(1)?)
+        .ok()?
+        .checked_mul(8)?;
+    let names = data.get(start + 40..start + 40 + padded)?;
+    if names[consumed..].iter().any(|byte| *byte != 0) {
+        return None;
+    }
+    let terminal = start + 40 + padded;
+    if data.get(terminal..terminal + DECLARATION_TERMINAL.len()) != Some(DECLARATION_TERMINAL) {
+        return None;
+    }
+    let uuid_at = terminal + DECLARATION_TERMINAL.len();
+    let uuid = data.get(uuid_at..uuid_at + 16)?;
+    let (word0, first, middle, last) = View::u32_be_at(uuid, 0)
+        .zip(View::u32_be_at(uuid, 4))
+        .zip(View::u32_be_at(uuid, 8))
+        .zip(View::u32_be_at(uuid, 12))
+        .map(|(((word0, first), middle), last)| (word0, first, middle, last))?;
+    Some(FramedDeclaration {
+        class_name,
+        base_class,
+        ordinal: View::u32_le_at(data, start + 12)?,
+        stream_key: format!("{word0:x}_{first:x}_{middle:08x}_{last:x}"),
+        primary_table: table == PRIMARY_DECLARATION_TABLE.as_slice(),
+    })
+}
+
+fn declaration_names(data: &[u8]) -> Option<(&str, &str, usize)> {
     let first_end = data.iter().position(|byte| *byte == 0)?;
     let second_start = first_end.checked_add(1)?;
-    let second_end = second_start.checked_add(
-        data.get(second_start..)?
-            .iter()
-            .position(|byte| *byte == 0)?,
-    )?;
+    let second_len = data
+        .get(second_start..)?
+        .iter()
+        .position(|byte| *byte == 0)?;
+    if first_end == 0 || second_len == 0 {
+        return None;
+    }
+    let second_end = second_start + second_len;
     let first = data.get(..first_end)?;
     let second = data.get(second_start..second_end)?;
-    if first.is_empty()
-        || second.is_empty()
-        || data.get(second_end..)?.iter().any(|byte| *byte != 0)
-        || !first.iter().chain(second).all(u8::is_ascii_graphic)
-    {
+    if !first.iter().chain(second).all(u8::is_ascii_graphic) {
         return None;
     }
     Some((
         std::str::from_utf8(first).ok()?,
         std::str::from_utf8(second).ok()?,
+        second_end + 1,
     ))
 }
 
@@ -2497,13 +2593,14 @@ pub(crate) fn scan_bytes<'a>(
         None => None,
     };
     let outer_body = outer_body_range(&data);
+    let storage =
+        storage_properties_in_segments(&data, &finjpl_segments(&BodyExtent::whole(data.as_ref())));
     let finjpl_segments = match outer_body.as_ref() {
         Some(body) => finjpl_segments(body),
         None => Vec::new(),
     };
     let previews = preview_images_in_segments(&data, &finjpl_segments);
     let last_save_version = last_save_version_in_segments(&data, &finjpl_segments);
-    let external_references = external_references_in_segments(&data, &finjpl_segments);
     let outer_container_inventory = match outer.as_ref() {
         Some(directory) => outer_container_inventory(&data, directory),
         None => OuterContainerInventory::default(),
@@ -2564,7 +2661,8 @@ pub(crate) fn scan_bytes<'a>(
         main_data_stream,
         previews,
         last_save_version,
-        external_references,
+        external_references: storage.external_references,
+        document_name: storage.document_name,
         finjpl_segments,
         outer_container_declarations: outer_container_inventory.resolved,
         has_outer_container_declarations: outer_container_inventory.has_declarations,
@@ -2799,6 +2897,9 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
     notes.push(note);
     notes
 }
+
+#[cfg(test)]
+mod naming_tests;
 
 #[cfg(test)]
 mod store_tests;

@@ -721,6 +721,7 @@ fn container_summary_exposes_extent_words_in_logical_order() {
         previews: Vec::new(),
         last_save_version: None,
         external_references: Vec::new(),
+        document_name: None,
         finjpl_segments: Vec::new(),
         outer_container_declarations: Vec::new(),
         has_outer_container_declarations: false,
@@ -738,17 +739,13 @@ fn container_summary_exposes_extent_words_in_logical_order() {
 
 #[test]
 fn truncated_uuid_without_metadata_does_not_assign_graph_ownership() {
-    let mut data = vec![0; 40];
-    data[8..12].copy_from_slice(b"\x01\x00\x03\x00");
-    data[12..16].copy_from_slice(&2u32.to_le_bytes());
-    data[16..24].copy_from_slice(b"\x01\x00\x6c\x00\x02\x00\x00\x00");
-    data[32..36].copy_from_slice(b"\x02\x00\x81\x20");
-    data.extend_from_slice(b"CATPrtCont\0CATProdCont\0\0");
-    data.extend_from_slice(b"\x03\x00\xf7\x00\x03\x00\x00\x00");
-    data.extend_from_slice(&0x4bbc_295cu32.to_be_bytes());
-    data.extend_from_slice(&0x0000_1048u32.to_be_bytes());
-    data.extend_from_slice(&0x62eb_7b6fu32.to_be_bytes());
-    data.extend_from_slice(&0x0000_1825u32.to_be_bytes());
+    let mut data = crate::test_support::test_container::framed_container_declaration(
+        [0x01, 0x00, 0x03, 0x00],
+        2,
+        "CATPrtCont",
+        "CATProdCont",
+        [0x4bbc_295c, 0x0000_1048, 0x62eb_7b6f, 0x0000_1825],
+    );
     let data_len = u32::try_from(data.len()).expect("bounded declaration");
     let outer = InnerDir {
         inner: 0,
@@ -798,18 +795,13 @@ fn truncated_uuid_without_metadata_does_not_assign_graph_ownership() {
 #[test]
 fn outer_data_declaration_uses_the_terminal_marker_after_long_class_names() {
     let long_class = "C".repeat(193);
-    let mut data = vec![0; 40];
-    data[8..12].copy_from_slice(b"\x01\x00\x03\x00");
-    data[12..16].copy_from_slice(&2u32.to_le_bytes());
-    data[16..24].copy_from_slice(b"\x01\x00\x6c\x00\x02\x00\x00\x00");
-    data[32..36].copy_from_slice(b"\x02\x00\x81\x20");
-    data.extend_from_slice(long_class.as_bytes());
-    data.extend_from_slice(b"\0CATProdCont\0\0");
-    data.extend_from_slice(b"\x03\x00\xf7\x00\x03\x00\x00\x00");
-    data.extend_from_slice(&0x4bbc_295cu32.to_be_bytes());
-    data.extend_from_slice(&0x0000_1048u32.to_be_bytes());
-    data.extend_from_slice(&0x62eb_7b6fu32.to_be_bytes());
-    data.extend_from_slice(&0x0000_1825u32.to_be_bytes());
+    let mut data = crate::test_support::test_container::framed_container_declaration(
+        [0x01, 0x00, 0x03, 0x00],
+        2,
+        &long_class,
+        "CATProdCont",
+        [0x4bbc_295c, 0x0000_1048, 0x62eb_7b6f, 0x0000_1825],
+    );
     let data_len = u32::try_from(data.len()).expect("bounded declaration");
     let outer = InnerDir {
         inner: 0,
@@ -925,53 +917,6 @@ fn summary_version_parser_requires_one_consistent_tuple() {
     assert!(super::preview_images(&non_summary).is_empty());
     let native = crate::native::CatiaNative::decode(&non_summary);
     assert!(native.preview_images.is_empty());
-}
-
-#[test]
-fn storage_property_parser_enumerates_external_catia_documents() {
-    let mut bytes = external_reference_segment("Support.CATPart");
-    bytes.extend_from_slice(&external_reference_segment("Assembly.CATProduct"));
-    bytes.extend_from_slice(&external_reference_segment("notes.txt"));
-    let references = super::external_references(&bytes);
-    assert_eq!(references.len(), 2);
-    assert_eq!(references[0].target, "Support.CATPart");
-    assert_eq!(references[1].target, "Assembly.CATProduct");
-
-    let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, outer_body_catpart(&bytes))
-    })
-    .expect("scan the container");
-    let summary = summarize_service(&scan);
-    assert_eq!(
-        summary
-            .entries
-            .iter()
-            .filter(|entry| entry.role == ContainerRole::ExternalReference)
-            .map(|entry| entry.name.as_str())
-            .collect::<Vec<_>>(),
-        ["Support.CATPart", "Assembly.CATProduct"]
-    );
-
-    let native = crate::native::CatiaNative::decode(&bytes);
-    assert_eq!(native.external_references.len(), 2);
-    assert_eq!(native.external_references[0].target, "Support.CATPart");
-    assert_eq!(
-        native.external_references[0].segment,
-        native.finjpl_segments[0].id
-    );
-    assert_eq!(
-        native.external_references[1].segment,
-        native.finjpl_segments[1].id
-    );
-    for reference in &native.external_references {
-        let segment = native
-            .finjpl_segments
-            .iter()
-            .find(|segment| segment.id == reference.segment)
-            .expect("external-reference segment");
-        assert!(reference.byte_offset >= segment.byte_offset);
-        assert!(reference.byte_offset < segment.byte_offset + segment.byte_len);
-    }
 }
 
 #[test]
@@ -1570,20 +1515,15 @@ fn synthetic_outer_v5(streams: &[(&str, &[u8])]) -> Vec<u8> {
 fn framed_declaration_payload(entries: &[(&str, &str, [u32; 4])]) -> Vec<u8> {
     let mut data = Vec::new();
     for (ordinal, (class_name, base_class, uuid)) in entries.iter().enumerate() {
-        let mut record = vec![0; 40];
-        record[8..12].copy_from_slice(b"\x01\x00\x03\x00");
-        record[12..16].copy_from_slice(&(u32::try_from(ordinal + 1).unwrap()).to_le_bytes());
-        record[16..24].copy_from_slice(b"\x01\x00\x6c\x00\x02\x00\x00\x00");
-        record[32..36].copy_from_slice(b"\x02\x00\x81\x20");
-        record.extend_from_slice(class_name.as_bytes());
-        record.push(0);
-        record.extend_from_slice(base_class.as_bytes());
-        record.extend_from_slice(&[0, 0]);
-        record.extend_from_slice(b"\x03\x00\xf7\x00\x03\x00\x00\x00");
-        for word in uuid {
-            record.extend_from_slice(&word.to_be_bytes());
-        }
-        data.extend(record);
+        data.extend(
+            crate::test_support::test_container::framed_container_declaration(
+                [0x01, 0x00, 0x03, 0x00],
+                u32::try_from(ordinal + 1).unwrap(),
+                class_name,
+                base_class,
+                *uuid,
+            ),
+        );
     }
     data
 }

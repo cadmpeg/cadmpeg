@@ -605,6 +605,13 @@ pub(crate) fn source_meta(
             format_args!("{}", preview.components),
         )?;
     }
+    if let Some(name) = &scan.document_name {
+        resource::source_attribute(
+            &mut attributes,
+            format_args!("document_name"),
+            format_args!("{name}"),
+        )?;
+    }
     for (index, reference) in scan.external_references.iter().enumerate() {
         resource::source_attribute(
             &mut attributes,
