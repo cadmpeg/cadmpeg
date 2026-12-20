@@ -1422,11 +1422,15 @@ scripts with `CAP_FACE`, `SWEPT_FACE`, or `SPLIT` select the stored
 `deterministicIds` in the rollback state before the extrude. Each face pick
 keeps the rollback producer as its dependency. The positive direction is the
 oriented face normal, not the sketch normal. `oppositeDirection` reverses it.
-The surface normal agrees with the face when `isOrientedWithFace` is true;
-otherwise its negative is the face normal. The native face profile keeps
+The decoder assumes that face-level `orientation: true` keeps the surface
+normal and `false` reverses it. It records `extrude.face-orientation-assumed`;
+the sign relation remains open in ONSHAPE-040. The native face profile keeps
 this orientation under rebuild. Missing ids, non-planar faces, and faces
 outside one plane refuse with `extrude.body-face-unsupported`. A face without
-its stored surface orientation also refuses. `UP_TO_NEXT` from a body face still refuses.
+its stored face orientation also refuses. `UP_TO_NEXT` from a body face still refuses.
+When `hasExtrudeDirection` is true, the direction stays unresolved and the
+reader records a parameter loss. Thin extrudes use `wallShape`; an empty
+inactive `entities` query list does not select a body-face profile.
 Other scripts outside the stated query forms refuse with their own reason.
 
 Source loops can tie: more than two non-construction curves end at one

@@ -139,7 +139,7 @@ pub(super) fn body_face_profile(feature: &Value, key: &str) -> Reading<bool> {
     {
         return Ok(false);
     }
-    let queries = queries(feature, key)?;
+    let queries = rows(parameter(feature, key)?, "queries")?;
     Ok(!queries.is_empty()
         && queries.iter().all(|query| {
             query
@@ -617,8 +617,9 @@ pub(super) fn validate_dependencies(
     report: &mut Report,
     name: &str,
 ) -> Reading<ValidatedDependencies> {
-    let body_faces =
-        matches!(operation, Operation::Extrude { .. }) && body_face_profile(source, "entities")?;
+    let body_faces = matches!(operation, Operation::Extrude { .. })
+        && value(source, "bodyType") != Some("THIN")
+        && body_face_profile(source, "entities")?;
     let mut superseded = 0usize;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
@@ -894,6 +895,13 @@ pub(super) fn validate_dependencies(
                 reference(&producer)?;
             }
         }
+    }
+    if body_faces {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::ExtrudeFaceOrientationAssumed,
+            "assumed that face orientation true keeps the surface normal and false reverses it",
+        );
     }
     if superseded > 0 {
         report.push_coded(

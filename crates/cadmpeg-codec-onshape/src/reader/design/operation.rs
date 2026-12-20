@@ -600,6 +600,12 @@ fn source_profile(
         && key == "entities"
         && features::body_face_profile(source.record, key)?
     {
+        if source.tag("endBound") == Some("UP_TO_NEXT") {
+            return Err(Refusal::new(
+                Cause::BodyFaceProfile,
+                "UP_TO_NEXT from a body face is not supported yet",
+            ));
+        }
         features::face_profile(source.record, source.ordinal, context.topology)?;
         return picks::face_profile(source, context);
     }
@@ -933,11 +939,11 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,
-        direction: (source.peek_flag("hasExtrudeDirection") == Ok(false)
-            || features::body_face_profile(source.record, "entities")?)
-        .then_some(ExtrudeDirection::ProfileNormal {
-            reversed: Some(Dimension::Literal(reversed)),
-        }),
+        direction: (source.peek_flag("hasExtrudeDirection") == Ok(false)).then_some(
+            ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            },
+        ),
         origin: Some(origin),
         span: (!span_unresolved).then_some(span),
         draft,

@@ -1287,9 +1287,9 @@ impl State {
         let oriented = self
             .faces
             .get(id)
-            .and_then(|face| face.pointer("/surface/isOrientedWithFace"))
+            .and_then(|face| face.get("orientation"))
             .and_then(Value::as_bool)
-            .ok_or("the profile surface orientation is missing")?;
+            .ok_or("the profile face orientation is missing")?;
         if !oriented {
             let normal = vector(&frame["normal"], -1.0)?;
             frame["normal"] = point(normal);

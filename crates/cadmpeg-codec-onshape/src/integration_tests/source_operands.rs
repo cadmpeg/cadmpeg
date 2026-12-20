@@ -1446,6 +1446,7 @@ fn body_face_extrude(surface: &str, selected: &str, reversed: bool) -> Vec<u8> {
             extrude["name"] = json!("Face cut");
             parameter(&mut extrude, "operationType")["value"] = json!("REMOVE");
             rows(&mut extrude).push(json!({"parameterId":"defaultScope","value":true}));
+            rows(&mut extrude).push(json!({"parameterId":"hasExtrudeDirection","value":false}));
             parameter(&mut extrude, "entities")["queries"] = json!([{
                 "btType":"BTMIndividualQuery-138",
                 "queryString":"query = makeQuery({queryType: CAP_FACE});",
@@ -1457,7 +1458,7 @@ fn body_face_extrude(surface: &str, selected: &str, reversed: bool) -> Vec<u8> {
         if path == "partstudios/studio/bodydetails/2.json" {
             document["bodies"][0]["faces"] = json!([{
                 "id":"profile-face", "loops":[], "orientation":true,
-                "surface":{"type":surface,"isOrientedWithFace":true,
+                "surface":{"type":surface,
                     "origin":{"x":0,"y":0,"z":0},
                     "normal":{"x":0,"y":0,"z":1}}
             }]);
@@ -1497,7 +1498,10 @@ fn body_face_extrude_refuses_non_planar_and_missing_faces() {
             .report()
             .losses
             .iter()
-            .any(|loss| loss.message.contains(reason)));
+            .any(
+                |loss| loss.code.local_code() == "extrude.body-face-unsupported"
+                    && loss.message.contains(reason)
+            ));
         assert_ne!(design_operation(result.ir(), "Face cut")["kind"], "extrude");
     }
 }
@@ -1527,7 +1531,10 @@ fn body_face_extrude_refuses_separate_planes() {
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("not coplanar")));
+        .any(
+            |loss| loss.code.local_code() == "extrude.body-face-unsupported"
+                && loss.message.contains("not coplanar")
+        ));
     assert_ne!(design_operation(result.ir(), "Face cut")["kind"], "extrude");
 }
 
@@ -1538,12 +1545,16 @@ fn body_face_extrude_witness_uses_the_oriented_face_normal() {
             &body_face_extrude("PLANE", "profile-face", false),
             |path, document| {
                 if path == "partstudios/studio/bodydetails/2.json" {
-                    document["bodies"][0]["faces"][0]["surface"]["isOrientedWithFace"] =
-                        json!(aligned);
+                    document["bodies"][0]["faces"][0]["orientation"] = json!(aligned);
                 }
             },
         );
         let result = decode(&bytes);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "extrude.face-orientation-assumed"));
         let operation = design_operation(result.ir(), "Face cut");
         let pick = &operation["value"]["profile"]["picks"]["value"][0];
         assert_eq!(
@@ -1552,4 +1563,49 @@ fn body_face_extrude_witness_uses_the_oriented_face_normal() {
         );
         validate(result);
     }
+}
+
+#[test]
+fn body_face_extrude_custom_direction_is_unresolved() {
+    let bytes = edit(
+        &body_face_extrude("PLANE", "profile-face", false),
+        |path, document| {
+            if path == "partstudios/studio/features.json" {
+                parameter(&mut document["features"][2], "hasExtrudeDirection")["value"] =
+                    json!(true);
+                rows(&mut document["features"][2]).extend([
+                json!({"parameterId":"extrudeDirection","queries":[{"deterministicIds":["custom-edge"]}]}),
+            ]);
+            }
+        },
+    );
+    let result = decode(&bytes);
+    let operation = design_operation(result.ir(), "Face cut");
+    assert_eq!(operation["kind"], "extrude");
+    assert!(operation["value"]["direction"].is_null());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("hasExtrudeDirection")));
+    validate(result);
+}
+
+#[test]
+fn body_face_extrude_refuses_up_to_next() {
+    let bytes = edit(
+        &body_face_extrude("PLANE", "profile-face", false),
+        |path, document| {
+            if path == "partstudios/studio/features.json" {
+                parameter(&mut document["features"][2], "endBound")["value"] = json!("UP_TO_NEXT");
+            }
+        },
+    );
+    let result = decode(&bytes);
+    assert_ne!(design_operation(result.ir(), "Face cut")["kind"], "extrude");
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "extrude.body-face-unsupported"));
 }
