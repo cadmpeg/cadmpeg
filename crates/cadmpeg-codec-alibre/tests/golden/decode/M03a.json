@@ -717,67 +717,7 @@
             }
           },
           "name": "Depth2",
-          "native_options": {
-            "alibre:dimension-placements": {
-              "kind": "list",
-              "value": [
-                {
-                  "kind": "list",
-                  "value": [
-                    {
-                      "kind": "frame",
-                      "value": {
-                        "origin": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "x_axis": {
-                          "x": 0.0,
-                          "y": 0.0,
-                          "z": 1.0
-                        },
-                        "y_axis": {
-                          "x": -1.0,
-                          "y": 0.0,
-                          "z": 0.0
-                        },
-                        "z_axis": {
-                          "x": 0.0,
-                          "y": -1.0,
-                          "z": 0.0
-                        }
-                      }
-                    },
-                    {
-                      "kind": "point",
-                      "value": {
-                        "x": 0.0,
-                        "y": 10.0,
-                        "z": 0.0
-                      }
-                    },
-                    {
-                      "kind": "point",
-                      "value": {
-                        "x": 10.0,
-                        "y": 10.0,
-                        "z": 0.0
-                      }
-                    },
-                    {
-                      "kind": "point",
-                      "value": {
-                        "x": 5.0,
-                        "y": 20.0,
-                        "z": 0.0
-                      }
-                    }
-                  ]
-                }
-              ]
-            }
-          },
+          "native_options": {},
           "owner": {
             "kind": "feature",
             "value": "alibre:m0@step:feature#193"
@@ -4589,7 +4529,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -4671,7 +4611,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "component P01a: state Extrude2: parameter and placement retained; annotation style, measurement format and axis role remain unmapped",
+        "message": "component P01a: state Extrude2 holds a dimension annotation, which the history does not map",
         "severity": "warning"
       },
       {
@@ -4684,18 +4624,6 @@
           }
         },
         "message": "component P01a: document profile pairs other than subType and the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "assembly.member-tolerance-unmerged",
-            "kind": "metadata_not_transferred",
-            "namespace": "alibre"
-          }
-        },
-        "message": "component P01a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
         "severity": "warning"
       }
     ],
@@ -5470,7 +5398,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "e3ca07c4214aaf7a72a09d889addd1998f2d6c1f32bb78bcc84ceea7f011c549",
+    "content_digest": "a311bd8ee41369b849a31e7143e3c04c6b895076f6821cc5303ee58598cf3c2d",
     "decode_digest": "6b1ddf770916fe83365766e0d82a756504981247785628781b4de044f273c139",
     "file_digests": {},
     "retained_records": {},

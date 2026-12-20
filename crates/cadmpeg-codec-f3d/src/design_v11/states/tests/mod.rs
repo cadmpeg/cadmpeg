@@ -40,14 +40,16 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Current, Stepper, Versions};
 use super::{
-    attach_bound, bind, bridged, contest, held, history_owners, inherited_bodies, mark_current,
-    marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed,
-    targets, unresolved, unstated, unstated_starts, wants, CarryStop, Chain, Consumed, Entry,
-    History, Kind, Marks, Plan, Planned, Reach, Reader, Role, Rule, Scope, Tail, Tails, Walk,
+    attach_bound, bind, bridged, contest, held, history_owners, holding, inherited_bodies,
+    mark_current, marked, omitted, placed, plan, poses_assumed, project, resolve, role, stopped,
+    tails_assumed, targets, unresolved, unstated, unstated_starts, wants, CarryStop, Chain,
+    Consumed, Entry, History, Kind, Marks, Moves, Plan, Planned, Reach, Reader, Role, Rule, Scope,
+    Tail, Tails, Walk,
 };
 
 mod consumed_owners;
 mod gaps_and_stops;
+mod held_states;
 mod helix_axes;
 mod hidden_bodies;
 mod member_bindings;
@@ -500,7 +502,7 @@ fn walk_deleting<'d>(
                 record: *record,
                 position,
                 stateless: role == Role::Inert,
-                moves: role.moves(&kind),
+                moves: Moves::of(role, &kind, !stored.is_empty()),
                 role,
                 current: false,
                 deleted_in: deleted.get(position).copied().flatten(),
@@ -746,7 +748,7 @@ fn run_stopping(
         stop,
     } = plan_of(&entries, stored);
     let definition = &design.scope.definition;
-    let mut losses = unstated(definition, &entries)
+    let mut losses = unstated(definition, &entries, &planned)
         .into_iter()
         .chain(unresolved(definition, &entries, &histories))
         .chain(gaps.iter().filter_map(|gap| bridged(definition, gap)))
@@ -837,6 +839,7 @@ fn run_stopping(
         &entries,
         &planned[..evaluations.len()],
     ));
+    losses.extend(holding(definition, &entries, &planned[..evaluations.len()]));
     Outcome {
         evaluations,
         carried,
@@ -1246,62 +1249,6 @@ fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
         .expect("unread occurrence membership");
     assert!(loss.message.contains(feature_id("cut").as_str()));
     assert!(loss.message.contains(feature_id("a").as_str()));
-}
-
-#[test]
-fn the_states_before_a_joint_whose_state_is_not_read_take_the_current_poses_with_a_loss() {
-    let design = design(&["a", "joint", "c"], "c", Vec::new());
-    let outcome = run(
-        &design,
-        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2],
-        }],
-        &[Ok(read(
-            2,
-            points(vec![point("p", 2.0)]),
-            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
-        ))],
-        &[Consumed::default()],
-        &no_fidelity(),
-    );
-    let [a] = outcome.evaluations.as_slice() else {
-        panic!("one evaluation: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(a.of, after("a"));
-    assert_eq!(
-        content(a),
-        (
-            &StateBase::Current(design.scope.at.clone()),
-            &StateDelta {
-                records: points(vec![point("p", 1.0)]),
-                ..StateDelta::default()
-            }
-        )
-    );
-    let [unread, poses] = outcome.losses.as_slice() else {
-        panic!("two losses: {:#?}", outcome.losses);
-    };
-    assert_eq!(unread.code, F3dLossCode::HistoryStateUnread.kind());
-    assert!(
-        unread
-            .message
-            .contains(&format!("features {} are not stated", feature_id("joint"))),
-        "{}",
-        unread.message
-    );
-    assert_eq!(poses.code, F3dLossCode::HistoryStatePosesAssumed.kind());
-    assert!(
-        poses.message.contains(&format!(
-            "the states after features {} take the current occurrence poses",
-            feature_id("a")
-        )) && poses
-            .message
-            .contains(&format!("features {} after them", feature_id("joint"))),
-        "{}",
-        poses.message
-    );
 }
 
 #[test]

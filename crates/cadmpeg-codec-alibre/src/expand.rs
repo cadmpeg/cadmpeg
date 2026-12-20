@@ -41,7 +41,7 @@ use cadmpeg_ir::products::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Datums, Inclusion, MateKind, Placement, Target,
@@ -110,6 +110,9 @@ struct Build {
     fidelity: cadmpeg_ir::SourceFidelity,
     losses: Vec<LossNote>,
     geometry_transferred: bool,
+    /// The document tolerances of each merged component with geometry, by
+    /// component file stem.
+    tolerances: Vec<(String, Tolerances)>,
     /// The definitions of the components, by lower-case file stem and upper-case
     /// document GUID, so that two documents of one file name stay apart.
     definitions: BTreeMap<(String, String), ProductDefinitionId>,
@@ -229,6 +232,7 @@ pub(crate) fn decode_assembly<'a>(
         fidelity: cadmpeg_ir::SourceFidelity::new(digest),
         losses,
         geometry_transferred: false,
+        tolerances: Vec::new(),
         definitions: BTreeMap::new(),
         scopes: 0,
         externals: 0,
@@ -263,6 +267,7 @@ pub(crate) fn decode_assembly<'a>(
         )?);
         prototypes.push(prototype);
     }
+    state_tolerances(&mut build);
     // The occurrences that a parent assembly names by the members of this one.
     let mut named = BTreeMap::new();
     for (inclusion, occurrence) in model.inclusions.iter().zip(&owned) {
@@ -564,6 +569,49 @@ struct Opened<'a> {
     view: View<'a>,
 }
 
+/// The largest linear and the largest angular tolerance of `stated`.
+fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
+    stated
+        .iter()
+        .map(|(_, tolerances)| *tolerances)
+        .reduce(|largest, next| Tolerances {
+            linear: if next.linear.get() > largest.linear.get() {
+                next.linear
+            } else {
+                largest.linear
+            },
+            angular: if next.angular.get() > largest.angular.get() {
+                next.angular
+            } else {
+                largest.angular
+            },
+        })
+}
+
+/// States the document tolerances of the assembly, which stores none of its
+/// own: the largest that a component states. A component that states a
+/// tighter value is reported.
+fn state_tolerances(build: &mut Build) {
+    let Some(largest) = largest_tolerances(&build.tolerances) else {
+        return;
+    };
+    build.ir.tolerances = largest;
+    for (file, tolerances) in &build.tolerances {
+        if *tolerances != largest {
+            build
+                .losses
+                .push(AlibreLossCode::AssemblyMemberToleranceUnmerged.note(format!(
+                    "component {file}: states the document tolerances linear {} mm and angular {} rad; \
+                     the assembly states the largest of its components, linear {} mm and angular {} rad",
+                    tolerances.linear.get(),
+                    tolerances.angular.get(),
+                    largest.linear.get(),
+                    largest.angular.get()
+                )));
+        }
+    }
+}
+
 /// Whether a reason says that the file does not exist.
 fn is_missing(reason: &str) -> bool {
     let reason = reason.to_ascii_lowercase();
@@ -665,17 +713,8 @@ fn component(
                     }
                     loss
                 }));
-            if let Some(tolerances) = merged.tolerances_left_out {
-                build
-                    .losses
-                    .push(AlibreLossCode::AssemblyMemberToleranceUnmerged.note(format!(
-                        "component {file}: states the document tolerances linear {} mm and angular {} rad; \
-                         the assembly keeps linear {} mm and angular {} rad",
-                        tolerances.linear.get(),
-                        tolerances.angular.get(),
-                        build.ir.tolerances.linear.get(),
-                        build.ir.tolerances.angular.get()
-                    )));
+            if let Some(tolerances) = merged.tolerances {
+                build.tolerances.push((file.to_owned(), tolerances));
             }
             let mut nested = BTreeMap::new();
             for (guid, occurrence) in members {
@@ -1813,5 +1852,21 @@ mod tests {
             1.0,
         ));
         assert!(third.is_err());
+    }
+
+    #[test]
+    fn the_largest_linear_and_angular_tolerance_of_the_components_apply() {
+        let stated = |linear, angular| {
+            (
+                "part".to_owned(),
+                cadmpeg_ir::units::Tolerances::new(linear, angular)
+                    .expect("positive finite tolerances"),
+            )
+        };
+        assert_eq!(super::largest_tolerances(&[]), None);
+        assert_eq!(
+            super::largest_tolerances(&[stated(1.0e-5, 1.0e-12), stated(1.0e-7, 1.0e-10)]),
+            Some(stated(1.0e-5, 1.0e-10).1)
+        );
     }
 }
