@@ -48,6 +48,73 @@ pub(crate) fn external_reference_segment(target: &str) -> Vec<u8> {
     bytes
 }
 
+/// The file's own save-time name: the external-reference atoms plus `3b 10` and sixteen zero bytes.
+pub(crate) fn document_identity_segment(target: &str) -> Vec<u8> {
+    let mut bytes = external_reference_segment(target);
+    bytes.extend_from_slice(&[0x3b, 0x10]);
+    bytes.extend_from_slice(&[0; 16]);
+    bytes
+}
+
+/// A storage-property name followed by a null-pointer atom, which names no document.
+pub(crate) fn null_pointer_storage_segment(target: &str) -> Vec<u8> {
+    let mut bytes = external_reference_segment(target);
+    bytes.push(0x00);
+    bytes.push(0x34);
+    let marker = b"__NULL_POINTER";
+    bytes.push(u8::try_from(marker.len()).unwrap());
+    bytes.extend_from_slice(marker);
+    bytes
+}
+
+/// One framed container-name record. `name_units` at byte 36 matches the padded names.
+pub(crate) fn framed_container_declaration(
+    table: [u8; 4],
+    ordinal: u32,
+    class_name: &str,
+    base_class: &str,
+    uuid: [u32; 4],
+) -> Vec<u8> {
+    let mut names = Vec::new();
+    names.extend_from_slice(class_name.as_bytes());
+    names.push(0);
+    names.extend_from_slice(base_class.as_bytes());
+    names.push(0);
+    let units = names.len().div_ceil(8);
+    names.resize(units * 8, 0);
+    let mut record = vec![0u8; 40];
+    record[8..12].copy_from_slice(&table);
+    record[12..16].copy_from_slice(&ordinal.to_le_bytes());
+    record[16..24].copy_from_slice(b"\x01\x00\x6c\x00\x02\x00\x00\x00");
+    record[32..36].copy_from_slice(b"\x02\x00\x81\x20");
+    record[36..40].copy_from_slice(&(u32::try_from(units).unwrap() + 1).to_le_bytes());
+    record.extend_from_slice(&names);
+    record.extend_from_slice(b"\x03\x00\xf7\x00\x03\x00\x00\x00");
+    for word in uuid {
+        record.extend_from_slice(&word.to_be_bytes());
+    }
+    record
+}
+
+/// A document-name segment that starts before the outer body.
+pub(crate) fn preamble_identity_catpart(target: &str) -> Vec<u8> {
+    let segment = document_identity_segment(target);
+    let directory_length = 16 + segment.len();
+    let directory_offset = directory_length;
+    let mut file = Vec::new();
+    file.extend_from_slice(OUTER_MAGIC);
+    file.extend_from_slice(&be32(
+        u32::try_from(directory_offset).expect("bounded directory offset"),
+    ));
+    file.extend_from_slice(&be32(
+        u32::try_from(directory_length).expect("bounded directory length"),
+    ));
+    file.extend_from_slice(&segment);
+    file.resize(directory_offset + directory_length, 0);
+    file[directory_offset..directory_offset + DIR_MAGIC.len()].copy_from_slice(DIR_MAGIC);
+    file
+}
+
 pub(crate) fn outer_body_catpart(body: &[u8]) -> Vec<u8> {
     let directory_length = DIR_MAGIC.len();
     let directory_offset = 16usize.checked_add(body.len()).expect("bounded outer body");
@@ -240,17 +307,13 @@ pub(crate) fn outer_directory_catpart() -> Vec<u8> {
 }
 
 pub(crate) fn outer_container_catpart(stream: &[u8]) -> (Vec<u8>, u64) {
-    let mut declaration = vec![0; 40];
-    declaration[8..12].copy_from_slice(b"\x01\x00\x03\x00");
-    declaration[12..16].copy_from_slice(&2u32.to_le_bytes());
-    declaration[16..24].copy_from_slice(b"\x01\x00\x6c\x00\x02\x00\x00\x00");
-    declaration[32..36].copy_from_slice(b"\x02\x00\x81\x20");
-    declaration.extend_from_slice(b"CATPrtCont\0CATProdCont\0\0");
-    declaration.extend_from_slice(b"\x03\x00\xf7\x00\x03\x00\x00\x00");
-    declaration.extend_from_slice(&0x4bbc_295cu32.to_be_bytes());
-    declaration.extend_from_slice(&0x0000_1048u32.to_be_bytes());
-    declaration.extend_from_slice(&0x62eb_7b6fu32.to_be_bytes());
-    declaration.extend_from_slice(&0x0000_1825u32.to_be_bytes());
+    let declaration = framed_container_declaration(
+        [0x01, 0x00, 0x03, 0x00],
+        2,
+        "CATPrtCont",
+        "CATProdCont",
+        [0x4bbc_295c, 0x0000_1048, 0x62eb_7b6f, 0x0000_1825],
+    );
 
     let uuid = "4bbc295c_1048_62eb7b6f_1825";
     let contents = format!("Cont_{uuid}");

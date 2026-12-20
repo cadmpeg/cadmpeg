@@ -552,9 +552,17 @@ different, independently constrained orientation route.
 
 **Question.** Which detection and variant productions admit `.CATProduct`, `.CATShape`, and `.cgr` documents, and which production transfers their assembly or tessellated structure?
 
-**Known.** `container.rs:1408` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:110` scores that admission `High`. `catia.md` §3.1 and `container.rs:1320` (`classify_v5_with_outer`) classify outer container declarations and directory signatures into `CATPart`, `CATProduct`, `CGR`, `CATShape`, `CATDrawing`, or `unknown`. `ContainerSummary` reports the classified kind, `identify_variant` still runs for every `V5_CFV2` container so nested freeform surfaces are not withheld, and `source.non-part-document-kind` is charged alongside the summary and decode route. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs:316` retains `.catpart`, `.catproduct`, `.catshape`, and `.cgr` targets only as external-document reference strings with their containing segment identity. `docs/format-support.md` records CATIA product structure as `None`.
+**Known.** `container.rs:1408` `looks_like_catia` admits any `V5_CFV2` prefix regardless of the document kind, and `lib.rs:110` scores that admission `High`. `catia.md` §3.1 and `container.rs:1320` (`classify_v5_with_outer`) classify outer container declarations and directory signatures into `CATPart`, `CATProduct`, `CGR`, `CATShape`, `CATDrawing`, or `unknown`. `ContainerSummary` reports the classified kind, `identify_variant` still runs for every `V5_CFV2` container so nested freeform surfaces are not withheld, and `source.non-part-document-kind` is charged alongside the summary and decode route. `variant.rs` names only `CATPart` storage families; any other layout scores `Unknown`. `container.rs` (`external_references`) retains a `.catpart`, `.catproduct`, `.catshape`, or `.cgr` target as an external-document reference when the `CATStorageProperty` block names another document. The block whose tail is `3b 10` and sixteen zero bytes is the document's own save-time name (`document_name`, root `source_name`). `docs/format-support.md` records CATIA product structure as `None`.
 
 **Need.** A CATProduct, CATShape, or CGR specimen and an explicit admission decision must establish whether those kinds decode, which variant each selects, and whether occurrences, placements, or tessellation transfer. A shared container magic leaves product structure undecoded.
+
+### CN-06. `CATDocumentProperty` part number, nomenclature, and revision
+
+**Question.** Which bytes of the `CATDocumentProperty` stream store `PartNumber`, `Nomenclature`, and `Revision`?
+
+**Known.** `catia.md` §3.3. Those three names are not framed ASCII or UTF-16 text in the stream. The specification-tree tokens `_PartNumber`, `_Nomenclature`, and `_Revision` belong to another record.
+
+**Need.** The octet-array layout that stores the three values, checked against the document's own save-time name.
 
 ### CN-02. FBB-only and E5 coexistence route golden
 

@@ -4126,14 +4126,18 @@ fn decode_result(
         }
     }
     let annotations = builder.build();
-    ir.state_root_definition(
+    if let Some(definition) = ir.state_root_definition(
         ctx,
         cadmpeg_ir::ids::ProductDefinitionId::compose(
             &cadmpeg_ir::identity_namespace!("catia", "model", "product-definition"),
             cadmpeg_ir::identity_key!("root"),
         ),
         cadmpeg_ir::products::ExternalDocument::default(),
-    )?;
+    )? {
+        if let Some(name) = scan.document_name.clone() {
+            definition.source_name = Some(name);
+        }
+    }
     body.losses
         .extend(crate::design_v11::state_unproduced(&mut ir));
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
