@@ -539,7 +539,20 @@ fn unsupported_face_surface_has_no_witness_and_no_loss() {
     let operation = review::design_operation(other.ir(), "Corner round");
     let pick = &operation["value"]["faces"]["picks"]["value"][0];
     assert!(pick.get("witness").is_none());
-    assert_eq!(supported.report().losses.len(), other.report().losses.len());
+    let losses = |result: &cadmpeg_ir::codec::DecodeResult| {
+        result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                !loss
+                    .code
+                    .to_string()
+                    .starts_with("onshape/history.evaluation-")
+            })
+            .count()
+    };
+    assert_eq!(losses(&supported), losses(&other));
 }
 
 #[test]

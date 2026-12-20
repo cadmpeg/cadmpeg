@@ -26,6 +26,7 @@ impl Inputs<'_> {
             .filter_map(|state| json::to_value(&state.at).ok())
             .collect();
         let mut emitted: Vec<Value> = Vec::new();
+        let mut partial = false;
         let mut previous = json!({"kind":"start","value":id("container", "Part Studio")});
         for (ordinal, feature) in self.features.iter().enumerate() {
             let Some(native) = feature.get("featureId").and_then(Value::as_str) else {
@@ -57,12 +58,18 @@ impl Inputs<'_> {
                     });
                 match result {
                     Ok((records, owners)) => {
-                        if records
-                            .get("bodies")
-                            .and_then(Value::as_array)
-                            .is_some_and(|b| !b.is_empty())
+                        if !partial
+                            && records
+                                .get("bodies")
+                                .and_then(Value::as_array)
+                                .is_some_and(|b| !b.is_empty())
                         {
-                            self.sampling_report.borrow_mut().push_coded(native, OnshapeLossCode::EvaluationBoundaryPartial, "rollback evaluation groups each body in one general region and shell; face boundaries are not stated, and an edge on an open carrier without stated end vertices is left out");
+                            partial = true;
+                            self.sampling_report.borrow_mut().push_coded(
+                                "Part Studio rollback states",
+                                OnshapeLossCode::EvaluationBoundaryPartial,
+                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated, and an edge on an open carrier without stated end vertices is left out",
+                            );
                         }
                         let count = records.as_object().map_or(0, |arenas| {
                             arenas

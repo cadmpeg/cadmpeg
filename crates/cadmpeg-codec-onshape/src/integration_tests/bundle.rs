@@ -148,9 +148,9 @@ fn synthetic_bundles_retain_the_expected_cadir_rows_and_final_step() {
             .losses()
             .iter()
             .filter(|loss| {
-                loss.code
-                    .as_deref()
-                    .is_some_and(|s| s.starts_with("onshape/"))
+                loss.code.as_deref().is_some_and(|s| {
+                    s.starts_with("onshape/") && !s.starts_with("onshape/history.evaluation-")
+                })
             })
             .partition(|loss| {
                 loss.code.as_deref() == Some("onshape/history.design-operation-unresolved")
@@ -257,6 +257,7 @@ fn rollback_edge_sampling_retains_ids_and_reports_each_failure() {
                 loss.code.as_deref().is_some_and(|code| {
                     code.starts_with("onshape/")
                         && code != "onshape/history.design-operation-unresolved"
+                        && !code.starts_with("onshape/history.evaluation-")
                 })
             })
             .collect();
@@ -1777,7 +1778,8 @@ fn a_deterministic_subset_maps_only_a_single_resolved_region() {
                 !report.losses().iter().any(|loss| loss
                     .code
                     .as_deref()
-                    .is_some_and(|c| c.starts_with("onshape/"))),
+                    .is_some_and(|c| c.starts_with("onshape/")
+                        && !c.starts_with("onshape/history.evaluation-"))),
                 "{:?}",
                 report.losses()
             );
