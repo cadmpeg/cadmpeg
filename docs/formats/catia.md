@@ -234,7 +234,7 @@ vertex_table := count_header(kind=0x06) vertex_record{count}
 vertex_record:= 05 08 01 <x_f32le> <y_f32le> <z_f32le>
 ```
 
-Spine invariants: the face population is the unique largest contiguous stride-8 FBB run when no source-closed population join selects another governing run. Its four-byte marker is `(30|b0) 04 04 ff`; bit 7 of the leading byte is a form flag and does not change row ownership. Shorter marker runs are not members of that population. Equal-largest runs do not identify one governing face population. The complete standard form uses `W=2` and admits one or more counted edge tables. A compact standard form is exactly one `kind=0x01` edge table, one delimiter, and the counted vertex table; its edge rows and trim packets use one common `W∈{1,2,3}`, and every edge row is a complete boundary run. A one-byte standard form admits delimiter `10 14 04 ff ff 00 00 00`: opcode `10`, family 1 and low kind 4, followed by the reserved suffix `04 ff ff 00 00 00`. This delimiter closes exactly one nonempty kind-01 table directly into a complete counted vertex table. Its rows use the full-form endpoint-port layout. A compact standard table with no edge rows is not a topology spine. Edge-row payloads are big-endian handles with one uniquely selected width across the applicable table sequence. A two-handle complete row is one boundary segment. A full-form row with more handles stores endpoint ports around its interior boundary handles. The counted `01 06` table is the vertex coordinate source. Only the declared `05 08 01` rows in that table are vertices; identical signatures outside the counted table are payload bytes. The FBB row payload is constant across the run and carries no per-face tag.
+Spine invariants: the face population is the unique largest contiguous stride-8 FBB run when no source-closed population join selects another governing run. Its four-byte marker is `(30|b0) 04 04 ff`; bit 7 of the leading byte is a form flag and does not change row ownership. Shorter marker runs are not members of that population. Equal-largest runs do not identify one governing face population. The complete standard form uses `W=2` and admits one or more counted edge tables. A compact standard form is exactly one `kind=0x01` edge table, one delimiter, and the counted vertex table; its edge rows and trim packets use one common `W∈{1,2,3}`, and every edge row is a complete boundary run. A one-byte standard form admits delimiter `10 14 04 ff ff 00 00 00`: opcode `10`, family 1 and low kind 4, followed by the reserved suffix `04 ff ff 00 00 00`. This delimiter closes exactly one nonempty kind-01 table directly into a complete counted vertex table. Its rows use the full-form endpoint-port layout. A compact standard table with no edge rows is not a topology spine. A vertex pool with no edge table is not admitted as this spine (SN-45). Edge-row payloads are big-endian handles with one uniquely selected width across the applicable table sequence. A two-handle complete row is one boundary segment. A full-form row with more handles stores endpoint ports around its interior boundary handles. The counted `01 06` table is the vertex coordinate source. Only the declared `05 08 01` rows in that table are vertices; identical signatures outside the counted table are payload bytes. The FBB row payload is constant across the run and carries no per-face tag.
 
 A source-closed surface population is a contiguous face-local surface-record chain ending at `0x60`, followed by one contiguous support table whose face references are less than that chain's face count. Each population's support references are local to that population. A source-closed FBB layout is one `(30|b0) 04 04 ff` run with a complete local trim chain, counted edge-table walk, and counted `01 06` vertex table. Its face, edge, and vertex counts are structural population keys. The source-closed FBB-layout lane and source-closed surface/support lane form one positional membership relation only when both lanes are nonempty, their population counts are equal, and each paired position has equal face and edge cardinalities. Pairing preserves each population's local face, edge, and vertex namespaces; repeated structural keys do not invalidate this relation. A lane-count or local cardinality mismatch admits no positional pair from these lanes. A complete FBB-only layout without a source-closed surface/support partner does not supply standard carrier membership; a coherent E5 walk owns that route under §2.
 
@@ -373,7 +373,7 @@ The walk is complete when its first-occurrence population equals the vertex-tabl
 
 #### 5.4.2 Indexed visualization-point allocation
 
-The visualization lane can store a trim-handle-indexed coordinate table:
+The visualization lane can store a trim-handle-indexed coordinate table. The wide form is:
 
 ```text
 ff ff 02 00 01 ff
@@ -382,7 +382,17 @@ ff secondary_count:u32le
 00 00 00 mode:u8
 ```
 
-The [layout table](../layouts/catia.md) gives the offsets of the fixed header (`indexed_visualization_point_header`), the raw XYZ row (`indexed_visualization_point_row`), and the mode-zero scalar prefix (`indexed_visualization_scalar_prefix`).
+`count(x)` is one byte, or `ff` followed by `x` as `u32le`. `entry_count` and `secondary_count` each use `count()`. The diagram is that wide form. The [layout table](../layouts/catia.md) records it as `indexed_visualization_point_header`, the raw XYZ row as `indexed_visualization_point_row`, and the mode-zero scalar prefix as `indexed_visualization_scalar_prefix`.
+
+A mode-0 table can replace `00 00 00 mode` with an attribute prefix:
+
+```text
+01 00 01 k:u8
+attribute:f32le[entry_count * k]
+00
+```
+
+`k` is 1 or 2. Each attribute word is finite. The words are not coordinates, and their meaning is open (SN-44). The 2-bit control table follows the `00` byte.
 
 For mode `1`, `coordinate:f32le[entry_count][3]` follows the header directly. Table entry `h` is the world-space XYZ coordinate of trim handle `h`. `secondary_count` is no greater than `entry_count` and differs from it by at most one.
 
@@ -395,6 +405,8 @@ scalar_count:u32le
 scalar:f32le[scalar_count]
 ```
 
+The scalar count uses `count()` as well. The wide form is `ff` followed by `scalar_count:u32le`. A one-byte scalar count occupies that place by itself.
+
 Each control byte contains four two-bit codes from least-significant to most-significant bits. Codes reconstruct each table row from the preceding row:
 
 - `0`: read X, Y, and Z;
@@ -404,7 +416,7 @@ Each control byte contains four two-bit codes from least-significant to most-sig
 
 The preceding row before row `0` is the origin `(0, 0, 0)`, so any two-bit code `0` through `3` can start the table. The decoder must consume exactly `scalar_count` values after reconstructing `entry_count` rows.
 
-In both modes, the first and last handles of an edge-table row select that row's endpoint coordinates in trim-occurrence order. Multiple unequal handles can select bit-identical coordinates and thereby identify one logical vertex. A same-id object-stream edge record gives physical edge direction independently. When both relations exist, their unordered endpoint pairs must agree; the object-stream order remains the physical edge direction. The relation is complete only when the marker is unique, every declared extent is present, every terminal handle is less than `entry_count`, every selected coordinate equals one `05 08 01` row bit-for-bit as f32, and every coordinate row is selected. Other modes use a different coordinate coding.
+In both modes, the first and last handles of an edge-table row select that row's endpoint coordinates in trim-occurrence order. Multiple unequal handles can select bit-identical coordinates and thereby identify one logical vertex. A same-id object-stream edge record gives physical edge direction independently. When both relations exist, their unordered endpoint pairs must agree; the object-stream order remains the physical edge direction. One store can contain several tokens. A token is a table only when its declared extent is present and its walk consumes exactly the declared scalar count, with every reconstructed coordinate finite. The wide `ff` + `u32le` header binds when it is the only header of that form and its terminal handles select every `05 08 01` row. When that header does not bind, every exact `count()` table is tried. That lane binds when every such table that selects every terminal handle does so with the same endpoint pairs, every terminal handle is less than `entry_count`, every selected coordinate equals one `05 08 01` row bit-for-bit as f32, and every coordinate row is selected. Two exact `count()` tables that select different endpoint pairs leave the lane unbound. A counted binding that disagrees with an endpoint assignment already recovered for that edge does not replace that assignment. A table row that is not a `05 08 01` row is not an additional vertex. Other modes use a different coordinate coding.
 
 Each closed face cycle initially has an independent whole-cycle reversal gauge, including each outer and inner boundary of a multiply connected face. A closed edge is a one-coedge boundary whose start and end vertex are identical. Across a shell, the gauges are fixed by requiring the two coedge uses of every shared physical edge to have opposite traversal senses. The resulting Boolean parity system must be consistent across every connected boundary component; reversing a boundary reverses its coedge order, toggles every edge-use sense, and swaps each use's endpoints.
 

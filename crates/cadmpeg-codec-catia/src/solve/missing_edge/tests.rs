@@ -511,6 +511,83 @@ fn raw_and_compressed_visualization_tables_bind_the_same_endpoints() {
     }
 }
 
+fn counted_compressed_table(entry: u8, secondary: u8, codes: &[u8], scalars: &[f32]) -> Vec<u8> {
+    let mut bytes = vec![
+        0xff, 0xff, 0x02, 0x00, 0x01, entry, secondary, 0x00, 0x00, 0x00, 0x00,
+    ];
+    let packed_len = usize::from(entry).div_ceil(4);
+    let mut control_bytes = vec![0u8; packed_len];
+    for (index, &code) in codes.iter().enumerate() {
+        control_bytes[index / 4] |= (code & 3) << (2 * (index % 4));
+    }
+    bytes.extend_from_slice(&control_bytes);
+    bytes.push(u8::try_from(scalars.len()).expect("one-byte scalar count"));
+    for scalar in scalars {
+        bytes.extend_from_slice(&scalar.to_le_bytes());
+    }
+    bytes
+}
+
+fn counted_raw_table(triples: &[[f32; 3]]) -> Vec<u8> {
+    let count = u8::try_from(triples.len()).expect("one-byte raw count");
+    let mut bytes = vec![
+        0xff, 0xff, 0x02, 0x00, 0x01, count, count, 0x00, 0x00, 0x00, 0x01,
+    ];
+    for triple in triples {
+        for coordinate in triple {
+            bytes.extend_from_slice(&coordinate.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+#[test]
+fn counted_visualization_points_bind_one_byte_counts_and_attribute_prefixes() {
+    let points = [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [1.0, 5.0, 6.0]];
+    let rows = [row(&[0, 20, 2]), row(&[2, 21, 3])];
+    let scalars = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let codes = [0, 1, 2, 3];
+    let mut counted = counted_compressed_table(4, 4, &codes, &scalars);
+    assert_eq!(
+        visualization_endpoint_pairs(&counted, &rows, &points),
+        Some(vec![[0, 1], [1, 2]])
+    );
+
+    counted.extend_from_slice(&[0xff, 0xff, 0x02, 0x00, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00]);
+    assert_eq!(
+        visualization_endpoint_pairs(&counted, &rows, &points),
+        Some(vec![[0, 1], [1, 2]])
+    );
+
+    let mut attribute = vec![0xff, 0xff, 0x02, 0x00, 0x01, 4, 4, 0x01, 0x00, 0x01, 0x01];
+    for word in [0.25f32, 0.5, 0.75, 1.0] {
+        attribute.extend_from_slice(&word.to_le_bytes());
+    }
+    attribute.push(0x00);
+    let packed = counted_compressed_table(4, 4, &codes, &scalars);
+    attribute.extend_from_slice(&packed[11..]);
+    assert_eq!(
+        visualization_endpoint_pairs(&attribute, &rows, &points),
+        Some(vec![[0, 1], [1, 2]])
+    );
+
+    attribute[10] = 3;
+    assert_eq!(
+        visualization_endpoint_pairs(&attribute, &rows, &points),
+        None
+    );
+}
+
+#[test]
+fn counted_visualization_points_abstain_when_exact_tables_disagree() {
+    let points = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
+    let rows = [row(&[0, 1])];
+    let mut bytes = counted_raw_table(&points);
+    bytes.extend(counted_raw_table(&[[4.0, 5.0, 6.0], [1.0, 2.0, 3.0]]));
+
+    assert_eq!(visualization_endpoint_pairs(&bytes, &rows, &points), None);
+}
+
 #[test]
 fn repeated_handle_row_selects_the_second_sharing_face() {
     let rows = vec![row(&[10, 11])];

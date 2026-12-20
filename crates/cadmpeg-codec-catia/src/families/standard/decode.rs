@@ -5606,13 +5606,15 @@ fn attach_standard_topology_inner(
                     .ok_or(StandardTopologyFailure::ConflictingNativeEndpoints)?,
             ]);
         }
-        let visualization_endpoint_pairs =
+        let edge_rows =
             missing_edge::standard_edge_rows(ctx, spine).map_err(StandardTopologyError::Codec)?;
-        let visualization_endpoint_pairs = match visualization_endpoint_pairs {
-            Some(rows) => {
-                missing_edge::visualization_endpoint_pairs(source, &rows, &point_coordinates)
-            }
-            None => None,
+        let endpoint_lane = edge_rows.as_ref().and_then(|rows| {
+            missing_edge::visualization_endpoint_lane(source, rows, &point_coordinates)
+        });
+        let (visualization_endpoint_pairs, counted_endpoint_pairs) = match endpoint_lane {
+            Some(missing_edge::VisualizationEndpointLane::Wide(pairs)) => (Some(pairs), None),
+            Some(missing_edge::VisualizationEndpointLane::Counted(pairs)) => (None, Some(pairs)),
+            None => (None, None),
         };
         let has_visualization_endpoint_pairs = visualization_endpoint_pairs.is_some();
         if let Some(pairs) = &visualization_endpoint_pairs {
@@ -5806,6 +5808,20 @@ fn attach_standard_topology_inner(
             for (edge, pair) in pairs.into_iter().enumerate() {
                 if !merge_derived_endpoint_pair(&mut ordered_endpoint_pairs, edge, pair) {
                     return Err(StandardTopologyFailure::ConflictingNativeEndpoints.into());
+                }
+            }
+        }
+        if let Some(pairs) = counted_endpoint_pairs {
+            // A count() table can reproduce every stored vertex at the terminal
+            // handles and still disagree with the assignment already recovered
+            // from the edge graph. Keep that assignment.
+            if pairs.len() == ordered_endpoint_pairs.len() {
+                let saved = ordered_endpoint_pairs.clone();
+                let consistent = pairs.into_iter().enumerate().all(|(edge, pair)| {
+                    merge_derived_endpoint_pair(&mut ordered_endpoint_pairs, edge, pair)
+                });
+                if !consistent {
+                    ordered_endpoint_pairs.clone_from(&saved);
                 }
             }
         }

@@ -634,6 +634,22 @@ stored endpoint relation.
 
 **Need.** Compare standard plane pocket floors and antipodal cylindrical bosses across opposing body orientations to establish any remaining unparsed orientation field.
 
+### SN-44. Indexed visualization attribute words
+
+**Question.** What do the finite binary32 words in a mode-0 indexed visualization attribute prefix represent?
+
+**Known.** `catia.md` §5.4.2 defines the prefix `01 00 01 k` for `k` of 1 or 2, then `entry_count * k` finite binary32 words and one `00` byte, before the 2-bit control table. The decoder requires the words to be finite and does not read them as coordinates. Endpoint binding still uses the reconstructed table rows.
+
+**Need.** A stored use of those words that is stable across releases, checked against a coordinate or a scalar already decoded from the same table.
+
+### SN-45. Vertex-pool handles without an edge table
+
+**Question.** Which rank maps a facet handle to a vertex-pool row when the store has no edge table?
+
+**Known.** `catia.md` §5.2 does not admit a topology spine without edge rows. On a regular-motif body that has an edge table, first-occurrence order allocates the vertex rows, and lexicographic row order does not bind endpoints.
+
+**Need.** One handle-to-row map must reproduce the stored trim frame on every in-pool chain and must close each face boundary before those handles select vertex coordinates.
+
 ### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
 
 **Question.** Which roles do the 21-byte (`+7..+28`) and 3-byte (`+35..+38`) regions in `mds_bagrep_header` and `mds_rep_allocation_header` carry, and how do conflicting ancestor `Show` and `NoShow` overrides combine?
