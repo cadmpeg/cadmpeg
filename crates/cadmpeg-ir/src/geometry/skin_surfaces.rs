@@ -125,6 +125,10 @@ pub struct SkinSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     pub discontinuity_flag: bool,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_asm_extension, i64, "asm_extension");
+cadmpeg_core::named_optional_field!(deserialize_member_vector, Vector3, "vector");
+cadmpeg_core::named_optional_field!(deserialize_path, CurveId, "path");
+
 /// One profile member of a revision-integer `skin_spl_sur` section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -142,11 +146,21 @@ pub struct RevisionSkinMember {
     /// Boolean serialized after the null pcurve sentinel.
     pub first_flag: bool,
     /// ASM integer, present only when the stream save format carries it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_asm_extension"
+    )]
     pub asm_extension: Option<i64>,
     /// Revision constraint subdata.
     pub subdata: LoftSubdata,
     /// Optional vector selected by a boolean. Retained as stored. Not an
     /// input of the ruled blend.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_member_vector"
+    )]
     pub vector: Option<Vector3>,
 }
 
@@ -161,6 +175,11 @@ pub struct RevisionSkinEntry {
     /// Profile members, in stream order.
     pub members: Vec<RevisionSkinMember>,
     /// Path curve, absent for `null_curve`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_path"
+    )]
     pub path: Option<CurveId>,
     /// Optional endpoints of `path`. Both absent when the path is null.
     pub path_endpoints: [Option<f64>; 2],
