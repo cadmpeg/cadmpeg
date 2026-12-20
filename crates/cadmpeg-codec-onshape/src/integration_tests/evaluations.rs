@@ -25,7 +25,7 @@ fn bundle(states: &[serde_json::Value]) -> Vec<u8> {
 }
 
 fn body(z: f64) -> serde_json::Value {
-    json!([{"id":"plate","faces":[{"id":"entry","orientation":true,"surface":{"type":"PLANE","origin":[0.0,0.0,z],"normal":[0.0,0.0,1.0]}}],"edges":[{"id":"side","curve":{"type":"LINE","origin":[0.0,0.0,z],"direction":[1.0,0.0,0.0]}}]}])
+    json!([{"id":"plate","faces":[{"id":"entry","orientation":true,"surface":{"type":"PLANE","origin":[0.0,0.0,z],"normal":[0.0,0.0,1.0]}}],"vertices":[{"id":"a","point":[0.0,0.0,z]},{"id":"b","point":[0.01,0.0,z]}],"edges":[{"id":"side","vertices":["a","b"],"curve":{"type":"LINE","origin":[0.0,0.0,z],"direction":[1.0,0.0,0.0]}}]}])
 }
 
 #[test]
@@ -37,6 +37,8 @@ fn hole_input_evaluation_holds_extrude_body_and_carriers() {
     assert_eq!(state.records.bodies.len(), 1);
     assert_eq!(state.records.faces.len(), 1);
     assert_eq!(state.records.edges.len(), 1);
+    assert!(state.records.edges[0].ends.is_some());
+    assert_eq!(state.records.vertices.len(), 2);
     assert_eq!(state.records.surfaces.len(), 1);
     assert_eq!(state.records.curves.len(), 1);
     assert_eq!(state.owners.len(), 1);

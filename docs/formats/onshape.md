@@ -1475,7 +1475,9 @@ body membership and carrier records. An empty response gives a stored empty
 state. Evaluation ids use the Part Studio path and rollback index.
 
 Body records use a general region and shell to retain face and edge ownership.
-Face boundaries and edge ends are partial. The reader reports
+Each stored vertex keeps its point in millimetres, and an edge keeps the end
+vertices that its record lists. An edge on an open carrier that lists no end
+vertices is left out of the state. Face boundaries are partial. The reader reports
 `onshape/history.evaluation-boundary-partial` for this projection. Plane and
 cylinder surfaces and line and circle curves retain their analytic carriers in
 millimetres. An unreadable state reports

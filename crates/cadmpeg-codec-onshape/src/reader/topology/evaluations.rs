@@ -46,7 +46,7 @@ impl Inputs<'_> {
                             .and_then(Value::as_array)
                             .is_some_and(|b| !b.is_empty())
                         {
-                            self.sampling_report.borrow_mut().push_coded(native, OnshapeLossCode::EvaluationBoundaryPartial, "rollback evaluation groups each body in one general region and shell; face boundaries and edge ends are not stated");
+                            self.sampling_report.borrow_mut().push_coded(native, OnshapeLossCode::EvaluationBoundaryPartial, "rollback evaluation groups each body in one general region and shell; face boundaries are not stated, and an edge on an open carrier without stated end vertices is left out");
                         }
                         let count = records.as_object().map_or(0, |arenas| {
                             arenas
@@ -102,20 +102,59 @@ fn records(
             &mut topology.regions,
             json!({"id":region,"body":body_id,"shells":[shell]}),
         )?;
+        let mut vertices = std::collections::BTreeSet::new();
+        for vertex in optional_rows(body, "vertices")? {
+            let native = text(vertex, "id")?;
+            let position = vector(
+                vertex
+                    .get("point")
+                    .ok_or("rollback vertex point is missing")?,
+                1000.0,
+            )?;
+            add(
+                &mut topology.points,
+                json!({"id":id("point", native),"position":xyz(position)}),
+            )?;
+            add(
+                &mut topology.vertices,
+                json!({"id":id("vertex", native),"point":id("point", native)}),
+            )?;
+            vertices.insert(native);
+        }
         let mut members = Vec::new();
         for edge in optional_rows(body, "edges")? {
             let edge_id = id("edge", text(edge, "id")?);
             let curve_id = id("curve", text(edge, "id")?);
             let curve = edge.get("curve").unwrap_or(&Value::Null);
             let geometry = retained_carrier(curve, false, report);
+            let ends = match optional_rows(edge, "vertices")?
+                .iter()
+                .map(Value::as_str)
+                .collect::<Option<Vec<_>>>()
+                .as_deref()
+            {
+                Some([start, end]) if vertices.contains(start) && vertices.contains(end) => {
+                    json!({"start":id("vertex", start),"end":id("vertex", end)})
+                }
+                Some([closed]) if vertices.contains(closed) => {
+                    json!({"start":id("vertex", closed),"end":id("vertex", closed)})
+                }
+                _ => Value::Null,
+            };
+            if ends.is_null()
+                && geometry.pointer("/value/kind").and_then(Value::as_str) != Some("circle")
+            {
+                continue;
+            }
             add(
                 &mut topology.curves,
                 json!({"id":curve_id,"geometry":geometry}),
             )?;
-            add(
-                &mut topology.edges,
-                json!({"id":edge_id,"carrier":{"curve":curve_id}}),
-            )?;
+            let mut record = json!({"id":edge_id,"carrier":{"curve":curve_id}});
+            if !ends.is_null() {
+                record["ends"] = ends;
+            }
+            add(&mut topology.edges, record)?;
             members.push(json!({"kind":"wire_edge","id":edge_id}));
         }
         add(
