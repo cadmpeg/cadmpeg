@@ -8288,6 +8288,7 @@ fn false_mark_at(r: &Reader<'_>, at: usize) -> bool {
 /// The framed features whose block can open with an identity list.
 const FRAMED_IDENTITY_OWNERS: &[&str] = &[
     "moEmboss_c",
+    "moSculpt_c",
     "moExtendRefSurface_c",
     "moTrimRefSurface_c",
     "moSplit_c",
