@@ -1,0 +1,611 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Framed product structure: the root product and the instances it places.
+//!
+//! The pool is the `7C02` frame of `docs/formats/catia.md` §7.2 without a
+//! catalog prefix. Placement bytes in that pool are not read.
+
+use std::collections::BTreeMap;
+
+use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::products::{
+    ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
+};
+
+use crate::container::{ExternalReference, V5DocumentKind};
+use crate::loss::CatiaLossCode;
+use crate::wire::tokens::compact_atom;
+
+const CATALOG_PREFIX: [&str; 3] = ["CATCatalogManager", "catalogManager", "catalogLinks"];
+
+const VOCAB: [&str; 14] = [
+    "ASMPRODUCT",
+    "PRDREP",
+    "PRDBAGREP",
+    "_Component",
+    "_PartNumber",
+    "_RefProduct",
+    "_InstanceName",
+    "_Position",
+    "CONNECTOR",
+    "CONNECTION",
+    "IsRoot",
+    "_Version",
+    "_Reps",
+    "3DIC",
+];
+
+const CLASS_TOKENS: [&str; 14] = [
+    "ASMPRODUCT",
+    "PRDREP",
+    "PRDBAGREP",
+    "CONNECTOR",
+    "CONNECTION",
+    "CONNECTORSFAMILY",
+    "ASMGEOMETRY",
+    "PUBLISHING",
+    "IsRoot",
+    "ElecLogTerm",
+    "ElecLogicalTermination",
+    "ElecCavity",
+    "AdaptativeSupport",
+    "R15HEADER",
+];
+
+const CONSTRAINT_PREFIXES: [&str; 19] = [
+    "coincidence",
+    "coïncidence",
+    "cx_coincidence",
+    "surface contact",
+    "contact surfacique",
+    "cx_surface contact",
+    "offset",
+    "décalage",
+    "fix",
+    "fixe",
+    "angle",
+    "contact linéique",
+    "line contact",
+    "contact ponctuel",
+    "point contact",
+    "parallelism",
+    "parallélisme",
+    "perpendicularity",
+    "perpendicularité",
+];
+
+const DOCUMENT_EXTENSIONS: [&str; 4] = [".catpart", ".catproduct", ".catshape", ".cgr"];
+
+/// Entry bytes the structure scan may walk per input byte.
+// resource-cap: MAX_PRODUCT_WALK_BYTES_PER_INPUT_BYTE = 4
+const MAX_PRODUCT_WALK_BYTES_PER_INPUT_BYTE: usize = 4;
+
+/// Whether `kind` can carry a product structure pool.
+pub(crate) fn admits(kind: V5DocumentKind) -> bool {
+    kind == V5DocumentKind::CatProduct
+}
+
+/// What a product document contributed to the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProductAdmission {
+    /// `kind` is not a product document.
+    NotProduct,
+    /// A product document whose structure pool was not transferred.
+    Unread,
+    /// A root name, instances, or both were transferred.
+    Transferred {
+        /// At least one instance was emitted, so its placement is withheld.
+        placed: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Instance {
+    name: String,
+    part_number: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Structure {
+    root_name: Option<String>,
+    instances: Vec<Instance>,
+}
+
+#[derive(Clone)]
+enum Item {
+    Text(String),
+    Binary,
+}
+
+/// Decide the non-part and placement losses for `admission`.
+pub(crate) fn record_losses(
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    admission: ProductAdmission,
+    kind: V5DocumentKind,
+) {
+    match admission {
+        ProductAdmission::Transferred { placed: true } => {
+            losses.push(
+                CatiaLossCode::AssemblyPlacementsNotTransferred
+                    .note("the product states instance placements this decode does not transfer"),
+            );
+        }
+        ProductAdmission::Transferred { placed: false } => {}
+        ProductAdmission::NotProduct | ProductAdmission::Unread if kind.is_non_part() => {
+            losses.push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
+                "document kind is {}; the container is not a CATPart",
+                kind.as_str()
+            )));
+        }
+        ProductAdmission::NotProduct | ProductAdmission::Unread => {}
+    }
+}
+
+/// Read a product pool without writing the model.
+pub(crate) fn admission(kind: V5DocumentKind, data: &[u8]) -> ProductAdmission {
+    if !admits(kind) {
+        return ProductAdmission::NotProduct;
+    }
+    match read(data) {
+        Some(structure) => ProductAdmission::Transferred {
+            placed: !structure.instances.is_empty(),
+        },
+        None => ProductAdmission::Unread,
+    }
+}
+
+/// Transfer `data`'s product pool into `ir` when `kind` admits one.
+pub(crate) fn apply(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    kind: V5DocumentKind,
+    data: &[u8],
+    references: &[ExternalReference],
+) -> Result<ProductAdmission, CodecError> {
+    if !admits(kind) {
+        return Ok(ProductAdmission::NotProduct);
+    }
+    let Some(structure) = read(data) else {
+        return Ok(ProductAdmission::Unread);
+    };
+    if !ir
+        .model
+        .product_definitions
+        .iter()
+        .any(ProductDefinition::is_root)
+    {
+        return Ok(ProductAdmission::Unread);
+    }
+    emit(ctx, ir, &structure, references)?;
+    Ok(ProductAdmission::Transferred {
+        placed: !structure.instances.is_empty(),
+    })
+}
+
+fn read(data: &[u8]) -> Option<Structure> {
+    let items = structure_items(data)?;
+    let (root_name, instances) = pair(&items);
+    if root_name.is_none() && instances.is_empty() {
+        return None;
+    }
+    Some(Structure {
+        root_name,
+        instances,
+    })
+}
+
+fn structure_items(data: &[u8]) -> Option<Vec<Item>> {
+    let mut allowance = data
+        .len()
+        .checked_mul(MAX_PRODUCT_WALK_BYTES_PER_INPUT_BYTE)
+        .unwrap_or(data.len());
+    let mut enclosing_end = 0usize;
+    let mut best: Option<(usize, Vec<Item>)> = None;
+    for pos in memchr::memchr_iter(0x7c, data) {
+        if pos < enclosing_end || allowance == 0 {
+            continue;
+        }
+        if data.get(pos + 1) != Some(&0x02) {
+            continue;
+        }
+        let Some(end) = frame_end(data, pos) else {
+            continue;
+        };
+        let Some(items) = parse_frame(data, pos, end, &mut allowance) else {
+            continue;
+        };
+        enclosing_end = end;
+        if !is_structure_pool(&items) {
+            continue;
+        }
+        let count = items.len();
+        if best.as_ref().is_none_or(|(len, _)| count > *len) {
+            best = Some((count, items));
+        }
+    }
+    best.map(|(_, items)| items)
+}
+
+fn frame_end(data: &[u8], pos: usize) -> Option<usize> {
+    let total_len = usize::try_from(View::u32_le_at(data, pos.checked_add(2)?)?).ok()?;
+    let end = pos.checked_add(total_len)?;
+    (total_len >= 8 && end <= data.len()).then_some(end)
+}
+
+fn parse_frame(data: &[u8], pos: usize, end: usize, allowance: &mut usize) -> Option<Vec<Item>> {
+    let (declared_count, mut at) = compact_atom(data, pos.checked_add(6)?)?;
+    let entry_count = usize::try_from(declared_count.checked_sub(1)?).ok()?;
+    if entry_count > end.checked_sub(at)? {
+        return None;
+    }
+    let mut items = Vec::with_capacity(entry_count);
+    for _ in 0..entry_count {
+        let (value_len, header_len) = entry_header(data, at)?;
+        let next = at
+            .checked_add(header_len)?
+            .checked_add(value_len)
+            .filter(|next| *next <= end)?;
+        let walked = next.checked_sub(at)?;
+        if *allowance < walked {
+            *allowance = 0;
+            return None;
+        }
+        *allowance -= walked;
+        let raw = data.get(at + header_len..next)?;
+        items.push(decode_entry(raw));
+        at = next;
+    }
+    (at == end).then_some(items)
+}
+
+fn entry_header(data: &[u8], at: usize) -> Option<(usize, usize)> {
+    match *data.get(at)? {
+        0 => Some((usize::try_from(View::u32_le_at(data, at + 1)?).ok()?, 5)),
+        len => Some((usize::from(len).checked_sub(1)?, 1)),
+    }
+}
+
+fn decode_entry(raw: &[u8]) -> Item {
+    if raw
+        .iter()
+        .all(|byte| *byte == b'\n' || (0x20..0x7f).contains(byte) || *byte >= 0x80)
+    {
+        if let Ok(text) = std::str::from_utf8(raw) {
+            return Item::Text(text.to_owned());
+        }
+    }
+    Item::Binary
+}
+
+fn is_structure_pool(items: &[Item]) -> bool {
+    let Some(Item::Text(first)) = items.first() else {
+        return false;
+    };
+    if CATALOG_PREFIX.contains(&first.as_str()) {
+        return false;
+    }
+    let vocab = items
+        .iter()
+        .filter(|item| item_text(item).is_some_and(|text| VOCAB.contains(&text)))
+        .count();
+    vocab >= 2
+        && items
+            .iter()
+            .any(|item| item_text(item) == Some("ASMPRODUCT"))
+}
+
+fn pair(items: &[Item]) -> (Option<String>, Vec<Instance>) {
+    let mut consumed = vec![false; items.len()];
+    let mut instances = Vec::new();
+    for index in 0..items.len() {
+        if !is_marker(items, index) {
+            continue;
+        }
+        if index >= 2 && item_text(&items[index - 2]) == Some("_DescriptionInst") {
+            let part_number = description_part_number(items, index);
+            let name = description_name(items, index);
+            if let Some(name) = name.filter(|name| !is_constraint(name)) {
+                push_instance(&mut instances, name, part_number);
+            }
+            consumed[index - 1] = true;
+            if index + 1 < items.len() {
+                consumed[index + 1] = true;
+            }
+        } else if index > 0 && index + 1 < items.len() {
+            let (prev, next) = (&items[index - 1], &items[index + 1]);
+            if let (Some(part_number), Some(name)) = (item_text(prev), item_text(next)) {
+                if !is_token(part_number)
+                    && !is_token(name)
+                    && !is_class(part_number)
+                    && !part_number.is_empty()
+                    && !name.is_empty()
+                {
+                    if !is_constraint(name) {
+                        push_instance(&mut instances, name, part_number);
+                    }
+                    consumed[index - 1] = true;
+                    consumed[index + 1] = true;
+                }
+            }
+        }
+    }
+    for index in 0..items.len() {
+        if consumed[index] {
+            continue;
+        }
+        let Some(name) = item_text(&items[index]) else {
+            continue;
+        };
+        let dotted = dot_shape(name);
+        let colon = colon_shape(name);
+        if (!dotted && !colon) || is_constraint(name) {
+            continue;
+        }
+        if index > 0 && item_text(&items[index - 1]) == Some("ASMPRODUCT") {
+            continue;
+        }
+        let stem = instance_stem(name, dotted);
+        let part_number = index
+            .checked_sub(1)
+            .and_then(|prev| item_text(&items[prev]))
+            .filter(|prev| !is_token(prev) && !is_class(prev) && *prev == stem)
+            .unwrap_or(stem);
+        push_instance(&mut instances, name, part_number);
+        if colon {
+            if let Some(next) = items.get(index + 1).and_then(item_text) {
+                if underscore_shape(next) {
+                    consumed[index + 1] = true;
+                }
+            }
+        }
+    }
+    let root_name = items.windows(2).find_map(|pair| {
+        if item_text(&pair[0]) == Some("ASMPRODUCT") {
+            stated_name(&pair[1]).map(str::to_owned)
+        } else {
+            None
+        }
+    });
+    (root_name, instances)
+}
+
+fn is_marker(items: &[Item], index: usize) -> bool {
+    item_text(&items[index]) == Some("_InstanceName")
+        || (item_text(&items[index]) == Some("")
+            && items
+                .get(index + 1)
+                .and_then(item_text)
+                .is_some_and(dot_shape))
+}
+
+fn description_part_number(items: &[Item], index: usize) -> &str {
+    if let Some(part_number) = index.checked_sub(3).and_then(|at| items.get(at)) {
+        if let Some(part_number) = stated_name(part_number) {
+            return part_number;
+        }
+    }
+    let previous = item_text(&items[index - 1]).unwrap_or("");
+    previous.split_once(':').map_or(previous, |(stem, _)| stem)
+}
+
+fn description_name(items: &[Item], index: usize) -> Option<&str> {
+    let previous = item_text(&items[index - 1])?;
+    if colon_shape(previous) || dot_shape(previous) {
+        return Some(previous);
+    }
+    items
+        .get(index + 1)
+        .and_then(stated_name)
+        .or(Some(previous))
+}
+
+fn push_instance(instances: &mut Vec<Instance>, name: &str, part_number: &str) {
+    let Some(name) = stated_text(name) else {
+        return;
+    };
+    let part_number = stated_text(part_number).unwrap_or(name).to_owned();
+    instances.push(Instance {
+        name: name.to_owned(),
+        part_number,
+    });
+}
+
+fn emit(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    structure: &Structure,
+    references: &[ExternalReference],
+) -> Result<(), CodecError> {
+    let mut prototypes = BTreeMap::<String, ProductDefinitionId>::new();
+    let mut occurrence_ids = Vec::with_capacity(structure.instances.len());
+    for (index, instance) in structure.instances.iter().enumerate() {
+        let prototype = match prototypes.get(&stem(&instance.part_number)) {
+            Some(id) => id.clone(),
+            None => {
+                ctx.charge_entities(1, "catia product document")?;
+                let ordinal = u32::try_from(prototypes.len())
+                    .map_err(|_| CodecError::malformed("product document ordinal overflow"))?;
+                let id = ProductDefinitionId::compose(
+                    &cadmpeg_ir::identity_namespace!("catia", "product", "document"),
+                    ordinal,
+                );
+                let mut definition = ProductDefinition::new(
+                    id.clone(),
+                    Storage::External(linked_document(&instance.part_number, references)),
+                );
+                definition.part_number = NonBlankString::new(instance.part_number.clone())
+                    .map(|value| value.as_str().to_owned());
+                definition.kind = linked_kind(&instance.part_number, references);
+                prototypes.insert(stem(&instance.part_number), id.clone());
+                ir.model.product_definitions.push(definition);
+                id
+            }
+        };
+        ctx.charge_entities(1, "catia product occurrence")?;
+        let ordinal = u32::try_from(index)
+            .map_err(|_| CodecError::malformed("product occurrence ordinal overflow"))?;
+        let id = OccurrenceId::compose(
+            &cadmpeg_ir::identity_namespace!("catia", "product", "occurrence"),
+            ordinal,
+        );
+        let mut occurrence = Occurrence::new(id.clone(), prototype, None);
+        occurrence.name = Some(instance.name.clone());
+        ir.model.occurrences.push(occurrence);
+        occurrence_ids.push(id);
+    }
+    let Some(root) = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.is_root())
+    else {
+        return Ok(());
+    };
+    root.kind = Some(ProductDefinitionKind::Assembly);
+    root.source_name.clone_from(&structure.root_name);
+    if let Some(own) = references.first() {
+        if let Storage::File { document, .. } = &mut root.storage {
+            document.path = NonBlankString::new(own.target.clone());
+        }
+    }
+    root.occurrences.extend(occurrence_ids);
+    Ok(())
+}
+
+/// The external document an instance's part number names.
+///
+/// The first storage-property target is the file's own name and is never the
+/// path. A stem is a document identity, not a path.
+fn linked_document(part_number: &str, references: &[ExternalReference]) -> ExternalDocument {
+    let own = references.first().map(|reference| stem(&reference.target));
+    let wanted = stem(part_number);
+    let mut path = None;
+    for reference in references.iter().skip(1) {
+        let target = stem(&reference.target);
+        if target == wanted && own.as_ref() != Some(&target) {
+            path = Some(reference.target.clone());
+            break;
+        }
+    }
+    if path.is_none() {
+        let filename = known_filename(part_number);
+        let filename_stem = filename.map(stem);
+        if filename.is_some() && own != filename_stem {
+            path = filename.map(str::to_owned);
+        }
+    }
+    ExternalDocument {
+        path: path.and_then(NonBlankString::new),
+        document_id: NonBlankString::new(part_number),
+        ..ExternalDocument::default()
+    }
+}
+
+fn linked_kind(
+    part_number: &str,
+    references: &[ExternalReference],
+) -> Option<ProductDefinitionKind> {
+    linked_document(part_number, references)
+        .path
+        .as_ref()
+        .and_then(|path| definition_kind(path.as_str()))
+}
+
+fn definition_kind(filename: &str) -> Option<ProductDefinitionKind> {
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".catpart") {
+        Some(ProductDefinitionKind::Part)
+    } else if lower.ends_with(".catproduct") {
+        Some(ProductDefinitionKind::Assembly)
+    } else {
+        None
+    }
+}
+
+fn item_text(item: &Item) -> Option<&str> {
+    match item {
+        Item::Text(text) => Some(text),
+        Item::Binary => None,
+    }
+}
+
+fn stated_name(item: &Item) -> Option<&str> {
+    let text = item_text(item)?;
+    stated_text(text).filter(|text| !is_token(text) && !is_class(text))
+}
+
+fn stated_text(text: &str) -> Option<&str> {
+    text.chars()
+        .any(|character| !character.is_whitespace())
+        .then_some(text)
+}
+
+fn is_token(text: &str) -> bool {
+    text.starts_with('_')
+}
+
+fn is_class(text: &str) -> bool {
+    CLASS_TOKENS.contains(&text)
+}
+
+fn is_constraint(name: &str) -> bool {
+    let prefix = name
+        .split_once('.')
+        .map_or(name, |(prefix, _)| prefix)
+        .trim()
+        .to_lowercase();
+    CONSTRAINT_PREFIXES
+        .iter()
+        .any(|constraint| prefix.starts_with(constraint))
+}
+
+fn dot_shape(text: &str) -> bool {
+    numbered_shape(text, '.')
+}
+
+fn colon_shape(text: &str) -> bool {
+    numbered_shape(text, ':')
+}
+
+fn underscore_shape(text: &str) -> bool {
+    numbered_shape(text, '_')
+}
+
+fn numbered_shape(text: &str, separator: char) -> bool {
+    let Some((stem, suffix)) = text.rsplit_once(separator) else {
+        return false;
+    };
+    !stem.is_empty()
+        && (1..=4).contains(&suffix.len())
+        && suffix.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn instance_stem(name: &str, dotted: bool) -> &str {
+    let separator = if dotted { '.' } else { ':' };
+    name.rsplit_once(separator).map_or(name, |(stem, _)| stem)
+}
+
+fn stem(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let lower = base.to_lowercase();
+    DOCUMENT_EXTENSIONS
+        .iter()
+        .find_map(|extension| lower.strip_suffix(extension))
+        .unwrap_or(&lower)
+        .to_owned()
+}
+
+fn known_filename(name: &str) -> Option<&str> {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    let lower = base.to_ascii_lowercase();
+    DOCUMENT_EXTENSIONS
+        .iter()
+        .any(|extension| lower.ends_with(extension))
+        .then_some(name)
+}
+
+#[cfg(test)]
+mod tests;

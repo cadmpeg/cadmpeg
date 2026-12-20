@@ -4,7 +4,7 @@
 //! [`CatiaCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects the
 //! `V5_CFV2` container signature, lists catalogued logical streams, classifies
 //! the storage variant, and decodes supported geometry, topology, design
-//! records, and presentation data.
+//! records, presentation data, and framed product structure.
 //!
 //! <!-- generated: capability catia -->
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#catia-v5-catpart)).
@@ -61,6 +61,7 @@ mod nurbs;
 mod object_graph;
 mod operation;
 mod pmi;
+mod product;
 mod resource;
 mod sketch;
 mod solve;

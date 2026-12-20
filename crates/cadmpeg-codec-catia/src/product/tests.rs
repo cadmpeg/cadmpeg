@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Product-pool pairing over synthetic frames.
+
+use super::{linked_document, read};
+use crate::container::ExternalReference;
+
+fn frame(entries: &[&str]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let count = u32::try_from(entries.len() + 1).expect("fixture count");
+    body.push(u8::try_from(0x80 + count).expect("fixture count atom"));
+    for entry in entries {
+        let len = u8::try_from(entry.len() + 1).expect("fixture entry");
+        body.push(len);
+        body.extend_from_slice(entry.as_bytes());
+    }
+    let total = u32::try_from(6 + body.len()).expect("fixture length");
+    let mut bytes = vec![0x7c, 0x02];
+    bytes.extend_from_slice(&total.to_le_bytes());
+    bytes.extend_from_slice(&body);
+    bytes
+}
+
+fn names(entries: &[&str]) -> (Option<String>, Vec<(String, String)>) {
+    let structure = read(&frame(entries)).expect("structure pool");
+    (
+        structure.root_name,
+        structure
+            .instances
+            .into_iter()
+            .map(|instance| (instance.name, instance.part_number))
+            .collect(),
+    )
+}
+
+#[test]
+fn pairing_keeps_constraints_out_of_the_instance_list() {
+    let (root, instances) = names(&[
+        "ASMPRODUCT",
+        "Housing",
+        "_Component",
+        "_PartNumber",
+        "Housing",
+        "_InstanceName",
+        "Housing.1",
+        "Bolt",
+        "Bolt.2",
+        "Nut:1",
+        "Plate",
+        "_DescriptionInst",
+        "Plate.4",
+        "_InstanceName",
+        "Coincidence.1",
+        "_Position",
+    ]);
+    assert_eq!(root.as_deref(), Some("Housing"));
+    assert_eq!(
+        instances,
+        vec![
+            ("Housing.1".to_owned(), "Housing".to_owned()),
+            ("Plate.4".to_owned(), "Plate".to_owned()),
+            ("Bolt.2".to_owned(), "Bolt".to_owned()),
+            ("Nut:1".to_owned(), "Nut".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn empty_marker_pairs_the_dotted_name_and_the_root_is_not_an_instance() {
+    let (root, instances) = names(&[
+        "ASMPRODUCT",
+        "Root.1",
+        "Widget",
+        "",
+        "Widget.1",
+        "_Position",
+    ]);
+    assert_eq!(root.as_deref(), Some("Root.1"));
+    assert_eq!(
+        instances,
+        vec![("Widget.1".to_owned(), "Widget".to_owned())]
+    );
+}
+
+#[test]
+fn a_catalog_prefix_loses_to_a_smaller_structure_pool() {
+    let mut bytes = frame(&[
+        "CATCatalogManager",
+        "catalogManager",
+        "catalogLinks",
+        "",
+        "ASMPRODUCT",
+        "_InstanceName",
+        "_PartNumber",
+        "_Position",
+        "PRDREP",
+        "PRDBAGREP",
+    ]);
+    bytes.extend(frame(&[
+        "ASMPRODUCT",
+        "Asm",
+        "Part",
+        "_InstanceName",
+        "Part.1",
+        "_Position",
+    ]));
+    let structure = read(&bytes).expect("structure pool");
+    assert_eq!(structure.root_name.as_deref(), Some("Asm"));
+    assert_eq!(structure.instances.len(), 1);
+    assert_eq!(structure.instances[0].name, "Part.1");
+}
+
+#[test]
+fn a_catalog_frame_is_not_a_product_pool() {
+    let bytes = frame(&[
+        "CATCatalogManager",
+        "catalogManager",
+        "catalogLinks",
+        "",
+        "ASMPRODUCT",
+        "_InstanceName",
+        "_Position",
+    ]);
+    assert!(read(&bytes).is_none());
+}
+
+#[test]
+fn a_dotted_name_without_an_adjacent_stem_uses_its_stem() {
+    let (root, instances) = names(&["ASMPRODUCT", "Asm", "Widget.3", "_PartNumber"]);
+    assert_eq!(root.as_deref(), Some("Asm"));
+    assert_eq!(
+        instances,
+        vec![("Widget.3".to_owned(), "Widget".to_owned())]
+    );
+}
+
+#[test]
+fn the_files_own_storage_name_is_not_a_prototype_path() {
+    let references = [
+        ExternalReference {
+            offset: 0,
+            target: "Housing.CATProduct".to_owned(),
+        },
+        ExternalReference {
+            offset: 1,
+            target: "Bolt.CATPart".to_owned(),
+        },
+    ];
+    let own = linked_document("Housing", &references);
+    assert!(own.path.is_none());
+    assert_eq!(own.document_id.unwrap().as_str(), "Housing");
+    let child = linked_document("Bolt", &references);
+    assert_eq!(child.path.unwrap().as_str(), "Bolt.CATPart");
+    assert_eq!(child.document_id.unwrap().as_str(), "Bolt");
+    let stem_only = linked_document("Plate", &references);
+    assert!(stem_only.path.is_none());
+    assert_eq!(stem_only.document_id.unwrap().as_str(), "Plate");
+}

@@ -266,6 +266,10 @@ pub(crate) enum CatiaLossCode {
     AttributesPmiCompositeLinkUntransferred,
     /// Visualization value blocks lack a proven typed face or body target.
     AttributesVisualizationUnbound,
+    /// Product instance placements are stated and not transferred.
+    ///
+    /// `docs/formats/catia.md` §3.7. The open remainder is CN-01.
+    AssemblyPlacementsNotTransferred,
 }
 }
 
@@ -278,6 +282,7 @@ impl CatiaLossCode {
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
+            Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
@@ -537,6 +542,9 @@ impl CatiaLossCode {
             | Self::AttributesPmiFieldKeyUnresolved
             | Self::AttributesPmiCompositeLinkUntransferred
             | Self::AttributesVisualizationUnbound => LossTaxonomy::AttributesNotTransferred,
+            Self::AssemblyPlacementsNotTransferred => {
+                LossTaxonomy::AssemblyPlacementsNotTransferred
+            }
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryLegacyRunsUnresolved
@@ -699,6 +707,7 @@ mod tests {
                 "attributes.pmi-field-key-unresolved",
                 "attributes.pmi-composite-link-untransferred",
                 "attributes.visualization-unbound",
+                "assembly.placements-not-transferred",
             ]
         );
     }
