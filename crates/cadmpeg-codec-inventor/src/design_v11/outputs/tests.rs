@@ -26,6 +26,9 @@ fn node(key: &str, ordinal: u64) -> Node {
         placed: true,
         below_end: false,
         flat_pattern: false,
+        holder: crate::feature::history::WorkGeometryHolder::User,
+        inputs: Vec::new(),
+        shown: None,
         kind: NodeKind::Feature("InventorFeature".into()),
     }
 }

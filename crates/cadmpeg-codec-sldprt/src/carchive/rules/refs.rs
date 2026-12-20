@@ -70,6 +70,22 @@ fn reference_version(word: u32) -> bool {
     (REFERENCE_VERSION_MIN..=REFERENCE_VERSION_MAX).contains(&word) && word.is_multiple_of(100)
 }
 
+/// The zero bytes a reference's trailer writes before its version.
+const TRAILER_LEAD: usize = 8;
+/// The shorter zero runs that can stand before the trailer's version in place of those bytes.
+const SHORT_TRAILER_LEADS: [usize; 2] = [2, 4];
+
+/// The zero bytes of a reference's trailer at the reader's position: eight, or two or four when
+/// the version and four zero bytes follow them.
+fn trailer_lead(r: &Reader<'_>) -> Option<usize> {
+    if r.zeros(r.p, TRAILER_LEAD) {
+        return Some(TRAILER_LEAD);
+    }
+    SHORT_TRAILER_LEADS
+        .into_iter()
+        .find(|&z| r.zeros(r.p, z) && super::feature::isver(r, r.p + z) && r.zeros(r.p + z + 4, 4))
+}
+
 /// The zero bytes a reference can write between its trailer and its version.
 pub(crate) const VERSION_GAPS: [usize; 3] = [2, 4, 6];
 /// The zero bytes a reference can write between its trailer and its version besides those gaps.
@@ -264,7 +280,7 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
         r.skip(4 + LAST_HOP_SEPARATOR.len());
         separated = true;
     }
-    if !r.zeros(r.p, 8) {
+    let Some(lead) = trailer_lead(r) else {
         // Below 10000 the entries end with four zero bytes; the structure after the reference
         // can begin with four more, which the eight-byte read above takes in.
         if !face && before_named_string(r) && r.zeros(r.p, 4) {
@@ -276,8 +292,8 @@ fn ref_inner(r: &mut Reader<'_>) -> Res<V> {
             return Ok(V::map([("cnt", V::from(cnt)), ("guid", V::None)]));
         }
         return Err(bad("trailer zeros"));
-    }
-    r.skip(8);
+    };
+    r.skip(lead);
     if let Some(gap) = VERSION_GAPS
         .into_iter()
         .chain([REFERENCE_LONG_VERSION_GAP])

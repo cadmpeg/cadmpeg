@@ -4,6 +4,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::holes::feature_object_byte_ranges;
+use crate::carchive::rules::feature::opens_with_tail_marker;
 use crate::layout::feature_object_block_tail as block_tail;
 use crate::layout::mfc_new_class_header as class_header;
 use crate::layout::split_first_surface_identity_short as identity;
@@ -155,8 +156,9 @@ fn read_prefix<'a>(
         }
         let length = usize::from(*bytes.get(string + 3)?);
         let tail = string.checked_add(4 + 2 * length)?;
-        if bytes.get(tail.checked_add(block_tail::MARKER)?..tail.checked_add(block_tail::SLOT)?)
-            != Some(&[0, 0xff, 0xff, 0, 0])
+        if !bytes
+            .get(tail.checked_add(block_tail::MARKER)?..tail.checked_add(block_tail::SLOT)?)
+            .is_some_and(opens_with_tail_marker)
             || bytes.get(
                 tail.checked_add(block_tail::ALL_ONES)?..tail.checked_add(block_tail::MINUS_ONE)?,
             ) != Some(&[0xff; 8])

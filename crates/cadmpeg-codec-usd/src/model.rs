@@ -634,7 +634,7 @@ impl Builder<'_, '_, '_, '_> {
                 .push(format!("{}: the transform is not finite", prim.path));
             Transform::identity()
         });
-        for schema in prim.api_schemas() {
+        for schema in crate::schema::physx::applied(prim) {
             if !API_SCHEMAS_READ.contains(&schema)
                 && !schema.starts_with(DRIVE_API_PREFIX)
                 && crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_none()
@@ -1724,7 +1724,7 @@ fn group_property_read(prim: &Prim<'_>, name: &str) -> bool {
         || name.starts_with("physics:")
         || name.starts_with("drive:")
         || name.starts_with("limit:")
-        || prim.api_schemas().iter().any(|schema| {
+        || crate::schema::physx::applied(prim).iter().any(|schema| {
             let (base, instance) = crate::schema::physx::split(schema);
             crate::schema::physx::holder(base).is_some()
                 && crate::schema::physx::namespace(base, instance)
@@ -2115,7 +2115,7 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::SolverPropertyNotTransferred,
         !tallies.solver_properties.is_empty(),
         format!(
-            "{} PhysX properties were not transferred: {}",
+            "{} solver properties were not transferred: {}",
             tallies.solver_properties.len(),
             joined(tallies.solver_properties.iter().cloned())
         ),

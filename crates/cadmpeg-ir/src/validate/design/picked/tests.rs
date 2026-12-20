@@ -596,7 +596,7 @@ fn round_edge(ir: &mut CadIr, index: usize) {
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) =
         ir.geometry.edges[index].carrier.clone()
     else {
-        unreachable!("the fixture's edges lie on curves")
+        panic!("the fixture's edges lie on curves")
     };
     let circle = CircleCurve::try_new(
         Point3::new(5.0, 5.0, 0.0),
@@ -619,7 +619,7 @@ fn free_edge(ir: &mut CadIr, index: usize) {
     let edge = &ir.geometry.edges[index];
     let ends: Vec<Point3> = edge.vertices().map(|end| place(ir, end)).collect();
     let (EdgeCarrier::Curve(curve) | EdgeCarrier::Bounded(curve, _)) = edge.carrier.clone() else {
-        unreachable!("the fixture's edges lie on curves")
+        panic!("the fixture's edges lie on curves")
     };
     let nurbs = NurbsCurve::new(
         1,
@@ -1141,7 +1141,7 @@ fn a_spine_limit_pick_of_a_stated_kind_leaves_the_target_s_other_picks_judged() 
         });
         let mut operation = spine_sweep(ir, &three, face(ir, bottom(ir)));
         let FeatureOperation::Sweep(sweep) = &mut operation else {
-            unreachable!("spine_sweep builds a sweep")
+            panic!("spine_sweep builds a sweep")
         };
         sweep.limits.start = Some(Selection {
             at: Anchor::Current,

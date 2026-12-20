@@ -3,9 +3,11 @@
 use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
 
 cadmpeg_ir::loss_codes! {
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
+    ExtrudeBodyFaceUnsupported,
+    ExtrudeFaceOrientationAssumed,
     HistoryNotSupported,
     HoleVersionUnsupported,
     ModifyFilletNative,
@@ -62,6 +64,11 @@ pub(super) enum OnshapeLossCode {
     SnapshotInputStateAssumed,
     ScopeMalformed,
     RecordMalformed,
+    EvaluationUnresolved,
+    EvaluationBoundaryPartial,
+    EvaluationFaceSenseAssumed,
+    EvaluationReferenceDirectionAssumed,
+    EvaluationCylinderAxisAssumed,
     MemberUnreadable,
     EdgeGeometryUnsampled,
     CylinderAxisMissing,
@@ -87,6 +94,8 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::ExtrudeFaceOrientationAssumed => "extrude.face-orientation-assumed",
+            Self::ExtrudeBodyFaceUnsupported => "extrude.body-face-unsupported",
             Self::SheetMetalNative => "sheet-metal.form-native",
             Self::DraftFormUnsupported => "draft.form-unsupported",
             Self::RibFormUnsupported => "rib.form-unsupported",
@@ -143,6 +152,13 @@ impl OnshapeLossCode {
             Self::SnapshotUnreadable => "snapshot.unreadable",
             Self::SnapshotInputStateAssumed => "snapshot.input-state-assumed",
             Self::ScopeMalformed => "history.scope-malformed",
+            Self::EvaluationUnresolved => "history.evaluation-unresolved",
+            Self::EvaluationBoundaryPartial => "history.evaluation-boundary-partial",
+            Self::EvaluationFaceSenseAssumed => "history.evaluation-face-sense-assumed",
+            Self::EvaluationReferenceDirectionAssumed => {
+                "history.evaluation-reference-direction-assumed"
+            }
+            Self::EvaluationCylinderAxisAssumed => "history.evaluation-cylinder-axis-assumed",
             Self::RecordMalformed => "record.malformed",
             Self::MemberUnreadable => "member.unreadable",
             Self::CylinderAxisAssumed => "topology.cylinder-axis-assumed",
@@ -201,6 +217,34 @@ mod tests {
 
     #[test]
     fn external_loss_codes_are_pinned() {
+        assert_eq!(
+            OnshapeLossCode::EvaluationUnresolved.code(),
+            "history.evaluation-unresolved"
+        );
+        assert_eq!(
+            OnshapeLossCode::EvaluationBoundaryPartial.code(),
+            "history.evaluation-boundary-partial"
+        );
+        assert_eq!(
+            OnshapeLossCode::EvaluationFaceSenseAssumed.code(),
+            "history.evaluation-face-sense-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::EvaluationReferenceDirectionAssumed.code(),
+            "history.evaluation-reference-direction-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::EvaluationCylinderAxisAssumed.code(),
+            "history.evaluation-cylinder-axis-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExtrudeFaceOrientationAssumed.code(),
+            "extrude.face-orientation-assumed"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExtrudeBodyFaceUnsupported.code(),
+            "extrude.body-face-unsupported"
+        );
         assert_eq!(
             OnshapeLossCode::ExternalMemberMissing.code(),
             "external.member-missing"

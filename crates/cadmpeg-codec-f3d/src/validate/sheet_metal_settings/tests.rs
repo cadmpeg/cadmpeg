@@ -112,7 +112,7 @@ fn settings_native_links_reject_missing_references_wrong_types_and_duplicate_car
             7 => native.design_record_headers[0].class_tag = "257".to_owned().try_into().unwrap(),
             8 => native.design_types.reverse(),
             9 => native.design_types.push(native.design_types[0].clone()),
-            _ => unreachable!(),
+            _ => panic!("unexpected branch"),
         }
         crate::test_support::with_decode_context(|decode| {
             let ir = cadmpeg_ir::CadIr::empty();

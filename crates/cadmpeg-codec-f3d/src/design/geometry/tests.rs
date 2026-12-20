@@ -1013,7 +1013,7 @@ fn historical_point_membership_respects_conic_domains_and_nurbs_endpoints() {
         EPS_CONTAINMENT_LINEAR,
     ));
     let SketchGeometry::Curve(PlanarCurve::Nurbs(curve)) = &nurbs.geometry else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     let control_points = curve.pole_rows().raw_points();
     let weights = curve.pole_rows().weights();

@@ -38,6 +38,21 @@ fn reads_narrow_and_wide_surface_counts() {
 }
 
 #[test]
+fn a_tail_marker_that_opens_with_byte_one_frames_the_prefix() {
+    for (marker, read) in [(1, true), (2, false)] {
+        let (mut bytes, reference) = prefix(0);
+        bytes[4] = marker;
+        let class = "moEndFace3IntSurfIdRep_c";
+        assert_eq!(
+            read_prefix(&bytes, 0, bytes.len(), |at| (at == reference)
+                .then_some(class)),
+            read.then(|| expected(3, 0x8001, Some(class))),
+            "{marker}"
+        );
+    }
+}
+
+#[test]
 fn retains_unresolved_class_tokens_and_refuses_truncation() {
     let (bytes, reference) = prefix(0);
     assert!(

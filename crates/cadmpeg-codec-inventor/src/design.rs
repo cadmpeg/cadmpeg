@@ -16,7 +16,7 @@ use crate::loss::InventorLossCode;
 use crate::pmdc::{
     content_header, inventor_id, Cursor, PmDcContentHeader, PmDcPairedReferenceList, PmDcReference,
 };
-use crate::record_identity::{push_record, Located, RecordPayload};
+use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind, SegmentMetaState};
 
@@ -51,6 +51,19 @@ const fn expression_id(time_low: u32) -> [u8; 16] {
 }
 
 pub(crate) const PARAMETER_FULL_TYPE: [u8; 16] = inventor_id(0x9087_4d26);
+/// The browser root node of an assembly's `AmDc` segment. Its feature label
+/// lists the top level of the assembly's browser tree.
+pub(crate) const ASSEMBLY_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d46);
+/// The end marker of an assembly's browser tree. Participants of the root
+/// label after it are below the end marker.
+pub(crate) const ASSEMBLY_END_MARKER_TYPE: [u8; 16] = [
+    0xc9, 0x96, 0x1c, 0xae, 0x4a, 0x48, 0xb5, 0x66, 0x35, 0x12, 0x80, 0xae, 0xd1, 0x97, 0xa3, 0xd9,
+];
+/// A feature item of an assembly's browser tree. Its holder owns the feature
+/// nodes of the occurrences the feature changes.
+pub(crate) const ASSEMBLY_FEATURE_ITEM_TYPE: [u8; 16] = [
+    0xd9, 0xc0, 0x19, 0x6b, 0xd5, 0x11, 0x6a, 0xcd, 0x10, 0x00, 0x1d, 0x97, 0x99, 0x49, 0x09, 0xb5,
+];
 const MILLIMETRE_TYPE: [u8; 16] = [
     0xbc, 0x20, 0x41, 0x62, 0xd2, 0x11, 0x9b, 0x0b, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
@@ -63,7 +76,8 @@ const RADIAN_TYPE: [u8; 16] = [
 const DEGREE_TYPE: [u8; 16] = [
     0xf0, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
-const GRAD_TYPE: [u8; 16] = [
+/// The second degree type; the degree has two record types.
+const SECOND_DEGREE_TYPE: [u8; 16] = [
     0xf6, 0xcd, 0x30, 0x5c, 0xd2, 0x11, 0x3f, 0x0d, 0x60, 0x00, 0x6a, 0xb7, 0x60, 0xfe, 0xc3, 0xb0,
 ];
 const DIMENSIONLESS_TYPE: [u8; 16] = [
@@ -78,6 +92,112 @@ const UNDEFINED_BASE_UNIT_TYPE: [u8; 16] = [
     0x70, 0x5e, 0xfe, 0x5d, 0x42, 0x4e, 0x6e, 0x12, 0x69, 0x2a, 0x3e, 0xb4, 0x19, 0xb8, 0x8a, 0x89,
 ];
 
+/// A display unit a document states for its length or angle values.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DisplayUnit {
+    /// The symbol written after a displayed value.
+    pub(crate) symbol: &'static str,
+    /// Internal units (centimetres for a length, radians for an angle) in one
+    /// displayed unit.
+    pub(crate) scale_to_internal: f64,
+    /// Whether the unit code that states this unit is settled.
+    pub(crate) settled: bool,
+}
+
+/// The display units a document states for its length and angle values, from
+/// the unit codes of its model-information property set.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct DocumentDisplayUnits {
+    pub(crate) length: Option<DisplayUnit>,
+    pub(crate) angle: Option<DisplayUnit>,
+}
+
+impl DocumentDisplayUnits {
+    /// The display units the length and angle unit codes state. A code no rule
+    /// maps states no display unit.
+    pub(crate) fn from_codes(length: Option<i64>, angle: Option<i64>) -> Self {
+        Self {
+            length: length.and_then(length_display_unit),
+            angle: angle.and_then(angle_display_unit),
+        }
+    }
+
+    /// The display unit the document states for `dimension`, if any.
+    fn of(&self, dimension: PmDcUnitDimension) -> Option<DisplayUnit> {
+        match dimension {
+            PmDcUnitDimension::Length => self.length,
+            PmDcUnitDimension::Angle => self.angle,
+            PmDcUnitDimension::Dimensionless => None,
+        }
+    }
+}
+
+/// The display unit a length unit code states.
+fn length_display_unit(code: i64) -> Option<DisplayUnit> {
+    let (symbol, scale_to_internal, settled) = match code {
+        11268 => ("cm", 1.0, false),
+        11269 => ("mm", 0.1, true),
+        11272 => ("in", 2.54, true),
+        _ => return None,
+    };
+    Some(DisplayUnit {
+        symbol,
+        scale_to_internal,
+        settled,
+    })
+}
+
+/// The display unit an angle unit code states.
+fn angle_display_unit(code: i64) -> Option<DisplayUnit> {
+    let (symbol, scale_to_internal) = match code {
+        11278 => ("rad", 1.0),
+        11279 => ("deg", std::f64::consts::PI / 180.0),
+        _ => return None,
+    };
+    Some(DisplayUnit {
+        symbol,
+        scale_to_internal,
+        settled: true,
+    })
+}
+
+/// How a value's displayed unit was chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DisplayUse {
+    /// The document states the unit and no unit record states another.
+    Document,
+    /// The document states a settled unit against a unit record that states
+    /// another.
+    Conflict,
+    /// No settled document statement gives the unit.
+    Assumed,
+    /// The dimension takes no display unit.
+    Native,
+}
+
+/// The displayed unit of a value whose own unit record reads `own`, under the
+/// document's stated display units: the document's settled unit for the
+/// dimension, against a record that states another unit, or the record's own
+/// unit when no settled document statement gives one.
+fn choose_display<'a>(
+    own: &ResolvedUnit<'a>,
+    display: &DocumentDisplayUnits,
+) -> (&'a str, f64, DisplayUse) {
+    if own.dimension == PmDcUnitDimension::Dimensionless {
+        return (own.symbol, own.scale_to_internal.get(), DisplayUse::Native);
+    }
+    let Some(unit) = display.of(own.dimension) else {
+        return (own.symbol, own.scale_to_internal.get(), DisplayUse::Assumed);
+    };
+    if !unit.settled {
+        return (own.symbol, own.scale_to_internal.get(), DisplayUse::Assumed);
+    }
+    if own.states_display && own.symbol != unit.symbol {
+        return (unit.symbol, unit.scale_to_internal, DisplayUse::Conflict);
+    }
+    (unit.symbol, unit.scale_to_internal, DisplayUse::Document)
+}
+
 #[derive(Debug)]
 pub(crate) struct DesignInventory {
     pub(crate) parameters: Vec<PmDcParameter>,
@@ -91,6 +211,41 @@ pub(crate) struct DesignInventory {
     /// layout with magnitude 1 and factor 1, keyed by segment token and
     /// ordinal, with the record type.
     pub(crate) opaque_base_units: HashMap<(String, u32), [u8; 16]>,
+    /// The design records of an assembly's own `AmDc` segment.
+    pub(crate) assembly: AssemblyDesignRecords,
+    /// The display units the document states for its length and angle values.
+    pub(crate) display_units: DocumentDisplayUnits,
+}
+
+/// The design records of an assembly's own `AmDc` segment, read with the
+/// grammars of the part segment. The browser root node and the end marker are
+/// read as identities only; the feature items are parsed and join in their
+/// own pass.
+#[derive(Debug, Default)]
+pub(crate) struct AssemblyDesignRecords {
+    /// The feature labels of the segment, among them the label of the browser
+    /// root node.
+    pub(crate) labels: Vec<crate::feature::PmDcFeatureLabel>,
+    /// The work-plane records of the segment.
+    pub(crate) work_planes: Vec<crate::feature::PmDcWorkPlane>,
+    /// The work-axis records of the segment, as feature properties.
+    pub(crate) work_axes: Vec<crate::feature::PmDcFeatureProperty>,
+    /// The work-point records of the segment, as feature properties.
+    pub(crate) work_points: Vec<crate::feature::PmDcFeatureProperty>,
+    /// The browser root nodes of the segment.
+    pub(crate) roots: Vec<crate::record_identity::RecordIdentity>,
+    /// The end markers of the segment.
+    pub(crate) end_markers: Vec<crate::record_identity::RecordIdentity>,
+    /// The parameter-table nodes of the segment. Their context names the
+    /// browser root node, not a model root.
+    pub(crate) tables: Vec<scope::PmDcParameterTable>,
+    /// The face-placement records of the segment, which name the transform
+    /// record of a sketch placed on a face of a body.
+    pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
+    /// The feature items of the browser tree, parsed.
+    pub(crate) feature_items: Vec<Located<crate::assembly::features::FeatureItemPayload>>,
+    /// The feature item records seen, parsed or not.
+    pub(crate) feature_item_records: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -353,6 +508,8 @@ pub(crate) fn inventory(
         brep_segments: Vec::new(),
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
+        assembly: AssemblyDesignRecords::default(),
+        display_units: DocumentDisplayUnits::default(),
     };
     for segment in &document.segments {
         let role = match segment.kind {
@@ -369,13 +526,21 @@ pub(crate) fn inventory(
         });
     }
     for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
+        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
             continue;
         }
         let Some(version) = segment.registry.map(|join| join.version_major) else {
             continue;
         };
         if !crate::pmdc::record_version_supported(version) {
+            continue;
+        }
+        // The class-offset words of segment major versions 10 through 13 are
+        // removed from `PmDc` records only; an `AmDc` segment of those
+        // versions keeps its stored bytes and is not read.
+        if segment.kind == SegmentKind::AmDc
+            && crate::pmdc::class_offsets::stores_class_offsets(version)
+        {
             continue;
         }
         let SegmentBulkState::Framed(bulk) = &segment.bulk else {
@@ -433,7 +598,9 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc expression record",
                     )
                 })
-            } else if record.type_id == scope::PARAMETER_TABLE_TYPE {
+            } else if record.type_id == scope::PARAMETER_TABLE_TYPE
+                && segment.kind == SegmentKind::PmDc
+            {
                 scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
                     push_record(
                         ctx,
@@ -445,7 +612,8 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc parameter table record",
                     )
                 })
-            } else if record.type_id == scope::MODEL_ROOT_TYPE {
+            } else if record.type_id == scope::MODEL_ROOT_TYPE && segment.kind == SegmentKind::PmDc
+            {
                 scope::parse_model_root(ctx, record.payload, version).and_then(|value| {
                     push_record(
                         ctx,
@@ -455,6 +623,127 @@ pub(crate) fn inventory(
                         segment.pair.token.key(),
                         record.ordinal,
                         "admit Inventor PmDc model root record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::FEATURE_LABEL_TYPE
+            {
+                crate::feature::parse_label(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.labels,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc feature label record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::WORK_PLANE_TYPE
+            {
+                crate::feature::parse_work_plane(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.work_planes,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc work plane record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::WORK_AXIS_TYPE
+            {
+                crate::feature::parse_work_axis(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.work_axes,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc work axis record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::feature::WORK_POINT_TYPE
+            {
+                crate::feature::parse_work_point(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.work_points,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc work point record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc && record.type_id == ASSEMBLY_ROOT_TYPE {
+                push_identity(
+                    ctx,
+                    &mut inventory.assembly.roots,
+                    record.type_id,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor AmDc browser root record",
+                )
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == ASSEMBLY_END_MARKER_TYPE
+            {
+                push_identity(
+                    ctx,
+                    &mut inventory.assembly.end_markers,
+                    record.type_id,
+                    segment.pair.token.key(),
+                    record.ordinal,
+                    "admit Inventor AmDc end marker record",
+                )
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE
+            {
+                inventory.assembly.feature_item_records += 1;
+                crate::assembly::features::parse_feature_item(record.payload, version).and_then(
+                    |value| {
+                        push_record(
+                            ctx,
+                            &mut inventory.assembly.feature_items,
+                            value,
+                            record.type_id,
+                            segment.pair.token.key(),
+                            record.ordinal,
+                            "admit Inventor AmDc feature item record",
+                        )
+                    },
+                )
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == scope::PARAMETER_TABLE_TYPE
+            {
+                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.tables,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc parameter table node record",
+                    )
+                })
+            } else if segment.kind == SegmentKind::AmDc
+                && record.type_id == crate::sketch::FACE_PLACEMENT_TYPE
+            {
+                crate::sketch::parse_face_placement(record.payload, version).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.assembly.face_placements,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor AmDc face placement record",
                     )
                 })
             } else if record.type_id == EXPRESSION_VALUE_TYPE {
@@ -493,20 +782,18 @@ pub(crate) fn inventory(
                         "admit Inventor PmDc unit record",
                     )
                 })
-            } else if let Some((dimension, symbol, scale)) = base_unit(record.type_id) {
-                parse_base_unit(record.payload, version, dimension, symbol, scale).and_then(
-                    |value| {
-                        push_record(
-                            ctx,
-                            &mut inventory.units,
-                            value,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor PmDc unit record",
-                        )
-                    },
-                )
+            } else if let Some((dimension, scale)) = base_unit(record.type_id) {
+                parse_base_unit(record.payload, version, dimension, scale).and_then(|value| {
+                    push_record(
+                        ctx,
+                        &mut inventory.units,
+                        value,
+                        record.type_id,
+                        segment.pair.token.key(),
+                        record.ordinal,
+                        "admit Inventor PmDc unit record",
+                    )
+                })
             } else {
                 if has_unscaled_base_unit_layout(record.payload) {
                     inventory.opaque_base_units.insert(
@@ -561,8 +848,10 @@ pub(crate) struct ReadParameter {
     /// The cached number: a length in millimetres, an angle in radians, or
     /// the dimensionless value. `None` is an absent cache.
     pub(crate) number: Option<FiniteReal>,
-    /// The unit symbol the parameter's unit record declares. `None` when the
-    /// read carries no unit record. An empty symbol is the record's own.
+    /// The unit symbol the parameter displays in: the document's stated
+    /// display unit for its dimension, or its unit record's own symbol when
+    /// no settled document statement gives one. `None` when the read carries
+    /// no unit record. An empty symbol is the record's own.
     pub(crate) symbol: Option<String>,
     pub(crate) native_ref: String,
 }
@@ -597,6 +886,16 @@ pub(crate) struct ParameterProjection {
     /// recognised by record layout only, counted by type; they carry their
     /// value and no expression text.
     pub(crate) layout_assumed: BTreeMap<[u8; 16], usize>,
+    /// Projected records whose stored formula does not reproduce their stored
+    /// value; they carry that value as a literal expression.
+    pub(crate) formula_mismatches: usize,
+    /// Parameters and expression literals rendered in a display unit no
+    /// settled document statement gives, as (parameters, literal uses).
+    pub(crate) display_assumed: (usize, usize),
+    /// Parameters rendered in the document unit against a unit record that
+    /// states another display unit, as (parameters, literal uses). Expression
+    /// literals are not counted.
+    pub(crate) display_conflicts: (usize, usize),
 }
 
 /// The loss for parameter records whose root literal unit is a base-unit
@@ -628,17 +927,24 @@ pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
 
 /// Resolves the owner of every parameter table in the inventory.
 pub(crate) fn parameter_scopes(inventory: &DesignInventory) -> Result<ParameterScopes, CodecError> {
-    scope::resolve_scopes(
+    let mut scopes = scope::resolve_scopes(
         &inventory.model_roots,
         &inventory.parameter_tables,
         &inventory.brep_segments,
-    )
+    )?;
+    scope::resolve_assembly_scopes(
+        &inventory.assembly.roots,
+        &inventory.assembly.tables,
+        &mut scopes,
+    );
+    Ok(scopes)
 }
 
 pub(crate) fn project_parameters(
     ctx: &DecodeContext<'_>,
     inventory: &DesignInventory,
     scopes: &ParameterScopes,
+    display: &DocumentDisplayUnits,
     admitted_entities: &mut u64,
 ) -> Result<ParameterProjection, CodecError> {
     let expressions = unique_index(inventory.expressions.iter().map(|record| {
@@ -668,12 +974,16 @@ pub(crate) fn project_parameters(
             record,
         )
     }));
-    let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters);
+    let mut renderer = ExpressionRenderer::new(ctx, &expressions, &units, &parameters, display);
+    let mut evaluator = ExpressionEvaluator::new(ctx, &expressions, &parameters);
     let mut projected: Vec<ReadParameter> = Vec::new();
     let mut unresolved = 0usize;
     let mut bounded = 0usize;
     let mut unresolved_scopes = 0usize;
     let mut value_only = 0usize;
+    let mut formula_mismatches = 0usize;
+    let mut display_assumed_parameters = 0usize;
+    let mut display_conflict_parameters = 0usize;
     let mut layout_assumed = BTreeMap::<[u8; 16], usize>::new();
     for parameter in &inventory.parameters {
         let token = parameter.identity.segment_token.as_str();
@@ -702,6 +1012,12 @@ pub(crate) fn project_parameters(
             unresolved += 1;
             continue;
         };
+        let (symbol, scale_to_internal, display_use) = choose_display(&unit, display);
+        match display_use {
+            DisplayUse::Conflict => display_conflict_parameters += 1,
+            DisplayUse::Assumed => display_assumed_parameters += 1,
+            DisplayUse::Document | DisplayUse::Native => {}
+        }
         let opaque_unit = opaque_literal_formula(
             token,
             parameter.formula.index(),
@@ -760,7 +1076,18 @@ pub(crate) fn project_parameters(
             }
             (String::new(), Vec::new())
         } else {
-            renderer.emit(token, parameter.formula.index(), expression_length)?
+            let (text, dependencies) =
+                renderer.emit(token, parameter.formula.index(), expression_length)?;
+            match evaluator.evaluate(token, parameter.formula.index())? {
+                Some(evaluated) if !formula_reproduces(evaluated, parameter.model_value.get()) => {
+                    formula_mismatches += 1;
+                    match literal_text(parameter.model_value.get(), symbol, scale_to_internal) {
+                        Some(literal) => (literal, Vec::new()),
+                        None => (text, dependencies),
+                    }
+                }
+                _ => (text, dependencies),
+            }
         };
         projected.push(ReadParameter {
             id,
@@ -772,7 +1099,7 @@ pub(crate) fn project_parameters(
             dependencies,
             dimension: unit.dimension,
             number: Some(number),
-            symbol: Some(unit.symbol.to_owned()),
+            symbol: Some(symbol.to_owned()),
             native_ref: parameter.id(),
         });
     }
@@ -785,6 +1112,12 @@ pub(crate) fn project_parameters(
         unresolved_scopes,
         value_only,
         layout_assumed,
+        formula_mismatches,
+        display_assumed: (display_assumed_parameters, renderer.literal_assumed.get()),
+        display_conflicts: (
+            display_conflict_parameters,
+            renderer.literal_conflicts.get(),
+        ),
     })
 }
 
@@ -908,7 +1241,7 @@ fn close_parameter_graph(
     ))
 }
 
-fn parameter_id(parameter: &PmDcParameter) -> Result<ParameterId, CodecError> {
+fn parameter_id<T: RecordPayload>(parameter: &Located<T>) -> Result<ParameterId, CodecError> {
     Ok(ParameterId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "parameter"),
         parameter.identity.key()?,
@@ -919,6 +1252,23 @@ struct ResolvedUnit<'a> {
     dimension: PmDcUnitDimension,
     symbol: &'a str,
     scale_to_internal: FiniteReal,
+    /// Whether the base-unit record states a display unit rather than only
+    /// the dimension of the value.
+    states_display: bool,
+}
+
+/// Whether a base-unit record type states a display unit rather than only the
+/// dimension of the values that name it.
+fn states_display_unit(type_id: &crate::record_identity::RecordTypeId) -> bool {
+    [
+        METRE_TYPE,
+        INCH_TYPE,
+        FOOT_TYPE,
+        RADIAN_TYPE,
+        SECOND_DEGREE_TYPE,
+    ]
+    .iter()
+    .any(|stated| *type_id == crate::record_identity::RecordTypeId::from_bytes(*stated))
 }
 
 fn resolve_unit<'a>(
@@ -959,6 +1309,7 @@ fn resolve_unit<'a>(
         dimension: *dimension,
         symbol,
         scale_to_internal: *scale_to_internal,
+        states_display: states_display_unit(&base.identity.type_id),
     })
 }
 
@@ -1021,8 +1372,14 @@ struct ExpressionRenderer<'a, 'b> {
     expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
     units: &'b HashMap<(&'a str, u32), Option<&'a PmDcUnit>>,
     parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    display: &'b DocumentDisplayUnits,
     measured: HashMap<(&'a str, u32), MeasuredExpression>,
     visiting: HashSet<(&'a str, u32)>,
+    /// Literal uses rendered in the document's unit against a record that
+    /// states another.
+    literal_conflicts: std::cell::Cell<usize>,
+    /// Literal uses rendered in a unit no settled document statement gives.
+    literal_assumed: std::cell::Cell<usize>,
 }
 
 impl<'a, 'b> ExpressionRenderer<'a, 'b> {
@@ -1031,14 +1388,18 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
         expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
         units: &'b HashMap<(&'a str, u32), Option<&'a PmDcUnit>>,
         parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+        display: &'b DocumentDisplayUnits,
     ) -> Self {
         Self {
             ctx,
             expressions,
             units,
             parameters,
+            display,
             measured: HashMap::new(),
             visiting: HashSet::new(),
+            literal_conflicts: std::cell::Cell::new(0),
+            literal_assumed: std::cell::Cell::new(0),
         }
     }
 
@@ -1083,7 +1444,7 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
     ) -> Result<MeasuredExpression, CodecError> {
         Ok(match &expression.kind {
             PmDcExpressionKind::Value { .. } => MeasuredExpression::leaf(
-                value_text(token, expression, self.units).map(|text| text.len()),
+                value_text(token, expression, self.units, self.display).map(|(text, _)| text.len()),
             ),
             PmDcExpressionKind::ParameterReference { operand } => MeasuredExpression::leaf(
                 self.reference_target(token, operand.index())
@@ -1181,10 +1542,20 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
                 .and_then(|ordinal| self.expressions.get(&(token, ordinal)).copied().flatten())
                 .ok_or_else(expression_changed_after_measure)?;
             match &expression.kind {
-                PmDcExpressionKind::Value { .. } => text.push_str(
-                    &value_text(token, expression, self.units)
-                        .ok_or_else(expression_changed_after_measure)?,
-                ),
+                PmDcExpressionKind::Value { .. } => {
+                    let (literal, use_) = value_text(token, expression, self.units, self.display)
+                        .ok_or_else(expression_changed_after_measure)?;
+                    match use_ {
+                        DisplayUse::Conflict => {
+                            self.literal_conflicts.set(self.literal_conflicts.get() + 1);
+                        }
+                        DisplayUse::Assumed => {
+                            self.literal_assumed.set(self.literal_assumed.get() + 1);
+                        }
+                        DisplayUse::Document | DisplayUse::Native => {}
+                    }
+                    text.push_str(&literal);
+                }
                 PmDcExpressionKind::ParameterReference { operand } => {
                     let target = self
                         .reference_target(token, operand.index())
@@ -1240,31 +1611,204 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
     }
 }
 
+/// Evaluates expression graphs in internal units: centimetres, radians, and
+/// plain numbers. A node's unit record sets its displayed text only, so the
+/// evaluation ignores it.
+struct ExpressionEvaluator<'a, 'b> {
+    ctx: &'b DecodeContext<'b>,
+    expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
+    parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    evaluated: HashMap<(&'a str, u32), Option<f64>>,
+    visiting: HashSet<(&'a str, u32)>,
+}
+
+impl<'a, 'b> ExpressionEvaluator<'a, 'b> {
+    fn new(
+        ctx: &'b DecodeContext<'b>,
+        expressions: &'b HashMap<(&'a str, u32), Option<&'a PmDcExpression>>,
+        parameters: &'b HashMap<(&'a str, u32), Option<&'a PmDcParameter>>,
+    ) -> Self {
+        Self {
+            ctx,
+            expressions,
+            parameters,
+            evaluated: HashMap::new(),
+            visiting: HashSet::new(),
+        }
+    }
+
+    /// The value of the expression `reference` names in segment `token`, or
+    /// `None` when a node of its graph does not resolve. A resolved value may
+    /// be non-finite.
+    fn evaluate(&mut self, token: &'a str, reference: u32) -> Result<Option<f64>, CodecError> {
+        let _depth = self.ctx.enter_nested("walk Inventor expression graph")?;
+        let Some(ordinal) = reference.checked_sub(1) else {
+            return Ok(None);
+        };
+        let key = (token, ordinal);
+        if self.visiting.contains(&key) {
+            return Ok(None);
+        }
+        if let Some(value) = self.evaluated.get(&key) {
+            return Ok(*value);
+        }
+        let Some(expression) = self.expressions.get(&key).copied().flatten() else {
+            return Ok(None);
+        };
+        self.visiting.insert(key);
+        let value = self.evaluate_node(token, expression)?;
+        self.visiting.remove(&key);
+        self.evaluated.insert(key, value);
+        Ok(value)
+    }
+
+    fn evaluate_node(
+        &mut self,
+        token: &'a str,
+        expression: &'a PmDcExpression,
+    ) -> Result<Option<f64>, CodecError> {
+        let value = match &expression.kind {
+            PmDcExpressionKind::Value { value, .. } => Some(value.get()),
+            PmDcExpressionKind::ParameterReference { operand } => {
+                match operand.index().checked_sub(1) {
+                    Some(ordinal) => self
+                        .parameters
+                        .get(&(token, ordinal))
+                        .copied()
+                        .flatten()
+                        .map(|parameter| parameter.model_value.get()),
+                    None => None,
+                }
+            }
+            PmDcExpressionKind::Unary { operation, operand } => self
+                .evaluate(token, operand.index())?
+                .map(|value| match operation {
+                    PmDcUnaryOperation::Negate => -value,
+                    PmDcUnaryOperation::Parentheses => value,
+                }),
+            PmDcExpressionKind::Binary {
+                operation,
+                left,
+                right,
+            } => {
+                let left = self.evaluate(token, left.index())?;
+                let right = self.evaluate(token, right.index())?;
+                match (left, right) {
+                    (Some(left), Some(right)) => Some(match operation {
+                        PmDcBinaryOperation::Add => left + right,
+                        PmDcBinaryOperation::Subtract => left - right,
+                        PmDcBinaryOperation::Multiply => left * right,
+                        PmDcBinaryOperation::Divide => left / right,
+                        PmDcBinaryOperation::Modulo => left % right,
+                        PmDcBinaryOperation::Power => left.powf(right),
+                    }),
+                    _ => None,
+                }
+            }
+            PmDcExpressionKind::Function {
+                function,
+                arguments,
+            } => {
+                let [argument] = arguments.references() else {
+                    return Ok(None);
+                };
+                match (*function, self.evaluate(token, argument.index())?) {
+                    (1, Some(value)) => Some(value.cos()),
+                    (2, Some(value)) => Some(value.sin()),
+                    (3, Some(value)) => Some(value.tan()),
+                    _ => None,
+                }
+            }
+        };
+        Ok(value)
+    }
+}
+
+/// The relative tolerance within which a worked-out formula reproduces the
+/// stored model value.
+const FORMULA_VALUE_RELATIVE_TOLERANCE: f64 = 1e-9;
+/// The absolute floor in internal units for a stored value at zero.
+const FORMULA_VALUE_ABSOLUTE_FLOOR: f64 = 1e-12;
+
+/// Whether an evaluated formula reproduces the stored model value: within
+/// [`FORMULA_VALUE_RELATIVE_TOLERANCE`] relative, with an absolute floor of
+/// [`FORMULA_VALUE_ABSOLUTE_FLOOR`] in internal units for a stored value at
+/// zero.
+fn formula_reproduces(evaluated: f64, stored: f64) -> bool {
+    evaluated.is_finite() && {
+        let difference = (evaluated - stored).abs();
+        difference <= FORMULA_VALUE_RELATIVE_TOLERANCE * stored.abs()
+            || difference <= FORMULA_VALUE_ABSOLUTE_FLOOR
+    }
+}
+
 /// The text of a value expression, or `None` when its unit or its value in
-/// that unit does not resolve.
+/// that unit does not resolve. With the text, how its displayed unit was
+/// chosen.
 fn value_text(
     token: &str,
     expression: &PmDcExpression,
     units: &HashMap<(&str, u32), Option<&PmDcUnit>>,
-) -> Option<String> {
+    display: &DocumentDisplayUnits,
+) -> Option<(String, DisplayUse)> {
     let PmDcExpressionKind::Value { value, .. } = &expression.kind else {
         return None;
     };
     let unit = resolve_unit(token, expression.unit.index(), units)?;
-    if unit.scale_to_internal.get() == 0.0 {
-        return None;
+    let (symbol, scale_to_internal, use_) = literal_display(&unit, display);
+    literal_text(value.get(), symbol, scale_to_internal).map(|text| (text, use_))
+}
+
+/// The displayed unit of one value literal.
+///
+/// A unit record that states a display unit names the literal's unit. The
+/// document unit applies only when the record does not state one.
+fn literal_display<'a>(
+    own: &ResolvedUnit<'a>,
+    display: &DocumentDisplayUnits,
+) -> (&'a str, f64, DisplayUse) {
+    if own.states_display {
+        return (
+            own.symbol,
+            own.scale_to_internal.get(),
+            DisplayUse::Document,
+        );
     }
-    let scalar = FiniteReal::new(value.get() / unit.scale_to_internal.get())?;
-    let mut text = if scalar.get() == 0.0 {
-        "0".to_owned()
-    } else {
-        scalar.get().to_string()
-    };
-    if !unit.symbol.is_empty() {
+    choose_display(own, display)
+}
+
+/// The text of an internal value as a literal in the unit `symbol` names at
+/// `scale_to_internal` internal units per displayed unit.
+fn literal_text(value: f64, symbol: &str, scale_to_internal: f64) -> Option<String> {
+    let mut text = displayed_value(value, scale_to_internal)?;
+    if !symbol.is_empty() {
         text.push(' ');
-        text.push_str(unit.symbol);
+        text.push_str(symbol);
     }
     Some(text)
+}
+
+/// The decimal counts a displayed value tries before it falls back to the
+/// shortest decimal of its quotient.
+// resource-cap: MAX_DISPLAYED_DECIMALS = N
+const MAX_DISPLAYED_DECIMALS: usize = 15;
+
+/// The value in its display unit at the shortest decimal count that converts
+/// back to `value` under `scale`. A value without such a count keeps its
+/// shortest decimal.
+fn displayed_value(value: f64, scale: f64) -> Option<String> {
+    let scalar = FiniteReal::new(value / scale)?;
+    if scalar.get() == 0.0 {
+        return Some("0".to_owned());
+    }
+    let shown = scalar.get();
+    let shortest = (0..=MAX_DISPLAYED_DECIMALS)
+        .map(|decimals| format!("{shown:.decimals$}"))
+        .find(|text| {
+            text.parse::<f64>()
+                .is_ok_and(|parsed| parsed * scale == value)
+        });
+    Some(shortest.unwrap_or_else(|| shown.to_string()))
 }
 
 const fn binary_symbol(operation: PmDcBinaryOperation) -> &'static str {
@@ -1476,8 +2020,7 @@ fn parse_base_unit(
     source: View<'_>,
     version: u8,
     dimension: PmDcUnitDimension,
-    symbol: &str,
-    scale_to_internal: f64,
+    scale: BaseUnitScale,
 ) -> Result<PmDcUnitPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("base-unit header value")?;
@@ -1485,6 +2028,15 @@ fn parse_base_unit(
     let magnitude = cursor.f64("base-unit magnitude")?;
     let factor = cursor.f64("base-unit factor")?;
     cursor.finish("base unit")?;
+    let (symbol, scale_to_internal) = match scale {
+        BaseUnitScale::TypeId(symbol, scale) => (symbol, scale),
+        BaseUnitScale::Magnitude => metre_unit(magnitude.get()).ok_or_else(|| {
+            CodecError::Malformed(format!(
+                "Inventor PmDc metre base unit states magnitude {}",
+                magnitude.get()
+            ))
+        })?,
+    };
     Ok(PmDcUnitPayload {
         save_version_major: version,
         header_value,
@@ -1501,27 +2053,52 @@ fn parse_base_unit(
     })
 }
 
-fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, &'static str, f64)> {
+/// Where a base-unit record states the internal value of one displayed unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BaseUnitScale {
+    /// The record type states the symbol and the scale.
+    TypeId(&'static str, f64),
+    /// The record's `magnitude` states its size in metres.
+    Magnitude,
+}
+
+fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
     match type_id {
-        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, "mm", 0.1)),
-        METRE_TYPE => Some((PmDcUnitDimension::Length, "m", 100.0)),
-        INCH_TYPE => Some((PmDcUnitDimension::Length, "in", 2.54)),
-        FOOT_TYPE => Some((PmDcUnitDimension::Length, "ft", 30.48)),
-        RADIAN_TYPE => Some((PmDcUnitDimension::Angle, "rad", 1.0)),
-        DEGREE_TYPE => Some((
-            PmDcUnitDimension::Angle,
-            "deg",
-            std::f64::consts::PI / 180.0,
+        MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
+        METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
+        INCH_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("in", 2.54))),
+        FOOT_TYPE => Some((
+            PmDcUnitDimension::Length,
+            BaseUnitScale::TypeId("ft", 30.48),
         )),
-        GRAD_TYPE => Some((
+        RADIAN_TYPE => Some((PmDcUnitDimension::Angle, BaseUnitScale::TypeId("rad", 1.0))),
+        DEGREE_TYPE | SECOND_DEGREE_TYPE => Some((
             PmDcUnitDimension::Angle,
-            "grad",
-            std::f64::consts::PI / 200.0,
+            BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0),
         )),
-        DIMENSIONLESS_TYPE => Some((PmDcUnitDimension::Dimensionless, "", 1.0)),
-        UNITLESS_TYPE => Some((PmDcUnitDimension::Dimensionless, "ul", 1.0)),
+        DIMENSIONLESS_TYPE => Some((
+            PmDcUnitDimension::Dimensionless,
+            BaseUnitScale::TypeId("", 1.0),
+        )),
+        UNITLESS_TYPE => Some((
+            PmDcUnitDimension::Dimensionless,
+            BaseUnitScale::TypeId("ul", 1.0),
+        )),
         _ => None,
     }
+}
+
+/// How near a metre magnitude must come to a display unit's size in metres to
+/// name that unit.
+const METRE_MAGNITUDE_TOLERANCE: f64 = 1e-9;
+
+/// The symbol and internal value of one displayed unit of a metre base-unit
+/// record, from the magnitude that states the unit in metres.
+fn metre_unit(magnitude: f64) -> Option<(&'static str, f64)> {
+    [(0.001, "mm", 0.1), (0.01, "cm", 1.0), (1.0, "m", 100.0)]
+        .into_iter()
+        .find(|(metres, _, _)| (magnitude / metres - 1.0).abs() < METRE_MAGNITUDE_TOLERANCE)
+        .map(|(_, symbol, scale)| (symbol, scale))
 }
 
 /// The text that opens a unary node; `)` closes it.
@@ -1613,6 +2190,18 @@ impl RecordPayload for PmDcUnitPayload {
 /// `PmBRepSegment`, and the parameter table that model root owns.
 #[cfg(test)]
 pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(DIMENSIONLESS_TYPE, 1.0, 1.0)
+}
+
+/// The [`ratio_parameter_records`] records for a parameter named `ratio` whose
+/// literal, nominal, and model value is `number`, and whose base-unit record
+/// of type `base_type` carries `magnitude`.
+#[cfg(test)]
+pub(crate) fn value_parameter_records(
+    base_type: [u8; 16],
+    magnitude: f64,
+    number: f64,
+) -> [([u8; 16], Vec<u8>); 6] {
     use crate::test_support::test_fixtures::{push_u16, push_u32, push_utf16};
 
     let header = |bytes: &mut Vec<u8>| {
@@ -1621,7 +2210,7 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     };
     let mut base = Vec::new();
     header(&mut base);
-    base.extend_from_slice(&1.0_f64.to_le_bytes());
+    base.extend_from_slice(&magnitude.to_le_bytes());
     base.extend_from_slice(&1.0_f64.to_le_bytes());
 
     let mut unit = Vec::new();
@@ -1646,7 +2235,7 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     let mut literal = Vec::new();
     header(&mut literal);
     push_u32(&mut literal, 2);
-    literal.extend_from_slice(&1.0_f64.to_le_bytes());
+    literal.extend_from_slice(&number.to_le_bytes());
     push_u16(&mut literal, 0);
     push_u32(&mut literal, 0);
 
@@ -1662,8 +2251,8 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     for value in [0, 2, 3] {
         push_u32(&mut parameter, value);
     }
-    parameter.extend_from_slice(&1.0_f64.to_le_bytes());
-    parameter.extend_from_slice(&1.0_f64.to_le_bytes());
+    parameter.extend_from_slice(&number.to_le_bytes());
+    parameter.extend_from_slice(&number.to_le_bytes());
     push_u16(&mut parameter, 0);
     parameter.extend_from_slice(&(-1_i16).to_le_bytes());
 
@@ -1705,7 +2294,7 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     push_u32(&mut table, parameter_reference);
 
     [
-        (DIMENSIONLESS_TYPE, base),
+        (base_type, base),
         (UNIT_TYPE, unit),
         (EXPRESSION_VALUE_TYPE, literal),
         (PARAMETER_FULL_TYPE, parameter),
@@ -1714,18 +2303,40 @@ pub(crate) fn ratio_parameter_records() -> [([u8; 16], Vec<u8>); 6] {
     ]
 }
 
+/// The [`ratio_parameter_records`] records for a parameter whose base unit is
+/// the metre type stating `magnitude` metres and whose value is `number`.
+#[cfg(test)]
+pub(crate) fn metre_parameter_records(magnitude: f64, number: f64) -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(METRE_TYPE, magnitude, number)
+}
+
+/// The [`ratio_parameter_records`] records for a parameter whose base unit is
+/// the millimetre and whose value is `number` centimetres.
+#[cfg(test)]
+pub(crate) fn millimetre_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(MILLIMETRE_TYPE, 1.0, number)
+}
+
+/// The [`ratio_parameter_records`] records for a parameter whose base unit is
+/// the degree and whose value is `number` radians.
+#[cfg(test)]
+pub(crate) fn degree_parameter_records(number: f64) -> [([u8; 16], Vec<u8>); 6] {
+    value_parameter_records(DEGREE_TYPE, 1.0, number)
+}
+
 #[cfg(test)]
 mod tests {
     use super::ParameterValue;
     use super::{
-        base_unit, bounded_expression_loss, close_parameter_graph, inventory,
+        base_unit, bounded_expression_loss, close_parameter_graph, inventory, metre_unit,
         parse_binary_expression, parse_function_expression, parse_parameter,
         parse_unary_expression, parse_unit_definition, parse_value_expression, project_parameters,
-        DesignInventory, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
-        PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation,
-        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, DIMENSIONLESS_TYPE,
+        ratio_parameter_records, scope, BaseUnitScale, DesignInventory, DocumentDisplayUnits,
+        ExpressionRenderer, ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind,
+        PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation, PmDcUnitDimension,
+        PmDcUnitKind, PmDcUnitPayload, ReadParameter, DEGREE_TYPE, DIMENSIONLESS_TYPE,
         EXPRESSION_ADD_TYPE, EXPRESSION_NEGATE_TYPE, EXPRESSION_REFERENCE_TYPE,
-        EXPRESSION_VALUE_TYPE, GRAD_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE,
+        EXPRESSION_VALUE_TYPE, MAX_EXPRESSION_TEXT_BYTES, PARAMETER_FULL_TYPE, SECOND_DEGREE_TYPE,
         UNIT_TYPE,
     };
     use crate::container::InventorContainer;
@@ -1733,7 +2344,10 @@ mod tests {
     use crate::pmdc::{PmDcContentHeader, PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
     use crate::rse::{RecordFrameState, SegmentBulkState, SegmentKind};
-    use crate::test_support::test_fixtures::primary_envelope_fixture;
+    use crate::test_support::test_fixtures::{
+        acis_sphere_kernel_stream, primary_envelope_fixture_with,
+        primary_envelope_fixture_with_design_version, EnvelopeDeclarations,
+    };
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::serde_erase::json;
@@ -1765,7 +2379,23 @@ mod tests {
         payload: &[u8],
         policy: DecodePolicy,
     ) -> Result<DesignInventory, CodecError> {
-        let bytes = primary_envelope_fixture();
+        inventory_with_record_in_segment(
+            SegmentKind::PmDc,
+            type_id,
+            payload,
+            policy,
+            EnvelopeDeclarations::default(),
+        )
+    }
+
+    fn inventory_with_record_in_segment(
+        kind: SegmentKind,
+        type_id: [u8; 16],
+        payload: &[u8],
+        policy: DecodePolicy,
+        declarations: EnvelopeDeclarations,
+    ) -> Result<DesignInventory, CodecError> {
+        let bytes = primary_envelope_fixture_with(declarations);
         let payload = payload.to_vec();
         let arena = DecodeArena::new();
         let (setup_ctx, source) =
@@ -1773,7 +2403,7 @@ mod tests {
                 .expect("envelope view");
         let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
         let segment = &mut container.rse.segments[0];
-        segment.kind = SegmentKind::PmDc;
+        segment.kind = kind;
         let SegmentBulkState::Framed(bulk) = &mut segment.bulk else {
             panic!("framed bulk fixture");
         };
@@ -1796,6 +2426,120 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn amdc_parameter_record_is_admitted() {
+        let payload = [0_u8; 58];
+        let admitted = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            PARAMETER_FULL_TYPE,
+            &payload,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly parameter is admitted");
+        assert_eq!(admitted.parameters.len(), 1);
+        assert!(admitted.issues.is_empty());
+    }
+
+    #[test]
+    fn amdc_segment_reads_at_its_registry_major() {
+        let bytes = primary_envelope_fixture_with_design_version(
+            &acis_sphere_kernel_stream(21_800),
+            &[(PARAMETER_FULL_TYPE, vec![0_u8; 58])],
+            15,
+        );
+        let arena = DecodeArena::new();
+        let (setup_ctx, source) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                .expect("envelope view");
+        let mut container = InventorContainer::open(&setup_ctx, source).expect("framed envelope");
+        let segment = container
+            .rse
+            .segments
+            .iter_mut()
+            .find(|segment| segment.kind == SegmentKind::PmDc)
+            .expect("design segment");
+        segment.kind = SegmentKind::AmDc;
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+            .expect("input view");
+        let admitted = inventory(&ctx, &container.rse).expect("inventory");
+        assert_eq!(admitted.parameters.len(), 1);
+        assert!(admitted.issues.is_empty());
+    }
+
+    #[test]
+    fn amdc_segment_reads_its_table_nodes_and_no_model_root() {
+        let records = ratio_parameter_records();
+        let table = &records[5];
+        assert_eq!(table.0, scope::PARAMETER_TABLE_TYPE);
+        let root = &records[4];
+        assert_eq!(root.0, scope::MODEL_ROOT_TYPE);
+        let amdc = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            table.0,
+            &table.1,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly segment reads its table node");
+        assert_eq!(amdc.assembly.tables.len(), 1);
+        assert!(amdc.parameter_tables.is_empty());
+        assert!(amdc.model_roots.is_empty());
+        assert!(amdc.issues.is_empty());
+        let amdc = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            root.0,
+            &root.1,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly segment skips the model-root record");
+        assert!(amdc.assembly.tables.is_empty());
+        assert!(amdc.assembly.roots.is_empty());
+        assert!(amdc.parameter_tables.is_empty());
+        assert!(amdc.model_roots.is_empty());
+        assert!(amdc.issues.is_empty());
+        let pmdc = inventory_with_record_in_segment(
+            SegmentKind::PmDc,
+            table.0,
+            &table.1,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("part segment reads the record");
+        assert!(!pmdc.parameter_tables.is_empty());
+        assert!(pmdc.assembly.tables.is_empty());
+        assert!(pmdc.issues.is_empty());
+    }
+
+    #[test]
+    fn amdc_face_placement_record_is_admitted_and_pmdc_skips_it() {
+        // The version-18 content header (22 bytes) and one transform reference.
+        let mut payload = vec![0_u8; 22];
+        payload.extend_from_slice(&7u32.to_le_bytes());
+        let amdc = inventory_with_record_in_segment(
+            SegmentKind::AmDc,
+            crate::sketch::FACE_PLACEMENT_TYPE,
+            &payload,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("assembly segment reads the face placement");
+        assert_eq!(amdc.assembly.face_placements.len(), 1);
+        assert_eq!(amdc.assembly.face_placements[0].transform.index(), 7);
+        assert!(amdc.issues.is_empty());
+        let pmdc = inventory_with_record_in_segment(
+            SegmentKind::PmDc,
+            crate::sketch::FACE_PLACEMENT_TYPE,
+            &payload,
+            DecodePolicy::service(),
+            EnvelopeDeclarations::default(),
+        )
+        .expect("part segment keeps the face placement native");
+        assert!(pmdc.assembly.face_placements.is_empty());
+        assert!(pmdc.issues.is_empty());
     }
 
     #[test]
@@ -1900,20 +2644,53 @@ mod tests {
     }
 
     #[test]
-    fn grad_units_use_a_four_hundredth_turn_and_the_grad_symbol() {
-        let (dimension, symbol, scale) = base_unit(GRAD_TYPE).expect("grad unit is supported");
-        assert_eq!(dimension, PmDcUnitDimension::Angle);
-        assert_eq!(symbol, "grad");
-        assert_eq!(scale, std::f64::consts::PI / 200.0);
+    fn both_degree_types_are_the_degree() {
+        for type_id in [DEGREE_TYPE, SECOND_DEGREE_TYPE] {
+            assert_eq!(
+                base_unit(type_id),
+                Some((
+                    PmDcUnitDimension::Angle,
+                    BaseUnitScale::TypeId("deg", std::f64::consts::PI / 180.0)
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn metre_base_units_take_their_unit_from_the_stated_magnitude() {
+        assert_eq!(metre_unit(0.001), Some(("mm", 0.1)));
+        assert_eq!(metre_unit(0.01), Some(("cm", 1.0)));
+        assert_eq!(metre_unit(1.0), Some(("m", 100.0)));
+        assert_eq!(metre_unit(0.0254), None);
+        assert_eq!(metre_unit(f64::NAN), None);
     }
 
     #[test]
     fn unitless_units_are_dimensionless_with_the_ul_symbol() {
-        let (dimension, symbol, scale) =
-            base_unit(super::UNITLESS_TYPE).expect("unitless unit is supported");
-        assert_eq!(dimension, PmDcUnitDimension::Dimensionless);
-        assert_eq!(symbol, "ul");
-        assert_eq!(scale, 1.0);
+        assert_eq!(
+            base_unit(super::UNITLESS_TYPE),
+            Some((
+                PmDcUnitDimension::Dimensionless,
+                BaseUnitScale::TypeId("ul", 1.0)
+            ))
+        );
+    }
+
+    #[test]
+    fn displayed_value_states_the_shortest_decimal_that_converts_back() {
+        assert_eq!(
+            super::displayed_value(std::f64::consts::FRAC_PI_2, std::f64::consts::PI / 180.0)
+                .as_deref(),
+            Some("90")
+        );
+        assert_eq!(
+            super::displayed_value(0.000_508, 2.54).as_deref(),
+            Some("0.0002")
+        );
+        assert_eq!(super::displayed_value(0.5, 0.1).as_deref(), Some("5"));
+        assert_eq!(super::displayed_value(0.0, 0.1).as_deref(), Some("0"));
+        let third = super::displayed_value(1.0 / 3.0, 1.0).expect("text");
+        assert_eq!(third.parse::<f64>(), Ok(1.0 / 3.0));
     }
 
     #[test]
@@ -1958,7 +2735,9 @@ mod tests {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("empty fixture view");
-        let mut renderer = ExpressionRenderer::new(&ctx, &expressions, &units, &parameters);
+        let display = DocumentDisplayUnits::default();
+        let mut renderer =
+            ExpressionRenderer::new(&ctx, &expressions, &units, &parameters, &display);
         assert_eq!(
             renderer
                 .shape(token.as_str(), 1)
@@ -2044,7 +2823,7 @@ mod tests {
         let (ctx, source) =
             DecodeContext::from_root_bytes(&parameter, &arena, &DecodePolicy::default())
                 .expect("parameter view");
-        for version in [10, 13] {
+        for version in [10, 12, 13] {
             let parsed = parse_parameter(&ctx, source, version).expect("older parameter parses");
             assert_eq!(parsed.name, "d0");
             assert_eq!(parsed.name_value, 0);
@@ -2063,7 +2842,7 @@ mod tests {
         let (_, source) =
             DecodeContext::from_root_bytes(&literal, &arena, &DecodePolicy::default())
                 .expect("literal view");
-        for version in [10, 13] {
+        for version in [10, 12, 13] {
             let parsed = parse_value_expression(source, version).expect("older literal parses");
             assert!(matches!(
                 parsed.kind,
@@ -2302,14 +3081,22 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
+            display_units: DocumentDisplayUnits::default(),
         };
         let scopes = document_scopes(&[("width", 3), ("height", 5)]);
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("empty fixture view");
         let mut admitted_entities = 0;
-        let projection = project_parameters(&ctx, &inventory, &scopes, &mut admitted_entities)
-            .expect("parameter projection");
+        let projection = project_parameters(
+            &ctx,
+            &inventory,
+            &scopes,
+            &DocumentDisplayUnits::default(),
+            &mut admitted_entities,
+        )
+        .expect("parameter projection");
         assert_eq!(
             (
                 projection.unresolved,
@@ -2424,6 +3211,8 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
+            display_units: DocumentDisplayUnits::default(),
         }
     }
 
@@ -2472,6 +3261,7 @@ mod tests {
             &ctx,
             inventory,
             &document_scopes(&[("ratio", 3)]),
+            &DocumentDisplayUnits::default(),
             &mut admitted_entities,
         )
         .expect("fixture projects")
@@ -2620,6 +3410,7 @@ mod tests {
             &ctx,
             &inventory,
             &document_scopes(&[("ratio", 3)]),
+            &DocumentDisplayUnits::default(),
             &mut admitted_entities,
         )
         .map(|projection| projection.reads)
@@ -2806,7 +3597,9 @@ mod tests {
         let units = HashMap::new();
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy)?;
-        let mut renderer = ExpressionRenderer::new(&ctx, &expressions, &units, &parameters);
+        let display = DocumentDisplayUnits::default();
+        let mut renderer =
+            ExpressionRenderer::new(&ctx, &expressions, &units, &parameters, &display);
         match renderer.shape(token.as_str(), root)? {
             ExpressionShape::Text(length) => renderer.emit(token.as_str(), root, length).map(Some),
             ExpressionShape::Open | ExpressionShape::Bounded => Ok(None),
@@ -3010,12 +3803,88 @@ mod tests {
         reference(3 + index, false)
     }
 
+    /// The value each expression of `kinds` works out to in internal units,
+    /// evaluated like the decoder's evaluator; `None` where a node does not
+    /// resolve. Expression `n` sits at record ordinal `n + 2`.
+    fn expression_values(kinds: &[PmDcExpressionKind]) -> Vec<Option<f64>> {
+        fn resolve(
+            kinds: &[PmDcExpressionKind],
+            reference: u32,
+            values: &mut [Option<f64>],
+            done: &mut [bool],
+        ) -> Option<f64> {
+            let index = usize::try_from(reference.checked_sub(3)?).ok()?;
+            if done[index] {
+                return values[index];
+            }
+            done[index] = true;
+            let value = match &kinds[index] {
+                PmDcExpressionKind::Value { value, .. } => Some(value.get()),
+                PmDcExpressionKind::ParameterReference { .. } => None,
+                PmDcExpressionKind::Unary { operation, operand } => {
+                    resolve(kinds, operand.index(), values, done).map(|value| match operation {
+                        PmDcUnaryOperation::Negate => -value,
+                        PmDcUnaryOperation::Parentheses => value,
+                    })
+                }
+                PmDcExpressionKind::Binary {
+                    operation,
+                    left,
+                    right,
+                } => match (
+                    resolve(kinds, left.index(), values, done),
+                    resolve(kinds, right.index(), values, done),
+                ) {
+                    (Some(left), Some(right)) => Some(match operation {
+                        PmDcBinaryOperation::Add => left + right,
+                        PmDcBinaryOperation::Subtract => left - right,
+                        PmDcBinaryOperation::Multiply => left * right,
+                        PmDcBinaryOperation::Divide => left / right,
+                        PmDcBinaryOperation::Modulo => left % right,
+                        PmDcBinaryOperation::Power => left.powf(right),
+                    }),
+                    _ => None,
+                },
+                PmDcExpressionKind::Function {
+                    function,
+                    arguments,
+                } => {
+                    let [argument] = arguments.references() else {
+                        return None;
+                    };
+                    match (*function, resolve(kinds, argument.index(), values, done)) {
+                        (1, Some(value)) => Some(value.cos()),
+                        (2, Some(value)) => Some(value.sin()),
+                        (3, Some(value)) => Some(value.tan()),
+                        _ => None,
+                    }
+                }
+            };
+            values[index] = value;
+            value
+        }
+        let mut values = vec![None; kinds.len()];
+        let mut done = vec![false; kinds.len()];
+        for index in 0..kinds.len() {
+            resolve(
+                kinds,
+                u32::try_from(index + 3).expect("small fixture"),
+                &mut values,
+                &mut done,
+            );
+        }
+        values
+    }
+
     /// One segment with a symbol-free dimensionless unit, `kinds` as its
-    /// expressions, and one parameter per formula reference.
+    /// expressions, and one parameter per formula reference. Each parameter's
+    /// stored value is the value its formula works out to, so the formula is
+    /// kept.
     fn formula_inventory(
         kinds: Vec<PmDcExpressionKind>,
         formulas: &[PmDcReference],
     ) -> DesignInventory {
+        let values = expression_values(&kinds);
         let token = cadmpeg_ir::identity_key!("segment");
         let type_id = || crate::record_identity::RecordTypeId::from_bytes([0; 16]);
         let base = Located::new(
@@ -3079,6 +3948,15 @@ mod tests {
             .iter()
             .zip(0..)
             .map(|(formula, index)| {
+                let stored = formula
+                    .index()
+                    .checked_sub(3)
+                    .and_then(|node| usize::try_from(node).ok())
+                    .and_then(|node| values.get(node))
+                    .copied()
+                    .flatten()
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(1.0);
                 Located::new(
                     PmDcParameterPayload {
                         save_version_major: 22,
@@ -3096,8 +3974,8 @@ mod tests {
                         name_value: 0,
                         unit: reference(2, false),
                         formula: *formula,
-                        nominal_value: real(1.0),
-                        model_value: real(1.0),
+                        nominal_value: real(stored),
+                        model_value: real(stored),
                         tolerance: 0,
                         terminal_value: -1,
                     },
@@ -3116,6 +3994,8 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
+            assembly: crate::design::AssemblyDesignRecords::default(),
+            display_units: DocumentDisplayUnits::default(),
         }
     }
 
@@ -3142,7 +4022,13 @@ mod tests {
             .iter()
             .map(|parameter| (parameter.name.as_str(), parameter.identity.record_ordinal))
             .collect::<Vec<_>>();
-        project_parameters(&ctx, inventory, &document_scopes(&named), &mut 0)
+        project_parameters(
+            &ctx,
+            inventory,
+            &document_scopes(&named),
+            &DocumentDisplayUnits::default(),
+            &mut 0,
+        )
     }
 
     #[test]
@@ -3234,5 +4120,174 @@ mod tests {
         ));
     }
 
+    /// One parameter whose formula is `formula` over `kinds`, with the stored
+    /// value `stored` whatever the formula works out to.
+    fn stored_formula_inventory(
+        kinds: Vec<PmDcExpressionKind>,
+        formula: PmDcReference,
+        stored: f64,
+    ) -> DesignInventory {
+        let mut inventory = formula_inventory(kinds, &[formula]);
+        inventory.parameters[0].edit(|parameter| {
+            parameter.nominal_value = real(stored);
+            parameter.model_value = real(stored);
+        });
+        inventory
+    }
+
+    fn leaf(value: f64) -> PmDcExpressionKind {
+        PmDcExpressionKind::Value {
+            value: real(value),
+            value_type: 0,
+            state: 0,
+        }
+    }
+
+    #[test]
+    fn each_binary_operator_reproduces_its_value() {
+        for (operation, expected) in [
+            (PmDcBinaryOperation::Add, 9.0),
+            (PmDcBinaryOperation::Subtract, 3.0),
+            (PmDcBinaryOperation::Multiply, 18.0),
+            (PmDcBinaryOperation::Divide, 2.0),
+            (PmDcBinaryOperation::Modulo, 0.0),
+            (PmDcBinaryOperation::Power, 216.0),
+        ] {
+            let kinds = vec![
+                leaf(6.0),
+                leaf(3.0),
+                PmDcExpressionKind::Binary {
+                    operation,
+                    left: formula_node(0),
+                    right: formula_node(1),
+                },
+            ];
+            let inventory = stored_formula_inventory(kinds, formula_node(2), expected);
+            let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+            assert_eq!(projection.formula_mismatches, 0, "{operation:?}");
+            assert_eq!(projection.reads.len(), 1, "{operation:?}");
+        }
+    }
+
+    #[test]
+    fn each_unary_operator_and_function_reproduces_its_value() {
+        for (operation, expected) in [
+            (PmDcUnaryOperation::Negate, -6.0),
+            (PmDcUnaryOperation::Parentheses, 6.0),
+        ] {
+            let kinds = vec![
+                leaf(6.0),
+                PmDcExpressionKind::Unary {
+                    operation,
+                    operand: formula_node(0),
+                },
+            ];
+            let inventory = stored_formula_inventory(kinds, formula_node(1), expected);
+            let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+            assert_eq!(projection.formula_mismatches, 0, "{operation:?}");
+            assert_eq!(projection.reads.len(), 1, "{operation:?}");
+        }
+        let angle = std::f64::consts::PI / 3.0;
+        for (function, expected) in [
+            (1_u32, angle.cos()),
+            (2_u32, angle.sin()),
+            (3_u32, angle.tan()),
+        ] {
+            let kinds = vec![
+                leaf(angle),
+                PmDcExpressionKind::Function {
+                    function,
+                    arguments: crate::test_support::sheet_metal::list(&[3]),
+                },
+            ];
+            let inventory = stored_formula_inventory(kinds, formula_node(1), expected);
+            let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+            assert_eq!(projection.formula_mismatches, 0, "function {function}");
+            assert_eq!(projection.reads.len(), 1, "function {function}");
+        }
+    }
+
+    #[test]
+    fn a_parameter_reference_reproduces_its_target_value() {
+        let mut inventory = formula_inventory(
+            vec![
+                leaf(6.0),
+                PmDcExpressionKind::ParameterReference {
+                    operand: reference(5, true),
+                },
+            ],
+            &[formula_node(0), formula_node(1)],
+        );
+        // The second parameter's formula names the first parameter, whose
+        // record ordinal is 4 (one-based reference 5).
+        inventory.parameters[1].edit(|parameter| {
+            parameter.nominal_value = real(6.0);
+            parameter.model_value = real(6.0);
+        });
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 0);
+        assert_eq!(projection.reads.len(), 2);
+        assert_eq!(projection.reads[1].expression, "p0");
+        assert_eq!(
+            projection.reads[1].dependencies.as_slice(),
+            vec![projection.reads[0].id.clone()]
+        );
+    }
+
+    #[test]
+    fn a_formula_that_fails_to_reproduce_becomes_the_stored_literal() {
+        let kinds = vec![
+            leaf(6.0),
+            leaf(3.0),
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Add,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+        let inventory = stored_formula_inventory(kinds, formula_node(2), 4.0);
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 1);
+        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads[0].expression, "4");
+        assert!(projection.reads[0].dependencies.is_empty());
+        assert_eq!(projection.reads[0].number, Some(real(4.0)));
+    }
+
+    #[test]
+    fn a_non_finite_evaluation_becomes_the_stored_literal() {
+        let kinds = vec![
+            leaf(1.0),
+            leaf(0.0),
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Divide,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+        let inventory = stored_formula_inventory(kinds, formula_node(2), 2.0);
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 1);
+        assert_eq!(projection.reads[0].expression, "2");
+    }
+
+    #[test]
+    fn a_stored_value_at_zero_admits_an_evaluated_zero() {
+        let kinds = vec![
+            leaf(6.0),
+            leaf(6.0),
+            PmDcExpressionKind::Binary {
+                operation: PmDcBinaryOperation::Subtract,
+                left: formula_node(0),
+                right: formula_node(1),
+            },
+        ];
+        let inventory = stored_formula_inventory(kinds, formula_node(2), 0.0);
+        let projection = project(&DecodePolicy::service(), &inventory).expect("projection");
+        assert_eq!(projection.formula_mismatches, 0);
+        assert_eq!(projection.reads[0].expression, "(6) - (6)");
+    }
+
+    mod display_units;
     mod serialization;
 }

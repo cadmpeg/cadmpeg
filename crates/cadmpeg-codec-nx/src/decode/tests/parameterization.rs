@@ -1734,7 +1734,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
         dependent.id = dependent_id.clone();
         dependent.edit_definition(|definition| {
             let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             edit::replace(context, |previous| {
                 let mut sides = previous.sides().clone();
@@ -1762,7 +1762,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
             ir.geometry.procedural_curves.insert(0, dependent);
             ir.geometry.procedural_curves[1].edit_definition(|definition| {
                 let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
-                    unreachable!()
+                    panic!("unexpected branch")
                 };
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
@@ -1826,7 +1826,7 @@ fn support_uv_completion_closes_blend_spine_dependencies_to_a_fixed_point() {
         let ProceduralCurveDefinition::Intersection { context, .. } =
             &result.ir().geometry.procedural_curves[0].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert!(context.sides()[0].pcurve.is_some());
     });

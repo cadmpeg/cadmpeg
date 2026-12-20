@@ -2,9 +2,11 @@
 //! The nodes of the model history, in the form their records state them.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::units::FinitePoint3;
 
+use super::history::WorkGeometryHolder;
 use super::operation::{Operation, Operations};
 use super::PmDcFeatureLabel;
 use crate::record_identity::RecordIdentity;
@@ -28,6 +30,14 @@ pub(crate) struct Node {
     pub(crate) below_end: bool,
     /// The node belongs to the flat pattern, not to the folded model.
     pub(crate) flat_pattern: bool,
+    /// The folder that holds a work-geometry node.
+    pub(crate) holder: WorkGeometryHolder,
+    /// The datum features this work item's label lists as the work geometry
+    /// it is built from. Empty for every other node.
+    pub(crate) inputs: Vec<FeatureId>,
+    /// The shown state of a work-plane, work-axis, or work-point record,
+    /// from its content-header flag. `None` for every other node.
+    pub(crate) shown: Option<bool>,
     pub(crate) kind: NodeKind,
 }
 
@@ -39,6 +49,12 @@ pub(crate) enum NodeKind {
     Sketch,
     /// A browser work plane. `None` when the stored axes are not orthonormal.
     WorkPlane(Option<PlaneValue>),
+    /// A browser work axis. `None` when the stored span admits no direction.
+    WorkAxis(Option<AxisValue>),
+    /// A browser work point. `None` when the stored origin is not finite.
+    WorkPoint(Option<FinitePoint3>),
+    /// A user coordinate system. `None` when its stored axes admit no frame.
+    WorkFrame(Option<FrameValue>),
     /// The flat-pattern model of a sheet-metal part.
     FlatPattern,
 }
@@ -52,6 +68,11 @@ impl Node {
         label: Option<&PmDcFeatureLabel>,
         kind: NodeKind,
     ) -> Result<Self, CodecError> {
+        let shown = matches!(
+            &kind,
+            NodeKind::WorkPlane(_) | NodeKind::WorkAxis(_) | NodeKind::WorkPoint(_)
+        )
+        .then(|| flags & super::history::SHOWN_FLAG != 0);
         Ok(Self {
             id: super::history_feature_id(identity)?,
             record,
@@ -61,6 +82,9 @@ impl Node {
             placed: false,
             below_end: false,
             flat_pattern: false,
+            holder: WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown,
             kind,
         })
     }
@@ -108,8 +132,15 @@ impl Node {
         match &self.kind {
             NodeKind::Feature(family) => Some(family),
             NodeKind::WorkPlane(None) => Some(super::work_plane::NATIVE_KIND),
+            NodeKind::WorkAxis(None) => Some(super::work_geometry::AXIS_NATIVE_KIND),
+            NodeKind::WorkPoint(None) => Some(super::work_geometry::POINT_NATIVE_KIND),
+            NodeKind::WorkFrame(None) => Some(super::work_geometry::FRAME_NATIVE_KIND),
             NodeKind::FlatPattern => Some(crate::design::scope::FLAT_PATTERN_KIND),
-            NodeKind::Sketch | NodeKind::WorkPlane(Some(_)) => None,
+            NodeKind::Sketch
+            | NodeKind::WorkPlane(Some(_))
+            | NodeKind::WorkAxis(Some(_))
+            | NodeKind::WorkPoint(Some(_))
+            | NodeKind::WorkFrame(Some(_)) => None,
         }
     }
 }
@@ -154,5 +185,34 @@ mod tests {
             let node = Node::feature(&record.identity, record.id(), flags, None).expect("node");
             assert_eq!(node.suppressed, Some(suppressed));
         }
+    }
+
+    #[test]
+    fn a_work_item_node_states_the_shown_flag_of_its_record() {
+        let record = crate::feature::tests::test_feature(7, 0, &[]);
+        for (flags, shown) in [
+            (0, Some(false)),
+            (super::super::history::SHOWN_FLAG, Some(true)),
+        ] {
+            let node = Node::new(
+                &record.identity,
+                record.id(),
+                flags,
+                None,
+                NodeKind::WorkAxis(None),
+            )
+            .expect("node");
+            assert_eq!(node.shown, shown);
+            assert!(node.inputs.is_empty());
+        }
+        let sketch = Node::new(
+            &record.identity,
+            record.id(),
+            super::super::history::SHOWN_FLAG,
+            None,
+            NodeKind::Sketch,
+        )
+        .expect("node");
+        assert_eq!(sketch.shown, None);
     }
 }

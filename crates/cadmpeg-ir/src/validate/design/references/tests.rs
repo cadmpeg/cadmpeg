@@ -75,7 +75,7 @@ fn a_record_that_names_a_missing_record_is_an_error() {
     assert_dangling(
         |ir| {
             let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-                unreachable!()
+                panic!("unexpected branch")
             };
             members.push(Member::Feature(id("feature", "missing")));
         },

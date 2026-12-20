@@ -44,6 +44,17 @@ pub(super) struct Inputs<'a> {
     /// The history records of the templates whose thickness a body's
     /// sheet-metal feature restates as another value ([`overridden_templates`]).
     pub(super) overridden: &'a [String],
+    /// The body sheet-metal records that restate a template's values, each
+    /// with the template's history record ([`restatements`]).
+    pub(super) restated: &'a [Restatement],
+}
+
+/// A body's sheet-metal record and the template record whose values it
+/// copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Restatement {
+    pub(super) body: String,
+    pub(super) template: String,
 }
 
 /// What typing the base flanges states.
@@ -67,6 +78,11 @@ pub(super) fn project(
     let converted = convert::project(features, context, inputs.conversions);
     let mut out = Typed::default();
     out.notes.extend(project_templates(features, inputs.rules));
+    out.notes.extend(project_restatements(
+        features,
+        inputs.rules,
+        inputs.restated,
+    ));
     out.bound.extend(walls.bound);
     out.bound.extend(converted.bound.iter().cloned());
     out.notes.extend(convert::notes(&converted));
@@ -108,6 +124,129 @@ fn project_templates(features: &mut [Feature], rules: &[SheetMetalRule]) -> Vec<
         ));
     }
     notes
+}
+
+/// Type each body sheet-metal record that restates its template as the
+/// template's rule applied to the state's sheet-metal bodies.
+fn project_restatements(
+    features: &mut [Feature],
+    rules: &[SheetMetalRule],
+    restated: &[Restatement],
+) -> Vec<LossNote> {
+    let mut notes = Vec::new();
+    for restatement in restated {
+        let body = cadmpeg_ir::native::native_record_id(restatement.body.clone());
+        let template = cadmpeg_ir::native::native_record_id(restatement.template.clone());
+        let Some(rule) = rules
+            .iter()
+            .find(|rule| rule.native_ref.is_some() && rule.native_ref == template)
+        else {
+            continue;
+        };
+        let Some(feature) = features
+            .iter_mut()
+            .find(|feature| feature.native_ref.is_some() && feature.native_ref == body)
+        else {
+            continue;
+        };
+        let FeatureOperation::Native {
+            native_options,
+            source_settings,
+            ..
+        } = &mut feature.definition.operation
+        else {
+            continue;
+        };
+        let native_options = std::mem::take(native_options);
+        let source_settings = std::mem::take(source_settings);
+        feature.definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            kind: SheetMetalKind::ApplyRule {
+                rule: rule.id.clone(),
+                bodies: None,
+            },
+            native_options,
+            source_settings,
+        }));
+        notes.push(SldprtLossCode::DesignSheetTemplateFieldsUnread.note(
+            "the body sheet-metal record restates its template's rule; its body selection and remaining settings stay in its native record",
+        ));
+    }
+    notes
+}
+
+/// The numbered dimensions that a body's sheet-metal record copies from its
+/// template.
+const COPIED_DIMENSIONS: [&str; 4] = ["D1", "D2", "D3", "D6"];
+
+/// The Keywords type token of a sheet-metal feature.
+const SHEET_METAL_TOKEN: &str = "Sheet-Metal";
+
+/// A body's sheet-metal record: one of class `moSheetMetal_c`, or one that
+/// names no class and has the sheet-metal type token.
+fn is_body_record(feature: &crate::records::Feature) -> bool {
+    match feature.input_class.as_deref() {
+        Some(class) => class == BODY_CLASS,
+        None => feature.kind.eq_ignore_ascii_case(SHEET_METAL_TOKEN),
+    }
+}
+
+/// The body sheet-metal records that restate a template. A record restates a
+/// template of its history when every dimension it holds is a copy of the
+/// template's `D1`, `D2`, `D3` or `D6` with an equal value, and it holds at
+/// least one. Of several such templates it restates the nearest one before it,
+/// and where none lies before it, the only one. `dimensions` reads the name
+/// and the value of each dimension of a history record. A record with a
+/// thickness, a `D7`, another dimension or a differing value changes what the
+/// template set and stays native.
+pub(super) fn restatements(
+    histories: &[FeatureHistory],
+    dimensions: impl Fn(&str) -> Vec<(String, Option<f64>)>,
+) -> Vec<Restatement> {
+    let mut found = Vec::new();
+    for history in histories {
+        let templates = history
+            .features
+            .iter()
+            .enumerate()
+            .filter(|(_, feature)| feature.input_class.as_deref() == Some(TEMPLATE_CLASS))
+            .map(|(position, feature)| (position, feature, dimensions(&feature.id)))
+            .collect::<Vec<_>>();
+        for (position, feature) in history.features.iter().enumerate() {
+            if !is_body_record(feature) {
+                continue;
+            }
+            let own = dimensions(&feature.id);
+            let copied = |template: &[(String, Option<f64>)]| {
+                !own.is_empty()
+                    && own.iter().all(|(name, value)| {
+                        let first = template
+                            .iter()
+                            .find(|(other, _)| other == name)
+                            .and_then(|(_, value)| *value);
+                        COPIED_DIMENSIONS.contains(&name.as_str())
+                            && value
+                                .zip(first)
+                                .is_some_and(|(copy, first)| same_length(copy, first))
+                    })
+            };
+            let equal = templates
+                .iter()
+                .filter(|(_, _, values)| copied(values))
+                .collect::<Vec<_>>();
+            let chosen = equal
+                .iter()
+                .rev()
+                .find(|(before, _, _)| *before < position)
+                .or_else(|| (equal.len() == 1).then(|| &equal[0]));
+            if let Some((_, template, _)) = chosen {
+                found.push(Restatement {
+                    body: feature.id.clone(),
+                    template: template.id.clone(),
+                });
+            }
+        }
+    }
+    found
 }
 
 /// The length in metres that the object stream states for the thickness and
@@ -447,7 +586,8 @@ fn k_factor_form(allowances: &[(String, [u8; 5])], name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        flat_sketches, k_factor_form, mark_flat_sketches, overridden_templates, template_lengths,
+        flat_sketches, k_factor_form, mark_flat_sketches, overridden_templates, restatements,
+        template_lengths, Restatement,
     };
     use crate::history::project::neutral_feature_id;
     use crate::records::{Feature as Record, FeatureHistory, FeatureSource};
@@ -702,6 +842,114 @@ mod tests {
             let mut changed = known.clone();
             changed.1[index] ^= 1;
             assert!(!k_factor_form(&[changed], "Rule"));
+        }
+    }
+
+    fn restated(body_names: &[&str], differing: Option<&str>) -> Vec<Restatement> {
+        let histories = history(vec![
+            record(1, 10, "Label A", TEMPLATE),
+            record(2, 11, "Label B", BODY),
+        ]);
+        restatements(&histories, |record| {
+            let names: &[&str] = if record == "sldprt:history:feature#1" {
+                &["D1", "D2", "D3", "D6", "Label C"]
+            } else {
+                body_names
+            };
+            names
+                .iter()
+                .map(|name| {
+                    let own = match *name {
+                        "D1" => 0.001,
+                        "D2" => 0.44,
+                        _ => 0.0,
+                    };
+                    let changed = record == "sldprt:history:feature#2" && differing == Some(name);
+                    let value = if changed { own + 1.0 } else { own };
+                    ((*name).to_owned(), Some(value))
+                })
+                .collect()
+        })
+    }
+
+    #[test]
+    fn a_body_record_of_equal_copies_restates_the_template() {
+        assert_eq!(
+            restated(&["D1", "D2", "D3", "D6"], None),
+            vec![Restatement {
+                body: "sldprt:history:feature#2".into(),
+                template: "sldprt:history:feature#1".into(),
+            }]
+        );
+        assert_eq!(restated(&["D1", "D2"], None).len(), 1);
+    }
+
+    #[test]
+    fn a_body_record_without_a_class_restates_by_its_type_token() {
+        let histories = history(vec![
+            record(1, 10, "Sheet-Metal", TEMPLATE),
+            record(2, 11, "Sheet-Metal", None),
+            record(3, 12, "Label A", None),
+            record(4, 13, "Sheet-Metal", Some("moFlatPattern_c")),
+        ]);
+        let value = |_: &str| vec![("D1".to_owned(), Some(1.0))];
+        let found = restatements(&histories, value);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].body, "sldprt:history:feature#2");
+    }
+
+    #[test]
+    fn a_body_record_that_differs_or_adds_a_dimension_restates_nothing() {
+        for name in ["D1", "D2", "D3", "D6"] {
+            assert!(restated(&["D1", "D2", "D3", "D6"], Some(name)).is_empty());
+        }
+        assert!(restated(&["D1", "D7"], None).is_empty());
+        assert!(restated(&["D1", "Label D"], None).is_empty());
+        assert!(restated(&[], None).is_empty());
+    }
+
+    #[test]
+    fn a_body_record_before_the_only_template_restates_it_and_before_two_restates_none() {
+        let mut histories = history(vec![
+            record(2, 11, "Label B", BODY),
+            record(1, 10, "Label A", TEMPLATE),
+        ]);
+        let value = |_: &str| vec![("D1".to_owned(), Some(1.0))];
+        assert_eq!(restatements(&histories, value).len(), 1);
+        histories[0]
+            .features
+            .push(record(3, 12, "Label A", TEMPLATE));
+        assert!(restatements(&histories, value).is_empty());
+    }
+
+    #[test]
+    fn a_restatement_uses_the_nearest_equal_preceding_template() {
+        let histories = history(vec![
+            record(1, 10, "Label A", TEMPLATE),
+            record(2, 11, "Label B", TEMPLATE),
+            record(3, 12, "Label C", BODY),
+        ]);
+        let found = restatements(&histories, |_| vec![("D1".into(), Some(1.0))]);
+        assert_eq!(
+            found,
+            vec![Restatement {
+                body: "sldprt:history:feature#3".into(),
+                template: "sldprt:history:feature#2".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn an_unread_dimension_does_not_establish_a_restatement() {
+        let histories = history(vec![
+            record(1, 10, "Label A", TEMPLATE),
+            record(2, 11, "Label B", BODY),
+        ]);
+        for unread in ["sldprt:history:feature#1", "sldprt:history:feature#2"] {
+            assert!(restatements(&histories, |id| {
+                vec![("D1".into(), (id != unread).then_some(1.0))]
+            })
+            .is_empty());
         }
     }
 }

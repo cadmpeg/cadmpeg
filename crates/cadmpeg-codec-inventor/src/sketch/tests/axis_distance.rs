@@ -54,8 +54,12 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
     let id = parameters.values().next().unwrap().clone();
     let kinds =
         std::collections::BTreeMap::from([(id, cadmpeg_ir::design::units::Quantity::LENGTH)]);
-    let relation =
-        crate::sketch::read::design_constraint(&projected.relation, &[first, second], &kinds);
+    let relation = crate::sketch::read::design_constraint(
+        &projected.relation,
+        &[first, second],
+        &kinds,
+        &std::collections::BTreeMap::new(),
+    );
     json::to_value(relation.design.relation).expect("definition wire")
 }
 

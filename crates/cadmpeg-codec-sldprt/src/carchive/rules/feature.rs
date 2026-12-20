@@ -7,15 +7,23 @@ pub(crate) mod axis;
 pub(crate) mod base_body;
 mod blend;
 mod bounding_box;
-pub(crate) use bounding_box::bbox;
+pub(crate) use bounding_box::{bbox, bbox2};
 pub(crate) mod component_transform;
+mod detail_folder;
 pub(crate) mod dimension;
+mod direction_face;
 pub(crate) mod extrusion_block;
 mod fillet_tail;
+mod framed_end;
 mod hole_data;
+mod mark_word_guid;
+pub(crate) mod mirror_stock;
 mod own_bytes;
 pub(crate) mod pattern;
 pub(crate) mod ref_plane;
+mod revolve_head;
+mod sketched_bend;
+mod thread;
 
 /// Version preference for the named-object header (DR-1245).
 const NAMED_STRING_VERSION: u32 = 10000;
@@ -129,8 +137,16 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
         return Err(bad("bbox body count"));
     }
     let mut bodies = Vec::new();
-    for _ in 0..count {
+    let mut selectors = Vec::new();
+    for index in 0..count {
         bodies.push(r.ptr(Some(&["moCompSolidBody_c"]))?);
+        selectors.push(
+            if bounding_box::body_selector_len(r, index + 1 == count).is_some() {
+                bounding_box::body_selector(r)?
+            } else {
+                V::None
+            },
+        );
     }
     let count = r.u32()?;
     if count > 4096 {
@@ -140,6 +156,7 @@ fn bbox_bodies(r: &mut Reader<'_>) -> Res<V> {
     let words = u32s(r, 4)?;
     Ok(V::map([
         ("bodies", V::from(bodies)),
+        ("selectors", V::List(selectors)),
         ("ids", list(ids)),
         ("words", list(words)),
     ]))
@@ -1496,7 +1513,16 @@ pub(crate) fn tailat(r: &Reader<'_>, s: usize) -> Res<Option<usize>> {
     }
     let n = usize::from(r.byte(s + 3)?);
     let e = s + 4 + 2 * n;
-    Ok((r.eq(e, &[0x00, 0xff, 0xff, 0x00, 0x00]) && r.eq(e + 54, &[0x02, 0x00])).then_some(e))
+    Ok(
+        (r.b.get(e..).is_some_and(opens_with_tail_marker) && r.eq(e + 54, &[0x02, 0x00]))
+            .then_some(e),
+    )
+}
+
+/// Whether `bytes` opens with a block tail marker: a byte `0` or `1`, then
+/// `ff ff 00 00` (`sldprt.md` §2.3).
+pub(crate) fn opens_with_tail_marker(bytes: &[u8]) -> bool {
+    matches!(bytes, [0 | 1, 0xff, 0xff, 0x00, 0x00, ..])
 }
 
 /// The block bytes between a rebuild message and the block's tail string.
@@ -1773,12 +1799,23 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
     if count != 0 && closing_references(reader)? {
         return Ok(V::from(kids));
     }
+    if class == "moSM3dBend_c" && sketched_bend::further_children(reader, &mut kids)? {
+        return Ok(V::from(kids));
+    }
     while class == "moFoldUpDownSketchFolder_c" && isclass(reader, reader.p, &["moProfileRef_w"])? {
         // A fold folder's profile references after its children.
         kids.push(reader.ptr(Some(&["moProfileRef_w"]))?);
     }
     if count != 0 && reader.p >= reader.len() {
         // The children reach the stream's end: the block has no tail.
+        return Ok(V::from(kids));
+    }
+    if let Some(end) = (class == "moInkMarkupFolder_c")
+        .then(|| super::bitmap::gif_image_end(reader))
+        .flatten()
+    {
+        // The markup's image (its u16 length and the GIF bytes) ends the block.
+        reader.p = end;
         return Ok(V::from(kids));
     }
     let hole_flag = hole_flag_without_input_word(reader, class, count)?;
@@ -2671,6 +2708,12 @@ pub(crate) fn nonefolder(r: &mut Reader<'_>, c: &str) -> Res<V> {
             n.set("group", grouped_components_tail(r)?);
         }
         return Ok(n);
+    }
+    if c == "moDetailFolder_c" {
+        if let Some((author, kids)) = detail_folder::author_record(r, c)? {
+            n.set("author", author);
+            n.set("author_kids", kids);
+        }
     }
     let mut z0 = 0;
     while c == "moDetailFolder_c" && z0 < 64 && r.p + z0 < r.len() && r.byte(r.p + z0)? == 0 {
@@ -3914,11 +3957,13 @@ pub(crate) fn sweepthread(r: &mut Reader<'_>) -> Res<V> {
             refgeo(r, &class)?;
         }
     }
+    let end_point = thread::end_point(r)?;
     Ok(V::map([
         ("n", n),
         ("size", V::from(size)),
         ("pitch", V::from(pitch)),
         ("lib", V::from(lib)),
+        ("end_point", end_point),
     ]))
 }
 
@@ -4353,6 +4398,12 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
                 reader.ptr(None)?;
             }
             if !found {
+                if let Some(at) = revolve_head::axis_list_after_text(reader)? {
+                    reader.p = at;
+                    found = true;
+                }
+            }
+            if !found {
                 return Err(bad("revolve: no axis list"));
             }
         }
@@ -4648,7 +4699,11 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     }
     reader.ptr(None)?;
     if reader.p < reader.len() {
-        reader.ptr(None)?;
+        let last = reader.ptr(None)?;
+        if last.obj_class() == Some("moSingleFaceRef_w") && contact::selection_tail_follows(reader)
+        {
+            contact::face_selection_tail(reader)?;
+        }
     }
     Ok(V::map([("n", count), ("dims", V::from(dims))]))
 }
@@ -5407,6 +5462,21 @@ fn pmark_zero(r: &mut Reader<'_>, big_x: u32) -> Res<V> {
             V::List(entries),
             V::from(tail_word),
         ]));
+    }
+    let at = r.p - 4;
+    if let Some(word) = mark_word_guid::word_guid_at(r, at) {
+        // u16 `0`, a word, ten zero bytes and the GUID, then the next object.
+        r.p = at + mark_word_guid::WORD_GUID_LEAD;
+        let guid = r.cstring()?;
+        if objat(r, r.p) {
+            return Ok(V::List(vec![
+                V::from("guid"),
+                V::from(big_x),
+                V::from(guid),
+                V::List(Vec::new()),
+                V::from(word),
+            ]));
+        }
     }
     Err(bad(format!("pmark g {g} at +{}", r.p)))
 }
@@ -8224,6 +8294,14 @@ pub(crate) fn framed_tail_from(
             super::sketch::blob(reader)?;
             continue;
         }
+        if let Some(next) = objects
+            .then(|| framed_end::named_end(reader, reach, frame))
+            .transpose()?
+            .flatten()
+        {
+            // After the block's objects, the next named feature ends the block.
+            break next;
+        }
         if objects || !before_frame.is_empty() {
             if let Some(next) = next_object_within(reader, reader.p, reach)?
                 .filter(|&next| frame.is_none_or(|frame| next < frame))
@@ -8345,6 +8423,7 @@ fn false_mark_at(r: &Reader<'_>, at: usize) -> bool {
 /// The framed features whose block can open with an identity list.
 const FRAMED_IDENTITY_OWNERS: &[&str] = &[
     "moEmboss_c",
+    "moSculpt_c",
     "moExtendRefSurface_c",
     "moTrimRefSurface_c",
     "moSplit_c",
@@ -8379,7 +8458,7 @@ const FRAME_VALUES_REACH: usize = 16384;
 
 /// The position of the next named feature (an object followed at once by its `moNodeName_c`)
 /// within `reach` of `from`, when no other object stands before it.
-fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
+pub(crate) fn next_named_object(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
     let Some(next) = next_object_within(r, from, reach)? else {
         return Ok(None);
     };
@@ -8793,105 +8872,6 @@ pub(crate) fn short_or_long_ref(r: &mut Reader<'_>) -> Res<u32> {
         return r.u32();
     }
     Ok(u32::from(r.u16()?))
-}
-
-/// Bytes between a mirror stock's scale and its identifier pairs.
-const MIRROR_STOCK_IDS: usize = 56;
-
-/// `moMirrorStock_c`: the feature, its body head and mark record, sixteen
-/// zero bytes, the source body, u16, a reference and the source document,
-/// u32 `0`, the configuration name, eight zero bytes, a flag word, 36 zero
-/// bytes, the transform (rotation, u32 `1`, an identifier, translation and
-/// scale), 56 bytes, counted identifier pairs, u32 `0` and the mirror plane;
-/// a block framed by the next named object follows.
-/// The zero bytes before a mirror stock's references to its source features.
-const MIRROR_STOCK_REFS_LEAD: usize = 6;
-/// The bytes after a mirror stock's flags, zero but for a byte at [`MIRROR_STOCK_LINK_AT`].
-const MIRROR_STOCK_ZEROS: usize = 36;
-/// Where the byte (`0` or `1`) in a mirror stock's 36 bytes stands.
-const MIRROR_STOCK_LINK_AT: usize = 26;
-
-pub(crate) fn mirrorstock(r: &mut Reader<'_>) -> Res<V> {
-    let mut n = feature(r, "moMirrorStock_c")?;
-    if r.p == r.len() {
-        // The feature's block reaches the stream's end: no head or fields follow.
-        return Ok(n);
-    }
-    let hd = bodyhead(r, "moMirrorStock_c")?;
-    if hd_x_is_1(&hd) {
-        units(r)?;
-    }
-    r.ptr(Some(PMARK))?;
-    r.expect_zeros(16, "mirror stock 16 zero")?;
-    let body = r.ptr(Some(&["moBodyRef_w"]))?;
-    r.u16()?;
-    r.ptr(None)?;
-    let source = r.ptr(Some(&["moExtObject_c"]))?;
-    r.expect_zeros(4, "mirror stock u32 0")?;
-    let config = r.cstring()?;
-    if r.zeros(r.p, MIRROR_STOCK_REFS_LEAD)
-        && isclass(r, r.p + MIRROR_STOCK_REFS_LEAD + 2, &["moDerivedFeatRef_w"])?
-    {
-        // Six zero bytes, a u16 count and that many references to the source part's
-        // features, then the block's values and objects up to the next named feature.
-        r.skip(MIRROR_STOCK_REFS_LEAD);
-        let count = r.u16()?;
-        let mut refs = Vec::new();
-        for _ in 0..count {
-            refs.push(V::from(r.ptr(Some(&["moDerivedFeatRef_w"]))?));
-        }
-        let mut parts = Vec::new();
-        framed_tail(r, &mut parts, "mirror stock: no next object")?;
-        n.set("body", V::from(body));
-        n.set("source", V::from(source));
-        n.set("config", V::from(config));
-        n.set("references", V::List(refs));
-        n.set("parts", V::from(parts));
-        return Ok(n);
-    }
-    r.expect_zeros(8, "mirror stock 8 zero")?;
-    let flags = r.u32()?;
-    r.expect_zeros(MIRROR_STOCK_LINK_AT, "mirror stock 36 zero")?;
-    let link = r.u8()?;
-    if link > 1 {
-        return Err(bad(format!("mirror stock link byte {link}")));
-    }
-    r.expect_zeros(
-        MIRROR_STOCK_ZEROS - MIRROR_STOCK_LINK_AT - 1,
-        "mirror stock 36 zero",
-    )?;
-    let rotation = f64s(r, 9)?;
-    r.expect_bytes(&[1, 0, 0, 0], "mirror stock u32 1")?;
-    let id = r.u32()?;
-    let translation = f64s(r, 3)?;
-    if r.f64()? != 1.0 {
-        return Err(bad("mirror stock scale"));
-    }
-    r.skip(MIRROR_STOCK_IDS);
-    let pairs = r.u32()?;
-    if pairs > PATTERN_INSTANCE_LIMIT {
-        return Err(bad("mirror stock pair count"));
-    }
-    let ids = u32s(r, 2 * pairs)?;
-    r.expect_zeros(4, "mirror stock pairs u32 0")?;
-    r.st.sk.set_mirror(true);
-    let plane = r.ptr(None);
-    r.st.sk.set_mirror(false);
-    let plane = plane?;
-    let mut parts = Vec::new();
-    framed_tail(r, &mut parts, "mirror stock: no next object")?;
-    n.set("body", V::from(body));
-    n.set("source", V::from(source));
-    n.set("config", V::from(config));
-    n.set("flags", V::from(flags));
-    n.set("link", V::from(link));
-    n.set("rotation", list(rotation));
-    n.set("id", V::from(id));
-    n.set("translation", list(translation));
-    n.set("pairs", list(ids));
-    n.set("plane", V::from(plane));
-    n.set("parts", V::from(parts));
-    Ok(n)
 }
 
 /// `moBodyRef_w` (probe).
@@ -9689,7 +9669,14 @@ pub(crate) fn deletebodydata(r: &mut Reader<'_>) -> Res<V> {
 pub(crate) fn directionspec(r: &mut Reader<'_>) -> Res<V> {
     let kind = r.u32()?;
     let n = r.u16()?;
-    let refs = ptrs(r, usize::from(n))?;
+    let mut refs = Vec::new();
+    for _ in 0..n {
+        refs.push(r.ptr(None)?);
+        if let Some(next) = direction_face::face_plane_end(r)? {
+            // The reference's face plane and values up to the next named feature.
+            r.p = next;
+        }
+    }
     Ok(V::map([("kind", V::from(kind)), ("refs", V::from(refs))]))
 }
 

@@ -3,16 +3,18 @@ use crate::feature::node::NodeKind;
 use crate::feature::operation::{Operation, SplitTool};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
-use super::{build, HistoryNodeKind};
+use super::{build, HistoryNodeKind, WorkGeometryHolder};
 use crate::design::scope::{BrepSegmentName, BrepSegmentRole, PmDcModelRoot, PmDcModelRootPayload};
 use crate::design::DesignInventory;
 use crate::feature::tests::{reference, reference_list, segment, test_feature, test_header};
 use crate::feature::{
     ClassId, FeatureInventory, PmDcFeatureLabel, PmDcFeatureLabelPayload,
-    PmDcFeatureLabelPayloadWire, PmDcFeatureTerminator, PmDcFeatureTerminatorPayload,
-    PmDcLinkedHeader, FEATURE_LABEL_TYPE, FEATURE_TYPE,
+    PmDcFeatureLabelPayloadWire, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeaturePropertyPayload, PmDcFeatureTerminator, PmDcFeatureTerminatorPayload,
+    PmDcLinkedHeader, FEATURE_LABEL_TYPE, FEATURE_TYPE, ORIGIN_FOLDER_TYPE,
+    USER_COORDINATE_SYSTEM_TYPE, WORK_AXIS_TYPE, WORK_POINT_TYPE,
 };
-use crate::record_identity::{Located, RecordTypeId};
+use crate::record_identity::{Located, RecordIdentity, RecordTypeId};
 
 const EXTRUSION: ClassId = crate::feature::EXTRUSION_CLASS_ID;
 
@@ -39,6 +41,7 @@ fn model_root(ordinal: u32, segment_name: &str) -> PmDcModelRoot {
             brep_segment: segment_name.to_owned(),
             scale: cadmpeg_ir::scalar::FiniteReal::ZERO,
             terminal_value: 0,
+            trailing_value: None,
         },
         RecordTypeId::from_bytes(crate::design::scope::MODEL_ROOT_TYPE),
         token(),
@@ -69,6 +72,8 @@ fn design() -> DesignInventory {
         ],
         issues: Vec::new(),
         opaque_base_units: std::collections::HashMap::default(),
+        assembly: crate::design::AssemblyDesignRecords::default(),
+        display_units: crate::design::DocumentDisplayUnits::default(),
     }
 }
 
@@ -213,7 +218,7 @@ fn history_follows_browser_order_and_end_of_part() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order, vec![7, 2, 10, 11, 4, 6, 21]);
     let placement = |ordinal| history.placement(ordinal).expect("placed record");
     assert_eq!(placement(7).kind, HistoryNodeKind::Sketch);
@@ -246,7 +251,7 @@ fn history_visits_a_repeated_member_once() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order, vec![7, 2, 11, 21]);
 }
 
@@ -260,7 +265,7 @@ fn history_keeps_distinct_flat_pattern_model_roots() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design, &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design, &sketches, &[]).expect("history");
     let first = history.placement(21).expect("first flat-pattern feature");
     let second = history.placement(31).expect("second flat-pattern feature");
     assert!(!first.model_history);
@@ -274,6 +279,9 @@ fn projection_orders_history_and_marks_suppression() {
     let (inventory, sketches) = inventory();
     let design = design();
     let sketch_inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches,
         entities: Vec::new(),
         transforms: Vec::new(),
@@ -290,10 +298,13 @@ fn projection_orders_history_and_marks_suppression() {
         &inventory,
         &design,
         &sketch_inventory,
+        &crate::sketch::spatial::Inventory::default(),
         &[],
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,
@@ -363,7 +374,7 @@ fn history_places_browser_work_planes() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order, vec![42, 40, 44, 7, 2, 10, 11, 4, 6, 21]);
     for ordinal in [40, 42, 44] {
         assert_eq!(
@@ -379,6 +390,9 @@ fn project_work_planes(
     sketches: Vec<crate::sketch::PmDcSketch>,
 ) -> crate::feature::FeatureProjection {
     let sketch_inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches,
         entities: Vec::new(),
         transforms: Vec::new(),
@@ -395,10 +409,13 @@ fn project_work_planes(
         inventory,
         &design(),
         &sketch_inventory,
+        &crate::sketch::spatial::Inventory::default(),
         &[],
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,
@@ -428,6 +445,9 @@ fn projection_writes_browser_work_planes_in_history_order() {
     let (inventory, sketches) = work_plane_inventory();
     let design = design();
     let sketch_inventory = crate::sketch::SketchInventory {
+        projection_links: Vec::new(),
+        edge_items: Vec::new(),
+        selector_sources: Vec::new(),
         sketches,
         entities: Vec::new(),
         transforms: Vec::new(),
@@ -444,10 +464,13 @@ fn projection_writes_browser_work_planes_in_history_order() {
         &inventory,
         &design,
         &sketch_inventory,
+        &crate::sketch::spatial::Inventory::default(),
         &[],
         &crate::feature::ProjectedSketches {
             sketches: &[],
             entities: &[],
+            open_sketches: &[],
+            open_entities: &[],
             profile_bodies: &[],
             result_model: None,
             result_states: None,
@@ -508,7 +531,7 @@ fn a_work_plane_built_from_a_nested_work_plane_follows_it() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("history context");
-    let history = build(&ctx, "generated", &inventory, &design(), &sketches).expect("history");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
     assert_eq!(history.order[..4], [45, 40, 42, 44]);
     assert_eq!(
         history.placement(45).expect("nested work plane").kind,
@@ -571,4 +594,356 @@ fn solid_split_binds_its_plane_to_the_placed_work_plane_feature() {
             Some(_) => panic!("unexpected split operation"),
         }
     }
+}
+
+fn finite(values: [f64; 3]) -> [cadmpeg_ir::scalar::FiniteReal; 3] {
+    values.map(|value| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite"))
+}
+
+fn work_axis_property(ordinal: u32, origin: [f64; 3], span: [f64; 3]) -> PmDcFeatureProperty {
+    Located::new(
+        PmDcFeaturePropertyPayload {
+            save_version_major: 19,
+            header: test_header(),
+            kind: PmDcFeaturePropertyKind::WorkAxis {
+                entity_flags: 0,
+                values: vec![0; 3],
+                references: reference_list(&[]),
+                marker: false,
+                origin: finite(origin),
+                span: finite(span),
+                state: 0,
+            },
+        },
+        RecordTypeId::from_bytes(WORK_AXIS_TYPE),
+        token(),
+        ordinal,
+    )
+}
+
+fn work_point_property(ordinal: u32, origin: [f64; 3]) -> PmDcFeatureProperty {
+    Located::new(
+        PmDcFeaturePropertyPayload {
+            save_version_major: 19,
+            header: test_header(),
+            kind: PmDcFeaturePropertyKind::WorkPoint {
+                entity_flags: 0,
+                values: vec![0; 3],
+                origin: finite(origin),
+                references: [reference_list(&[]), reference_list(&[])],
+            },
+        },
+        RecordTypeId::from_bytes(WORK_POINT_TYPE),
+        token(),
+        ordinal,
+    )
+}
+
+fn folder_identity(ordinal: u32, type_id: [u8; 16]) -> RecordIdentity {
+    RecordIdentity {
+        segment_token: token(),
+        record_ordinal: ordinal,
+        type_id: RecordTypeId::from_bytes(type_id),
+    }
+}
+
+/// Root order: user axis 50, user point 51, origin folder 41 holding plane 40,
+/// axis 52, and point 53, user coordinate system 60 holding planes 61 through
+/// 63, axes 64 through 66, and point 67, then the base tree.
+fn work_geometry_inventory() -> (FeatureInventory, Vec<crate::sketch::PmDcSketch>) {
+    use crate::feature::work_plane::tests::work_plane;
+    let (mut inventory, sketches) = inventory();
+    let folder = ClassId::try_from("0".repeat(32)).expect("class");
+    inventory.labels[0] = label(100, 0, "", folder, &[50, 51, 41, 60, 1, 2, 3, 4, 5, 6]);
+    inventory
+        .labels
+        .push(label(140, 41, "Origin", folder, &[40, 52, 53]));
+    inventory
+        .labels
+        .push(label(150, 50, "Work Axis1", folder, &[]));
+    inventory
+        .labels
+        .push(label(151, 51, "Work Point1", folder, &[]));
+    inventory.labels.push(label(
+        160,
+        60,
+        "UCS1",
+        folder,
+        &[61, 62, 63, 64, 65, 66, 67],
+    ));
+    inventory.work_planes = vec![
+        work_plane(40, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        work_plane(61, [1.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        work_plane(62, [1.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        work_plane(63, [1.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+    ];
+    inventory.properties = vec![
+        work_axis_property(50, [0.0, 0.0, 1.0], [0.0, 0.0, 2.0]),
+        work_axis_property(52, [-1.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+        work_axis_property(64, [0.0, 0.0, 0.0], [2.0, 0.0, 0.0]),
+        work_axis_property(65, [0.0, 0.0, 0.0], [0.0, 2.0, 0.0]),
+        work_axis_property(66, [0.0, 0.0, 0.0], [0.0, 0.0, 2.0]),
+        work_point_property(51, [1.0, 2.0, 3.0]),
+        work_point_property(53, [0.0; 3]),
+        work_point_property(67, [1.0; 3]),
+    ];
+    inventory.origin_folders = vec![folder_identity(41, ORIGIN_FOLDER_TYPE)];
+    inventory.user_coordinate_systems = vec![folder_identity(60, USER_COORDINATE_SYSTEM_TYPE)];
+    (inventory, sketches)
+}
+
+#[test]
+fn history_places_work_axes_points_and_coordinate_systems_with_their_holders() {
+    let (inventory, sketches) = work_geometry_inventory();
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("history context");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    assert_eq!(
+        history.order,
+        vec![50, 51, 40, 52, 53, 61, 62, 63, 64, 65, 66, 67, 60, 7, 2, 10, 11, 4, 6, 21]
+    );
+    let placement = |ordinal| history.placement(ordinal).expect("placed record");
+    assert_eq!(placement(50).kind, HistoryNodeKind::WorkAxis);
+    assert_eq!(placement(50).holder, WorkGeometryHolder::User);
+    assert_eq!(placement(51).kind, HistoryNodeKind::WorkPoint);
+    assert_eq!(placement(51).holder, WorkGeometryHolder::User);
+    assert_eq!(placement(40).kind, HistoryNodeKind::WorkPlane);
+    assert_eq!(placement(40).holder, WorkGeometryHolder::OriginFolder);
+    assert_eq!(placement(52).holder, WorkGeometryHolder::OriginFolder);
+    assert_eq!(placement(53).holder, WorkGeometryHolder::OriginFolder);
+    assert_eq!(placement(61).holder, WorkGeometryHolder::CoordinateSystem);
+    assert_eq!(placement(64).kind, HistoryNodeKind::WorkAxis);
+    assert_eq!(placement(64).holder, WorkGeometryHolder::CoordinateSystem);
+    assert_eq!(placement(67).holder, WorkGeometryHolder::CoordinateSystem);
+    assert_eq!(placement(60).kind, HistoryNodeKind::WorkFrame);
+    assert_eq!(placement(60).holder, WorkGeometryHolder::User);
+    // The origin folder and the coordinate system records take no position.
+    assert!(history.placement(41).is_none());
+}
+
+#[test]
+fn a_work_axis_listed_in_a_work_plane_label_precedes_the_plane() {
+    use crate::feature::work_plane::tests::work_plane;
+    let (mut inventory, sketches) = work_geometry_inventory();
+    let folder = ClassId::try_from("0".repeat(32)).expect("class");
+    // User plane 70 is built from user axis 71; the root lists only the plane.
+    inventory.labels[0] = label(100, 0, "", folder, &[70, 1, 2, 3, 4, 5, 6]);
+    inventory
+        .labels
+        .push(label(170, 70, "Work Plane2", folder, &[71]));
+    inventory
+        .labels
+        .push(label(171, 71, "Work Axis2", folder, &[]));
+    inventory
+        .work_planes
+        .push(work_plane(70, [0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+    inventory
+        .properties
+        .push(work_axis_property(71, [0.0; 3], [1.0, 0.0, 0.0]));
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("history context");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    assert_eq!(history.order[..2], [71, 70]);
+    assert_eq!(
+        history.placement(71).expect("placed axis").kind,
+        HistoryNodeKind::WorkAxis
+    );
+    assert_eq!(
+        history.placement(71).expect("placed axis").holder,
+        WorkGeometryHolder::User
+    );
+}
+
+#[test]
+fn origin_membership_wins_wherever_else_a_label_lists_the_item() {
+    use crate::feature::work_plane::tests::work_plane;
+    let (mut inventory, sketches) = work_geometry_inventory();
+    let folder = ClassId::try_from("0".repeat(32)).expect("class");
+    // User plane 72 lists origin plane 40 as the plane it is built from, and
+    // the root lists the user plane before the origin folder.
+    inventory.labels[0] = label(100, 0, "", folder, &[72, 41, 1, 2, 3, 4, 5, 6]);
+    inventory
+        .labels
+        .push(label(172, 72, "Work Plane3", folder, &[40]));
+    inventory.work_planes.push(work_plane(
+        72,
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+    ));
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("history context");
+    let history = build(&ctx, "generated", &inventory, &design(), &sketches, &[]).expect("history");
+    assert_eq!(history.order[..3], [40, 72, 52]);
+    let placed = history.placement(40).expect("placed origin plane");
+    assert_eq!(placed.holder, WorkGeometryHolder::OriginFolder);
+}
+
+#[test]
+fn projection_writes_work_axes_points_and_coordinate_systems_as_datums() {
+    let (inventory, sketches) = work_geometry_inventory();
+    let projection = project_work_planes(&inventory, sketches);
+    let by_name = |name: &str| {
+        projection
+            .nodes
+            .iter()
+            .find(|node| node.name.as_deref() == Some(name))
+            .expect("named node")
+    };
+    let NodeKind::WorkAxis(Some(axis)) = &by_name("Work Axis1").kind else {
+        panic!("work axis")
+    };
+    assert_eq!(
+        axis.origin.get(),
+        cadmpeg_ir::math::Point3::new(0.0, 0.0, 10.0)
+    );
+    assert_eq!(
+        cadmpeg_ir::math::Vector3::from(axis.direction),
+        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0)
+    );
+    assert_eq!(by_name("Work Axis1").holder, WorkGeometryHolder::User);
+    let NodeKind::WorkPoint(Some(point)) = &by_name("Work Point1").kind else {
+        panic!("work point")
+    };
+    assert_eq!(point.get(), cadmpeg_ir::math::Point3::new(10.0, 20.0, 30.0));
+    let NodeKind::WorkFrame(Some(frame)) = &by_name("UCS1").kind else {
+        panic!("coordinate system")
+    };
+    assert_eq!(
+        frame.origin.get(),
+        cadmpeg_ir::math::Point3::new(10.0, 10.0, 10.0)
+    );
+    assert_eq!(
+        cadmpeg_ir::math::Vector3::from(frame.x_axis),
+        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)
+    );
+    let origin_axis = projection
+        .nodes
+        .iter()
+        .find(|node| node.record == inventory.properties[1].id())
+        .expect("origin axis node");
+    assert_eq!(origin_axis.holder, WorkGeometryHolder::OriginFolder);
+    let ucs_axis = projection
+        .nodes
+        .iter()
+        .find(|node| node.record == inventory.properties[2].id())
+        .expect("coordinate-system axis node");
+    assert_eq!(ucs_axis.holder, WorkGeometryHolder::CoordinateSystem);
+}
+
+/// Seed 2, pattern 3, generated instance 8. The pattern label lists the
+/// instance only when `listed`. The document root places the instance only
+/// when `placed`.
+fn surface_extrusion_pattern(listed: bool, placed: bool, flags: u32) -> FeatureInventory {
+    let surface = super::super::SURFACE_EXTRUSION_CLASS_ID;
+    let rectangular = super::super::RECTANGULAR_PATTERN_CLASS_ID;
+    let mut occurrence = test_feature(8, 4, &[(0, 10), (1, 11), (2, 12), (3, 13)]);
+    occurrence.edit(|payload| {
+        payload.header.flags = flags;
+        payload.outline_value = 3;
+    });
+    let mut seed = test_feature(2, 0, &[]);
+    seed.edit(|payload| payload.header.source_index = 20);
+    let mut header = test_header();
+    header.source_index = 50;
+    let pattern = Located::new(
+        crate::feature::PmDcPatternFeaturePayload {
+            save_version_major: 19,
+            header,
+            state: -1,
+            outline_value: 0,
+            properties: reference_list(&[]),
+            value: 0,
+            participants: reference_list(&[3]),
+            family: crate::feature::PmDcPatternFamily::Rectangular,
+            property_slots: Vec::new(),
+            control: 0,
+            extension_values: Vec::new(),
+        },
+        RecordTypeId::from_bytes(crate::feature::RECTANGULAR_PATTERN_FEATURE_TYPE),
+        token(),
+        3,
+    );
+    let variable = |ordinal, word| {
+        crate::feature::tests::test_property(
+            ordinal,
+            PmDcFeaturePropertyKind::RdxVariable {
+                name: String::new(),
+                name_value: 0,
+                nominal_value: word,
+                model_value: word,
+            },
+        )
+    };
+    let folder = ClassId::try_from("0".repeat(32)).expect("class");
+    let mut root = vec![3];
+    if placed {
+        root.push(8);
+    }
+    FeatureInventory {
+        features: vec![seed, occurrence],
+        pattern_features: vec![pattern],
+        properties: vec![
+            variable(10, 7),
+            variable(11, 20),
+            variable(12, 50),
+            crate::feature::tests::test_property(
+                13,
+                PmDcFeaturePropertyKind::SurfaceBody {
+                    body: crate::pmdc::PmDcReference::new(1, false).expect("body reference"),
+                },
+            ),
+        ],
+        labels: vec![
+            label(100, 0, "", folder, &root),
+            label(
+                102,
+                3,
+                "Rectangular Pattern1",
+                rectangular,
+                if listed { &[8] } else { &[] },
+            ),
+            label(101, 8, "", surface, &[]),
+        ],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_unplaced_rectangular_surface_extrusion_instance_is_not_a_separate_feature() {
+    for flags in [0x6200, 0x6604] {
+        let inventory = surface_extrusion_pattern(true, false, flags);
+        let occurrence = inventory.features[1].id();
+        let projection = project_work_planes(&inventory, Vec::new());
+        assert!(
+            projection
+                .nodes
+                .iter()
+                .all(|node| node.record != occurrence),
+            "{flags:#x}"
+        );
+        assert_eq!(projection.unresolved_features, 2, "{flags:#x}");
+    }
+}
+
+#[test]
+fn a_surface_extrusion_instance_outside_its_pattern_label_stays_unresolved() {
+    let inventory = surface_extrusion_pattern(false, false, 0x6200);
+    let projection = project_work_planes(&inventory, Vec::new());
+    assert_eq!(projection.unresolved_features, 3);
+}
+
+#[test]
+fn a_browser_placed_surface_extrusion_instance_stays_a_feature() {
+    let inventory = surface_extrusion_pattern(true, true, 0x6200);
+    let occurrence = inventory.features[1].id();
+    let projection = project_work_planes(&inventory, Vec::new());
+    assert!(projection
+        .nodes
+        .iter()
+        .any(|node| node.record == occurrence));
+    assert_eq!(projection.unresolved_features, 3);
 }

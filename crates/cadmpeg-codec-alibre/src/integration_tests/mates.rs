@@ -144,7 +144,7 @@ fn a_concentric_constraint_on_datum_axes_is_an_axis_coincidence() {
     );
     assert_eq!(
         count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
-        1
+        0
     );
 }
 
@@ -536,4 +536,63 @@ fn a_concentric_mate_without_readable_placements_stays_unresolved() {
     let losses = unresolved(&result);
     assert_eq!(losses.len(), 1);
     assert!(losses[0].contains("no rigid placement to state the axes in"));
+}
+
+/// The logicals at attributes 3 to 6 and 8 that a joint retains, as `T` and
+/// `F` in order.
+fn retained_logicals(joint: &Joint) -> String {
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let NativeOption::List(flags) =
+        &joint.native_options[&cadmpeg_ir::codec_name!("alibre:mate-logicals")]
+    else {
+        panic!("a list of logicals");
+    };
+    flags
+        .iter()
+        .map(|flag| match flag {
+            NativeOption::Bool(Dimension::Literal(true)) => 'T',
+            NativeOption::Bool(Dimension::Literal(false)) => 'F',
+            other => panic!("a logical, found {other:?}"),
+        })
+        .collect()
+}
+
+/// Each specimen holds one constraint, or two for the Insert. The logicals,
+/// the integers of the operands, and the attributes after the value are the
+/// values of the class, so no field is unmapped. The alignment of a joint of
+/// two planes comes from the solved placements.
+#[test]
+fn every_specimen_mate_states_the_fields_of_its_class() {
+    let opposed = || ("FTFFF", Some(Alignment::Opposed));
+    let axes = || ("TTTFT", None);
+    let angle = || ("TTFFF", None);
+    for (bytes, name, expected) in [
+        (M01A, "M01a", vec![opposed()]),
+        (M02A, "M02a", vec![axes()]),
+        (M02B, "M02b", vec![opposed(), axes()]),
+        (M03A, "M03a", vec![opposed()]),
+        (M03B, "M03b", vec![opposed()]),
+        (M04A, "M04a", vec![angle()]),
+        (M04B, "M04b", vec![angle()]),
+        (M05A, "M05a", vec![opposed()]),
+    ] {
+        let result = decode_with(bytes, &Files::corpus());
+        assert_valid(&result, name);
+        assert_eq!(unresolved(&result), Vec::<String>::new(), "{name}");
+        let found = joints(&result)
+            .iter()
+            .map(|joint| (retained_logicals(joint), joint.alignment.clone()))
+            .collect::<Vec<_>>();
+        let expected = expected
+            .iter()
+            .map(|(logicals, alignment)| ((*logicals).to_owned(), alignment.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(found, expected, "{name}");
+        assert_eq!(
+            count_loss(&result, AlibreLossCode::AssemblyConstraintFieldUnmapped),
+            0,
+            "{name}"
+        );
+    }
 }

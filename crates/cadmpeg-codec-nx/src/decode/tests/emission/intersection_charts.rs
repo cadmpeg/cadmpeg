@@ -261,11 +261,11 @@ fn opposite_intersection_chart_transfers_adaptively_within_edge_tolerance() {
         let ProceduralCurveDefinition::Intersection { context, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let pcurve = context.sides()[1].pcurve.as_ref().unwrap();
         let PcurveGeometry::Nurbs { nurbs } = &pcurve.geometry else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert!(nurbs.control_points().len() > 2);
         for parameter in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -307,7 +307,7 @@ fn opposite_intersection_chart_transfer_fails_closed_at_sample_budget() {
         let ProceduralCurveDefinition::Intersection { context, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert!(context.sides()[1].pcurve.is_none());
     });
@@ -377,7 +377,7 @@ fn opposite_intersection_blend_contact_keeps_adaptive_fit_certification() {
         let ProceduralCurveDefinition::Intersection { context, .. } =
             ir.geometry.procedural_curves[1].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let Some(support) = context.sides()[1].pcurve.as_ref() else {
             panic!("adaptive blend-contact transfer did not produce a pcurve")
@@ -506,13 +506,13 @@ fn opposite_intersection_chart_transfer_scopes_to_new_procedural_curves() {
         let ProceduralCurveDefinition::Intersection { context: first, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert!(first.sides()[1].pcurve.is_none());
         let ProceduralCurveDefinition::Intersection { context: later, .. } =
             ir.geometry.procedural_curves[1].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert!(later.sides()[1].pcurve.is_some());
     });
@@ -984,11 +984,11 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
         let ProceduralCurveDefinition::Intersection { context, .. } =
             ir.geometry.procedural_curves[0].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let PcurveGeometry::Nurbs { nurbs } = &context.sides()[1].pcurve.as_ref().unwrap().geometry
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         assert_eq!(
             nurbs.pole_rows().raw_points().first(),
@@ -1160,7 +1160,7 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
             ..
         } = ir.geometry.procedural_curves[0].definition()
         else {
-            unreachable!()
+            panic!("unexpected branch")
         };
         let supports = intersection.supports();
 

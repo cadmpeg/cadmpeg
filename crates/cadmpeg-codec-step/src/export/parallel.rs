@@ -31,8 +31,8 @@ use crate::writer::{
     push_ref, ChunkPiece, CoordinateKey, DeferredChunk, Emitter, NonFiniteMark, Ref, StepEmit,
 };
 
-const WAVE_REGIONS: usize = 64;
-const WAVE_FACES: usize = 16_384;
+const WAVE_REGIONS: usize = 128;
+const WAVE_FACES: usize = 32_768;
 
 impl<'a> Builder<'a> {
     /// Emit all shape items in deterministic document order.
@@ -56,11 +56,48 @@ impl<'a> Builder<'a> {
             return self.emit_shape_items_serial(context);
         }
 
-        for meta in &plan {
-            if meta.eligible && meta.is_closed() {
-                if let Some(shells) = meta.complete {
+        let closed_regions: Vec<&[ShellId]> = plan
+            .iter()
+            .filter_map(|meta| (meta.eligible && meta.is_closed()).then_some(meta.complete)?)
+            .collect();
+        if closed_regions.len() >= 2 && workers > 1 {
+            let chunk_size = closed_regions.len().div_ceil(workers).max(1);
+            let chunks: Vec<_> = closed_regions.chunks(chunk_size).collect();
+            if chunks.len() > 1 {
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let results: Vec<std::sync::Mutex<Option<Vec<NonManifoldSplit<'a>>>>> = (0..chunks
+                    .len())
+                    .map(|_| std::sync::Mutex::new(None))
+                    .collect();
+                let run = || loop {
+                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(chunk) = chunks.get(ci) else {
+                        break;
+                    };
+                    let out = chunk
+                        .iter()
+                        .map(|shells| collect_non_manifold_splits(&self.tables, shells))
+                        .collect();
+                    if let Ok(mut guard) = results[ci].lock() {
+                        *guard = Some(out);
+                    }
+                };
+                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
+                for cell in results {
+                    if let Some(batch) = cell.into_inner().ok().flatten() {
+                        for split in batch {
+                            apply_non_manifold_split(&mut self.tables, split);
+                        }
+                    }
+                }
+            } else {
+                for shells in closed_regions {
                     self.split_non_manifold_edges(shells);
                 }
+            }
+        } else {
+            for shells in closed_regions {
+                self.split_non_manifold_edges(shells);
             }
         }
 
@@ -382,6 +419,9 @@ impl<'a> Builder<'a> {
         if let Some(error) = chunk.edge_split_error {
             self.edge_split_error.get_or_insert(error);
         }
+        if let Some(error) = chunk.surface_error {
+            self.surface_error.get_or_insert(error);
+        }
 
         self.written_analytic_surfaces
             .extend(chunk.written_analytic_surfaces);
@@ -455,6 +495,12 @@ impl<'a> Builder<'a> {
         for id in chunk.fitted_surface_pcurves {
             self.fitted_surface_pcurves.insert(id.to_owned());
         }
+        for id in chunk.elliptical_cone_net_surfaces {
+            self.elliptical_cone_net_surfaces.insert(id.to_owned());
+        }
+        for id in chunk.elliptical_cone_net_pcurves {
+            self.elliptical_cone_net_pcurves.insert(id.to_owned());
+        }
         for id in chunk.unwritten_pcurve_carriers {
             self.unwritten_pcurve_carriers.insert(id.to_owned());
         }
@@ -479,7 +525,7 @@ impl<'a> Builder<'a> {
         let solid = closed
             && !partial
             && outer.is_some_and(|(_, shell_closed)| shell_closed)
-            && voids.len() == void_ids.len()
+            && voids.len() == self.written_void_count(void_ids)
             && voids.iter().all(|(_, shell_closed)| *shell_closed);
         let mut shell_refs = outer.iter().map(|(shell, _)| *shell).collect::<Vec<_>>();
         shell_refs.extend(voids.iter().map(|(shell, _)| *shell));
@@ -620,272 +666,284 @@ impl RegionPlan<'_> {
     }
 }
 
-fn mark_owner<'a>(
-    map: &mut FastMap<&'a str, usize>,
+#[derive(Default)]
+struct RegionTouches<'a> {
+    shells: Vec<u32>,
+    faces: Vec<u32>,
+    loops: Vec<u32>,
+    coedges: Vec<u32>,
+    edges: Vec<u32>,
+    vertices: Vec<u32>,
+    points: Vec<u32>,
+    surfaces: Vec<u32>,
+    curves: Vec<u32>,
+    pcurves: Vec<u32>,
+    dangling: Vec<(u8, &'a str)>,
+}
+
+const ARENA_SHELL: u8 = 0;
+const ARENA_EDGE: u8 = 1;
+const ARENA_VERTEX: u8 = 2;
+const ARENA_POINT: u8 = 3;
+const ARENA_FACE: u8 = 4;
+const ARENA_LOOP: u8 = 5;
+const ARENA_COEDGE: u8 = 6;
+const ARENA_SURFACE: u8 = 7;
+const ARENA_CURVE: u8 = 8;
+const ARENA_PCURVE: u8 = 9;
+
+fn push_indexed<'a, T>(
+    map: &super::face_emit::ArenaMap<'a, T>,
     id: &'a str,
-    reg_idx: usize,
-    self_contained: &mut [bool],
-) -> bool {
-    match map.entry(id) {
-        Entry::Vacant(e) => {
-            e.insert(reg_idx);
-            true
-        }
-        Entry::Occupied(mut e) => {
-            let prev = *e.get();
-            if prev != reg_idx {
-                if prev != usize::MAX {
-                    self_contained[prev] = false;
-                }
-                self_contained[reg_idx] = false;
-                *e.get_mut() = usize::MAX;
-            }
-            false
-        }
+    arena_tag: u8,
+    indices: &mut Vec<u32>,
+    dangling: &mut Vec<(u8, &'a str)>,
+) {
+    if let Some(idx) = map.index_of(id).and_then(|i| u32::try_from(i).ok()) {
+        indices.push(idx);
+    } else {
+        dangling.push((arena_tag, id));
     }
 }
 
-fn mark_vertex<'a>(
+fn push_vertex_touch<'a>(
     tables: &ModelTables<'a>,
     vid: &'a str,
-    reg_idx: usize,
-    vertex_owners: &mut FastMap<&'a str, usize>,
-    point_owners: &mut FastMap<&'a str, usize>,
-    self_contained: &mut [bool],
+    touches: &mut RegionTouches<'a>,
+    seen_vertices: &mut super::FastSet<&'a str>,
 ) {
-    if mark_owner(vertex_owners, vid, reg_idx, self_contained) {
-        if let Some(v) = tables.vertices.get(vid).copied() {
-            mark_owner(point_owners, v.point.as_str(), reg_idx, self_contained);
-        }
+    if !seen_vertices.insert(vid) {
+        return;
+    }
+    push_indexed(
+        &tables.vertices,
+        vid,
+        ARENA_VERTEX,
+        &mut touches.vertices,
+        &mut touches.dangling,
+    );
+    if let Some(v) = tables.vertices.get(vid).copied() {
+        push_indexed(
+            &tables.points,
+            v.point.as_str(),
+            ARENA_POINT,
+            &mut touches.points,
+            &mut touches.dangling,
+        );
     }
 }
 
-fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<RegionPlan<'a>> {
-    let mut plans = Vec::with_capacity(regions.len());
-    let mut self_contained = vec![true; regions.len()];
-
-    let mut shell_owners = FastMap::<&'a str, usize>::default();
-    let mut face_owners = FastMap::<&'a str, usize>::default();
-    let mut loop_owners = FastMap::<&'a str, usize>::default();
-    let mut coedge_owners = FastMap::<&'a str, usize>::default();
-    let mut edge_owners = FastMap::<&'a str, usize>::default();
-    let mut vertex_owners = FastMap::<&'a str, usize>::default();
-    let mut point_owners = FastMap::<&'a str, usize>::default();
-    let mut surface_owners = FastMap::<&'a str, usize>::default();
-    let mut curve_owners = FastMap::<&'a str, usize>::default();
-    let mut pcurve_owners = FastMap::<&'a str, usize>::default();
-
-    for (reg_idx, region) in regions.iter().enumerate() {
-        let omitted = builder.omitted_prototype_bodies.contains(&region.body);
-        if omitted {
-            plans.push(RegionPlan {
+fn classify_single_region<'a>(
+    tables: &ModelTables<'a>,
+    region: &'a Region,
+) -> (RegionPlan<'a>, RegionTouches<'a>, bool) {
+    let omitted = tables.omitted_prototype_bodies.contains(&region.body);
+    if omitted {
+        return (
+            RegionPlan {
                 flavor: RegionFlavor::Omitted,
                 complete: None,
                 stated: Vec::new(),
                 face_count: 0,
                 eligible: false,
-            });
+            },
+            RegionTouches::default(),
+            false,
+        );
+    }
+    let complete = tables.children.complete_shells(region);
+    let stated = if complete.is_some() {
+        Vec::new()
+    } else {
+        region.stated_shells().cloned().collect()
+    };
+    let region_shells: &[ShellId] = match complete {
+        Some(shells) => shells,
+        None => &stated,
+    };
+    let body_kind = tables
+        .bodies
+        .get(region.body.as_str())
+        .map_or(BodyKind::General, |body| body.kind);
+    let mut face_count = 0_usize;
+    let mut has_surface_topology = false;
+    let mut has_wire_topology = false;
+    for shell_id in region_shells {
+        if let Some(shell) = tables.shells.get(shell_id.as_str()).copied() {
+            let n_faces = tables.children.stated_shell_faces(&shell.id).len();
+            face_count += n_faces;
+            if n_faces > 0 {
+                has_surface_topology = true;
+            }
+            if !shell.members.is_empty() {
+                has_wire_topology = true;
+            }
+        }
+    }
+    let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
+    let is_wire =
+        body_kind == BodyKind::Wire || (body_kind == BodyKind::General && !has_surface_topology);
+    let closed = body_kind == BodyKind::Solid;
+    let need_surface_set_check = !is_wire && !closed && !mixed_wire;
+
+    let mut touches = RegionTouches::default();
+    let mut surface_stack: Vec<&'a str> = Vec::new();
+    let mut curve_stack: Vec<&'a str> = Vec::new();
+    let mut seen_vertices: super::FastSet<&'a str> = super::FastSet::default();
+    let mut seen_edges: super::FastSet<&'a str> = super::FastSet::default();
+    let mut seen_surfaces: super::FastSet<&'a str> = super::FastSet::default();
+    let mut seen_curves: super::FastSet<&'a str> = super::FastSet::default();
+
+    for shell_id in region_shells {
+        let Some(shell) = tables.shells.get(shell_id.as_str()).copied() else {
             continue;
+        };
+        push_indexed(
+            &tables.shells,
+            shell.id.as_str(),
+            ARENA_SHELL,
+            &mut touches.shells,
+            &mut touches.dangling,
+        );
+        for vid in shell.free_vertices() {
+            push_vertex_touch(tables, vid.as_str(), &mut touches, &mut seen_vertices);
         }
-        let complete = builder.children.complete_shells(region);
-        let stated = if complete.is_some() {
-            Vec::new()
-        } else {
-            region.stated_shells().cloned().collect()
-        };
-        let region_shells: &[ShellId] = match complete {
-            Some(shells) => shells,
-            None => &stated,
-        };
-        let body_kind = builder
-            .bodies
-            .get(region.body.as_str())
-            .map_or(BodyKind::General, |body| body.kind);
-        let mut face_count = 0_usize;
-        let mut has_surface_topology = false;
-        let mut has_wire_topology = false;
-        for shell_id in region_shells {
-            if let Some(shell) = builder.shells.get(shell_id.as_str()).copied() {
-                let n_faces = builder.children.stated_shell_faces(&shell.id).len();
-                face_count += n_faces;
-                if n_faces > 0 {
-                    has_surface_topology = true;
-                }
-                if !shell.members.is_empty() {
-                    has_wire_topology = true;
+        for eid in shell.wire_edges() {
+            let eid = eid.as_str();
+            if seen_edges.insert(eid) {
+                push_indexed(
+                    &tables.edges,
+                    eid,
+                    ARENA_EDGE,
+                    &mut touches.edges,
+                    &mut touches.dangling,
+                );
+                if let Some(edge) = tables.edges.get(eid).copied() {
+                    if let Some(ends) = &edge.ends {
+                        push_vertex_touch(
+                            tables,
+                            ends.start.as_str(),
+                            &mut touches,
+                            &mut seen_vertices,
+                        );
+                        push_vertex_touch(
+                            tables,
+                            ends.end.as_str(),
+                            &mut touches,
+                            &mut seen_vertices,
+                        );
+                    }
+                    if let Some(cid) = edge.curve() {
+                        curve_stack.push(cid.as_str());
+                    }
                 }
             }
         }
-        let mixed_wire = body_kind == BodyKind::General && has_wire_topology;
-        let is_wire = body_kind == BodyKind::Wire
-            || (body_kind == BodyKind::General && !has_surface_topology);
-        let closed = body_kind == BodyKind::Solid;
-        let is_surface_set = !is_wire
-            && !closed
-            && !mixed_wire
-            && builder
-                .qualifying_surface_set_faces(region_shells)
-                .is_some();
-
-        let mut surface_stack: Vec<&'a str> = Vec::new();
-        let mut curve_stack: Vec<&'a str> = Vec::new();
-        let tables = &builder.tables;
-
-        for shell_id in region_shells {
-            let Some(shell) = tables.shells.get(shell_id.as_str()).copied() else {
-                continue;
-            };
-            mark_owner(
-                &mut shell_owners,
-                shell.id.as_str(),
-                reg_idx,
-                &mut self_contained,
+        for &face in tables.children.stated_shell_faces(&shell.id) {
+            push_indexed(
+                &tables.faces,
+                face.id.as_str(),
+                ARENA_FACE,
+                &mut touches.faces,
+                &mut touches.dangling,
             );
-            for vid in shell.free_vertices() {
-                mark_vertex(
-                    tables,
-                    vid.as_str(),
-                    reg_idx,
-                    &mut vertex_owners,
-                    &mut point_owners,
-                    &mut self_contained,
-                );
-            }
-            for eid in shell.wire_edges() {
-                if mark_owner(&mut edge_owners, eid.as_str(), reg_idx, &mut self_contained) {
-                    if let Some(edge) = tables.edges.get(eid.as_str()).copied() {
-                        if let Some(ends) = &edge.ends {
-                            mark_vertex(
+            surface_stack.push(face.surface.as_str());
+            if let Some(OuterBound::Closed(bound)) =
+                tables.implicit_outer_bounds.get(face.id.as_str())
+            {
+                if let ClosedBound::Spindle(spindle) = bound.as_ref() {
+                    for vid in spindle.vertices() {
+                        if let Some(v) = tables.vertices.get(vid.as_str()).copied() {
+                            push_vertex_touch(
                                 tables,
-                                ends.start.as_str(),
-                                reg_idx,
-                                &mut vertex_owners,
-                                &mut point_owners,
-                                &mut self_contained,
+                                v.id.as_str(),
+                                &mut touches,
+                                &mut seen_vertices,
                             );
-                            mark_vertex(
-                                tables,
-                                ends.end.as_str(),
-                                reg_idx,
-                                &mut vertex_owners,
-                                &mut point_owners,
-                                &mut self_contained,
-                            );
-                        }
-                        if let Some(cid) = edge.curve() {
-                            curve_stack.push(cid.as_str());
                         }
                     }
                 }
             }
-            for &face in tables.children.stated_shell_faces(&shell.id) {
-                mark_owner(
-                    &mut face_owners,
-                    face.id.as_str(),
-                    reg_idx,
-                    &mut self_contained,
+            for loop_id in face.loops.stated() {
+                push_indexed(
+                    &tables.loops,
+                    loop_id.as_str(),
+                    ARENA_LOOP,
+                    &mut touches.loops,
+                    &mut touches.dangling,
                 );
-                surface_stack.push(face.surface.as_str());
-                if let Some(OuterBound::Closed(bound)) =
-                    tables.implicit_outer_bounds.get(face.id.as_str())
-                {
-                    if let ClosedBound::Spindle(spindle) = bound.as_ref() {
-                        for vid in spindle.vertices() {
-                            if let Some(v) = tables.vertices.get(vid.as_str()).copied() {
-                                mark_vertex(
-                                    tables,
-                                    v.id.as_str(),
-                                    reg_idx,
-                                    &mut vertex_owners,
-                                    &mut point_owners,
-                                    &mut self_contained,
-                                );
-                            }
+                let Some(lp) = tables.loops.get(loop_id.as_str()).copied() else {
+                    continue;
+                };
+                match &lp.boundary {
+                    cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, pcurves } => {
+                        push_vertex_touch(
+                            tables,
+                            vertex.as_str(),
+                            &mut touches,
+                            &mut seen_vertices,
+                        );
+                        for p in pcurves {
+                            push_indexed(
+                                &tables.pcurves,
+                                p.pcurve.as_str(),
+                                ARENA_PCURVE,
+                                &mut touches.pcurves,
+                                &mut touches.dangling,
+                            );
                         }
                     }
-                }
-                for loop_id in face.loops.stated() {
-                    mark_owner(
-                        &mut loop_owners,
-                        loop_id.as_str(),
-                        reg_idx,
-                        &mut self_contained,
-                    );
-                    let Some(lp) = tables.loops.get(loop_id.as_str()).copied() else {
-                        continue;
-                    };
-                    match &lp.boundary {
-                        cadmpeg_ir::topology::LoopBoundary::Vertex { vertex, pcurves } => {
-                            mark_vertex(
-                                tables,
-                                vertex.as_str(),
-                                reg_idx,
-                                &mut vertex_owners,
-                                &mut point_owners,
-                                &mut self_contained,
+                    cadmpeg_ir::topology::LoopBoundary::Ring(_) => {
+                        for coedge_id in lp.coedges() {
+                            push_indexed(
+                                &tables.coedges,
+                                coedge_id.as_str(),
+                                ARENA_COEDGE,
+                                &mut touches.coedges,
+                                &mut touches.dangling,
                             );
-                            for p in pcurves {
-                                mark_owner(
-                                    &mut pcurve_owners,
+                            let Some(coedge) = tables.coedges.get(coedge_id.as_str()).copied()
+                            else {
+                                continue;
+                            };
+                            for p in &coedge.pcurves {
+                                push_indexed(
+                                    &tables.pcurves,
                                     p.pcurve.as_str(),
-                                    reg_idx,
-                                    &mut self_contained,
+                                    ARENA_PCURVE,
+                                    &mut touches.pcurves,
+                                    &mut touches.dangling,
                                 );
                             }
-                        }
-                        cadmpeg_ir::topology::LoopBoundary::Ring(_) => {
-                            for coedge_id in lp.coedges() {
-                                mark_owner(
-                                    &mut coedge_owners,
-                                    coedge_id.as_str(),
-                                    reg_idx,
-                                    &mut self_contained,
+                            if let Some(use_curve) = &coedge.use_curve {
+                                curve_stack.push(use_curve.curve.as_str());
+                            }
+                            let eid = coedge.edge.as_str();
+                            if seen_edges.insert(eid) {
+                                push_indexed(
+                                    &tables.edges,
+                                    eid,
+                                    ARENA_EDGE,
+                                    &mut touches.edges,
+                                    &mut touches.dangling,
                                 );
-                                let Some(coedge) = tables.coedges.get(coedge_id.as_str()).copied()
-                                else {
-                                    continue;
-                                };
-                                for p in &coedge.pcurves {
-                                    mark_owner(
-                                        &mut pcurve_owners,
-                                        p.pcurve.as_str(),
-                                        reg_idx,
-                                        &mut self_contained,
-                                    );
-                                }
-                                if let Some(use_curve) = &coedge.use_curve {
-                                    curve_stack.push(use_curve.curve.as_str());
-                                }
-                                if mark_owner(
-                                    &mut edge_owners,
-                                    coedge.edge.as_str(),
-                                    reg_idx,
-                                    &mut self_contained,
-                                ) {
-                                    if let Some(edge) =
-                                        tables.edges.get(coedge.edge.as_str()).copied()
-                                    {
-                                        if let Some(ends) = &edge.ends {
-                                            mark_vertex(
-                                                tables,
-                                                ends.start.as_str(),
-                                                reg_idx,
-                                                &mut vertex_owners,
-                                                &mut point_owners,
-                                                &mut self_contained,
-                                            );
-                                            mark_vertex(
-                                                tables,
-                                                ends.end.as_str(),
-                                                reg_idx,
-                                                &mut vertex_owners,
-                                                &mut point_owners,
-                                                &mut self_contained,
-                                            );
-                                        }
-                                        if let Some(cid) = edge.curve() {
-                                            curve_stack.push(cid.as_str());
-                                        }
+                                if let Some(edge) = tables.edges.get(eid).copied() {
+                                    if let Some(ends) = &edge.ends {
+                                        push_vertex_touch(
+                                            tables,
+                                            ends.start.as_str(),
+                                            &mut touches,
+                                            &mut seen_vertices,
+                                        );
+                                        push_vertex_touch(
+                                            tables,
+                                            ends.end.as_str(),
+                                            &mut touches,
+                                            &mut seen_vertices,
+                                        );
+                                    }
+                                    if let Some(cid) = edge.curve() {
+                                        curve_stack.push(cid.as_str());
                                     }
                                 }
                             }
@@ -894,122 +952,272 @@ fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<Reg
                 }
             }
         }
+    }
 
-        while !surface_stack.is_empty() || !curve_stack.is_empty() {
-            while let Some(sid) = surface_stack.pop() {
-                if !mark_owner(&mut surface_owners, sid, reg_idx, &mut self_contained) {
-                    continue;
+    while !surface_stack.is_empty() || !curve_stack.is_empty() {
+        while let Some(sid) = surface_stack.pop() {
+            if !seen_surfaces.insert(sid) {
+                continue;
+            }
+            push_indexed(
+                &tables.surfaces,
+                sid,
+                ARENA_SURFACE,
+                &mut touches.surfaces,
+                &mut touches.dangling,
+            );
+            if let Some(proc_surf) = tables.procedural_surfaces.get(sid).copied() {
+                match proc_surf.definition() {
+                    ProceduralSurfaceDefinition::LinearSweep(p) => {
+                        curve_stack.push(p.directrix().as_str());
+                    }
+                    ProceduralSurfaceDefinition::Extrusion(p) => {
+                        curve_stack.push(p.directrix().as_str());
+                    }
+                    ProceduralSurfaceDefinition::AxisRevolution(p) => {
+                        curve_stack.push(p.directrix().as_str());
+                    }
+                    ProceduralSurfaceDefinition::ParallelOffset(p) => {
+                        surface_stack.push(p.support().as_str());
+                    }
+                    ProceduralSurfaceDefinition::Offset(p) => {
+                        surface_stack.push(p.support().as_str());
+                    }
+                    ProceduralSurfaceDefinition::Subset(p) => {
+                        surface_stack.push(p.support().as_str());
+                    }
+                    ProceduralSurfaceDefinition::Replica { source, .. } => {
+                        surface_stack.push(source.as_str());
+                    }
+                    ProceduralSurfaceDefinition::CurveBounded {
+                        support,
+                        boundaries,
+                        boundary_pcurves,
+                        ..
+                    } => {
+                        surface_stack.push(support.as_str());
+                        for b in boundaries {
+                            curve_stack.push(b.as_str());
+                        }
+                        for p in boundary_pcurves {
+                            push_indexed(
+                                &tables.pcurves,
+                                p.as_str(),
+                                ARENA_PCURVE,
+                                &mut touches.pcurves,
+                                &mut touches.dangling,
+                            );
+                        }
+                    }
+                    ProceduralSurfaceDefinition::Ruled { first, second, .. } => {
+                        curve_stack.push(first.as_str());
+                        curve_stack.push(second.as_str());
+                    }
+                    ProceduralSurfaceDefinition::Sum(c) => {
+                        curve_stack.push(c.first().as_str());
+                        curve_stack.push(c.second().as_str());
+                    }
+                    _ => {}
                 }
-                if let Some(proc_surf) = tables.procedural_surfaces.get(sid).copied() {
-                    match proc_surf.definition() {
-                        ProceduralSurfaceDefinition::LinearSweep(p) => {
-                            curve_stack.push(p.directrix().as_str());
-                        }
-                        ProceduralSurfaceDefinition::Extrusion(p) => {
-                            curve_stack.push(p.directrix().as_str());
-                        }
-                        ProceduralSurfaceDefinition::AxisRevolution(p) => {
-                            curve_stack.push(p.directrix().as_str());
-                        }
-                        ProceduralSurfaceDefinition::ParallelOffset(p) => {
-                            surface_stack.push(p.support().as_str());
-                        }
-                        ProceduralSurfaceDefinition::Offset(p) => {
-                            surface_stack.push(p.support().as_str());
-                        }
-                        ProceduralSurfaceDefinition::Subset(p) => {
-                            surface_stack.push(p.support().as_str());
-                        }
-                        ProceduralSurfaceDefinition::Replica { source, .. } => {
-                            surface_stack.push(source.as_str());
-                        }
-                        ProceduralSurfaceDefinition::CurveBounded {
-                            support,
-                            boundaries,
-                            boundary_pcurves,
-                            ..
-                        } => {
-                            surface_stack.push(support.as_str());
-                            for b in boundaries {
-                                curve_stack.push(b.as_str());
-                            }
-                            for p in boundary_pcurves {
-                                mark_owner(
-                                    &mut pcurve_owners,
-                                    p.as_str(),
-                                    reg_idx,
-                                    &mut self_contained,
-                                );
-                            }
-                        }
-                        ProceduralSurfaceDefinition::Ruled { first, second, .. } => {
-                            curve_stack.push(first.as_str());
-                            curve_stack.push(second.as_str());
-                        }
-                        ProceduralSurfaceDefinition::Sum(c) => {
-                            curve_stack.push(c.first().as_str());
-                            curve_stack.push(c.second().as_str());
-                        }
-                        _ => {}
+            }
+        }
+        while let Some(cid) = curve_stack.pop() {
+            if !seen_curves.insert(cid) {
+                continue;
+            }
+            push_indexed(
+                &tables.curves,
+                cid,
+                ARENA_CURVE,
+                &mut touches.curves,
+                &mut touches.dangling,
+            );
+            if let Some(curve) = tables.curves.get(cid).copied() {
+                if let CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) =
+                    &curve.geometry
+                {
+                    for seg in segments {
+                        curve_stack.push(seg.curve.as_str());
                     }
                 }
             }
-            while let Some(cid) = curve_stack.pop() {
-                if !mark_owner(&mut curve_owners, cid, reg_idx, &mut self_contained) {
-                    continue;
-                }
-                if let Some(curve) = tables.curves.get(cid).copied() {
-                    if let CurveGeometry::Solved(SolvedCurveGeometry::Composite {
-                        segments, ..
-                    }) = &curve.geometry
-                    {
-                        for seg in segments {
-                            curve_stack.push(seg.curve.as_str());
-                        }
+            if let Some(proc_curve) = tables.procedural_curves.get(cid).copied() {
+                match proc_curve.definition() {
+                    ProceduralCurveDefinition::Subset(p) => {
+                        curve_stack.push(p.source().as_str());
                     }
-                }
-                if let Some(proc_curve) = tables.procedural_curves.get(cid).copied() {
-                    match proc_curve.definition() {
-                        ProceduralCurveDefinition::Subset(p) => {
-                            curve_stack.push(p.source().as_str());
-                        }
-                        ProceduralCurveDefinition::Replica { source, .. } => {
-                            curve_stack.push(source.as_str());
-                        }
-                        ProceduralCurveDefinition::SpatialOffset(p) => {
-                            curve_stack.push(p.source().as_str());
-                        }
-                        ProceduralCurveDefinition::Intersection { context, .. }
-                        | ProceduralCurveDefinition::Law { context, .. } => {
-                            for side in context.sides() {
-                                if let Some(s) = &side.surface {
-                                    surface_stack.push(s.as_str());
-                                }
+                    ProceduralCurveDefinition::Replica { source, .. } => {
+                        curve_stack.push(source.as_str());
+                    }
+                    ProceduralCurveDefinition::SpatialOffset(p) => {
+                        curve_stack.push(p.source().as_str());
+                    }
+                    ProceduralCurveDefinition::Intersection { context, .. }
+                    | ProceduralCurveDefinition::Law { context, .. } => {
+                        for side in context.sides() {
+                            if let Some(s) = &side.surface {
+                                surface_stack.push(s.as_str());
                             }
                         }
-                        _ => {}
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let flavor = if is_wire {
+        RegionFlavor::Wire
+    } else if closed {
+        RegionFlavor::Solid { mixed_wire }
+    } else {
+        RegionFlavor::Sheet { mixed_wire }
+    };
+    let eligible = !is_wire && !region_shells.is_empty();
+    let plan = RegionPlan {
+        flavor,
+        complete,
+        stated,
+        face_count,
+        eligible,
+    };
+    (plan, touches, need_surface_set_check)
+}
+
+fn mark_dense_owner(owners: &mut [usize], idx: u32, reg_idx: usize, self_contained: &mut [bool]) {
+    let Ok(pos) = usize::try_from(idx) else {
+        return;
+    };
+    let slot = &mut owners[pos];
+    let prev = *slot;
+    if prev == usize::MAX - 1 {
+        *slot = reg_idx;
+    } else if prev != reg_idx {
+        if prev != usize::MAX {
+            self_contained[prev] = false;
+        }
+        self_contained[reg_idx] = false;
+        *slot = usize::MAX;
+    }
+}
+
+fn classify_regions<'a>(builder: &Builder<'a>, regions: &'a [Region]) -> Vec<RegionPlan<'a>> {
+    let tables = &builder.tables;
+    let workers = cadmpeg_core::parallelism();
+    let entries: Vec<(RegionPlan<'a>, RegionTouches<'a>, bool)> =
+        if workers > 1 && regions.len() >= 16 {
+            let chunk_size = regions.len().div_ceil(workers).max(4);
+            let chunks: Vec<_> = regions.chunks(chunk_size).collect();
+            if chunks.len() > 1 {
+                type ClassifySlot<'c> =
+                    std::sync::Mutex<Option<Vec<(RegionPlan<'c>, RegionTouches<'c>, bool)>>>;
+                let next = std::sync::atomic::AtomicUsize::new(0);
+                let results: Vec<ClassifySlot<'a>> = (0..chunks.len())
+                    .map(|_| std::sync::Mutex::new(None))
+                    .collect();
+                let run = || loop {
+                    let ci = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(chunk) = chunks.get(ci) else {
+                        break;
+                    };
+                    let out = chunk
+                        .iter()
+                        .map(|region| classify_single_region(tables, region))
+                        .collect();
+                    if let Ok(mut guard) = results[ci].lock() {
+                        *guard = Some(out);
+                    }
+                };
+                cadmpeg_core::parallelism::join_pool(chunks.len() - 1, &run, run);
+                results
+                    .into_iter()
+                    .flat_map(|cell| cell.into_inner().ok().flatten().into_iter().flatten())
+                    .collect()
+            } else {
+                regions
+                    .iter()
+                    .map(|region| classify_single_region(tables, region))
+                    .collect()
+            }
+        } else {
+            regions
+                .iter()
+                .map(|region| classify_single_region(tables, region))
+                .collect()
+        };
+
+    let empty_owner = usize::MAX - 1;
+    let mut shell_owners = vec![empty_owner; tables.shells.len()];
+    let mut face_owners = vec![empty_owner; tables.faces.len()];
+    let mut loop_owners = vec![empty_owner; tables.loops.len()];
+    let mut coedge_owners = vec![empty_owner; tables.coedges.len()];
+    let mut edge_owners = vec![empty_owner; tables.edges.len()];
+    let mut vertex_owners = vec![empty_owner; tables.vertices.len()];
+    let mut point_owners = vec![empty_owner; tables.points.len()];
+    let mut surface_owners = vec![empty_owner; tables.surfaces.len()];
+    let mut curve_owners = vec![empty_owner; tables.curves.len()];
+    let mut pcurve_owners = vec![empty_owner; tables.pcurves.len()];
+    let mut dangling_owners: FastMap<(u8, &'a str), usize> = FastMap::default();
+    let mut self_contained = vec![true; regions.len()];
+    let mut plans = Vec::with_capacity(regions.len());
+
+    for (reg_idx, (mut plan, touches, need_surface_set_check)) in entries.into_iter().enumerate() {
+        if need_surface_set_check
+            && builder
+                .qualifying_surface_set_faces(plan.shells())
+                .is_some()
+        {
+            plan.flavor = RegionFlavor::SurfaceSet;
+            plan.eligible = false;
+        }
+        plans.push(plan);
+        for idx in touches.shells {
+            mark_dense_owner(&mut shell_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.faces {
+            mark_dense_owner(&mut face_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.loops {
+            mark_dense_owner(&mut loop_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.coedges {
+            mark_dense_owner(&mut coedge_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.edges {
+            mark_dense_owner(&mut edge_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.vertices {
+            mark_dense_owner(&mut vertex_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.points {
+            mark_dense_owner(&mut point_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.surfaces {
+            mark_dense_owner(&mut surface_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.curves {
+            mark_dense_owner(&mut curve_owners, idx, reg_idx, &mut self_contained);
+        }
+        for idx in touches.pcurves {
+            mark_dense_owner(&mut pcurve_owners, idx, reg_idx, &mut self_contained);
+        }
+        for key in touches.dangling {
+            match dangling_owners.entry(key) {
+                Entry::Vacant(e) => {
+                    e.insert(reg_idx);
+                }
+                Entry::Occupied(mut e) => {
+                    let prev = *e.get();
+                    if prev != reg_idx {
+                        if prev != usize::MAX {
+                            self_contained[prev] = false;
+                        }
+                        self_contained[reg_idx] = false;
+                        *e.get_mut() = usize::MAX;
                     }
                 }
             }
         }
-
-        let flavor = if is_wire {
-            RegionFlavor::Wire
-        } else if is_surface_set {
-            RegionFlavor::SurfaceSet
-        } else if closed {
-            RegionFlavor::Solid { mixed_wire }
-        } else {
-            RegionFlavor::Sheet { mixed_wire }
-        };
-        let eligible = !is_wire && !is_surface_set && !region_shells.is_empty();
-        plans.push(RegionPlan {
-            flavor,
-            complete,
-            stated,
-            face_count,
-            eligible,
-        });
     }
 
     for (plan, sc) in plans.iter_mut().zip(self_contained) {
@@ -1078,7 +1286,7 @@ impl ChunkEmitter {
             ops: Vec::new(),
             scratch: String::new(),
             key_scratch: String::new(),
-            local_coords: FastMap::with_capacity_and_hasher(64, FastBuildHasher::default()),
+            local_coords: FastMap::with_capacity_and_hasher(256, FastBuildHasher::default()),
             local_interned: FastMap::default(),
             local_pcurve_context: None,
             non_finite_ops: Vec::new(),
@@ -1292,9 +1500,12 @@ struct RegionChunk<'a> {
     unknown_surface_faces: BTreeSet<&'a str>,
     unsplit_open_edges: BTreeSet<&'a str>,
     fitted_surface_pcurves: BTreeSet<&'a str>,
+    elliptical_cone_net_surfaces: BTreeSet<&'a str>,
+    elliptical_cone_net_pcurves: BTreeSet<&'a str>,
     unwritten_pcurve_carriers: BTreeSet<&'a str>,
     losses: Vec<ChunkLoss>,
     edge_split_error: Option<CodecError>,
+    surface_error: Option<CodecError>,
     consumed_approximations: Vec<(AheadKind, &'a str)>,
     outer: Option<(Ref, bool)>,
     voids: Vec<Option<(Ref, bool)>>,
@@ -1357,9 +1568,12 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
                 unknown_surface_faces: BTreeSet::new(),
                 unsplit_open_edges: BTreeSet::new(),
                 fitted_surface_pcurves: BTreeSet::new(),
+                elliptical_cone_net_surfaces: BTreeSet::new(),
+                elliptical_cone_net_pcurves: BTreeSet::new(),
                 unwritten_pcurve_carriers: BTreeSet::new(),
                 losses: Vec::new(),
                 edge_split_error: None,
+                surface_error: None,
                 consumed_approximations: Vec::new(),
                 outer: None,
                 voids: Vec::new(),
@@ -1384,6 +1598,7 @@ impl<'t, 'a, 'c> RegionChunkRunner<'t, 'a, 'c> {
             .stated_shell_faces(&shell.id)
             .iter()
             .map(|f| f.id.as_str())
+            .filter(|face| !self.tables.is_zero_area_face(face))
             .collect();
         let mut face_refs = Vec::with_capacity(face_ids.len());
         let prior_losses = self.local_topology_relation_losses.len();
@@ -1481,6 +1696,10 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
                     .fitted_helix_surfaces
                     .contains(procedural.id.as_str())
             })
+    }
+
+    fn surface_is_elliptical_cone_net(&self, surface_id: &str) -> bool {
+        self.chunk.elliptical_cone_net_surfaces.contains(surface_id)
     }
 
     fn get_curve(&mut self, id: &'a str) -> Option<Ref> {
@@ -1747,12 +1966,24 @@ impl<'a> EmitStore<'a> for RegionChunkRunner<'_, 'a, '_> {
         self.chunk.fitted_surface_pcurves.insert(id);
     }
 
+    fn record_elliptical_cone_net_surface(&mut self, id: &'a str) {
+        self.chunk.elliptical_cone_net_surfaces.insert(id);
+    }
+
+    fn record_elliptical_cone_net_pcurve(&mut self, id: &'a str) {
+        self.chunk.elliptical_cone_net_pcurves.insert(id);
+    }
+
     fn record_unwritten_pcurve_carrier(&mut self, id: &'a str) {
         self.chunk.unwritten_pcurve_carriers.insert(id);
     }
 
     fn record_edge_split_error(&mut self, error: CodecError) {
         self.chunk.edge_split_error.get_or_insert(error);
+    }
+
+    fn record_surface_error(&mut self, error: CodecError) {
+        self.chunk.surface_error.get_or_insert(error);
     }
 
     fn topology_relation_loss(&mut self, identity: String, code: StepLossCode, message: String) {
@@ -1798,7 +2029,7 @@ fn emit_brep_region_chunk<'a>(
     if runner.needs_serial {
         return ChunkOutcome::NeedsSerial;
     }
-    if runner.chunk.outer.is_none() {
+    if runner.chunk.outer.is_none() && !runner.tables.is_zero_area_shell(outer_id.as_str()) {
         runner.topology_relation_loss(
             format!("region:{region_id}:outer-shell:{outer_id}"),
             StepLossCode::RegionNoWritableOuterShell,
@@ -1812,7 +2043,7 @@ fn emit_brep_region_chunk<'a>(
         if runner.needs_serial {
             return ChunkOutcome::NeedsSerial;
         }
-        if void.is_none() {
+        if void.is_none() && !runner.tables.is_zero_area_shell(sid.as_str()) {
             runner.topology_relation_loss(
                 format!("region:{region_id}:void-shell:{sid}"),
                 StepLossCode::RegionOmittedVoidShell,
@@ -1823,19 +2054,34 @@ fn emit_brep_region_chunk<'a>(
         }
         runner.chunk.voids.push(void);
     }
-    if runner.chunk.edge_split_error.is_some() || context.resource_refusal().is_some() {
+    if runner.chunk.edge_split_error.is_some()
+        || runner.chunk.surface_error.is_some()
+        || context.resource_refusal().is_some()
+    {
         return ChunkOutcome::NeedsSerial;
     }
     ChunkOutcome::Ready(Box::new(runner.chunk))
 }
 
-pub(super) fn split_non_manifold_edges_into<'a>(tables: &mut ModelTables<'a>, shells: &[ShellId]) {
+struct NonManifoldSplit<'a> {
+    coedge_occurrences: Vec<(&'a str, usize)>,
+    edge_pcurves: Vec<((&'a str, usize), Vec<super::PcurveUse<'a>>)>,
+    split_edges: Vec<&'a str>,
+}
+
+fn collect_non_manifold_splits<'a>(
+    tables: &ModelTables<'a>,
+    shells: &[ShellId],
+) -> NonManifoldSplit<'a> {
     let mut uses = FastMap::<&'a str, Vec<&'a cadmpeg_ir::topology::Coedge>>::default();
     for shell in shells {
         let Some(shell) = tables.shells.get(shell.as_str()).copied() else {
             continue;
         };
         for face in tables.children.stated_shell_faces(&shell.id) {
+            if tables.is_zero_area_face(face.id.as_str()) {
+                continue;
+            }
             for loop_id in face.loops.stated() {
                 let Some(lp) = tables.loops.get(loop_id.as_str()).copied() else {
                     continue;
@@ -1848,6 +2094,11 @@ pub(super) fn split_non_manifold_edges_into<'a>(tables: &mut ModelTables<'a>, sh
             }
         }
     }
+    let mut split = NonManifoldSplit {
+        coedge_occurrences: Vec::new(),
+        edge_pcurves: Vec::new(),
+        split_edges: Vec::new(),
+    };
     for (edge, coedges) in uses {
         if coedges.len() <= 2 {
             continue;
@@ -1858,9 +2109,9 @@ pub(super) fn split_non_manifold_edges_into<'a>(tables: &mut ModelTables<'a>, sh
         for (occurrence, pair) in pairs.into_iter().enumerate() {
             let mut pcurves = Vec::new();
             for coedge in pair {
-                tables
-                    .coedge_edge_occurrences
-                    .insert(coedge.id.as_str(), occurrence);
+                split
+                    .coedge_occurrences
+                    .push((coedge.id.as_str(), occurrence));
                 if let Some((surface, face)) = tables.coedge_faces.get(coedge.id.as_str()) {
                     pcurves.extend(
                         coedge
@@ -1877,10 +2128,26 @@ pub(super) fn split_non_manifold_edges_into<'a>(tables: &mut ModelTables<'a>, sh
                     );
                 }
             }
-            tables
-                .edge_occurrence_pcurves
-                .insert((edge, occurrence), pcurves);
+            split.edge_pcurves.push(((edge, occurrence), pcurves));
         }
+        split.split_edges.push(edge);
+    }
+    split
+}
+
+fn apply_non_manifold_split<'a>(tables: &mut ModelTables<'a>, split: NonManifoldSplit<'a>) {
+    for (coedge_id, occurrence) in split.coedge_occurrences {
+        tables.coedge_edge_occurrences.insert(coedge_id, occurrence);
+    }
+    for (key, pcurves) in split.edge_pcurves {
+        tables.edge_occurrence_pcurves.insert(key, pcurves);
+    }
+    for edge in split.split_edges {
         tables.split_edges.insert(edge);
     }
+}
+
+pub(super) fn split_non_manifold_edges_into(tables: &mut ModelTables<'_>, shells: &[ShellId]) {
+    let split = collect_non_manifold_splits(tables, shells);
+    apply_non_manifold_split(tables, split);
 }

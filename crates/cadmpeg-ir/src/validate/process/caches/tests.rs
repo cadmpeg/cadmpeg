@@ -35,7 +35,7 @@ fn translation(x: f64) -> Transform {
 fn content(ir: &mut CadIr) -> (&mut Transform, &mut Vec<Motion>) {
     match &mut ir.process.toolpaths[0].content {
         ToolpathContent::Motions { frame, motions } => (frame, motions),
-        ToolpathContent::Native(_) => unreachable!("the fixture's toolpath holds motions"),
+        ToolpathContent::Native(_) => panic!("the fixture's toolpath holds motions"),
     }
 }
 

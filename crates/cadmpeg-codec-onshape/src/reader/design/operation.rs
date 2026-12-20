@@ -522,7 +522,9 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
+    let code = if refusal.cause == Cause::BodyFaceProfile {
+        OnshapeLossCode::ExtrudeBodyFaceUnsupported
+    } else if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
     } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
         OnshapeLossCode::HoleVersionUnsupported
@@ -590,6 +592,23 @@ fn source_profile(
     key: &'static str,
     context: &Context<'_, '_>,
 ) -> Reading<cadmpeg_ir::design::selection::OrderedSelection> {
+    if source
+        .record
+        .get("featureType")
+        .and_then(serde_json::Value::as_str)
+        == Some("extrude")
+        && key == "entities"
+        && features::body_face_profile(source.record, key)?
+    {
+        if source.tag("endBound") == Some("UP_TO_NEXT") {
+            return Err(Refusal::new(
+                Cause::BodyFaceProfile,
+                "UP_TO_NEXT from a body face is not supported yet",
+            ));
+        }
+        features::face_profile(source.record, source.ordinal, context.topology)?;
+        return picks::face_profile(source, context);
+    }
     let profile = features::profile(source.record, key, context.topology)?;
     let picks = picks::profile(&profile, context)?;
     source.usage.account(&[key]);

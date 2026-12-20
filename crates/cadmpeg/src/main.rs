@@ -20,6 +20,8 @@ mod query;
 mod registry_view;
 mod reject_json;
 mod repro;
+#[cfg(feature = "sldprt")]
+mod scrub;
 mod selection;
 mod standard_input;
 
@@ -299,6 +301,9 @@ impl WriteArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Write a copy with supported `SolidWorks` metadata values removed.
+    #[cfg(feature = "sldprt")]
+    Scrub(scrub::ScrubArgs),
     /// Convert a CAD file to another format.
     ///
     /// Reads a CAD file, checks it, and writes another format.
@@ -657,6 +662,8 @@ impl Command {
     /// Whether the command lists each kind of note and entity count.
     const fn verbose(&self) -> bool {
         match self {
+            #[cfg(feature = "sldprt")]
+            Self::Scrub(_) => false,
             Self::Convert { listing, .. }
             | Self::Edit { listing, .. }
             | Self::Dump { listing, .. }
@@ -674,6 +681,8 @@ impl Command {
     /// The single-file input of a command that reads one.
     fn file_mut(&mut self) -> Option<&mut inspect::FileArg> {
         match self {
+            #[cfg(feature = "sldprt")]
+            Self::Scrub(_) => None,
             Self::Convert { file, .. }
             | Self::Edit { file, .. }
             | Self::Dump { file, .. }
@@ -738,6 +747,8 @@ fn main() -> ExitCode {
     };
     let inputs = InputCatalog::with_builtins();
     let result: Result<ExitCode, application::refusal::ApplicationError> = match command {
+        #[cfg(feature = "sldprt")]
+        Command::Scrub(args) => scrub::run(&args).map_err(Into::into),
         Command::Inspect(inspect::InspectArgs::Bytes(byte_command)) => {
             inspect::run(byte_command).map_err(application::refusal::ApplicationError::from)
         }

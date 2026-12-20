@@ -289,33 +289,55 @@ pub(super) fn is_edge_record(record: &Record) -> bool {
     matches!(record.head(), "edge" | "tedge")
 }
 
-pub(super) fn tolerant_coedge_extension(record: &Record) -> Option<TolerantCoedgeExtension> {
-    let target = match record.chunk(13)? {
+/// How the extension fields of a tolerant coedge end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExtensionTail {
+    /// A LONG zero terminates the extension fields (save format 225 and later).
+    LongZero,
+    /// The record boundary ends the extension fields (save formats 218 to 224).
+    RecordEnd,
+}
+
+/// The extension fields that follow a tolerant coedge's parameter interval.
+///
+/// `base` is the chunk index of the leading nullable reference; the selector
+/// and the embedded curve follow it. `tail` selects the terminating form the
+/// save format writes.
+pub(super) fn tolerant_coedge_extension(
+    record: &Record,
+    base: usize,
+    tail: ExtensionTail,
+) -> Option<TolerantCoedgeExtension> {
+    let target = match record.chunk(base)? {
         Token::Ref(target) => (*target >= 0).then_some(*target),
         _ => return None,
     };
-    match record.chunk(14)? {
-        Token::Long(0) if matches!(record.chunk(15), Some(Token::Long(0))) => {
-            Some(TolerantCoedgeExtension::Empty { target })
-        }
+    match record.chunk(base + 1)? {
+        Token::Long(0) => match (tail, record.chunk(base + 2)) {
+            (ExtensionTail::LongZero, Some(Token::Long(0))) => {
+                Some(TolerantCoedgeExtension::Empty { target })
+            }
+            (ExtensionTail::RecordEnd, None) => Some(TolerantCoedgeExtension::Empty { target }),
+            _ => None,
+        },
         Token::Long(1) => {
-            let curve_reversed = match record.chunk(15)? {
+            let curve_reversed = match record.chunk(base + 2)? {
                 Token::True => true,
                 Token::False => false,
                 _ => return None,
             };
-            if !matches!(record.chunk(16), Some(Token::SubtypeOpen)) {
+            if !matches!(record.chunk(base + 3), Some(Token::SubtypeOpen)) {
                 return None;
             }
-            // Raw index of chunk 16: the payload identifiers inside the
-            // embedded scope are not chunks, and the serialized token count
-            // below is defined over the value tokens alone.
+            // Raw index of the subtype open: the payload identifiers inside
+            // the embedded scope are not chunks, and the serialized token
+            // count below is defined over the value tokens alone.
             let open = record
                 .tokens
                 .iter()
                 .enumerate()
                 .filter(|(_, token)| !token.is_payload_ident())
-                .nth(16)
+                .nth(base + 3)
                 .map(|(index, _)| index)?;
             let mut depth = 0usize;
             let mut close = None;
@@ -341,31 +363,50 @@ pub(super) fn tolerant_coedge_extension(record: &Record) -> Option<TolerantCoedg
                 .get(close + 1..)?
                 .iter()
                 .filter(|token| !token.is_payload_ident());
-            let parameter_range = match (
-                suffix.next(),
-                suffix.next(),
-                suffix.next(),
-                suffix.next(),
-                suffix.next(),
-                suffix.next(),
-            ) {
-                (
-                    Some(Token::False),
-                    Some(Token::False),
-                    Some(Token::Long(0)),
-                    None,
-                    None,
-                    None,
-                ) => None,
-                (
-                    Some(Token::True),
-                    Some(Token::Double(start)),
-                    Some(Token::True),
-                    Some(Token::Double(end)),
-                    Some(Token::Long(0)),
-                    None,
-                ) => Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
-                _ => return None,
+            let parameter_range = match tail {
+                ExtensionTail::LongZero => match (
+                    suffix.next(),
+                    suffix.next(),
+                    suffix.next(),
+                    suffix.next(),
+                    suffix.next(),
+                    suffix.next(),
+                ) {
+                    (
+                        Some(Token::False),
+                        Some(Token::False),
+                        Some(Token::Long(0)),
+                        None,
+                        None,
+                        None,
+                    ) => None,
+                    (
+                        Some(Token::True),
+                        Some(Token::Double(start)),
+                        Some(Token::True),
+                        Some(Token::Double(end)),
+                        Some(Token::Long(0)),
+                        None,
+                    ) => Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                    _ => return None,
+                },
+                ExtensionTail::RecordEnd => match (
+                    suffix.next(),
+                    suffix.next(),
+                    suffix.next(),
+                    suffix.next(),
+                    suffix.next(),
+                ) {
+                    (Some(Token::False), Some(Token::False), None, None, None) => None,
+                    (
+                        Some(Token::True),
+                        Some(Token::Double(start)),
+                        Some(Token::True),
+                        Some(Token::Double(end)),
+                        None,
+                    ) => Some(cadmpeg_ir::units::FiniteVector::new([*start, *end])?),
+                    _ => return None,
+                },
             };
             let payload_token_count = record
                 .tokens

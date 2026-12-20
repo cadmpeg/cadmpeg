@@ -5006,8 +5006,16 @@ const IN_CONTEXT_BODY_LEAD: usize = 32;
 const IN_CONTEXT_TAIL_REACH: usize = 64;
 
 /// `entname`: an entity's optional name after its backed-up geometry.
+/// The zero bytes before an entity's name.
+const ENTITY_NAME_LEAD: usize = 6;
+
+/// Whether six zero bytes and the next object, with no name, stand where an entity's name can.
+fn zeros_before_object_at(r: &Reader<'_>) -> bool {
+    r.zeros(r.p, ENTITY_NAME_LEAD) && objat(r, r.p + ENTITY_NAME_LEAD) && !objat(r, r.p + 2)
+}
+
 fn entname(r: &mut Reader<'_>) -> Res<V> {
-    if let Some(z) = [6, ENTITY_NAME_LONG_LEAD]
+    if let Some(z) = [ENTITY_NAME_LEAD, ENTITY_NAME_LONG_LEAD]
         .into_iter()
         .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &[0xff, 0xfe, 0xff]))
     {
@@ -5017,6 +5025,11 @@ fn entname(r: &mut Reader<'_>) -> Res<V> {
     if r.eq(r.p, &[0, 0]) && r.eq(r.p + 2, &[0xff, 0xfe, 0xff]) {
         r.skip(2);
         return Ok(V::Str(r.cstring()?));
+    }
+    if zeros_before_object_at(r) {
+        // Six zero bytes and no name before the next object.
+        r.skip(ENTITY_NAME_LEAD);
+        return Ok(V::None);
     }
     if r.eq(r.p, &[0, 0]) && isclass(r, r.p + 2, &["moSkIntersectInfo_c"])? {
         r.skip(2);
@@ -5111,6 +5124,18 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             let mut n = cseh_transforms(r)?;
             n.set("context", V::from(c2));
             return Ok(n);
+        } else if r.eq(r.p, &zeros12_then(&[0xff; 4]))
+            && (0..3).all(|i| {
+                r.pf64(r.p + CSEH_POINT_LEAD + 8 * i).is_ok_and(|v| {
+                    v == 0.0 || (CSEH_POINT_MIN..FACE_FORM_BOX_LIMIT).contains(&v.abs())
+                })
+            })
+            && objat(r, r.p + CSEH_POINT_LEAD + 24)
+        {
+            // Twelve zero bytes, i32 `-1` and a point (three f64) before the next object.
+            r.skip(CSEH_POINT_LEAD);
+            let point = f64s(r, 3)?;
+            return Ok(V::map([("context", V::from(c2)), ("point", point)]));
         } else {
             let mut x = zeros12_then(&[0xff; 4]);
             x.extend_from_slice(&[0, 0]);
@@ -5301,6 +5326,11 @@ const ENTITY_NAME_LONG_LEAD: usize = 12;
 /// The most zero bytes between a handle tail's context component and the
 /// entity name.
 const CSEH_NAME_REACH: usize = 32;
+/// The twelve zero bytes and i32 `-1` before the point of a context component's tail.
+const CSEH_POINT_LEAD: usize = 16;
+/// The smallest non-zero magnitude of a coordinate of that point; the
+/// standard tail's pointer and name read as smaller values.
+const CSEH_POINT_MIN: f64 = 1.0e-30;
 
 /// The most items a sheet-metal sketch's bend block writes.
 const BEND_ITEMS_MAX: usize = 256;
@@ -6456,6 +6486,15 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                 ("plane", V::from(plane)),
             ]));
         }
+        if let Some(z) = context_plane_word_end(r) {
+            // Zero bytes and u32 `1`, then the next object.
+            r.skip(z + 4);
+            return Ok(V::map([
+                ("fid", V::from(fid)),
+                ("ts", V::from(ts)),
+                ("plane", V::from(plane)),
+            ]));
+        }
         let mut x = vec![0; 31];
         x.push(1);
         x.extend_from_slice(&[0; 15]);
@@ -6610,6 +6649,29 @@ fn plane_flag_value_tail(r: &Reader<'_>, at: usize) -> Option<usize> {
     (0..=PLANE_TAIL_ZEROS)
         .find(|&z| r.zeros(from, z) && objat(r, from + z))
         .map(|z| from + z)
+        .or_else(|| {
+            // A u32 `1` among the zero bytes.
+            (0..=PLANE_TAIL_ZEROS).find_map(|z| {
+                let word = from + z;
+                (r.zeros(from, z) && r.eq(word, &[1, 0, 0, 0]))
+                    .then(|| {
+                        (0..=PLANE_FLAG_TAIL_REACH)
+                            .find(|&t| r.zeros(word + 4, t) && objat(r, word + 4 + t))
+                    })
+                    .flatten()
+                    .map(|t| word + 4 + t)
+            })
+        })
+}
+
+/// The most zero bytes before the u32 `1` that can end an in-context plane before the next object.
+const CONTEXT_PLANE_WORD_LEAD: usize = 40;
+
+/// The zero bytes before the u32 `1` that can end an in-context plane when the next object follows
+/// that word at once.
+fn context_plane_word_end(r: &Reader<'_>) -> Option<usize> {
+    (0..=CONTEXT_PLANE_WORD_LEAD)
+        .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &[1, 0, 0, 0]) && objat(r, r.p + z + 4))
 }
 
 /// The most flag bytes after a box-form plane's zero bytes.
@@ -7144,6 +7206,29 @@ const TEMP_AXIS_ADDRESS_ZEROS_BEFORE_9000: usize = 8;
 /// object, where no name follows the values.
 const TEMP_AXIS_UNNAMED_ZEROS: usize = 64;
 
+/// The bytes from an unnamed temporary axis's values to the next object, where two f64 `0.5`
+/// stand among zero bytes.
+const TEMP_AXIS_HALVES_BLOCK: usize = 93;
+/// The offsets from the end of the axis values at which the two f64 `0.5` can start.
+const TEMP_AXIS_HALVES_AT: [usize; 2] = [52, 53];
+
+/// Where the two f64 `0.5` of an unnamed temporary axis start, when the
+/// [`TEMP_AXIS_HALVES_BLOCK`] bytes from `values_end` are zero but for those values and the next
+/// object follows them.
+fn temp_axis_halves_at(r: &Reader<'_>, values_end: usize) -> Option<usize> {
+    let end = values_end + TEMP_AXIS_HALVES_BLOCK;
+    TEMP_AXIS_HALVES_AT
+        .into_iter()
+        .map(|lead| values_end + lead)
+        .find(|&at| {
+            r.zeros(values_end, at - values_end)
+                && r.pf64(at).is_ok_and(|v| v == 0.5)
+                && r.pf64(at + 8).is_ok_and(|v| v == 0.5)
+                && r.zeros(at + 16, end - at - 16)
+                && objat(r, end)
+        })
+}
+
 /// `moTempAxisRef_w` (`tempaxis`).
 pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let e = r.ptr(None)?;
@@ -7236,6 +7321,12 @@ pub(crate) fn tempaxis(r: &mut Reader<'_>) -> Res<V> {
     let z = if ver_or(r, 99999) < 15000 { 7 } else { 59 };
     let values_end = r.p + 8 * 7;
     if !r.eq(values_end + z, &FFFEFF) {
+        if temp_axis_halves_at(r, values_end).is_some() {
+            // No name: zero bytes with two f64 `0.5` among them, then the next object.
+            let ax = f64s(r, 7)?;
+            r.p = values_end + TEMP_AXIS_HALVES_BLOCK;
+            return Ok(V::List(vec![V::from(e), ax]));
+        }
         if let Some(run) = (0..=TEMP_AXIS_UNNAMED_ZEROS)
             .find(|&run| r.zeros(values_end, run) && objat(r, values_end + run))
         {
@@ -7315,10 +7406,27 @@ fn contour_groups_at(r: &Reader<'_>, at: usize) -> bool {
 const CONTOUR_GROUP_LIMIT: u32 = 4096;
 
 /// Two hop lists (u16 count and pointers, twice); returns their lengths.
-/// Whether u32 `1` and the next object stand at the reader's position, in place of a chooser's two
-/// hop lists.
+/// The largest u32 that can stand in place of a chooser's two hop lists.
+const CHOOSER_WORD_MAX: u32 = 64;
+/// How far a handle block's i32 `-12345` run can stand after that u32.
+const CHOOSER_WORD_HANDLE_REACH: usize = 40;
+
+/// Whether a small u32 and the next object stand at the reader's position, in place of a
+/// chooser's two hop lists.
 fn chooser_word_one_at(r: &Reader<'_>) -> bool {
-    r.eq(r.p, &1_u32.to_le_bytes()) && objat(r, r.p + 4)
+    r.pu32(r.p)
+        .is_ok_and(|w| (1..=CHOOSER_WORD_MAX).contains(&w))
+        && objat(r, r.p + 4)
+}
+
+/// Whether a small u32 (at least `2`) stands at the reader's position in place of a chooser's two
+/// hop lists, with a handle block's i32 `-12345` run after it and no object between them.
+fn chooser_word_before_handle_block_at(r: &Reader<'_>) -> bool {
+    let start = r.p + 4;
+    r.pu32(r.p)
+        .is_ok_and(|w| (2..=CHOOSER_WORD_MAX).contains(&w))
+        && r.find(&M12345, start, start + CHOOSER_WORD_HANDLE_REACH)
+            .is_some_and(|run| !(start..run).any(|q| objat(r, q)))
 }
 
 fn hops2(r: &mut Reader<'_>) -> Res<(u16, u16)> {
@@ -7647,14 +7755,14 @@ pub(crate) fn contourchooser(r: &mut Reader<'_>) -> Res<V> {
             r.ptr(Some(&["suObArray"]))?;
         }
         skip_chooser_tail_word(r);
-        if chooser_word_one_at(r) {
-            // u32 `1` in place of the hop lists, then the next object.
-            r.skip(4);
+        if chooser_word_one_at(r) || chooser_word_before_handle_block_at(r) {
+            // A small u32 in place of the hop lists, then the next object or a handle block.
+            let word = r.u32()?;
             return Ok(V::List(vec![
                 V::Int(0),
                 V::from(count),
                 V::List(vec![triple(bid, 0, 0)]),
-                V::from(1_u32),
+                V::from(word),
             ]));
         }
         let (n, m) = hops2(r)?;

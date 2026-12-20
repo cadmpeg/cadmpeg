@@ -25,11 +25,12 @@ use crate::nurbs::proc_surface::{
     EmbeddedLawFormula, EmbeddedLawSurface, EmbeddedLoft, EmbeddedLoftLayout, EmbeddedLoftPath,
     EmbeddedLoftPathLayout, EmbeddedLoftProfileMember, EmbeddedLoftSectionEntry,
     EmbeddedNetSurface, EmbeddedOffsetLayout, EmbeddedRevisionCompoundLoft,
-    EmbeddedRevisionG2Blend, EmbeddedRollingBall, EmbeddedScaledCompoundLoft,
-    EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape, EmbeddedSkinSurface,
-    EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface, EmbeddedSweepSurfaceLayout,
-    EmbeddedVariableBlend, EmbeddedVertexBlend, EmbeddedVertexBlendBoundaryGeometry,
-    LegacySweepLayout, LoftProfileData, ProceduralSurfaceCache, SweepLawOrFormula,
+    EmbeddedRevisionG2Blend, EmbeddedRevisionSkin, EmbeddedRevisionSkinEntry, EmbeddedRollingBall,
+    EmbeddedScaledCompoundLoft, EmbeddedScaledCompoundLoftBranch, EmbeddedScaledCompoundLoftShape,
+    EmbeddedSkinSurface, EmbeddedSkinSurfaceLayout, EmbeddedSweepSurface,
+    EmbeddedSweepSurfaceLayout, EmbeddedVariableBlend, EmbeddedVertexBlend,
+    EmbeddedVertexBlendBoundaryGeometry, LegacySweepLayout, LoftProfileData,
+    ProceduralSurfaceCache, SweepLawOrFormula,
 };
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
@@ -158,7 +159,7 @@ use super::dense::{
 use super::geometry::{
     coedge_pcurve_ref, collect_carrier, double_at, pcurve_inline_tail_flags, pcurve_uv_offset,
     record_reversed, reverse_curve_geometry, scale_point, straight_parameter_scale,
-    tolerant_coedge_extension, vertex_point_ref,
+    tolerant_coedge_extension, vertex_point_ref, ExtensionTail,
 };
 use super::topology::{
     loop_chain_dense, region_chain_dense, ring_coedges_dense, shell_chain_dense, shell_faces_dense,
@@ -422,6 +423,9 @@ fn emit_carrier_surface_dense(
             }
             DecodedProceduralSurfaceDefinition::Skin(embedded) => {
                 emit_skin_surface(out, i, embedded, format)?
+            }
+            DecodedProceduralSurfaceDefinition::RevisionSkin(embedded) => {
+                emit_revision_skin(out, i, embedded, format)
             }
             DecodedProceduralSurfaceDefinition::Net(embedded) => {
                 emit_net_surface(out, i, embedded, format)?
@@ -1948,6 +1952,108 @@ fn emit_skin_surface(
         )
         .map_err(cadmpeg_core::CodecError::malformed)?,
     ))
+}
+
+fn emit_revision_skin(
+    out: &mut AsmBrep,
+    i: i64,
+    embedded: Box<EmbeddedRevisionSkin>,
+    format: IdFormat,
+) -> ProceduralSurfaceDefinition {
+    let embedded = *embedded;
+    let entries = embedded
+        .entries
+        .into_iter()
+        .enumerate()
+        .map(|(entry_index, entry)| emit_revision_skin_entry(out, i, format, entry_index, entry))
+        .collect();
+    ProceduralSurfaceDefinition::RevisionSkin {
+        construction: Box::new(
+            cadmpeg_ir::geometry::skin_surfaces::RevisionSkinConstruction {
+                revision: embedded.revision,
+                flags: embedded.flags,
+                entries,
+                closing: embedded.closing,
+                cache: embedded.cache,
+                discontinuities: embedded.discontinuities,
+                tail_flag: embedded.tail_flag,
+            },
+        ),
+    }
+}
+
+fn emit_revision_skin_entry(
+    out: &mut AsmBrep,
+    i: i64,
+    format: IdFormat,
+    entry_index: usize,
+    entry: EmbeddedRevisionSkinEntry,
+) -> cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
+    let mut members = Vec::new();
+    for (member_index, member) in entry.members.into_iter().enumerate() {
+        let curve = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":member:", member_index)
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: curve.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(member.curve)),
+            source_object: None,
+        });
+        members.push(cadmpeg_ir::geometry::skin_surfaces::RevisionSkinMember {
+            type_code: member.type_code,
+            curve,
+            endpoints: member.endpoints,
+            first_flag: member.first_flag,
+            asm_extension: member.asm_extension,
+            subdata: member.subdata,
+            vector: member.vector,
+        });
+    }
+    let path = entry.path.map(|curve| {
+        let id = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":path")
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            source_object: None,
+        });
+        id
+    });
+    let mut auxiliaries = Vec::new();
+    for (aux_index, curve) in entry.auxiliaries.into_iter().enumerate() {
+        let id = brep_id!(
+            format,
+            CurveId,
+            "procedural_surface",
+            brep_key!(i, ":rskin:", entry_index, ":aux:", aux_index)
+        );
+        out.curves.push(Curve {
+            parameter_range: None,
+            id: id.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            source_object: None,
+        });
+        auxiliaries.push(id);
+    }
+    cadmpeg_ir::geometry::skin_surfaces::RevisionSkinEntry {
+        scalars: entry.scalars,
+        members,
+        path,
+        path_endpoints: entry.path_endpoints,
+        auxiliaries,
+        flag: entry.flag,
+        vector: entry.vector,
+        scalar: entry.scalar,
+    }
 }
 
 fn emit_net_surface(
@@ -4905,24 +5011,53 @@ pub(super) fn emit_coedges_dense(
                 view.chunk(pos, r, parameter_start + 1),
             ) {
                 (Some(Token::Double(start)), Some(Token::Double(end))) => {
-                    let extension = match save_format_major {
-                        Some(major) if major > 219 => tolerant_coedge_extension(r),
-                        Some(215..=219) => match view.chunk(pos, r, 13) {
-                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            }),
-                            _ => None,
-                        },
-                        Some(_) => Some(TolerantCoedgeExtension::None {}),
-                        None => None,
-                    };
                     let parameter_range = cadmpeg_ir::units::FiniteVector::new([*start, *end])
                         .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed(format_args!(
                                 "tolerant coedge parameter interval must be finite"
                             ))
                         })?;
-                    extension.map(|extension| (parameter_range, extension))
+                    let extension = match save_format_major {
+                        Some(218..=224) => tolerant_coedge_extension(
+                            r,
+                            parameter_start + 2,
+                            ExtensionTail::RecordEnd,
+                        ),
+                        Some(major) if major > 224 => tolerant_coedge_extension(
+                            r,
+                            parameter_start + 2,
+                            ExtensionTail::LongZero,
+                        ),
+                        Some(214 | 216..=217) => match view.chunk(pos, r, parameter_start + 2) {
+                            Some(Token::Ref(target)) => Some(TolerantCoedgeExtension::Reference {
+                                target: (*target >= 0).then_some(*target),
+                            }),
+                            None => Some(TolerantCoedgeExtension::None {}),
+                            Some(_) => None,
+                        },
+                        Some(213 | 215) => {
+                            count_kind(
+                                &mut out.stats.other_record_kinds,
+                                super::stats::TCOEDGE_EXTENSION_UNSETTLED,
+                            );
+                            Some(TolerantCoedgeExtension::None {})
+                        }
+                        Some(_) => Some(TolerantCoedgeExtension::None {}),
+                        None => None,
+                    };
+                    // A record whose extension fields are not read keeps its
+                    // parsed interval and reports the unread tail.
+                    let row = match extension {
+                        Some(extension) => (parameter_range, extension),
+                        None => {
+                            count_kind(
+                                &mut out.stats.other_record_kinds,
+                                super::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
+                            );
+                            (parameter_range, TolerantCoedgeExtension::None {})
+                        }
+                    };
+                    Some(row)
                 }
                 _ => None,
             }

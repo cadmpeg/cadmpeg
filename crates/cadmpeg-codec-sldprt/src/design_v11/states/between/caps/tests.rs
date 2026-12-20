@@ -11,7 +11,7 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::topology::LoopBoundary;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_test_support::design::{
-    cube, feature_id, frame, line, polygon, push_extrusion, push_sketch,
+    circle, cube, feature_id, frame, line, polygon, push_extrusion, push_sketch,
 };
 
 use super::Caps;
@@ -101,6 +101,7 @@ fn the_caps_of_an_extrusion_in_its_state_pick_the_regions_they_bound() {
         sketches: &ir.design.sketches,
         entities: &ir.design.sketch_entities,
         producers: HashMap::from([(feature_id("Boss"), 7)]),
+        generators: &HashMap::new(),
     };
     let boss = ir
         .design
@@ -131,4 +132,201 @@ fn the_caps_of_an_extrusion_in_its_state_pick_the_regions_they_bound() {
         ..caps
     };
     assert!(other.regions(boss, &state).unwrap().is_none());
+}
+
+fn side_face(producer: i64, local: i64) -> NameEntry {
+    NameEntry {
+        name: None,
+        native: Some(NativeName {
+            codec: cadmpeg_ir::codec_id!("sldprt"),
+            value: NativeNameValue::Integers(vec![74, producer, 1, 0, local]),
+        }),
+    }
+}
+
+#[test]
+fn the_side_faces_of_an_extrusion_in_its_state_pick_the_regions_their_curves_bound() {
+    let mut ir = cube();
+    // The cube's 10 mm square and a strip beside it that shares the square's
+    // side at x = 10; the extrusion has no caps in its state.
+    let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+    curves.extend([
+        line([10.0, 0.0], [14.0, 0.0]),
+        line([14.0, 0.0], [14.0, 10.0]),
+        line([14.0, 10.0], [10.0, 10.0]),
+    ]);
+    push_sketch(&mut ir, "Profile", frame(UnitVector3::Z_AXIS), curves);
+    push_extrusion(&mut ir, "Boss", "Profile", Boolean::NewBody, 10.0);
+    let lines = ir
+        .design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.clone())
+        .collect::<Vec<_>>();
+    let caps_faces = [faces_at(&ir, 0.0), faces_at(&ir, 10.0)].concat();
+    let sides = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.clone())
+        .filter(|face| !caps_faces.contains(face))
+        .collect::<Vec<_>>();
+    assert_eq!(sides.len(), 4);
+    let names = sides
+        .iter()
+        .zip(1..)
+        .map(|(face, local)| (EntityRef::Face(face.clone()), side_face(7, local)))
+        .collect::<BTreeMap<_, _>>();
+    let state = HeldState {
+        records: ir.geometry.clone(),
+        names,
+    };
+    let square = (1..=4_u32)
+        .zip(lines.iter().take(4).cloned())
+        .map(|(local, entity)| ((7, local), entity))
+        .collect::<HashMap<_, _>>();
+    let caps = Caps {
+        sketches: &ir.design.sketches,
+        entities: &ir.design.sketch_entities,
+        producers: HashMap::from([(feature_id("Boss"), 7)]),
+        generators: &square,
+    };
+    let boss = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == feature_id("Boss"))
+        .unwrap();
+
+    let picks = caps
+        .regions(boss, &state)
+        .unwrap()
+        .expect("the side curves bound one region");
+    let Picks::Named(picks) = &picks.picks else {
+        panic!("named picks");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one region: {picks:?}");
+    };
+    let PickTarget::SketchRegion { region, .. } = &pick.target else {
+        panic!("a region pick: {:?}", pick.target);
+    };
+    assert_eq!(region.outer.len(), 4);
+
+    // Side curves that name no curve of the sketch pick nothing.
+    let elsewhere = square
+        .keys()
+        .map(|&(producer, local)| ((producer, local + 10), lines[0].clone()))
+        .collect::<HashMap<_, _>>();
+    let unnamed = Caps {
+        generators: &elsewhere,
+        ..caps
+    };
+    assert!(unnamed.regions(boss, &state).unwrap().is_none());
+}
+
+#[test]
+fn a_separate_region_without_side_faces_does_not_show_the_extrusion_left_it_out() {
+    let mut ir = cube();
+    // The cube's square and a separate square that cut or added no material.
+    let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+    curves.extend(polygon(&[
+        [20.0, 0.0],
+        [24.0, 0.0],
+        [24.0, 4.0],
+        [20.0, 4.0],
+    ]));
+    push_sketch(&mut ir, "Profile", frame(UnitVector3::Z_AXIS), curves);
+    push_extrusion(&mut ir, "Boss", "Profile", Boolean::NewBody, 10.0);
+    let lines = ir
+        .design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.clone())
+        .collect::<Vec<_>>();
+    let caps_faces = [faces_at(&ir, 0.0), faces_at(&ir, 10.0)].concat();
+    let names = ir
+        .geometry
+        .faces
+        .iter()
+        .filter(|face| !caps_faces.contains(&face.id))
+        .zip(1..)
+        .map(|(face, local)| (EntityRef::Face(face.id.clone()), side_face(7, local)))
+        .collect::<BTreeMap<_, _>>();
+    let state = HeldState {
+        records: ir.geometry.clone(),
+        names,
+    };
+    let square = (1..=4_u32)
+        .zip(lines.iter().take(4).cloned())
+        .map(|(local, entity)| ((7, local), entity))
+        .collect::<HashMap<_, _>>();
+    let caps = Caps {
+        sketches: &ir.design.sketches,
+        entities: &ir.design.sketch_entities,
+        producers: HashMap::from([(feature_id("Boss"), 7)]),
+        generators: &square,
+    };
+    let boss = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == feature_id("Boss"))
+        .unwrap();
+    assert!(caps.regions(boss, &state).unwrap().is_none());
+}
+
+#[test]
+fn a_side_face_whose_curve_is_not_joined_leaves_the_side_curves_incomplete() {
+    let mut ir = cube();
+    // The cube's square around a concentric circle: the profile is the
+    // annulus between them.
+    let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+    curves.push(circle([5.0, 5.0], 2.0));
+    push_sketch(&mut ir, "Profile", frame(UnitVector3::Z_AXIS), curves);
+    push_extrusion(&mut ir, "Boss", "Profile", Boolean::NewBody, 10.0);
+    let lines = ir
+        .design
+        .sketch_entities
+        .iter()
+        .map(|entity| entity.id.clone())
+        .collect::<Vec<_>>();
+    let caps_faces = [faces_at(&ir, 0.0), faces_at(&ir, 10.0)].concat();
+    let sides = ir
+        .geometry
+        .faces
+        .iter()
+        .map(|face| face.id.clone())
+        .filter(|face| !caps_faces.contains(face))
+        .collect::<Vec<_>>();
+    assert_eq!(sides.len(), 4);
+    // The square's four side faces, and the circle's side face, local 5,
+    // whose curve no identity record joins.
+    let mut names = sides
+        .iter()
+        .zip(1..)
+        .map(|(face, local)| (EntityRef::Face(face.clone()), side_face(7, local)))
+        .collect::<BTreeMap<_, _>>();
+    names.insert(EntityRef::Face(caps_faces[0].clone()), side_face(7, 5));
+    let state = HeldState {
+        records: ir.geometry.clone(),
+        names,
+    };
+    let square = (1..=4_u32)
+        .zip(lines.iter().take(4).cloned())
+        .map(|(local, entity)| ((7, local), entity))
+        .collect::<HashMap<_, _>>();
+    let caps = Caps {
+        sketches: &ir.design.sketches,
+        entities: &ir.design.sketch_entities,
+        producers: HashMap::from([(feature_id("Boss"), 7)]),
+        generators: &square,
+    };
+    let boss = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.id == feature_id("Boss"))
+        .unwrap();
+    assert!(caps.regions(boss, &state).unwrap().is_none());
 }

@@ -37,6 +37,7 @@ fn base_inputs<'a>(
         nodes: &[],
         keys,
         states: None,
+        external_references: &[],
     }
 }
 
@@ -63,6 +64,9 @@ fn project_base(
             placed: true,
             below_end: false,
             flat_pattern: false,
+            holder: crate::feature::history::WorkGeometryHolder::User,
+            inputs: Vec::new(),
+            shown: None,
             kind: crate::feature::node::NodeKind::Feature("Base".into()),
         })
         .collect::<Vec<_>>();
