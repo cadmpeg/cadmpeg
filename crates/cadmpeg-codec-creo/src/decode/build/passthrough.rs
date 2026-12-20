@@ -18,6 +18,7 @@ use crate::container::{self, ContainerScan};
 
 use super::super::native::annotate;
 use super::super::native::emit_arena;
+use super::super::native::emit_canonical_arena;
 use cadmpeg_ir::unknown::UnknownRecord;
 
 /// Retain PSB geometry, opaque metadata, thumbnails, and failed expansions,
@@ -202,19 +203,27 @@ fn emit_legacy_value_arena<K: crate::legacy::LegacyCode>(
     tag: &str,
 ) -> Result<(), CodecError>
 where
-    K::Payload: Serialize,
+    K::Payload: Serialize + crate::legacy::canonical::CanonicalValue,
 {
-    emit_arena(ctx, ir, annotations, key, records, |annotations, record| {
-        annotate(
-            annotations,
-            super::super::native::native_key(record.id())?,
-            legacy_source_stream(scan, record.offset),
-            cadmpeg_core::decode::u64_from_index(record.offset),
-            tag,
-            Exactness::ByteExact,
-        )?;
-        Ok(())
-    })
+    emit_canonical_arena(
+        ctx,
+        ir,
+        annotations,
+        key,
+        records,
+        crate::legacy::ValueRecord::canonical,
+        |annotations, record| {
+            annotate(
+                annotations,
+                super::super::native::native_key(record.id())?,
+                legacy_source_stream(scan, record.offset),
+                cadmpeg_core::decode::u64_from_index(record.offset),
+                tag,
+                Exactness::ByteExact,
+            )?;
+            Ok(())
+        },
+    )
 }
 
 pub(super) fn emit_legacy_arenas(
@@ -226,12 +235,13 @@ pub(super) fn emit_legacy_arenas(
     let Some(legacy) = scan.framing.layout.legacy_ascii() else {
         return Ok(());
     };
-    emit_arena(
+    emit_canonical_arena(
         ctx,
         ir,
         annotations,
         CreoArena::LegacyObjects,
         &legacy.persistence.objects,
+        crate::legacy::ObjectRecord::canonical,
         |annotations, record| {
             annotate(
                 annotations,

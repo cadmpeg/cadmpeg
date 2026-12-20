@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::control_vertices;
+use super::construction_curve;
 use crate::parasolid::stream_header;
-use crate::test_support::parasolid::construction_curve::stream;
+use crate::test_support::parasolid::construction_curve::{stream, stream_spline};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::math::Point3;
 
@@ -19,7 +19,22 @@ fn decode(bytes: &[u8]) -> Option<Vec<Point3>> {
     let header = stream_header(bytes)
         .expect("valid header")
         .expect("header present");
-    control_vertices(&ctx, bytes, &header).expect("bounded control decode")
+    construction_curve(&ctx, bytes, &header)
+        .expect("bounded control decode")
+        .map(|curve| curve.vertices)
+}
+fn decode_sample(bytes: &[u8], per_span: u32) -> Option<Vec<Point3>> {
+    let arena = DecodeArena::new();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::service()).expect("context");
+    let header = stream_header(bytes)
+        .expect("valid header")
+        .expect("header present");
+    construction_curve(&ctx, bytes, &header)
+        .expect("bounded control decode")
+        .expect("complete path")
+        .sample(&ctx, per_span)
+        .expect("bounded sampling")
 }
 fn record(bytes: &[u8], kind: u8) -> usize {
     bytes
@@ -339,6 +354,72 @@ fn truncated_vertex_values_abstain() {
         assert!(
             decode(&bytes[..end]).is_none(),
             "vertex truncation at {end}"
+        );
+    }
+}
+
+const BEZIER: [[f64; 3]; 3] = [[0.0, 0.0, 0.0], [1000.0, 2000.0, 0.0], [2000.0, 0.0, 0.0]];
+
+fn quadratic(multiplicities: &[u16], knots: &[f64]) -> Vec<u8> {
+    stream_spline(&BEZIER, 2, multiplicities, knots)
+}
+fn close(actual: Point3, expected: [f64; 3]) {
+    let delta = [
+        actual.x - expected[0],
+        actual.y - expected[1],
+        actual.z - expected[2],
+    ];
+    assert!(
+        delta.iter().all(|value| value.abs() < 1e-9),
+        "{actual:?} against {expected:?}"
+    );
+}
+
+#[test]
+fn samples_lie_on_the_curve_the_knots_define_not_on_the_control_polygon() {
+    let samples = decode_sample(&quadratic(&[3, 3], &[0.0, 1.0]), 2).expect("valid knots");
+    assert_eq!(samples.len(), 3);
+    close(samples[0], BEZIER[0]);
+    close(samples[1], [1000.0, 1000.0, 0.0]);
+    close(samples[2], BEZIER[2]);
+}
+
+#[test]
+fn a_knot_span_of_a_longer_vector_is_evaluated_with_its_own_knots() {
+    let points = [
+        [0.0; 3],
+        [1000.0, 0.0, 0.0],
+        [2000.0, 1000.0, 0.0],
+        [3000.0, 1000.0, 0.0],
+    ];
+    let bytes = stream_spline(&points, 2, &[3, 1, 3], &[0.0, 1.0, 2.0]);
+    let samples = decode_sample(&bytes, 2).expect("valid knots");
+    assert_eq!(samples.len(), 5);
+    close(samples[0], points[0]);
+    close(samples[2], [1500.0, 500.0, 0.0]);
+    close(samples[4], points[3]);
+}
+
+#[test]
+fn knot_vectors_that_the_stream_cannot_state_supply_no_samples() {
+    let cases: [(&[u16], &[f64]); 5] = [
+        (&[3, 2], &[0.0, 1.0]),
+        (&[3, 3, 1], &[0.0, 1.0, 2.0]),
+        (&[4, 2], &[0.0, 1.0]),
+        (&[3, 3], &[1.0, 0.0]),
+        (&[3, 3], &[0.0, f64::NAN]),
+    ];
+    for (multiplicities, knots) in cases {
+        let bytes = quadratic(multiplicities, knots);
+        assert!(decode(&bytes).is_some(), "{multiplicities:?} {knots:?}");
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+            .expect("context");
+        let header = stream_header(&bytes).unwrap().unwrap();
+        let curve = construction_curve(&ctx, &bytes, &header).unwrap().unwrap();
+        assert!(
+            curve.sample(&ctx, 2).unwrap().is_none(),
+            "{multiplicities:?} {knots:?}"
         );
     }
 }

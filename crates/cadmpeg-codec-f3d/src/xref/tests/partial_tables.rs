@@ -25,7 +25,7 @@ fn malformed_component_reference_data_gives_up_its_own_entry() {
     let head = "part archive-entry \"ComponentReferenceData.json\" stream=\"\" offset=";
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let mut source = Cursor::new(&document);

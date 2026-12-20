@@ -25,10 +25,11 @@ pub(crate) fn controls<'a>(
     source: &super::PmDcFeature,
     property: impl Fn(u32) -> Option<&'a super::PmDcFeatureProperty>,
 ) -> NativeOptions {
-    use super::operation::Operation;
+    use super::operation::{operands::EdgeRead, Operation};
     use super::{PmDcFeatureEnumFamily, PmDcFeaturePropertyKind};
     let slots: &[usize] = match operation {
         Operation::Extrude { .. } => &[20, 22],
+        Operation::CornerSeam { .. } => &[7, 8, 10, 14, 15],
         Operation::Thread { .. } => &[1, 2, 6],
         Operation::Fillet { .. } => &[2, 3, 4, 5, 8],
         Operation::Chamfer { .. } => &[6, 9],
@@ -55,6 +56,138 @@ pub(crate) fn controls<'a>(
             }
         }
     }
+    if let Operation::WallWithUnreadAttachment { attachment, .. } = operation {
+        if let Some(id) = NonBlankString::new(attachment.clone()) {
+            options.insert(
+                cadmpeg_ir::codec_name!("inventor:attachment"),
+                NativeOption::Text(Dimension::Literal(id)),
+            );
+        }
+    }
+    if let Operation::Bend(bend) = operation {
+        let attachment = match &bend.attachment {
+            EdgeRead::Native(native)
+            | EdgeRead::Generated { native, .. }
+            | EdgeRead::Historical { native, .. } => native.clone(),
+        };
+        for (key, value) in [
+            (
+                cadmpeg_ir::codec_name!("inventor:paired_plate"),
+                bend.plate.to_string(),
+            ),
+            (cadmpeg_ir::codec_name!("inventor:attachment"), attachment),
+        ] {
+            if let Some(id) = NonBlankString::new(value) {
+                options.insert(key, NativeOption::Text(Dimension::Literal(id)));
+            }
+        }
+    }
+    if let Operation::Contour {
+        attachment: Some(_),
+        distance,
+        ..
+    } = operation
+    {
+        if let Some(length) = cadmpeg_ir::scalar::Length::new(distance.get()) {
+            options.insert(
+                cadmpeg_ir::codec_name!("inventor:travel_length"),
+                NativeOption::Length(Dimension::Literal(length)),
+            );
+        }
+    }
+    if matches!(
+        operation,
+        Operation::Thicken { .. } | Operation::OffsetFaces { .. }
+    ) {
+        for slot in [1, 13, 14] {
+            if let Some(PmDcFeaturePropertyKind::Enumeration {
+                type_value, value, ..
+            }) = at(slot)
+            {
+                for (word, number) in [
+                    ("type", i64::from(*type_value)),
+                    ("value", i64::from(*value)),
+                ] {
+                    if let Some(key) = CodecName::new(
+                        &cadmpeg_core::codec_id!("inventor"),
+                        &format!("property_{slot}_{word}"),
+                    ) {
+                        options.insert(key, NativeOption::Integer(Dimension::Literal(number)));
+                    }
+                }
+            }
+        }
+    }
+    if matches!(operation, Operation::CornerSeam { .. }) {
+        for (slot, key) in [
+            (0, cadmpeg_ir::codec_name!("inventor:seam_option")),
+            (13, cadmpeg_ir::codec_name!("inventor:relief_shape")),
+        ] {
+            if let Some(PmDcFeaturePropertyKind::SheetMetal {
+                definition: super::sheet_metal::SheetMetalProperty::Enumeration { value, .. },
+            }) = at(slot)
+            {
+                options.insert(
+                    key,
+                    NativeOption::Integer(Dimension::Literal(i64::from(*value))),
+                );
+            }
+        }
+        if let Some(PmDcFeaturePropertyKind::SheetMetal {
+            definition: super::sheet_metal::SheetMetalProperty::Enumeration { value, .. },
+        }) = at(0)
+        {
+            options.insert(
+                cadmpeg_ir::codec_name!("inventor:gap_measure"),
+                NativeOption::Integer(Dimension::Literal(i64::from(*value))),
+            );
+        }
+        for (slot, key, mapping) in [
+            (
+                0,
+                cadmpeg_ir::codec_name!("inventor:seam_option"),
+                &[(0, "no_overlap"), (3, "no_overlap"), (6, "overlap")][..],
+            ),
+            (
+                0,
+                cadmpeg_ir::codec_name!("inventor:gap_measure"),
+                &[
+                    (0, "face_edge_distance"),
+                    (3, "maximum_gap"),
+                    (6, "maximum_gap"),
+                ][..],
+            ),
+            (
+                13,
+                cadmpeg_ir::codec_name!("inventor:relief_shape"),
+                &[
+                    (100, "round"),
+                    (101, "square"),
+                    (102, "tear"),
+                    (103, "trim_to_bend"),
+                    (4, "linear_weld"),
+                    (5, "arc_weld"),
+                ][..],
+            ),
+        ] {
+            if let Some(PmDcFeaturePropertyKind::SheetMetal {
+                definition: super::sheet_metal::SheetMetalProperty::Enumeration { value, .. },
+            }) = at(slot)
+            {
+                if let Some((_, name)) = mapping.iter().find(|(code, _)| code == value) {
+                    if let Some(text) = NonBlankString::new(*name) {
+                        options.insert(key, NativeOption::Text(Dimension::Literal(text)));
+                    }
+                }
+            }
+        }
+        if let Some(PmDcFeaturePropertyKind::Boolean { value, .. }) = at(1) {
+            options.insert(
+                cadmpeg_ir::codec_name!("inventor:overlap_side"),
+                NativeOption::Bool(Dimension::Literal(*value)),
+            );
+        }
+    }
     if matches!(operation, Operation::Hole(_))
         && matches!(
             at(0),
@@ -73,4 +206,57 @@ pub(crate) fn controls<'a>(
         );
     }
     options
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::feature::maps::ProfileRead;
+    use crate::feature::operation::operands::{ContourAttachment, PlateSide};
+    use crate::feature::operation::Operation;
+    use crate::test_support::sheet_metal::{reference, Fixture};
+    use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
+    use cadmpeg_ir::units::UnitVector3;
+
+    #[test]
+    fn a_partial_wall_keeps_its_attachment_record() {
+        let fixture = Fixture::new();
+        let attachment = fixture.property(reference(5)).expect("attachment").id();
+        let operation = Operation::WallWithUnreadAttachment {
+            profile: ProfileRead::Native("profile".to_owned()),
+            thickness: PositiveLength::new(2.0).expect("thickness"),
+            side: Some(PlateSide::Forward),
+            attachment: attachment.clone(),
+            selection: None,
+        };
+        let options = controls(&operation, &fixture.plate, |_| None);
+        assert!(matches!(
+            options.get(&cadmpeg_ir::codec_name!("inventor:attachment")),
+            Some(NativeOption::Text(Dimension::Literal(id))) if id.as_str() == attachment
+        ));
+    }
+
+    #[test]
+    fn an_attached_contour_keeps_its_unmapped_travel_length() {
+        let fixture = Fixture::new();
+        let operation = Operation::Contour {
+            profile: ProfileRead::Native("profile".to_owned()),
+            direction: UnitVector3::Z_AXIS,
+            distance: PositiveLength::new(6.0).expect("distance"),
+            thickness: PositiveLength::new(2.0).expect("thickness"),
+            inside_radius: NonNegativeLength::new(1.0).expect("radius"),
+            neutral: None,
+            attachment: Some(ContourAttachment {
+                native: "selection".to_owned(),
+                selectors: vec![903],
+            }),
+        };
+        let options = controls(&operation, &fixture.plate, |_| None);
+        assert_eq!(
+            options.get(&cadmpeg_ir::codec_name!("inventor:travel_length")),
+            Some(&NativeOption::Length(Dimension::Literal(
+                cadmpeg_ir::scalar::Length::new(6.0).expect("length")
+            )))
+        );
+    }
 }

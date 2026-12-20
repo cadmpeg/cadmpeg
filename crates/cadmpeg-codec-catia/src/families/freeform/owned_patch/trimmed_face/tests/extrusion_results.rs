@@ -188,3 +188,53 @@ fn serialized_extrusion_reports_use_of_the_extended_base_chart() {
 fn serialized_ring_length_expansion_is_reported_without_a_parameter_remap() {
     run(true, false, true);
 }
+
+#[test]
+fn serialized_extrusion_uses_identity_continuation_when_the_affine_lift_is_unavailable() {
+    let mut bytes = stream(false);
+    let records = consolidated_records(&bytes);
+    let cache = records[1].payload().expect("base cache").start;
+    bytes[cache + 25..cache + 33].copy_from_slice(&0.9_f64.to_le_bytes());
+    let bridge = records[2].payload().expect("base chart").start;
+    bytes[bridge + 19..bridge + 27].copy_from_slice(&0.9_f64.to_le_bytes());
+    let records = consolidated_records(&bytes);
+    let surface = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 0.9, 0.9], false),
+        NurbsSurfaceAxis::new(1, vec![-1.0, -1.0, 2.0, 2.0], false),
+        NurbsPoleGrid::Polynomial {
+            rows: [-1.0, 0.9]
+                .map(|u| [-1.0, 2.0].map(|v| Point3::new(u, v, 0.0)).to_vec())
+                .to_vec(),
+        },
+        false,
+    )
+    .expect("bounded base surface");
+    let tensors = BTreeMap::from([(0, surface)]);
+    let source = Source {
+        bytes: &bytes,
+        records: &records,
+        tensors: &tensors,
+        physical: Some,
+        resolve: |index: usize, reference: AllocationReference| {
+            let value = usize::try_from(reference.value).ok()?;
+            match reference.encoding {
+                AllocationReferenceEncoding::BackwardDistance => index.checked_sub(value),
+                AllocationReferenceEncoding::OwnedChild => index.checked_add(1)?.checked_add(value),
+                _ => None,
+            }
+        },
+    };
+    let ir = CadIr::empty();
+    let carriers = BTreeMap::new();
+    let mut notes = LaneRefusals::new();
+    let carrier = source
+        .carrier(&ir, 8, &carriers, &mut notes)
+        .expect("identity continuation");
+    for u in [-0.2, 0.3, 0.8] {
+        let p = carrier.evaluate([u, 1.0]).expect("result point");
+        assert!(p.distance(Point3::new(u, -0.25, 1.0)) < 1e-9);
+    }
+    assert!(notes.take_notes().iter().any(|note| note
+        .message
+        .contains("offset-extrusion identity continuation")));
+}

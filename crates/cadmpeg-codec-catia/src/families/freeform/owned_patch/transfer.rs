@@ -38,7 +38,7 @@ const EDGE_SAMPLES: u32 = 40;
 // resource-cap: MAX_SHARED_EDGE_SEED_GAP_MM = N
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
-const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
+pub(super) const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
 const MIN_CLOSED_SOLID_VOLUME_MM3: f64 = 1.0e-3;
 const VOLUME_EDGE_STEPS: u32 = 4;
 type AdmittedEdges = BTreeMap<usize, (usize, usize, usize)>;
@@ -237,7 +237,7 @@ pub(super) fn append_with_wires(
     let mut count = 0;
     let mut closed_solids = 0;
     let mut inferred_senses = 0;
-    let mut boundary_recovery = [(0_usize, 0.0_f64); 3];
+    let mut boundary_recovery = [(0_usize, 0.0_f64); 5];
     let mut reconciled = [0; 4];
     let mut max_discrepancy_mm = 0.0_f64;
     let (mut rolling_ball, mut offset, mut ruled, mut extrusion) = (0, 0, 0, 0);
@@ -247,9 +247,32 @@ pub(super) fn append_with_wires(
             .get(&(source, body))
             .cloned()
             .unwrap_or_else(|| BTreeSet::from([body]));
-        patches.sort_by_key(|patch| patch.priority);
+        let mut edge_spans = BTreeMap::<usize, f64>::new();
+        for patch in &patches {
+            for side in &patch.sides {
+                let span = side.vertices[0].1.distance(side.vertices[1].1);
+                edge_spans
+                    .entry(side.edge)
+                    .and_modify(|maximum| *maximum = maximum.max(span))
+                    .or_insert(span);
+            }
+        }
+        let collapsed = |patch: &Patch| {
+            patch.sides.iter().any(|side| {
+                let span = side.vertices[0].1.distance(side.vertices[1].1);
+                span <= GAP_MM && edge_spans[&side.edge] > span + GAP_MM
+            })
+        };
+        patches.sort_by_key(|patch| (collapsed(patch), patch.priority));
         let mut reconciliations = BTreeMap::new();
         let selected = compatible_patches(&mut patches, &mut reconciliations);
+        for &index in &selected {
+            let gap = patches[index].recovery.endpoint_vertex_shift;
+            if gap > 0.0 {
+                let record = reconciliations.entry(index).or_default();
+                record.vertex_repair = Some(record.vertex_repair.unwrap_or(0.0).max(gap));
+            }
+        }
         let mut by_edge = BTreeMap::<_, Vec<_>>::new();
         for &index in &selected {
             for side in &patches[index].sides {
@@ -307,6 +330,15 @@ pub(super) fn append_with_wires(
                         }
                     }
                     for patch in &patches {
+                        if let Some(extension) = patch.recovery.ruled_extension {
+                            refusal.push_ruled_sheet_extension(
+                                patch.face,
+                                extension.original_v,
+                                extension.recovered_v,
+                                extension.max_extension_mm,
+                                extension.from_face_bounds,
+                            );
+                        }
                         if !outcome.closed_solid {
                             if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
                                 refusal.push_plane_bounds_not_transferred(patch.face, bounds);
@@ -322,6 +354,8 @@ pub(super) fn append_with_wires(
                             patch.recovery.rolling_extension_mm,
                             patch.recovery.affine_vertex_shift_mm,
                             accuracy_gap,
+                            patch.recovery.spherical_station_shift_mm,
+                            patch.recovery.spline_endpoint_shift_mm,
                         ]) {
                             if gap > 0.0 {
                                 *faces += 1;
@@ -353,6 +387,8 @@ pub(super) fn append_with_wires(
         CatiaLossCode::GeometryRollingSheetExtended,
         CatiaLossCode::TopologyAffineVertexReconciled,
         CatiaLossCode::GeometryParameterMapAccuracyInferred,
+        CatiaLossCode::GeometrySphericalStationReadingInferred,
+        CatiaLossCode::GeometrySplineEndpointReadingInferred,
     ]
     .into_iter()
     .zip(boundary_recovery)
@@ -526,9 +562,13 @@ fn compatible_patches(
     let mut vertices = BTreeMap::<usize, Point3>::new();
     let mut edges = AdmittedEdges::new();
     let witnesses = endpoint_witnesses(patches);
+    // Keep the native candidate intact if admission fails after a partial repair.
+    // The partially aligned reading remains available only as a deferred retry.
+    let mut deferred = BTreeMap::new();
     for index in 0..patches.len() {
         let (prior, rest) = patches.split_at_mut(index);
-        let patch = &mut rest[0];
+        let mut candidate = rest[0].clone();
+        let patch = &mut candidate;
         let rolling_boundary_retry =
             patch.priority == super::sheet_group::ROLLING_BOUNDARY_RETRY_PRIORITY;
         if rolling_boundary_retry && admitted.iter().any(|&i| prior[i].face == patch.face) {
@@ -536,9 +576,6 @@ fn compatible_patches(
         }
         let vertex_gap = repair_corroborated_vertices(patch, prior, &vertices, &edges, false);
         let repaired_vertices = vertex_gap > 0.0;
-        if repaired_vertices {
-            reconciliations.entry(index).or_default().vertex_repair = Some(vertex_gap);
-        }
         let mut local = BTreeMap::<usize, Point3>::new();
         let mut replacements = Vec::new();
         if !patch.sides.iter_mut().all(|side| {
@@ -601,7 +638,11 @@ fn compatible_patches(
                 Some(_) => false,
             }
         }) {
+            deferred.insert(index, (candidate, vertex_gap));
             continue;
+        }
+        if repaired_vertices {
+            reconciliations.entry(index).or_default().vertex_repair = Some(vertex_gap);
         }
         for (face, side, aligned, gap) in replacements {
             prior[face].sides[side] = aligned;
@@ -620,6 +661,7 @@ fn compatible_patches(
                 .and_modify(|(count, _, _)| *count += 1)
                 .or_insert((1, index, side_index));
         }
+        rest[0] = candidate;
     }
     let mut admitted_faces = admitted
         .iter()
@@ -632,18 +674,19 @@ fn compatible_patches(
             if admitted_faces.contains(&patch.face) {
                 continue;
             }
-            let Some((retry, mut record)) =
-                retry_shared_boundary(patch, patches, &vertices, &edges)
-            else {
+            let retry = deferred
+                .get(&index)
+                .and_then(|(candidate, gap)| {
+                    retry_shared_boundary(candidate, patches, &vertices, &edges, *gap)
+                })
+                .or_else(|| retry_shared_boundary(patch, patches, &vertices, &edges, 0.0))
+                .or_else(|| {
+                    let (centered, gap) = centered_candidate(patch, patches, &admitted, &vertices)?;
+                    retry_shared_boundary(&centered, patches, &vertices, &edges, gap)
+                });
+            let Some((retry, record)) = retry else {
                 continue;
             };
-            if let Some(gap) = reconciliations
-                .get(&index)
-                .and_then(|record| record.vertex_repair)
-            {
-                record.vertex_repair = Some(record.vertex_repair.unwrap_or(0.0).max(gap));
-                record.retry = Some(record.retry.unwrap_or(0.0).max(gap));
-            }
             let index = patches.len();
             reconciliations.insert(index, record);
             for (side_index, side) in retry.sides.iter().enumerate() {
@@ -663,7 +706,117 @@ fn compatible_patches(
             break;
         }
     }
+    reconcile_admitted_vertices(patches, &admitted, reconciliations);
     admitted
+}
+
+// The representative must satisfy each independently fitted endpoint at GAP_MM.
+// A midpoint is admitted only after checking the entire incident set.
+fn common_vertex_center(points: &[Point3]) -> Option<Point3> {
+    let anchor = *points.first()?;
+    if points.iter().all(|point| point.distance(anchor) <= GAP_MM) {
+        return None;
+    }
+    let (a, b) = points
+        .iter()
+        .enumerate()
+        .flat_map(|(i, a)| points[i + 1..].iter().map(move |b| (a, b)))
+        .max_by(|(a, b), (c, d)| a.distance(**b).total_cmp(&c.distance(**d)))?;
+    let center = Point3::new(a.x.midpoint(b.x), a.y.midpoint(b.y), a.z.midpoint(b.z));
+    points
+        .iter()
+        .all(|point| point.distance(center) <= GAP_MM)
+        .then_some(center)
+}
+
+fn centered_candidate(
+    patch: &Patch,
+    patches: &[Patch],
+    admitted: &BTreeSet<usize>,
+    vertices: &BTreeMap<usize, Point3>,
+) -> Option<(Patch, f64)> {
+    let mut sites = patch
+        .sides
+        .iter()
+        .flat_map(|side| side.vertices)
+        .filter_map(|(id, point)| {
+            let &anchor = vertices.get(&id)?;
+            (point.distance(anchor) > GAP_MM).then_some((id, vec![anchor]))
+        })
+        .collect::<BTreeMap<_, _>>();
+    if sites.is_empty() {
+        return None;
+    }
+    for candidate in admitted.iter().map(|&index| &patches[index]).chain([patch]) {
+        for side in &candidate.sides {
+            for (&(id, point), t) in side
+                .vertices
+                .iter()
+                .zip(side.curve.full_knot_endpoints().endpoints())
+            {
+                if let Some(sites) = sites.get_mut(&id) {
+                    sites.push(point);
+                    sites.push(curve_point(&side.curve, t)?);
+                }
+            }
+        }
+    }
+    let centers = sites
+        .into_iter()
+        .filter_map(|(id, points)| common_vertex_center(&points).map(|point| (id, point)))
+        .collect::<BTreeMap<_, _>>();
+    let mut candidate = patch.clone();
+    let mut gap = 0.0_f64;
+    for side in &mut candidate.sides {
+        for (id, point) in &mut side.vertices {
+            if let Some(&center) = centers.get(id) {
+                gap = gap.max(point.distance(center));
+                *point = center;
+            }
+        }
+    }
+    (gap > 0.0).then_some((candidate, gap))
+}
+
+fn reconcile_admitted_vertices(
+    patches: &mut [Patch],
+    admitted: &BTreeSet<usize>,
+    reconciliations: &mut BTreeMap<usize, Reconciliation>,
+) {
+    let mut sites = BTreeMap::<usize, Vec<Point3>>::new();
+    for &index in admitted {
+        for side in &patches[index].sides {
+            for (&(vertex, point), parameter) in side
+                .vertices
+                .iter()
+                .zip(side.curve.full_knot_endpoints().endpoints())
+            {
+                let sites = sites.entry(vertex).or_default();
+                sites.push(point);
+                if let Some(endpoint) = curve_point(&side.curve, parameter) {
+                    sites.push(endpoint);
+                }
+            }
+        }
+    }
+    let centers = sites
+        .into_iter()
+        .filter_map(|(vertex, points)| common_vertex_center(&points).map(|center| (vertex, center)))
+        .collect::<BTreeMap<_, _>>();
+    for &index in admitted {
+        for side in &mut patches[index].sides {
+            for (vertex, point) in &mut side.vertices {
+                if let Some(&center) = centers.get(vertex) {
+                    let gap = point.distance(center);
+                    if gap > 0.0 {
+                        let record = reconciliations.entry(index).or_default();
+                        record.vertex_repair = Some(record.vertex_repair.unwrap_or(0.0).max(gap));
+                        *point = center;
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn retry_shared_boundary(
@@ -671,6 +824,7 @@ fn retry_shared_boundary(
     admitted: &[Patch],
     vertices: &BTreeMap<usize, Point3>,
     edges: &AdmittedEdges,
+    seed_vertex_gap: f64,
 ) -> Option<(Patch, Reconciliation)> {
     let mut retry = Patch {
         sides: patch.sides.clone(),
@@ -678,14 +832,14 @@ fn retry_shared_boundary(
         surface: patch.surface.clone(),
         ..*patch
     };
-    let vertex_gap = repair_corroborated_vertices(&mut retry, admitted, vertices, edges, true);
+    let vertex_gap = repair_corroborated_vertices(&mut retry, admitted, vertices, edges, true)
+        .max(seed_vertex_gap);
     let mut record = Reconciliation {
         vertex_repair: (vertex_gap > 0.0).then_some(vertex_gap),
         ..Reconciliation::default()
     };
     let mut max_gap_mm = vertex_gap;
     let mut modified = vertex_gap > 0.0;
-    let mut local = BTreeMap::new();
     for side in &mut retry.sides {
         match edges.get(&side.edge) {
             Some(&(1, face, edge)) => {
@@ -703,6 +857,16 @@ fn retry_shared_boundary(
             None => (),
             Some(_) => return None,
         }
+    }
+    let aligned_vertex_gap =
+        repair_corroborated_vertices(&mut retry, admitted, vertices, edges, true);
+    if aligned_vertex_gap > 0.0 {
+        record.vertex_repair = Some(vertex_gap.max(aligned_vertex_gap));
+        max_gap_mm = max_gap_mm.max(aligned_vertex_gap);
+        modified = true;
+    }
+    let mut local = BTreeMap::new();
+    for side in &retry.sides {
         for &(id, point) in &side.vertices {
             let existing = *local
                 .entry(id)

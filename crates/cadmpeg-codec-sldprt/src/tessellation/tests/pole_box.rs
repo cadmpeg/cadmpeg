@@ -8,6 +8,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLa
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_parasolid::xt::emitted::evaluate;
 
 const FIT_TOLERANCE: f64 = 1.0e-3;
 
@@ -30,13 +31,12 @@ fn weighted_test_surface(weights: [f64; 9]) -> NurbsSurface {
 
 /// Whether the inversion `surface_measure` runs fits `point`, without the box.
 fn inversion_fits(ctx: &DecodeContext<'_>, surface: &NurbsSurface, point: Point3) -> bool {
-    let Some(parameters) =
-        crate::brep::evaluation::nurbs_surface_parameter_near_point(ctx, surface, point, None)
-            .expect("inversion within the test budget")
+    let Some(parameters) = evaluate::nurbs_surface_parameter_near_point(ctx, surface, point, None)
+        .expect("inversion within the test budget")
     else {
         return false;
     };
-    crate::brep::evaluation::nurbs_surface_partials(ctx, surface, parameters.u, parameters.v)
+    evaluate::nurbs_surface_partials(ctx, surface, parameters.u, parameters.v)
         .expect("partials within the test budget")
         .is_some_and(|partials| point.distance(partials.point.get()) <= FIT_TOLERANCE)
 }

@@ -3,7 +3,7 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use super::*;
-use crate::scan::{DesignScan, InflateFraming, Readability, Suppressed};
+use crate::scan::{DesignScan, InflateFraming, Readability};
 
 #[test]
 fn scan_charges_before_a_source_read_and_seek_checks_cancellation() {
@@ -36,9 +36,8 @@ fn scan_distinguishes_unstarted_empty_and_bounded_prefix() {
     );
     let mut scan = DesignScan::new(Some("test"));
     assert!(scan.census.is_none());
-    scan.feature(&budget, "Extrude", Suppressed::No)
-        .expect("scan test input");
-    let result = scan.feature(&budget, "Revolve", Suppressed::Unknown);
+    scan.feature(&budget, "Extrude").expect("scan test input");
+    let result = scan.feature(&budget, "Revolve");
     scan.finish(&budget, result);
     let census = scan.census.expect("scan test input");
     assert_eq!(census.rows.len(), 1);

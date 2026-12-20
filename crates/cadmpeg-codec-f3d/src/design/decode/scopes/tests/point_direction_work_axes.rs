@@ -17,10 +17,14 @@ const CARRIER: u32 = 40;
 const FIRST_INPUT: u32 = 41;
 const SECOND_INPUT: u32 = 42;
 const RECIPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
+const DIRECT_SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
+/// A `refType` to which the decoder assigns no construction rule.
+const UNASSIGNED_RULE: u32 = 7;
 
 enum Input {
     Plain(u32),
     Typed(u32),
+    Classed(u32, &'static str),
     CrossSegment(u32),
     Null,
 }
@@ -84,6 +88,11 @@ impl Carrier {
                     bytes.extend_from_slice(&u64::from(*target).to_le_bytes());
                     bytes.extend_from_slice(&36u32.to_le_bytes());
                     bytes.extend_from_slice(RECIPE_GUID.as_bytes());
+                }
+                Input::Classed(target, class) => {
+                    bytes.extend_from_slice(&u64::from(*target).to_le_bytes());
+                    bytes.extend_from_slice(&36u32.to_le_bytes());
+                    bytes.extend_from_slice(class.as_bytes());
                 }
                 Input::CrossSegment(target) => {
                     bytes.extend_from_slice(&u64::from(*target).to_le_bytes());
@@ -251,7 +260,7 @@ fn point_direction_carrier_supplies_the_solved_axis_of_an_unassigned_rule() {
         let mut bytes = Vec::new();
         Carrier {
             class_tag,
-            ..Carrier::new(unassigned_rule_values(), 19)
+            ..Carrier::new(unassigned_rule_values(), UNASSIGNED_RULE)
         }
         .write(&mut bytes);
         let read = read(&bytes, &carrier_types(1));
@@ -267,7 +276,7 @@ fn point_direction_carrier_supplies_the_solved_axis_of_an_unassigned_rule() {
         assert!(axis.inputs().iter().all(|input| input.role.is_none()));
         let source = &read.evidence.candidates[0].source;
         assert!(
-            matches!(source, Some(DesignWorkAxisSource::PointDirection {reference_type: ReadField::Value(19), inputs, ..}) if inputs.references.len() == 2 && inputs.references[0].local().unwrap().0 == u64::from(FIRST_INPUT))
+            matches!(source, Some(DesignWorkAxisSource::PointDirection {reference_type: ReadField::Value(UNASSIGNED_RULE), inputs, ..}) if inputs.references.len() == 2 && inputs.references[0].local().unwrap().0 == u64::from(FIRST_INPUT))
         );
     }
 }
@@ -379,7 +388,7 @@ fn work_axis_nonzero_leading_block_keeps_the_old_line_with_a_layout_assumption()
         let mut bytes = Vec::new();
         Carrier {
             leading,
-            ..Carrier::new([0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0], 19)
+            ..Carrier::new([0.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 0.0], UNASSIGNED_RULE)
         }
         .write(&mut bytes);
         let result = read(&bytes, &carrier_types(1));
@@ -467,7 +476,7 @@ fn nonzero_parameter_version_four_retains_every_source_value_and_projects_the_st
     Carrier {
         version: 4,
         inputs: vec![Input::Plain(FIRST_INPUT)],
-        ..Carrier::new([0.0, 0.0, 2.0, 0.0, 0.0, 1.0, -1.5, -1.0], 19)
+        ..Carrier::new([0.0, 0.0, 2.0, 0.0, 0.0, 1.0, -1.5, -1.0], UNASSIGNED_RULE)
     }
     .write(&mut bytes);
     let read = read(&bytes, &carrier_types(4));
@@ -630,7 +639,7 @@ fn an_axis_states_its_stored_line_whole_or_not_at_all() {
         ([1.0, 2.0, 3.0, f64::MAX, f64::MAX, 0.0, 0.0, 0.0], true),
     ] {
         let mut bytes = Vec::new();
-        Carrier::new(values, 19).write(&mut bytes);
+        Carrier::new(values, UNASSIGNED_RULE).write(&mut bytes);
         let read = read(&bytes, &carrier_types(1));
         let axis = read.axis().unwrap();
         assert_eq!(axis.origin().is_some(), whole);
@@ -653,7 +662,11 @@ fn an_axis_states_its_stored_line_whole_or_not_at_all() {
 #[test]
 fn malformed_scalar_retains_later_fields_and_commits_one_real_unknown_part() {
     let mut bytes = Vec::new();
-    Carrier::new([1.0, 2.0, 3.0, f64::NAN, 0.0, 1.0, -1.5, -1.0], 19).write(&mut bytes);
+    Carrier::new(
+        [1.0, 2.0, 3.0, f64::NAN, 0.0, 1.0, -1.5, -1.0],
+        UNASSIGNED_RULE,
+    )
+    .write(&mut bytes);
     let read = read(&bytes, &carrier_types(1));
     assert!(read.axis().unwrap().origin().is_none());
     assert!(read.axis().unwrap().direction().is_none());
@@ -666,7 +679,7 @@ fn malformed_scalar_retains_later_fields_and_commits_one_real_unknown_part() {
         "the origin read stays in the scope's native record"
     );
     assert!(
-        matches!(&read.evidence.candidates[0].source, Some(DesignWorkAxisSource::PointDirection {point_parameters, reference_type: ReadField::Value(19), ..}) if point_parameters[0].value().is_some_and(|value| (value.get() + 1.5).abs() < 1.0e-12))
+        matches!(&read.evidence.candidates[0].source, Some(DesignWorkAxisSource::PointDirection {point_parameters, reference_type: ReadField::Value(UNASSIGNED_RULE), ..}) if point_parameters[0].value().is_some_and(|value| (value.get() + 1.5).abs() < 1.0e-12))
     );
     assert_eq!(read.ir.native_unknowns("f3d").unwrap().len(), 1);
     assert_eq!(read.fidelity.retained_records().len(), 1);
@@ -752,7 +765,7 @@ fn repeated_operands_remain_separate_and_tiny_directions_keep_the_parent_boundar
         .iter()
         .all(|v| v.role.is_none() && v.reference.is_some()));
     let mut bytes = Vec::new();
-    Carrier::new([1.0, 2.0, 3.0, 1e-300, 0.0, 0.0, 0.0, 0.0], 19).write(&mut bytes);
+    Carrier::new([1.0, 2.0, 3.0, 1e-300, 0.0, 0.0, 0.0, 0.0], UNASSIGNED_RULE).write(&mut bytes);
     let read = read(&bytes, &carrier_types(1));
     assert!(read.axis().unwrap().origin().is_none());
     assert!(read.axis().unwrap().direction().is_none());
@@ -802,7 +815,7 @@ fn shared_damaged_endpoint_keeps_both_native_scope_owners() {
     let mut bytes = Vec::new();
     Carrier {
         inputs: vec![Input::Plain(FIRST_INPUT)],
-        ..Carrier::new(unassigned_rule_values(), 19)
+        ..Carrier::new(unassigned_rule_values(), UNASSIGNED_RULE)
     }
     .write(&mut bytes);
     write_point_data(&mut bytes, FIRST_INPUT, [f64::NAN, 2.0, 3.0]);
@@ -869,7 +882,7 @@ fn class_registered_endpoint_versions_never_use_an_older_layout_by_analogy() {
         let mut bytes = Vec::new();
         Carrier {
             inputs: vec![Input::Plain(FIRST_INPUT)],
-            ..Carrier::new(unassigned_rule_values(), 19)
+            ..Carrier::new(unassigned_rule_values(), UNASSIGNED_RULE)
         }
         .write(&mut bytes);
         write_point_data(&mut bytes, FIRST_INPUT, [x, 2.0, 3.0]);
@@ -923,7 +936,7 @@ fn truncated_reference_keeps_path_prefix_and_an_empty_missing_count_is_reported(
     let mut bytes = Vec::new();
     Carrier {
         inputs: vec![Input::Plain(FIRST_INPUT)],
-        ..Carrier::new(unassigned_rule_values(), 19)
+        ..Carrier::new(unassigned_rule_values(), UNASSIGNED_RULE)
     }
     .write(&mut bytes);
     let count_at = 11 + 4 + 4 + 2 + 4 + 8 * 8 + 4;
@@ -980,7 +993,7 @@ fn work_axis_damaged_counts_keep_neutral_input_occurrences_and_native_fields() {
         }),
     ] {
         let mut bytes = Vec::new();
-        Carrier::new(unassigned_rule_values(), 19).write(&mut bytes);
+        Carrier::new(unassigned_rule_values(), UNASSIGNED_RULE).write(&mut bytes);
         let paired = bytes.split_off(bytes.len() - 11);
         let count_at = 11 + 4 + 4 + 2 + 4 + 8 * 8 + 4;
         bytes.truncate(count_at);
@@ -1073,6 +1086,72 @@ mod rule_roles {
     }
 
     #[test]
+    fn a_perpendicular_at_point_rule_states_its_face_perpendicular_at_any_point_parameters() {
+        for (version, inputs, parameters) in [
+            (4, vec![Input::Plain(FIRST_INPUT)], [0.0, 0.0]),
+            (4, vec![Input::Plain(FIRST_INPUT)], [0.0, 0.5]),
+            (4, vec![Input::Typed(FIRST_INPUT)], [-1.0, -1.0]),
+            (1, vec![Input::Plain(FIRST_INPUT)], [2.0, 1.5]),
+        ] {
+            let mut bytes = Vec::new();
+            Carrier {
+                version,
+                inputs,
+                ..Carrier::new(
+                    [2.0, 2.0, 1.0, 0.0, 0.0, 1.0, parameters[0], parameters[1]],
+                    19,
+                )
+            }
+            .write(&mut bytes);
+            let read = read(&bytes, &carrier_types(version));
+            assert!(read.axis().unwrap().geometry().is_some());
+            assert_eq!(
+                roles(&read),
+                [Some(InputRole {
+                    subject: Subject::Whole,
+                    relation: Relation::Perpendicular,
+                })]
+            );
+            assert!(read.has_loss(F3dLossCode::FeatureWorkAxisInputRolesUnchecked));
+            assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisRuleUnassigned));
+            assert_eq!(
+                read.has_loss(F3dLossCode::FeatureWorkAxisNonzeroParametersSolvedAssumed),
+                parameters != [0.0, 0.0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_perpendicular_at_point_carrier_outside_the_rule_checks_keeps_unknown_roles() {
+        let point = [2.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.5];
+        for carrier in [
+            Carrier {
+                version: 4,
+                inputs: vec![Input::Plain(FIRST_INPUT)],
+                ..Carrier::new([2.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0, f64::NAN], 19)
+            },
+            Carrier {
+                version: 4,
+                value_count: 7,
+                inputs: vec![Input::Plain(FIRST_INPUT)],
+                ..Carrier::new(point, 19)
+            },
+            Carrier {
+                version: 4,
+                inputs: vec![Input::Classed(FIRST_INPUT, DIRECT_SELECTION_GUID)],
+                ..Carrier::new(point, 19)
+            },
+        ] {
+            let mut bytes = Vec::new();
+            carrier.write(&mut bytes);
+            let read = read(&bytes, &carrier_types(4));
+            assert!(roles(&read).iter().all(Option::is_none));
+            assert!(read.has_loss(F3dLossCode::FeatureWorkAxisRuleUnassigned));
+            assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisInputRolesUnchecked));
+        }
+    }
+
+    #[test]
     fn a_rule_run_that_does_not_fit_its_rule_keeps_unknown_roles() {
         let line = [2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.0];
         let shifted = [2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.5];
@@ -1093,7 +1172,19 @@ mod rule_roles {
             (8, two(), None, 0, line),
             (8, vec![Input::CrossSegment(FIRST_INPUT)], None, 0, line),
             (6, vec![Input::Plain(FIRST_INPUT)], Some(1), 0, line),
-            (19, vec![Input::Plain(FIRST_INPUT)], None, 0, line),
+            (8, vec![Input::Plain(FIRST_INPUT)], None, 0, shifted),
+            (6, vec![Input::Plain(FIRST_INPUT)], None, 0, shifted),
+            (19, two(), None, 0, shifted),
+            (
+                19,
+                vec![Input::Plain(FIRST_INPUT), Input::Plain(FIRST_INPUT)],
+                None,
+                0,
+                shifted,
+            ),
+            (19, vec![Input::Plain(FIRST_INPUT)], Some(1), 0, shifted),
+            (19, vec![Input::Plain(FIRST_INPUT)], None, 1, shifted),
+            (19, vec![Input::CrossSegment(FIRST_INPUT)], None, 0, shifted),
         ] {
             let mut bytes = Vec::new();
             Carrier {

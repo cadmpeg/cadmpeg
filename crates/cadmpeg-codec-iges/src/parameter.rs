@@ -3,7 +3,7 @@
 
 use crate::card::{CardScan, FramingDefect, FramingRecoveries, PhysicalLine, Section};
 
-use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord};
+use crate::directory::{DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::bounded_len;
@@ -568,13 +568,45 @@ pub(crate) fn uses_double_precision(records: &[ParameterRecord]) -> bool {
     })
 }
 
+trait DirectoryMap {
+    fn entry(&self, sequence: u32) -> Option<&DirectoryEntry>;
+}
+
+impl DirectoryMap for BTreeMap<u32, &DirectoryEntry> {
+    fn entry(&self, sequence: u32) -> Option<&DirectoryEntry> {
+        self.get(&sequence).copied()
+    }
+}
+
+impl DirectoryMap for SeqIndex<&DirectoryEntry> {
+    fn entry(&self, sequence: u32) -> Option<&DirectoryEntry> {
+        self.get(sequence).copied()
+    }
+}
+
+trait RecordMap {
+    fn record(&self, sequence: u32) -> Option<&ParameterRecord>;
+}
+
+impl RecordMap for BTreeMap<u32, &ParameterRecord> {
+    fn record(&self, sequence: u32) -> Option<&ParameterRecord> {
+        self.get(&sequence).copied()
+    }
+}
+
+impl RecordMap for SeqIndex<&ParameterRecord> {
+    fn record(&self, sequence: u32) -> Option<&ParameterRecord> {
+        self.get(sequence).copied()
+    }
+}
+
 fn analyze_trailing_pointer_groups_for_global_table(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &impl DirectoryMap,
     global_table: GlobalTable,
 ) -> TrailingPointerAnalysis {
     if directory
-        .get(&record.directory_sequence)
+        .entry(record.directory_sequence)
         .is_some_and(|entry| entry.entity_type == 306)
     {
         return TrailingPointerAnalysis::Macro;
@@ -582,36 +614,40 @@ fn analyze_trailing_pointer_groups_for_global_table(
     analyze_trailing_pointer_groups_from_end(
         record,
         directory,
-        entity_primary_end_for_global_table(record, directory, global_table),
+        entity_primary_end_for_global_table_in(record, directory, global_table),
     )
 }
 
 fn analyze_trailing_pointer_groups_with_records_for_global_table(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
+    directory: &impl DirectoryMap,
+    records: &impl RecordMap,
     global_table: GlobalTable,
 ) -> TrailingPointerAnalysis {
     if directory
-        .get(&record.directory_sequence)
+        .entry(record.directory_sequence)
         .is_some_and(|entry| entry.entity_type == 306)
     {
         return TrailingPointerAnalysis::Macro;
     }
     let is_attribute_table_instance = directory
-        .get(&record.directory_sequence)
+        .entry(record.directory_sequence)
         .is_some_and(|entry| entry.entity_type == 422 && matches!(entry.form, 0 | 1));
     if !is_attribute_table_instance {
         return analyze_trailing_pointer_groups_for_global_table(record, directory, global_table);
     }
-    let primary_end =
-        entity_primary_end_with_records_for_global_table(record, directory, records, global_table);
+    let primary_end = entity_primary_end_with_records_for_global_table_in(
+        record,
+        directory,
+        records,
+        global_table,
+    );
     analyze_trailing_pointer_groups_from_end(record, directory, primary_end)
 }
 
 fn analyze_trailing_pointer_groups_from_end(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &impl DirectoryMap,
     primary_end: Option<usize>,
 ) -> TrailingPointerAnalysis {
     // IGES defines the group order and pointer classes, but the entity table
@@ -637,7 +673,7 @@ fn analyze_trailing_pointer_groups_from_end(
                 .raw_integer(index)
                 .and_then(|value| u32::try_from(value).ok())
                 .filter(|sequence| sequence % 2 == 1)
-                .and_then(|sequence| directory.get(&sequence))
+                .and_then(|sequence| directory.entry(sequence))
                 .map(|entry| entry.entity_type);
             invalid[0] += usize::from(!matches!(kind, Some(212 | 312 | 402)));
             invalid[1] += usize::from(!matches!(kind, Some(316 | 322 | 406 | 422)));
@@ -1112,7 +1148,15 @@ pub(crate) fn entity_primary_end_for_global_table(
     directory: &BTreeMap<u32, &DirectoryEntry>,
     global_table: GlobalTable,
 ) -> Option<usize> {
-    let entry = directory.get(&record.directory_sequence)?;
+    entity_primary_end_for_global_table_in(record, directory, global_table)
+}
+
+fn entity_primary_end_for_global_table_in(
+    record: &ParameterRecord,
+    directory: &impl DirectoryMap,
+    global_table: GlobalTable,
+) -> Option<usize> {
+    let entry = directory.entry(record.directory_sequence)?;
     match (entry.entity_type, entry.form) {
         (102, 0) | (402, 1 | 7 | 14 | 15) => Some(counted_primary_end(record)),
         (402, 5) => Some(label_display_primary_end(record)),
@@ -1268,19 +1312,29 @@ fn entity_primary_end(
     entity_primary_end_for_global_table(record, directory, GlobalTable::V5Later)
 }
 
+fn entity_primary_end_with_records_for_global_table_in(
+    record: &ParameterRecord,
+    directory: &impl DirectoryMap,
+    records: &impl RecordMap,
+    global_table: GlobalTable,
+) -> Option<usize> {
+    let entry = directory.entry(record.directory_sequence)?;
+    if entry.entity_type == 422 && matches!(entry.form, 0 | 1) {
+        return Some(attribute_table_instance_primary_end(
+            record, entry, directory, records,
+        ));
+    }
+    entity_primary_end_for_global_table_in(record, directory, global_table)
+}
+
+#[cfg(test)]
 fn entity_primary_end_with_records_for_global_table(
     record: &ParameterRecord,
     directory: &BTreeMap<u32, &DirectoryEntry>,
     records: &BTreeMap<u32, &ParameterRecord>,
     global_table: GlobalTable,
 ) -> Option<usize> {
-    let entry = directory.get(&record.directory_sequence)?;
-    if entry.entity_type == 422 && matches!(entry.form, 0 | 1) {
-        return Some(attribute_table_instance_primary_end(
-            record, entry, directory, records,
-        ));
-    }
-    entity_primary_end_for_global_table(record, directory, global_table)
+    entity_primary_end_with_records_for_global_table_in(record, directory, records, global_table)
 }
 
 #[cfg(test)]
@@ -1966,7 +2020,7 @@ fn units_data_primary_end(record: &ParameterRecord) -> usize {
         .unwrap_or(record.tokens.len())
 }
 
-fn drawing_primary_end(record: &ParameterRecord, form: i64) -> usize {
+pub(crate) fn drawing_primary_end(record: &ParameterRecord, form: i64) -> usize {
     let view_width = match form {
         0 => 3,
         1 => 4,
@@ -2060,8 +2114,8 @@ fn attribute_table_definition_values_per_row(record: &ParameterRecord) -> Option
 fn attribute_table_instance_primary_end(
     record: &ParameterRecord,
     entry: &DirectoryEntry,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
-    records: &BTreeMap<u32, &ParameterRecord>,
+    directory: &impl DirectoryMap,
+    records: &impl RecordMap,
 ) -> usize {
     let Some(definition_sequence) = entry
         .structure
@@ -2072,12 +2126,12 @@ fn attribute_table_instance_primary_end(
         return record.tokens.len();
     };
     let Some(definition_entry) = directory
-        .get(&definition_sequence)
+        .entry(definition_sequence)
         .filter(|entry| entry.entity_type == 322 && entry.form == 0)
     else {
         return record.tokens.len();
     };
-    let Some(definition_record) = records.get(&definition_entry.sequence) else {
+    let Some(definition_record) = records.record(definition_entry.sequence) else {
         return record.tokens.len();
     };
     let Some(values_per_row) = attribute_table_definition_values_per_row(definition_record) else {
@@ -2537,7 +2591,7 @@ fn non_integer_prefix(record: &ParameterRecord) -> Vec<usize> {
 
 fn groups_for_candidate(
     record: &ParameterRecord,
-    directory: &BTreeMap<u32, &DirectoryEntry>,
+    directory: &impl DirectoryMap,
     candidate: PointerGroupCandidate,
 ) -> Option<TrailingPointerGroups> {
     let pointers = |range: Range<usize>, admitted: fn(i64) -> bool| -> Option<Vec<_>> {
@@ -2549,7 +2603,7 @@ fn groups_for_candidate(
                 .filter(|sequence| sequence % 2 == 1)
                 .filter(|sequence| {
                     directory
-                        .get(sequence)
+                        .entry(*sequence)
                         .is_some_and(|entry| admitted(entry.entity_type))
                 });
             pointers.push(TrailingPointer {
@@ -2891,7 +2945,7 @@ pub(crate) struct ParameterAssembly {
     pub(crate) recoveries: FramingRecoveries,
 }
 
-fn back_pointer(line: &PhysicalLine) -> Option<u32> {
+fn back_pointer(line: &PhysicalLine<'_>) -> Option<u32> {
     let field = line.payload.get(64..72)?;
     if field.first() != Some(&b' ') {
         return None;
@@ -3382,23 +3436,34 @@ fn numeric_with_limits(
                 start,
             ));
         }
-        let normalized: String = text
-            .bytes()
-            .map(|byte| {
-                char::from(if matches!(byte, b'D' | b'd') {
+        let parsed = if !text_bytes.iter().any(|byte| matches!(byte, b'D' | b'd')) {
+            text.parse::<f64>().ok()
+        } else if text_bytes.len() <= 64 {
+            let mut buffer = [0_u8; 64];
+            for (dst, &src) in buffer[..text_bytes.len()].iter_mut().zip(text_bytes) {
+                *dst = if matches!(src, b'D' | b'd') {
                     b'E'
                 } else {
-                    byte
-                })
-            })
-            .collect();
-        TokenValue::Real(
-            normalized
-                .parse::<f64>()
+                    src
+                };
+            }
+            std::str::from_utf8(&buffer[..text_bytes.len()])
                 .ok()
-                .and_then(FiniteReal::new)
-                .ok_or_else(not_a_number)?,
-        )
+                .and_then(|normalized| normalized.parse::<f64>().ok())
+        } else {
+            let normalized: String = text
+                .bytes()
+                .map(|byte| {
+                    char::from(if matches!(byte, b'D' | b'd') {
+                        b'E'
+                    } else {
+                        byte
+                    })
+                })
+                .collect();
+            normalized.parse::<f64>().ok()
+        };
+        TokenValue::Real(parsed.and_then(FiniteReal::new).ok_or_else(not_a_number)?)
     } else {
         let value = text.parse::<i64>().map_err(|_| not_a_number())?;
         if limits
@@ -3507,6 +3572,27 @@ fn tokenize_with_limits(
     }
 }
 
+/// The tokens of an entity's assembled Parameter Data `bytes`, read as the
+/// decoder read them under `global`. Every Parameter Data card contributes
+/// its 64 data columns, so a card boundary falls at each multiple of 64.
+/// `None` when the bytes do not tokenize, as for a quarantined record.
+pub(crate) fn reread(bytes: &[u8], global: &ResolvedGlobal) -> Option<Vec<Token>> {
+    let card_boundaries = (64..bytes.len())
+        .step_by(64)
+        .chain(std::iter::once(bytes.len()))
+        .collect::<Vec<_>>();
+    tokenize_with_limits(
+        bytes,
+        &card_boundaries,
+        global.parameter_delimiter,
+        global.record_delimiter,
+        global.global_table(),
+        global.numeric_limits(),
+    )
+    .ok()
+    .map(|(tokens, _)| tokens)
+}
+
 #[cfg(test)]
 fn tokenize(
     bytes: &[u8],
@@ -3605,16 +3691,95 @@ fn overlapping_ranges(declared: &BTreeMap<u32, Range<u32>>) -> BTreeSet<u32> {
     overlapping
 }
 
+/// The Parameter Data cards of one scan with their back-pointers, indexed by
+/// sequence. Framing makes each card's sequence its position in the section,
+/// counted from 1, so the cards are those numbered `1..=len`.
+struct ParameterCards<'s, 'a> {
+    lines: Vec<&'s PhysicalLine<'a>>,
+    back_pointers: Vec<Option<u32>>,
+}
+
+const BACK_POINTER_CHUNK: usize = 4096;
+const TRAILING_ANALYSIS_CHUNK: usize = 256;
+
+impl<'s, 'a> ParameterCards<'s, 'a> {
+    fn new(scan: &'s CardScan<'a>) -> Self {
+        let mut lines = Vec::new();
+        for (sequence, line) in scan.section(Section::Parameter) {
+            debug_assert_eq!(usize::try_from(sequence).ok(), Some(lines.len() + 1));
+            lines.push(line);
+        }
+        let back_pointers = if lines.len() < BACK_POINTER_CHUNK {
+            lines.iter().map(|line| back_pointer(line)).collect()
+        } else {
+            let chunks: Vec<_> = lines.chunks(BACK_POINTER_CHUNK).collect();
+            let chunk_fn = |at: usize| -> Vec<Option<u32>> {
+                chunks[at].iter().map(|line| back_pointer(line)).collect()
+            };
+            let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+                chunks.len(),
+                &chunk_fn,
+                || Some(()),
+                |(): &(), at| chunk_fn(at),
+            );
+            let mut back_pointers = Vec::with_capacity(lines.len());
+            for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
+                back_pointers.extend(chunk);
+            }
+            back_pointers
+        };
+        Self {
+            lines,
+            back_pointers,
+        }
+    }
+
+    fn index(sequence: u32) -> Option<usize> {
+        usize::try_from(sequence).ok()?.checked_sub(1)
+    }
+
+    fn get(&self, sequence: u32) -> Option<&'s PhysicalLine<'a>> {
+        self.lines.get(Self::index(sequence)?).copied()
+    }
+
+    fn back_pointer(&self, sequence: u32) -> Option<u32> {
+        self.back_pointers
+            .get(Self::index(sequence)?)
+            .copied()
+            .flatten()
+    }
+
+    /// The sequences of the cards, `1..len + 1`, or `0..0` without cards.
+    fn census(&self) -> Result<Range<u32>, CodecError> {
+        if self.lines.is_empty() {
+            return Ok(0..0);
+        }
+        let end = u32::try_from(self.lines.len())
+            .ok()
+            .and_then(|len| len.checked_add(1))
+            .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?;
+        Ok(1..end)
+    }
+
+    /// Each card with its sequence and back-pointer, in sequence order.
+    fn iter(&self) -> impl Iterator<Item = (u32, &'s PhysicalLine<'a>, Option<u32>)> + '_ {
+        (1_u32..)
+            .zip(&self.lines)
+            .zip(&self.back_pointers)
+            .map(|((sequence, line), pointer)| (sequence, *line, *pointer))
+    }
+}
+
 struct OwnedParameterBytes {
     bytes: Vec<u8>,
     card_boundaries: Vec<usize>,
 }
 
-fn owned_bytes(cards: &[u32], lines: &BTreeMap<u32, &PhysicalLine>) -> OwnedParameterBytes {
-    let mut bytes = Vec::new();
-    let mut card_boundaries = Vec::new();
+fn owned_bytes(cards: &[u32], lines: &ParameterCards<'_, '_>) -> OwnedParameterBytes {
+    let mut bytes = Vec::with_capacity(cards.len().checked_mul(64).unwrap_or(0));
+    let mut card_boundaries = Vec::with_capacity(cards.len());
     for sequence in cards {
-        let Some(line) = lines.get(sequence) else {
+        let Some(line) = lines.get(*sequence) else {
             continue;
         };
         bytes.extend(line.payload.get(..64).unwrap_or_default());
@@ -3627,12 +3792,8 @@ fn owned_bytes(cards: &[u32], lines: &BTreeMap<u32, &PhysicalLine>) -> OwnedPara
 }
 
 /// The source offset of `offset` inside the assembled 64-column card stream.
-fn stream_offset(
-    offset: usize,
-    cards: &[u32],
-    lines: &BTreeMap<u32, &PhysicalLine>,
-) -> Option<u64> {
-    let line = lines.get(cards.get(offset / 64)?)?;
+fn stream_offset(offset: usize, cards: &[u32], lines: &ParameterCards<'_, '_>) -> Option<u64> {
+    let line = lines.get(*cards.get(offset / 64)?)?;
     line.offset
         .checked_add(cadmpeg_core::decode::u64_from_index(offset % 64))
 }
@@ -3640,13 +3801,14 @@ fn stream_offset(
 fn quarantine(
     entry: &DirectoryEntry,
     cards: &[u32],
-    lines: &BTreeMap<u32, &PhysicalLine>,
+    lines: &ParameterCards<'_, '_>,
     defect: ParameterDefect,
     failing_offset: Option<usize>,
 ) -> Result<QuarantinedParameterRecord, CodecError> {
     let mut retained = cards
         .iter()
-        .filter_map(|sequence| lines.get(sequence).map(|line| (*sequence, *line)));
+        .filter_map(|sequence| lines.get(*sequence).map(|line| (*sequence, line)));
+
     let ownership = match retained.next() {
         Some((first, line)) => {
             let first_offset = line.offset;
@@ -3654,13 +3816,13 @@ fn quarantine(
                 .checked_add(1)
                 .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?;
             let mut range = first..range_end;
-            let mut bytes = line.payload.clone();
+            let mut bytes = line.payload.to_vec();
             let mut last = line;
             for (sequence, line) in retained {
                 range.end = sequence.checked_add(1).ok_or_else(|| {
                     CodecError::malformed("IGES parameter card sequence overflow")
                 })?;
-                bytes.extend_from_slice(&line.payload);
+                bytes.extend_from_slice(line.payload);
                 last = line;
             }
             QuarantinedCards::Owned {
@@ -3696,8 +3858,7 @@ struct Ownership<'a> {
 /// conflict between the two statements quarantines both entities.
 fn resolve_ownership<'a>(
     directory: &'a [DirectoryEntry],
-    lines: &BTreeMap<u32, &PhysicalLine>,
-    back_pointers: &BTreeMap<u32, Option<u32>>,
+    lines: &ParameterCards<'_, '_>,
     recoveries: &mut FramingRecoveries,
 ) -> Result<Vec<Ownership<'a>>, CodecError> {
     let mut typed = BTreeSet::new();
@@ -3708,31 +3869,21 @@ fn resolve_ownership<'a>(
             candidates.push(entry);
         }
     }
-    let census = match lines
-        .keys()
-        .next()
-        .copied()
-        .zip(lines.keys().next_back().copied())
-    {
-        Some((first, last)) => {
-            first
-                ..last
-                    .checked_add(1)
-                    .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?
-        }
-        None => 0..0,
+    let census = lines.census()?;
+    // The back-pointer runs serve only entries without a usable declared
+    // range, so the census is grouped by owner on first use.
+    let named_by = std::cell::OnceCell::<BTreeMap<u32, Vec<u32>>>::new();
+    let named_by = || {
+        named_by.get_or_init(|| {
+            let mut named_by = BTreeMap::<u32, Vec<u32>>::new();
+            for (sequence, _, pointer) in lines.iter() {
+                if let Some(owner) = pointer {
+                    named_by.entry(owner).or_default().push(sequence);
+                }
+            }
+            named_by
+        })
     };
-    let mut named_by = BTreeMap::<u32, Vec<u32>>::new();
-    for (sequence, pointer) in back_pointers {
-        if let Some(owner) = pointer {
-            if !named_by.contains_key(owner) {
-                named_by.insert(*owner, Vec::new());
-            }
-            if let Some(cards) = named_by.get_mut(owner) {
-                cards.push(*sequence);
-            }
-        }
-    }
     let mut declared = BTreeMap::<u32, Range<u32>>::new();
     let mut card_missing = BTreeSet::<u32>::new();
     for entry in &candidates {
@@ -3747,34 +3898,43 @@ fn resolve_ownership<'a>(
         }
     }
     let mut conflicted = overlapping_ranges(&declared);
-    let mut claimed = BTreeMap::new();
+    // Every usable declared range lies inside the census, so each claimed
+    // card has a slot.
+    let mut claimed = vec![None::<u32>; lines.lines.len()];
     for (sequence, range) in &declared {
         if conflicted.contains(sequence) {
             continue;
         }
         for card in range.clone() {
-            claimed.insert(card, *sequence);
+            if let Some(slot) = ParameterCards::index(card).and_then(|at| claimed.get_mut(at)) {
+                *slot = Some(*sequence);
+            }
         }
     }
-    for (card, owner) in &claimed {
-        match back_pointers.get(card).copied().flatten() {
-            Some(pointer) if pointer == *owner => {}
+    let claimed = || {
+        (1_u32..)
+            .zip(&claimed)
+            .filter_map(|(card, owner)| owner.map(|owner| (card, owner)))
+    };
+    for (card, owner) in claimed() {
+        match lines.back_pointer(card) {
+            Some(pointer) if pointer == owner => {}
             Some(pointer) if pointer % 2 == 1 && typed.contains(&pointer) => {
-                conflicted.insert(*owner);
+                conflicted.insert(owner);
                 conflicted.insert(pointer);
             }
             _ => {}
         }
     }
-    for (card, owner) in &claimed {
-        if conflicted.contains(owner) {
+    for (card, owner) in claimed() {
+        if conflicted.contains(&owner) {
             continue;
         }
-        let pointer = back_pointers.get(card).copied().flatten();
-        if pointer != Some(*owner) {
+        let pointer = lines.back_pointer(card);
+        if pointer != Some(owner) {
             recoveries.record(
                 (Section::Parameter, FramingDefect::ParameterOwner),
-                usize::try_from(*card).map_err(|_| {
+                usize::try_from(card).map_err(|_| {
                     CodecError::Malformed("IGES Parameter Data card index exceeds usize".into())
                 })?,
                 lines.get(card).map_or(0, |line| line.offset),
@@ -3786,7 +3946,13 @@ fn resolve_ownership<'a>(
     let mut resolved = Vec::new();
     for entry in candidates {
         let range = declared.get(&entry.sequence).cloned();
-        let run = || contiguous_run(named_by.get(&entry.sequence).map_or(&[][..], Vec::as_slice));
+        let run = || {
+            contiguous_run(
+                named_by()
+                    .get(&entry.sequence)
+                    .map_or(&[][..], Vec::as_slice),
+            )
+        };
         if conflicted.contains(&entry.sequence) {
             let cards = match range {
                 Some(range) => range_to_cards(range),
@@ -3817,7 +3983,7 @@ fn resolve_ownership<'a>(
                 usize::try_from(first).map_err(|_| {
                     CodecError::Malformed("IGES Parameter Data card index exceeds usize".into())
                 })?,
-                lines.get(&first).map_or(0, |line| line.offset),
+                lines.get(first).map_or(0, |line| line.offset),
                 format_args!(
                     "an unusable declared range for D{} (start {}, count {})",
                     entry.sequence, entry.parameter_start, entry.parameter_line_count
@@ -3855,148 +4021,221 @@ fn range_to_cards(range: Range<u32>) -> Vec<u32> {
     cards
 }
 
+/// One entity's Parameter Data, read or quarantined.
+enum Assembled {
+    Record(ParameterRecord),
+    Quarantined(QuarantinedParameterRecord),
+}
+
+/// Most entities one worker of [`assemble`] tokenizes at a time.
+const TOKENIZE_CHUNK: usize = 256;
+
+/// Reads the cards `owned` names as one entity's Parameter Data.
+fn assemble_owned(
+    owned: &Ownership<'_>,
+    lines: &ParameterCards<'_, '_>,
+    global: &ResolvedGlobal,
+) -> Result<Assembled, CodecError> {
+    let entry = owned.entry;
+    let quarantined = |defect, offset| {
+        quarantine(entry, &owned.cards, lines, defect, offset).map(Assembled::Quarantined)
+    };
+    if let Some(defect) = owned.quarantine {
+        return quarantined(defect, None);
+    }
+    let owned_bytes = owned_bytes(&owned.cards, lines);
+    let tokenized = if entry.entity_type == 306 {
+        tokenize_macro(
+            &owned_bytes.bytes,
+            global.parameter_delimiter,
+            global.record_delimiter,
+        )
+    } else {
+        tokenize_with_limits(
+            &owned_bytes.bytes,
+            &owned_bytes.card_boundaries,
+            global.parameter_delimiter,
+            global.record_delimiter,
+            global.global_table(),
+            global.numeric_limits(),
+        )
+    };
+    let (tokens, record_end) = match tokenized {
+        Ok(value) => value,
+        Err(TokenizeFailure::Error(error)) => return Err(error),
+        Err(TokenizeFailure::Defect(defect, offset)) => return quarantined(defect, Some(offset)),
+    };
+    if !matches!(tokens.first().map(|token| &token.value), Some(TokenValue::Integer(value)) if *value == entry.entity_type)
+    {
+        return quarantined(
+            ParameterDefect::EntityTypeTokenMismatch,
+            tokens.first().map(|token| token.span.start),
+        );
+    }
+    let line_start = owned.cards.first().copied().unwrap_or_default();
+    let line_end = match owned.cards.last() {
+        Some(last) => last
+            .checked_add(1)
+            .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?,
+        None => line_start,
+    };
+    let parameter_end = tokens.len();
+    Ok(Assembled::Record(ParameterRecord {
+        directory_sequence: entry.sequence,
+        line_range: line_start..line_end,
+        comment: owned_bytes
+            .bytes
+            .get(record_end..)
+            .unwrap_or_default()
+            .to_vec(),
+        bytes: owned_bytes.bytes,
+        tokens,
+        parameter_end,
+    }))
+}
+
 pub(crate) fn assemble(
     scan: &CardScan,
     directory: &[DirectoryEntry],
     quarantined_directory: &[QuarantinedDirectoryRecord],
     global: &ResolvedGlobal,
 ) -> Result<ParameterAssembly, CodecError> {
-    let mut lines = BTreeMap::new();
-    for (sequence, line) in scan.section(Section::Parameter) {
-        lines.insert(sequence, line);
-    }
-    let mut back_pointers = BTreeMap::new();
-    for (sequence, line) in &lines {
-        back_pointers.insert(*sequence, back_pointer(line));
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory
-        .iter()
-        .filter(|entry| !(entry.entity_type == 0 && entry.parameter_line_count == 0))
-    {
-        entries.insert(entry.sequence, entry);
-    }
+    let lines = ParameterCards::new(scan);
+    let entries = crate::directory::seq_index(
+        directory
+            .iter()
+            .filter(|entry| !(entry.entity_type == 0 && entry.parameter_line_count == 0)),
+    );
     let mut recoveries = FramingRecoveries::default();
-    let ownership = resolve_ownership(directory, &lines, &back_pointers, &mut recoveries)?;
+    let ownership = resolve_ownership(directory, &lines, &mut recoveries)?;
+    // Each entity reads only its own cards, so chunks of entities tokenize
+    // on worker threads; the results join in entity order, and the first
+    // error in that order is the one a serial pass returns.
+    let chunks = ownership.chunks(TOKENIZE_CHUNK).collect::<Vec<_>>();
+    let chunk = |at: usize| -> Result<Vec<Assembled>, CodecError> {
+        chunks[at]
+            .iter()
+            .map(|owned| assemble_owned(owned, &lines, global))
+            .collect()
+    };
+    let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+        chunks.len(),
+        &chunk,
+        || Some(()),
+        |(): &(), at| chunk(at),
+    );
     let mut records = Vec::new();
-    let mut trailing_pointer_analysis = BTreeMap::new();
     let mut quarantined = Vec::new();
-    for owned in &ownership {
-        let entry = owned.entry;
-        if let Some(defect) = owned.quarantine {
-            quarantined.push(quarantine(entry, &owned.cards, &lines, defect, None)?);
-            continue;
-        }
-        let owned_bytes = owned_bytes(&owned.cards, &lines);
-        let tokenized = if entry.entity_type == 306 {
-            tokenize_macro(
-                &owned_bytes.bytes,
-                global.parameter_delimiter,
-                global.record_delimiter,
-            )
-        } else {
-            tokenize_with_limits(
-                &owned_bytes.bytes,
-                &owned_bytes.card_boundaries,
-                global.parameter_delimiter,
-                global.record_delimiter,
-                global.global_table(),
-                global.numeric_limits(),
-            )
-        };
-        let (tokens, record_end) = match tokenized {
-            Ok(value) => value,
-            Err(TokenizeFailure::Error(error)) => return Err(error),
-            Err(TokenizeFailure::Defect(defect, offset)) => {
-                quarantined.push(quarantine(
-                    entry,
-                    &owned.cards,
-                    &lines,
-                    defect,
-                    Some(offset),
-                )?);
-                continue;
+    for assembled in ordered.serial.into_iter().chain(ordered.parallel) {
+        for assembled in assembled? {
+            match assembled {
+                Assembled::Record(record) => records.push(record),
+                Assembled::Quarantined(record) => quarantined.push(record),
             }
-        };
-        if !matches!(tokens.first().map(|token| &token.value), Some(TokenValue::Integer(value)) if *value == entry.entity_type)
-        {
-            quarantined.push(quarantine(
-                entry,
-                &owned.cards,
-                &lines,
-                ParameterDefect::EntityTypeTokenMismatch,
-                tokens.first().map(|token| token.span.start),
-            )?);
-            continue;
-        }
-        let line_start = owned.cards.first().copied().unwrap_or_default();
-        let line_end = match owned.cards.last() {
-            Some(last) => last
-                .checked_add(1)
-                .ok_or_else(|| CodecError::malformed("IGES parameter card sequence overflow"))?,
-            None => line_start,
-        };
-        let parameter_end = tokens.len();
-        let record = ParameterRecord {
-            directory_sequence: entry.sequence,
-            line_range: line_start..line_end,
-            comment: owned_bytes
-                .bytes
-                .get(record_end..)
-                .unwrap_or_default()
-                .to_vec(),
-            bytes: owned_bytes.bytes,
-            tokens,
-            parameter_end,
-        };
-
-        records.push(record);
-    }
-    {
-        let mut record_by_directory = BTreeMap::new();
-        for record in &records {
-            record_by_directory.insert(record.directory_sequence, record);
-        }
-        for record in &records {
-            let analysis = analyze_trailing_pointer_groups_with_records_for_global_table(
-                record,
-                &entries,
-                &record_by_directory,
-                global.global_table(),
-            );
-            trailing_pointer_analysis.insert(record.directory_sequence, analysis);
         }
     }
-    for record in &mut records {
-        record.parameter_end = trailing_pointer_analysis
-            .get(&record.directory_sequence)
-            .and_then(|analysis| match analysis {
-                TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
-                _ => None,
-            })
-            .map_or(record.tokens.len(), |groups| groups.token_start);
-    }
-    let mut accounted = BTreeSet::new();
+    let trailing_pointer_analysis = {
+        let record_by_directory = SeqIndex::from_pairs(
+            records.len(),
+            records
+                .iter()
+                .map(|record| (record.directory_sequence, record)),
+        );
+        let global_table = global.global_table();
+        let analyzed: Vec<(u32, TrailingPointerAnalysis)> =
+            if records.len() < TRAILING_ANALYSIS_CHUNK {
+                records
+                    .iter()
+                    .map(|record| {
+                        (
+                            record.directory_sequence,
+                            analyze_trailing_pointer_groups_with_records_for_global_table(
+                                record,
+                                &entries,
+                                &record_by_directory,
+                                global_table,
+                            ),
+                        )
+                    })
+                    .collect()
+            } else {
+                let record_chunks: Vec<_> = records.chunks(TRAILING_ANALYSIS_CHUNK).collect();
+                let chunk_fn = |at: usize| -> Vec<(u32, TrailingPointerAnalysis)> {
+                    record_chunks[at]
+                        .iter()
+                        .map(|record| {
+                            (
+                                record.directory_sequence,
+                                analyze_trailing_pointer_groups_with_records_for_global_table(
+                                    record,
+                                    &entries,
+                                    &record_by_directory,
+                                    global_table,
+                                ),
+                            )
+                        })
+                        .collect()
+                };
+                let ordered = cadmpeg_core::parallelism::Schedule::default().ordered(
+                    record_chunks.len(),
+                    &chunk_fn,
+                    || Some(()),
+                    |(): &(), at| chunk_fn(at),
+                );
+                let mut out = Vec::with_capacity(records.len());
+                for chunk in ordered.serial.into_iter().chain(ordered.parallel) {
+                    out.extend(chunk);
+                }
+                out
+            };
+        let unique_sorted = records
+            .windows(2)
+            .all(|pair| pair[0].directory_sequence < pair[1].directory_sequence);
+        let mut map = BTreeMap::new();
+        if unique_sorted {
+            for (record, (sequence, analysis)) in records.iter_mut().zip(analyzed) {
+                record.parameter_end = match &analysis {
+                    TrailingPointerAnalysis::Unambiguous(groups) => groups.token_start,
+                    _ => record.tokens.len(),
+                };
+                map.insert(sequence, analysis);
+            }
+        } else {
+            for (sequence, analysis) in analyzed {
+                map.insert(sequence, analysis);
+            }
+            for record in &mut records {
+                record.parameter_end = map
+                    .get(&record.directory_sequence)
+                    .and_then(|analysis| match analysis {
+                        TrailingPointerAnalysis::Unambiguous(groups) => Some(groups),
+                        _ => None,
+                    })
+                    .map_or(record.tokens.len(), |groups| groups.token_start);
+            }
+        }
+        map
+    };
+    let mut accounted = vec![false; lines.lines.len()];
     for sequence in ownership
         .iter()
         .flat_map(|owned| owned.cards.iter().copied())
     {
-        accounted.insert(sequence);
+        if let Some(slot) = ParameterCards::index(sequence).and_then(|at| accounted.get_mut(at)) {
+            *slot = true;
+        }
     }
     let mut quarantined_sequences = BTreeSet::new();
     for record in quarantined_directory {
         quarantined_sequences.insert(record.sequence);
     }
-    for (sequence, line) in &lines {
-        let pointer = back_pointers.get(sequence).copied().flatten();
-        if accounted.contains(sequence)
-            || pointer.is_some_and(|value| quarantined_sequences.contains(&value))
-        {
+    for ((sequence, line, pointer), accounted) in lines.iter().zip(&accounted) {
+        if *accounted || pointer.is_some_and(|value| quarantined_sequences.contains(&value)) {
             continue;
         }
         recoveries.record(
             (Section::Parameter, FramingDefect::UnclaimedParameterCard),
-            usize::try_from(*sequence).map_err(|_| {
+            usize::try_from(sequence).map_err(|_| {
                 CodecError::Malformed("IGES Parameter Data card index exceeds usize".into())
             })?,
             line.offset,
@@ -4010,6 +4249,16 @@ pub(crate) fn assemble(
         quarantined,
         recoveries,
     })
+}
+
+/// `records` keyed by their Directory Entry sequence; a later record of a
+/// repeated sequence replaces an earlier one. The map is built in bulk from
+/// the sorted keys.
+pub(crate) fn by_directory(records: &[ParameterRecord]) -> BTreeMap<u32, &ParameterRecord> {
+    records
+        .iter()
+        .map(|record| (record.directory_sequence, record))
+        .collect()
 }
 
 pub(crate) fn summary_notes(records: &[ParameterRecord]) -> Vec<String> {

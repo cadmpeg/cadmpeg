@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeSet;
-
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::index::ModelIndex;
@@ -32,11 +30,10 @@ fn surface_normals_follow_the_winding_without_losing_their_direction() {
         ],
         normals: vec![Some(Vector3::new(0.6, 0.0, -0.8)); 3],
         scales: vec![[1.0, 1.0]; 3],
-        triangles: vec![Some([0, 1, 2])],
-        fixed: BTreeSet::new(),
+        triangles: crate::refine::adjacency(vec![[0, 1, 2]], &[None; 3]).unwrap(),
         anisotropy: [1.0, 1.0],
     };
-    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0);
+    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0, false);
     for normal in result.normals {
         assert!((normal.x + 0.6).abs() < 1e-12);
         assert!((normal.z - 0.8).abs() < 1e-12);
@@ -69,11 +66,10 @@ fn a_triangle_on_one_parameter_line_is_left_out() {
         ],
         normals: vec![None; 4],
         scales: vec![[1.0, 1.0]; 4],
-        triangles: vec![Some([0, 1, 2]), Some([0, 2, 3])],
-        fixed: BTreeSet::new(),
+        triangles: crate::refine::adjacency(vec![[0, 1, 2], [0, 2, 3]], &[None; 4]).unwrap(),
         anisotropy: [1.0, 1.0],
     };
-    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0);
+    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0, false);
     assert_eq!(result.triangles, vec![[0, 2, 3]]);
 }
 
@@ -101,10 +97,9 @@ fn a_triangle_on_a_diagonal_parameter_line_stays() {
         ],
         normals: vec![None; 3],
         scales: vec![[1.0, 1.0]; 3],
-        triangles: vec![Some([0, 1, 2])],
-        fixed: BTreeSet::new(),
+        triangles: crate::refine::adjacency(vec![[0, 1, 2]], &[None; 3]).unwrap(),
         anisotropy: [1.0, 1.0],
     };
-    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0);
+    let result = finish(&carrier, mesh, 1.0, Vec::new(), 0.0, false);
     assert_eq!(result.triangles, vec![[0, 1, 2]]);
 }

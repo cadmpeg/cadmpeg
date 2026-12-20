@@ -567,6 +567,61 @@ fn a_torus_patch_under_a_non_uniform_map_writes_its_computed_parameter_curves() 
     }
 }
 
+/// The map that leaves every point in place.
+const IDENTITY: Stretch = Stretch {
+    scale: [1.0, 1.0, 1.0],
+    shift: [0.0, 0.0, 0.0],
+};
+
+/// [`torus_patch`] on the torus whose parameter frame is reversed. The patch
+/// keeps its model-space boundary, and its face turns to keep its material
+/// side, since the reversed frame reverses the support normal.
+fn reversed_torus_patch(sweeps: [f64; 2]) -> CadIr {
+    let mut ir = torus_patch(sweeps);
+    for surface in &mut ir.geometry.surfaces {
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)) = &surface.geometry else {
+            continue;
+        };
+        surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            TorusSurface::with_parameter_frame_reversed(
+                torus.center(),
+                *torus.frame(),
+                torus.major_radius(),
+                torus.minor_radius(),
+                true,
+            ),
+        ));
+    }
+    for face in &mut ir.geometry.faces {
+        face.sense = Sense::Reversed;
+    }
+    ir
+}
+
+#[test]
+fn a_torus_patch_with_a_reversed_parameter_frame_writes_a_rational_support_in_its_parameters() {
+    let sweeps = [40.0_f64.to_radians(), 60.0_f64.to_radians()];
+    let read = read_back(reversed_torus_patch(sweeps), IDENTITY);
+    let _ = rational_support(&read);
+    let (points, ends) = boundary(&read);
+    assert_parameter_loop_closes(&ends);
+    for point in points {
+        let tube = (point.x.hypot(point.y) - TORUS_MAJOR).hypot(point.z);
+        assert!(
+            (tube - TORUS_MINOR).abs() <= ON_SURFACE,
+            "{point:?} lies off the torus"
+        );
+        assert!(
+            within_sector(point, sweeps[0]),
+            "{point:?} lies outside the patch"
+        );
+        assert!(
+            (-ON_SURFACE..=TORUS_MINOR * sweeps[1].sin() + ON_SURFACE).contains(&point.z),
+            "{point:?} lies outside the patch"
+        );
+    }
+}
+
 /// The point of the cylinder of radius [`CYLINDER_RADIUS`] about `+z` at
 /// azimuth `angle` on the plane cut `z = CUT_HEIGHT + CUT_SLOPE x`.
 fn cut_point(angle: f64) -> Point3 {

@@ -58,7 +58,8 @@ fn navigator_with_no_feature_lists_none() {
         read(&[]),
         Navigator::Features {
             last: 0,
-            listed: Vec::new()
+            listed: Vec::new(),
+            opaque_tail: false,
         }
     );
 }
@@ -73,7 +74,8 @@ fn navigator_with_one_feature_reads_its_function() {
                 object: 10,
                 kind: Kind::Function(Some("JMProtrusionFunction".into())),
                 suppressed: Some(false),
-            }]
+            }],
+            opaque_tail: false,
         }
     );
 }
@@ -133,6 +135,11 @@ fn function_names_map_to_families() {
         ("JMThinwallAssocFunctionNew", OperationFamily::Shell),
         ("JMBaseTabFunction", OperationFamily::SheetMetal),
         ("JMFlangeFunction", OperationFamily::SheetMetal),
+        ("JMMultiFlangeFunction", OperationFamily::SheetMetal),
+        ("JMBaseContourFlangeFunction", OperationFamily::SheetMetal),
+        ("JMHemAssocFunction", OperationFamily::SheetMetal),
+        ("JMUnfoldFunction", OperationFamily::SheetMetal),
+        ("JMRefoldFunction", OperationFamily::SheetMetal),
     ];
     for (name, family) in table {
         assert_eq!(function_family(name), Some(family), "{name}");
@@ -541,6 +548,102 @@ fn the_timeline_states_the_readable_features_around_an_unreadable_one() {
 }
 
 #[test]
+fn assembly_copy_name_length_locates_links() {
+    for name in ["Copy", "Synthetic mirror copy", "Copy \u{1f704}"] {
+        let mut bytes = vec![0; 8];
+        bytes.extend(crate::test_support::assembly_copy_body(name, 817, 923));
+        assert_eq!(super::copy_header(&bytes), Some((name.into(), 817, 923)));
+        bytes.pop();
+        assert!(super::copy_header(&bytes).is_none());
+    }
+}
+
+#[test]
+fn assembly_copy_with_an_unread_header_leaves_its_members_unstated() {
+    let mut body = crate::test_support::assembly_copy_body("Synthetic copy", 817, 923);
+    body.truncate(body.len() - 12);
+    let (bytes, map) = cluster_and_map(&[Object {
+        id: 803,
+        form: 0,
+        flags: 0x2000,
+        body,
+    }]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JAssemblyCopyFeature"], &[])).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let definition = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "test"),
+        7_u32,
+    );
+    super::assembly_copies(&cluster, &types, &definition, &mut ir, &mut losses);
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "assembly.copy-header-unread")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn assembly_copy_definition_survives_without_part_navigator() {
+    let (bytes, map) = cluster_and_map(&[Object {
+        id: 803,
+        form: 0,
+        flags: 0x2000,
+        body: crate::test_support::assembly_copy_body("Synthetic copy", 817, 923),
+    }]);
+    let map = SpaceMap::parse(&map).unwrap();
+    let cluster = Cluster::parse(&bytes, &map).unwrap();
+    let types = TypeTable::parse(&type_table(&["CLSID_JAssemblyCopyFeature"], &[])).unwrap();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    let definition = cadmpeg_ir::ids::ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "model", "test"),
+        7_u32,
+    );
+    super::assembly_copies(&cluster, &types, &definition, &mut ir, &mut losses);
+    assert_eq!(ir.design.features.len(), 1);
+    assert_eq!(
+        ir.design.features[0].name.as_deref(),
+        Some("Synthetic copy")
+    );
+    assert_eq!(ir.design.scopes[0].definition, definition);
+    assert!(matches!(
+        ir.design.containers[0],
+        cadmpeg_ir::design::container::Container::Unordered { .. }
+    ));
+    let cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. } =
+        &ir.design.features[0].definition.operation
+    else {
+        panic!("native copy");
+    };
+    assert_eq!(native_options.len(), 2);
+    for (key, value) in [
+        ("solidedge:copy-reference-object", 817),
+        ("solidedge:mirror-plane-object", 923),
+    ] {
+        let key = cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!("solidedge"),
+            key.strip_prefix("solidedge:").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            native_options.get(&key),
+            Some(&cadmpeg_ir::design::options::NativeOption::Integer(
+                cadmpeg_ir::design::dimension::Dimension::Literal(value)
+            ))
+        );
+    }
+}
+
+#[test]
 fn a_folder_crossing_an_earlier_folder_is_not_stated() {
     let part = |object, name: &str| Listed {
         object,
@@ -574,4 +677,104 @@ fn a_folder_crossing_an_earlier_folder_is_not_stated() {
     assert!(losses
         .iter()
         .any(|loss| loss.code.local_code() == "feature.folder-unread"));
+}
+
+#[test]
+fn rollback_uses_decoded_object_order_across_unreadable_features() {
+    use cadmpeg_ir::design::container::Rollback;
+    use cadmpeg_ir::design::refs::Member;
+    let listed = [
+        Listed {
+            object: 10,
+            kind: Kind::Function(Some("JMProtrusionFunction".into())),
+            suppressed: Some(false),
+        },
+        Listed {
+            object: 44,
+            kind: Kind::Unreadable,
+            suppressed: None,
+        },
+        Listed {
+            object: 11,
+            kind: Kind::Function(Some("JMHoleFunction".into())),
+            suppressed: Some(false),
+        },
+    ];
+    let timeline = super::timeline(&listed, &std::collections::BTreeMap::new(), &mut Vec::new())
+        .expect("readable features form a timeline");
+    assert_eq!(timeline.objects, vec![10, 11]);
+    let members: Vec<_> = timeline
+        .features
+        .iter()
+        .map(|feature| Member::Feature(feature.id.clone()))
+        .collect();
+    for (last, expected, built) in [
+        (10, Rollback::Before(members[1].clone()), vec![10]),
+        (44, Rollback::Before(members[1].clone()), vec![10]),
+        (11, Rollback::End, vec![10, 11]),
+    ] {
+        let mut losses = Vec::new();
+        let found = super::rollback(last, &timeline.objects, &listed, &members, &mut losses)
+            .expect("listed position states rollback");
+        assert_eq!(found, expected);
+        let end = match found {
+            Rollback::Before(member) => members
+                .iter()
+                .position(|value| *value == member)
+                .expect("rollback member"),
+            Rollback::End => members.len(),
+        };
+        assert_eq!(&timeline.objects[..end], built);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code.local_code() == "feature.rollback-unread")
+                .count(),
+            usize::from(last == 44)
+        );
+    }
+}
+
+fn timeline_members(count: u32) -> Vec<cadmpeg_ir::design::refs::Member> {
+    (0..count)
+        .map(|object| cadmpeg_ir::design::refs::Member::Feature(super::feature_id(object)))
+        .collect()
+}
+
+#[test]
+fn current_state_sits_at_the_rollback_position() {
+    use cadmpeg_ir::design::container::Rollback;
+    use cadmpeg_ir::design::refs::Position;
+    let id = super::container_id();
+    let members = timeline_members(3);
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::End), &members),
+        Some(Position::After(members[2].clone()))
+    );
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::Before(members[1].clone())), &members),
+        Some(Position::After(members[0].clone()))
+    );
+    assert_eq!(
+        super::current_position(&id, Some(&Rollback::Before(members[0].clone())), &members),
+        Some(Position::Start(id.clone()))
+    );
+    assert_eq!(super::current_position(&id, None, &members), None);
+}
+
+#[test]
+fn navigator_with_extended_tail_keeps_entry_order() {
+    let mut bytes = vec![0; 8];
+    bytes.extend_from_slice(&navigator_body([1, 2, 3], &[5, 4]));
+    let original = super::entries(&bytes).unwrap();
+    let mut one_word = bytes.clone();
+    one_word.extend_from_slice(&0_u32.to_le_bytes());
+    assert_eq!(super::entries(&one_word).unwrap().objects, original.objects);
+    bytes.extend_from_slice(&[0x5a; 32]);
+    let extended = super::entries(&bytes).unwrap();
+    assert_eq!(extended.last, original.last);
+    assert!(extended.opaque_tail && !original.opaque_tail);
+    assert_eq!(extended.objects, vec![5, 4]);
+    bytes.push(0);
+    assert!(super::entries(&bytes).is_none());
 }

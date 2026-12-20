@@ -11,6 +11,7 @@ use std::ops::Range;
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 
+pub(crate) mod canonical;
 mod numeric_array;
 pub(crate) mod type_code;
 use type_code::LegacyTypeCode;
@@ -531,6 +532,11 @@ struct AttributeValue {
     payload: Range<usize>,
     /// Immediately following `$` rows, when present.
     continuation: Option<Continuation>,
+    /// Index in the scope's declarations of the row's unique declaration,
+    /// set when the scope resolves its rows.
+    declaration: usize,
+    /// Offset of the owning type-0 object row, set once every scope is read.
+    parent: Option<usize>,
 }
 
 /// A nonempty sequence of continuation rows following one value.
@@ -897,7 +903,6 @@ impl Persistence {
         else {
             return false;
         };
-        let declarations = declaration_index(scope);
         scope.unresolved_value_count == 0
             && scope
                 .values
@@ -905,11 +910,7 @@ impl Persistence {
                 .skip_while(|value| value.offset <= object.offset)
                 .take_while(|value| value.depth > object.depth)
                 .filter(|value| value.depth == object.depth + 1)
-                .all(|value| {
-                    declarations
-                        .get(&value.attribute_id)
-                        .is_some_and(|declaration| declaration.name != name)
-                })
+                .all(|value| scope.declaration_of(value).name != name)
     }
 
     fn unique_real_scalar(&self, parent: usize, name: &str) -> Option<f64> {
@@ -1150,64 +1151,82 @@ pub(crate) fn checked_object_node_id(offset: usize) -> String {
     format!("creo:legacy_ascii:object#{offset}")
 }
 
-fn declaration_index(scope: &Scope) -> BTreeMap<u32, &AttributeDeclaration> {
-    let mut declarations = BTreeMap::new();
-    for declaration in &scope.declarations {
-        declarations.insert(declaration.id, declaration);
+impl Scope {
+    /// The unique declaration of `value`, a row of this scope.
+    fn declaration_of(&self, value: &AttributeValue) -> &AttributeDeclaration {
+        &self.declarations[value.declaration]
     }
-    declarations
+
+    /// The attribute of the row at `offset` in this scope.
+    fn attribute_at(&self, offset: usize) -> Option<u32> {
+        self.values
+            .binary_search_by_key(&offset, |value| value.offset)
+            .ok()
+            .map(|index| self.values[index].attribute_id)
+    }
 }
 
-fn parent_object_offsets(scopes: &[Scope]) -> BTreeMap<usize, usize> {
-    let mut parents = BTreeMap::new();
-    for scope in scopes {
-        let declarations = declaration_index(scope);
+/// Set the parent of every row: the nearest preceding type-0 object row of
+/// its scope one level shallower.
+///
+/// Scopes whose ranges overlap read one source row in each of them. Such a
+/// row takes, in every scope, the parent that the last of them assigns.
+fn link_parent_objects(scopes: &mut [Scope]) {
+    for scope in scopes.iter_mut() {
+        let Scope {
+            declarations,
+            values,
+            ..
+        } = scope;
         let mut active_objects = BTreeMap::<u32, usize>::new();
-        for value in &scope.values {
+        for value in values.iter_mut() {
             active_objects.retain(|depth, _| *depth < value.depth);
-            if let Some(parent) = value
+            value.parent = value
                 .depth
                 .checked_sub(1)
                 .and_then(|depth| active_objects.get(&depth))
-            {
-                parents.insert(value.offset, *parent);
-            }
-            if declarations
-                .get(&value.attribute_id)
-                .is_some_and(|declaration| matches!(declaration.type_code, LegacyTypeCode::Object))
-            {
+                .copied();
+            if matches!(
+                declarations[value.declaration].type_code,
+                LegacyTypeCode::Object
+            ) {
                 active_objects.insert(value.depth, value.offset);
             }
         }
     }
-    parents
+    let mut ranges = scopes
+        .iter()
+        .map(|scope| scope.range.clone())
+        .collect::<Vec<_>>();
+    ranges.sort_by_key(|range| range.start);
+    if ranges.windows(2).all(|pair| pair[0].end <= pair[1].start) {
+        return;
+    }
+    let mut parents = BTreeMap::new();
+    for value in scopes.iter().flat_map(|scope| &scope.values) {
+        if let Some(parent) = value.parent {
+            parents.insert(value.offset, parent);
+        }
+    }
+    for value in scopes.iter_mut().flat_map(|scope| &mut scope.values) {
+        value.parent = parents.get(&value.offset).copied();
+    }
 }
 
-fn object_records(
-    data: &[u8],
-    scopes: &[Scope],
-    parents: &BTreeMap<usize, usize>,
-) -> (Vec<ObjectRecord>, usize, usize) {
+fn object_records(data: &[u8], scopes: &[Scope]) -> (Vec<ObjectRecord>, usize, usize) {
     let mut records = Vec::new();
     let mut incomplete_arrays = 0usize;
     let mut unresolved = 0usize;
     for scope in scopes {
-        let declarations = declaration_index(scope);
-        let mut value_attributes = BTreeMap::new();
-        for value in &scope.values {
-            value_attributes.insert(value.offset, value.attribute_id);
-        }
         let mut direct_array_elements = BTreeMap::<usize, Vec<usize>>::new();
         for child in &scope.values {
-            let Some(parent_offset) = parents.get(&child.offset).copied() else {
+            let Some(parent_offset) = child.parent else {
                 continue;
             };
-            if value_attributes.get(&parent_offset) == Some(&child.attribute_id)
-                && declarations
-                    .get(&child.attribute_id)
-                    .is_some_and(|declaration| {
-                        matches!(declaration.type_code, LegacyTypeCode::Object)
-                    })
+            if matches!(
+                scope.declaration_of(child).type_code,
+                LegacyTypeCode::Object
+            ) && scope.attribute_at(parent_offset) == Some(child.attribute_id)
             {
                 match direct_array_elements.entry(parent_offset) {
                     std::collections::btree_map::Entry::Vacant(entry) => {
@@ -1222,12 +1241,10 @@ fn object_records(
             }
         }
         for value in &scope.values {
-            let Some(declaration) = declarations
-                .get(&value.attribute_id)
-                .filter(|declaration| matches!(declaration.type_code, LegacyTypeCode::Object))
-            else {
+            let declaration = scope.declaration_of(value);
+            if !matches!(declaration.type_code, LegacyTypeCode::Object) {
                 continue;
-            };
+            }
             let bytes = &data[value.payload.clone()];
             let payload = if bytes == b"->" {
                 ObjectPayload::Arrow
@@ -1262,7 +1279,7 @@ fn object_records(
                 name,
                 attribute_id: value.attribute_id,
                 scope_offset: scope.range.start,
-                parent: parents.get(&value.offset).copied(),
+                parent: value.parent,
                 depth: value.depth,
                 payload,
                 offset: value.offset,
@@ -1301,19 +1318,15 @@ fn scalar_string_records<K: LegacyCode<Payload = StringValue>>(
     scopes: &[Scope],
     identity_kind: ValueKind<K>,
     null_token: NullToken,
-    parents: &BTreeMap<usize, usize>,
 ) -> TypedValues<ValueRecord<K>> {
     let mut records = Vec::new();
     let mut unresolved = Vec::new();
     for scope in scopes {
-        let declarations = declaration_index(scope);
         for value in &scope.values {
-            let Some(declaration) = declarations
-                .get(&value.attribute_id)
-                .filter(|declaration| declaration.type_code == declaration_code(identity_kind))
-            else {
+            let declaration = scope.declaration_of(value);
+            if declaration.type_code != declaration_code(identity_kind) {
                 continue;
-            };
+            }
             let Some(bytes) = value
                 .continuation
                 .is_none()
@@ -1332,7 +1345,7 @@ fn scalar_string_records<K: LegacyCode<Payload = StringValue>>(
                 name,
                 attribute_id: value.attribute_id,
                 scope_offset: scope.range.start,
-                parent: parents.get(&value.offset).copied(),
+                parent: value.parent,
                 depth: value.depth,
                 payload,
                 offset: value.offset,
@@ -1345,17 +1358,12 @@ fn scalar_string_records<K: LegacyCode<Payload = StringValue>>(
     }
 }
 
-fn string_records(
-    data: &[u8],
-    scopes: &[Scope],
-    parents: &BTreeMap<usize, usize>,
-) -> (Vec<StringRecord>, usize, usize, Vec<usize>) {
+fn string_records(data: &[u8], scopes: &[Scope]) -> (Vec<StringRecord>, usize, usize, Vec<usize>) {
     let mut records = Vec::new();
     let mut incomplete_arrays = 0usize;
     let mut unresolved = 0usize;
     let mut unread_scalars = Vec::new();
     for scope in scopes {
-        let declarations = declaration_index(scope);
         let mut active_arrays = BTreeMap::<u32, (usize, u32)>::new();
         let mut array_children = BTreeMap::<usize, Vec<&AttributeValue>>::new();
         let mut array_element_offsets = BTreeSet::new();
@@ -1381,10 +1389,10 @@ fn string_records(
                 array_element_offsets.insert(value.offset);
                 continue;
             }
-            if declarations
-                .get(&value.attribute_id)
-                .is_some_and(|declaration| matches!(declaration.type_code, LegacyTypeCode::String))
-                && array_dimensions(&data[value.payload.clone()]).is_some()
+            if matches!(
+                scope.declaration_of(value).type_code,
+                LegacyTypeCode::String
+            ) && array_dimensions(&data[value.payload.clone()]).is_some()
             {
                 active_arrays.insert(value.depth, (value.offset, value.attribute_id));
             }
@@ -1394,12 +1402,10 @@ fn string_records(
             if array_element_offsets.contains(&value.offset) {
                 continue;
             }
-            let Some(declaration) = declarations
-                .get(&value.attribute_id)
-                .filter(|declaration| matches!(declaration.type_code, LegacyTypeCode::String))
-            else {
+            let declaration = scope.declaration_of(value);
+            if !matches!(declaration.type_code, LegacyTypeCode::String) {
                 continue;
-            };
+            }
             let bytes = &data[value.payload.clone()];
             let payload = if let Some(dimensions) = array_dimensions(bytes) {
                 let children = array_children
@@ -1437,7 +1443,7 @@ fn string_records(
                 name,
                 attribute_id: value.attribute_id,
                 scope_offset: scope.range.start,
-                parent: parents.get(&value.offset).copied(),
+                parent: value.parent,
                 depth: value.depth,
                 payload,
                 offset: value.offset,
@@ -1460,7 +1466,6 @@ fn numeric_records<K, T>(
     scopes: &[Scope],
     identity_kind: ValueKind<K>,
     grammar: &ScalarGrammar<T>,
-    parents: &BTreeMap<usize, usize>,
 ) -> TypedValues<ValueRecord<K>>
 where
     K: LegacyCode<Payload = NumericPayload<T>>,
@@ -1469,16 +1474,13 @@ where
     let mut records = Vec::new();
     let mut unresolved = Vec::new();
     for scope in scopes {
-        let declarations = declaration_index(scope);
         let mut index = 0;
         while let Some(value) = scope.values.get(index) {
-            let Some(declaration) = declarations
-                .get(&value.attribute_id)
-                .filter(|declaration| declaration.type_code == declaration_code(identity_kind))
-            else {
+            let declaration = scope.declaration_of(value);
+            if declaration.type_code != declaration_code(identity_kind) {
                 index += 1;
                 continue;
-            };
+            }
             let row = |fault| UnresolvedRow {
                 offset: value.offset,
                 fault,
@@ -1570,7 +1572,7 @@ where
                 name,
                 attribute_id: value.attribute_id,
                 scope_offset: scope.range.start,
-                parent: parents.get(&value.offset).copied(),
+                parent: value.parent,
                 depth: value.depth,
                 payload,
                 offset: value.offset,
@@ -1604,6 +1606,8 @@ fn value(line: &[u8], line_offset: usize) -> Option<AttributeValue> {
         offset: line_offset,
         payload: line_offset + payload_start..line_offset + line.len(),
         continuation: None,
+        declaration: 0,
+        parent: None,
     })
 }
 
@@ -1684,9 +1688,12 @@ fn scan_scope(data: &[u8], range: Range<usize>) -> Result<Scope, CodecError> {
     }
 
     let candidate_count = candidates.len();
-    candidates.retain(|value| {
-        declaration_indices.contains_key(&value.attribute_id)
-            && !conflicting_ids.contains(&value.attribute_id)
+    candidates.retain_mut(|value| match declaration_indices.get(&value.attribute_id) {
+        Some(index) if !conflicting_ids.contains(&value.attribute_id) => {
+            value.declaration = *index;
+            true
+        }
+        _ => false,
     });
     Ok(Scope {
         range,
@@ -1708,29 +1715,19 @@ pub(crate) fn scan(
             scopes.push(scan_scope(data, range)?);
         }
     }
-    let parents = parent_object_offsets(&scopes);
+    link_parent_objects(&mut scopes);
     let (objects, incomplete_object_array_count, unresolved_object_value_count) =
-        object_records(data, &scopes, &parents);
+        object_records(data, &scopes);
     let (
         string_values,
         incomplete_string_array_count,
         unresolved_string_value_count,
         unread_string_scalars,
-    ) = string_records(data, &scopes, &parents);
-    let type_3_values = scalar_string_records(
-        data,
-        &scopes,
-        ValueKind::TYPE3,
-        NullToken::RepresentsNull,
-        &parents,
-    );
-    let type_4_values = scalar_string_records(
-        data,
-        &scopes,
-        ValueKind::TYPE4,
-        NullToken::RepresentsBytes,
-        &parents,
-    );
+    ) = string_records(data, &scopes);
+    let type_3_values =
+        scalar_string_records(data, &scopes, ValueKind::TYPE3, NullToken::RepresentsNull);
+    let type_4_values =
+        scalar_string_records(data, &scopes, ValueKind::TYPE4, NullToken::RepresentsBytes);
     let real = ScalarGrammar {
         read: compact_real,
         written: is_compact_real,
@@ -1743,13 +1740,13 @@ pub(crate) fn scan(
         read: unsigned_integer,
         written: is_unsigned_integer,
     };
-    let real_values = numeric_records(data, &scopes, ValueKind::REAL, &real, &parents);
-    let integer_values = numeric_records(data, &scopes, ValueKind::INTEGER, &signed, &parents);
-    let type_5_values = numeric_records(data, &scopes, ValueKind::TYPE5, &unsigned, &parents);
-    let type_6_values = numeric_records(data, &scopes, ValueKind::TYPE6, &real, &parents);
-    let type_7_values = numeric_records(data, &scopes, ValueKind::TYPE7, &unsigned, &parents);
-    let type_9_values = numeric_records(data, &scopes, ValueKind::TYPE9, &unsigned, &parents);
-    let type_11_values = numeric_records(data, &scopes, ValueKind::TYPE11, &unsigned, &parents);
+    let real_values = numeric_records(data, &scopes, ValueKind::REAL, &real);
+    let integer_values = numeric_records(data, &scopes, ValueKind::INTEGER, &signed);
+    let type_5_values = numeric_records(data, &scopes, ValueKind::TYPE5, &unsigned);
+    let type_6_values = numeric_records(data, &scopes, ValueKind::TYPE6, &real);
+    let type_7_values = numeric_records(data, &scopes, ValueKind::TYPE7, &unsigned);
+    let type_9_values = numeric_records(data, &scopes, ValueKind::TYPE9, &unsigned);
+    let type_11_values = numeric_records(data, &scopes, ValueKind::TYPE11, &unsigned);
     Ok(Persistence {
         scopes,
         real_values,

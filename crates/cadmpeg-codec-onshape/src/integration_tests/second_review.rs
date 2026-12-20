@@ -215,9 +215,9 @@ fn explicit_provenance_agrees_with_the_selected_stored_topology_revision() {
 }
 
 #[test]
-fn superseded_unrelated_and_unproved_explicit_producers_refuse_history() {
+fn unrelated_and_unproved_explicit_producers_refuse_history() {
     for compact in [false, true] {
-        for producer in ["Plate", "independent", "Base sketch"] {
+        for producer in ["independent", "Base sketch"] {
             let result = decode(&changed_edge(Some(producer), compact));
             loss(&result, "onshape/history.not-supported");
             validate(result);
@@ -556,6 +556,108 @@ fn creation_edges_with_non_body_creators_stay_native() {
                 .count(),
             2
         );
+        validate(result);
+    }
+}
+
+#[test]
+fn an_earlier_explicit_creator_without_creation_type_follows_the_rollback_producer() {
+    for compact in [false, true] {
+        let result = decode(&changed_edge(Some("Plate"), compact));
+        assert_eq!(
+            crate::test_support::review::design_operation(result.ir(), "Corner round")["kind"],
+            "fillet",
+            "{:?}",
+            result.report().losses
+        );
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code.to_string() == "onshape/history.producer-assumed")
+                .count(),
+            1
+        );
+        validate(result);
+    }
+}
+
+fn untyped_blends(compact: bool) -> Vec<u8> {
+    edit(
+        &blends_after_tangent_fillet(compact, "Plate"),
+        |path, response| {
+            if path.ends_with("features.json") {
+                for feature in &mut response["features"].as_array_mut().unwrap()[3..] {
+                    let query = &mut parameter(feature, "entities")["queries"][0];
+                    if compact {
+                        replace_query(query, &json!({"operationId":["Plate.opExtrude"]}));
+                    } else {
+                        query.as_object_mut().unwrap().remove("historyType");
+                    }
+                }
+            }
+        },
+    )
+}
+
+#[test]
+fn blends_on_edges_a_tangent_fillet_touched_map_with_a_named_producer_loss() {
+    for compact in [false, true] {
+        let result = decode(&untyped_blends(compact));
+        for (feature, kind) in [
+            ("first-round", "fillet"),
+            ("second-round", "fillet"),
+            ("Corner round", "chamfer"),
+        ] {
+            let operation = crate::test_support::review::design_operation(result.ir(), feature);
+            assert_eq!(operation["kind"], kind, "{:?}", result.report().losses);
+        }
+        let losses = &result.report().losses;
+        assert!(!losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.not-supported"));
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code.to_string() == "onshape/history.producer-assumed")
+                .count(),
+            2
+        );
+        validate(result);
+    }
+}
+
+#[test]
+fn typed_revision_producers_cannot_follow_an_earlier_body_feature() {
+    for compact in [false, true] {
+        let bytes = edit(&changed_edge(Some("Plate"), compact), |path, response| {
+            if path.ends_with("features.json") {
+                let query = &mut parameter(&mut response["features"][4], "entities")["queries"][0];
+                if compact {
+                    replace_query(
+                        query,
+                        &json!({
+                            "operationId":["Plate.opFillet"], "historyType":"MODIFICATION"
+                        }),
+                    );
+                } else {
+                    query["historyType"] = json!("MODIFICATION");
+                }
+            }
+        });
+        let result = decode(&bytes);
+        loss(&result, "onshape/history.not-supported");
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.producer-assumed"));
         validate(result);
     }
 }

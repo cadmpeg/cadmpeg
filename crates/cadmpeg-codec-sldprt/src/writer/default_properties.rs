@@ -143,7 +143,7 @@ fn carrier_scan(
         .collect();
     ContainerScan {
         source_image: &[],
-        version: 0,
+        version: None,
         blocks,
         directory: Vec::new(),
         cache_cells: Vec::new(),
@@ -151,6 +151,7 @@ fn carrier_scan(
         solidworks: SolidWorksEnvelopeScan::default(),
         given_up: Vec::new(),
         noncanonical: Vec::new(),
+        configuration_bodies: false,
     }
 }
 

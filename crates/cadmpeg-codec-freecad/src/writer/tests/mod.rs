@@ -2,5 +2,6 @@
 //! `FCStd` writer unit tests.
 
 pub(crate) mod losses;
+mod parametric;
 pub(crate) mod patching;
 pub(crate) mod targets;

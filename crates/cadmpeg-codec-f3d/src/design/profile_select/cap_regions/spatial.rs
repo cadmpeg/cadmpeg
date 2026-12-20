@@ -61,6 +61,7 @@ pub(in crate::design::profile_select) fn profiles_agree(
     let Some((after, state)) = unique_state(histories, state_ids.0) else {
         return false;
     };
+    let after = &*after;
     let Some(transition) = state.transition.as_ref() else {
         return false;
     };

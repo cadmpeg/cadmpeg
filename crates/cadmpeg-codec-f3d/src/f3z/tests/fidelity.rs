@@ -22,12 +22,12 @@ fn the_archive_image_carries_what_its_members_leave_undecoded() {
         &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
     );
     let archive = f3z_archive("root.f3d", &[("root.f3d", &root)]);
-    let image_marks = |depth| {
+    let image_marks = |depth: DecodeDepth| {
         let decoded = cadmpeg_ir::Codec::decode(
             &crate::F3dCodec,
             &mut Cursor::new(archive.clone()),
             &DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -90,7 +90,12 @@ fn merged_archive_keeps_each_component_unknown_record_image_and_owner() {
         assert_eq!(retained.byte_len(), original_record.byte_len());
         let owner = format!("f3d:comp.f3d@{}", original_record.stream());
         assert_eq!(retained.stream(), owner);
-        if let Some(provenance) = decoded.source_fidelity().annotations.provenance.get(&id) {
+        if let Some(provenance) = decoded
+            .source_fidelity()
+            .annotations
+            .provenance
+            .get(id.as_str())
+        {
             assert_eq!(provenance.stream(), owner);
         }
     }

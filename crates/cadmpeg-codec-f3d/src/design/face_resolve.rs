@@ -176,7 +176,7 @@ pub(super) fn resolved_face_group(
 }
 
 /// The state and the faces of it that the body recipes of `group` select.
-pub(super) fn body_recipe_faces(
+pub(crate) fn body_recipe_faces(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     operands: &[DesignBodyRecipeOperand],
@@ -235,7 +235,7 @@ pub(super) fn body_recipe_faces(
 
 /// The preceding state of `scope` and the faces of it that the operands of
 /// `group` select.
-pub(super) fn group_faces(
+pub(crate) fn group_faces(
     scope: &DesignParameterScope,
     group: &DesignConstructionOperandGroup,
     operands: &[DesignFaceOperand],
@@ -620,7 +620,7 @@ pub(crate) fn historical_face_selection_with_native(
     if faces.is_empty() {
         return None;
     }
-    let feature = crate::ids::neutral_feature_id(scope);
+    let feature = crate::record_ids::neutral_feature_id(scope);
     let prefix = crate::ids::feature_input_prefix(&feature, previous_state_id);
     let mut historical_faces = Vec::new();
     for face in faces {
@@ -691,7 +691,7 @@ pub(crate) fn resolved_historical_split_face_target_group_with_updated_faces(
     if faces.is_empty() {
         return None;
     }
-    let feature = crate::ids::neutral_feature_id(scope);
+    let feature = crate::record_ids::neutral_feature_id(scope);
     let prefix = crate::ids::feature_input_prefix(&feature, previous_state_id);
     let mut historical_faces = Vec::new();
     for face in faces {
@@ -960,11 +960,11 @@ fn complete_counted_face_recipe(operand: &DesignFaceOperand) -> Option<usize> {
     {
         return None;
     }
-    let boundary_edge_count =
-        unique_preceding_face_boundaries(&operand.historical_support_contexts)
-            .and_then(boundary_edge_count);
-    (operand.recipe_nodes.len() == header_value || boundary_edge_count == Some(header_value))
-        .then_some(header_value)
+    if operand.recipe_nodes.len() == header_value {
+        return Some(header_value);
+    }
+    let boundaries = unique_preceding_face_boundaries(&operand.historical_support_contexts)?;
+    (boundary_edge_count(boundaries)? == header_value).then_some(header_value)
 }
 
 /// Return the result-face lane of a legacy bounded-face recipe.
@@ -1487,6 +1487,53 @@ fn loop_edge_count(
     })
 }
 
+pub(crate) fn extrude_termination_changed_support(operand: &DesignFaceOperand) -> Option<i64> {
+    if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
+        return None;
+    }
+    let [node] = operand.recipe_nodes.as_slice() else {
+        return None;
+    };
+    if !matches!(operand.recipe_program.as_slice(), [0, -1 | 0, 2, ..])
+        || !node
+            .recipe_structure
+            .as_ref()?
+            .has_valid_operand_ordinals(&operand.recipe_references)
+    {
+        return None;
+    }
+    let reference = operand.recipe_references.first()?;
+    let active_faces = if reference.candidate_faces.is_empty() {
+        &reference.alternate_selector_faces
+    } else {
+        &reference.candidate_faces
+    };
+    if active_faces.is_empty() {
+        return None;
+    }
+    let mut selected = None;
+    for face in active_faces {
+        let slot = face.as_str().rsplit_once('#')?.1.parse::<i64>().ok()?;
+        let mut contexts = operand
+            .historical_support_contexts
+            .iter()
+            .filter(|context| context.active_face_slot == slot);
+        let context = contexts.next()?;
+        if contexts.next().is_some() || context.preceding_face_slots.is_empty() {
+            return None;
+        }
+        for changed in &context.changed_preceding_face_slots {
+            if !context.preceding_face_slots.contains(changed)
+                || selected.is_some_and(|prior| prior != *changed)
+            {
+                return None;
+            }
+            selected = Some(*changed);
+        }
+    }
+    selected
+}
+
 fn resolve_face_operand_support_candidate(operand: &DesignFaceOperand) -> Option<i64> {
     let reference = operand.recipe_references.first()?;
     let active_faces = if reference.candidate_faces.is_empty() {
@@ -1967,6 +2014,38 @@ pub(crate) fn placement_origin(placement: &DesignSketchPlacement, foot_origin: b
     Point3::new(distance * nx, distance * ny, distance * nz)
 }
 
+/// The point of the plane that the sketch coordinates of a placement start
+/// from, where the record states it: the foot of the design origin for a
+/// placement in the set of `work_planes::foot_origin_placements`, and the
+/// stored translation for a member frame or a translation at that foot.
+pub(crate) fn placement_origin_kind(
+    placement: &DesignSketchPlacement,
+    foot_origin: bool,
+) -> Option<cadmpeg_ir::design::ops::sketch::SketchOrigin> {
+    use crate::records::sketch_placement::DesignSketchFrameForm;
+    use cadmpeg_ir::design::ops::sketch::SketchOrigin;
+    /// Largest distance in millimetres at which a stored translation is the
+    /// foot of the design origin.
+    const EPS_ORIGIN_AT_FOOT_MM: f64 = 1.0e-6;
+    if foot_origin {
+        return Some(SketchOrigin::DesignOriginFoot);
+    }
+    let stored = placement_origin(placement, false);
+    let foot = placement_origin(placement, true);
+    let at_foot = (stored.x - foot.x)
+        .hypot(stored.y - foot.y)
+        .hypot(stored.z - foot.z)
+        <= EPS_ORIGIN_AT_FOOT_MM;
+    let member = matches!(
+        placement.frame.form(),
+        DesignSketchFrameForm::MemberCompact { .. }
+            | DesignSketchFrameForm::MemberTypedCompact { .. }
+            | DesignSketchFrameForm::MemberNullExplicit { .. }
+            | DesignSketchFrameForm::MemberExplicit { .. }
+    );
+    (member || at_foot).then_some(SketchOrigin::Stored)
+}
+
 /// A point of the sketch plane's coordinates in model space.
 pub(crate) fn placement_point(
     placement: &DesignSketchPlacement,
@@ -2077,7 +2156,7 @@ pub(crate) fn direct_face_selection<'a>(
     for operand in &matching {
         members.push((operand.id.as_str(), operand.resolved_face_slots.as_slice()));
     }
-    let feature_id = crate::ids::neutral_feature_id(scope);
+    let feature_id = crate::record_ids::neutral_feature_id(scope);
     let historical_face = |previous_state_id, slot| {
         crate::ids::history_input_face_id(
             &crate::ids::feature_input_prefix(&feature_id, previous_state_id),
@@ -2140,7 +2219,7 @@ pub(crate) mod tests {
         resolved_historical_split_face_target_group_with_updated_faces, stable_face_support_set,
     };
     use crate::ids::feature_input_topology_id;
-    use crate::ids::neutral_feature_id;
+    use crate::record_ids::neutral_feature_id;
     use crate::records::topology::face::DesignFaceOperand;
     use crate::records::{
         dimensions::DesignRecipeReference,
@@ -2204,6 +2283,68 @@ pub(crate) mod tests {
         })).unwrap();
         operand.recipe_references = vec![reference(10, "selected", 201)];
         operand
+    }
+
+    #[test]
+    fn termination_support_selects_one_changed_predecessor() {
+        let mut operand = legacy_face_candidate_limit_fixture();
+        operand.recipe_program[2] = 2;
+        for ordinal in 1..8 {
+            let mut context_reference = reference(100 + ordinal, "context", 500 + ordinal);
+            context_reference.selector_offset = u64::try_from(ordinal).unwrap();
+            context_reference.token_offset = u64::try_from(ordinal).unwrap();
+            operand.recipe_references.push(context_reference);
+        }
+        operand.recipe_references[0].candidate_faces = vec![face(70), face(80), face(90)];
+        let structure = operand.recipe_nodes[0].recipe_structure.as_mut().unwrap();
+        structure.prelude[0] = 2;
+        for side in &mut structure.sides {
+            side.scalars = vec![3, 4];
+        }
+        operand.historical_support_contexts = vec![
+            support(70, &[(10, 4), (20, 4)]),
+            support(80, &[(30, 4)]),
+            support(90, &[(10, 4), (20, 4)]),
+        ];
+        operand.historical_support_contexts[2].changed_preceding_face_slots = vec![20];
+        assert_eq!(
+            super::extrude_termination_changed_support(&operand),
+            Some(20)
+        );
+        operand.recipe_program[1] = 0;
+        assert_eq!(
+            super::extrude_termination_changed_support(&operand),
+            Some(20)
+        );
+        operand.recipe_program[2] = 3;
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
+        operand.recipe_program[2] = 2;
+        operand.historical_support_contexts[0].changed_preceding_face_slots = vec![10];
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
+        operand.historical_support_contexts[0]
+            .changed_preceding_face_slots
+            .clear();
+        operand.historical_support_contexts.pop();
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
+        operand
+            .historical_support_contexts
+            .push(support(90, &[(10, 4), (20, 4)]));
+        operand.historical_support_contexts[2].changed_preceding_face_slots = vec![20];
+        operand.recipe_nodes[0].recipe_structure = None;
+        assert_eq!(super::extrude_termination_changed_support(&operand), None);
+    }
+
+    #[test]
+    fn counted_recipe_accepts_nodes_or_a_unique_preceding_boundary() {
+        let mut operand = legacy_face_candidate_limit_fixture();
+        operand.historical_support_contexts =
+            vec![support(10, &[(100, 4)]), support(11, &[(100, 4)])];
+        operand.recipe_program[2] = 4;
+        assert_eq!(super::complete_counted_face_recipe(&operand), Some(4));
+        operand.historical_support_contexts[1] = support(11, &[(100, 3)]);
+        assert_eq!(super::complete_counted_face_recipe(&operand), None);
+        operand.recipe_program[2] = 1;
+        assert_eq!(super::complete_counted_face_recipe(&operand), Some(1));
     }
 
     #[test]

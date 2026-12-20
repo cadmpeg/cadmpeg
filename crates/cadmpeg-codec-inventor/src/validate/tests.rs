@@ -595,3 +595,90 @@ fn segment_majors_come_from_metadata_that_joins_one_registry_entry() {
     assert_eq!(majors.get("old"), Some(&15));
     assert_eq!(majors.get("current"), Some(&31));
 }
+
+#[test]
+fn a_record_type_resolves_by_its_paged_index() -> TestResult {
+    let record = |type_index: u32, type_id: &str| {
+        json::from_value::<crate::native::RseRecordRecord>(cadmpeg_core::json!({
+            "id": "inventor:rse:record#segment-1", "token": "segment", "ordinal": 1,
+            "selector": 0x20c, "type_index": type_index, "type_id": type_id,
+            "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
+            "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
+        }))
+    };
+    let meta = |index: u32, type_id: &str| crate::native::MetaTypeRecord {
+        id: format!("inventor:rse:meta-type#segment-{index}"),
+        token: "segment".into(),
+        index,
+        type_id: type_id.into(),
+        fields: [(0, 0); 2],
+    };
+    let count = |data: &super::NativeData, message: &str| {
+        let mut findings = Vec::new();
+        super::validate_segments(data, &mut findings);
+        findings
+            .iter()
+            .filter(|finding| finding.message.contains(message))
+            .count()
+    };
+    let unresolved = "does not resolve in its metadata table";
+    let unfollowed = "type index does not follow its selector";
+    let mut data = empty_data();
+    data.meta_types = (0..300)
+        .map(|index| match index {
+            12 => meta(index, "low"),
+            268 => meta(index, "paged"),
+            _ => meta(index, "other"),
+        })
+        .collect();
+    data.records = vec![record(268, "paged")?];
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 0));
+    data.records = vec![record(268, "low")?];
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (1, 0));
+    data.records = vec![record(12, "low")?];
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 1));
+    data.meta_types.truncate(268);
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 0));
+    Ok(())
+}
+
+fn reference(
+    reference_id: u32,
+    state: u16,
+) -> TestResult<crate::native::ufrx::ExternalReferenceRecord> {
+    Ok(json::from_value(cadmpeg_core::json!({
+        "id": format!("inventor:ufrx:external-reference#{reference_id}"),
+        "ordinal": reference_id,
+        "path": "part.ipt",
+        "library_id": 0,
+        "library_name": "",
+        "display_name": "",
+        "state_groups": [],
+        "state": [state, 0],
+        "database_id": "0".repeat(32),
+        "reference_id": reference_id,
+        "occurrence_count": 1,
+        "version": 0,
+        "flags": 0
+    }))?)
+}
+
+#[test]
+fn a_suppressed_reference_without_a_joined_occurrence_has_no_checked_count() -> TestResult {
+    let joined = std::collections::HashMap::from([(1_u32, 1_u64)]);
+    let suppressed = crate::assembly::SUPPRESSED_REFERENCE_STATE;
+
+    assert_eq!(
+        super::checked_declared_count(&reference(2, suppressed)?, &joined),
+        None
+    );
+    assert_eq!(
+        super::checked_declared_count(&reference(1, suppressed)?, &joined),
+        Some(1)
+    );
+    assert_eq!(
+        super::checked_declared_count(&reference(2, 0)?, &joined),
+        Some(1)
+    );
+    Ok(())
+}

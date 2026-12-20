@@ -255,6 +255,24 @@ pub(crate) fn incomplete_history_reference_features(
     Ok(incomplete)
 }
 
+/// Count the `KeyWords` identifiers that name history elements of more than one tag.
+pub(crate) fn tag_scoped_history_source_ids(histories: &[FeatureHistory]) -> usize {
+    histories
+        .iter()
+        .map(|history| {
+            let mut tags: HashMap<FeatureSource, HashSet<&str>> = HashMap::new();
+            for feature in &history.features {
+                if let Some(source) = feature.source_id {
+                    tags.entry(source)
+                        .or_default()
+                        .insert(feature.xml_tag.as_str());
+                }
+            }
+            tags.values().filter(|tags| tags.len() > 1).count()
+        })
+        .sum()
+}
+
 /// Duplicate source identities with the source spans that state them.
 ///
 /// Each entry names a restated native `id` and the byte spans of the records

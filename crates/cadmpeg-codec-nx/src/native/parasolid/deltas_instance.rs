@@ -5,6 +5,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace};
+use cadmpeg_parasolid::deltas::record_family::RecordFamily;
 use cadmpeg_parasolid::records::deltas::node::DeltasNode;
 use cadmpeg_parasolid::records::deltas::{Definition, Event, EventContent};
 use cadmpeg_parasolid::records::instance::FieldValue;
@@ -94,13 +95,15 @@ impl TryFrom<SchemaWire> for ParasolidDeltasSchema {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(in crate::native) struct FieldWire {
+/// One field of an instance event, read from the retained stream at extraction.
+struct OwnedField {
     inflated_offset: u64,
     byte_len: u64,
     values: Vec<FieldValue>,
 }
 
+/// An instance event located in its retained inflated stream. The typed field
+/// values stay in the retained bytes; source admission derives them again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::native) struct ParasolidDeltasInstance {
     pub(in crate::native) id: String,
@@ -111,8 +114,6 @@ pub(in crate::native) struct ParasolidDeltasInstance {
     identity_offset: u64,
     xmt: NonNullXmt,
     variable_length: Option<u32>,
-    fields: Vec<FieldWire>,
-    sha256: Sha256Digest,
 }
 
 impl ParasolidDeltasSchema {
@@ -135,12 +136,14 @@ impl ParasolidDeltasSchema {
 }
 
 impl ParasolidDeltasInstance {
+    /// Locates `event` and projects its GROUP or REGION record family. The
+    /// typed field values are read and checked against `source` here.
     pub(super) fn from_owned(
         source: &[u8],
         ordinal: u32,
         event: &Event,
         schema: &ParasolidDeltasSchema,
-    ) -> Result<Self, CodecError> {
+    ) -> Result<(Self, Option<RecordFamily>), CodecError> {
         let EventContent::Instance(instance) = event.content() else {
             return Err(CodecError::Malformed("expected NX Deltas instance".into()));
         };
@@ -151,7 +154,7 @@ impl ParasolidDeltasInstance {
             let values = node
                 .values_at(index)
                 .ok_or_else(|| CodecError::Malformed("invalid owned NX Deltas field".into()))?;
-            fields.push(FieldWire {
+            fields.push(OwnedField {
                 inflated_offset: u64_from_index(range.start),
                 byte_len: u64_from_index(range.len()),
                 values,
@@ -172,79 +175,10 @@ impl ParasolidDeltasInstance {
             identity_offset: u64_from_index(instance.identity_at()),
             xmt: instance.xmt(),
             variable_length: instance.variable_length(),
-            fields,
-            sha256: Sha256Digest::digest(&source[range]),
         };
-        value.validate_source(schema, source)?;
-        Ok(value)
-    }
-
-    /// The source projections with downstream readers use declared field names.
-    /// BODY has no role projection: its values remain generic physical fields.
-    pub(super) fn project_record(
-        &self,
-        schema: &ParasolidDeltasSchema,
-    ) -> Option<cadmpeg_parasolid::deltas::record_family::RecordFamily> {
-        use cadmpeg_parasolid::deltas::record_family::RecordFamily;
-        let plan = &schema.definition;
-        let region = plan.kind == 19
-            && cadmpeg_parasolid::deltas::region::RegionLayout::from_schema(plan).is_some();
-        let group = plan.matches_base_with_pointer_tail(90, &[]);
-        if !region && !group {
-            return None;
-        }
-        let mut references = Vec::new();
-        let mut node_id = None;
-        let mut selector = None;
-        let mut region_type = None;
-        let mut linked_status = None;
-        for (descriptor, field) in plan.fields.iter().zip(&self.fields) {
-            let [value] = field.values.as_slice() else {
-                return None;
-            };
-            match value {
-                FieldValue::Pointer { target, status } => {
-                    references.push(target.get());
-                    if descriptor.name.as_str() == "first_member" {
-                        linked_status =
-                            cadmpeg_parasolid::deltas::group::GroupReferenceStatus::try_from(
-                                u8::from(*status),
-                            )
-                            .ok();
-                    }
-                }
-                FieldValue::Integer(value) if descriptor.name.as_str() == "node_id" => {
-                    node_id = Some(*value);
-                }
-                FieldValue::Byte(value) if group && descriptor.name.as_str() == "type" => {
-                    selector =
-                        cadmpeg_parasolid::records::group::GroupSelector::try_from(*value).ok();
-                }
-                FieldValue::Char(value) if region && descriptor.name.as_str() == "type" => {
-                    region_type =
-                        cadmpeg_parasolid::deltas::region::RegionType::try_from(*value).ok();
-                }
-                _ => return None,
-            }
-        }
-        (|| {
-            if group {
-                Some(RecordFamily::Group {
-                    node_id: node_id?,
-                    selector: selector?,
-                    linked_reference_status: linked_status?,
-                    references: references.try_into().ok()?,
-                })
-            } else {
-                Some(RecordFamily::Region {
-                    fields: cadmpeg_parasolid::deltas::region::RegionFields::from_wire(
-                        node_id?,
-                        references,
-                        region_type?,
-                    )?,
-                })
-            }
-        })()
+        value.validate_source(schema, &fields, source)?;
+        let family = project_record(schema, &fields);
+        Ok((value, family))
     }
 
     fn validate(&self, schema: &ParasolidDeltasSchema) -> Result<(), &'static str> {
@@ -281,20 +215,39 @@ impl ParasolidDeltasInstance {
                     self.stream_ordinal, self.inflated_offset
                 )
             || self.variable_length.is_some() != variable
-            || self.fields.len() != schema.definition.fields.len()
             || prefix_end.checked_add(if variable { 4 } else { 0 }) != Some(self.identity_offset)
         {
-            return Err("Deltas schema join, field cardinality, or identity range differs");
+            return Err("Deltas schema join, variable count, or identity range differs");
         }
-        let mut at = self
-            .fields
-            .first()
-            .map_or(end, |field| field.inflated_offset);
-        let identity_width = if u32::from(self.xmt) <= 32_767 { 2 } else { 4 };
-        if at.checked_sub(self.identity_offset) != Some(identity_width) {
+        if self
+            .fields_start()
+            .is_none_or(|fields_start| fields_start > end)
+        {
             return Err("invalid Deltas identity width");
         }
-        for (descriptor, field) in schema.definition.fields.iter().zip(&self.fields) {
+        Ok(())
+    }
+
+    /// The offset after the identity, where the first field starts.
+    fn fields_start(&self) -> Option<u64> {
+        let identity_width = if u32::from(self.xmt) <= 32_767 { 2 } else { 4 };
+        self.identity_offset.checked_add(identity_width)
+    }
+
+    fn validate_fields(
+        &self,
+        schema: &ParasolidDeltasSchema,
+        fields: &[OwnedField],
+    ) -> Result<(), &'static str> {
+        let end = self
+            .inflated_offset
+            .checked_add(self.byte_len)
+            .ok_or("Deltas instance range overflow")?;
+        if fields.len() != schema.definition.fields.len() {
+            return Err("Deltas field cardinality differs from schema");
+        }
+        let mut at = self.fields_start().ok_or("invalid Deltas identity width")?;
+        for (descriptor, field) in schema.definition.fields.iter().zip(fields) {
             let count = if !descriptor.transmit {
                 0
             } else if descriptor.n_elements == 1 {
@@ -336,9 +289,11 @@ impl ParasolidDeltasInstance {
     fn validate_source(
         &self,
         schema: &ParasolidDeltasSchema,
+        fields: &[OwnedField],
         source: &[u8],
     ) -> Result<(), CodecError> {
         self.validate(schema)
+            .and_then(|()| self.validate_fields(schema, fields))
             .map_err(|message| CodecError::Malformed(message.into()))?;
         let bad =
             || CodecError::Malformed("NX Deltas native values differ from retained source".into());
@@ -352,7 +307,6 @@ impl ParasolidDeltasInstance {
             .get(range(schema.inflated_offset, schema.byte_len).ok_or_else(bad)?)
             .ok_or_else(bad)?;
         if View::u16_be_at(event, 0) != Some(schema.definition.kind)
-            || Sha256Digest::digest(event) != self.sha256
             || Sha256Digest::digest(declaration) != schema.sha256
         {
             return Err(bad());
@@ -364,13 +318,7 @@ impl ParasolidDeltasInstance {
         if positive(&mut identity).and_then(|value| value.checked_add(1)) != Some(self.xmt.into()) {
             return Err(bad());
         }
-        let first_field = self
-            .fields
-            .first()
-            .map_or(self.inflated_offset + self.byte_len, |field| {
-                field.inflated_offset
-            });
-        if u64_from_index(identity.position()) != first_field {
+        if Some(u64_from_index(identity.position())) != self.fields_start() {
             return Err(bad());
         }
         if let Some(count) = self.variable_length {
@@ -380,7 +328,7 @@ impl ParasolidDeltasInstance {
                 return Err(bad());
             }
         }
-        for (descriptor, field) in schema.definition.fields.iter().zip(&self.fields) {
+        for (descriptor, field) in schema.definition.fields.iter().zip(fields) {
             let mut view = View::over_retained(
                 source
                     .get(range(field.inflated_offset, field.byte_len).ok_or_else(bad)?)
@@ -397,6 +345,68 @@ impl ParasolidDeltasInstance {
         }
         Ok(())
     }
+}
+
+/// The source projections with downstream readers use declared field names.
+/// BODY has no role projection: its values remain in the retained stream.
+fn project_record(schema: &ParasolidDeltasSchema, fields: &[OwnedField]) -> Option<RecordFamily> {
+    let plan = &schema.definition;
+    let region = plan.kind == 19
+        && cadmpeg_parasolid::deltas::region::RegionLayout::from_schema(plan).is_some();
+    let group = plan.matches_base_with_pointer_tail(90, &[]);
+    if !region && !group {
+        return None;
+    }
+    let mut references = Vec::new();
+    let mut node_id = None;
+    let mut selector = None;
+    let mut region_type = None;
+    let mut linked_status = None;
+    for (descriptor, field) in plan.fields.iter().zip(fields) {
+        let [value] = field.values.as_slice() else {
+            return None;
+        };
+        match value {
+            FieldValue::Pointer { target, status } => {
+                references.push(target.get());
+                if descriptor.name.as_str() == "first_member" {
+                    linked_status =
+                        cadmpeg_parasolid::deltas::group::GroupReferenceStatus::try_from(u8::from(
+                            *status,
+                        ))
+                        .ok();
+                }
+            }
+            FieldValue::Integer(value) if descriptor.name.as_str() == "node_id" => {
+                node_id = Some(*value);
+            }
+            FieldValue::Byte(value) if group && descriptor.name.as_str() == "type" => {
+                selector = cadmpeg_parasolid::records::group::GroupSelector::try_from(*value).ok();
+            }
+            FieldValue::Char(value) if region && descriptor.name.as_str() == "type" => {
+                region_type = cadmpeg_parasolid::deltas::region::RegionType::try_from(*value).ok();
+            }
+            _ => return None,
+        }
+    }
+    (|| {
+        if group {
+            Some(RecordFamily::Group {
+                node_id: node_id?,
+                selector: selector?,
+                linked_reference_status: linked_status?,
+                references: references.try_into().ok()?,
+            })
+        } else {
+            Some(RecordFamily::Region {
+                fields: cadmpeg_parasolid::deltas::region::RegionFields::from_wire(
+                    node_id?,
+                    references,
+                    region_type?,
+                )?,
+            })
+        }
+    })()
 }
 
 pub(in crate::native) fn admit(
@@ -479,16 +489,17 @@ mod tests {
     use cadmpeg_parasolid::test_support::owned_deltas;
 
     #[test]
-    fn native_admission_rejects_missing_schema_wrong_cardinality_ranges_and_source_bytes() {
+    fn native_admission_rejects_missing_schema_wrong_cardinality_and_ranges() {
         let bytes =
             cadmpeg_parasolid::test_support::test_pmarks::complete(owned_deltas::body_stream(36));
         with_decode_context(|_ctx| {
             let owner = cadmpeg_parasolid::records::DeltasRecords::read(&bytes).unwrap();
             let schema = ParasolidDeltasSchema::from_owned(&bytes, 0, &owner.definitions()[2]);
-            let instance =
+            let (instance, family) =
                 ParasolidDeltasInstance::from_owned(&bytes, 0, &owner.events()[2], &schema)
                     .unwrap();
-            instance.validate_source(&schema, &bytes).unwrap();
+            assert!(family.is_none());
+            instance.validate(&schema).unwrap();
             assert!(cadmpeg_ir::ids::is_valid_identity(&schema.id));
             assert!(cadmpeg_ir::ids::is_valid_identity(&instance.id));
             let wire = json::to_value(&instance).unwrap();
@@ -499,36 +510,26 @@ mod tests {
                 ("identity_offset", cadmpeg_core::json!(0)),
                 ("byte_len", cadmpeg_core::json!(1)),
                 ("stream_ordinal", cadmpeg_core::json!(2)),
+                ("variable_length", cadmpeg_core::json!(3)),
             ] {
                 let mut bad = wire.clone();
                 bad[key] = value;
                 let value: ParasolidDeltasInstance = json::from_value(bad).unwrap();
                 assert!(value.validate(&schema).is_err());
             }
-            for field_key in ["byte_len", "inflated_offset"] {
-                let mut bad = wire.clone();
-                bad["fields"][0][field_key] = 0.into();
-                let value: ParasolidDeltasInstance = json::from_value(bad).unwrap();
-                assert!(value.validate(&schema).is_err());
-            }
-            let mut bad = wire.clone();
-            bad["fields"][0]["values"] = cadmpeg_core::json!([]);
-            assert!(json::from_value::<ParasolidDeltasInstance>(bad)
-                .unwrap()
-                .validate(&schema)
-                .is_err());
             let mut changed = bytes.clone();
-            let last = owner.events()[2].range().end - 1;
-            changed[last] ^= 1;
-            assert!(instance.validate_source(&schema, &changed).is_err());
-            let mut changed_value = instance.clone();
-            changed_value.fields[0].values[0] = FieldValue::Integer(0);
-            assert!(changed_value.validate_source(&schema, &bytes).is_err());
+            let identity = usize::try_from(instance.identity_offset).unwrap();
+            changed[identity + 1] ^= 1;
+            let owner = cadmpeg_parasolid::records::DeltasRecords::read(&changed).unwrap();
+            let (changed_instance, _) =
+                ParasolidDeltasInstance::from_owned(&changed, 0, &owner.events()[2], &schema)
+                    .unwrap();
+            assert_ne!(changed_instance, instance);
         });
     }
 
     #[test]
-    fn native_body_reals_preserve_nonfinite_bits_and_share_the_owner_plan() {
+    fn native_body_instances_accept_nonfinite_reals_and_share_the_owner_plan() {
         for bits in [0x7ff8_1234_5678_9abcu64, 0x7ff0_0000_0000_0000, 1] {
             let mut bytes = cadmpeg_parasolid::test_support::test_pmarks::complete(
                 owned_deltas::body_stream(36),
@@ -547,16 +548,12 @@ mod tests {
                 let definition = &owner.definitions()[2];
                 let schema = ParasolidDeltasSchema::from_owned(&bytes, 0, definition);
                 assert!(Rc::ptr_eq(&schema.definition, &definition.shared_plan()));
-                let instance =
+                let (instance, _) =
                     ParasolidDeltasInstance::from_owned(&bytes, 0, &owner.events()[2], &schema)
                         .unwrap();
                 let wire = json::to_value(&instance).unwrap();
-                assert_eq!(
-                    wire["fields"][10]["values"][0]["value"],
-                    format!("{bits:016x}")
-                );
                 let restored: ParasolidDeltasInstance = json::from_value(wire).unwrap();
-                restored.validate_source(&schema, &bytes).unwrap();
+                restored.validate(&schema).unwrap();
             });
         }
     }

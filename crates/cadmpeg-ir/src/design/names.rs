@@ -373,6 +373,10 @@ pub enum TopoName {
         /// The piece, where the source states one.
         #[serde(skip_serializing_if = "Option::is_none")]
         piece: Option<u32>,
+        /// The semantic side of the oriented splitter, where one is stated.
+        /// Distinct from `piece`, the source's own discriminator.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        side: Option<SplitSide>,
     },
     /// An entity merged from others of one kind.
     Merged {
@@ -524,6 +528,14 @@ struct SplitName {
         deserialize_with = "deserialize_piece"
     )]
     piece: Option<u32>,
+    /// The semantic side of the oriented splitter, where one is stated.
+    /// Distinct from `piece`, the source's own discriminator.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_side"
+    )]
+    side: Option<SplitSide>,
 }
 
 /// The fields of [`TopoName::Merged`] on the wire.
@@ -585,10 +597,12 @@ impl From<TopoNameWire> for TopoName {
                 feature,
                 from,
                 piece,
+                side,
             }) => Self::Split {
                 feature,
                 from,
                 piece,
+                side,
             },
             TopoNameWire::Merged(MergedName { feature, from }) => Self::Merged { feature, from },
             TopoNameWire::Root { container } => Self::Root { container },
@@ -613,6 +627,28 @@ pub enum NameKind {
     Edge,
     /// A vertex.
     Vertex,
+}
+
+/// Which side of an oriented splitter a split piece lies on.
+///
+/// The side is semantic. It is distinct from the source piece number
+/// [`TopoName::Split`] stores in `piece`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum SplitSide {
+    /// The positive side of an oriented splitting plane or face normal.
+    Positive,
+    /// The negative side of an oriented splitting plane or face normal.
+    Negative,
+    /// The inside of a closed splitting loop.
+    Inside,
+    /// The outside of a closed splitting loop.
+    Outside,
+    /// The left side of an open oriented splitting curve.
+    Left,
+    /// The right side of an open oriented splitting curve.
+    Right,
 }
 
 /// The entity that generated a named entity.
@@ -694,4 +730,5 @@ cadmpeg_core::named_optional_field!(deserialize_index, u32, "index");
 cadmpeg_core::named_optional_field!(deserialize_name, TopoName, "name");
 cadmpeg_core::named_optional_field!(deserialize_native, NativeName, "native");
 cadmpeg_core::named_optional_field!(deserialize_piece, u32, "piece");
+cadmpeg_core::named_optional_field!(deserialize_side, SplitSide, "side");
 cadmpeg_core::named_optional_field!(deserialize_role, GenerationRole, "role");

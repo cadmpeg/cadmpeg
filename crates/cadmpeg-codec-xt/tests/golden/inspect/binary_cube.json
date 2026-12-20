@@ -1,0 +1,73 @@
+{
+  "container_kind": "stream",
+  "entries": [
+    {
+      "attributes": {
+        "preamble.1.FORMAT": "binary",
+        "preamble.1.GUISE": "transmit",
+        "preamble.1.MC": "fixture",
+        "preamble.2.SCH": "SCH_999_999",
+        "preamble.2.USFLD_SIZE": "0"
+      },
+      "kind": "stored",
+      "name": "preamble",
+      "role": "metadata",
+      "size": {
+        "kind": "exact",
+        "size": 344
+      }
+    },
+    {
+      "attributes": {
+        "offset": "344",
+        "parasolid_schema": "SCH_999_13006"
+      },
+      "kind": "stored",
+      "name": "stream",
+      "role": "parasolid-stream",
+      "size": {
+        "kind": "exact",
+        "size": 4342
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [
+        {
+          "admission": {
+            "kind": "residual"
+          },
+          "declared": {
+            "carrier": "xt:stream",
+            "schema": "SCH_999_13006"
+          },
+          "dialect": "parasolid:format-13006"
+        }
+      ],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {},
+        "dialect": "xt:transmit-binary"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
+          "code": "source.kernel-dialect-unverified",
+          "kind": "source_dialect_unverified",
+          "namespace": "xt"
+        }
+      },
+      "message": "The Parasolid stream at xt:stream declares schema \"SCH_999_13006\", which maps to the named `parasolid:format-13006` row, but the host did not verify that row's schema grammar. It was admitted without substituting another schema grammar; bounded structural recovery retains the source stream.",
+      "severity": "warning"
+    }
+  ],
+  "notes": []
+}

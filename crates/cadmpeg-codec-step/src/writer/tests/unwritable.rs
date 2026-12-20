@@ -250,6 +250,24 @@ fn a_discarded_carrier_keeps_only_the_instances_others_reference() {
     );
 }
 
+/// A finite real is its shortest round-tripping decimal with a decimal point,
+/// never in scientific notation, appended after what the buffer holds.
+#[test]
+fn a_finite_real_is_a_plain_decimal_with_a_point() {
+    for (value, literal) in [
+        (1.0, "1."),
+        (-0.0, "-0."),
+        (1.5, "1.5"),
+        (-2.5e-7, "-0.00000025"),
+        (1.0e21, "1000000000000000000000."),
+    ] {
+        assert_eq!(crate::writer::Emitter::real(value), literal);
+        let mut text = String::from("'',(");
+        crate::writer::Emitter::push_real(&mut text, value);
+        assert_eq!(text, format!("'',({literal}"));
+    }
+}
+
 /// The section leaves out an instance that holds a non-finite number and
 /// every instance that references it, where it wrote `0.` in its place, and
 /// keeps the others under their instance names.

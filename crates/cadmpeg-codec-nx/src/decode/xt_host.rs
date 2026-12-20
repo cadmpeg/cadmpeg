@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The NX host hooks of the shared XT decode driver.
+//!
+//! NX keeps its container scan, dialect layers, native object model, active-body
+//! selection policy, and loss vocabulary. This module holds the state those
+//! phases share across one driver decode and implements [`XtHostHooks`] over it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::dialect::DialectLayers;
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::UnknownRecord;
+use cadmpeg_ir::AnnotationBuilder;
+use cadmpeg_parasolid::xt::driver::{XtHostHooks, XtSelection};
+use cadmpeg_parasolid::xt::graph::ParsedStreams;
+use cadmpeg_parasolid::xt::identity::{
+    ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles, XtScopeRole,
+};
+use cadmpeg_parasolid::xt::project::prune_unreferenced_carriers;
+use cadmpeg_parasolid::xt::transfer::attribute::{
+    attach_attributes, stream_attributes, StreamAttributes,
+};
+use cadmpeg_parasolid::xt::transfer::extras::primary_extras;
+use cadmpeg_parasolid::xt::transfer::group::{attach_groups, stream_groups, StreamGroups};
+use cadmpeg_parasolid::xt::XtStream;
+
+/// The NX identity and annotation profiles.
+pub(super) const NX_PROFILES: XtProfiles<'static> = XtProfiles::new(
+    &ParasolidIdentityProfile::new("nx"),
+    &ParasolidAnnotationProfile,
+);
+
+use super::selection::{
+    apply_preselected_active_body_selection, body_preselection, has_plain_beside_partition_streams,
+    rmfastload_allows_terminal_lineage, rmfastload_selected_bodies, rmfastload_stream_indices,
+    select_active_body, select_terminal_feature_bodies, withhold_plain_history_images,
+    RMFASTLOAD_MEMBERSHIP_SELECTOR,
+};
+use crate::decode::Scan;
+use crate::loss::NxLossCode;
+use crate::native::model::{
+    extract_segment_lineage, terminal_feature_body_ids, NativeModel, SegmentLineage,
+};
+
+/// One stored preselection: the retained body images and the selector that named them.
+struct Preselection {
+    selected: BTreeSet<BodyId>,
+    source: &'static str,
+}
+
+/// The NX state one driver decode reads and fills.
+pub(super) struct NxXtHost<'a, 'scan> {
+    scan: &'a Scan<'scan>,
+    dialects: &'a DialectLayers,
+    admitted_entities: &'a mut u64,
+    selection_losses: Vec<LossNote>,
+    attach_losses: Vec<LossNote>,
+    history: crate::native::operation::History,
+    given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
+    native_model: Option<NativeModel>,
+    terminal_lineage: Option<SegmentLineage>,
+    body_node_ids: BTreeMap<BodyId, BTreeSet<u32>>,
+    rmfastload_ids: Vec<u32>,
+    preselection: Option<Preselection>,
+    selection_applied: bool,
+    /// Whether the body selection dropped topology whose carriers stay.
+    carriers_unpruned: bool,
+    /// Attribute facts of every parsed stream.
+    attributes: Vec<StreamAttributes>,
+    /// GROUP records of every parsed stream that states one.
+    groups: Vec<StreamGroups>,
+}
+
+impl<'a, 'scan> NxXtHost<'a, 'scan> {
+    /// Build the host state of one decode.
+    pub(super) fn new(
+        scan: &'a Scan<'scan>,
+        dialects: &'a DialectLayers,
+        admitted_entities: &'a mut u64,
+    ) -> Self {
+        Self {
+            scan,
+            dialects,
+            admitted_entities,
+            selection_losses: Vec::new(),
+            attach_losses: Vec::new(),
+            history: crate::native::operation::History::default(),
+            given_up: Vec::new(),
+            native_model: None,
+            terminal_lineage: None,
+            body_node_ids: BTreeMap::new(),
+            rmfastload_ids: Vec::new(),
+            preselection: None,
+            selection_applied: false,
+            carriers_unpruned: false,
+            attributes: Vec::new(),
+            groups: Vec::new(),
+        }
+    }
+
+    /// The extracted native model, when extraction ran.
+    pub(super) fn native_model(&self) -> Option<&NativeModel> {
+        self.native_model.as_ref()
+    }
+
+    /// Whether the active-body selection retained a body subset.
+    pub(super) fn selection_applied(&self) -> bool {
+        self.selection_applied
+    }
+
+    /// Take the losses the active-body selection charged.
+    pub(super) fn take_selection_losses(&mut self) -> Vec<LossNote> {
+        std::mem::take(&mut self.selection_losses)
+    }
+
+    /// Take the losses the native attachment charged.
+    pub(super) fn take_attach_losses(&mut self) -> Vec<LossNote> {
+        std::mem::take(&mut self.attach_losses)
+    }
+
+    /// The feature history the native attachment read.
+    pub(super) fn take_history(&mut self) -> crate::native::operation::History {
+        std::mem::take(&mut self.history)
+    }
+
+    /// The records the native attachment gave up.
+    pub(super) fn take_given_up(&mut self) -> Vec<cadmpeg_ir::unknown::part::GivenUpPart> {
+        std::mem::take(&mut self.given_up)
+    }
+
+    /// Attaches the XT attribute rows and GROUP records of every stream that
+    /// keeps a body after selection, and charges the unresolved attribute
+    /// facts of every stream.
+    fn attach_xt_attributes(
+        &mut self,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+    ) -> Result<(), CodecError> {
+        let mut live = BTreeSet::new();
+        for stream in &self.attributes {
+            let scope = NX_PROFILES
+                .identity
+                .scope(XtScopeRole::Stream(stream.ordinal))?;
+            let prefix = format!("{}:", scope.prefix());
+            if ir
+                .geometry
+                .bodies
+                .iter()
+                .any(|body| body.id.as_str().starts_with(&prefix))
+            {
+                live.insert(stream.ordinal);
+            }
+        }
+        let labels: BTreeMap<usize, String> = live
+            .iter()
+            .map(|ordinal| (*ordinal, format!("s{ordinal}")))
+            .collect();
+        let (attributes, withheld): (Vec<_>, Vec<_>) = std::mem::take(&mut self.attributes)
+            .into_iter()
+            .partition(|stream| live.contains(&stream.ordinal));
+        let groups = std::mem::take(&mut self.groups)
+            .into_iter()
+            .filter(|stream| live.contains(&stream.ordinal))
+            .collect();
+        let mut unresolved = attach_attributes(
+            ir,
+            annotations,
+            NX_PROFILES,
+            &labels,
+            attributes,
+            &BTreeMap::new(),
+        )?;
+        for stream in withheld {
+            unresolved.extend(
+                stream
+                    .facts
+                    .unresolved
+                    .into_iter()
+                    .map(|fact| (stream.ordinal, fact)),
+            );
+        }
+        attach_groups(ir, NX_PROFILES, &labels, groups, &BTreeMap::new())?;
+        self.attach_losses
+            .extend(crate::loss::attribute_fact_losses(&unresolved));
+        Ok(())
+    }
+}
+
+impl XtHostHooks for NxXtHost<'_, '_> {
+    fn select_streams(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        _parsed: &ParsedStreams<'_>,
+        body_node_ids: &BTreeMap<BodyId, BTreeSet<u32>>,
+    ) -> Result<Option<XtSelection>, CodecError> {
+        self.body_node_ids = body_node_ids.clone();
+        self.rmfastload_ids = self
+            .scan
+            .container
+            .rmfastload_object_id_table()
+            .map(|(_, table)| table.object_ids.as_slice().to_vec())
+            .unwrap_or_default();
+        let rmfastload_selected = rmfastload_selected_bodies(body_node_ids, &self.rmfastload_ids);
+        let allow_terminal_lineage =
+            rmfastload_allows_terminal_lineage(body_node_ids.len(), &rmfastload_selected);
+        let rmfastload_preselection = if body_node_ids.len() > 1
+            && !rmfastload_selected.is_empty()
+            && rmfastload_selected.len() < body_node_ids.len()
+        {
+            rmfastload_stream_indices(&rmfastload_selected)
+                .map(|streams| (rmfastload_selected, streams, RMFASTLOAD_MEMBERSHIP_SELECTOR))
+        } else {
+            None
+        };
+        let terminal_lineage = if allow_terminal_lineage {
+            Some(extract_segment_lineage(
+                ctx,
+                &self.scan.container,
+                &self.scan.streams,
+            )?)
+        } else {
+            None
+        };
+        let terminal_preselection = match terminal_lineage.as_ref() {
+            Some(lineage) => {
+                let emitted: BTreeSet<BodyId> = body_node_ids.keys().cloned().collect();
+                terminal_feature_body_ids(&emitted, &lineage.bindings, &lineage.statuses)
+                    .filter(|selected| selected.len() < body_node_ids.len())
+                    .and_then(|selected| {
+                        rmfastload_stream_indices(&selected)
+                            .map(|streams| (selected, streams, "terminal_feature_body_lineage"))
+                    })
+            }
+            None => None,
+        };
+        let preselection = body_preselection(
+            rmfastload_preselection,
+            terminal_preselection,
+            has_plain_beside_partition_streams(
+                self.scan.streams.iter().map(crate::parasolid::Stream::kind),
+            ),
+        );
+        self.terminal_lineage = terminal_lineage;
+        let streams = preselection.as_ref().map(|(_, streams, _)| streams.clone());
+        self.preselection =
+            preselection.map(|(selected, _streams, source)| Preselection { selected, source });
+        Ok(streams.map(|streams| XtSelection { streams }))
+    }
+
+    fn source_meta(&mut self, parsed: &ParsedStreams<'_>) -> Result<SourceMeta, CodecError> {
+        super::emit::source_meta(self.scan, self.dialects, Some(parsed))
+    }
+
+    fn admit_entities(&mut self, ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<(), CodecError> {
+        ctx.admit_entities(
+            cadmpeg_core::decode::u64_from_index(ir.model.entity_count()),
+            self.admitted_entities,
+            "admit NX entities",
+        )
+    }
+
+    fn extract_native(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        parsed: &mut ParsedStreams<'_>,
+    ) -> Result<(), CodecError> {
+        let lineage = self.terminal_lineage.take();
+        self.native_model = Some(NativeModel::extract(
+            ctx,
+            &self.scan.container,
+            &self.scan.streams,
+            parsed,
+            lineage,
+        )?);
+        for (ordinal, stream) in parsed.iter() {
+            self.attributes
+                .push(stream_attributes(&stream.graph, stream.source, ordinal)?);
+            let extras = primary_extras(stream.source);
+            if !extras.groups.is_empty() {
+                self.groups
+                    .push(stream_groups(&stream.graph, ordinal, &extras));
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_body_selection(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
+        let (mut applied, membership_selection) = if let Some(preselection) = &self.preselection {
+            let selected_hits = preselection
+                .selected
+                .iter()
+                .filter_map(|body| self.body_node_ids.get(body))
+                .map(BTreeSet::len)
+                .sum::<usize>();
+            let applied = apply_preselected_active_body_selection(
+                ir,
+                &preselection.selected,
+                preselection.source,
+                Some(selected_hits),
+            );
+            (
+                applied,
+                applied && preselection.source == RMFASTLOAD_MEMBERSHIP_SELECTOR,
+            )
+        } else {
+            let applied = select_active_body(ir, &self.body_node_ids, &self.rmfastload_ids);
+            (applied, applied)
+        };
+        if !membership_selection {
+            let withheld = withhold_plain_history_images(ir, &self.scan.streams);
+            if withheld != 0 {
+                self.carriers_unpruned = true;
+                self.selection_losses
+                    .push(NxLossCode::PlainHistoryImagesWithheld.note(format!(
+                        "Withheld {withheld} body image(s) of plain cached-body streams because the part also has partition-stream bodies and RMFastLoad membership selects no body. The plain streams remain retained source records."
+                    )));
+            }
+        }
+        if !applied {
+            let model = self
+                .native_model
+                .as_ref()
+                .ok_or_else(|| CodecError::malformed("NX native model is not extracted"))?;
+            applied = select_terminal_feature_bodies(
+                ir,
+                &model.segments.body_bindings,
+                &model.segments.body_lineage_statuses,
+            );
+        }
+        self.selection_applied = applied;
+        self.carriers_unpruned |= applied;
+        Ok(())
+    }
+
+    fn attach_native(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        ir: &mut CadIr,
+        annotations: &mut AnnotationBuilder,
+        unknowns: &mut Vec<UnknownRecord>,
+    ) -> Result<(), CodecError> {
+        if std::mem::take(&mut self.carriers_unpruned) {
+            prune_unreferenced_carriers(ctx, ir, unknowns)?;
+        }
+        let Some(model) = self.native_model.as_ref() else {
+            return Err(CodecError::malformed("NX native model is not extracted"));
+        };
+        let (history, given_up) = crate::native::attach_annotations(
+            ctx,
+            ir,
+            model,
+            self.scan,
+            annotations,
+            unknowns,
+            &mut self.attach_losses,
+        )?;
+        self.history = history;
+        self.given_up.extend(given_up);
+        self.attach_xt_attributes(ir, annotations)
+    }
+
+    fn retained_stream_classes(&self) -> &'static [cadmpeg_core::decode::ArenaClass] {
+        &[cadmpeg_core::decode::ArenaClass::Model]
+    }
+
+    fn retain_stream_data(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        stream_index: usize,
+        _stream: &XtStream<'_>,
+        unknown: &mut UnknownRecord,
+    ) -> Result<(), CodecError> {
+        let stream = self.scan.streams.get(stream_index).ok_or_else(|| {
+            CodecError::malformed("the XT driver names a stream the NX scan does not hold")
+        })?;
+        super::emit::retain_unknown_stream_data(ctx, stream, unknown)
+    }
+}

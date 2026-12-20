@@ -266,7 +266,7 @@ fn an_unknown_flag_three_unit_name_suppresses_geometry_and_charges_one_length_lo
         .decode(
             &mut Cursor::new(bytes),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -297,7 +297,7 @@ fn a_zero_model_scale_suppresses_geometry_and_charges_one_length_loss() {
         .decode(
             &mut Cursor::new(bytes),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

@@ -88,7 +88,7 @@ fn compare(history: &AsmHistory, snapshots: &[Snapshot], is_retained: bool) {
         let retained = is_retained.then(|| retained(topology));
         let expected = retained.as_ref().map_or(Some(topology), Option::as_ref);
         assert_eq!(
-            history.topology(state),
+            history.topology(state).as_deref(),
             expected,
             "{} state {}",
             history.id,

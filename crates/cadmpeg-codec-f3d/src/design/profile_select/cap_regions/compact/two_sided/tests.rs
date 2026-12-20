@@ -71,6 +71,7 @@ fn select_along(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
     };
     let entities: Vec<_> = [

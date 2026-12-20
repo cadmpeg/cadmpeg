@@ -505,6 +505,11 @@ cadmpeg_core::named_optional_field!(
     "work_plane_construction"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_work_plane_input_selections,
+    Vec<DesignWorkPlaneInput>,
+    "work_plane_input_selections"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_work_plane_reference,
     u32,
     "work_plane_reference"
@@ -1262,6 +1267,9 @@ pub(crate) struct DesignParameterScope {
     /// The regions that each sketch profile operand selects.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
+    /// Resolved profile selections for construction operand groups (e.g. Loft sections).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<super::position::DesignCapturedPositions>,
     /// Family-specific construction records.
@@ -1404,6 +1412,8 @@ struct DesignParameterScopeSerde {
     configured_suppression: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    group_profiles: Vec<super::swept_selection::DesignGroupProfile>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -1955,6 +1965,9 @@ struct WorkPlaneFrameWire {
     #[serde(default, deserialize_with = "deserialize_work_plane_construction")]
     #[serde(rename = "work_plane_construction")]
     construction: Option<DesignWorkPlaneConstruction>,
+    #[serde(default, deserialize_with = "deserialize_work_plane_input_selections")]
+    #[serde(rename = "work_plane_input_selections")]
+    input_selections: Option<Vec<DesignWorkPlaneInput>>,
 }
 
 fn deserialize_work_plane_frame<'de, D>(
@@ -1979,13 +1992,20 @@ where
         }
     };
     match (wire.transform, wire.transform_offset) {
-        (None, None) if reference.is_none() && wire.construction.is_none() => Ok(None),
+        (None, None)
+            if reference.is_none()
+                && wire.construction.is_none()
+                && wire.input_selections.is_none() =>
+        {
+            Ok(None)
+        }
         (Some(work_plane_transform), Some(work_plane_transform_offset)) => {
             Ok(Some(DesignWorkPlaneTransform {
                 work_plane_transform,
                 work_plane_transform_offset,
                 reference,
                 work_plane_construction: wire.construction,
+                input_selections: wire.input_selections,
             }))
         }
         _ => Err(serde::de::Error::custom(
@@ -2364,6 +2384,61 @@ pub(crate) struct DesignWorkPlaneTransform {
     /// Exact construction rule carried by this `WorkPlane` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) work_plane_construction: Option<DesignWorkPlaneConstruction>,
+    /// The entity selections and the face or vertex recipe selections among
+    /// the scope's reference-table members, in table order, when any member is
+    /// one.
+    #[serde(
+        rename = "work_plane_input_selections",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) input_selections: Option<Vec<DesignWorkPlaneInput>>,
+}
+
+/// One input that a `WorkPlane` scope's reference table names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum DesignWorkPlaneInput {
+    /// A persistent entity selection.
+    Entity(DesignWorkPlaneInputSelection),
+    /// A recipe selection whose envelope holds one face or vertex recipe.
+    Recipe(DesignWorkPlaneRecipeInput),
+}
+
+impl DesignWorkPlaneInput {
+    /// Record index of the input in the scope's reference table.
+    pub(crate) fn record_index(&self) -> u32 {
+        match self {
+            Self::Entity(selection) => selection.record_index,
+            Self::Recipe(recipe) => recipe.record_index,
+        }
+    }
+}
+
+/// A recipe selection that a `WorkPlane` scope's reference table names: its
+/// record and the one construction recipe in its envelope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneRecipeInput {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Native id of the construction recipe in the selection's envelope.
+    pub(crate) recipe_id: String,
+    /// Kind of that recipe: face or vertex.
+    pub(crate) recipe_kind: crate::records::recipes::ConstructionRecipeKind,
+}
+
+/// A persistent entity selection that a `WorkPlane` scope's reference table
+/// names: its record and the primary persistent identity it selects.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignWorkPlaneInputSelection {
+    /// Record index of the selection in the scope's reference table.
+    pub(crate) record_index: u32,
+    /// Primary persistent identity of the selected entity.
+    pub(crate) primary_identity: u64,
+    /// Byte offset of `primary_identity`.
+    pub(crate) primary_identity_offset: u64,
 }
 
 /// Construction record named by a `WorkPlane` frame.
@@ -3039,6 +3114,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let product_owner = wire.product_owner.take();
         let configured_suppression = wire.configured_suppression.take();
         let profile_regions = std::mem::take(&mut wire.profile_regions);
+        let group_profiles = std::mem::take(&mut wire.group_profiles);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -3138,6 +3214,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.source_kind = wire.source_kind;
         admitted.display_name = wire.display_name;
         if wire.companion_suppressed.is_some_and(|flag| {
+            use crate::layout::marked_thread_hole_companion_flags as marked_flags;
             use crate::layout::thread_hole_companion_tail as companion;
             let tail = admitted.feature_ordinal_offset;
             let valid_offset = match admitted.kind() {
@@ -3145,13 +3222,18 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
                     if admitted.paired_byte_offset.checked_sub(tail)
                         == Some(u64_from_index(companion::LEN))
                     {
-                        tail.checked_add(u64_from_index(companion::FLAGS)) == Some(flag.offset)
+                        [0, marked_flags::SUPPRESSION_FLAG]
+                            .into_iter()
+                            .any(|marker| {
+                                tail.checked_add(u64_from_index(companion::FLAGS + marker))
+                                    == Some(flag.offset)
+                            })
                     } else {
                         flag.offset < admitted.byte_offset
                     }
                 }
                 DesignFeatureKind::Hole => admitted
-                    .reciprocal_hole_own_suppression_offsets()
+                    .reciprocal_hole_suppression_offsets()
                     .is_some_and(|offsets| offsets.contains(&flag.offset)),
                 _ => false,
             };
@@ -3234,6 +3316,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         admitted.product_owner = product_owner;
         admitted.configured_suppression = configured_suppression;
         admitted.profile_regions = profile_regions;
+        admitted.group_profiles = group_profiles;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -3278,6 +3361,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             product_owner: scope.product_owner,
             configured_suppression: scope.configured_suppression,
             profile_regions: scope.profile_regions,
+            group_profiles: scope.group_profiles,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -3684,34 +3768,39 @@ impl DesignParameterScope {
             let units = label.value.encode_utf16().count();
             let label_bytes = units * 2;
             if kind == "Hole" {
-                named_hole_history = crate::design::decode::scopes::parameter_scope::named_reciprocal_hole_previous_history_offset(
+                named_hole_history = crate::records::feature::scope_layout::named_reciprocal_hole_previous_history_offset(
                     tail, units,
                 );
             }
-            labeled_previous_history = named_hole_history.or_else(|| if typed {
-                tail.checked_sub(label_bytes)
+            labeled_previous_history = named_hole_history.or_else(|| {
+                if typed {
+                    tail.checked_sub(label_bytes)
                     .and_then(|unlabeled| {
-                        crate::design::decode::scopes::parameter_scope::typed_scope_previous_history_offset(
+                        crate::records::feature::scope_layout::typed_scope_previous_history_offset(
                             kind, unlabeled,
                         )
                     })
                     .and_then(|relative| relative.checked_add(label_bytes))
-            } else {
-                let plain_78 = named_scope_tail::LEN
-                    .checked_add(label_bytes)
-                    .and_then(|base| base.checked_add(extra_bytes));
-                let plain_77 = (extra_bytes == 0).then_some(named_scope_tail::LEN - 1 + label_bytes);
-                (plain_78 == Some(tail) || plain_77 == Some(tail))
-                    .then(|| {
-                        named_tail
-                            .map_or(Some(0), DesignNamedScopeReferences::bytes_before_previous_history_state_id)
-                    })
-                    .flatten()
-                    .and_then(|extra| {
-                        named_scope_tail::PREVIOUS_HISTORY_STATE_ID
-                            .checked_add(label_bytes)?
-                            .checked_add(extra)
-                    })
+                } else {
+                    let plain_78 = named_scope_tail::LEN
+                        .checked_add(label_bytes)
+                        .and_then(|base| base.checked_add(extra_bytes));
+                    let plain_77 =
+                        (extra_bytes == 0).then_some(named_scope_tail::LEN - 1 + label_bytes);
+                    (plain_78 == Some(tail) || plain_77 == Some(tail))
+                        .then(|| {
+                            named_tail.map_or(
+                                Some(0),
+                                DesignNamedScopeReferences::bytes_before_previous_history_state_id,
+                            )
+                        })
+                        .flatten()
+                        .and_then(|extra| {
+                            named_scope_tail::PREVIOUS_HISTORY_STATE_ID
+                                .checked_add(label_bytes)?
+                                .checked_add(extra)
+                        })
+                }
             });
             let expected_offset = labeled_previous_history.and_then(|relative| {
                 draft
@@ -3756,14 +3845,10 @@ impl DesignParameterScope {
         {
             true
         } else if typed {
-            crate::design::decode::scopes::parameter_scope::typed_scope_previous_history_offset(
-                kind, tail,
-            )
-            .is_some()
+            crate::records::feature::scope_layout::typed_scope_previous_history_offset(kind, tail)
+                .is_some()
         } else {
-            crate::design::decode::scopes::parameter_scope::parameter_scope_tail_length_is_valid(
-                kind, tail,
-            )
+            crate::records::feature::scope_layout::parameter_scope_tail_length_is_valid(kind, tail)
         };
         if !tail_valid {
             return Err(fail("feature_ordinal_offset/kind"));
@@ -3776,20 +3861,27 @@ impl DesignParameterScope {
                 } else if let Some(relative) = labeled_previous_history {
                     vec![relative]
                 } else if typed {
-                    crate::design::decode::scopes::parameter_scope::typed_scope_previous_history_offset(kind, tail).into_iter().collect()
+                    crate::records::feature::scope_layout::typed_scope_previous_history_offset(
+                        kind, tail,
+                    )
+                    .into_iter()
+                    .collect()
                 } else if kind == "As-built" && draft.reference_members.is_empty() {
-                    crate::design::assembly::OrdinaryRigidGroupTail::previous_history_offsets(tail)
+                    crate::records::feature::scope_layout::OrdinaryRigidGroupTail::previous_history_offsets(tail)
                         .collect()
                 } else {
                     [false, true]
                         .into_iter()
                         .filter_map(|second_tail_reference| {
-                            crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
+                            crate::records::feature::scope_layout::parameter_scope_previous_history_offset(
                                 kind,
                                 tail,
                                 second_tail_reference,
                             )
                         })
+                        .chain((kind == "Assemble").then(|| {
+                            crate::records::feature::scope_layout::assemble_short_closing_previous_history_offset(tail)
+                        }).flatten())
                         .collect()
                 };
                 if relatives.is_empty() {
@@ -3823,7 +3915,7 @@ impl DesignParameterScope {
         }
         let empty_table_at = (kind == "As-built")
             .then(|| {
-                crate::design::assembly::RigidGroupLayout::new(
+                crate::records::feature::scope_layout::RigidGroupLayout::new(
                     draft.frame_length,
                     u64_from_index(tail),
                 )
@@ -3927,6 +4019,7 @@ impl DesignParameterScope {
             product_owner: None,
             configured_suppression: None,
             profile_regions: Vec::new(),
+            group_profiles: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -4022,6 +4115,11 @@ impl DesignParameterScope {
         };
         Some((start, member_count, marker))
     }
+    /// Whether a reciprocal Hole tail is the marked two-member form.
+    pub(crate) fn reciprocal_hole_marked(&self) -> bool {
+        self.reciprocal_hole_tail_start()
+            .is_some_and(|(_, _, marker)| marker == 1)
+    }
     /// The number of members of a reciprocal Hole tail, one for the Hole alone
     /// and two when its Thread is a member.
     pub(crate) fn reciprocal_hole_member_count(&self) -> Option<usize> {
@@ -4059,11 +4157,19 @@ impl DesignParameterScope {
         })
     }
 
-    /// The suppression that the scope tail stores.
+    /// The suppression that the scope tail stores. A Hole flag at the Thread
+    /// member's position states no Hole suppression.
     pub(crate) fn stored_suppression(&self) -> Option<bool> {
-        self.tail_flags
-            .map(|flags| flags.suppressed())
-            .or(self.companion_suppressed.as_ref().map(|flag| flag.value))
+        self.tail_flags.map(|flags| flags.suppressed()).or(self
+            .companion_suppressed
+            .as_ref()
+            .filter(|flag| {
+                self.kind() != DesignFeatureKind::Hole
+                    || self
+                        .reciprocal_hole_own_suppression_offsets()
+                        .is_some_and(|offsets| offsets.contains(&flag.offset))
+            })
+            .map(|flag| flag.value))
     }
 
     /// The suppression that the scope tail states (f3d.md §3.1): the stored
@@ -4797,13 +4903,11 @@ impl DesignParameterScope {
         scope_reference_ordinal: u32,
     ) -> bool {
         use crate::records::topology::extrude_selection::DesignOperandRole;
-        if self.coil_has_ten_reference_compact_prologue() {
+        if self.coil_has_ten_reference_compact_prologue() || self.coil_has_ten_reference_target() {
             matches!(
                 (role, scope_reference_ordinal),
                 (DesignOperandRole::BODIES_A, 0) | (DesignOperandRole::BODIES_B, 8)
             )
-        } else if self.coil_has_ten_reference_target() {
-            role == DesignOperandRole::BODIES_A
         } else {
             role == DesignOperandRole::BODIES_B
         }
@@ -4963,6 +5067,7 @@ impl DesignParameterScope {
             work_plane_transform_offset: 0,
             reference: None,
             work_plane_construction: None,
+            input_selections: None,
         }));
     }
 

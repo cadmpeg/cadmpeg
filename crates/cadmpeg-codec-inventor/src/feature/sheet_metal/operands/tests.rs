@@ -247,6 +247,33 @@ fn dimensions_require_resolved_lengths_and_their_ir_domains() {
 }
 
 #[test]
+fn the_unstated_bend_control_belongs_to_save_version_twenty() {
+    let unstated = |fixture: &mut Fixture| {
+        fixture.edit(44, |kind| {
+            if let PmDcFeaturePropertyKind::SheetMetal {
+                definition: SheetMetalProperty::BendControl { value, state },
+            } = kind
+            {
+                *value = 0;
+                *state = None;
+            }
+        });
+    };
+    let mut fixture = Fixture::new();
+    unstated(&mut fixture);
+    assert!(!bend(&fixture.plate, &fixture.bend, |r| fixture.property(r)));
+    let slots = fixture
+        .bend
+        .properties
+        .references()
+        .iter()
+        .map(|r| r.index())
+        .collect::<Vec<_>>();
+    fixture.bend = crate::test_support::sheet_metal::feature_in_version(200, &slots, 20);
+    assert!(bend(&fixture.plate, &fixture.bend, |r| fixture.property(r)));
+}
+
+#[test]
 fn bend_state_and_repeated_operand_mismatches_stay_native() {
     let mut fixture = Fixture::new();
     fixture.edit(44, |kind| {
@@ -438,6 +465,57 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
     );
     assert_eq!(
         run(x, Vector3::new(0.25, sin, cos)).expect_err("not perpendicular to the first"),
+        PlateRefusal::SecondDirection
+    );
+}
+
+#[test]
+fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction() {
+    use cadmpeg_ir::{math::Vector3, units::UnitVector3};
+    let fixture = Fixture::new();
+    // Normal Z and U axis X give V = Y. With first along -Y, normal x (-Y) = +X;
+    // with first along +Y, normal x (+Y) = -X.
+    let run = |first: UnitVector3, second: Vector3| {
+        plate(
+            &fixture.plate,
+            Some(&fixture.style),
+            |r| fixture.property(r),
+            Fixture::length,
+            |r| match r.index() {
+                2 => Some(first.reversed()),
+                33 => Some(first),
+                34 => UnitVector3::normalized(second),
+                _ => Fixture::direction(r),
+            },
+            UnitVector3::Z_AXIS,
+            UnitVector3::X_AXIS,
+        )
+    };
+    let (x, y) = (UnitVector3::X_AXIS, UnitVector3::Y_AXIS);
+    assert_eq!(
+        run(y.reversed(), *x.as_raw())
+            .expect("rotated -v frame")
+            .side,
+        PlateSide::Forward
+    );
+    assert_eq!(
+        run(y, *x.reversed().as_raw())
+            .expect("rotated +v frame")
+            .side,
+        PlateSide::Forward
+    );
+    let (sin, cos) = (60.0_f64.to_radians().sin(), 60.0_f64.to_radians().cos());
+    assert!(run(y, Vector3::new(-sin, 0.0, cos)).is_ok());
+    assert_eq!(
+        run(y, *x.as_raw()).expect_err("mirrored +v frame"),
+        PlateRefusal::SecondDirection
+    );
+    assert_eq!(
+        run(y.reversed(), *x.reversed().as_raw()).expect_err("mirrored -v frame"),
+        PlateRefusal::SecondDirection
+    );
+    assert_eq!(
+        run(y, *UnitVector3::Z_AXIS.as_raw()).expect_err("perpendicular to U"),
         PlateRefusal::SecondDirection
     );
 }

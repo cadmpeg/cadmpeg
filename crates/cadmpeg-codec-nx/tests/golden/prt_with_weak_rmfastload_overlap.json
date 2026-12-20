@@ -4363,7 +4363,7 @@
               "namespace": "nx"
             }
           },
-          "message": "Decoded 0 POINT carrier(s) verbatim from Parasolid POINT records (3×f64 big-endian, metres → millimetres), 100 analytic surface carrier(s) (100 plane, 0 cylinder, 0 cone, 0 sphere, 0 torus), and 0 analytic curve carrier(s) (0 line, 0 circle, 0 ellipse). All parameters are byte-exact at the document's millimetre scale.",
+          "message": "Decoded 0 POINT carrier(s) verbatim from Parasolid POINT records (3×f64 big-endian, metres → millimetres), 100 surface carrier(s) (100 plane, 0 cylinder, 0 cone, 0 sphere, 0 torus, 0 B-spline, 0 mesh, 0 offset, 0 blend, 0 swept, 0 spun), and 0 curve carrier(s) (0 line, 0 circle, 0 ellipse, 0 B-spline, 0 intersection, 0 polyline). Analytic parameters are byte-exact at the document's millimetre scale.",
           "severity": "info"
         },
         {

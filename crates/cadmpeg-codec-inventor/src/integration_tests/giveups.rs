@@ -82,7 +82,7 @@ fn a_property_set_stream_that_does_not_open_is_one_unreadable_give_up() {
     let bytes = envelope_with_broken_property_set_stream();
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let decoded = InventorCodec
@@ -153,7 +153,7 @@ fn named_property_set_headers_are_read_at_both_depths() {
         put_u16(&mut bytes, MINI_STREAM, order);
         for depth in [DecodeDepth::Design, DecodeDepth::Container] {
             let options = DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             };
             let result = InventorCodec
@@ -278,7 +278,7 @@ fn physical_extent_precedes_the_named_property_set_cap() {
         let bytes = oversized_property_set(tail);
         for depth in [DecodeDepth::Design, DecodeDepth::Container] {
             let options = DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             };
             let decoded = InventorCodec
@@ -321,7 +321,7 @@ fn a_damaged_property_section_keeps_its_readable_sibling() {
     rename_root_stream(&mut bytes, "\u{5}Sections");
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let decoded = InventorCodec
@@ -408,7 +408,7 @@ fn a_fragmented_property_set_above_available_retention_is_undecoded() {
     assert_eq!(records.len(), 1);
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         options.policy.limits.max_retained_bytes = 16 * 1024;
@@ -509,7 +509,7 @@ fn individual_schema_and_instance_expansion_limits_keep_other_zip_members_at_bot
 
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         options.policy.limits.max_decompressed_bytes_per_expand = 1024;
@@ -592,7 +592,7 @@ fn a_failed_schema_does_not_hide_independent_instance_damage_or_limits() {
     };
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let mut options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         options.policy.limits.max_decompressed_bytes_per_expand = 1024;
@@ -630,7 +630,7 @@ fn an_unsafe_protein_name_leaves_its_readable_siblings() {
     );
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let decoded = InventorCodec
@@ -747,7 +747,7 @@ fn a_foreign_database_grammar_refusal_is_visible_at_each_depth_and_inspect() {
         );
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let decoded = InventorCodec
@@ -774,7 +774,7 @@ fn a_ufrx_stream_with_an_unallocated_start_is_given_up_once() {
     put_u32(&mut bytes, 512 + 3 * 128 + 116, 128);
     for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         let result = InventorCodec

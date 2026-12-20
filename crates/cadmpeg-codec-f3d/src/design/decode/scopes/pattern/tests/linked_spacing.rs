@@ -59,7 +59,7 @@ fn linked_direction_selection_links_stay_native_with_a_pinned_loss() {
     let bytes = frame();
     let direction =
         super::super::exact_rectangular_pattern_direction(&bytes, 0, 216, 20, 23, 10).unwrap();
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let losses =
         super::super::linked_direction_losses(&bytes, &records, "f3d:scope#10", &[direction]);
     assert_eq!(losses.len(), 1);
@@ -116,7 +116,7 @@ fn linked_extent_direction_reads_both_selection_kinds_and_the_unflagged_tail() {
         for len in 0..bytes.len() {
             assert!(parse(&bytes[..len]).is_none());
         }
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let losses =
             super::super::linked_direction_losses(&bytes, &records, "f3d:scope#10", &[direction]);
         assert_eq!(losses.len(), 1);

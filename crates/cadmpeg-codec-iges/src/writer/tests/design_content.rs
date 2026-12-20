@@ -85,8 +85,8 @@ fn a_solid_with_design_content_is_written_and_the_content_reported() {
     assert_eq!(
         omitted,
         [
-            "the iges write does not represent model arena `attributes`: 1 record(s) omitted: cadir:model:attribute#finish",
-            "the iges write does not represent model arena `design.parameters`: 1 record(s) omitted: cadir:design:parameter#height",
+            "the iges write does not represent model arena `attributes`: 1 record(s) omitted",
+            "the iges write does not represent model arena `design.parameters`: 1 record(s) omitted",
         ]
     );
     let decoded = IgesCodec

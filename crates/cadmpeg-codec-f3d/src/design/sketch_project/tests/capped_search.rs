@@ -61,6 +61,7 @@ fn capped_spatial_profile_search_reports_a_loss() {
                     )
                     .unwrap(),
                 ),
+                fixed: None,
             }
         })
         .collect::<Vec<_>>();

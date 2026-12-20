@@ -159,10 +159,8 @@ fn an_analytic_surface_on_no_face_is_listed_with_its_axis_and_location() {
             of_arena(&messages, "entities"),
             [format!(
                 "the IGES write omits 4 native record(s) of `iges` arena `entities`: \
-                 iges:entity:directory#1, iges:entity:directory#3, iges:entity:directory#5, \
-                 iges:entity:directory#7; {directions}: iges:entity:directory#3, \
-                 iges:entity:directory#5; {location}: iges:entity:directory#1; {surface}: \
-                 iges:entity:directory#7"
+                 {directions}: iges:entity:directory#3, iges:entity:directory#5; {location}: \
+                 iges:entity:directory#1; {surface}: iges:entity:directory#7"
             )],
             "Type {entity_type}"
         );
@@ -266,9 +264,8 @@ fn a_point_only_a_dropped_record_names_is_listed_by_id() {
     assert_eq!(
         of_arena(&messages, "entities"),
         [format!(
-            "the IGES write omits 2 native record(s) of `iges` arena `entities`: \
-             iges:entity:directory#1, iges:entity:directory#3; whose entity the semantic \
-             writer does not encode: iges:entity:directory#3; {WITHHELD_POINT}: \
+            "the IGES write omits 2 native record(s) of `iges` arena `entities`: whose entity \
+             the semantic writer does not encode: iges:entity:directory#3; {WITHHELD_POINT}: \
              iges:entity:directory#1"
         )]
     );
@@ -298,9 +295,9 @@ fn the_cards_of_an_empty_output_are_listed_by_id() {
     };
     let list = |ids: &BTreeSet<String>| ids.iter().cloned().collect::<Vec<_>>().join(", ");
     let start = cards(&["start"]);
-    let entry = cards(&["directory", "parameter"]);
-    assert_eq!(entry.len(), 3);
-    let all = start.union(&entry).cloned().collect::<BTreeSet<_>>();
+    // The entity record locates its Directory Entry and Parameter Data cards,
+    // so the arena holds no record of them.
+    assert!(cards(&["directory", "parameter"]).is_empty());
     let messages = losses
         .into_iter()
         .filter(|(code, _)| code == "export/native.records-omitted")
@@ -309,13 +306,10 @@ fn the_cards_of_an_empty_output_are_listed_by_id() {
     assert_eq!(
         of_arena(&messages, "cards"),
         [format!(
-            "the IGES write omits {} native record(s) of `iges` arena `cards`: {}; that are \
-             Start section cards, whose text the semantic writer replaces with its own: {}; \
-             {WITHHELD_CURVE}: {}",
-            all.len(),
-            list(&all),
+            "the IGES write omits {} native record(s) of `iges` arena `cards` that are \
+             Start section cards, whose text the semantic writer replaces with its own: {}",
+            start.len(),
             list(&start),
-            list(&entry)
         )]
     );
 }

@@ -34,6 +34,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeLength, NonZeroLength, NonZeroReal, PositiveLength, PositiveReal,
 };
@@ -1086,8 +1087,9 @@ fn homogeneous_curve_boundary_matches(
     Ok(Some(true))
 }
 
-pub(super) fn surface_boundary_is_closed(
+pub(crate) fn surface_boundary_is_closed(
     ctx: &DecodeContext<'_>,
+    admission: cadmpeg_ir::eval::admission::EvaluationAdmission<'_, '_>,
     surface: &NurbsSurface,
     fixed_axis: SurfaceParameterAxis,
     fixed_range: [f64; 2],
@@ -1095,12 +1097,12 @@ pub(super) fn surface_boundary_is_closed(
     resolution: f64,
 ) -> Result<Option<bool>, CodecError> {
     let Some(first) =
-        cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed_range[0])?
+        cadmpeg_ir::eval::nurbs_surface_isocurve(admission, surface, fixed_axis, fixed_range[0])?
     else {
         return Ok(None);
     };
     let Some(second) =
-        cadmpeg_ir::eval::nurbs_surface_isocurve(ctx, surface, fixed_axis, fixed_range[1])?
+        cadmpeg_ir::eval::nurbs_surface_isocurve(admission, surface, fixed_axis, fixed_range[1])?
     else {
         return Ok(None);
     };
@@ -1316,6 +1318,505 @@ fn indicator_orientation(
     }
 }
 
+const TYPE128_PARALLEL_THRESHOLD: usize = 64;
+const TYPE128_CHUNK: usize = 16;
+
+struct StagedType128 {
+    sequence: u32,
+    surface_id: SurfaceId,
+    surface: Surface,
+    procedural: ProceduralSurface,
+}
+
+fn stage_type128_entry(
+    entry: &DirectoryEntry,
+    entries: &BTreeMap<u32, &DirectoryEntry>,
+    records: &BTreeMap<u32, &ParameterRecord>,
+    global: &ProjectedGlobal,
+    ctx: &DecodeContext<'_>,
+) -> Result<(Vec<LossNote>, Option<StagedType128>), CodecError> {
+    let mut losses = Vec::new();
+    let factor = global.length_factor_mm();
+    let Some(record) = records.get(&entry.sequence).copied() else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("Parameter Data record is missing"),
+        );
+        return Ok((losses, None));
+    };
+    let indices = [record.integer(1), record.integer(2)];
+    let degrees = [record.integer(3), record.integer(4)];
+    let [Some(raw_k1), Some(raw_k2)] = indices else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface upper indices K1 or K2 are invalid"),
+        );
+        return Ok((losses, None));
+    };
+    let [Some(k1), Some(k2)] = [raw_k1, raw_k2].map(|value| usize::try_from(value).ok()) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface upper indices K1 or K2 are invalid"),
+        );
+        return Ok((losses, None));
+    };
+    let [Some(u_degree), Some(v_degree)] =
+        degrees.map(|value| value.and_then(|v| u32::try_from(v).ok()))
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface degrees M1 or M2 are invalid"),
+        );
+        return Ok((losses, None));
+    };
+    let [u_degree_usize, v_degree_usize] =
+        [u_degree, v_degree].map(cadmpeg_core::decode::index_from_u32);
+    if k1 < u_degree_usize || k2 < v_degree_usize {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface pole counts are smaller than their degrees plus one"),
+        );
+        return Ok((losses, None));
+    }
+    let flags: [Option<i64>; 5] = std::array::from_fn(|offset| record.integer(5 + offset));
+    if flags.iter().any(|flag| !matches!(flag, Some(0 | 1))) {
+        super::push_attributed_loss(
+            &mut losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("one or more surface flags are not 0 or 1"),
+        );
+    }
+    let (Some(u_count), Some(v_count)) = (k1.checked_add(1), k2.checked_add(1)) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface pole count overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let (Ok(_), Ok(_)) = (u32::try_from(u_count), u32::try_from(v_count)) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Undecoded,
+            format_args!("surface pole dimensions exceed u32"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(pole_count) = u_count.checked_mul(v_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface pole grid size overflows"),
+        );
+        return Ok((losses, None));
+    };
+    if pole_count > MAX_SURFACE_POLES {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Undecoded,
+            format_args!("surface pole count exceeds {MAX_SURFACE_POLES}"),
+        );
+        return Ok((losses, None));
+    }
+    let Some(u_knot_count) = u_count
+        .checked_add(u_degree_usize)
+        .and_then(|value| value.checked_add(1))
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("u-knot count overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(v_knot_count) = v_count
+        .checked_add(v_degree_usize)
+        .and_then(|value| value.checked_add(1))
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("v-knot count overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let u_knot_start = 10_usize;
+    let Some(v_knot_start) = u_knot_start.checked_add(u_knot_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("v-knot offset overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(weight_start) = v_knot_start.checked_add(v_knot_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface weight offset overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(pole_start) = weight_start.checked_add(pole_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface pole offset overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(pole_value_count) = pole_count.checked_mul(3) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface pole value count overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(range_start) = pole_start.checked_add(pole_value_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface parameter-range offset overflows"),
+        );
+        return Ok((losses, None));
+    };
+    let collect_numbers = |start: usize, count: usize| -> Option<Vec<FiniteReal>> {
+        let end = start.checked_add(count)?;
+        (start..end)
+            .map(|index| record.number(index).and_then(FiniteReal::new))
+            .collect()
+    };
+    let Some(finite_u_knots) = collect_numbers(u_knot_start, u_knot_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("u-knot vector is truncated or non-finite"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(finite_v_knots) = collect_numbers(v_knot_start, v_knot_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("v-knot vector is truncated or non-finite"),
+        );
+        return Ok((losses, None));
+    };
+    let u_domain = [finite_u_knots[u_degree_usize], finite_u_knots[u_count]];
+    let v_domain = [finite_v_knots[v_degree_usize], finite_v_knots[v_count]];
+    let raw_u_knots = finite_u_knots.into_iter().map(FiniteReal::get).collect();
+    let raw_v_knots = finite_v_knots.into_iter().map(FiniteReal::get).collect();
+    let (Ok(u_knots), Ok(v_knots)) = (KnotVector::new(raw_u_knots), KnotVector::new(raw_v_knots))
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface knot vector is decreasing"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(native_weights) = collect_numbers(weight_start, pole_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface weight vector is truncated or non-finite"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(native_weights) = native_weights
+        .into_iter()
+        .map(|weight| PositiveReal::try_from(weight).ok())
+        .collect::<Option<Vec<_>>>()
+    else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface weights are not strictly positive"),
+        );
+        return Ok((losses, None));
+    };
+    let precision = global.real_precision();
+    let uncertainty = |index: usize, value: f64| record.number_uncertainty(index, value, precision);
+    let equal_within_significance =
+        |left_index: usize, left: f64, right_index: usize, right: f64| {
+            (left - right).abs() <= uncertainty(left_index, left) + uncertainty(right_index, right)
+        };
+    let equal_weights = native_weights.first().is_some_and(|first| {
+        native_weights.iter().enumerate().all(|(offset, weight)| {
+            equal_within_significance(
+                weight_start,
+                first.get(),
+                weight_start + offset,
+                weight.get(),
+            )
+        })
+    });
+    let declared_polynomial = flags[2] == Some(1);
+    if declared_polynomial && !equal_weights {
+        super::push_attributed_loss(
+            &mut losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("polynomial surface has unequal weights"),
+        );
+    }
+    if !declared_polynomial && equal_weights {
+        super::push_attributed_loss(
+            &mut losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("rational surface has equal weights but PROP3 declares rational"),
+        );
+    }
+    let polynomial = native_weights.first().is_some_and(|first| {
+        native_weights
+            .iter()
+            .all(|weight| weight.get() == first.get())
+    });
+    let Some(native_poles) = collect_numbers(pole_start, pole_value_count) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface poles are truncated or non-finite"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(ranges) = collect_numbers(range_start, 4) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("surface parameter ranges are missing"),
+        );
+        return Ok((losses, None));
+    };
+    let clamp_range = |start_index: usize,
+                       values: [FiniteReal; 2],
+                       domain: [FiniteReal; 2]|
+     -> Option<IncreasingParameterInterval> {
+        let mut clamped = values;
+        for (offset, bound) in clamped.iter_mut().enumerate() {
+            let uncertainty =
+                record.number_uncertainty(start_index + offset, bound.get(), precision);
+            if bound.get() < domain[0].get()
+                && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
+                    .contains(domain[0].get())
+            {
+                *bound = domain[0];
+            } else if bound.get() > domain[1].get()
+                && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
+                    .contains(domain[1].get())
+            {
+                *bound = domain[1];
+            }
+        }
+        IncreasingParameterInterval::between(clamped[0], clamped[1])
+            .filter(|_| clamped[0].get() >= domain[0].get() && clamped[1].get() <= domain[1].get())
+    };
+    let Some(u_range) = clamp_range(range_start, [ranges[0], ranges[1]], u_domain) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("u parameter range is empty or lies outside its knot domain"),
+        );
+        return Ok((losses, None));
+    };
+    let Some(v_range) = clamp_range(range_start + 2, [ranges[2], ranges[3]], v_domain) else {
+        super::push_geometry_loss(
+            &mut losses,
+            entry,
+            Cause::Unreadable,
+            format_args!("v parameter range is empty or lies outside its knot domain"),
+        );
+        return Ok((losses, None));
+    };
+    let transform = match resolve_transform(
+        entry.transform,
+        entries,
+        records,
+        factor,
+        global.real_precision(),
+        &mut BTreeSet::new(),
+        ctx,
+    ) {
+        Ok(transform) => transform,
+        Err(error) => {
+            let message = error.non_resource()?;
+            super::push_geometry_loss_needing(
+                &mut losses,
+                entry,
+                message.needs(),
+                message.cause(),
+                format_args!("{message}"),
+            );
+            return Ok((losses, None));
+        }
+    };
+    let mut control_points = Vec::new();
+    let mut weights = if polynomial { None } else { Some(Vec::new()) };
+    for u in 0..u_count {
+        for v in 0..v_count {
+            let native_index = v * u_count + u;
+            let point = &native_poles[native_index * 3..native_index * 3 + 3];
+            control_points.push(
+                transform
+                    .apply_point(Point3::new(
+                        point[0].get() * factor,
+                        point[1].get() * factor,
+                        point[2].get() * factor,
+                    ))
+                    .ok_or_else(|| {
+                        CodecError::malformed("placement produces a non-finite surface pole")
+                    })?,
+            );
+            if let Some(weights) = &mut weights {
+                weights.push(NonZeroReal::from(native_weights[native_index]));
+            }
+        }
+    }
+    let mut pole_rows = Vec::new();
+    for points in control_points.chunks(v_count) {
+        let row = points.to_vec();
+        pole_rows.push(row);
+    }
+    let weight_rows = if let Some(values) = weights {
+        let mut rows = Vec::new();
+        for values in values.chunks(v_count) {
+            let row = values.to_vec();
+            rows.push(row);
+        }
+        Some(rows)
+    } else {
+        None
+    };
+    let paired = pair_admitted_surface_poles(pole_rows, weight_rows);
+    let construction = paired.and_then(|poles| {
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(u_degree, u_knots, flags[3] == Some(1)),
+            NurbsSurfaceAxis::new(v_degree, v_knots, flags[4] == Some(1)),
+            poles,
+            false,
+        )
+    });
+    let surface = match construction {
+        Ok(nurbs) => nurbs,
+        Err(error) => {
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Undecoded,
+                format_args!("spline surface cardinalities are inconsistent: {error}"),
+            );
+            return Ok((losses, None));
+        }
+    };
+    for (declared, fixed_axis, fixed_range, varying_range, direction) in [
+        (
+            flags[0] == Some(1),
+            SurfaceParameterAxis::U,
+            u_range.endpoints(),
+            v_range.endpoints(),
+            "U",
+        ),
+        (
+            flags[1] == Some(1),
+            SurfaceParameterAxis::V,
+            v_range.endpoints(),
+            u_range.endpoints(),
+            "V",
+        ),
+    ] {
+        let Some(actual) = surface_boundary_is_closed(
+            ctx,
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
+            &surface,
+            fixed_axis,
+            fixed_range,
+            varying_range,
+            global.minimum_resolution_mm(),
+        )?
+        else {
+            super::push_attributed_loss(
+            &mut losses,
+            entry,
+            crate::loss::IgesLossCode::SplineClaimRecovered,
+            format_args!("{direction}-closed surface consistency claim could not be checked; retained the serialized carrier"),
+        );
+            continue;
+        };
+        if actual != declared {
+            super::push_attributed_loss(
+                &mut losses,
+                entry,
+                crate::loss::IgesLossCode::SplineClaimRecovered,
+                format_args!("{direction}-closed surface flag disagrees with boundary curves"),
+            );
+        }
+    }
+    let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
+
+    ctx.charge_entities(1, "iges_geometry_surfaces")?;
+    let surface = Surface {
+        id: surface_id.clone(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+        source_object: Some(source_object(entry)?),
+    };
+    let [u_lower, u_upper] = u_range.finite_endpoints();
+    let [v_lower, v_upper] = v_range.finite_endpoints();
+
+    ctx.charge_entities(1, "iges_geometry_surfaces")?;
+    let procedural = ProceduralSurface::new(
+        crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
+        ProceduralSurfaceDefinition::Exact(
+            cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::from_intervals(
+                u_range, v_range,
+            ),
+        ),
+        Some(RecordBounds::from_finite([
+            u_lower, u_upper, v_lower, v_upper,
+        ])),
+    );
+    Ok((
+        losses,
+        Some(StagedType128 {
+            sequence: entry.sequence,
+            surface_id,
+            surface,
+            procedural,
+        }),
+    ))
+}
+
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -1328,16 +1829,19 @@ pub(super) fn project(
     let mut procedural_admission =
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
 
-    let composite_index = CompositeIndex::from_ir(ir);
+    // Only ruled, revolved and tabulated surfaces read their curves through
+    // the index.
+    let composite_index = if directory
+        .iter()
+        .any(|entry| matches!(entry.entity_type, 118 | 120 | 122))
+    {
+        CompositeIndex::from_ir(ir)
+    } else {
+        CompositeIndex::default()
+    };
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
@@ -2679,489 +3183,44 @@ pub(super) fn project(
         decoded.insert(entry.sequence);
     }
 
-    for entry in directory
+    let type128_entries: Vec<&DirectoryEntry> = directory
         .iter()
         .filter(|entry| entry.entity_type == 128 && (0..=9).contains(&entry.form))
-    {
-        let factor = global.length_factor_mm();
-        let Some(record) = records.get(&entry.sequence).copied() else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("Parameter Data record is missing"),
-            );
-            continue;
+        .collect();
+    let mut commit_type128 =
+        |entry_losses: Vec<LossNote>, staged: Option<StagedType128>| -> Result<(), CodecError> {
+            losses.extend(entry_losses);
+            if let Some(staged) = staged {
+                sequences.record_surface(&staged.surface_id, staged.sequence);
+                ir.geometry.surfaces.push(staged.surface);
+                let _attached = procedural_admission.add_surface(
+                    &mut ir.geometry,
+                    &staged.surface_id,
+                    staged.procedural,
+                )?;
+                decoded.insert(staged.sequence);
+            }
+            Ok(())
         };
-        let indices = [record.integer(1), record.integer(2)];
-        let degrees = [record.integer(3), record.integer(4)];
-        let [Some(raw_k1), Some(raw_k2)] = indices else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface upper indices K1 or K2 are invalid"),
-            );
-            continue;
-        };
-        let [Some(k1), Some(k2)] = [raw_k1, raw_k2].map(|value| usize::try_from(value).ok()) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface upper indices K1 or K2 are invalid"),
-            );
-            continue;
-        };
-        let [Some(u_degree), Some(v_degree)] =
-            degrees.map(|value| value.and_then(|v| u32::try_from(v).ok()))
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface degrees M1 or M2 are invalid"),
-            );
-            continue;
-        };
-        let [u_degree_usize, v_degree_usize] =
-            [u_degree, v_degree].map(cadmpeg_core::decode::index_from_u32);
-        if k1 < u_degree_usize || k2 < v_degree_usize {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface pole counts are smaller than their degrees plus one"),
-            );
-            continue;
+    if type128_entries.len() < TYPE128_PARALLEL_THRESHOLD {
+        for entry in type128_entries {
+            let (entry_losses, staged) =
+                stage_type128_entry(entry, &entries, &records, global, ctx)?;
+            commit_type128(entry_losses, staged)?;
         }
-        let flags: [Option<i64>; 5] = std::array::from_fn(|offset| record.integer(5 + offset));
-        if flags.iter().any(|flag| !matches!(flag, Some(0 | 1))) {
-            super::push_attributed_loss(
-                &mut losses,
-                entry,
-                crate::loss::IgesLossCode::SplineClaimRecovered,
-                format_args!("one or more surface flags are not 0 or 1"),
-            );
-        }
-        let (Some(u_count), Some(v_count)) = (k1.checked_add(1), k2.checked_add(1)) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface pole count overflows"),
-            );
-            continue;
-        };
-        let (Ok(_), Ok(_)) = (u32::try_from(u_count), u32::try_from(v_count)) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("surface pole dimensions exceed u32"),
-            );
-            continue;
-        };
-        let Some(pole_count) = u_count.checked_mul(v_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface pole grid size overflows"),
-            );
-            continue;
-        };
-        if pole_count > MAX_SURFACE_POLES {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Undecoded,
-                format_args!("surface pole count exceeds {MAX_SURFACE_POLES}"),
-            );
-            continue;
-        }
-        let Some(u_knot_count) = u_count
-            .checked_add(u_degree_usize)
-            .and_then(|value| value.checked_add(1))
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("u-knot count overflows"),
-            );
-            continue;
-        };
-        let Some(v_knot_count) = v_count
-            .checked_add(v_degree_usize)
-            .and_then(|value| value.checked_add(1))
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("v-knot count overflows"),
-            );
-            continue;
-        };
-        let u_knot_start = 10_usize;
-        let Some(v_knot_start) = u_knot_start.checked_add(u_knot_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("v-knot offset overflows"),
-            );
-            continue;
-        };
-        let Some(weight_start) = v_knot_start.checked_add(v_knot_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface weight offset overflows"),
-            );
-            continue;
-        };
-        let Some(pole_start) = weight_start.checked_add(pole_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface pole offset overflows"),
-            );
-            continue;
-        };
-        let Some(pole_value_count) = pole_count.checked_mul(3) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface pole value count overflows"),
-            );
-            continue;
-        };
-        let Some(range_start) = pole_start.checked_add(pole_value_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface parameter-range offset overflows"),
-            );
-            continue;
-        };
-        let collect_numbers = |start: usize, count: usize| -> Option<Vec<FiniteReal>> {
-            let end = start.checked_add(count)?;
-            (start..end)
-                .map(|index| record.number(index).and_then(FiniteReal::new))
-                .collect()
-        };
-        let Some(finite_u_knots) = collect_numbers(u_knot_start, u_knot_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("u-knot vector is truncated or non-finite"),
-            );
-            continue;
-        };
-        let Some(finite_v_knots) = collect_numbers(v_knot_start, v_knot_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("v-knot vector is truncated or non-finite"),
-            );
-            continue;
-        };
-        let u_domain = [finite_u_knots[u_degree_usize], finite_u_knots[u_count]];
-        let v_domain = [finite_v_knots[v_degree_usize], finite_v_knots[v_count]];
-        let raw_u_knots = finite_u_knots.into_iter().map(FiniteReal::get).collect();
-        let raw_v_knots = finite_v_knots.into_iter().map(FiniteReal::get).collect();
-        let (Ok(u_knots), Ok(v_knots)) =
-            (KnotVector::new(raw_u_knots), KnotVector::new(raw_v_knots))
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface knot vector is decreasing"),
-            );
-            continue;
-        };
-        let Some(native_weights) = collect_numbers(weight_start, pole_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface weight vector is truncated or non-finite"),
-            );
-            continue;
-        };
-        let Some(native_weights) = native_weights
-            .into_iter()
-            .map(|weight| PositiveReal::try_from(weight).ok())
-            .collect::<Option<Vec<_>>>()
-        else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface weights are not strictly positive"),
-            );
-            continue;
-        };
-        let precision = global.real_precision();
-        let uncertainty =
-            |index: usize, value: f64| record.number_uncertainty(index, value, precision);
-        let equal_within_significance =
-            |left_index: usize, left: f64, right_index: usize, right: f64| {
-                (left - right).abs()
-                    <= uncertainty(left_index, left) + uncertainty(right_index, right)
-            };
-        let equal_weights = native_weights.first().is_some_and(|first| {
-            native_weights.iter().enumerate().all(|(offset, weight)| {
-                equal_within_significance(
-                    weight_start,
-                    first.get(),
-                    weight_start + offset,
-                    weight.get(),
-                )
-            })
-        });
-        let declared_polynomial = flags[2] == Some(1);
-        if declared_polynomial && !equal_weights {
-            super::push_attributed_loss(
-                &mut losses,
-                entry,
-                crate::loss::IgesLossCode::SplineClaimRecovered,
-                format_args!("polynomial surface has unequal weights"),
-            );
-        }
-        if !declared_polynomial && equal_weights {
-            super::push_attributed_loss(
-                &mut losses,
-                entry,
-                crate::loss::IgesLossCode::SplineClaimRecovered,
-                format_args!("rational surface has equal weights but PROP3 declares rational"),
-            );
-        }
-        let polynomial = native_weights.first().is_some_and(|first| {
-            native_weights
+    } else {
+        let chunks: Vec<&[&DirectoryEntry]> = type128_entries.chunks(TYPE128_CHUNK).collect();
+        let results = ctx.map_ordered(&chunks, |ctx, chunk| {
+            chunk
                 .iter()
-                .all(|weight| weight.get() == first.get())
+                .map(|entry| stage_type128_entry(entry, &entries, &records, global, ctx))
+                .collect::<Result<Vec<_>, CodecError>>()
         });
-        let Some(native_poles) = collect_numbers(pole_start, pole_value_count) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface poles are truncated or non-finite"),
-            );
-            continue;
-        };
-        let Some(ranges) = collect_numbers(range_start, 4) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("surface parameter ranges are missing"),
-            );
-            continue;
-        };
-        let clamp_range = |start_index: usize,
-                           values: [FiniteReal; 2],
-                           domain: [FiniteReal; 2]|
-         -> Option<IncreasingParameterInterval> {
-            let mut clamped = values;
-            for (offset, bound) in clamped.iter_mut().enumerate() {
-                let uncertainty =
-                    record.number_uncertainty(start_index + offset, bound.get(), precision);
-                if bound.get() < domain[0].get()
-                    && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
-                        .contains(domain[0].get())
-                {
-                    *bound = domain[0];
-                } else if bound.get() > domain[1].get()
-                    && super::geometry::DeclaredInterval::around(bound.get(), uncertainty)
-                        .contains(domain[1].get())
-                {
-                    *bound = domain[1];
-                }
-            }
-            IncreasingParameterInterval::between(clamped[0], clamped[1]).filter(|_| {
-                clamped[0].get() >= domain[0].get() && clamped[1].get() <= domain[1].get()
-            })
-        };
-        let Some(u_range) = clamp_range(range_start, [ranges[0], ranges[1]], u_domain) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("u parameter range is empty or lies outside its knot domain"),
-            );
-            continue;
-        };
-        let Some(v_range) = clamp_range(range_start + 2, [ranges[2], ranges[3]], v_domain) else {
-            super::push_geometry_loss(
-                &mut losses,
-                entry,
-                Cause::Unreadable,
-                format_args!("v parameter range is empty or lies outside its knot domain"),
-            );
-            continue;
-        };
-        let transform = match resolve_transform(
-            entry.transform,
-            &entries,
-            &records,
-            factor,
-            global.real_precision(),
-            &mut BTreeSet::new(),
-            ctx,
-        ) {
-            Ok(transform) => transform,
-            Err(error) => {
-                let message = error.non_resource()?;
-                super::push_geometry_loss_needing(
-                    &mut losses,
-                    entry,
-                    message.needs(),
-                    message.cause(),
-                    format_args!("{message}"),
-                );
-                continue;
-            }
-        };
-        let mut control_points = Vec::new();
-        let mut weights = if polynomial { None } else { Some(Vec::new()) };
-        for u in 0..u_count {
-            for v in 0..v_count {
-                let native_index = v * u_count + u;
-                let point = &native_poles[native_index * 3..native_index * 3 + 3];
-                control_points.push(
-                    transform
-                        .apply_point(Point3::new(
-                            point[0].get() * factor,
-                            point[1].get() * factor,
-                            point[2].get() * factor,
-                        ))
-                        .ok_or_else(|| {
-                            CodecError::malformed("placement produces a non-finite surface pole")
-                        })?,
-                );
-                if let Some(weights) = &mut weights {
-                    weights.push(NonZeroReal::from(native_weights[native_index]));
-                }
+        for chunk_result in results {
+            for (entry_losses, staged) in chunk_result? {
+                commit_type128(entry_losses, staged)?;
             }
         }
-        let mut pole_rows = Vec::new();
-        for points in control_points.chunks(v_count) {
-            let row = points.to_vec();
-            pole_rows.push(row);
-        }
-        let weight_rows = if let Some(values) = weights {
-            let mut rows = Vec::new();
-            for values in values.chunks(v_count) {
-                let row = values.to_vec();
-                rows.push(row);
-            }
-            Some(rows)
-        } else {
-            None
-        };
-        let paired = pair_admitted_surface_poles(pole_rows, weight_rows);
-        let construction = paired.and_then(|poles| {
-            NurbsSurface::new(
-                NurbsSurfaceAxis::new(u_degree, u_knots, flags[3] == Some(1)),
-                NurbsSurfaceAxis::new(v_degree, v_knots, flags[4] == Some(1)),
-                poles,
-                false,
-            )
-        });
-        let surface = match construction {
-            Ok(nurbs) => nurbs,
-            Err(error) => {
-                super::push_geometry_loss(
-                    &mut losses,
-                    entry,
-                    Cause::Undecoded,
-                    format_args!("spline surface cardinalities are inconsistent: {error}"),
-                );
-                continue;
-            }
-        };
-        for (declared, fixed_axis, fixed_range, varying_range, direction) in [
-            (
-                flags[0] == Some(1),
-                SurfaceParameterAxis::U,
-                u_range.endpoints(),
-                v_range.endpoints(),
-                "U",
-            ),
-            (
-                flags[1] == Some(1),
-                SurfaceParameterAxis::V,
-                v_range.endpoints(),
-                u_range.endpoints(),
-                "V",
-            ),
-        ] {
-            let Some(actual) = surface_boundary_is_closed(
-                ctx,
-                &surface,
-                fixed_axis,
-                fixed_range,
-                varying_range,
-                global.minimum_resolution_mm(),
-            )?
-            else {
-                super::push_attributed_loss(
-                    &mut losses,
-                    entry,
-                    crate::loss::IgesLossCode::SplineClaimRecovered,
-                    format_args!("{direction}-closed surface consistency claim could not be checked; retained the serialized carrier"),
-                );
-                continue;
-            };
-            if actual != declared {
-                super::push_attributed_loss(
-                    &mut losses,
-                    entry,
-                    crate::loss::IgesLossCode::SplineClaimRecovered,
-                    format_args!("{direction}-closed surface flag disagrees with boundary curves"),
-                );
-            }
-        }
-        let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
-        sequences.record_surface(&surface_id, entry.sequence);
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            source_object: Some(source_object(entry)?),
-        });
-        let [u_lower, u_upper] = u_range.finite_endpoints();
-        let [v_lower, v_upper] = v_range.finite_endpoints();
-
-        ctx.charge_entities(1, "iges_geometry_surfaces")?;
-        let _attached = procedural_admission.add_surface(
-            &mut ir.geometry,
-            &surface_id,
-            ProceduralSurface::new(
-                crate::ids::procedural_surface(&crate::ids::Stem::directory(entry.sequence)),
-                ProceduralSurfaceDefinition::Exact(
-                    cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::from_intervals(
-                        u_range, v_range,
-                    ),
-                ),
-                Some(RecordBounds::from_finite([
-                    u_lower, u_upper, v_lower, v_upper,
-                ])),
-            ),
-        )?;
-        decoded.insert(entry.sequence);
     }
 
     // No `ModelIndex` can be hoisted out of this loop: every accepted offset

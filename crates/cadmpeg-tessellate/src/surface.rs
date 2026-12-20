@@ -12,14 +12,13 @@ use cadmpeg_ir::compare::floats_agree;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::{
     analytic_surface_parameters_solved, finite_or_refusal, model_curve_point_by_id,
-    model_surface_partials_by_id, model_surface_point_by_id, nurbs_surface_parameter_near_point,
-    SurfacePartials,
+    nurbs_surface_parameter_near_point, ModelSurfaceEvaluator, SurfacePartials,
 };
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
-use cadmpeg_ir::index::{ModelIndex, StandardIndex};
+use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::face::Refusal;
@@ -52,15 +51,32 @@ const CURVATURE_STEP: f64 = 1e-3;
 /// the parameter is singular at a point.
 const SINGULAR_RATIO: f64 = 1e-9;
 
+pub(crate) struct VertexSample {
+    pub(crate) point: Point3,
+    pub(crate) normal: Option<Vector3>,
+    pub(crate) scales: [f64; 2],
+}
+
+fn rigid_basis(geometry: &SolvedSurfaceGeometry) -> Option<&SolvedSurfaceGeometry> {
+    match geometry {
+        SolvedSurfaceGeometry::Transformed(p) if p.transform().is_proper_rigid() => {
+            rigid_basis(p.basis())
+        }
+        SolvedSurfaceGeometry::Transformed(_) => None,
+        other => Some(other),
+    }
+}
+
 /// The evaluation state shared by one face.
 pub(crate) struct Carrier<'t, 'ir> {
     pub(crate) index: &'t ModelIndex<'ir>,
     pub(crate) work: &'t WorkBudget,
     /// The admission each evaluation of the carrier runs under.
     pub(crate) admission: EvaluationAdmission<'t, 't>,
-    pub(crate) id: &'ir SurfaceId,
+    evaluator: ModelSurfaceEvaluator<'t, 'ir>,
     /// The solved geometry, when the carrier has one.
     solved: Option<&'ir SolvedSurfaceGeometry>,
+    analytic: Option<&'ir SolvedSurfaceGeometry>,
     /// The period of each parameter.
     pub(crate) periods: [Option<f64>; 2],
     /// The parameter domain of the whole carrier, when it is bounded.
@@ -78,9 +94,9 @@ pub(crate) struct Carrier<'t, 'ir> {
     /// The swept directrix of a procedural carrier with no bounded domain.
     sweep: Option<Sweep<'ir>>,
     /// Surface points already evaluated, by the bits of their parameters.
-    points: RefCell<HashMap<[u64; 2], Option<Point3>>>,
+    points: RefCell<HashMap<[u64; 2], Option<Point3>, FastBuildHasher>>,
     /// Surface partials already evaluated, by the bits of their parameters.
-    partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>>>,
+    partials: RefCell<HashMap<[u64; 2], Option<SurfacePartials>, FastBuildHasher>>,
 }
 
 /// The cache key of the parameters `uv`.
@@ -121,6 +137,26 @@ fn resource(limit: impl std::fmt::Debug) -> Refusal {
     ))
 }
 
+/// The parameters of `point` on `geometry` from the closed form of its
+/// analytic basis. A placement evaluates its basis at the same parameters,
+/// and a proper rigid placement keeps distances, so the basis point nearest
+/// the image of `point` under the inverse placement is the image of the
+/// placed point nearest `point`. Another placement gives none.
+fn placed_parameters(geometry: &SolvedSurfaceGeometry, point: Point3) -> Option<Uv> {
+    match geometry {
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            if !placed.transform().is_proper_rigid() {
+                return None;
+            }
+            let inverse = placed.transform().try_inverse_affine().ok()?;
+            placed_parameters(placed.basis(), inverse.apply_point(point)?.get())
+        }
+        other => {
+            analytic_surface_parameters_solved(other, point).map(|uv| [uv.get().u, uv.get().v])
+        }
+    }
+}
+
 /// The solved form of a carrier, looking through placements.
 fn basis(geometry: &SolvedSurfaceGeometry) -> &SolvedSurfaceGeometry {
     match geometry {
@@ -136,9 +172,9 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         admission: EvaluationAdmission<'t, 't>,
         id: &'ir SurfaceId,
     ) -> Result<Self, Refusal> {
-        let surface = index
-            .surfaces(id.as_str(), StandardIndex)
+        let evaluator = ModelSurfaceEvaluator::new(index, id)
             .ok_or_else(|| Refusal::new(format!("the surface {id} is not in the model")))?;
+        let surface = evaluator.surface();
         let solved = surface
             .geometry
             .solved()
@@ -147,8 +183,18 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             index,
             work,
             admission,
-            id,
+            evaluator,
             solved,
+            analytic: solved.and_then(rigid_basis).filter(|g| {
+                matches!(
+                    g,
+                    SolvedSurfaceGeometry::Plane(_)
+                        | SolvedSurfaceGeometry::Cylinder(_)
+                        | SolvedSurfaceGeometry::Cone(_)
+                        | SolvedSurfaceGeometry::Sphere(_)
+                        | SolvedSurfaceGeometry::Torus(_)
+                )
+            }),
             periods: [None, None],
             domain: None,
             size: 1.0,
@@ -156,8 +202,8 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
             apex: None,
             pole_circles: Vec::new(),
             sweep: None,
-            points: RefCell::new(HashMap::new()),
-            partials: RefCell::new(HashMap::new()),
+            points: RefCell::new(HashMap::default()),
+            partials: RefCell::new(HashMap::default()),
         };
         match solved.map(basis) {
             Some(SolvedSurfaceGeometry::Cylinder(cylinder)) => {
@@ -183,7 +229,12 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                 carrier.size = torus.major_radius().get();
                 let (major, minor) = (torus.major_radius().get(), torus.minor_radius().get());
                 if major < minor.abs() {
-                    let pole = (-major / minor).portable_acos();
+                    let cosine = if torus.parameter_frame_reversed() {
+                        major / minor
+                    } else {
+                        -major / minor
+                    };
+                    let pole = cosine.portable_acos();
                     carrier.pole_circles = vec![pole, TAU - pole];
                 }
             }
@@ -302,8 +353,8 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
                     uv
                 };
                 let (Some(first), Some(last)) = (
-                    self.point(at(domain[axis][0]))?,
-                    self.point(at(domain[axis][1]))?,
+                    self.point_uncached(at(domain[axis][0]))?,
+                    self.point_uncached(at(domain[axis][1]))?,
                 ) else {
                     closed = false;
                     break;
@@ -350,33 +401,97 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         moved
     }
 
+    pub(crate) fn axially_symmetric(&self) -> bool {
+        match self.analytic {
+            Some(SolvedSurfaceGeometry::Cone(c)) => floats_agree(c.ratio().get(), 1.0),
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    pub(crate) fn has_singularities(&self) -> bool {
+        match self.analytic {
+            Some(SolvedSurfaceGeometry::Plane(_) | SolvedSurfaceGeometry::Cylinder(_)) => false,
+            Some(SolvedSurfaceGeometry::Torus(t)) => {
+                t.major_radius().get() <= t.minor_radius().get().abs()
+            }
+            _ => true,
+        }
+    }
+
     pub(crate) fn point(&self, uv: Uv) -> Result<Option<Point3>, Refusal> {
+        if self.analytic.is_some() {
+            return self.point_uncached(uv);
+        }
         if let Some(known) = self.points.borrow().get(&bits(uv)) {
             return Ok(*known);
         }
-        let point = finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
-            let [u, v] = self.in_domain(uv);
-            model_surface_point_by_id(admission, self.index, self.id, u, v)
-        }))
-        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
-        .map_err(resource)?;
+        let point = self.point_uncached(uv)?;
         self.points.borrow_mut().insert(bits(uv), point);
         Ok(point)
     }
 
+    pub(crate) fn point_uncached(&self, uv: Uv) -> Result<Option<Point3>, Refusal> {
+        let point = finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
+            let [u, v] = self.in_domain(uv);
+            self.evaluator.point(admission, u, v)
+        }))
+        .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+        .map_err(resource)?;
+        Ok(point)
+    }
+
     pub(crate) fn partials(&self, uv: Uv) -> Result<Option<SurfacePartials>, Refusal> {
-        if let Some(known) = self.partials.borrow().get(&bits(uv)) {
-            return Ok(*known);
+        if self.analytic.is_none() {
+            if let Some(known) = self.partials.borrow().get(&bits(uv)) {
+                return Ok(*known);
+            }
         }
         let partials =
             finite_or_refusal(self.admission.within_work_slice(self.work, |admission| {
                 let [u, v] = self.in_domain(uv);
-                model_surface_partials_by_id(admission, self.index, self.id, u, v)
+                self.evaluator.partials(admission, u, v)
             }))
             .map(|partials| partials.map(SurfacePartials::into_raw))
             .map_err(resource)?;
-        self.partials.borrow_mut().insert(bits(uv), partials);
+        if self.analytic.is_none() {
+            self.partials.borrow_mut().insert(bits(uv), partials);
+            if let Some(p) = partials {
+                self.points
+                    .borrow_mut()
+                    .entry(bits(uv))
+                    .or_insert(Some(p.point));
+            }
+        }
         Ok(partials)
+    }
+
+    pub(crate) fn vertex_sample(
+        &self,
+        uv: Uv,
+        boundary: Option<Point3>,
+    ) -> Result<Option<VertexSample>, Refusal> {
+        if let Some(p) = self.partials(uv)? {
+            let normal = if self.apex.is_some_and(|apex| floats_agree(apex, uv[1])) {
+                None
+            } else {
+                crate::plane::unit(cross(p.du, p.dv))
+            };
+            return Ok(Some(VertexSample {
+                point: boundary.unwrap_or(p.point),
+                normal,
+                scales: crate::refine::scales(p),
+            }));
+        }
+        let point = match boundary {
+            Some(point) => Some(point),
+            None => self.point(uv)?,
+        };
+        Ok(point.map(|point| VertexSample {
+            point,
+            normal: None,
+            scales: [1.0, 1.0],
+        }))
     }
 
     /// The unnormalized surface normal `∂S/∂u × ∂S/∂v` at `uv`.
@@ -399,9 +514,18 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         Ok(length(derivative) <= self.size * SINGULAR_RATIO)
     }
 
+    /// Whether the carrier point at `uv` lies within `MISS_RATIO` of the
+    /// size of `point`.
+    fn lands_on(&self, uv: Uv, point: Point3) -> Result<bool, Refusal> {
+        Ok(self
+            .point(uv)?
+            .is_some_and(|on| distance(on, point) <= MISS_RATIO * self.size))
+    }
+
     /// The parameters of the surface point nearest `point`, from the closed
     /// form of an analytic carrier, the NURBS projection, or a projection
-    /// that starts at `seed`.
+    /// that starts at `seed`. The closed form of a placed carrier stands only
+    /// where the carrier's own point at its parameters lands on `point`.
     pub(crate) fn invert(&self, point: Point3, seed: Option<Uv>) -> Result<Option<Uv>, Refusal> {
         // A projection that starts on a pole cannot leave it.
         let seed = match seed {
@@ -410,9 +534,13 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
         };
         let found = match self.solved {
             Some(SolvedSurfaceGeometry::Nurbs(nurbs)) => self.invert_nurbs(nurbs, point, seed)?,
-            Some(solved) => {
-                analytic_surface_parameters_solved(solved, point).map(|uv| [uv.get().u, uv.get().v])
+            Some(solved @ SolvedSurfaceGeometry::Transformed(_)) => {
+                match placed_parameters(solved, point) {
+                    Some(uv) if self.lands_on(uv, point)? => Some(uv),
+                    _ => None,
+                }
             }
+            Some(solved) => placed_parameters(solved, point),
             None => None,
         };
         match (found, seed) {
@@ -709,7 +837,24 @@ impl<'t, 'ir> Carrier<'t, 'ir> {
     }
 
     fn analytic_curvature(&self, axis: usize, uv: Uv) -> Option<f64> {
-        match self.solved.map(basis) {
+        if axis == 1 && matches!(self.sweep.map(|s| s.motion), Some(Motion::Linear { .. })) {
+            return Some(0.0);
+        }
+        match self.analytic {
+            Some(SolvedSurfaceGeometry::Torus(t)) => {
+                let minor = t.minor_radius().get();
+                if axis == 1 {
+                    return (minor != 0.0).then(|| 1.0 / minor.abs());
+                }
+                let latitude = if t.parameter_frame_reversed() {
+                    std::f64::consts::PI - uv[1]
+                } else {
+                    uv[1]
+                };
+                let cosine = latitude.portable_cos();
+                let r = t.major_radius().get() + minor * cosine;
+                (r != 0.0).then(|| cosine.abs() / r.abs())
+            }
             Some(SolvedSurfaceGeometry::Plane(_)) => Some(0.0),
             Some(SolvedSurfaceGeometry::Sphere(sphere)) => {
                 let radius = sphere.radius().get().abs();

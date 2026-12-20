@@ -13,7 +13,7 @@ fn decode_stream(
     stream: &str,
     scopes: &HashMap<u32, bool>,
 ) -> Vec<super::DesignJointMotion> {
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(bytes);
     super::decode_stream(bytes, stream, &records, scopes, &AsBuiltJoints::default()).0
 }
 
@@ -116,7 +116,7 @@ fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
         ..AsBuiltJoints::default()
     };
     let scopes = HashMap::from([(11, true)]);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let read = |as_built: &AsBuiltJoints<'_>| {
         super::decode_stream(&bytes, "Design/BulkStream.dat", &records, &scopes, as_built).0
     };
@@ -549,7 +549,7 @@ fn only_an_aligned_scope_of_the_stream_without_a_motion_takes_its_kinds_motion()
 fn a_record_of_freedom_entries_that_binds_no_joint_or_scope_is_unbound() {
     let mut bytes = Vec::new();
     motion(&mut bytes, *b"395", 21, 11, &[2]);
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let unbound = |scopes: &HashMap<u32, bool>| {
         super::decode_stream(
             &bytes,
@@ -590,7 +590,7 @@ fn a_partner_of_a_bound_motion_record_is_not_unbound_wherever_it_stands() {
         if !partner_first {
             partner(&mut bytes, 30, 11, 21, names_motion);
         }
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let (motions, unbound) = super::decode_stream(
             &bytes,
             "Design/BulkStream.dat",
@@ -622,7 +622,7 @@ fn a_bare_reference_to_a_bound_motion_record_is_not_a_partner() {
         bytes.extend_from_slice(&[0; 9]);
         freedom(&mut bytes, 2);
         bytes.extend_from_slice(&[0; 8]);
-        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
         let (motions, unbound) = super::decode_stream(
             &bytes,
             "Design/BulkStream.dat",
@@ -933,7 +933,7 @@ fn a_locked_entry_outside_a_stated_suffix_is_not_a_freedom() {
     let (motions, _) = super::decode_stream(
         &bytes,
         "Design/BulkStream.dat",
-        &crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes),
+        &crate::metastream::IndexedRecordOffsets::build(&bytes),
         &HashMap::from([(11, true)]),
         &as_built_scope,
     );
@@ -976,7 +976,7 @@ fn an_as_built_motion_states_no_activation() {
         joints: [10].into(),
         ..AsBuiltJoints::default()
     };
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
     let scopes = HashMap::from([(11, true)]);
     let [motion]: [_; 1] = super::decode_stream(
         &bytes,

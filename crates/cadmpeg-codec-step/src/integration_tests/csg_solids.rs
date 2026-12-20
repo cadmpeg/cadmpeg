@@ -368,7 +368,7 @@ fn a_derived_body_is_annotated_derived() {
     let note = fidelity
         .annotations
         .exactness()
-        .get(&body)
+        .get(body.as_str())
         .expect("an exactness note");
     assert_eq!(note.entity(), cadmpeg_ir::Exactness::Derived);
 }

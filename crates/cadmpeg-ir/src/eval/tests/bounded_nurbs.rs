@@ -178,6 +178,42 @@ fn pcurve_containment_finds_a_point_on_a_linear_pcurve() {
 }
 
 #[test]
+fn pcurve_containment_keeps_the_midpoint_when_the_inverse_span_overflows() {
+    use crate::eval::nurbs_pcurve_contains_point;
+    use crate::math::Point2;
+
+    let width = f64::MIN_POSITIVE / 16.0;
+    let knots = [0.0, 0.0, width, width];
+    let poles = [Point2::new(0.0, 0.0), Point2::new(width, 0.0)];
+    let middle = Point2::new(width / 2.0, 0.0);
+    assert_eq!(
+        nurbs_pcurve_contains_point(1, &knots, &poles, None, middle, 0.0),
+        Some(true)
+    );
+}
+
+#[test]
+fn pcurve_containment_leaves_an_exhausted_search_undecided() {
+    use crate::eval::nurbs_pcurve_contains_point;
+    use crate::math::Point2;
+
+    // The first span sets a speed bound too large to reject the constant tail.
+    let origin = Point2::new(0.0, 0.0);
+    let poles = [Point2::new(1.0e20, 0.0), origin, origin];
+    assert_eq!(
+        nurbs_pcurve_contains_point(
+            1,
+            &[0.0, 0.0, 1.0, 2.0, 2.0],
+            &poles,
+            None,
+            Point2::new(0.0, 1.0),
+            0.0,
+        ),
+        None
+    );
+}
+
+#[test]
 fn nearest_interval_heap_preserves_descending_order() {
     use crate::scalar::FiniteReal;
     let boundaries =
@@ -227,4 +263,71 @@ fn bounded_curve_search_returns_the_session_depth_refusal() {
         ctx.finish_session().unwrap_err().to_string(),
         error.to_string()
     );
+}
+
+#[test]
+fn pcurve_control_box_leaves_the_tolerance_boundary_to_the_search() {
+    use crate::eval::nurbs_pcurve_contains_point;
+    use crate::math::Point2;
+
+    let knots = [0., 0., 1., 1.];
+    let poles = [Point2::new(-1., 0.), Point2::new(1., 0.)];
+    for weights in [None, Some([1e-250; 2]), Some([1e250; 2])] {
+        for (v, found) in [(0.5 - 1e-12, true), (0.5, true), (0.5 + 1e-12, false)] {
+            assert_eq!(
+                nurbs_pcurve_contains_point(
+                    1,
+                    &knots,
+                    &poles,
+                    weights.as_ref().map(<[f64; 2]>::as_slice),
+                    Point2::new(0., v),
+                    0.5
+                ),
+                Some(found)
+            );
+        }
+    }
+    assert_eq!(
+        nurbs_pcurve_contains_point(
+            1,
+            &knots,
+            &poles,
+            Some(&[1e-250, 1e250]),
+            Point2::new(-2., 0.),
+            0.5
+        ),
+        Some(false)
+    );
+}
+
+#[test]
+fn pcurve_control_box_does_not_reject_invalid_or_truncated_curves_as_misses() {
+    use crate::eval::nurbs_pcurve_contains_point;
+    use crate::math::Point2;
+    let outside = |knots: &[f64], poles: &[Point2], weights: Option<&[f64]>| {
+        nurbs_pcurve_contains_point(1, knots, poles, weights, Point2::new(3., 4.), 0.)
+    };
+    let poles = [Point2::new(0., 0.), Point2::new(1., 0.)];
+    let knots = [0., 0., 1., 1.];
+    for bad in [
+        &knots[..3],
+        &[0., 0., 1., 1., 1.],
+        &[0., 1., 0., 1.],
+        &[0., 0., 1., f64::NAN],
+        &[0.; 4],
+    ] {
+        assert_eq!(outside(bad, &poles, None), None);
+    }
+    for w in [-1., 0., f64::NAN, f64::INFINITY] {
+        assert_eq!(outside(&knots, &poles, Some(&[1., w])), None);
+    }
+    assert_eq!(
+        outside(&knots, &[poles[0], Point2::new(f64::NAN, 1.)], None),
+        None
+    );
+    let count = super::super::NURBS_SEARCH_MAX_INTERVALS + 2;
+    let knots: Vec<_> = (0..count + 2)
+        .map(|i| f64::from(u32::try_from(i).unwrap()))
+        .collect();
+    assert_eq!(outside(&knots, &vec![poles[0]; count], None), None);
 }

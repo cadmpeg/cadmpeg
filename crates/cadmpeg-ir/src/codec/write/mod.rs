@@ -20,8 +20,8 @@ use crate::products::{ProductDefinition, RepresentationRef, Storage};
 use crate::report::{
     check::{Finding, ValidationReport},
     export::{
-        CensusBasis, EntityCensus, ExportReport, FidelityResolution, ReplayFidelity,
-        SynthesisCause, SynthesisFidelity, WritePath as ReportWritePath,
+        CensusBasis, EntityCensus, ExportReport, FidelityResolution, LoweringReport,
+        ReplayFidelity, SynthesisCause, SynthesisFidelity, WritePath as ReportWritePath,
     },
     loss::{LossNamespace, LossNote},
     strictness::Strictness,
@@ -29,8 +29,8 @@ use crate::report::{
 };
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{
-    Companions, DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, LimitScope, ResourceLimit,
-    ResourceLimits, Spool,
+    Companions, DecodeArena, DecodeContext, DecodeDemand, DecodeDepth, DecodePolicy, LimitScope,
+    Omitted, ResourceLimit, ResourceLimits, Spool,
 };
 use cadmpeg_core::target::{TargetCatalog, TargetRefusal};
 use cadmpeg_core::text::NonBlankString;
@@ -78,10 +78,41 @@ pub use native::{NativeDisposition, NativeDispositions};
 pub use scene::SceneOptions;
 use target::{DialectFree, TargetDomain, TargetRequest, TargetResolution};
 
+/// How a target encoder handles parametric edits.
+///
+/// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+/// `export:evaluation.stale` for each current state whose status is `Stale`
+/// or `Failed` and whose bodies or poses are not empty. The target writes
+/// that geometry and stores no stale mark. [`EditSupport::UnverifiedHistory`]
+/// and [`EditSupport::VerifiedHistory`] report that loss from `plan_resolved`
+/// when the encoder writes such a state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditSupport {
+    /// Writes evaluated geometry or a scene (`step`, `iges`, `rhino`, `xt`, `usd`).
+    /// Refuses `--set`. Admits `--config` when every exported state is current.
+    /// [`Encoder::plan`] charges `export:evaluation.stale` for a `Stale` or
+    /// `Failed` current state that holds bodies or poses.
+    EvaluatedOnly,
+    /// Writes construction history. Cache-free edit reopen is unverified, so
+    /// `edit` refuses the target. A current-state `export:evaluation.stale`
+    /// loss is one [`EncoderBackend::plan_resolved`] records.
+    UnverifiedHistory,
+    /// Writes construction history with verified cache-free edit reopen, or
+    /// writes neutral CADIR. Admits `--set` and `--config`. A current-state
+    /// `export:evaluation.stale` loss is one [`EncoderBackend::plan_resolved`]
+    /// records.
+    VerifiedHistory,
+}
+
 /// Implementation surface for one output format.
 ///
 /// Backends declare one target domain and receive only a request already
 /// resolved through that domain. Callers use the sealed [`Encoder`] wrapper.
+///
+/// Decoders interpret source records. CADIR states their portable meaning.
+/// Writers lower that meaning to the target. If a writer needs a missing
+/// fact, project it in the decoder or extend CADIR. Do not interpret another
+/// codec's syntax, identifiers, native operations, or options in a writer.
 pub trait EncoderBackend {
     /// Stable output format id, taken from the codec that reads the format.
     const FORMAT: FormatId;
@@ -90,18 +121,30 @@ pub trait EncoderBackend {
     /// write omits".
     const NAME: &'static str;
 
-    /// The decode depth this backend plans from, a hint for the caller.
-    /// [`Encoder::plan`] refuses no document for its scope; a shallower one
-    /// is planned with a note.
-    const REQUEST: DecodeDepth;
+    /// What this backend plans from, the decode the caller requests for it.
+    /// [`Encoder::plan`] refuses no document for its scope; a shallower one,
+    /// or one that omits a product the demand reads, is planned with a note.
+    const DEMAND: DecodeDemand;
 
     /// Whether the writer has a patch or replay path (§3.4, Paths). For such
     /// a writer [`ExportReport::synthesis_cause`] records why a file of a
     /// same-format source was synthesized.
     const REUSES_SOURCE: bool;
 
-    /// Whether the wrapper reports stale current states for this target.
-    const REPORT_STALE_CURRENT: bool = true;
+    /// How this encoder handles parametric edits.
+    ///
+    /// [`EditSupport::EvaluatedOnly`] makes [`Encoder::plan`] charge
+    /// `export:evaluation.stale` for each current state whose status is
+    /// `Stale` or `Failed` and whose bodies or poses are not empty.
+    /// [`EditSupport::UnverifiedHistory`] and [`EditSupport::VerifiedHistory`]
+    /// report that loss from [`EncoderBackend::plan_resolved`] when the
+    /// encoder writes such a state.
+    const EDIT_SUPPORT: EditSupport;
+
+    /// Whether the writer compares a document that its caller states
+    /// unedited ([`EncodeInput::unedited`]) with the digests its decode
+    /// recorded. Where it does not, the caller's decode records no digest.
+    const COMPARES_UNEDITED: bool = true;
 
     /// Whether the writer writes an instance of a definition that the source
     /// deactivates as it writes a suppressed one (§4, §8.1).
@@ -155,8 +198,14 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// namespace only.
     fn targets(&self) -> TargetCatalog;
 
-    /// The decode depth this encoder plans from, [`EncoderBackend::REQUEST`].
-    fn request(&self) -> DecodeDepth;
+    /// What this encoder plans from, [`EncoderBackend::DEMAND`].
+    fn demand(&self) -> DecodeDemand;
+
+    /// [`EncoderBackend::COMPARES_UNEDITED`].
+    fn compares_unedited(&self) -> bool;
+
+    /// [`EncoderBackend::EDIT_SUPPORT`].
+    fn edit_support(&self) -> EditSupport;
 
     /// The definitions whose outputs [`Self::plan`] produces from `ir`, the
     /// root definition's first; `None` keys the output of a document that
@@ -170,7 +219,7 @@ pub trait Encoder: encoder_sealed::Sealed {
     /// Refuses with [`EncodeError::OutputUnnamed`] before planning where
     /// [`EncodeInput::outputs`] names no output the writer produces. Never
     /// refuses on scope. A document that records less depth than
-    /// [`Self::request`] is planned from what it holds, and the report notes
+    /// [`Self::demand`] is planned from what it holds, and the report notes
     /// the shortfall. Charges `export:record.invalid` for each Error of
     /// [`EncodeInput::validation`] that the output carries, then refuses with
     /// [`EncodeError::StrictRejected`] where [`EncodeInput::strictness`]
@@ -187,8 +236,16 @@ impl<E: EncoderBackend> Encoder for E {
         E::TARGET.targets(E::FORMAT)
     }
 
-    fn request(&self) -> DecodeDepth {
-        E::REQUEST
+    fn demand(&self) -> DecodeDemand {
+        E::DEMAND
+    }
+
+    fn compares_unedited(&self) -> bool {
+        E::COMPARES_UNEDITED
+    }
+
+    fn edit_support(&self) -> EditSupport {
+        E::EDIT_SUPPORT
     }
 
     fn output_definitions(&self, ir: &CadIr) -> Vec<Option<ProductDefinitionId>> {
@@ -277,6 +334,7 @@ fn plan_output<E: EncoderBackend>(
         native,
         losses: body_losses,
         mut notes,
+        lowering,
         synthesis_cause,
         written_row,
         annotations,
@@ -409,28 +467,8 @@ fn plan_output<E: EncoderBackend>(
     if E::NAME != CadirEncoder::NAME {
         losses.extend(unhomed_members::<E>(input.ir));
     }
-    if E::REPORT_STALE_CURRENT {
-        use crate::design::evaluation::EvaluationStatus;
-        use crate::design::refs::{Member, Position};
-        let states = input.ir.design.scopes.iter().flat_map(|scope| {
-            scope.current.iter().filter_map(|state| {
-                if state.status == EvaluationStatus::Current
-                    || (state.bodies.is_empty() && state.poses.is_empty())
-                {
-                    return None;
-                }
-                let id = match &state.at {
-                    Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
-                    Position::After(Member::Feature(id)) => id.as_str(),
-                };
-                Some(id.to_owned())
-            })
-        });
-        losses.extend(evaluation_stale(
-            E::NAME,
-            "writes the current geometry of these stale or failed states without a stale mark",
-            states,
-        ));
+    if E::EDIT_SUPPORT == EditSupport::EvaluatedOnly {
+        losses.extend(stale_current_geometry(input.ir, E::NAME));
     }
     losses.extend(coverage.omission_losses(input.ir, E::FORMAT.as_str()));
     losses.extend(native.omission_losses(input.ir, E::NAME));
@@ -448,12 +486,31 @@ fn plan_output<E: EncoderBackend>(
         losses.extend(loss::dropped_source_loss(input.fidelity));
     }
     let recorded = input.ir.scope().depth();
-    if recorded < E::REQUEST {
+    if recorded < E::DEMAND.depth() {
         notes.push(format!(
             "the document records {recorded} depth; the {} writer plans from {}, so it wrote \
                  what the document holds",
             E::FORMAT,
-            E::REQUEST
+            E::DEMAND.depth()
+        ));
+    }
+    let mut unread = Vec::new();
+    for omitted in input.ir.omitted().iter() {
+        match omitted {
+            Omitted::Product(product) if !E::DEMAND.wants(*product) => {
+                losses.push(loss::ExportLossCode::ProductOmitted.note(format!(
+                    "the {} write does not represent `{product}`, which the decode skipped",
+                    E::FORMAT
+                )));
+            }
+            _ => unread.push(omitted.name()),
+        }
+    }
+    if !unread.is_empty() {
+        notes.push(format!(
+            "the document omits {}; the {} writer plans from what it holds",
+            unread.join(", "),
+            E::FORMAT
         ));
     }
     let synthesis_cause = match &write_path {
@@ -493,6 +550,7 @@ fn plan_output<E: EncoderBackend>(
         Some(target) => ExportReport::native(target, census, write_path, losses, notes),
     };
     report.synthesis_cause = synthesis_cause;
+    report.lowering = lowering;
     Ok((report, coverage, payload, annotations))
 }
 
@@ -629,7 +687,9 @@ type PlannedOutputBody = (
 /// written. The report charges `export:record.unheld` for each other record
 /// that no written output holds, or that a written output holds without a
 /// record of another output it names ([`encode_set::Holdings`]), and each
-/// `target.*` loss names the output it charges. The encode refuses where no
+/// `target.*` loss names the output it charges. If any output reports
+/// lowering, the notes identify each written output's rows or state that
+/// it reported none. The encode refuses where no
 /// output can be written, with the first output's refusal, and where the
 /// session runs out (§3.4, Refusals).
 /// Returns the outputs written with the payload and census of each, and the
@@ -659,6 +719,7 @@ fn plan_encode_set<E: EncoderBackend>(
     let mut payloads = Vec::with_capacity(outputs.len());
     let mut unwritten = Vec::new();
     let mut root_annotations = None;
+    let mut unreported = Vec::new();
     for (position, output) in outputs.into_iter().enumerate() {
         let definition = output.definition.as_ref();
         let planned_output =
@@ -678,6 +739,7 @@ fn plan_encode_set<E: EncoderBackend>(
                             fidelity,
                             spool: None,
                             rendering: None,
+                            unedited: false,
                             ..input
                         },
                     )?;
@@ -696,6 +758,22 @@ fn plan_encode_set<E: EncoderBackend>(
         };
         name_target_losses::<E>(&mut report, &output_names[position]);
         let census = report.census.clone();
+        let name = &output_names[position];
+        if let Some(rows) = report.lowering() {
+            // Target names are local to a file. Keep them intact and identify
+            // the file by the ranges it contributes to the merged report.
+            let previous = planned.as_ref().and_then(|(report, _)| report.lowering());
+            let features = previous.map_or(0, |rows| rows.features.len());
+            let boundaries = previous.map_or(0, |rows| rows.freeze_boundaries.len());
+            report.notes.push(format!(
+                "the output {name:?} reports lowering features[{features}..{}] and \
+                 freeze_boundaries[{boundaries}..{}] (zero-based, end excluded)",
+                features + rows.features.len(),
+                boundaries + rows.freeze_boundaries.len(),
+            ));
+        } else {
+            unreported.push(name);
+        }
         match &mut planned {
             None => {
                 let mut report = report;
@@ -716,6 +794,14 @@ fn plan_encode_set<E: EncoderBackend>(
             |(_, error)| error,
         ));
     };
+    if report.lowering.is_some() {
+        for name in unreported {
+            report.notes.push(format!(
+                "the output {name:?} reports no lowering; the merged lowering covers only \
+                 the outputs that report one"
+            ));
+        }
+    }
     report.losses.extend(unwritten_factories(E::NAME, input.ir));
     let mut named = std::collections::BTreeSet::new();
     for (output, error) in &unwritten {
@@ -779,7 +865,7 @@ fn output_note(output: &PlannedOutput, report: &ExportReport) -> String {
 
 /// Adds the report of `output`, an output other than the root's, to
 /// `merged`: its losses and notes, its census where both count on one basis,
-/// and a note naming the output and its write path.
+/// its lowering rows, and a note naming the output and its write path.
 fn merge_output(
     merged: &mut ExportReport,
     output: &PlannedOutput,
@@ -809,7 +895,43 @@ fn merge_output(
     }
     merged.losses.extend(report.losses);
     merged.notes.extend(report.notes);
+    if let Some(rows) = report.lowering {
+        if let Some(kept) = &mut merged.lowering {
+            kept.features.extend(rows.features);
+            kept.freeze_boundaries.extend(rows.freeze_boundaries);
+        } else {
+            merged.lowering = Some(rows);
+        }
+    }
     Ok(())
+}
+
+/// `export:evaluation.stale` naming each current state of `ir` whose status
+/// is `Stale` or `Failed` and that holds bodies or poses, for a `format`
+/// write that writes that geometry without a stale mark.
+#[must_use]
+pub fn stale_current_geometry(ir: &CadIr, format: &str) -> Option<LossNote> {
+    use crate::design::evaluation::EvaluationStatus;
+    use crate::design::refs::{Member, Position};
+    let states = ir.design.scopes.iter().flat_map(|scope| {
+        scope.current.iter().filter_map(|state| {
+            if state.status == EvaluationStatus::Current
+                || (state.bodies.is_empty() && state.poses.is_empty())
+            {
+                return None;
+            }
+            let id = match &state.at {
+                Position::Start(id) | Position::After(Member::Container(id)) => id.as_str(),
+                Position::After(Member::Feature(id)) => id.as_str(),
+            };
+            Some(id.to_owned())
+        })
+    });
+    evaluation_stale(
+        format,
+        "writes the current geometry of these stale or failed states without a stale mark",
+        states,
+    )
 }
 
 /// `export:definition.placed` for a payload that carries bodies and no
@@ -1061,6 +1183,11 @@ static PERMISSIVE: Strictness = Strictness {
 
 /// Borrowed inputs used to plan an export. Build one with
 /// [`EncodeInput::new`] and its `with_` methods.
+///
+/// Use neutral records for cross-format synthesis. A backend can read its
+/// own preserved records for same-format replay, patching, or regeneration.
+/// Treat foreign native data as opaque and ignore foreign `source_settings`
+/// without charging a loss (§3.4).
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct EncodeInput<'a> {
@@ -1100,6 +1227,10 @@ pub struct EncodeInput<'a> {
     /// ([`crate::DecodeResult::rendering`]), which the CADIR writer writes
     /// where it writes that document unchanged. Ignored without a spool.
     pub rendering: Option<&'a Rendering>,
+    /// The caller states that [`Self::ir`] is the document that its decode
+    /// returned with [`Self::fidelity`], unchanged. [`Self::edited`] is then
+    /// false without computing the document's digest.
+    pub unedited: bool,
 }
 
 /// The form a writer gives features whose states the target needs and the
@@ -1132,6 +1263,7 @@ impl<'a> EncodeInput<'a> {
             validation: None,
             spool: None,
             rendering: None,
+            unedited: false,
         }
     }
 
@@ -1203,6 +1335,29 @@ impl<'a> EncodeInput<'a> {
         self.spool = Some(spool);
         self.rendering = rendering;
         self
+    }
+
+    /// States that the document is the one its decode returned with the
+    /// fidelity, unchanged ([`Self::unedited`]).
+    #[must_use]
+    pub const fn unedited(mut self) -> Self {
+        self.unedited = true;
+        self
+    }
+
+    /// Whether the document differs from the one its decode returned
+    /// (§3.1, Rule B): false where the caller states it unedited, true
+    /// without fidelity, and otherwise [`SourceFidelity::edited`].
+    ///
+    /// # Errors
+    ///
+    /// A session ceiling of `ctx` ran out.
+    pub fn edited(&self, ctx: &DecodeContext<'_>) -> Result<bool, CodecError> {
+        if self.unedited {
+            return Ok(false);
+        }
+        self.fidelity
+            .map_or(Ok(true), |fidelity| fidelity.edited(ctx, self.ir))
     }
 }
 
@@ -1347,6 +1502,8 @@ pub struct ExportBody {
     pub losses: Vec<LossNote>,
     /// Free-form notes.
     pub notes: Vec<String>,
+    /// Per-feature lowering outcomes. The wrapper copies this onto the report.
+    pub lowering: Option<LoweringReport>,
     /// Why a writer with a patch or replay path synthesized a file of a
     /// same-format source. The wrapper reports it only for such a writer and
     /// such a file. Where this is `None`, it states the source-dialect
@@ -1383,6 +1540,7 @@ impl ExportBody {
             native,
             losses: Vec::new(),
             notes: Vec::new(),
+            lowering: None,
             synthesis_cause: None,
             written_row: None,
             annotations: None,
@@ -1479,6 +1637,12 @@ impl ExportPlan {
         self.annotations.as_ref()
     }
 
+    /// Moves the annotations of the root output's written document out of
+    /// the plan ([`Self::annotations`]).
+    pub fn take_annotations(&mut self) -> Option<crate::annotations::Annotations> {
+        self.annotations.take()
+    }
+
     /// The error findings of `report` that name something this payload may carry.
     ///
     /// `ir` is the document this plan was built from. Only findings at or above
@@ -1490,15 +1654,22 @@ impl ExportPlan {
     /// namespace, or by their own format's encoder; any other backend reads
     /// no native namespace other than its own format's.
     pub fn carried_errors<'r>(&self, ir: &CadIr, report: &'r ValidationReport) -> Vec<&'r Finding> {
-        let errors: Vec<_> = report
-            .findings
-            .iter()
-            .filter(|finding| finding.severity >= Severity::Error)
-            .collect();
+        let errors = error_findings(report);
         if errors.is_empty() {
             return errors;
         }
         let locator = FindingLocator::new(ir, errors.iter().copied());
+        self.carried_located(&locator, errors)
+    }
+
+    /// The findings of `errors` that this payload carries, located by
+    /// `locator`, which indexes at least their ids
+    /// ([`Self::carried_errors`]).
+    fn carried_located<'r>(
+        &self,
+        locator: &FindingLocator<'_, 'r>,
+        errors: Vec<&'r Finding>,
+    ) -> Vec<&'r Finding> {
         errors
             .into_iter()
             .filter(|finding| {
@@ -1516,8 +1687,12 @@ impl ExportPlan {
     /// record's arena where the finding names one, and naming the rule
     /// otherwise (§3.4, Refusals).
     fn charge_carried_errors(&mut self, ir: &CadIr, report: &ValidationReport) {
-        let carried = self.carried_errors(ir, report);
-        let locator = FindingLocator::new(ir, carried.iter().copied());
+        let errors = error_findings(report);
+        if errors.is_empty() {
+            return;
+        }
+        let locator = FindingLocator::new(ir, errors.iter().copied());
+        let carried = self.carried_located(&locator, errors);
         let notes: Vec<LossNote> = carried
             .iter()
             .map(|finding| {
@@ -1645,9 +1820,9 @@ impl EncoderBackend for CadirEncoder {
     const NAME: &'static str = "CADIR";
     /// The document states its own depth, so a container-only dump is a
     /// faithful CADIR document.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::everything();
     const REUSES_SOURCE: bool = false;
-    const REPORT_STALE_CURRENT: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::VerifiedHistory;
 
     /// CADIR writes the neutral document. Its version identifies the CADIR
     /// schema. The serialized export report uses the `cadir` identity variant,
@@ -1998,7 +2173,7 @@ fn within_the_bounds(
 }
 
 /// The CADIR empty file of `ir` (§3.4): no records, with the document-level
-/// fields of `ir`, its `fragment` flag, scope, source metadata, tolerances
+/// fields of `ir`, its `fragment` flag, scope, omissions, source metadata, tolerances
 /// and up axis.
 fn without_records(ir: &CadIr) -> CadIr {
     let mut empty = CadIr::empty();
@@ -2007,6 +2182,7 @@ fn without_records(ir: &CadIr) -> CadIr {
     empty.tolerances = ir.tolerances;
     empty.up_axis = ir.up_axis;
     empty.set_scope(ir.scope());
+    empty.omitted_mut().clone_from(ir.omitted());
     empty
 }
 
@@ -2155,6 +2331,15 @@ fn drop_records_past_the_bounds(
         ));
     }
     Ok(losses)
+}
+
+/// The findings of `report` at or above [`Severity::Error`], in report order.
+fn error_findings(report: &ValidationReport) -> Vec<&Finding> {
+    report
+        .findings
+        .iter()
+        .filter(|finding| finding.severity >= Severity::Error)
+        .collect()
 }
 
 #[cfg(test)]

@@ -55,6 +55,7 @@ const ROOT_MEMBERS: &[&str] = &[
     "ir_version",
     "fragment",
     "scope",
+    "omitted",
     "source",
     "units",
     "tolerances",
@@ -198,7 +199,7 @@ impl CadIr {
             stop: None,
             refusal: None,
         };
-        let (document, fidelity) = reader.document()?;
+        let (document, fidelity) = crate::ids::sharing_read_text(|| reader.document())?;
         let Reader {
             report, removed, ..
         } = reader;
@@ -1042,6 +1043,9 @@ impl<'r, 'a> Reader<'r, 'a> {
 
         let fragment = self.required(&mut root, "fragment", false);
         let scope = self.required(&mut root, "scope", ContentScope::full());
+        let omitted = self
+            .optional::<cadmpeg_core::decode::Omissions>(&mut root, "omitted")
+            .unwrap_or_default();
         let tolerances = self.required(&mut root, "tolerances", Tolerances::default());
         let up_axis = self.optional::<crate::up_axis::UpAxis>(&mut root, "up_axis");
         let source = self.optional::<super::SourceMeta>(&mut root, "source");
@@ -1083,6 +1087,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         let mut document = CadIr {
             fragment,
             scope,
+            omitted,
             source,
             tolerances,
             up_axis,

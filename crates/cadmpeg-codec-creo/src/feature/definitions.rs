@@ -4314,13 +4314,22 @@ fn section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection
     })
 }
 
-fn positional_section_3d(payload: &[u8], start: usize, end: usize) -> Option<FeatureSection3d> {
-    let (section, name_end) = payload[start..end]
-        .windows(4)
-        .enumerate()
-        .filter(|(_, window)| *window == b"\x07S2D")
-        .find_map(|(relative, _)| {
-            let section = start + relative;
+/// The header of a positional `gsec3d_ptr` record whose section has no
+/// `S2D<N>` name: the length byte, the placeholder name `NONAME`, and its
+/// terminator.
+const NAMELESS_PLACEMENT_HEADER: &[u8] = b"\x07NONAME\0";
+
+pub(crate) fn positional_section_3d(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<FeatureSection3d> {
+    let (section, name_end) = (start..end)
+        .filter(|&offset| {
+            let header = &payload[offset..end];
+            header.starts_with(b"\x07S2D") || header.starts_with(NAMELESS_PLACEMENT_HEADER)
+        })
+        .find_map(|section| {
             let name_end = payload[section + 1..end]
                 .iter()
                 .position(|&byte| byte == 0)?
@@ -6144,11 +6153,60 @@ fn saved_line_entities(
         .filter_map(|next_label| find_bytes(payload, next_label, body_start, end))
         .min()
         .unwrap_or(end);
-        let block = saved_line_block(payload, body_start, body_end, cache);
+        let mut replay_start = body_start;
+        if let Some((line, next)) = named_saved_line(payload, body_start, body_end, cache) {
+            entities.push(FeatureSavedEntity::Line(line));
+            replay_start = next;
+        }
+        let block = saved_line_block(payload, replay_start, body_end, cache);
         entities.extend(block);
         search = body_end;
     }
     entities
+}
+
+/// Reads the named saved line that opens an `entity(line)` body, and the offset
+/// just past its `e3` separator.
+///
+/// The named record ends at the next `entity(` label, so a following named
+/// record never lends it a field. The `id` and `end1` fields precede the close,
+/// and the `f1 f7 <ref> e3` close follows the `end2` scalars.
+fn named_saved_line(
+    payload: &[u8],
+    body_start: usize,
+    body_end: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<(FeatureSavedLine, usize)> {
+    let named_end =
+        find_bytes(payload, b"\xe0\x00entity(", body_start, body_end).unwrap_or(body_end);
+    let (second, after_second) = saved_named_scalars_span::<3>(
+        payload,
+        b"end2",
+        (body_start, named_end),
+        cache,
+        saved_section_scalar,
+    )?;
+    let close = find_bytes(
+        payload,
+        &[0xf1, psb::token::ENTITY_REF],
+        after_second,
+        named_end,
+    )?;
+    let entity_id = saved_entity_id(payload, body_start, close)?;
+    let first = saved_named_scalars::<3>(payload, b"end1", body_start, close, cache)?;
+    let (reference, next) = psb::reference_id(payload, close + 2).ok()?;
+    if next >= named_end || payload.get(next) != Some(&0xe3) {
+        return None;
+    }
+    let line = FeatureSavedLine {
+        entity_id,
+        references: vec![reference],
+        attributes: Vec::new(),
+        endpoints: [first, second],
+        body: payload.get(body_start..next)?.to_vec(),
+        offset: body_start,
+    };
+    Some((line, next + 1))
 }
 
 type SavedScalarReader = fn(&[u8], usize, usize, &scalar::ScalarCache) -> (Option<f64>, usize);
@@ -6166,10 +6224,22 @@ fn saved_named_scalars<const N: usize>(
 fn saved_named_scalars_in<const N: usize>(
     payload: &[u8],
     field: &[u8],
-    (start, end): (usize, usize),
+    span: (usize, usize),
     cache: &scalar::ScalarCache,
     read: SavedScalarReader,
 ) -> Option<[Option<f64>; N]> {
+    saved_named_scalars_span(payload, field, span, cache, read).map(|(values, _)| values)
+}
+
+/// Reads a named saved scalar field and returns the offset just past its last
+/// scalar.
+fn saved_named_scalars_span<const N: usize>(
+    payload: &[u8],
+    field: &[u8],
+    (start, end): (usize, usize),
+    cache: &scalar::ScalarCache,
+    read: SavedScalarReader,
+) -> Option<([Option<f64>; N], usize)> {
     let window = payload.get(start..end)?;
     let label_start = (0..window.len()).find(|&offset| {
         window.get(offset..offset + 2) == Some(&[0xe0, 0x02])
@@ -6205,7 +6275,7 @@ fn saved_named_scalars_in<const N: usize>(
         filled += 1;
         cursor = next;
     }
-    Some(values)
+    Some((values, cursor))
 }
 
 /// One saved-section coordinate repeat step: the value it fills, the slots it
@@ -6926,6 +6996,122 @@ fn parameter_frame_owner(
     }
 }
 
+/// The section-location frame a compact signed rotation states, as the two
+/// in-plane directions, the plane normal, and the origin.
+///
+/// The compact rotation body (spec §3.4) decodes to the first and second
+/// support directions and the origin; the normal is their cross product.
+fn compact_section_location_frame(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+    let supports = scalar::decode_compact_plane_rotation(body, cache)?
+        .ok()?
+        .get();
+    let u_axis = [supports[0], supports[1], supports[2]];
+    let v_axis = [supports[6], supports[7], supports[8]];
+    let normal = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(u_axis).cross(cadmpeg_ir::math::Vector3::from(v_axis)),
+    );
+    cadmpeg_ir::units::FiniteVector::new([
+        u_axis[0],
+        u_axis[1],
+        u_axis[2],
+        v_axis[0],
+        v_axis[1],
+        v_axis[2],
+        normal[0],
+        normal[1],
+        normal[2],
+        supports[9],
+        supports[10],
+        supports[11],
+    ])
+}
+
+/// The frame a section-location `local_sys` body states: the compact identity
+/// frame, a full local-system slot run, or a compact signed rotation with an
+/// origin.
+fn section_location_values(
+    body: &[u8],
+    cache: &scalar::ScalarCache,
+) -> Option<cadmpeg_ir::units::FiniteVector<12>> {
+    if scalar::decode_compact_plane_rotation(body, cache)
+        .and_then(Result::ok)
+        .is_some_and(|frame| {
+            frame.get() == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+        })
+    {
+        return cadmpeg_ir::units::FiniteVector::new([
+            1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+        ]);
+    }
+    scalar::decode_feature_local_system_slots(body, cache)
+        .or_else(|| compact_section_location_frame(body, cache))
+}
+
+/// The section-location frame of a positional definition stored without the
+/// `local_sys` label.
+///
+/// That frame is the compact rotation body between an `f7` class reference
+/// and the `e1 e3 e1 e3` close that follows the placement fields, the same
+/// body the labelled `local_sys` field stores. The search starts at the
+/// `NONAME` placement header or, when the definition has no `07 S2D` header,
+/// at an `e3 S2D<digits> 00` definition boundary. The frame is read only when
+/// exactly one such class reference and body, whose bytes decode completely
+/// as a compact rotation with an origin, lies between that start and the end
+/// of the definition.
+pub(crate) fn unlabelled_section_location_frame(
+    payload: &[u8],
+    start: usize,
+    end: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<FeatureParameterFrame> {
+    const CLOSE: &[u8] = b"\xe1\xe3\xe1\xe3";
+    const BODY_WINDOW: usize = 48;
+    let header = find_bytes(payload, NAMELESS_PLACEMENT_HEADER, start, end).or_else(|| {
+        find_bytes(payload, b"\x07S2D", start, end)
+            .is_none()
+            .then_some(())?;
+        let body = payload.get(start..end)?;
+        let name = body.strip_prefix(b"\xe3S2D")?;
+        let length = name.iter().position(|byte| *byte == 0)?;
+        (length > 0 && name.get(..length)?.iter().all(u8::is_ascii_digit)).then_some(start)
+    })?;
+    let mut found = Vec::new();
+    for close in cadmpeg_core::bytes::find_iter(&payload[header..end], CLOSE) {
+        let close = header + close;
+        for class_offset in close.checked_sub(BODY_WINDOW).unwrap_or(header).max(header)..close {
+            if class_offset < header || payload[class_offset] != psb::token::ENTITY_REF {
+                continue;
+            }
+            let Ok((_, body_start)) = psb::reference_id(payload, class_offset + 1) else {
+                continue;
+            };
+            if body_start >= close {
+                continue;
+            }
+            let body = &payload[body_start..close];
+            if scalar::decode_compact_plane_rotation(body, cache)
+                .and_then(Result::ok)
+                .is_some()
+            {
+                found.push((class_offset, body));
+            }
+        }
+    }
+    let [(class_offset, body)] = found.as_slice() else {
+        return None;
+    };
+    Some(FeatureParameterFrame {
+        kind: FeatureParameterFrameKind::LocalSystem,
+        owner: FeatureParameterFrameOwner::SectionLocation,
+        decoded_values: section_location_values(body, cache),
+        body: body.to_vec(),
+        offset: *class_offset,
+    })
+}
+
 fn definitions_in_ranges(
     payload: &[u8],
     starts: &[DefinitionStart],
@@ -6987,15 +7173,8 @@ fn definitions_in_ranges(
                 let owner = parameter_frame_owner(payload, field_offset, body_end);
                 let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
                     && owner == FeatureParameterFrameOwner::SectionLocation
-                    && scalar::decode_compact_plane_rotation(&body, &cache)
-                        .and_then(Result::ok)
-                        .is_some_and(|frame| {
-                            frame.get()
-                                == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
-                        }) {
-                    cadmpeg_ir::units::FiniteVector::new([
-                        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
-                    ])
+                {
+                    section_location_values(&body, &cache)
                 } else {
                     scalar::decode_feature_local_system_slots(&body, &cache)
                 };
@@ -7008,6 +7187,15 @@ fn definitions_in_ranges(
                 });
                 from = body_start;
             }
+        }
+        if positional
+            && !parameter_frames
+                .iter()
+                .any(|frame| frame.owner == FeatureParameterFrameOwner::SectionLocation)
+        {
+            parameter_frames.extend(unlabelled_section_location_frame(
+                payload, start, end, &cache,
+            ));
         }
         parameter_frames
             .as_mut_slice()

@@ -57,7 +57,8 @@ fn with_carrier<R>(
     let Framing::Framed(framed) = frame_chain(&ctx, window, header.width).expect("frame") else {
         panic!("the chain frames");
     };
-    let Prepared::Ready(chain) = prepare(&ctx, &framed, window, header.width).expect("prepare")
+    let Prepared::Ready(chain) =
+        prepare(&ctx, &framed, window, header.width, None).expect("prepare")
     else {
         panic!("the chain closes");
     };

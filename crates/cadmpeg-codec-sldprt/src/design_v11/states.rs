@@ -122,7 +122,7 @@ pub(super) fn configuration_states(
                 let Some(reach) = &index else {
                     continue;
                 };
-                let topology = reach.state(ctx, bodies)?;
+                let topology = reach.state(bodies);
                 let table = names.entries(&topology, bodies, |feature| depended.contains(feature));
                 records += topology_len(&topology) + table.len();
                 topology_ids(&topology, |id| {
@@ -184,7 +184,7 @@ pub(super) fn configuration_states(
         });
     }
     if let Some(reach) = index.filter(|_| !held.is_empty()) {
-        let current = reach.state_ids(ctx, scope.current)?;
+        let current = reach.state_ids(scope.current);
         held.retain(|id, _| !current.contains(id.as_str()));
     }
     Ok(States {
@@ -227,7 +227,7 @@ pub(super) fn retired_records(
         }
         if let Some(reach) = &index {
             let owner = neutral_configuration_id(&configuration.id)?;
-            for id in reach.state_ids(ctx, bodies)? {
+            for id in reach.state_ids(bodies) {
                 retired
                     .entry(id.to_owned())
                     .or_insert_with(|| owner.clone());
@@ -235,7 +235,7 @@ pub(super) fn retired_records(
         }
     }
     if let Some(reach) = index {
-        let current = reach.state_ids(ctx, current)?;
+        let current = reach.state_ids(current);
         retired.retain(|id, _| !current.contains(id.as_str()));
     }
     Ok(retired)
@@ -251,10 +251,10 @@ pub(crate) fn unstated_records(
     kept: &[BodyId],
 ) -> Result<BTreeMap<String, usize>, CodecError> {
     let reach = Reach::new(ctx, geometry)?;
-    let kept = reach.state_ids(ctx, kept)?;
+    let kept = reach.state_ids(kept);
     let mut records = BTreeMap::new();
     for (position, body) in bodies.iter().enumerate() {
-        for id in reach.state_ids(ctx, std::slice::from_ref(body))? {
+        for id in reach.state_ids(std::slice::from_ref(body)) {
             if !kept.contains(id) {
                 records.entry(id.to_owned()).or_insert(position);
             }
@@ -439,101 +439,153 @@ fn kind_of<T: EntitySchema>(_: &[T]) -> EntityKind {
 
 macro_rules! topology_arenas {
     ($($field:ident),* $(,)?) => {
-        /// The records of a `Topology` by id, and the records that reference
-        /// each of them.
+        /// The records of a `Topology` by id, the records each references,
+        /// and the records that reference each of them. A record is known by
+        /// its slot: the position of its id among the distinct ids, in arena
+        /// order.
         struct Reach<'g> {
             geometry: &'g Topology,
-            slots: HashMap<&'g str, (EntityKind, usize)>,
-            referrers: HashMap<&'g str, Vec<&'g str>>,
+            slots: HashMap<&'g str, usize>,
+            /// Each distinct id, and the arena kind and position of its first
+            /// record.
+            ids: Vec<(&'g str, EntityKind, usize)>,
+            /// The slot of each record of `geometry`, in arena order.
+            of_record: Vec<usize>,
+            /// The slots each slot references: `targets[starts[slot]..starts[slot + 1]]`.
+            starts: Vec<usize>,
+            targets: Vec<usize>,
+            /// The slots that reference each slot.
+            referrers: Vec<Vec<usize>>,
         }
 
         impl<'g> Reach<'g> {
             fn new(ctx: &DecodeContext<'_>, geometry: &'g Topology) -> Result<Self, CodecError> {
                 let mut slots = HashMap::new();
+                let mut ids = Vec::new();
+                let mut of_record = Vec::new();
                 $(for (at, record) in geometry.$field.iter().enumerate() {
-                    slots.entry(record.identity()).or_insert((kind_of(&geometry.$field), at));
+                    let next = ids.len();
+                    let slot = *slots.entry(record.identity()).or_insert(next);
+                    if slot == next {
+                        ids.push((record.identity(), kind_of(&geometry.$field), at));
+                    }
+                    of_record.push(slot);
                 })*
-                let mut reach = Self {
-                    geometry,
-                    slots,
-                    referrers: HashMap::new(),
-                };
-                let mut referrers = HashMap::<&'g str, Vec<&'g str>>::new();
+                let mut starts = Vec::with_capacity(ids.len() + 1);
                 let mut targets = Vec::new();
-                for &id in reach.slots.keys() {
-                    targets.clear();
-                    reach.references(ctx, id, &mut targets)?;
-                    for &target in &targets {
-                        referrers.entry(target).or_default().push(id);
+                for &(_, kind, at) in &ids {
+                    starts.push(targets.len());
+                    let mut visit = |target: &str| {
+                        if let Some(&slot) = slots.get(target) {
+                            targets.push(slot);
+                        }
+                        Ok(())
+                    };
+                    $(if kind == kind_of(&geometry.$field) {
+                        geometry.$field[at].visit_references(ctx, &mut visit)?;
+                    })*
+                }
+                starts.push(targets.len());
+                let mut referrers = vec![Vec::new(); ids.len()];
+                for (slot, range) in starts.windows(2).enumerate() {
+                    for &target in &targets[range[0]..range[1]] {
+                        referrers[target].push(slot);
                     }
                 }
-                reach.referrers = referrers;
-                Ok(reach)
+                Ok(Self {
+                    geometry,
+                    slots,
+                    ids,
+                    of_record,
+                    starts,
+                    targets,
+                    referrers,
+                })
             }
 
-            /// Pushes onto `found` each record of the topology that the record
-            /// `id` references.
-            fn references(
-                &self,
-                ctx: &DecodeContext<'_>,
-                id: &str,
-                found: &mut Vec<&'g str>,
-            ) -> Result<(), CodecError> {
-                let Some(&(kind, at)) = self.slots.get(id) else {
-                    return Ok(());
-                };
-                let mut visit = |target: &str| {
-                    if let Some((target, _)) = self.slots.get_key_value(target) {
-                        found.push(*target);
+            /// Whether each slot holds a record whose parent pointers lead to
+            /// a body in `bodies`, or one that such a record references.
+            fn held(&self, bodies: &[BodyId]) -> Vec<bool> {
+                let mut owned = vec![false; self.ids.len()];
+                let mut pending = bodies
+                    .iter()
+                    .filter_map(|body| self.slots.get(body.as_str()).copied())
+                    .collect::<Vec<_>>();
+                while let Some(slot) = pending.pop() {
+                    if !owned[slot] {
+                        owned[slot] = true;
+                        pending.extend(&self.referrers[slot]);
                     }
-                    Ok(())
-                };
-                $(if kind == kind_of(&self.geometry.$field) {
-                    return self.geometry.$field[at].visit_references(ctx, &mut visit);
-                })*
-                Ok(())
+                }
+                let mut held = vec![false; self.ids.len()];
+                pending.extend((0..owned.len()).filter(|&slot| owned[slot]));
+                while let Some(slot) = pending.pop() {
+                    if !held[slot] {
+                        held[slot] = true;
+                        pending.extend(&self.targets[self.starts[slot]..self.starts[slot + 1]]);
+                    }
+                }
+                held
             }
 
             /// The records whose parent pointers lead to a body in `bodies`,
             /// and every record those reference.
-            fn state_ids(&self, ctx: &DecodeContext<'_>, bodies: &[BodyId]) -> Result<HashSet<&'g str>, CodecError> {
-                let mut owned = HashSet::<&str>::new();
-                let mut pending = bodies
+            fn state_ids(&self, bodies: &[BodyId]) -> HashSet<&'g str> {
+                let held = self.held(bodies);
+                self.ids
                     .iter()
-                    .filter_map(|body| self.slots.get_key_value(body.as_str()).map(|(id, _)| *id))
-                    .collect::<Vec<_>>();
-                while let Some(id) = pending.pop() {
-                    if owned.insert(id) {
-                        pending.extend(self.referrers.get(id).into_iter().flatten().copied());
-                    }
-                }
-                let mut held = HashSet::<&str>::new();
-                let mut pending = owned.into_iter().collect::<Vec<_>>();
-                while let Some(id) = pending.pop() {
-                    if held.insert(id) {
-                        self.references(ctx, id, &mut pending)?;
-                    }
-                }
-                Ok(held)
+                    .zip(held)
+                    .filter_map(|(&(id, _, _), held)| held.then_some(id))
+                    .collect()
             }
 
             /// The records that belong to the state of `bodies`, each arena
             /// sorted by id.
-            fn state(&self, ctx: &DecodeContext<'_>, bodies: &[BodyId]) -> Result<Topology, CodecError> {
-                let held = self.state_ids(ctx, bodies)?;
+            fn state(&self, bodies: &[BodyId]) -> Topology {
+                let held = self.held(bodies);
+                let mut slots = self.of_record.iter();
                 let mut out = Topology::default();
                 $(
                     out.$field = self
                         .geometry
                         .$field
                         .iter()
-                        .filter(|record| held.contains(record.identity()))
-                        .cloned()
+                        .zip(slots.by_ref())
+                        .filter(|&(_, &slot)| held[slot])
+                        .map(|(record, _)| record.clone())
                         .collect();
                     out.$field.sort_by(|a, b| a.identity().cmp(b.identity()));
                 )*
-                Ok(out)
+                out
             }
+        }
+
+        /// The records of `geometry` that belong to the state of `bodies`,
+        /// each arena sorted by id: [`Reach::state`], keeping the records of
+        /// `geometry` instead of copies.
+        fn take_state(
+            ctx: &DecodeContext<'_>,
+            geometry: Topology,
+            bodies: &[BodyId],
+        ) -> Result<Topology, CodecError> {
+            let (of_record, held) = {
+                let reach = Reach::new(ctx, &geometry)?;
+                let held = reach.held(bodies);
+                (reach.of_record, held)
+            };
+            let mut slots = of_record.into_iter();
+            let mut out = Topology::default();
+            $(
+                out.$field = geometry
+                    .$field
+                    .into_iter()
+                    .zip(slots.by_ref())
+                    .filter(|&(_, slot)| held[slot])
+                    .map(|(record, _)| record)
+                    .collect();
+                out.$field.sort_by(|a, b| a.identity().cmp(b.identity()));
+            )*
+            Ok(out)
         }
 
         fn topology_len(topology: &Topology) -> usize {

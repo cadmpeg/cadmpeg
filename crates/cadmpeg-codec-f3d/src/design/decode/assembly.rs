@@ -30,7 +30,7 @@ use super::scopes::point_data::exact_point_data_construction;
 use super::scopes::shared_frames::exact_indexed_header_at;
 use super::scopes::shared_frames::marked_record_reference;
 use super::scopes::shared_frames::rigid_transform_at;
-use super::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 
 pub(in crate::design::decode) struct LegacyAsBuilt421Alignment {
     pub(super) angle: f64,

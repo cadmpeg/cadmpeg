@@ -7,7 +7,7 @@
 //! count read from the stream is checked against the bytes that remain before
 //! any loop runs, and no collection is sized from a parsed count.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::View;
 
@@ -29,6 +29,9 @@ const NO_DECLARATION: u16 = 0xFFFF;
 /// Bits below the form in an item's form word (§3.1).
 const FORM_SHIFT: u32 = 6;
 
+/// Low bits of an object identifier that hold its serial (§3.1).
+const SERIAL_BITS: u32 = 13;
+
 /// One item of a space map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SpaceItem {
@@ -47,6 +50,8 @@ pub(crate) struct SpaceItem {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SpaceMap {
     items: Vec<SpaceItem>,
+    /// The serials of the free list.
+    free: BTreeSet<u16>,
 }
 
 impl SpaceMap {
@@ -57,10 +62,15 @@ impl SpaceMap {
         }
         let count = usize::from(View::u16_le_at(bytes, space_map_header::ITEM_COUNT)?);
         let free = usize::from(View::u16_le_at(bytes, space_map_header::FREE_COUNT)?);
-        let mut at = space_map_header::LEN.checked_add(free.checked_mul(2)?)?;
+        let first_free = space_map_header::LEN;
+        let mut at = first_free.checked_add(free.checked_mul(2)?)?;
         if count > bytes.len().checked_sub(at)? / space_map_item::LEN {
             return None;
         }
+        let free = (first_free..at)
+            .step_by(2)
+            .map(|offset| View::u16_le_at(bytes, offset))
+            .collect::<Option<BTreeSet<_>>>()?;
         let mut items = Vec::new();
         for _ in 0..count {
             let length = usize::from(View::u16_le_at(
@@ -88,7 +98,7 @@ impl SpaceMap {
             });
             at = end;
         }
-        (at == bytes.len()).then_some(Self { items })
+        (at == bytes.len()).then_some(Self { items, free })
     }
 
     /// The items in stored order.
@@ -160,6 +170,18 @@ impl<'a> Cluster<'a> {
         })
     }
 
+    /// Whether `id` belongs to this cluster, names none of its items, and has
+    /// its serial in the free list: the document deleted that object.
+    pub(crate) fn is_freed(&self, id: u32) -> bool {
+        let serial = id & ((1 << SERIAL_BITS) - 1);
+        self.map
+            .items
+            .first()
+            .is_some_and(|item| item.id >> SERIAL_BITS == id >> SERIAL_BITS)
+            && !self.by_id.contains_key(&id)
+            && u16::try_from(serial).is_ok_and(|serial| self.map.free.contains(&serial))
+    }
+
     /// The object with identifier `id`.
     pub(crate) fn object(&self, id: u32) -> Option<Object<'a>> {
         self.object_at(*self.by_id.get(&id)?)
@@ -176,6 +198,7 @@ impl<'a> Cluster<'a> {
 pub(crate) struct TypeTable {
     names: Vec<String>,
     links: Vec<u16>,
+    finite_relations: usize,
 }
 
 impl TypeTable {
@@ -188,8 +211,14 @@ impl TypeTable {
             return None;
         }
         let mut names = Vec::new();
+        let mut finite_relations = 0_usize;
         for expected in 0..declared {
             let (name, end) = declaration(bytes, at, expected)?;
+            if View::u16_le_at(bytes, at.checked_add(type_declaration::RELATION_WORD)?)?
+                != NO_DECLARATION
+            {
+                finite_relations = finite_relations.checked_add(1)?;
+            }
             names.push(name);
             at = end;
         }
@@ -207,7 +236,16 @@ impl TypeTable {
                 record.checked_add(type_compact_record::LINK)?,
             )?);
         }
-        Some(Self { names, links })
+        Some(Self {
+            names,
+            links,
+            finite_relations,
+        })
+    }
+
+    /// The number of declarations whose relation word is finite (§3.2).
+    pub(crate) fn finite_relations(&self) -> usize {
+        self.finite_relations
     }
 
     /// The class name of an object of form `form` whose space-map item has
@@ -244,9 +282,7 @@ fn declaration(bytes: &[u8], at: usize, expected: usize) -> Option<(String, usiz
     )?)
     .ok()?;
     let fixed = View::u16_le_at(bytes, at.checked_add(type_declaration::MARKER_ONE)?)?
-        == type_declaration::MARKER_ONE_VALUE
-        && View::u16_le_at(bytes, at.checked_add(type_declaration::MARKER_ABSENT)?)?
-            == type_declaration::MARKER_ABSENT_VALUE;
+        == type_declaration::MARKER_ONE_VALUE;
     if index != expected || !fixed {
         return None;
     }

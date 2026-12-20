@@ -201,7 +201,7 @@ fn decode_extracts_jpeg_thumbnail_as_native_asset() {
             .decode(
                 &mut Cursor::new(data),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -262,7 +262,7 @@ fn decode_expands_and_retains_compressed_jpeg_thumbnail() {
             .decode(
                 &mut Cursor::new(data),
                 &DecodeOptions {
-                    depth: cadmpeg_core::decode::DecodeDepth::Container,
+                    demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                     ..DecodeOptions::default()
                 },
             )
@@ -715,7 +715,7 @@ fn container_only_preserves_sections_without_transferring_entities() {
         .decode(
             &mut Cursor::new(data),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Container,
+                demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
                 ..DecodeOptions::default()
             },
         )

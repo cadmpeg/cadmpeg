@@ -126,11 +126,12 @@ fn unknown_reference_type_reports_one_table_loss() {
                 .decode(
                     &mut Cursor::new(f3d_with_redirections_json("assembly-design", &bytes)),
                     &DecodeOptions {
-                        depth: if container_only {
+                        demand: if container_only {
                             cadmpeg_core::decode::DecodeDepth::Container
                         } else {
                             cadmpeg_core::decode::DecodeDepth::Design
-                        },
+                        }
+                        .into(),
                         ..DecodeOptions::default()
                     },
                 )
@@ -166,11 +167,12 @@ fn derived_rows_decode_without_table_loss_and_survive_native_reload() {
                 .decode(
                     &mut Cursor::new(f3d_with_redirections_json("assembly-design", &bytes)),
                     &DecodeOptions {
-                        depth: if container_only {
+                        demand: if container_only {
                             cadmpeg_core::decode::DecodeDepth::Container
                         } else {
                             cadmpeg_core::decode::DecodeDepth::Design
-                        },
+                        }
+                        .into(),
                         ..DecodeOptions::default()
                     },
                 )

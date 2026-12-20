@@ -29,7 +29,8 @@ fn owned_definitions_are_shared_and_instances_retain_exact_source_ranges() {
     );
     assert_eq!(later["inflated_offset"], second);
     assert_eq!(later["byte_len"], ordinary.len());
-    assert_eq!(first["fields"].as_array().unwrap().len(), 36);
+    assert_eq!(first["variable_length"], cadmpeg_core::json!(null));
+    assert!(first.get("fields").is_none());
     let owner = with_decode_context(|_ctx| cadmpeg_parasolid::records::DeltasRecords::read(&bytes))
         .unwrap();
     assert_eq!(
@@ -76,7 +77,7 @@ fn unsupported_packets_and_every_later_marker_remain_one_exact_suffix() {
 }
 
 #[test]
-fn region_projection_uses_the_same_owned_fields_as_generic_native_values() {
+fn region_projection_reads_the_owned_instance_fields() {
     for layout in [7, 8, 9] {
         for region_type in *b"SV" {
             let mut bytes = test_pmarks::prefix(1);
@@ -95,8 +96,6 @@ fn region_projection_uses_the_same_owned_fields_as_generic_native_values() {
             assert_eq!(record.family.node_id(), u32::MAX);
             assert_eq!(u8::from(fields.region_type), region_type);
             assert_eq!(fields.references().count(), usize::from(layout - 2));
-            let wire = json::to_value(&events.instances[0]).unwrap();
-            assert_eq!(wire["fields"][0]["values"][0]["value"], u32::MAX);
         }
     }
 }

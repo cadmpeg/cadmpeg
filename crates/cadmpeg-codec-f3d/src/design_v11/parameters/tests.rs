@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: Apache-2.0
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
+use cadmpeg_ir::design::expr::{parse, Expression, ExpressionDialect, ExpressionToken, Neutral};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+
+use super::formula::Vocabulary;
+use crate::design::parameters::Parameter;
+use crate::design_v11::tests::{parameter, parameter_id};
+
+const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
+
+fn projected(parameters: &[Parameter]) -> Vec<DesignParameter> {
+    super::project(
+        parameters,
+        &HashMap::new(),
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        &mut Vec::new(),
+    )
+}
+
+fn width() -> ParameterRef {
+    ParameterRef {
+        target: RefTarget::Parameter(parameter_id("Width")),
+        through: None,
+    }
+}
+
+#[test]
+fn fusion_arithmetic_uses_typed_chains_calls_and_localized_numbers() {
+    let records = projected(&[
+        parameter("Width", None, "4 mm", "mm", 0.4),
+        parameter("Result", None, "1", "", 1.0),
+    ]);
+    let vocabulary = Vocabulary::new(&records);
+    for (source, canonical, quantity) in [
+        ("-2^2 + +2^3^2 - 1", "-2^2 + 2^3^2 - 1", Quantity::REAL),
+        ("2(3 + 4) PI / pi", "2 * (3 + 4) * pi / pi", Quantity::REAL),
+        ("2Width + 5mm", "2 * $0 + 5[mm]", Quantity::LENGTH),
+        ("Width(2 + .5)", "$0 * (2 + 0.5)", Quantity::LENGTH),
+        (
+            "1,5e-2 cm + 1in + 2 ft + 1 m",
+            "0.015[cm] + 1[in] + 2[ft] + 1[m]",
+            Quantity::LENGTH,
+        ),
+        (
+            "max(Width, min((0,5 mm), 2 mm), 1 mm)",
+            "max($0, min(0.5[mm], 2[mm]), 1[mm])",
+            Quantity::LENGTH,
+        ),
+        ("min(Width)", "$0", Quantity::LENGTH),
+        (
+            "sqrt(Width^2) + abs(-Width)",
+            "sqrt($0^2) + abs(-$0)",
+            Quantity::LENGTH,
+        ),
+        (
+            "sin(1 rad)cos(30deg) + tan(0 deg)",
+            "sin(1[rad]) * cos(30[deg]) + tan(0[deg])",
+            Quantity::REAL,
+        ),
+        (
+            "asin(0) + acos(0) + atan(1)",
+            "asin(0) + acos(0) + atan(1)",
+            Quantity::ANGLE,
+        ),
+        (
+            "floor(1.5) + ceil(2) + round(3)",
+            "floor(1.5) + ceil(2) + round(3)",
+            Quantity::REAL,
+        ),
+    ] {
+        let mut result = records[1].clone();
+        result.kind = Some(ValueKind::Quantity(quantity));
+        let expected = Expression::Neutral(Neutral(parse(canonical, &[width()], &[]).unwrap()));
+        assert_eq!(vocabulary.expression(source, &result), expected, "{source}");
+        let text = crate::design_v11::configurations::spelled(
+            &expected,
+            &HashMap::from([(&records[0].id, "Width")]),
+        )
+        .unwrap();
+        assert_eq!(vocabulary.expression(&text, &result), expected, "{text}");
+    }
+}
+
+#[test]
+fn fusion_arithmetic_keeps_unknown_or_ambiguous_text_and_every_known_reference() {
+    let mut records = projected(&[
+        parameter("Width", None, "4 mm", "mm", 0.4),
+        parameter("Depth", None, "1 mm", "mm", 0.1),
+    ]);
+    records[0].value = None;
+    let vocabulary = Vocabulary::new(&records);
+    let depth = &records[1];
+    assert!(matches!(
+        vocabulary.expression("Width - 1 mm", depth),
+        Expression::Neutral(_)
+    ));
+    for text in [
+        "min(1,2) * 1 mm",
+        "max(0,50 mm, 1,00 mm)",
+        "sqrt(0,5) * 1 mm",
+        "Width + 1",
+        "Width + 1 deg",
+        "1e+ mm",
+        "1e999 mm",
+        "2 furlong",
+        "Width / Width",
+        "sin(1) * Width",
+        "round(Width)",
+        "sin(1 deg, 2 deg) * Width",
+        "sqrt(Width)",
+        "Width^Width",
+        "unknown(Width)",
+        "Width % 2",
+        "1 ? Width : 3",
+        "Width +",
+        "Width)",
+    ] {
+        let Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens,
+            unplaced,
+        } = vocabulary.expression(text, depth)
+        else {
+            panic!("{text}")
+        };
+        assert!(unplaced.is_empty());
+        assert_eq!(
+            tokens.iter().filter_map(ExpressionToken::reference).count(),
+            text.matches("Width").count()
+        );
+        let source = Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens,
+            unplaced,
+        };
+        assert_eq!(
+            crate::design_v11::configurations::spelled(
+                &source,
+                &HashMap::from([(&records[0].id, "Width")]),
+            )
+            .as_deref(),
+            Some(text)
+        );
+    }
+    for text in [
+        format!("{}Width", "-".repeat(64)),
+        format!("{}Width", "1 * ".repeat(4096)),
+    ] {
+        let Expression::Source { tokens, .. } = vocabulary.expression(&text, depth) else {
+            panic!("bound")
+        };
+        assert_eq!(tokens.last().unwrap().reference(), Some(&width()));
+    }
+    let mut angle = depth.clone();
+    angle.kind = Some(ValueKind::Quantity(Quantity::ANGLE));
+    assert_eq!(
+        vocabulary.expression("Width", &angle),
+        Expression::Source {
+            dialect: ExpressionDialect::Fusion,
+            tokens: vec![ExpressionToken::Text("Width".into())],
+            unplaced: vec![width()],
+        }
+    );
+}
+
+#[test]
+fn fusion_arithmetic_never_guesses_between_repeated_names() {
+    let mut second = parameter("Second", None, "2 mm", "mm", 0.2);
+    second.name = "Width".into();
+    let mut depth = parameter("Depth", None, "Width - 1 mm", "mm", 0.3);
+    depth.dependencies = vec![parameter_id("Width"), second.id.clone()];
+    let records = projected(&[parameter("Width", None, "4 mm", "mm", 0.4), second, depth]);
+    let expression = Vocabulary::new(&records).expression("Width - 1 mm", &records[2]);
+    assert!(matches!(expression, Expression::Source { tokens, .. }
+        if matches!(tokens.as_slice(), [ExpressionToken::Text(text)] if text == "Width - 1 mm")));
+    assert!(matches!(&records[2].definition,
+        ParameterDefinition::Expression(Expression::Source { unplaced, .. }) if unplaced.len() == 2));
+}
+
+/// A parameter whose owner is a Thread with no timeline item belongs to the
+/// Hole that the Thread names, without a position; the Hole's own parameters
+/// keep theirs, and a Thread with a timeline item keeps its parameters.
+#[test]
+fn a_hole_thread_parameter_takes_no_place_in_the_list_of_its_hole() {
+    use super::OwnerPlace;
+    const HOLE: &str = "f3d:model:feature#hole:10";
+    const THREAD: &str = "f3d:model:feature#thread:40";
+    let threaded = |key: &str| Parameter {
+        hole: Some(FeatureId::mint(HOLE).unwrap()),
+        ..parameter(key, Some(THREAD), "4 mm", "mm", 0.4)
+    };
+    let legacy = [
+        parameter("d3", Some(HOLE), "3.3 mm", "mm", 0.33),
+        parameter("d4", Some(HOLE), "118 deg", "deg", 2.0),
+        threaded("d5"),
+        threaded("d6"),
+    ];
+    let place = |key: &str, list: u32, ordinal: u32| {
+        (
+            format!("{STREAM}:design-parameter#{key}"),
+            OwnerPlace {
+                list: (STREAM.to_owned(), list),
+                ordinal,
+                owner_index: ordinal,
+                evaluated: cadmpeg_ir::scalar::FiniteReal::new(0.0).unwrap(),
+            },
+        )
+    };
+    let places = HashMap::from([
+        place("d3", 10, 0),
+        place("d4", 10, 1),
+        place("d5", 40, 0),
+        place("d6", 40, 1),
+    ]);
+    let scopes = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+    let project = |features: BTreeSet<&str>| {
+        let mut losses = Vec::new();
+        let projected = super::project(
+            &legacy,
+            &places,
+            &scopes,
+            &BTreeSet::new(),
+            &features,
+            &mut losses,
+        );
+        assert!(losses.is_empty(), "{losses:?}");
+        projected
+            .iter()
+            .map(|parameter| {
+                let Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(owner)) =
+                    &parameter.owner
+                else {
+                    panic!("a feature owner")
+                };
+                (
+                    parameter.name.as_ref().unwrap().as_str().to_owned(),
+                    (owner.as_str().to_owned(), parameter.position),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    let at = |owner: &str, position: Option<u32>| (owner.to_owned(), position);
+    assert_eq!(
+        project(BTreeSet::from([HOLE])),
+        BTreeMap::from([
+            ("d3".to_owned(), at(HOLE, Some(0))),
+            ("d4".to_owned(), at(HOLE, Some(1))),
+            ("d5".to_owned(), at(HOLE, None)),
+            ("d6".to_owned(), at(HOLE, None)),
+        ])
+    );
+    assert_eq!(
+        project(BTreeSet::from([HOLE, THREAD])),
+        BTreeMap::from([
+            ("d3".to_owned(), at(HOLE, Some(0))),
+            ("d4".to_owned(), at(HOLE, Some(1))),
+            ("d5".to_owned(), at(THREAD, Some(0))),
+            ("d6".to_owned(), at(THREAD, Some(1))),
+        ])
+    );
+    let mut losses = Vec::new();
+    let projected = super::project(
+        &legacy[2..],
+        &places,
+        &scopes,
+        &BTreeSet::new(),
+        &BTreeSet::from(["f3d:model:feature#extrude:20"]),
+        &mut losses,
+    );
+    assert!(projected.is_empty(), "{projected:?}");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::ParameterOwnerOutsideTimeline.kind()
+    );
+    assert!(loss.message.starts_with("2 "), "{}", loss.message);
+    let unresolved = [Parameter {
+        owner: crate::design::parameters::Owner::Unresolved(42),
+        ..threaded("d5")
+    }];
+    let mut losses = Vec::new();
+    let projected = super::project(
+        &unresolved,
+        &places,
+        &scopes,
+        &BTreeSet::new(),
+        &BTreeSet::from([HOLE]),
+        &mut losses,
+    );
+    assert!(projected.is_empty(), "{projected:?}");
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        crate::loss::F3dLossCode::ParameterOwnerUnresolvedOmitted.kind()
+    );
+}

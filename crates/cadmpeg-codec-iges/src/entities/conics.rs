@@ -21,7 +21,7 @@ use cadmpeg_ir::topology::{Edge, Point, Vertex};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 const EPS_CONIC_DEGENERATE: f64 = 1.0e-10;
 const EPS_CONIC_EXACT_GEOMETRY: f64 = 1.0e-12;
@@ -135,14 +135,8 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<WireProjectionOutcome, CodecError> {
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let mut wire_edges = Vec::new();

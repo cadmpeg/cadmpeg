@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid Edge document decode.
 
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::SourceMeta;
@@ -13,7 +13,8 @@ use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpRecord, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::{
-    brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite, settings,
+    assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite,
+    settings, sheet_metal,
 };
 use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
@@ -33,12 +34,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             SolidEdgeLossCode::ContainerNoncanonical.note(deviation.description())
         }),
     );
+    let mut body_keys = std::collections::BTreeMap::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
-    if !ctx.container_only() {
+    let drawing = crate::drawing::is_drawing(ctx, &snapshot)?;
+    if !ctx.container_only() && drawing {
+        crate::drawing::project(ctx, &snapshot, &mut ir, &mut body.losses)?;
+        ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+    }
+    if !ctx.container_only() && !drawing {
+        let member = container::DocStreams::select(ctx, &snapshot, &mut body.losses)?;
         let definition = root_definition();
         let mut product = ProductDefinition::root(definition.clone(), ExternalDocument::default());
-        let cluster = match snapshot.stream(settings::CLUSTER_STREAM) {
-            Some(entry) => match snapshot.open(ctx, entry) {
+        let cluster = match member.stream(settings::CLUSTER_STREAM) {
+            Some(entry) => match member.open(ctx, entry) {
                 Ok(cluster) => Ok(cluster),
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(error) => Err(format!(
@@ -65,21 +73,41 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             }
         };
         ir.model.product_definitions.push(product);
+        let design = ctx.depth() >= DecodeDepth::Design;
+        if design {
+            sheet_metal::project_rule(ctx, &member, &definition, &mut ir, &mut body.losses)?;
+        }
+        if let Err(reason) = &cluster {
+            assembly::cluster_unread(&member, reason, &mut body.losses);
+        }
         if let Ok(cluster) = cluster {
-            features::project(
+            assembly::project(
                 ctx,
-                &snapshot,
+                &member,
                 cluster,
                 &definition,
                 &mut ir,
                 &mut body.losses,
             )?;
         }
-        let displays = match snapshot.stream(parts_lite::STREAM) {
-            Some(entry) => match snapshot.open(ctx, entry) {
-                Ok(stream) => parts_lite::display_states(stream.window()),
+        sheet_metal::complete_scope(&mut ir);
+        let displays = match member.stream(parts_lite::STREAM) {
+            Some(entry) => match member.open(ctx, entry) {
+                Ok(stream) => {
+                    if stream.window().is_empty() {
+                        body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
+                            "PartsLiteData is present but empty; body display states are unread",
+                        ));
+                    }
+                    parts_lite::entries(stream.window())
+                }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(_) => std::collections::BTreeMap::new(),
+                Err(_) => {
+                    body.losses.push(SolidEdgeLossCode::BodyDisplayUnread.note(
+                        "PartsLiteData is present but unreadable; body display states are unread",
+                    ));
+                    std::collections::BTreeMap::new()
+                }
             },
             None => std::collections::BTreeMap::new(),
         };
@@ -90,7 +118,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             let CompoundEntry::Stream(entry) = entry else {
                 continue;
             };
-            if !partition::is_primary(entry.path()) {
+            if !member
+                .relative(entry.path())
+                .is_some_and(partition::is_primary)
+            {
                 continue;
             }
             found = true;
@@ -141,6 +172,15 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     partition::schema(payload).map_err(CodecError::from)?,
                     cadmpeg_parasolid::Carrier::new(entry.path().to_owned()),
                 ));
+                if let Some(assumed) = records.assumed_schema() {
+                    partition_losses.push(SolidEdgeLossCode::KernelSchemaFieldsAssumed.note(
+                        format!(
+                            "partition declares direct schema {}; its nodes frame with the \
+                             field lists of {}",
+                            assumed.schema, assumed.lists
+                        ),
+                    ));
+                }
                 if !records.is_terminated() {
                     partition_losses.push(SolidEdgeLossCode::PartitionIncomplete.note(format!(
                         "partition node framing stopped at {}",
@@ -198,6 +238,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     candidate.native,
                     |_| Ok(Ok::<_, CodecError>(())),
                 )??;
+                body_keys.extend(brep::body_keys(&records, stream));
                 stored_resolutions.extend(resolutions);
                 Ok::<_, CodecError>(())
             })?;
@@ -221,6 +262,19 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 SolidEdgeLossCode::BodiesPending.note("document has no primary partition stream"),
             );
         }
+        if let Ok(cluster) = cluster {
+            if design {
+                features::project(
+                    ctx,
+                    &member,
+                    cluster,
+                    &definition,
+                    &body_keys,
+                    &mut ir,
+                    &mut body.losses,
+                )?;
+            }
+        }
         let mut layers = dialect::layers();
         for message in cadmpeg_parasolid::push_extras(
             &mut layers,
@@ -240,12 +294,12 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             std::collections::BTreeMap::default(),
         ));
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;
+        features::state_current_bodies(&mut ir);
         for part in given_up {
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
-        body.losses.push(
-            SolidEdgeLossCode::AttributesPending.note("body names and colours remain undecoded"),
-        );
+        body.losses
+            .push(SolidEdgeLossCode::AttributesPending.note("body colours remain undecoded"));
     }
     let mut precisions = Vec::new();
     for held in &ir.geometry.bodies {
@@ -266,7 +320,10 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             )));
     }
     ir.tolerances = precision::part_tolerances(precisions);
-    body.transfer = DecodeTransfer::at(ctx.depth(), !ir.geometry.bodies.is_empty());
+    body.transfer = DecodeTransfer::at(
+        ctx.depth(),
+        !ir.geometry.bodies.is_empty() || !ir.model.drawings.is_empty(),
+    );
     Ok(Decoded {
         ir,
         body,

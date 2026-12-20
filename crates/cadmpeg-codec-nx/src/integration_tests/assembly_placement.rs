@@ -9,7 +9,7 @@ use std::io::Cursor;
 
 #[test]
 fn placement_native_validator_rejects_matrix_that_disagrees_with_source_bytes() {
-    let mut bytes = vec![0xff, 0, 0x45, 1, 4, 1];
+    let mut bytes = vec![0x45, 1, 4, 1];
     bytes.extend([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
     bytes.extend([0, 0, 0, 1, 63, 0xf0, 0, 0, 0]);
     bytes.extend(b"\x03\x03A\0\x03\x2601234567-89ab-cdef-0123-456789abcdef\0");
@@ -20,7 +20,8 @@ fn placement_native_validator_rejects_matrix_that_disagrees_with_source_bytes() 
     let mut wire = cadmpeg_core::json!({
         "id":"nx:assembly:placement#123", "raw_frame":NativeBytes::new(bytes.as_slice()),
         "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-        "label":"A", "uuid":"01234567-89ab-cdef-0123-456789abcdef",
+        "weight":1.0, "part_reference":0,
+        "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
         "source_entry":"/Root/UG_PART/UG_PART", "source_offset":123,
     });
     ir.native
@@ -47,7 +48,7 @@ fn placement_native_validator_rejects_matrix_that_disagrees_with_source_bytes() 
 
 #[test]
 fn placement_native_validator_checks_its_bounded_object_reference() {
-    let mut bytes = vec![0xff, 0, 0x45, 1, 4, 1];
+    let mut bytes = vec![0x45, 1, 4, 1];
     bytes.extend([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]);
     bytes.extend([0, 0, 0, 1, 63, 0xf0, 0, 0, 0]);
     bytes.extend(b"\x03\x03A\0\x03\x2601234567-89ab-cdef-0123-456789abcdef\0");
@@ -58,7 +59,8 @@ fn placement_native_validator_checks_its_bounded_object_reference() {
     let placement = cadmpeg_core::json!({
         "id":"nx:assembly:placement#123", "raw_frame":NativeBytes::new(bytes.as_slice()),
         "matrix":[1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0.],
-        "label":"A", "uuid":"01234567-89ab-cdef-0123-456789abcdef",
+        "weight":1.0, "part_reference":0,
+        "label":"A", "identity":"01234567-89ab-cdef-0123-456789abcdef",
         "object_record":"nx:om-record:entry#1", "source_entry":"/Root/UG_PART/UG_PART", "source_offset":123,
     });
     let mut object = cadmpeg_core::json!({

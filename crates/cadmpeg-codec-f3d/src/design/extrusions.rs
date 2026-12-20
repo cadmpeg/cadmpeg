@@ -11,7 +11,6 @@ use cadmpeg_ir::design::ids::FeatureId;
 
 use crate::design::extrude_travel::{self, ExtrudeTravel};
 use crate::design::feature_project::extrude::extrude_profile;
-use crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream;
 use crate::design::unique;
 use crate::ids::native_stream;
 use crate::records::entity_header::DesignFeatureTimeline;
@@ -23,6 +22,7 @@ use crate::records::topology::face::DesignFaceOperand;
 
 /// One extrusion. The resolvers narrow its profile to what the sketches and
 /// the states of the design show that it selects.
+#[derive(Clone)]
 pub(crate) struct Extrusion<'a> {
     pub(crate) scope: &'a DesignParameterScope,
     pub(crate) feature: FeatureId,
@@ -51,7 +51,7 @@ pub(crate) fn read<'a>(
     scopes: &'a [DesignParameterScope],
     sources: &Sources<'_>,
 ) -> Result<Vec<Extrusion<'a>>, CodecError> {
-    let authored = authored_scope_ordinals_per_stream(scopes, sources.timelines)?;
+    let authored = crate::design::features::ordinals(scopes, sources.timelines).positions;
     let parameters = unique(sources.parameters.iter().map(|parameter| {
         let key = (native_stream(&parameter.id), parameter.record_index);
         (key, parameter)
@@ -94,7 +94,7 @@ pub(crate) fn read<'a>(
         if let (Some(travel), Some(profile)) = (travel, profile) {
             extrusions.push(Extrusion {
                 scope,
-                feature: crate::ids::neutral_feature_id(scope),
+                feature: crate::record_ids::neutral_feature_id(scope),
                 profile,
                 inferred: false,
                 travel,

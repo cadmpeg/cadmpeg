@@ -5,21 +5,21 @@
       "attributes": {
         "family": "parasolid",
         "offset": "12",
-        "parasolid_description": "partition body",
-        "parasolid_schema": "SCH_SW_33103_11000",
-        "sha256": "e71201b18f650ff3ae29d3d798a2a094b3f03adfa1e3e9da3d369e9c3e4d58e9",
+        "parasolid_description": ": TRANSMIT FILE (partition)",
+        "parasolid_schema": "SCH_999_13006",
+        "sha256": "99bb0484b6f31dcadf06f7d61a88d78744c7853e58e8cfbbf398c5a01c379b28",
         "type_id": "0x00000020"
       },
-      "expanded": 701,
+      "expanded": 746,
       "kind": "deflate",
       "name": "Contents/Config-0-Partition",
       "role": "block",
-      "stored": 279
+      "stored": 317
     },
     {
       "attributes": {
         "family": "unknown",
-        "offset": "348",
+        "offset": "386",
         "sha256": "752b1c0caa94a3157bb342c490fcc240c09055acace99ffe1ce117dccb95c536",
         "type_id": "0x00000043"
       },
@@ -31,8 +31,21 @@
     },
     {
       "attributes": {
+        "family": "sw-objects",
+        "offset": "676",
+        "sha256": "6cbccbd1e4b6e977610255170c9b72be34f7ef0070c957634de882f4635642cd",
+        "type_id": "0x00000043"
+      },
+      "expanded": 44,
+      "kind": "deflate",
+      "name": "SWObjects/PartRoot",
+      "role": "block",
+      "stored": 39
+    },
+    {
+      "attributes": {
         "family": "unknown",
-        "offset": "638",
+        "offset": "763",
         "sha256": "ad953ff8d8d6ad383961a12b1afadfebcac37fe6e2ded3779ae646f3bfcbc64a",
         "type_id": "0x00000044"
       },
@@ -45,7 +58,7 @@
     {
       "attributes": {
         "family": "unknown",
-        "offset": "742",
+        "offset": "867",
         "sha256": "a43790da2e3406f2bae4d13a1da4fc2358d0cba873bc096aed123d9ec60b1e64",
         "type_id": "0x00000042"
       },
@@ -58,7 +71,7 @@
     {
       "attributes": {
         "family": "unknown",
-        "offset": "867",
+        "offset": "992",
         "sha256": "a607e8d2c83c2f7280e62dfab609d47a3f5b4b72f22062db57ce0dcbbfc6f870",
         "type_id": "0x00000043"
       },
@@ -70,20 +83,7 @@
     },
     {
       "attributes": {
-        "family": "sw-objects",
-        "offset": "1067",
-        "sha256": "6cbccbd1e4b6e977610255170c9b72be34f7ef0070c957634de882f4635642cd",
-        "type_id": "0x00000043"
-      },
-      "expanded": 44,
-      "kind": "deflate",
-      "name": "SWObjects/PartRoot",
-      "role": "block",
-      "stored": 39
-    },
-    {
-      "attributes": {
-        "offset": "1156",
+        "offset": "1194",
         "type_id": "0x00000020"
       },
       "kind": "none",
@@ -91,12 +91,12 @@
       "role": "directory-entry",
       "size": {
         "kind": "payload_only",
-        "payload": 279
+        "payload": 317
       }
     },
     {
       "attributes": {
-        "offset": "1229",
+        "offset": "1267",
         "type_id": "0x00000043"
       },
       "kind": "none",
@@ -109,7 +109,20 @@
     },
     {
       "attributes": {
-        "offset": "1284",
+        "offset": "1322",
+        "type_id": "0x00000043"
+      },
+      "kind": "none",
+      "name": "SWObjects/PartRoot",
+      "role": "directory-entry",
+      "size": {
+        "kind": "payload_only",
+        "payload": 39
+      }
+    },
+    {
+      "attributes": {
+        "offset": "1386",
         "type_id": "0x00000044"
       },
       "kind": "none",
@@ -122,7 +135,7 @@
     },
     {
       "attributes": {
-        "offset": "1335",
+        "offset": "1437",
         "type_id": "0x00000042"
       },
       "kind": "none",
@@ -135,7 +148,7 @@
     },
     {
       "attributes": {
-        "offset": "1403",
+        "offset": "1505",
         "type_id": "0x00000043"
       },
       "kind": "none",
@@ -144,19 +157,6 @@
       "size": {
         "kind": "payload_only",
         "payload": 153
-      }
-    },
-    {
-      "attributes": {
-        "offset": "1466",
-        "type_id": "0x00000043"
-      },
-      "kind": "none",
-      "name": "SWObjects/PartRoot",
-      "role": "directory-entry",
-      "size": {
-        "kind": "payload_only",
-        "payload": 39
       }
     }
   ],
@@ -169,9 +169,9 @@
           },
           "declared": {
             "carrier": "block@12:Contents/Config-0-Partition+0",
-            "schema": "SCH_SW_33103_11000"
+            "schema": "SCH_999_13006"
           },
-          "dialect": "parasolid:sch-sw-33103"
+          "dialect": "parasolid:format-13006"
         }
       ],
       "primary": {
@@ -200,7 +200,7 @@
   ],
   "notes": [
     "outer version word: 0x00000004; 6 CRC-validated block(s), 6 tail-directory entry/entries, 0 cache-cell(s), 0 compound stream(s)",
-    "active Parasolid B-rep candidate: Contents/Config-0-Partition (701 bytes, schema SCH_SW_33103_11000)",
+    "active Parasolid B-rep candidate: Contents/Config-0-Partition (746 bytes, schema SCH_999_13006)",
     "Parasolid body streams supply the typed topology and analytic carriers used by decode"
   ]
 }

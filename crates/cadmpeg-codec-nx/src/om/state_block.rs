@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! State-block path selection and ordered status/message phases.
 
-use super::nonempty::NonEmpty;
 use super::state_message::{OperationStateMessage, StateMessage};
 use super::state_slot_lane::StateSlotLane;
 use super::state_status::{operation_state_opaque_lane_end_at, operation_state_status_row_at};
 use super::state_table::{OperationStateStatusTable, StateTableEntry};
+use cadmpeg_core::nonempty::NonEmpty;
 use std::num::NonZeroUsize;
 
 pub(super) struct OperationStateBlock<'a> {

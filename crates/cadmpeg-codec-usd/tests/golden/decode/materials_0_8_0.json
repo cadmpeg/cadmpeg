@@ -45,10 +45,12 @@
           "appearance": "usd:stage:appearance#/Root/Looks/Red",
           "channels": {},
           "id": "usd:stage:appearance-binding#/Root/Panel",
+          "precedence": "nearest",
+          "source_entity_id": "/Root/Panel",
           "target": {
             "entity": {
-              "kind": "tessellation",
-              "value": "usd:stage:tessellation#/Root/Panel"
+              "kind": "occurrence",
+              "value": "usd:stage:occurrence#/Root/Panel"
             }
           }
         },
@@ -56,6 +58,7 @@
           "appearance": "usd:stage:appearance#/Root/Looks/Textured",
           "channels": {},
           "id": "usd:stage:subset-binding#/Root/Panel:/Root/Panel/Left",
+          "source_entity_id": "/Root/Panel/Left",
           "target": {
             "entity": {
               "kind": "triangle_group",

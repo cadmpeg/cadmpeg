@@ -134,13 +134,15 @@ fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
     ];
     write_seed("seeds/sldprt_parasolid", "minimal", &parasolid)?;
 
-    // Topology scan seed (minimal body with magic)
-    let topology = vec![
-        0x00, 0x00, 0x00, 0x00, // padding
-        0x01, 0x00, 0x00, 0x00, // record count
-        0x00, 0x00, 0x00, 0x00, // record type
-    ];
-    write_seed("seeds/sldprt_topology", "minimal", &topology)?;
+    // XT stream seed: transmit header, embedded schema token, terminator
+    let mut xt_stream = b"PS\0\0".to_vec();
+    let description: &[u8] = b": TRANSMIT FILE (partition) created by modeller version 3501251";
+    xt_stream.extend_from_slice(&[0x00, 0x3f]);
+    xt_stream.extend_from_slice(description);
+    xt_stream.extend_from_slice(&[0x00, 0x00, 0x17]);
+    xt_stream.extend_from_slice(b"SCH_3501251_35102_13006");
+    xt_stream.extend_from_slice(&[0x00, 0x01]);
+    write_seed("seeds/sldprt_xt_stream", "minimal", &xt_stream)?;
 
     // Entity scan seed
     let entity = vec![
@@ -149,20 +151,6 @@ fn generate_sldprt_submodule_seeds() -> Result<(), SeedError> {
         0x00, 0x00, 0x00, 0x00, // entity type
     ];
     write_seed("seeds/sldprt_entity", "minimal", &entity)?;
-
-    // Spline curve carriers seed
-    let spline_curves = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x00, 0x00, 0x00, 0x00, // carrier type
-    ];
-    write_seed("seeds/sldprt_spline_curves", "minimal", &spline_curves)?;
-
-    // Spline surface carriers seed
-    let spline_surfaces = vec![
-        0x01, 0x00, 0x00, 0x00, // count
-        0x00, 0x00, 0x00, 0x00, // carrier type
-    ];
-    write_seed("seeds/sldprt_spline_surfaces", "minimal", &spline_surfaces)?;
 
     // Container scan seed (reuse from main generator)
     let container = vec![

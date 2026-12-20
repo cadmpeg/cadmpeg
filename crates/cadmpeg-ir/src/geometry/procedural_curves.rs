@@ -194,7 +194,7 @@ impl ProceduralCurveDefinition {
             if family.has_cache_first_tail() {
                 return Err(CacheContractError::Layout(SURFACE_CURVE_ONE_FIT_HOME));
             }
-            *fit_tolerance = Some(cache.fit_tolerance);
+            *fit_tolerance = Some(cache.fit_tolerance());
             return Ok(());
         }
         match self.legacy_cache_slot_mut() {
@@ -227,7 +227,17 @@ impl ProceduralCurveDefinition {
         match self.revision_cache() {
             Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
             Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.fit_tolerance),
+            None => self.legacy_cache().map(|cache| cache.fit_tolerance()),
+        }
+    }
+
+    /// Fit tolerance of the solved cache as the source record states it.
+    #[must_use]
+    pub fn stated_cache_fit_tolerance(&self) -> Option<FitTolerance> {
+        match self.revision_cache() {
+            Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
+            Some(RevisionCacheForm::Parameterization(_)) => None,
+            None => self.legacy_cache().map(|cache| cache.stated()),
         }
     }
 
@@ -286,13 +296,7 @@ impl ProceduralCurveDefinition {
                     .legacy_cache_slot_mut()
                     .and_then(LegacyCacheHome::held_mut)
                 {
-                    let value = cache.fit_tolerance;
-                    cache.fit_tolerance =
-                        value
-                            .scaled(scale)
-                            .ok_or_else(|| CacheContractError::InvalidValue {
-                                value: value.get() * scale.get(),
-                            })?;
+                    *cache = cache.scaled(scale)?;
                 }
                 Ok(())
             }
@@ -334,8 +338,7 @@ impl ProceduralCurveDefinition {
                     return Err(CacheContractError::Layout(NO_LEGACY_SLOT));
                 };
                 match slot.held_mut() {
-                    Some(cache) if cache.fit_tolerance.get() >= value.get() => {}
-                    Some(cache) => cache.fit_tolerance = value,
+                    Some(cache) => cache.raise(value),
                     None => slot.set(Some(LegacyCache::new(value))),
                 }
                 Ok(())

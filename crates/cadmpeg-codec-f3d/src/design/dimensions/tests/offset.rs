@@ -838,8 +838,8 @@ fn paired_dimensions_bind_geometry_with_stream_local_record_indices() {
         },
         &mut points,
         &mut [],
-    )
-    .unwrap();
+        &mut Vec::new(),
+    );
     assert_eq!(
         points
             .iter()
@@ -847,6 +847,127 @@ fn paired_dimensions_bind_geometry_with_stream_local_record_indices() {
             .collect::<Vec<_>>(),
         [Some(100), Some(100), Some(200), Some(200)]
     );
+}
+
+#[test]
+fn conflicting_dimension_loci_clear_owner_reference_and_emit_loss() {
+    let placement = DesignSketchPlacement {
+        display_name: None,
+        frame: crate::records::sketch_placement::DesignSketchFrame::new(
+            0,
+            crate::records::sketch_placement::DesignSketchFrameForm::ScopeCompact,
+        )
+        .unwrap(),
+        id: "f3d:A:design-sketch-placement#0".to_owned(),
+        scope_record_index: Some(10),
+        entity_id: crate::records::identity::DesignEntityId::try_from("0_100".to_owned())
+            .expect("valid entity ID"),
+        visibility: None,
+        class_tag: crate::records::references::DesignClassTag::try_from("356".to_owned()).unwrap(),
+        record_index: 11,
+        paired_class_tag: crate::records::references::DesignClassTag::try_from("259".to_owned())
+            .unwrap(),
+    };
+    let owner = crate::records::parameters::DesignParameterOwner::try_from(
+        crate::records::parameters::DesignParameterOwnerWire {
+            id: "f3d:A:design-parameter-owner#0".to_owned(),
+            byte_offset: 0,
+            frame_length: 104,
+            class_tag: crate::records::references::DesignClassTag::try_from("305".to_owned())
+                .unwrap(),
+            record_index: 10,
+            scope_record_index: 10,
+            local_ordinal: 0,
+            evaluated_value: 1.0,
+            evaluated_value_offset: 40,
+            parameter_record_index: 11,
+            owned_ordinal: 0,
+            variant: Some(0),
+            companion_record_index: 12,
+        },
+    )
+    .unwrap();
+    let pair = DesignDimensionLocusPair::try_new(
+        crate::records::dimensions::DesignDimensionLocusPairDraft {
+            id: "f3d:A:design-dimension-locus-pair#0".to_owned(),
+            companion_record_index: 12,
+            governing_companion_record_index: 12,
+            byte_offset: 0,
+            class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
+                .unwrap(),
+            record_index: 13,
+            frame_length: 100,
+            opaque_index: Some(crate::records::identity::Located {
+                value: 0,
+                offset: 35,
+            }),
+            loci: [
+                crate::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: std::num::NonZeroU32::new(20),
+                    geometry_reference_offset: 40,
+                    role: 0,
+                    role_offset: 50,
+                },
+                crate::records::dimensions::DesignDimensionAnnotationOperand {
+                    geometry_record_index: std::num::NonZeroU32::new(21),
+                    geometry_reference_offset: 55,
+                    role: 0,
+                    role_offset: 65,
+                },
+            ],
+            kind_mask: None,
+            paired_class_tag: crate::records::references::DesignClassTag::try_from(
+                "273".to_owned(),
+            )
+            .unwrap(),
+            paired_byte_offset: 100,
+        },
+    )
+    .unwrap();
+    let make_point = |record_index, owner_reference| {
+        SketchPoint::try_from(crate::records::sketch_geometry::SketchPointDraft {
+            id: format!("f3d:A:sketch-point#{record_index}"),
+            record_index,
+            owner_reference,
+            geometry_group: None,
+            class_tag: crate::records::references::DesignClassTag::try_from("300".to_owned())
+                .unwrap(),
+            byte_offset: 0,
+            coordinate_offset: 89,
+            companion: crate::records::sketch_geometry::SketchPointCompanion {
+                incident_curves: Vec::new(),
+            },
+            record_form: crate::records::sketch_geometry::SketchPointRecordForm::version11(
+                u64::from(record_index),
+                crate::records::sketch_geometry::SketchPointClosure::Selector0State0,
+                None,
+                0.0,
+            ),
+            paired_reference: 0,
+            coordinates: Point2::new(0.0, 0.0),
+        })
+        .unwrap()
+    };
+    let mut points = vec![make_point(20, Some(999)), make_point(21, None)];
+    let mut losses = Vec::new();
+    bind_dimension_loci(
+        crate::design::dimensions::DimensionLocusInputs {
+            placements: &[placement],
+            owners: &[owner],
+            pairs: &[pair],
+            groups: &[],
+            annotation_frames: &[],
+            null_pairs: &[],
+        },
+        &mut points,
+        &mut [],
+        &mut losses,
+    );
+    assert_eq!(points[0].owner_reference, None);
+    assert_eq!(points[1].owner_reference, Some(100));
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::SketchOwnerConflict.kind()));
 }
 
 mod counted_role_relation;

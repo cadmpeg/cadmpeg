@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+
+#[test]
+fn an_offset_work_plane_names_the_origin_plane_that_its_frame_lies_along() {
+    use crate::design::decode::placement_construction::work_planes::bind;
+    use crate::design_v11::parameters::OwnerPlace;
+    use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
+    use crate::records::feature::path_features::pipe::{RECIPE_GUID, SELECTION_BASE};
+    use crate::records::feature::scope::{DesignWorkPlaneInput, DesignWorkPlaneInputSelection};
+    use crate::records::placement_construction::PlacementReference;
+    use cadmpeg_ir::design::construction::{InputRole, Relation, ScalarDimension, Subject};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    use cadmpeg_ir::scalar::FiniteReal;
+
+    const ALONG: u32 = 408;
+    const PATH: u32 = 410;
+    const EXTRA: u32 = 422;
+    const OUTSIDE: u32 = 777;
+    const SELECTION_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
+    const ORIGIN: u64 = 500;
+    const Y_AXIS: u64 = ORIGIN + 1;
+    const XY_PLANE: u64 = ORIGIN + 3;
+    const XZ_PLANE: u64 = ORIGIN + 4;
+    const YZ_PLANE: u64 = ORIGIN + 5;
+    /// The evaluated `AlongDistance` value in millimetres.
+    const DISTANCE: f64 = 5.0;
+    /// The angular tolerance of the document, in radians.
+    const ANGULAR: f64 = 1e-3;
+
+    /// The solved frame that a case's placement stores, relative to the
+    /// origin plane of the case.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Stored {
+        /// The origin plane moved by the distance along its normal.
+        Offset,
+        /// That plane with the opposite normal.
+        Reversed,
+        /// That plane moved a further millimetre along its normal.
+        Moved,
+        /// That plane with its normal turned by half the angular tolerance.
+        TiltedWithin,
+        /// That plane with its normal turned by twice the angular tolerance.
+        TiltedBeyond,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Alter {
+        None,
+        NegatedDistance,
+        TwoSelections,
+        OutsideRecord,
+        RecipeType,
+        NoSelection,
+        OffPath,
+        FifthMember,
+        PlacementThird,
+        ValueOtherOwner,
+        ExtraUnowned,
+        ExtraOffsetElsewhere,
+    }
+    struct Case {
+        identity: u64,
+        plane: u64,
+        stored: Stored,
+        alter: Alter,
+        parent: Option<PrincipalEntity>,
+    }
+    let case = |identity, plane, stored, alter, parent| Case {
+        identity,
+        plane,
+        stored,
+        alter,
+        parent,
+    };
+    let cases = [
+        case(
+            XY_PLANE,
+            XY_PLANE,
+            Stored::Offset,
+            Alter::None,
+            Some(PrincipalEntity::XyPlane),
+        ),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::None,
+            Some(PrincipalEntity::XzPlane),
+        ),
+        case(
+            YZ_PLANE,
+            YZ_PLANE,
+            Stored::Offset,
+            Alter::None,
+            Some(PrincipalEntity::YzPlane),
+        ),
+        case(XZ_PLANE, XZ_PLANE, Stored::Reversed, Alter::None, None),
+        case(XZ_PLANE, XZ_PLANE, Stored::Moved, Alter::None, None),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::NegatedDistance,
+            None,
+        ),
+        case(XY_PLANE, XZ_PLANE, Stored::Offset, Alter::None, None),
+        case(Y_AXIS, XZ_PLANE, Stored::Offset, Alter::None, None),
+        case(999, XZ_PLANE, Stored::Offset, Alter::None, None),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::TwoSelections,
+            None,
+        ),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::OutsideRecord,
+            None,
+        ),
+        case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::RecipeType, None),
+        case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::NoSelection, None),
+        case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::OffPath, None),
+        case(XZ_PLANE, XZ_PLANE, Stored::Offset, Alter::FifthMember, None),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::TiltedWithin,
+            Alter::None,
+            Some(PrincipalEntity::XzPlane),
+        ),
+        case(XZ_PLANE, XZ_PLANE, Stored::TiltedBeyond, Alter::None, None),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::PlacementThird,
+            None,
+        ),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::ValueOtherOwner,
+            None,
+        ),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::ExtraUnowned,
+            None,
+        ),
+        case(
+            XZ_PLANE,
+            XZ_PLANE,
+            Stored::Offset,
+            Alter::ExtraOffsetElsewhere,
+            None,
+        ),
+    ];
+    let local = |record: u32| {
+        let mut bytes = vec![1];
+        bytes.extend_from_slice(&u64::from(record).to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
+        PlacementReference::new(0, bytes).unwrap()
+    };
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    for case in cases {
+        let mut placement = crate::test_support::work_plane::placements().remove(0);
+        placement.fields.ref_type.value = 2;
+        placement.fields.values.count.value = 1;
+        placement.fields.values.members = vec![local(if case.alter == Alter::ValueOtherOwner {
+            OUTSIDE
+        } else {
+            ALONG
+        })];
+        placement.fields.extra_offset = match case.alter {
+            Alter::ExtraOffsetElsewhere => Some(local(OUTSIDE)),
+            Alter::ExtraUnowned => None,
+            _ => Some(local(EXTRA)),
+        };
+        // The u direction, the v direction, and the normal of the origin plane.
+        let (u, v, normal) = match case.plane {
+            XY_PLANE => ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            XZ_PLANE => ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            _ => ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        };
+        let reach = if case.stored == Stored::Moved {
+            DISTANCE + 1.0
+        } else {
+            DISTANCE
+        };
+        // The matrix stores centimetres.
+        let origin = normal.map(|component: f64| component * reach / 10.0);
+        let tilt = match case.stored {
+            Stored::TiltedWithin => ANGULAR / 2.0,
+            Stored::TiltedBeyond => ANGULAR * 2.0,
+            _ => 0.0,
+        };
+        let turn =
+            |a: [f64; 3], b: [f64; 3]| [0, 1, 2].map(|k| a[k] * tilt.cos() + b[k] * tilt.sin());
+        let (v, normal) = (
+            turn(v, normal.map(|component: f64| -component)),
+            turn(normal, v),
+        );
+        let (u, v, normal) = if case.stored == Stored::Reversed {
+            (v, u, normal.map(|component: f64| -component))
+        } else {
+            (u, v, normal)
+        };
+        placement
+            .fields
+            .matrix
+            .as_mut()
+            .expect("the fixture placement stores a matrix")
+            .value = [
+            [u[0], v[0], normal[0], origin[0]],
+            [u[1], v[1], normal[1], origin[1]],
+            [u[2], v[2], normal[2], origin[2]],
+            [0.0, 0.0, 0.0, 1.0],
+        ]
+        .try_into()
+        .unwrap();
+        let mut members = vec![
+            u64::from(ALONG),
+            u64::from(PATH),
+            placement.record_index,
+            u64::from(EXTRA),
+        ];
+        if case.alter == Alter::PlacementThird {
+            members.swap(2, 3);
+        }
+        if case.alter == Alter::FifthMember {
+            members.push(u64::from(OUTSIDE));
+        }
+        let mut scopes = vec![crate::test_support::work_plane::scope_referencing(&members)];
+        assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
+        let selection = |record_index| {
+            DesignWorkPlaneInput::Entity(DesignWorkPlaneInputSelection {
+                record_index,
+                primary_identity: case.identity,
+                primary_identity_offset: 0,
+            })
+        };
+        let selections = match case.alter {
+            Alter::TwoSelections => Some(vec![selection(PATH), selection(EXTRA)]),
+            Alter::OutsideRecord => Some(vec![selection(OUTSIDE)]),
+            Alter::OffPath => Some(vec![selection(EXTRA)]),
+            Alter::NoSelection => None,
+            _ => Some(vec![selection(PATH)]),
+        };
+        scopes[0].work_plane_frame_mut().unwrap().input_selections = selections;
+        let list = (
+            crate::ids::native_stream(&scopes[0].id).unwrap().to_owned(),
+            scopes[0].record_index,
+        );
+        let mut document = Document::new(scopes);
+        document.ir.tolerances =
+            cadmpeg_ir::units::Tolerances::new(document.ir.tolerances.linear.get(), ANGULAR)
+                .unwrap();
+        document
+            .records
+            .design_placement_constructions
+            .push(placement);
+        let design_type = |offset: u64,
+                           guid: &str,
+                           base: Option<&str>,
+                           module: &str,
+                           version: u32,
+                           entities: Vec<u64>| {
+            SegmentType::try_new(
+                format!("f3d:Design/MetaStream.dat:design-type#{offset}"),
+                SegmentTypeData {
+                    byte_offset: offset,
+                    type_guid: guid.to_owned().try_into().unwrap(),
+                    type_guid_offset: 0,
+                    base_type_guid: base.map_or(BaseTypeGuid::Absent, |base| BaseTypeGuid::Guid {
+                        value: base.to_owned().try_into().unwrap(),
+                        offset: 0,
+                    }),
+                    version,
+                    version_offset: 0,
+                    module: module.into(),
+                    entities: crate::records::identity::ReferenceRun::unlocated(entities),
+                },
+            )
+            .unwrap()
+        };
+        let (selection_guid, selection_version) = if case.alter == Alter::RecipeType {
+            (RECIPE_GUID, 3)
+        } else {
+            (SELECTION_GUID, 1)
+        };
+        document.records.design_types = vec![
+            design_type(
+                0,
+                selection_guid,
+                Some(SELECTION_BASE),
+                "Fusion",
+                selection_version,
+                vec![u64::from(PATH), u64::from(EXTRA), u64::from(OUTSIDE)],
+            ),
+            design_type(
+                100,
+                "19031004-3AB6-4D13-ABBF-C51EE214688D",
+                None,
+                "Geometry",
+                1,
+                vec![ORIGIN, ORIGIN + 1, ORIGIN + 2],
+            ),
+            design_type(
+                200,
+                "8D424E29-DE23-4B1F-A3AD-84C52A497D1A",
+                None,
+                "Geometry",
+                1,
+                vec![ORIGIN + 3, ORIGIN + 4, ORIGIN + 5],
+            ),
+            design_type(
+                300,
+                "7D5CB2CD-0000-4000-8000-000000000001",
+                Some("21F379C8-CAFD-4985-B461-767673A4C502"),
+                "Component",
+                1,
+                vec![1],
+            ),
+        ];
+        let along = if case.alter == Alter::NegatedDistance {
+            -DISTANCE
+        } else {
+            DISTANCE
+        };
+        let mut owned = vec![(ALONG, "AlongDistance", along), (EXTRA, "ExtraOffset", 0.0)];
+        if case.alter == Alter::ExtraOffsetElsewhere {
+            owned.push((OUTSIDE, "ExtraOffset", 0.0));
+        }
+        for (ordinal, (owner, role, value)) in owned.into_iter().enumerate() {
+            document = document.parameter(
+                role,
+                length.clone(),
+                ParameterValue::Number(FiniteReal::new(value).unwrap()),
+            );
+            let owner = match (owner, case.alter) {
+                (ALONG, Alter::ValueOtherOwner) | (EXTRA, Alter::ExtraUnowned) => OUTSIDE,
+                _ => owner,
+            };
+            let native = format!("f3d:Design/BulkStream.dat:design-parameter#{owner}");
+            document.parameters[ordinal].native_ref =
+                cadmpeg_ir::native::native_record_id(native.clone());
+            document.places.insert(
+                native,
+                OwnerPlace {
+                    list: list.clone(),
+                    ordinal: u32::try_from(ordinal).unwrap(),
+                    owner_index: owner,
+                    evaluated: FiniteReal::new(value).unwrap(),
+                },
+            );
+        }
+        let distance = document.parameters[0].id.clone();
+        let stated = document.stated();
+        let FeatureOperation::Datum(datum) = stated.operation else {
+            panic!("a work plane")
+        };
+        let DatumElement::Plane(plane) = datum.element else {
+            panic!("a plane")
+        };
+        let [input] = plane.inputs.as_slice() else {
+            panic!("one input")
+        };
+        assert_eq!(
+            input.role,
+            Some(InputRole {
+                subject: Subject::Whole,
+                relation: Relation::Offset,
+            })
+        );
+        assert!(matches!(
+            &input.value,
+            Some(ScalarDimension::Length(Dimension::Parameter(parameter))) if *parameter == distance
+        ));
+        let noted = |code: F3dLossCode| stated.losses.iter().any(|loss| loss.code == code.kind());
+        let (unread, inferred) = (
+            noted(F3dLossCode::WorkPlaneOffsetParentUnread),
+            noted(F3dLossCode::WorkPlaneOffsetParentInferred),
+        );
+        let targets = match &input.reference {
+            Some(InputReference::Picks(selection)) => match &selection.picks {
+                Picks::Named(members) => members
+                    .as_slice()
+                    .iter()
+                    .map(|pick| pick.target.clone())
+                    .collect::<Vec<_>>(),
+                Picks::Unread => Vec::new(),
+                Picks::Rule { .. } => panic!("named or unread picks"),
+            },
+            _ => panic!("a picked parent"),
+        };
+        match case.parent {
+            Some(entity) => {
+                assert_eq!(
+                    targets,
+                    vec![PickTarget::Principal {
+                        entity,
+                        container: None,
+                    }]
+                );
+                assert!(!unread && !inferred);
+            }
+            None => {
+                assert_eq!(targets, vec![PickTarget::Native { within: None }]);
+                assert!(inferred && !unread);
+                assert!(stated.losses.iter().any(|loss| {
+                    loss.code == F3dLossCode::WorkPlaneOffsetParentInferred.kind()
+                        && loss.message.contains(
+                            "the plane states its offset from its parent plane and leaves that parent unread; the parent is taken as",
+                        )
+                }));
+            }
+        }
+    }
+}

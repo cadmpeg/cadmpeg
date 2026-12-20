@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Neutral assembly occurrences from placement frames whose prototype and
-//! translation unit the part establishes.
+//! Neutral assembly occurrences from placement frames whose child part the
+//! part establishes.
 
 use std::collections::BTreeMap;
 
@@ -17,6 +17,7 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::decode::ids::IdScope;
 use crate::loss::NxLossCode;
+use crate::native::assembly_children::AssemblyChildren;
 use crate::native::assembly_placement::AssemblyPlacement;
 use crate::native::model::NativeModel;
 use crate::native::om::{ExpressionUnit, ExternalReference, ParameterFormula};
@@ -96,22 +97,58 @@ fn external_document(filename: Option<&str>) -> ExternalDocument {
     filename.map_or_else(ExternalDocument::default, ExternalDocument::path)
 }
 
+/// Rotation rows with the translation divided by the frame weight.
 fn placement_transform(placement: &AssemblyPlacement) -> Result<Transform, CodecError> {
     let m = placement.matrix;
+    let w = placement.weight;
     Transform::affine([
-        [m[0], m[1], m[2], m[3]],
-        [m[4], m[5], m[6], m[7]],
-        [m[8], m[9], m[10], m[11]],
+        [m[0], m[1], m[2], m[3] / w],
+        [m[4], m[5], m[6], m[7] / w],
+        [m[8], m[9], m[10], m[11] / w],
     ])
     .ok_or_else(|| CodecError::malformed("NX assembly placement transform is not finite"))
 }
 
 fn product_definition_id(scope: &IdScope, key: &str) -> Result<ProductDefinitionId, CodecError> {
-    scope.id_from_display(&cadmpeg_ir::identity_component!("product-definition"), key)
+    scope
+        .try_id(&cadmpeg_ir::identity_component!("product-definition"), key)
+        .ok_or_else(|| {
+            CodecError::malformed("NX assembly product definition key is not identity key text")
+        })
 }
 
 fn occurrence_id(scope: &IdScope, key: &str) -> Result<OccurrenceId, CodecError> {
-    scope.id_from_display(&cadmpeg_ir::identity_component!("occurrence"), key)
+    scope
+        .try_id(&cadmpeg_ir::identity_component!("occurrence"), key)
+        .ok_or_else(|| CodecError::malformed("NX assembly occurrence key is not identity key text"))
+}
+
+/// Child part selected by each distinct part reference: the k-th reference in
+/// ascending order selects the k-th ordered child when both counts agree.
+fn reference_children<'a>(
+    placements: &[AssemblyPlacement],
+    children: &'a AssemblyChildren,
+) -> BTreeMap<u32, &'a str> {
+    let references = placements
+        .iter()
+        .map(|placement| placement.part_reference)
+        .collect::<std::collections::BTreeSet<_>>();
+    if references.len() != children.names.len() {
+        return BTreeMap::new();
+    }
+    references
+        .into_iter()
+        .zip(children.names.iter().map(String::as_str))
+        .collect()
+}
+
+/// Source of the child part that a placement places.
+#[derive(Debug, Clone, Copy)]
+enum PlacedChild<'a> {
+    /// Prototype index of the `FastLoad` roster.
+    Roster(usize),
+    /// Child-part name of the external-reference entries.
+    Named(&'a str),
 }
 
 /// Prototype index of each placement whose UUID group names one prototype.
@@ -123,7 +160,7 @@ fn placement_prototypes(
     let mut placements_by_uuid = BTreeMap::<&str, Vec<usize>>::new();
     for (index, placement) in placements.iter().enumerate() {
         placements_by_uuid
-            .entry(placement.uuid.as_str())
+            .entry(placement.identity.as_str())
             .or_default()
             .push(index);
     }
@@ -188,14 +225,12 @@ pub(super) fn attach(
             .iter()
             .map(|expression: &ParameterFormula| &expression.unit),
     );
-    if unit != PartLengthUnit::Millimeter {
-        let reason = match unit {
-            PartLengthUnit::Inch => "its length expressions declare inches",
-            PartLengthUnit::Mixed => "its length expressions declare both millimeters and inches",
-            PartLengthUnit::Undeclared | PartLengthUnit::Millimeter => {
-                "it declares no length expression"
-            }
-        };
+    let reason = match unit {
+        PartLengthUnit::Millimeter | PartLengthUnit::Undeclared => None,
+        PartLengthUnit::Inch => Some("its length expressions declare inches"),
+        PartLengthUnit::Mixed => Some("its length expressions declare both millimeters and inches"),
+    };
+    if let Some(reason) = reason {
         losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
             "Withheld {} NX placement(s) and {use_count} FastLoad component use(s) from neutral output because the part does not establish the placement translation unit: {reason}. Their placement frames and component uses remain in the NX native namespace.",
             placements.len()
@@ -203,12 +238,24 @@ pub(super) fn attach(
         return Ok(());
     }
 
-    let prototype_by_placement = placement_prototypes(ctx, model)?;
-    let resolved = prototype_by_placement.iter().flatten().count();
+    let roster_prototypes = placement_prototypes(ctx, model)?;
+    let named_children = reference_children(placements, &model.om.assembly_children);
+    let mut children =
+        ctx.alloc_filled(placements.len(), None, "NX assembly placement children")?;
+    for ((child, placement), roster) in children.iter_mut().zip(placements).zip(&roster_prototypes)
+    {
+        *child = roster.map(PlacedChild::Roster).or_else(|| {
+            named_children
+                .get(&placement.part_reference)
+                .map(|name| PlacedChild::Named(name))
+        });
+    }
+    let resolved = children.iter().flatten().count();
+    let roster_resolved = roster_prototypes.iter().flatten().count();
     let unresolved = placements.len() - resolved;
     if unresolved != 0 {
         losses.push(NxLossCode::AssemblyPlacementFrameUnresolved.note(format!(
-            "Withheld {unresolved} of {} NX placement(s) because their UUID group does not name exactly one FastLoad prototype with equal placement and use counts. Their placement frames remain in the NX native namespace.",
+            "Withheld {unresolved} of {} NX placement(s) because neither a FastLoad UUID group nor the part-reference order selects one child part. Their placement frames remain in the NX native namespace.",
             placements.len()
         )));
     }
@@ -231,41 +278,56 @@ pub(super) fn attach(
 
     let external_references: &[ExternalReference] = &model.om.external_references;
     let mut filenames = BTreeMap::<usize, Option<&str>>::new();
-    let mut prototypes = BTreeMap::<usize, ProductDefinition>::new();
-    let (mut joined_filenames, mut missing_documents) = (0_usize, 0_usize);
-    for (placement, prototype_index) in placements.iter().zip(&prototype_by_placement) {
-        let Some(prototype_index) = *prototype_index else {
-            continue;
-        };
-        let prototype = &model.structure.prototypes[prototype_index];
-        let filename = *filenames.entry(prototype_index).or_insert_with(|| {
-            unique_external_filename(
-                &prototype.name,
-                external_references
-                    .iter()
-                    .map(|reference| reference.path.as_str()),
-            )
-        });
-        match filename {
-            Some(filename) => {
-                joined_filenames += 1;
+    let mut prototypes = BTreeMap::<String, ProductDefinition>::new();
+    let (mut joined_filenames, mut missing_documents, mut named) = (0_usize, 0_usize, 0_usize);
+    for (placement, child) in placements.iter().zip(&children) {
+        let (key, filename, name) = match *child {
+            None => continue,
+            Some(PlacedChild::Roster(prototype_index)) => {
+                let prototype = &model.structure.prototypes[prototype_index];
+                let filename = *filenames.entry(prototype_index).or_insert_with(|| {
+                    unique_external_filename(
+                        &prototype.name,
+                        external_references
+                            .iter()
+                            .map(|reference| reference.path.as_str()),
+                    )
+                });
+                match filename {
+                    Some(filename) => {
+                        joined_filenames += 1;
+                        ctx.retain_bytes(
+                            u64_from_index(filename.len()),
+                            "NX external component filename",
+                        )?;
+                    }
+                    None => missing_documents += 1,
+                }
+                let name = (!prototype.name.trim().is_empty()).then(|| prototype.name.clone());
+                if let Some(name) = &name {
+                    ctx.retain_bytes(u64_from_index(name.len()), "NX occurrence prototype name")?;
+                }
+                (format!("prototype-{prototype_index}"), filename, name)
+            }
+            Some(PlacedChild::Named(filename)) => {
+                named += 1;
                 ctx.retain_bytes(
                     u64_from_index(filename.len()),
                     "NX external component filename",
                 )?;
+                (
+                    format!("reference-{}", placement.part_reference),
+                    Some(filename),
+                    None,
+                )
             }
-            None => missing_documents += 1,
-        }
-        let name = (!prototype.name.trim().is_empty()).then(|| prototype.name.clone());
-        if let Some(name) = &name {
-            ctx.retain_bytes(u64_from_index(name.len()), "NX occurrence prototype name")?;
-        }
-        let definition = match prototypes.entry(prototype_index) {
+        };
+        let definition = match prototypes.entry(key) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.get().id.clone(),
             std::collections::btree_map::Entry::Vacant(entry) => {
                 ctx.charge_entities(1, "NX assembly component definitions")?;
                 let mut external = ProductDefinition::new(
-                    product_definition_id(&scope, &format!("prototype-{prototype_index}"))?,
+                    product_definition_id(&scope, entry.key())?,
                     Storage::External(external_document(filename)),
                 );
                 external.source_name.clone_from(&name);
@@ -297,12 +359,23 @@ pub(super) fn attach(
         .occurrences
         .sort_by(|left, right| left.id.cmp(&right.id));
 
-    losses.push(NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
-        "The {resolved} emitted NX placement translation(s) use millimeters, the length unit that every numeric expression of the part declares."
-    )));
+    losses.push(if unit == PartLengthUnit::Millimeter {
+        NxLossCode::AssemblyPlacementUnitFromExpressions.note(format!(
+            "The {resolved} emitted NX placement translation(s) use millimeters, the length unit that every numeric expression of the part declares."
+        ))
+    } else {
+        NxLossCode::AssemblyPlacementUnitAssumed.note(format!(
+            "The {resolved} emitted NX placement translation(s) use millimeters by assumption; the part declares no length expression."
+        ))
+    });
     losses.push(NxLossCode::AssemblyPlacementParentAssumed.note(format!(
         "The {resolved} emitted NX placement(s) are attached to the assembly root by assumption; the serialized parent relation of a placement is unresolved."
     )));
+    if named != 0 && model.om.assembly_children.restricted {
+        losses.push(NxLossCode::AssemblyPlacementPrototypeOrderAssumed.note(format!(
+            "{named} NX component occurrence(s) take their child part from the part-reference order after external-reference children without an `R` entry leave that order."
+        )));
+    }
     if joined_filenames != 0 {
         losses.push(NxLossCode::AssemblyExternalFilenameAssumed.note(format!(
             "{joined_filenames} NX component occurrence(s) join an external reference by a unique case-insensitive filename stem; the source directory remains unresolved."
@@ -313,9 +386,9 @@ pub(super) fn attach(
             "{missing_documents} NX component occurrence(s) keep their part names with no uniquely named external document."
         )));
     }
-    let unplaced_uses = use_count
-        .checked_sub(resolved)
-        .ok_or_else(|| CodecError::malformed("NX emitted placements exceed their FastLoad uses"))?;
+    let unplaced_uses = use_count.checked_sub(roster_resolved).ok_or_else(|| {
+        CodecError::malformed("NX roster-bound placements exceed their FastLoad uses")
+    })?;
     if unplaced_uses != 0 {
         losses.push(NxLossCode::AssemblyOccurrencesUnresolved.note(format!(
             "{unplaced_uses} of {use_count} FastLoad component use(s) have no emitted placement."

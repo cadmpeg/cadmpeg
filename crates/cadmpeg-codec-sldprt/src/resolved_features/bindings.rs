@@ -18,7 +18,9 @@ use super::selections::{
     coordinate_marker_local_links, generated_surface_identities, marker_local_links,
     unique_marker_candidate,
 };
-use super::typed_relations::{legacy_terminal_indexed_profile_line, marker_curve_endpoint_markers};
+use super::typed_relations::{
+    legacy_terminal_indexed_profile_line, marker_curve_endpoint_markers_with, marker_referrers,
+};
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::classify::HistoryMetadata;
@@ -53,10 +55,24 @@ pub(crate) fn bind_scalar_operands(
     lanes: &mut [FeatureInputLane],
     linear: PositiveLength,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
+    bind_scalar_operands_beside(ctx, histories, lanes, &[], linear)
+}
+
+/// [`bind_scalar_operands`] of `lanes`, where the sketches that the lanes
+/// `beside` represent are represented too.
+pub(crate) fn bind_scalar_operands_beside(
+    ctx: &DecodeContext<'_>,
+    histories: &[crate::records::FeatureHistory],
+    lanes: &mut [FeatureInputLane],
+    beside: &[FeatureInputLane],
+    linear: PositiveLength,
+) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     let mut notes = Vec::new();
-    let represented_sketches = represented_sketch_features(histories, lanes);
+    let mut represented_sketches = represented_sketch_features(histories, lanes);
+    represented_sketches.extend(represented_sketch_features(histories, beside));
     let metadata_ids = history_metadata_ids(histories);
     let features_by_id = crate::records::HistoryFeatures::new(histories);
+    let flat_sketches = crate::history::flat_sketches::sketch_ids(histories);
     for lane in lanes {
         for entity in &mut lane.sketch_entities {
             entity.feature_ref = None;
@@ -68,7 +84,12 @@ pub(crate) fn bind_scalar_operands(
             .flat_map(|history| &history.features)
             .filter(|feature| !metadata_ids.contains(feature.id.as_str()))
             .filter(|feature| feature.input_class.as_deref() != Some("moSketchBitmap_c"))
-            .filter_map(|feature| Some((names.of(feature)?.offset, feature.id.as_str())))
+            .filter_map(|feature| {
+                Some((
+                    names.of_flat_sketch(feature, &flat_sketches)?.offset,
+                    feature.id.as_str(),
+                ))
+            })
             .collect::<Vec<_>>();
         starts.sort_unstable_by_key(|left| left.0);
         if histories
@@ -279,13 +300,15 @@ fn represented_sketch_features(
 }
 
 /// Binds the detached sketch objects of the supplemental lanes in `lanes`
-/// again under the part's linear tolerance `linear`, and returns the loss
+/// again under the part's linear tolerance `linear`, where the sketches that
+/// the lanes `beside` represent are represented too, and returns the loss
 /// notes of their sketch dimensions that form no relation instance.
 pub(crate) fn bind_unresolved_detached_sketch_objects(
     ctx: &DecodeContext<'_>,
     nodes: &[Node],
     histories: &[crate::records::FeatureHistory],
     lanes: &mut [FeatureInputLane],
+    beside: &[FeatureInputLane],
     linear: PositiveLength,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
     let unresolved = nodes
@@ -293,7 +316,7 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         .filter(|node| node.is_unbound_sketch())
         .map(|node| node.native_ref.as_str())
         .collect::<HashSet<_>>();
-    let mut represented = HashSet::new();
+    let mut represented = represented_sketch_features(histories, beside);
     for feature in histories
         .iter()
         .flat_map(|history| &history.features)
@@ -310,6 +333,27 @@ pub(crate) fn bind_unresolved_detached_sketch_objects(
         notes.extend(finalize_lane_bindings(ctx, histories, lane, linear)?);
     }
     Ok(notes)
+}
+
+/// Whether the sketch record `feature` is an alias `<base><n>` of exactly one
+/// sketch record `base` of its history that it repeats.
+fn repeats_a_sketch(
+    histories: &[crate::records::FeatureHistory],
+    feature: &crate::records::Feature,
+) -> bool {
+    crate::history::bind::sketch_alias_base_name(&feature.name).is_some_and(|base| {
+        histories
+            .iter()
+            .filter(|history| history.id == feature.parent)
+            .flat_map(|history| &history.features)
+            .filter(|other| {
+                other.xml_tag == "Sketch"
+                    && other.name == base
+                    && crate::history::bind::repeats_sketch_record(feature, other)
+            })
+            .count()
+            == 1
+    })
 }
 
 pub(super) fn bind_detached_legacy_sketch_objects(
@@ -343,15 +387,19 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         })
         .map(crate::records::SketchInputEntity::offset)
         .collect::<Vec<_>>();
-    let Some(&first) = markers.first() else {
-        return Ok(());
-    };
-    let mut starts = ctx.alloc_filled(1, first, "collect SLDPRT detached sketch starts")?;
-    for pair in markers.windows(2) {
-        if pair[1] >= pair[0] && pair[1] - pair[0] >= OBJECT_GAP {
-            starts.push(pair[1]);
+    let runs = |markers: &[u64]| -> Result<Vec<u64>, cadmpeg_core::CodecError> {
+        let Some(&first) = markers.first() else {
+            return Ok(Vec::new());
+        };
+        let mut starts = ctx.alloc_filled(1, first, "collect SLDPRT detached sketch starts")?;
+        for pair in markers.windows(2) {
+            if pair[1] >= pair[0] && pair[1] - pair[0] >= OBJECT_GAP {
+                starts.push(pair[1]);
+            }
         }
-    }
+        Ok(starts)
+    };
+    let mut starts = runs(&markers)?;
 
     let mut owners = histories
         .iter()
@@ -370,6 +418,39 @@ pub(super) fn bind_detached_legacy_sketch_objects(
         .filter_map(|feature| Some((feature.source_value()?, feature)))
         .collect::<Vec<_>>();
     owners.sort_unstable_by_key(|(left, _)| *left);
+    // A sketch alias `<base><n>` of a sketch in its own history repeats that
+    // sketch, and owns no run where the runs and the other owners pair.
+    let drawn = owners
+        .iter()
+        .filter(|(_, feature)| !repeats_a_sketch(histories, feature))
+        .copied()
+        .collect::<Vec<_>>();
+    let mut limit = limit;
+    if starts.len() != owners.len() && starts.len() == drawn.len() {
+        owners.clone_from(&drawn);
+    }
+    if starts.len() != owners.len() {
+        // The runs after the first dimension handle are sketch objects too
+        // where, with them, the runs and the owners pair.
+        let all = lane
+            .sketch_entities
+            .iter()
+            .filter(|entity| {
+                relation_bindings
+                    .iter()
+                    .all(|(start, end, _)| entity.offset() < *start || entity.offset() >= *end)
+            })
+            .map(crate::records::SketchInputEntity::offset)
+            .collect::<Vec<_>>();
+        let unlimited = runs(&all)?;
+        if unlimited.len() == owners.len() || unlimited.len() == drawn.len() {
+            if unlimited.len() != owners.len() {
+                owners = drawn;
+            }
+            starts = unlimited;
+            limit = u64_from_index(lane.native_payload.len());
+        }
+    }
     if starts.len() != owners.len() {
         return Ok(());
     }
@@ -654,16 +735,22 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
         let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let referrers = marker_referrers(&markers_by_id);
         let mut selected = HashSet::new();
         for curve in markers.iter().copied().filter(|curve| {
             index_from_u64(curve.offset()).is_some_and(|offset| {
                 marker_is_selected_construction_line(&lane.native_payload, offset)
             })
         }) {
-            for marker in
-                marker_curve_endpoint_markers(&lane.native_payload, curve, &markers_by_id, &markers)
-                    .into_iter()
-                    .filter(|marker| marker.coordinates_m.is_some())
+            for marker in marker_curve_endpoint_markers_with(
+                &lane.native_payload,
+                curve,
+                &markers_by_id,
+                Some(&referrers),
+                &markers,
+            )
+            .into_iter()
+            .filter(|marker| marker.coordinates_m.is_some())
             {
                 selected.insert(marker.id().to_owned());
             }
@@ -682,6 +769,7 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
         }
         let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
         let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+        let referrers = marker_referrers(&markers_by_id);
         let mut resolved_curves = HashSet::new();
         let mut resolved_endpoints = HashSet::new();
         for curve in markers.iter().copied().filter(|marker| {
@@ -690,10 +778,11 @@ fn bind_resolved_curve_vertices(lane: &mut FeatureInputLane) {
                 SketchInputKind::LineOrCircle | SketchInputKind::Arc
             )
         }) {
-            let endpoints = marker_curve_endpoint_markers(
+            let endpoints = marker_curve_endpoint_markers_with(
                 &lane.native_payload,
                 curve,
                 &markers_by_id,
+                Some(&referrers),
                 &markers,
             );
             if endpoints.len() == 2 {

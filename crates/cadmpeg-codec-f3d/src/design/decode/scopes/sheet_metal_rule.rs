@@ -1,6 +1,6 @@
 use super::parameter_scope::ParameterScopeSources;
 use crate::bytes::{lp_utf16_bounded, take_reference};
-use crate::design::decode::sketch::IndexedRecordOffsets;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::identity::Located;
 use cadmpeg_core::decode::{u64_from_index, View};

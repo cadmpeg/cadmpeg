@@ -10,6 +10,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::design::container::{Container, Rollback};
 use crate::design::feature::FeatureOperation;
@@ -49,7 +50,7 @@ impl<'a> StateKey<'a> {
 
 /// The design records by identity, container membership, and dependencies.
 pub(in crate::validate) struct DesignIndex<'a> {
-    pub(super) records: Rc<DesignRecords<'a>>,
+    pub(super) records: Arc<DesignRecords<'a>>,
     /// The container holding each member, and the member's index in an
     /// ordered container's list.
     places: BTreeMap<MemberKey<'a>, (&'a Container, usize)>,
@@ -65,7 +66,7 @@ pub(in crate::validate) struct DesignIndex<'a> {
 }
 
 impl<'a> DesignIndex<'a> {
-    pub(in crate::validate) fn with_records(records: Rc<DesignRecords<'a>>) -> Self {
+    pub(in crate::validate) fn with_records(records: Arc<DesignRecords<'a>>) -> Self {
         let design = &records.ir.design;
         let mut places = BTreeMap::new();
         for container in &design.containers {
@@ -104,6 +105,22 @@ impl<'a> DesignIndex<'a> {
     pub(super) fn add_dependencies(&mut self, held: &[Held<'a>]) {
         self.state_cache.borrow_mut().clear();
         self.current_cache.borrow_mut().clear();
+        for feature in &self.records.ir.design.features {
+            if let FeatureOperation::SheetMetal(sheet) = &feature.definition.operation {
+                use crate::design::ops::sheet_metal::SheetMetalKind;
+                let target = match &sheet.kind {
+                    SheetMetalKind::AttachedBend { plate, .. } => Some(plate),
+                    SheetMetalKind::UnchangedCorner { bend } => Some(bend),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    self.dependencies
+                        .entry(feature.id.as_str())
+                        .or_default()
+                        .insert(target.as_str());
+                }
+            }
+        }
         for record in held {
             let Some(feature) = record.holder.feature() else {
                 continue;
@@ -185,6 +202,7 @@ impl<'a> DesignIndex<'a> {
             } => Some(feature.as_str()),
             PickTarget::Sketch(_)
             | PickTarget::SketchRegion { .. }
+            | PickTarget::SketchLoopRegion { .. }
             | PickTarget::SketchFrame { .. }
             | PickTarget::SketchEntity(_)
             | PickTarget::SpatialSketchEntity(_)
@@ -202,6 +220,7 @@ impl<'a> DesignIndex<'a> {
         match target {
             PickTarget::Sketch(sketch)
             | PickTarget::SketchRegion { sketch, .. }
+            | PickTarget::SketchLoopRegion { sketch, .. }
             | PickTarget::SketchFrame { sketch, .. }
             | PickTarget::Native {
                 within: Some(NativeOwner::Sketch(sketch)),

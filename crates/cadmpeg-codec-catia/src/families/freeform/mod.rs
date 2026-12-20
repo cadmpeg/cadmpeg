@@ -2316,13 +2316,17 @@ fn attach_closed_two_edge_face(
 pub(super) fn append_freeform_surface_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    source: (&[u8], &[Vec<crate::wire::records::SourceExtent>]),
+    source: (
+        &[u8],
+        &[Vec<crate::wire::records::SourceExtent>],
+        &crate::families::consolidated::records::EdgeBlockCache,
+    ),
     records: &[crate::wire::records::ConsolidatedRecord],
     surface_alias_tags: &HashMap<u32, Option<u32>>,
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<ConsolidatedCurveBindingCounts, cadmpeg_core::CodecError> {
-    let (data, sources) = source;
+    let (data, sources, edge_blocks) = source;
     let mut surfaces =
         crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
     let a5 = crate::families::a5a8::records::a5_surfaces_from_records(data, records, refusal)?;
@@ -2490,6 +2494,7 @@ pub(super) fn append_freeform_surface_pools(
             surfaces: &surfaces,
             surface_ids: &carrier_ids,
             surface_alias_tags,
+            edge_blocks,
         },
         refusal,
         admission,
@@ -2675,6 +2680,8 @@ struct FreeformSurfacePool<'a> {
     surface_ids: &'a [SurfaceId],
     /// Support alias tags that resolve a record's support onto the pool.
     surface_alias_tags: &'a HashMap<u32, Option<u32>>,
+    /// The decode's edge-block resolution.
+    edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
 }
 
 fn append_resolved_consolidated_surface_curves(
@@ -2690,6 +2697,7 @@ fn append_resolved_consolidated_surface_curves(
         surfaces: freeform_surfaces,
         surface_ids: freeform_surface_ids,
         surface_alias_tags,
+        edge_blocks,
     } = pool;
     let ctx = admission.context();
     let mut standalone = HashMap::new();
@@ -2843,11 +2851,7 @@ fn append_resolved_consolidated_surface_curves(
     let mut partner_support_blocks = HashSet::new();
 
     let mut pending = VecDeque::new();
-    for resolved in
-        crate::families::consolidated::records::resolve_consolidated_edge_blocks_from_records(
-            ctx, data, records, refusal,
-        )?
-    {
+    for resolved in edge_blocks.resolve_all(ctx, data, records, refusal)? {
         pending.push_back(resolved);
     }
     while let Some(mut resolved) = pending.pop_front() {
@@ -4228,6 +4232,7 @@ mod tests {
                 (
                     &bytes,
                     &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    &crate::families::consolidated::records::EdgeBlockCache::default(),
                 ),
                 &crate::wire::records::consolidated_records(&bytes),
                 &HashMap::new(),
@@ -4669,6 +4674,7 @@ mod tests {
                 (
                     &bytes,
                     &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    &crate::families::consolidated::records::EdgeBlockCache::default(),
                 ),
                 &records,
                 &HashMap::new(),
@@ -4710,6 +4716,7 @@ mod tests {
                 (
                     &bytes,
                     &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    &crate::families::consolidated::records::EdgeBlockCache::default(),
                 ),
                 &crate::wire::records::consolidated_records(&bytes),
                 &HashMap::new(),
@@ -5122,6 +5129,7 @@ mod tests {
                     surfaces: &[],
                     surface_ids: &[],
                     surface_alias_tags: &HashMap::new(),
+                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
                 },
                 &mut crate::nurbs::LaneRefusals::new(),
                 admission,
@@ -5202,6 +5210,7 @@ mod tests {
                     surfaces: &[],
                     surface_ids: &[],
                     surface_alias_tags: &HashMap::new(),
+                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
                 },
                 &mut crate::nurbs::LaneRefusals::new(),
                 admission,
@@ -5269,6 +5278,7 @@ mod tests {
                     surfaces: &[],
                     surface_ids: &[],
                     surface_alias_tags: &HashMap::from([(0x5678, Some(0x1234))]),
+                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
                 },
                 &mut crate::nurbs::LaneRefusals::new(),
                 admission,
@@ -5444,6 +5454,7 @@ mod tests {
                     surfaces: &[],
                     surface_ids: &[],
                     surface_alias_tags: &HashMap::new(),
+                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
                 },
                 &mut crate::nurbs::LaneRefusals::new(),
                 admission,
@@ -5566,6 +5577,7 @@ mod tests {
                     surfaces: &[],
                     surface_ids: &[],
                     surface_alias_tags: &HashMap::new(),
+                    edge_blocks: &crate::families::consolidated::records::EdgeBlockCache::default(),
                 },
                 &mut crate::nurbs::LaneRefusals::new(),
                 admission,
@@ -5690,6 +5702,7 @@ mod tests {
                 (
                     &bytes,
                     &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    &crate::families::consolidated::records::EdgeBlockCache::default(),
                 ),
                 &records,
                 &HashMap::new(),
@@ -5718,6 +5731,7 @@ mod tests {
                 (
                     &bytes,
                     &[vec![crate::wire::records::SourceExtent::whole(&bytes)]],
+                    &crate::families::consolidated::records::EdgeBlockCache::default(),
                 ),
                 &records,
                 &HashMap::new(),

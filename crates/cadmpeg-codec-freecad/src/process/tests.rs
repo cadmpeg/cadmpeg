@@ -72,7 +72,7 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> DecodeResult {
         .decode(
             &mut Cursor::new(bytes),
             &DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             },
         )

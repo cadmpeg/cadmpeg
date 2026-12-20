@@ -73,6 +73,7 @@ fn decode_charged(bytes: &[u8], policy: &DecodePolicy) -> Charged {
         &ctx,
         root,
         &cadmpeg_ir::report::strictness::Strictness::default(),
+        cadmpeg_ir::codec::ContentDigest::Record,
     );
     let retained_bytes = available - ctx.retained_bytes_available();
     assert_eq!(
@@ -102,9 +103,9 @@ fn assert_history_bound(result: &DecodeResult, scale: DesignScale) {
         .expect("F3D native namespace");
     let states = &native.arenas()["asm_delta_states"];
     assert_eq!(states.len(), scale.states);
-    assert!(states.iter().all(|state| state
-        .field("transition")
-        .is_some_and(|transition| !transition.is_null())));
+    assert!(states
+        .iter()
+        .all(|state| state.field("transition").is_none()));
 }
 
 /// Retained bytes the history partition adds to the same active model.

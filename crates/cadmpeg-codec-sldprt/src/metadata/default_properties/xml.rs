@@ -217,7 +217,10 @@ fn scalar(
     Ok(scalar_value(node.tag_name().name(), value))
 }
 
-fn scalar_value(kind: &str, value: String) -> Option<(AttributeValue, &'static str)> {
+pub(in crate::metadata) fn scalar_value(
+    kind: &str,
+    value: String,
+) -> Option<(AttributeValue, &'static str)> {
     let text = value.trim();
     let (value, kind) = match kind {
         "lpstr" => (AttributeValue::String(value), "lpstr"),
@@ -265,14 +268,22 @@ fn scalar_value(kind: &str, value: String) -> Option<(AttributeValue, &'static s
             "r4",
         ),
         "r8" => (AttributeValue::float(text.parse().ok()?)?, "r8"),
-        "bool" => (
-            AttributeValue::Boolean(match text {
-                "true" | "1" => true,
-                "false" | "0" => false,
-                _ => return None,
-            }),
-            "bool",
-        ),
+        "bool" => {
+            let flag = if text.eq_ignore_ascii_case("true")
+                || text.eq_ignore_ascii_case("yes")
+                || text == "1"
+            {
+                true
+            } else if text.eq_ignore_ascii_case("false")
+                || text.eq_ignore_ascii_case("no")
+                || text == "0"
+            {
+                false
+            } else {
+                return None;
+            };
+            (AttributeValue::Boolean(flag), "bool")
+        }
         _ => return None,
     };
     Some((value, kind))

@@ -568,13 +568,18 @@ impl<'ir> FaceFrame<'_, 'ir> {
     }
 
     /// The gap two consecutive pieces may leave: the sum of their edges'
-    /// tolerances, at least the face's allowance.
+    /// tolerances or pcurve fit tolerances, at least the face's allowance.
     fn join_allowance(&self, from: &Piece<'ir>, to: &Piece<'ir>) -> f64 {
         let tau = |piece: &Piece<'ir>| {
+            let fit = match &piece.source {
+                piece::Source::Pcurve { span, .. } => span.fit,
+                _ => 0.0,
+            };
             piece
                 .coedge
                 .and_then(|coedge| self.edges.get(coedge.edge.as_str()))
                 .map_or(0.0, |edge| edge.tau)
+                .max(fit)
         };
         self.alpha.max(tau(from) + tau(to))
     }
@@ -605,32 +610,31 @@ impl<'ir> FaceFrame<'_, 'ir> {
         }
         if let Some(pole) = pole {
             if from != to {
-                self.check_segment(eval, from_point, to_point, from, to)?;
+                self.check_segment(eval, [from_point, to_point], [from, to], allowance)?;
             }
             return Ok(Some(Piece::pole(pole, from, to, from_point)));
         }
         if from == to {
             return Ok(None);
         }
-        self.check_segment(eval, from_point, to_point, from, to)?;
+        self.check_segment(eval, [from_point, to_point], [from, to], allowance)?;
         let singular = self.chart.singular_at(from_point, self.alpha)
             && self.chart.singular_at(to_point, self.alpha);
         Ok(Some(Piece::segment(from, to, from_point, singular)))
     }
 
     /// Require the straight parameter segment between two junction points to
-    /// map within the allowance of both.
+    /// map within the junction's allowance of both.
     fn check_segment(
         &self,
         eval: &Eval<'_, '_>,
-        from_point: Point3,
-        to_point: Point3,
-        from: [f64; 2],
-        to: [f64; 2],
+        [from_point, to_point]: [Point3; 2],
+        [from, to]: [[f64; 2]; 2],
+        allowance: f64,
     ) -> Measure<()> {
         let middle = [from[0].midpoint(to[0]), from[1].midpoint(to[1])];
-        let reached = self.chart.partials(eval, middle[0], middle[1])?.point;
-        if reached.distance(from_point) > self.alpha || reached.distance(to_point) > self.alpha {
+        let reached = self.chart.point(eval, middle[0], middle[1])?;
+        if reached.distance(from_point) > allowance || reached.distance(to_point) > allowance {
             return Err(MeasureFailure::unavailable(
                 UnavailableReason::BoundaryNotClosed,
                 None,
@@ -806,10 +810,11 @@ fn declared(role: cadmpeg_ir::topology::LoopBoundaryRole) -> DeclaredRole {
 }
 
 /// On a nesting domain a segment along a singular line may run either way
-/// around it. When the loop has exactly one such segment and a nonzero net
-/// shift in `u`, the segment takes the length that makes the loop
-/// contractible, if that length is less than one period. Otherwise the loop
-/// keeps its shift and the region rules read it as non-contractible.
+/// around it. When the loop has such segments and a nonzero net shift in `u`,
+/// a singular segment takes the length that makes the loop contractible if that
+/// length is less than one period (choosing the segment most shortened when more
+/// than one singular segment exists). Otherwise the loop keeps its shift and
+/// the region rules read it as non-contractible.
 fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2], period: f64) {
     if net_shift[0] == 0 {
         return;
@@ -820,11 +825,37 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         .filter(|(_, piece)| piece.singular_segment())
         .map(|(index, _)| index)
         .collect();
-    let [index] = singular.as_slice() else {
-        return;
-    };
     let delta = -f64::from(net_shift[0]) * period;
-    let Some(segment) = pieces.get(*index) else {
+    let index = match singular.as_slice() {
+        [index] => *index,
+        multiple => {
+            // Multiple singular jumps at a pole (for example a chain junction
+            // inside the pole ball followed by a pole apex junction) can each
+            // turn positively and wrap an extra full turn together. Shorten the
+            // jump that shrinks the most toward a sub-period step.
+            let mut best = None;
+            for &candidate in multiple {
+                let Some(piece::Source::Segment { from, to, .. }) =
+                    pieces.get(candidate).map(|segment| &segment.source)
+                else {
+                    continue;
+                };
+                let length = to[0] - from[0];
+                let shortened = (length + delta).abs();
+                if shortened < length.abs()
+                    && shortened < period
+                    && best.is_none_or(|(_, best_len)| shortened < best_len)
+                {
+                    best = Some((candidate, shortened));
+                }
+            }
+            let Some((index, _)) = best else {
+                return;
+            };
+            index
+        }
+    };
+    let Some(segment) = pieces.get(index) else {
         return;
     };
     let length = match &segment.source {
@@ -835,9 +866,9 @@ fn close_through_singular_line(pieces: &mut [Piece<'_>], net_shift: &mut [i32; 2
         return;
     }
     for (position, piece) in pieces.iter_mut().enumerate() {
-        if position == *index {
+        if position == index {
             piece.extend_segment(delta);
-        } else if position > *index {
+        } else if position > index {
             piece.shift[0] += delta;
         }
     }

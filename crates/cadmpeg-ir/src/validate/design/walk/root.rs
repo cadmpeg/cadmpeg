@@ -286,6 +286,7 @@ impl Walk for FeatureOperation {
             }
             | Self::Native {
                 kind: _,
+                marker: _,
                 native_options,
                 source_settings,
             } => {

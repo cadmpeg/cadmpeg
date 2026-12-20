@@ -5,6 +5,7 @@ use super::extrude_selections::parse_edge_identity_member;
 use super::recipe_operands::{parse_edge_operand, parse_vertex_recipe};
 use crate::container::ContainerScan;
 use crate::design::decode::dimension_frames::bind_recipe_reference_candidates;
+use crate::design::decode::record::{recover, DesignRecord};
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, DesignFeatureFamily};
 use crate::ids::native_stream;
@@ -20,6 +21,8 @@ use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{HashMap, HashSet};
 
 /// Decode edge-recipe operand frames named by edge-selecting feature scopes.
@@ -28,8 +31,12 @@ pub(crate) fn decode_edge_operands(
     scan: &ContainerScan,
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
-    headers: &[DesignRecordHeader],
+    (headers, types): (
+        &[DesignRecordHeader],
+        &[crate::records::entity_header::SegmentType],
+    ),
     recipes: &[ConstructionRecipe],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignEdgeOperand>, CodecError> {
     let record_headers = headers;
     let mut headers = HashMap::new();
@@ -69,6 +76,14 @@ pub(crate) fn decode_edge_operands(
         .filter(|scope| has_edge_recipe_operands(&scope.kind()))
     {
         let mut member_indices = HashSet::new();
+        let datum_scope = matches!(
+            scope.kind(),
+            crate::records::feature::scope::DesignFeatureKind::WorkPlane
+                | crate::records::feature::scope::DesignFeatureKind::WorkAxis
+        );
+        if datum_scope {
+            member_indices.extend(scope.reference_members().values().copied());
+        }
         for group in groups.iter().filter(|group| {
             native_stream(&group.id) == native_stream(&scope.id)
                 && group.scope_record_index == scope.record_index
@@ -107,7 +122,20 @@ pub(crate) fn decode_edge_operands(
         };
         let bytes = scan.entry_bytes(&entry.name)?;
         let records = scan.design_record_offsets(&entry.name)?;
+        let datum_types = datum_scope
+            .then(|| crate::design::decode::meta::stream_types_by_entity(types, &entry.name));
         for (ordinal, record_index) in scope.reference_members().values().copied().enumerate() {
+            if datum_types.as_ref().is_some_and(|types| {
+                !types
+                    .get(&u64::from(record_index))
+                    .is_some_and(|(guid, _)| {
+                        guid.eq_ignore_ascii_case(
+                            crate::records::feature::path_features::pipe::RECIPE_GUID,
+                        )
+                    })
+            }) {
+                continue;
+            }
             if !member_indices.contains(&record_index) {
                 continue;
             }
@@ -142,7 +170,24 @@ pub(crate) fn decode_edge_operands(
             ) else {
                 continue;
             };
-            let operand = operand?;
+            let Some(operand) = recover(
+                operand,
+                losses,
+                Cause::Unreadable,
+                {
+                    let record = DesignRecord::entity(&entry.name, header.record_index);
+                    usize::try_from(header.byte_offset)
+                        .ok()
+                        .map_or(record, |offset| record.at(offset))
+                },
+                format_args!(
+                    "Edge operand record {} in {}",
+                    header.record_index, entry.name
+                ),
+            )?
+            else {
+                continue;
+            };
 
             out.push(operand);
         }
@@ -294,7 +339,12 @@ pub(crate) fn has_edge_recipe_operands(
         )
     ) || matches!(
         kind,
-        Kind::EdgeFlange | Kind::Hem | Kind::WorkPoint | Kind::SurfaceUntrim
+        Kind::EdgeFlange
+            | Kind::Hem
+            | Kind::WorkPoint
+            | Kind::WorkPlane
+            | Kind::WorkAxis
+            | Kind::SurfaceUntrim
     )
 }
 
@@ -325,6 +375,7 @@ pub(crate) fn decode_edge_identity_operands(
     scopes: &[DesignParameterScope],
     groups: &[DesignConstructionOperandGroup],
     headers: &[DesignRecordHeader],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<DesignEdgeIdentityOperand>, CodecError> {
     let mut header_index = HashMap::new();
     for header in headers {
@@ -379,7 +430,7 @@ pub(crate) fn decode_edge_identity_operands(
                 continue;
             };
 
-            out.push(
+            let Some(operand) = recover(
                 DesignEdgeIdentityOperand::try_new(
                     crate::records::topology::edge_identity::DesignEdgeIdentityOperandDraft {
                         id: design_record_id(
@@ -407,8 +458,19 @@ pub(crate) fn decode_edge_identity_operands(
                         resolution_identity_id: None,
                     },
                 )
-                .map_err(CodecError::Malformed)?,
-            );
+                .map_err(CodecError::Malformed),
+                losses,
+                Cause::Unreadable,
+                DesignRecord::entity(&entry.name, record_index).at(start),
+                format_args!(
+                    "Edge identity operand record {record_index} in {}",
+                    entry.name
+                ),
+            )?
+            else {
+                continue;
+            };
+            out.push(operand);
         }
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));

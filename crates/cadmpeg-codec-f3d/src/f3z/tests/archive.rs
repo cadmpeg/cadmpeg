@@ -401,7 +401,7 @@ fn f3z_container_only_records_the_outer_document_digest() {
     let decoded = crate::test_support::archive_session::decode(
         &mut Cursor::new(archive),
         &DecodeOptions {
-            depth: cadmpeg_core::decode::DecodeDepth::Container,
+            demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
             ..DecodeOptions::default()
         },
     )
@@ -736,4 +736,40 @@ fn f3z_prefix_detects_as_f3d() {
         cadmpeg_test_support::detection::confidence(&F3dCodec, &archive[..512.min(archive.len())]),
         Confidence::High
     );
+}
+
+#[test]
+fn f3z_multi_member_archive_decodes_all_occurrences_and_geometry() {
+    let comp_a = f3d_with_smbh(&synthetic_geometry_smbh());
+    let comp_b = f3d_with_smbh(&synthetic_mixed_smbh());
+    let root = f3d_without_brep(
+        "assembly-design",
+        "root.f3d",
+        &[
+            ("comp_a.f3d", XREF_ROLE),
+            ("comp_b.f3d", XREF_ROLE),
+            ("comp_c.f3d", XREF_ROLE),
+            ("comp_d.f3d", XREF_ROLE),
+        ],
+    );
+    let archive = f3z_archive(
+        "root.f3d",
+        &[
+            ("root.f3d", root.as_slice()),
+            ("comp_a.f3d", comp_a.as_slice()),
+            ("comp_b.f3d", comp_b.as_slice()),
+            ("comp_c.f3d", comp_a.as_slice()),
+            ("comp_d.f3d", comp_b.as_slice()),
+        ],
+    );
+    let decoded = EditableDecodeResult::from(
+        crate::test_support::archive_session::decode(
+            &mut Cursor::new(archive),
+            &DecodeOptions::default(),
+        )
+        .unwrap(),
+    );
+    assert!(decoded.report().geometry_transferred());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 4);
+    assert_eq!(decoded.ir().model.occurrences.len(), 4);
 }

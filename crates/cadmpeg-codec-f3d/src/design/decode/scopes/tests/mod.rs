@@ -41,6 +41,7 @@ mod surface_offset_groups;
 mod surfaces;
 mod thicken;
 mod thread;
+mod thread_class;
 mod to_object_revolve;
 mod typed_references;
 mod typed_result_bodies;

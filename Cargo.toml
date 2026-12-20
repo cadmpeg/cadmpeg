@@ -34,6 +34,7 @@ members = [
   "crates/cadmpeg-codec-usd",
   "crates/cadmpeg-codec-onshape",
   "crates/cadmpeg-codec-solidcraft",
+  "crates/cadmpeg-codec-xt",
 ]
 # cadmpeg-fuzz is intentionally excluded: cargo-fuzz targets link libFuzzer and
 # require a nightly toolchain, so keeping the crate out of the default workspace
@@ -42,44 +43,45 @@ members = [
 exclude = ["crates/cadmpeg-fuzz"]
 
 [workspace.package]
-version = "0.7.1"
+version = "0.7.10"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/cadmpeg/cadmpeg"
 homepage = "https://github.com/cadmpeg/cadmpeg"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.dependencies]
-cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.1" }
-cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.1" }
-cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.1" }
-cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.1" }
-cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.1" }
-cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.1" }
-cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.1" }
-cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.1", default-features = false }
-cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.1" }
+cadmpeg-asm = { path = "crates/cadmpeg-asm", version = "=0.7.10" }
+cadmpeg-core = { path = "crates/cadmpeg-core", version = "=0.7.10" }
+cadmpeg-derive = { path = "crates/cadmpeg-derive", version = "=0.7.10" }
+cadmpeg-container = { path = "crates/cadmpeg-container", version = "=0.7.10" }
+cadmpeg-ir = { path = "crates/cadmpeg-ir", version = "=0.7.10" }
+cadmpeg-measure = { path = "crates/cadmpeg-measure", version = "=0.7.10" }
+cadmpeg-parasolid = { path = "crates/cadmpeg-parasolid", version = "=0.7.10" }
+cadmpeg-registry = { path = "crates/cadmpeg-registry", version = "=0.7.10", default-features = false }
+cadmpeg-tessellate = { path = "crates/cadmpeg-tessellate", version = "=0.7.10" }
 cadmpeg-test-support = { path = "crates/cadmpeg-test-support" }
-cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.1" }
-cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.1" }
-cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.1" }
-cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.1" }
-cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.1" }
-cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.1" }
-cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.1" }
-cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.1" }
-cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.1" }
-cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.1" }
-cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.1" }
-cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.1" }
-cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.1" }
-cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.1" }
-cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.1" }
-cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.1" }
-cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.1" }
-cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.1" }
-cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.1" }
-cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.1" }
+cadmpeg-protein = { path = "crates/cadmpeg-protein", version = "=0.7.10" }
+cadmpeg-codec-f3d = { path = "crates/cadmpeg-codec-f3d", version = "=0.7.10" }
+cadmpeg-codec-solidedge = { path = "crates/cadmpeg-codec-solidedge", version = "=0.7.10" }
+cadmpeg-codec-ironcad = { path = "crates/cadmpeg-codec-ironcad", version = "=0.7.10" }
+cadmpeg-codec-inventor = { path = "crates/cadmpeg-codec-inventor", version = "=0.7.10" }
+cadmpeg-codec-freecad = { path = "crates/cadmpeg-codec-freecad", version = "=0.7.10" }
+cadmpeg-codec-sldprt = { path = "crates/cadmpeg-codec-sldprt", version = "=0.7.10" }
+cadmpeg-codec-catia = { path = "crates/cadmpeg-codec-catia", version = "=0.7.10" }
+cadmpeg-codec-creo = { path = "crates/cadmpeg-codec-creo", version = "=0.7.10" }
+cadmpeg-codec-nx = { path = "crates/cadmpeg-codec-nx", version = "=0.7.10" }
+cadmpeg-codec-rhino = { path = "crates/cadmpeg-codec-rhino", version = "=0.7.10" }
+cadmpeg-codec-iges = { path = "crates/cadmpeg-codec-iges", version = "=0.7.10" }
+cadmpeg-codec-step = { path = "crates/cadmpeg-codec-step", version = "=0.7.10" }
+cadmpeg-codec-sat = { path = "crates/cadmpeg-codec-sat", version = "=0.7.10" }
+cadmpeg-codec-pvz = { path = "crates/cadmpeg-codec-pvz", version = "=0.7.10" }
+cadmpeg-codec-edrawings = { path = "crates/cadmpeg-codec-edrawings", version = "=0.7.10" }
+cadmpeg-codec-alibre = { path = "crates/cadmpeg-codec-alibre", version = "=0.7.10" }
+cadmpeg-codec-xt = { path = "crates/cadmpeg-codec-xt", version = "=0.7.10" }
+cadmpeg-codec-onshape = { path = "crates/cadmpeg-codec-onshape", version = "=0.7.10" }
+cadmpeg-codec-usd = { path = "crates/cadmpeg-codec-usd", version = "=0.7.10" }
+cadmpeg-codec-solidcraft = { path = "crates/cadmpeg-codec-solidcraft", version = "=0.7.10" }
 
 # 1.0.229 is the floor, not a preference: serde_derive gained the
 # collected_deny_unknown_fields epilogue there, which is what makes
@@ -104,6 +106,15 @@ unicode-ident = "1"
 base64 = "0.23"
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
+# The `cadmpeg` binary's global allocator on x86-64 Linux with glibc; see `ALLOCATOR` in
+# `crates/cadmpeg/src/main.rs`.
+tikv-jemallocator = "0.8"
+# Persistent work-stealing thread pool behind `cadmpeg-core`'s `WorkerPool`.
+rayon-core = "1.13"
+# Restores default SIGPIPE handling on Unix in the `cadmpeg` CLI binary.
+sigpipe = "0.1.3"
+# Per-thread allocation and peak-heap observation in unit tests.
+allocation-counter = "0.8.1"
 # `zip`'s "zstd" feature is `dep:zstd`, a libzstd binding built from C (zstd-sys -> cc), so it
 # is off and Zstandard entries are decoded by the pure-Rust `ruzstd` in `cadmpeg-core`'s
 # `decode/zstd.rs`, reached through `cadmpeg-container`'s snapshot. Without the feature `zip`
@@ -152,8 +163,10 @@ rmp = "=0.8.15"
 [profile.dev]
 # Debug info dominates a linked test binary and the linker holds all of it.
 # Leaving DWARF in the object files keeps every byte available to debuggers
-# while taking it off the link path. Most of the weight is in dependency rlibs.
+# while taking it off the link path. Keeping dev and test on the same debug
+# level lets `cargo build` and `cargo test` share `.rlib` caches.
 split-debuginfo = "unpacked"
+debug = "line-tables-only"
 
 [profile.dev.package.sha2]
 opt-level = 3
@@ -161,8 +174,10 @@ opt-level = 3
 # Hot JSON, compression, byte-search, and checksum dependencies stay at
 # opt-level 2; remaining third-party dependencies (syn, serde_derive, hdf5,
 # proptest, clap, regex, etc.) compile at opt-level 1 to cut cold build time.
+# Third-party dependencies omit debuginfo; workspace frames keep file:line.
 [profile.dev.package."*"]
 opt-level = 1
+debug = false
 
 [profile.dev.package.serde_json]
 opt-level = 2
@@ -203,11 +218,6 @@ opt-level = 1
 [profile.dev.package.cadmpeg-measure]
 opt-level = 1
 
-[profile.test]
-# Test failures need `file:line` in the backtrace; they do not need variable
-# and type DWARF. This drops the rest.
-debug = "line-tables-only"
-
 [profile.release]
 lto = "thin"
 # Codecs parse untrusted files; a trapped overflow beats a wrapped offset
@@ -227,6 +237,7 @@ strip = "symbols"
 # then force a full re-check on every alternation. Declaring the levels in the
 # manifest gives both one shared cache.
 [workspace.lints.rust]
+unsafe_code = "forbid"
 # Reproduces the `-D warnings` the gate used to pass on the command line.
 # `-D warnings` resolves after individual levels, so it promotes every
 # remaining warn-level lint to an error, `missing_docs` included. The gate

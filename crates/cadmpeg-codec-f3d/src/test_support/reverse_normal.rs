@@ -37,8 +37,12 @@ pub(crate) fn linked(record_index: u32, link: Option<&str>) -> DesignParameterSc
 
 /// A Design timeline of `items` in [`STREAM`].
 pub(crate) fn timeline(items: &[u64]) -> DesignFeatureTimeline {
+    timeline_in(STREAM, items)
+}
+
+pub(crate) fn timeline_in(stream: &str, items: &[u64]) -> DesignFeatureTimeline {
     DesignFeatureTimeline::try_new(
-        crate::ids::native_design_feature_timeline_id_in_stream(STREAM, 10),
+        crate::ids::native_design_feature_timeline_id_in_stream(stream, 10),
         crate::records::entity_header::DesignTimelineFrame::test_items(
             10,
             items

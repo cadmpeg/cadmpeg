@@ -210,7 +210,6 @@ fn feature(id: FeatureId, native: &str, name: &str, role: Role) -> Node {
         suppressed: false,
         native_ref: native.into(),
         role,
-        component: None,
         references: Vec::new(),
         repeats: None,
     }
@@ -343,6 +342,7 @@ fn decode_lanes(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut held,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,
@@ -363,6 +363,7 @@ fn decode_lanes(
         MarkerSketchEntities {
             projected: &mut entities,
             held: &mut finalized,
+            texts: &mut Vec::new(),
         },
         MarkerSources {
             histories: &histories,
@@ -975,7 +976,6 @@ fn a_marker_reading_with_a_held_arc_handle_repeats_the_other_lanes_reading() {
                 center: None,
                 construction: Some(false),
                 outside_profile: false,
-                index_basis_loss: None,
             },
             |_| None,
             Vec::new(),
@@ -1050,8 +1050,8 @@ fn a_free_point_beside_the_stream_box_keeps_the_marker_sketch() {
             && matches!(
                 *entity.geometry.definition(),
                 SketchGeometryDefinition::Point { position }
-                    if (position.get().u - 100.0).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM
-                        && (position.get().v - 30.0).abs() <= crate::brep::graph::LINEAR_RESOLUTION_MM
+                    if (position.get().u - 100.0).abs() <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
+                        && (position.get().v - 30.0).abs() <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM
             )
     }));
     let note = unbound_note(&decoded);
@@ -1134,10 +1134,9 @@ fn a_non_planar_open_marker_sketch_beside_an_unread_stream_is_a_dropped_reading(
     assert!(notes(&decoded.losses, SldprtLossCode::SketchMarkerReadingUnbound).is_empty());
 }
 
-/// A construction line that only its curve record gives charges
-/// `sketch.listed-line-construction-assumed` in each lane's projection.
-/// The second lane's marker sketch repeats the first's and does not join
-/// the model, so no loss names it.
+/// A construction line that only its curve record gives is construction
+/// from the record's selector, with no loss. The second lane's marker sketch
+/// repeats the first's and does not join the model, so no loss names it.
 #[test]
 fn a_repeated_marker_sketch_leaves_no_loss_that_names_it() {
     let box_id = stream_id(0);
@@ -1154,14 +1153,6 @@ fn a_repeated_marker_sketch_leaves_no_loss_that_names_it() {
         &SolidEdges::default(),
     );
     assert_eq!(marker_sketches(&decoded).len(), 1);
-    let assumed = notes(
-        &decoded.losses,
-        SldprtLossCode::SketchListedLineConstructionAssumed,
-    );
-    let [note] = assumed.as_slice() else {
-        panic!("one assumed construction line: {assumed:?}");
-    };
-    assert!(note.contains(marker_sketch_id().as_str()));
     assert!(decoded
         .losses
         .iter()

@@ -65,12 +65,21 @@ fn square() -> (Vec<u8>, usize, usize, usize) {
     (bytes, root, shell, face)
 }
 fn run(data: &[u8], sources: &[Vec<SourceExtent>], source: usize, selected: bool) -> Sheets {
+    run_with_notes(data, sources, source, selected).0
+}
+fn run_with_notes(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    source: usize,
+    selected: bool,
+) -> (Sheets, Vec<cadmpeg_ir::report::loss::LossNote>) {
     let records = consolidated_records_in_sources(data, sources).expect("source records");
     let selection = crate::container::body_selection::BodySelection {
         source,
         allocation_ends: vec![6],
     };
-    crate::test_support::with_service_context(|ctx| {
+    let mut notes = crate::nurbs::LaneRefusals::new();
+    let sheets = crate::test_support::with_service_context(|ctx| {
         patches(
             ctx,
             &CadIr::empty(),
@@ -81,10 +90,11 @@ fn run(data: &[u8], sources: &[Vec<SourceExtent>], source: usize, selected: bool
                 selection: selected.then_some(&selection),
             },
             &BTreeMap::new(),
-            &mut crate::nurbs::LaneRefusals::new(),
+            &mut notes,
         )
     })
-    .expect("sheet decode")
+    .expect("sheet decode");
+    (sheets, notes.take_notes())
 }
 #[test]
 fn governing_support_before_group_reaches_a_bounded_face_across_extents() {
@@ -304,4 +314,110 @@ fn governing_sheet_decodes_only_listed_faces_when_the_run_has_an_extra_face() {
     assert_eq!(sheets.patches[0].face, face);
     assert!(!sheets.members.contains_key(&(0, unlisted_face)));
     assert!(run(&data, &sources, 0, false).patches.is_empty());
+}
+
+fn multi_slot_square(wide: usize, tagged: bool, end_references: bool, counted: bool) -> Vec<u8> {
+    let (mut bytes, _, _, _) = square();
+    if tagged || counted {
+        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
+        let face = alloc.records[7].range().expect("face frame");
+        let mut replacement = Vec::new();
+        let mut payload = if counted {
+            vec![0x08, 2, backward(7)]
+        } else {
+            vec![0x82, backward(7)]
+        };
+        payload.extend(if tagged { vec![0x06, 0] } else { vec![3] });
+        payload.push(3);
+        frame(&mut replacement, 0x5f, &payload);
+        bytes.splice(face, replacement);
+    }
+    let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
+    bytes[alloc.records[wide].range().expect("wide frame").start + 4] = 9;
+    let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
+    let owner = alloc.records[8].payload().expect("owner payload").start;
+    for i in 0..4 {
+        for (lane, target) in [9 + 2 * i, 10 + 2 * i].into_iter().enumerate() {
+            let slot = if end_references {
+                alloc.after(target) - 1
+            } else {
+                alloc.starts[target]
+            };
+            let value = slot - alloc.after(8);
+            bytes[owner + 1 + 2 * i + lane] = u8::try_from(4 * value + 3).expect("owned reference");
+        }
+        let edge = 10 + 2 * i;
+        let payload = alloc.records[edge].payload().expect("edge payload").start;
+        for (lane, vertex) in [1 + i, 1 + (i + 1) % 4].into_iter().enumerate() {
+            bytes[payload + 1 + lane] = backward(alloc.after(edge) - alloc.after(vertex));
+        }
+    }
+    bytes[owner + 9] = backward(alloc.after(8) - alloc.after(0));
+    bytes
+}
+
+#[test]
+fn governing_geometry_decodes_both_allocation_readings_and_reports_the_choice() {
+    use crate::loss::CatiaLossCode;
+    for (wide, tagged, end_references, counted, reading, from, target) in [
+        (8, false, false, false, "slot-start fallback", 7, 8),
+        (8, true, false, false, "slot-start fallback", 7, 8),
+        (8, false, false, true, "slot-start fallback", 7, 8),
+        (9, false, true, false, "allocation-end", 8, 9),
+    ] {
+        let bytes = multi_slot_square(wide, tagged, end_references, counted);
+        let alloc = Allocations::read(&bytes, 0, Some(bytes.len()));
+        let sources = vec![vec![
+            SourceExtent::within(&bytes, 0, bytes.len()).expect("source")
+        ]];
+        for selected in [true, false] {
+            let (sheets, notes) = run_with_notes(&bytes, &sources, 0, selected);
+            assert_eq!(
+                sheets.patches.len(),
+                1,
+                "wide={wide}, tagged={tagged}, selected={selected}"
+            );
+            let patch = &sheets.patches[0];
+            assert_eq!(patch.face, alloc.records[7].byte_offset());
+            assert_eq!(patch.sides.len(), 4);
+            for side in &patch.sides {
+                for (_, point) in side.vertices {
+                    assert_eq!(point.z, 2.0);
+                    assert!([0.0, 1.0].contains(&point.x));
+                    assert!([0.0, 1.0].contains(&point.y));
+                }
+            }
+            let inferred: Vec<_> = notes
+                .iter()
+                .filter(|note| {
+                    note.code == CatiaLossCode::SourceAllocationReferenceReadingInferred.kind()
+                })
+                .collect();
+            assert_eq!(inferred.len(), usize::from(selected), "{notes:?}");
+            if selected {
+                let record = alloc.records[from].byte_offset();
+                let target = alloc.records[target].byte_offset();
+                assert!(inferred[0].message.contains(&format!(
+                    "Logical source 0, allocation record at byte {record}:"
+                )));
+                assert!(inferred[0]
+                    .message
+                    .contains(&format!("selected {reading} target {target}")));
+            }
+        }
+    }
+}
+
+#[test]
+fn governing_geometry_keeps_agreed_single_slot_references_uncharged() {
+    use crate::loss::CatiaLossCode;
+    let (bytes, _, _, _) = square();
+    let sources = vec![vec![
+        SourceExtent::within(&bytes, 0, bytes.len()).expect("source")
+    ]];
+    let (sheets, notes) = run_with_notes(&bytes, &sources, 0, true);
+    assert_eq!(sheets.patches.len(), 1);
+    assert!(notes
+        .iter()
+        .all(|note| note.code != CatiaLossCode::SourceAllocationReferenceReadingInferred.kind()));
 }

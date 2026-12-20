@@ -8,12 +8,12 @@ use super::emit::{emit_attributes, emit_edges, CurveSenseRefs};
 use super::geometry::{
     analytic_procedural_surface, classify_body_kinds, collapsed_edges,
     edge_pcurve_parameter_ranges, faced_body_kind, is_asm_stream_delimiter, is_known_record_head,
-    pcurve_ranges_on_domain, point_vector, rational_four_arc_circle,
+    pcurve_ranges_on_domain, point_vector, rational_four_arc_circle, straight_parameter_scale,
 };
 use super::records::{self, BodyNativeKey};
 use super::topology::{shell_faces, shell_wire_roots, subshell_ancestor_shells};
 use super::{
-    decode_with_purpose, id, inherited_attribute_target, AsmBrep, DecodePurpose, Reachable,
+    decode_with_purpose, id, inherited_attribute_target, AsmBrep, DecodePurpose, FastSet, Reachable,
 };
 use crate::ids::IdFormat;
 use crate::kernel_header::RefWidth;
@@ -24,7 +24,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, RegionId, ShellId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Loop, Shell};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const FORMAT: IdFormat = crate::asm_format!("f3d");
 
@@ -509,7 +509,7 @@ fn saved_top_level_edge_projects_as_a_wire_body() {
     assert_eq!(brep.shells.len(), 1);
     assert_eq!(
         brep.shells[0].wire_edges().cloned().collect::<Vec<_>>(),
-        vec![EdgeId::mint(id(FORMAT, 1).into_string()).expect("identity grammar")]
+        vec![EdgeId::mint(id(FORMAT, 1).as_str()).expect("identity grammar")]
     );
     assert_eq!(brep.edges.len(), 1);
     assert_eq!(brep.vertices.len(), 2);
@@ -594,7 +594,7 @@ End-of-ASM-data \n";
 }
 
 fn edge_by_record(brep: &AsmBrep, index: i64) -> &cadmpeg_ir::topology::Edge {
-    let edge = EdgeId::mint(id(FORMAT, index).into_string()).expect("identity grammar");
+    let edge = EdgeId::mint(id(FORMAT, index).as_str()).expect("identity grammar");
     brep.edges
         .iter()
         .find(|candidate| candidate.id == edge)
@@ -712,7 +712,7 @@ fn nested_attributes_inherit_their_topology_owner() {
     };
     let parent = current_attribute(7, 3);
     let child = legacy_attribute(8, 7);
-    let records = HashMap::from([(7, &parent), (8, &child)]);
+    let records = super::FastMap::from_iter([(7, &parent), (8, &child)]);
     let expected =
         AttributeTarget::Edge(EdgeId::mint("test:model:edge#0").expect("identity grammar"));
     let targets = HashMap::from([(3, expected.clone())]);
@@ -728,7 +728,7 @@ fn nested_attributes_inherit_their_topology_owner() {
 
     let cycle_left = current_attribute(9, 10);
     let cycle_right = legacy_attribute(10, 9);
-    let cycle = HashMap::from([(9, &cycle_left), (10, &cycle_right)]);
+    let cycle = super::FastMap::from_iter([(9, &cycle_left), (10, &cycle_right)]);
     assert_eq!(inherited_attribute_target(9, &cycle, &targets), None);
 }
 
@@ -810,7 +810,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
             let index = i64::try_from(attribute.index).expect("index fits");
             (index, attribute)
         })
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
 
     let (carrier, decoded) = attribute_chain_color_carrier(&entity, by_index.len(), |index| {
         by_index.get(&index).copied()
@@ -831,7 +831,7 @@ fn standard_attribute_chain_uses_forward_links_and_first_exact_color() {
         (64.0 / 255.0, 128.0 / 255.0, 192.0 / 255.0, 1.0)
     );
 
-    let mut emitted = HashSet::new();
+    let mut emitted = FastSet::default();
     let mut source = Vec::new();
     collect_attributes(
         &entity,
@@ -922,7 +922,7 @@ fn legacy_attribute_chain_uses_second_field_forward_link() {
         Some("legacy face")
     );
 
-    let mut emitted = HashSet::new();
+    let mut emitted = FastSet::default();
     let mut source = Vec::new();
     collect_attributes(
         &entity,
@@ -967,11 +967,11 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
     let face_id = FaceId::mint("test:model:face#0").expect("identity grammar");
     let mut brep = AsmBrep {
         shells: vec![Shell::new(
-            ShellId::mint(id(FORMAT, 3).into_string()).expect("identity grammar"),
+            ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar"),
             RegionId::mint("test:model:region#0").expect("identity grammar"),
         )],
         loops: vec![Loop {
-            id: LoopId::mint(id(FORMAT, 4).into_string()).expect("identity grammar"),
+            id: LoopId::mint(id(FORMAT, 4).as_str()).expect("identity grammar"),
             face: face_id,
             boundary: cadmpeg_ir::topology::LoopBoundary::Ring(
                 cadmpeg_ir::topology::LoopRing::new(
@@ -984,33 +984,33 @@ fn shell_and_loop_attribute_chains_retain_their_native_owners() {
         }],
         ..AsmBrep::default()
     };
-    let by_index = records
+    let by_index: super::FastMap<_, _> = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
     let reach = Reachable {
-        loops: HashSet::from([4]),
+        loops: FastSet::from_iter([4]),
         ..Reachable::default()
     };
 
     assert_eq!(
         emit_attributes(&mut brep, &records, &by_index, &reach, FORMAT)
             .expect("finite attribute values"),
-        HashSet::from([1, 2])
+        FastSet::from_iter([1, 2])
     );
     assert!(brep
         .attributes
         .iter()
         .any(|attribute| attribute.target.entity
             == AttributeTarget::Shell(
-                ShellId::mint(id(FORMAT, 3).into_string()).expect("identity grammar")
+                ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar")
             )));
     assert!(brep
         .attributes
         .iter()
         .any(|attribute| attribute.target.entity
             == AttributeTarget::Loop(
-                LoopId::mint(id(FORMAT, 4).into_string()).expect("identity grammar")
+                LoopId::mint(id(FORMAT, 4).as_str()).expect("identity grammar")
             )));
 }
 
@@ -1059,11 +1059,11 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             ],
         ),
     ];
-    let by_index = records
+    let by_index: super::FastMap<_, _> = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
-    let body_id = BodyId::mint(id(FORMAT, 1).into_string()).expect("identity grammar");
+    let body_id = BodyId::mint(id(FORMAT, 1).as_str()).expect("identity grammar");
     let mut brep = AsmBrep {
         bodies: vec![Body {
             id: body_id.clone(),
@@ -1075,7 +1075,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
             unstated: None,
         }],
         regions: vec![Region::new(
-            RegionId::mint(id(FORMAT, 2).into_string()).expect("identity grammar"),
+            RegionId::mint(id(FORMAT, 2).as_str()).expect("identity grammar"),
             body_id.clone(),
             Vec::new(),
         )],
@@ -1091,7 +1091,7 @@ fn lump_named_attributes_bind_to_their_owning_body() {
     )
     .expect("finite attribute values");
 
-    assert_eq!(emitted, HashSet::from([3]));
+    assert_eq!(emitted, FastSet::from_iter([3]));
     assert_eq!(
         brep.attributes,
         vec![SourceAttribute {
@@ -1149,8 +1149,8 @@ fn generated_subshell_hierarchy_flattens_faces_onto_shell() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
-    let kept = [4, 5].into_iter().collect::<HashSet<_>>();
+        .collect::<super::FastMap<_, _>>();
+    let kept = [4, 5].into_iter().collect::<FastSet<_>>();
     let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
 
     assert_eq!(
@@ -1184,7 +1184,7 @@ fn subshell_wires_project_onto_the_nearest_shell() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let subshells = subshell_ancestor_shells(&records, &by_index).unwrap();
     assert_eq!(
         shell_wire_roots(&records[1], &by_index, &subshells),
@@ -1262,11 +1262,11 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
     let by_index = records
         .iter()
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-        .collect::<HashMap<_, _>>();
+        .collect::<super::FastMap<_, _>>();
     let mut brep = AsmBrep::default();
     let reach = Reachable {
-        edges: HashSet::from([1]),
-        vertices: HashSet::from([2, 3]),
+        edges: FastSet::from_iter([1]),
+        vertices: FastSet::from_iter([2, 3]),
         ..Reachable::default()
     };
 
@@ -1276,8 +1276,8 @@ fn carrierless_edge_retains_raw_parameter_range_without_a_domain() {
         &by_index,
         &reach,
         CurveSenseRefs {
-            reversed_curve_refs: &HashSet::new(),
-            forward_curve_refs: &HashSet::new(),
+            reversed_curve_refs: &FastSet::default(),
+            forward_curve_refs: &FastSet::default(),
         },
         FORMAT,
     )
@@ -1327,10 +1327,10 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
         let by_index = records
             .iter()
             .map(|record| (i64::try_from(record.index).expect("index fits"), record))
-            .collect::<HashMap<_, _>>();
+            .collect::<super::FastMap<_, _>>();
         let reach = Reachable {
-            edges: HashSet::from([1]),
-            vertices: HashSet::from([2, 3]),
+            edges: FastSet::from_iter([1]),
+            vertices: FastSet::from_iter([2, 3]),
             ..Reachable::default()
         };
         let mut brep = AsmBrep::default();
@@ -1340,8 +1340,8 @@ fn tolerant_edge_tail_admits_only_nonnegative_finite_source_tolerance() {
             &by_index,
             &reach,
             CurveSenseRefs {
-                reversed_curve_refs: &HashSet::new(),
-                forward_curve_refs: &HashSet::new(),
+                reversed_curve_refs: &FastSet::default(),
+                forward_curve_refs: &FastSet::default(),
             },
             FORMAT,
         )
@@ -1576,12 +1576,17 @@ fn collapsed_edges_need_one_vertex_and_a_point_carrier() {
         .map(|record| (i64::try_from(record.index).expect("index fits"), record))
         .collect();
 
-    let collapsed = collapsed_edges(&records, &by_index, &HashSet::from([1, 2, 3, 4]), FORMAT)
-        .expect("edge indices fit");
+    let collapsed = collapsed_edges(
+        &records,
+        &by_index,
+        &FastSet::from_iter([1, 2, 3, 4]),
+        FORMAT,
+    )
+    .expect("edge indices fit");
 
     assert_eq!(
         collapsed,
-        HashSet::from([EdgeId::from(id(FORMAT, 1)), EdgeId::from(id(FORMAT, 2))])
+        FastSet::from_iter([EdgeId::from(id(FORMAT, 1)), EdgeId::from(id(FORMAT, 2))])
     );
 }
 
@@ -1592,10 +1597,10 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
     use cadmpeg_ir::ids::{BodyId, SurfaceId};
     use cadmpeg_ir::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense};
 
-    let body_id = BodyId::mint(id(FORMAT, 1).into_string()).expect("identity grammar");
-    let region_id = RegionId::mint(id(FORMAT, 2).into_string()).expect("identity grammar");
-    let shell_id = ShellId::mint(id(FORMAT, 3).into_string()).expect("identity grammar");
-    let face_id = FaceId::mint(id(FORMAT, 4).into_string()).expect("identity grammar");
+    let body_id = BodyId::mint(id(FORMAT, 1).as_str()).expect("identity grammar");
+    let region_id = RegionId::mint(id(FORMAT, 2).as_str()).expect("identity grammar");
+    let shell_id = ShellId::mint(id(FORMAT, 3).as_str()).expect("identity grammar");
+    let face_id = FaceId::mint(id(FORMAT, 4).as_str()).expect("identity grammar");
     // One full torus face: no loops, so no edges to count.
     let mut brep = AsmBrep {
         bodies: vec![Body {
@@ -1616,7 +1621,7 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
         faces: vec![Face {
             id: face_id.clone(),
             shell: shell_id,
-            surface: SurfaceId::mint(id(FORMAT, 5).into_string()).expect("identity grammar"),
+            surface: SurfaceId::mint(id(FORMAT, 5).as_str()).expect("identity grammar"),
             sense: Sense::Forward,
             loops: FaceLoops::unspecified(Vec::new()),
             name: None,
@@ -1625,7 +1630,7 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
         }],
         ..AsmBrep::default()
     };
-    classify_body_kinds(&mut brep, &HashSet::new());
+    classify_body_kinds(&mut brep, &FastSet::default());
     assert_eq!(brep.bodies[0].kind, BodyKind::Solid);
 
     // The same face stored double-sided is a sheet.
@@ -1637,6 +1642,135 @@ fn a_body_of_single_sided_loopless_faces_is_a_solid() {
         carrier_flipped: false,
         containment: Some(records::FaceContainment::Out),
     });
-    classify_body_kinds(&mut brep, &HashSet::new());
+    classify_body_kinds(&mut brep, &FastSet::default());
     assert_eq!(brep.bodies[0].kind, BodyKind::Sheet);
+}
+
+#[test]
+fn straight_parameter_scale_multiplies_direction_length_by_the_explicit_scale() {
+    let straight = |tokens: Vec<Token>| Record {
+        index: 0,
+        name: "straight".into(),
+        tokens: tokens.into(),
+        offset: 0,
+        len: 0,
+    };
+    let head = || {
+        vec![
+            Token::Ref(-1),
+            Token::Long(-1),
+            Token::Ref(-1),
+            Token::Position([0.9, 1.5, 0.0]),
+        ]
+    };
+    let with = |direction: [f64; 3], tail: Vec<Token>| {
+        let mut tokens = head();
+        tokens.push(Token::Vector3(direction));
+        tokens.extend(tail);
+        straight(tokens)
+    };
+    let near = |record: Record, expected: f64| {
+        let scale = straight_parameter_scale(&record);
+        assert!((scale - expected).abs() < 1e-12, "{scale} != {expected}");
+    };
+    // A unit direction with no scale, and with the scale 1.
+    near(with([1.0, 0.0, 0.0], Vec::new()), 1.0);
+    near(with([0.0, -1.0, 0.0], vec![Token::Double(1.0)]), 1.0);
+    // A unit direction with an explicit scale: the boundary of a
+    // variable-radius blend, where 0.2 of run meets 1 of rise.
+    let unit = [-0.196_116_135_138_184_1, 0.0, 0.980_580_675_690_920_5];
+    let scale = (0.2f64 * 0.2 + 1.0).sqrt();
+    near(with(unit, vec![Token::Double(scale)]), scale);
+    // A direction whose own length is the scale.
+    near(with([3.0, 4.0, 0.0], Vec::new()), 5.0);
+    // A present range bound is not a scale.
+    let bound = vec![Token::True, Token::Double(7.0), Token::False];
+    near(with([1.0, 0.0, 0.0], bound), 1.0);
+}
+
+#[test]
+fn decode_graph_purpose_parity_model_neutral_state_unit_history() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    let text = concat!(
+        "700 0 1 0\n",
+        "10 cadmpeg_test 11 ASM_VERSION 24 Thu Jan  1 00:00:00 1970\n",
+        "10 9.9999999999999995e-07 1e-10\n",
+        "asmheader $-1 -1 $-1 224 0 0 #\n",
+        "body $1 -1 $-1 $-1 $2 $-1 $-1 #\n",
+        "text_attrib $-1 -1 $-1 $0 $0 0 @4 name #\n",
+        "lump $-1 -1 $-1 $-1 $3 $0 #\n",
+        "shell $-1 -1 $-1 $-1 $-1 $4 $2 #\n",
+        "face $-1 -1 $-1 $-1 $2 $-1 $5 forward single #\n",
+        "plane $-1 -1 $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\n",
+        "End-of-ASM-data\n",
+    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) =
+        DecodeContext::from_root_bytes(text.as_bytes(), &arena, &policy).expect("root bytes");
+    let parsed = crate::sat::parse(&ctx, text.as_bytes()).expect("SAT parses");
+    let table = nurbs::toks::SubtypeTable::from_records(&parsed.records)
+        .with_save_format_version(Some(224));
+
+    let model = super::decode_with_table(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        (None, &table),
+        "test",
+        FORMAT,
+        DecodePurpose::Model,
+    )
+    .expect("Model decode");
+    let neutral = super::decode_with_table(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        (None, &table),
+        "test",
+        FORMAT,
+        DecodePurpose::Neutral,
+    )
+    .expect("Neutral decode");
+    let history = super::decode_history_with_header_and_subtypes(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        None,
+        FORMAT,
+        &table,
+    )
+    .expect("History decode");
+
+    let carriers = super::carriers::StreamCarriers::new(&table);
+    let state = super::decode_with_carriers(
+        &ctx,
+        &parsed.records,
+        text.as_bytes(),
+        None,
+        &carriers,
+        "test",
+        FORMAT,
+    )
+    .expect("State decode");
+    let unit = ctx
+        .scratch(text.len(), |scratch| {
+            super::inspect_with_table(scratch, &parsed.records, (None, &table), "test", FORMAT)
+        })
+        .expect("scratch context")
+        .expect("Unit inspect");
+
+    // Same geometric & topological skeleton across all 5 purposes.
+    for other in [&neutral, &state, &history, &unit] {
+        assert_eq!(model.bodies.len(), other.bodies.len());
+        assert_eq!(model.faces.len(), other.faces.len());
+        assert_eq!(model.surfaces.len(), other.surfaces.len());
+        assert_eq!(model.shells.len(), other.shells.len());
+        assert_eq!(model.regions.len(), other.regions.len());
+    }
+    // Model keeps withheld/annotation/attribute tables; Neutral/State omit annotations.
+    assert!(neutral.annotation_records.is_empty());
+    assert!(state.annotation_records.is_empty());
+    assert!(history.withheld.is_empty());
 }

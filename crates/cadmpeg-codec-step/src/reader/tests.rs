@@ -7,7 +7,6 @@ use super::{
     ValueExt,
 };
 use crate::loss::StepLossCode;
-use std::collections::HashSet;
 use std::fmt::Write as _;
 
 #[test]
@@ -245,7 +244,7 @@ fn only_records_kept_without_decoding_carry_an_untyped_mark() {
         .filter(|(_, record)| !record.untyped().is_empty())
         .map(|(id, _)| id.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(untyped, ["step:data:application_protocol_definition#41"]);
+    assert!(untyped.is_empty());
 }
 
 #[test]
@@ -261,8 +260,14 @@ fn byte_accounting_reports_an_unrecognized_suffix() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&extended, &arena, &policy)
         .expect("root fits the test policy");
 
-    let accounting = byte_accounting(&extended, &exchange, &HashSet::new(), &[], &ctx)
-        .expect("byte accounting allocation");
+    let accounting = byte_accounting(
+        &extended,
+        &exchange,
+        &super::claims::Claims::default(),
+        &[],
+        &ctx,
+    )
+    .expect("byte accounting allocation");
 
     assert_eq!(accounting.unclassified, 1);
     assert_eq!(
@@ -316,8 +321,14 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
         assert_eq!(end, record.span.end);
     }
 
-    let counts =
-        byte_accounting(input, &exchange, &HashSet::new(), &[], &ctx).expect("byte classes");
+    let counts = byte_accounting(
+        input,
+        &exchange,
+        &super::claims::Claims::default(),
+        &[],
+        &ctx,
+    )
+    .expect("byte classes");
 
     assert_eq!(counts.unclassified, 0);
     assert_eq!(
@@ -1160,8 +1171,14 @@ fn byte_coverage_classifies_whitespace_as_structural() {
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&source, &arena, &policy)
         .expect("context");
-    let counts =
-        byte_accounting(&source, &exchange, &HashSet::new(), &[], &ctx).expect("byte classes");
+    let counts = byte_accounting(
+        &source,
+        &exchange,
+        &super::claims::Claims::default(),
+        &[],
+        &ctx,
+    )
+    .expect("byte classes");
     assert_eq!(counts.structural, source.len());
     assert_eq!(counts.unclassified, 0);
 }
@@ -1209,9 +1226,14 @@ fn a_record_whose_need_holds_no_record_is_undecoded() {
         exchange
             .lost()
             .drop_record_with(1, crate::ids::data(kind!("point"), 1_u64), 99);
-        let (parts, losses) =
-            super::give_up_instances(input, &exchange, &HashSet::<u64>::new(), &[], ctx)
-                .expect("settle the lost instances");
+        let (parts, losses) = super::give_up_instances(
+            input,
+            &exchange,
+            &super::claims::Claims::default(),
+            &[],
+            ctx,
+        )
+        .expect("settle the lost instances");
         assert!(parts.is_empty());
         let [loss] = losses.as_slice() else {
             panic!("one loss names the dropped record: {losses:?}");
@@ -1242,4 +1264,81 @@ fn a_pinned_decode_admits_header_controls_that_escapes_encode() {
     assert!(!losses
         .iter()
         .any(|loss| loss.code == StepLossCode::HeaderMetadataNoncanonical.kind()));
+}
+
+#[test]
+fn protocol_declarations_preserve_each_field_and_context() {
+    let source = "ISO-10303-21;HEADER;FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));ENDSEC;DATA;\
+        #1=APPLICATION_CONTEXT('mechanical design');\
+        #2=APPLICATION_PROTOCOL_DEFINITION('international standard','config_control_design',1994,#1);\
+        #3=APPLICATION_PROTOCOL_DEFINITION('','automotive_design',2000,#1);\
+        ENDSEC;END-ISO-10303-21;";
+    let decoded = StepCodec::default()
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let attributes = &decoded.ir().source.as_ref().unwrap().attributes;
+    for (suffix, expected) in [
+        ("2.status", "international standard"),
+        (
+            "2.application_interpreted_model_schema_name",
+            "config_control_design",
+        ),
+        ("2.application_protocol_year", "1994"),
+        ("2.application", "#1"),
+        ("2.application_context.application", "mechanical design"),
+        ("3.status", ""),
+        (
+            "3.application_interpreted_model_schema_name",
+            "automotive_design",
+        ),
+        ("3.application_protocol_year", "2000"),
+    ] {
+        let key = cadmpeg_core::text::NonBlankString::new(format!(
+            "application_protocol_definition.{suffix}"
+        ))
+        .unwrap();
+        assert_eq!(attributes.get(&key).map(String::as_str), Some(expected));
+    }
+    assert!(!decoded.report().losses.iter().any(|loss| {
+        loss.code == StepLossCode::OpaqueRecordPreserved.kind()
+            && loss.message.contains("APPLICATION_PROTOCOL_DEFINITION")
+    }));
+}
+
+#[test]
+fn unproven_protocol_declarations_remain_native_with_loss() {
+    for declaration in [
+        "'standard','schema','1994',#1",
+        "'standard','schema',1994,#3",
+        "'standard','schema',1994,#1,'extra'",
+        "'standard','schema',1994,$",
+    ] {
+        let source = format!(
+            "ISO-10303-21;HEADER;FILE_SCHEMA(('CONFIG_CONTROL_DESIGN'));ENDSEC;DATA;\
+             #1=APPLICATION_CONTEXT('mechanical design');#3=DIRECTION('',(1.,0.,0.));\
+             #2=APPLICATION_PROTOCOL_DEFINITION({declaration});ENDSEC;END-ISO-10303-21;"
+        );
+        let decoded = StepCodec::default()
+            .decode(&mut Cursor::new(source), &DecodeOptions::default())
+            .unwrap();
+        assert!(decoded.report().losses.iter().any(|loss| {
+            loss.code == StepLossCode::OpaqueRecordPreserved.kind()
+                && loss.message.contains("APPLICATION_PROTOCOL_DEFINITION")
+        }));
+        let key = cadmpeg_core::text::NonBlankString::new(
+            "application_protocol_definition.2.status".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(
+            decoded
+                .ir()
+                .source
+                .as_ref()
+                .unwrap()
+                .attributes
+                .get(&key)
+                .map(String::as_str),
+            Some("standard")
+        );
+    }
 }

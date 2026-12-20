@@ -12,7 +12,8 @@ use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, LimitOffset, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
+    BodyForm, LimitOffset, NativeOption, NativeOptions, SymmetricMeasure, Targets, Thickness,
+    ThinWall, WallSide,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{
@@ -29,8 +30,8 @@ use super::read::Read;
 use crate::design::extrude_travel::LimitGroups;
 use crate::loss::F3dLossCode;
 use crate::records::feature::extrude::{
-    DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
-    DesignExtrudeWallLocation, DesignExtrudeWalls,
+    DesignExtrudeExtent, DesignExtrudeMeasurement, DesignExtrudeOperation, DesignExtrudePrologue,
+    DesignExtrudeStart, DesignExtrudeWallLocation, DesignExtrudeWalls,
 };
 use crate::records::feature::fixed_parameters::{
     DesignFixedExtrudeDistance, DesignFixedExtrudeScalar,
@@ -500,17 +501,13 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
 
 /// The bodies that an extrusion or a revolution acts on.
 pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
-    let bodies = |role| {
+    let bodies = |group: &&Group| {
         matches!(
-            role,
+            group.role(),
             DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-        )
+        ) || participant_group(operation, group, source)
     };
-    let held = source
-        .read
-        .groups(source.scope)
-        .iter()
-        .any(|group| bodies(group.role()));
+    let held = source.read.groups(source.scope).iter().any(bodies);
     if operation == DesignExtrudeOperation::NewBody {
         if held {
             source.unstated("the bodies of a new body");
@@ -524,7 +521,67 @@ pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>
         }
         return Targets::unread(Anchor::Input);
     }
-    Targets::Selected(source.role_members(bodies, "the target bodies"))
+    let records = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| bodies(group))
+        .flat_map(|group| group.members().iter().map(|member| member.value))
+        .collect::<std::collections::BTreeSet<_>>();
+    let unverified = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| participant_group(operation, group, source))
+        .flat_map(|group| {
+            crate::design::feature_project::reverse_normal::unverified_bodies(
+                source.scope,
+                group,
+                source.read.index.design_types,
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if !unverified.is_empty() {
+        source.assume(
+            F3dLossCode::FeatureExtrudeParticipantBodyUnverified,
+            format_args!(
+                "the participant group members {unverified:?} are read as whole bodies, and the type table registers no record for them"
+            ),
+        );
+    }
+    Targets::Selected(source.records(records, "the target bodies"))
+}
+
+fn participant_group(
+    operation: DesignExtrudeOperation,
+    group: &Group,
+    source: &Source<'_>,
+) -> bool {
+    operation == DesignExtrudeOperation::Cut
+        && source.scope.extrude_prologue().is_some_and(|prologue| {
+            matches!(
+                prologue.extent(),
+                Some(
+                    DesignExtrudeExtent::OneSidedThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAll
+                        | DesignExtrudeExtent::SymmetricThroughAll
+                        | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAllToFace
+                )
+            )
+        })
+        && LimitGroups::shape(group)
+        && !group.members().is_empty()
+        && group.members().iter().all(|member| {
+            source.read.entity(source.scope, member.value).is_none()
+                && source.read.face(source.scope, member.value).is_none()
+        })
+        && crate::design::feature_project::reverse_normal::foreign_bodies(
+            source.scope,
+            group,
+            source.read.index.design_types,
+        )
+        .is_empty()
 }
 
 pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
@@ -572,6 +629,24 @@ fn extent_word(prologue: DesignExtrudePrologue) -> Option<u32> {
         } => Some(direction_face_extend_values[1]),
         DesignExtrudePrologue::LegacyDistance { .. } => None,
     }
+}
+
+/// The symmetric reading named by the explicit measurement word, when the
+/// record states one.
+fn symmetric_measure(prologue: DesignExtrudePrologue) -> Option<SymmetricMeasure> {
+    match prologue.distance_tail()?.measurement {
+        DesignExtrudeMeasurement::EachSide => Some(SymmetricMeasure::PerSide),
+        DesignExtrudeMeasurement::WholeTravel => Some(SymmetricMeasure::Total),
+        DesignExtrudeMeasurement::Sided => None,
+    }
+}
+
+/// The loss note emitted when a symmetric Extrude has a distance but no stated
+/// measurement convention.
+fn unstated_measure_message(feature: &cadmpeg_ir::design::ids::FeatureId) -> String {
+    format!(
+        "Extrude {feature} leaves the symmetric span's measure unstated: the native record stores no symmetric measurement convention."
+    )
 }
 
 fn extent(
@@ -664,14 +739,21 @@ fn extent(
         }
         Some(Form::SymmetricDistance) => {
             let amount = measures.along.as_ref().and_then(|along| along.length(sign));
+            let measure = symmetric_measure(prologue);
             if amount.is_none() {
                 source.unstated("the distance of the extent");
+            } else if measure.is_none() {
+                losses.push(
+                    F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated
+                        .note(unstated_measure_message(source.feature)),
+                );
             }
             return Extent {
                 reversed: distance_reversed,
                 span: Some(Span::Symmetric {
                     amount,
-                    measure: None,
+                    measure,
+                    limit: None,
                 }),
                 sides: Sides::Symmetric,
             };
@@ -916,19 +998,28 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
             )),
         );
     }
-    match prologue.extent() {
+    if matches!(
+        prologue.extent(),
         Some(
             Form::OneSidedDistance
-            | Form::TwoSidedDistanceThroughAll
-            | Form::TwoSidedThroughAllToFace,
-        ) => {
-            let groups = source.read.groups(source.scope);
-            if groups.iter().any(|group| LimitGroups::shape(group)) {
-                losses.push(F3dLossCode::FeatureExtrudeAuxiliarySelectionNative.note(format!(
-                    "Extrude {feature} retains an auxiliary selection in its native scope (DR-328)."
-                )));
-            }
-        }
+                | Form::TwoSidedDistance
+                | Form::SymmetricDistance
+                | Form::OneSidedThroughAll
+                | Form::TwoSidedThroughAll
+                | Form::SymmetricThroughAll
+                | Form::TwoSidedDistanceThroughAll
+                | Form::TwoSidedThroughAllToFace
+        )
+    ) && source.read.groups(source.scope).iter().any(|group| {
+        LimitGroups::shape(group) && !participant_group(prologue.operation(), group, source)
+    }) {
+        losses.push(
+            F3dLossCode::FeatureExtrudeAuxiliarySelectionNative.note(format!(
+                "Extrude {feature} retains an auxiliary selection in its native scope (DR-328)."
+            )),
+        );
+    }
+    match prologue.extent() {
         Some(
             Form::TwoSidedTargetToDistanceOptionZero
             | Form::TwoSidedToTargetsOptionZero
@@ -939,20 +1030,6 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
         Some(Form::TwoSidedDistanceToFaceControlOne) => {
             losses.push(F3dLossCode::FeatureExtrudeFaceControlAssumed.note(format!(
                 "Extrude {feature} assumes the second-side control preserves the face termination (DR-329)."
-            )));
-        }
-        Some(Form::SymmetricDistance)
-            if prologue.distance_tail().is_none()
-                && prologue.side_extent_discriminators() != Some([1, 1]) =>
-        {
-            let parameter = !source.held("AlongDistance").is_empty();
-            let reading = if source.scope.assumes_symmetric_distance_each_side(parameter) {
-                "each side"
-            } else {
-                "the whole travel"
-            };
-            losses.push(F3dLossCode::FeatureExtrudeSymmetricDistanceAssumed.note(format!(
-                "Extrude {feature} assumes the symmetric distance applies to {reading} (DR-78)."
             )));
         }
         _ => {}
@@ -1103,5 +1180,129 @@ fn draft(
     None
 }
 
+/// Resolves unstated symmetric `Extrude` span measures from stored input and
+/// after evaluations, marking derived measures and clearing their unstated
+/// loss notes.
+pub(super) fn resolve_symmetric_measures(
+    ir: &mut cadmpeg_ir::CadIr,
+    records: &super::records::Records,
+    projected_scope: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    marks: &mut Vec<super::exactness::Mark>,
+    losses: &mut Vec<LossNote>,
+) {
+    use std::collections::{HashMap, HashSet};
+
+    use cadmpeg_core::decode::ResourceLimits;
+    use cadmpeg_ir::design::container::Container;
+    use cadmpeg_ir::design::edit::SymmetricStartPolicy;
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::shared::Span;
+    use cadmpeg_ir::design::refs::Member;
+    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::Exactness;
+
+    let limits = ResourceLimits::desktop();
+    let empty_start_features: std::collections::BTreeSet<_> = records
+        .design_parameter_scopes
+        .iter()
+        .filter(|scope| scope.input_states.iter().any(|state| state.empty))
+        .map(crate::record_ids::neutral_feature_id)
+        .collect();
+
+    let mut container_by_id: HashMap<&str, &Container, FastBuildHasher> =
+        HashMap::with_capacity_and_hasher(ir.design.containers.len(), FastBuildHasher::default());
+    for container in &ir.design.containers {
+        container_by_id
+            .entry(container.id().as_str())
+            .or_insert(container);
+    }
+
+    let mut feature_scope_map: HashMap<
+        &str,
+        &cadmpeg_ir::design::scope::DesignScope,
+        FastBuildHasher,
+    > = HashMap::default();
+    for scope in &ir.design.scopes {
+        for container_id in &scope.roots {
+            if let Some(Container::Ordered { members, .. }) =
+                container_by_id.get(container_id.as_str()).copied()
+            {
+                for member in members {
+                    if let Member::Feature(fid) = member {
+                        feature_scope_map.entry(fid.as_str()).or_insert(scope);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut candidates = Vec::new();
+    let mut requests = Vec::new();
+    for (feature_idx, feature) in ir.design.features.iter().enumerate() {
+        let FeatureOperation::Extrude(extrude) = &feature.definition.operation else {
+            continue;
+        };
+        let Some(Span::Symmetric {
+            amount: Some(_),
+            measure: None,
+            limit: None,
+        }) = &extrude.span
+        else {
+            continue;
+        };
+        let feature_scope = feature_scope_map.get(feature.id.as_str()).copied();
+        let in_projected_root = match (projected_scope, feature_scope) {
+            (Some(root), Some(scope)) => &scope.definition == root,
+            _ => false,
+        };
+        let scope_cfg = feature_scope.and_then(|scope| scope.active_configuration.as_ref());
+        let start_policy = if in_projected_root && empty_start_features.contains(&feature.id) {
+            SymmetricStartPolicy::VerifiedEmptyStart
+        } else {
+            SymmetricStartPolicy::RequireStoredState
+        };
+        candidates.push((feature_idx, feature.id.clone()));
+        requests.push((&feature.id, scope_cfg, start_policy));
+    }
+
+    if requests.is_empty() {
+        return;
+    }
+
+    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, &limits);
+    let mut updates = Vec::new();
+    for ((feature_idx, fid), measured) in candidates.into_iter().zip(resolved) {
+        if let Some(measured) = measured {
+            updates.push((feature_idx, fid, measured));
+        }
+    }
+
+    if updates.is_empty() {
+        return;
+    }
+
+    let unstated_code = F3dLossCode::FeatureExtrudeSymmetricMeasureUnstated.kind();
+    let cleared: HashSet<String, FastBuildHasher> = updates
+        .iter()
+        .map(|(_, fid, _)| unstated_measure_message(fid))
+        .collect();
+    losses.retain(|loss| !(loss.code == unstated_code && cleared.contains(&loss.message)));
+
+    for (feature_idx, fid, measured) in updates {
+        if let Some(feature) = ir.design.features.get_mut(feature_idx) {
+            if let FeatureOperation::Extrude(extrude) = &mut feature.definition.operation {
+                if let Some(Span::Symmetric { measure, .. }) = &mut extrude.span {
+                    *measure = Some(measured);
+                    marks.push(super::exactness::Mark {
+                        feature: fid,
+                        field: "value.span.measure".to_owned(),
+                        exactness: Exactness::Derived,
+                    });
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

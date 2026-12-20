@@ -11,12 +11,10 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroI8;
 
-use serde_json::Value;
-
 use super::{expression, Sources};
 use crate::reader::expression::Definition;
-use crate::reader::parameter::{self, Kind, Parameter, Row};
-use crate::reader::{features, id};
+use crate::reader::features;
+use crate::reader::parameter::{self, Kind, Parameter, Row, VariableReferenceScope};
 
 use cadmpeg_core::convert::truncate_f64_to_i64;
 use cadmpeg_core::text::NonBlankString;
@@ -47,6 +45,7 @@ pub(super) fn project(
         .filter_map(|source| assignment(source, parameters))
         .collect();
     let (variables, barriers) = variables(sources, parameters, &assignments);
+    let position = positions(sources);
     let mut texts = Vec::new();
     let projected = parameters
         .iter()
@@ -58,7 +57,7 @@ pub(super) fn project(
         )
         .chain(&assignments)
         .map(|parameter| {
-            let feature = parameter.row.feature;
+            let feature = parameter.row.timeline;
             let resolve = |name: &str| {
                 let bindings = variables.get(name)?;
                 let end = bindings.partition_point(|(at, _)| *at < feature);
@@ -71,7 +70,7 @@ pub(super) fn project(
                 }
                 *binding
             };
-            let projected = project_one(parameter, scope, &resolve);
+            let projected = project_one(parameter, position(parameter), scope, &resolve);
             if matches!(
                 projected.definition,
                 ParameterDefinition::Expression(Expression::Source { .. })
@@ -82,6 +81,37 @@ pub(super) fn project(
         })
         .collect();
     (projected, texts)
+}
+
+/// Whether a feature assigns `parameter` as a variable of the scope.
+fn assigned(parameter: &Parameter) -> bool {
+    parameter.owner.is_none() && parameter.row.timeline.is_some()
+}
+
+/// The place of each parameter in its owner's list, or in the scope's.
+///
+/// The captured variable table is the list of the scope's variables. It also
+/// holds the variables that features assign, so such a variable takes its row
+/// there. Without a table the assignments are the list, in feature order.
+fn positions<'a>(sources: &'a Sources<'_>) -> impl Fn(&Parameter) -> Option<usize> + 'a {
+    let mut uses: BTreeMap<&str, usize> = BTreeMap::new();
+    for source in sources.features.iter().filter(|source| {
+        source.kind() == Some("assignVariable")
+            && super::super::suppression(source.record) == Ok(false)
+    }) {
+        if let Some(name) = source.tag("name") {
+            *uses.entry(name).or_default() += 1;
+        }
+    }
+    move |parameter| {
+        if sources.variable_rows.is_empty() || !assigned(parameter) {
+            return Some(parameter.row.index);
+        }
+        // The table has one row for a name that two features assign.
+        (uses.get(parameter.name.as_str()) == Some(&1))
+            .then(|| sources.variable_rows.get(&parameter.name).copied())
+            .flatten()
+    }
 }
 
 /// The variable an assignment states whose value the reader does not admit.
@@ -122,6 +152,8 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
         kind: Kind::Variable {
             display_unit: None,
             description: source.tag("description").map(str::to_owned),
+            active: true,
+            reference: None,
         },
         row: Row::new(row, dimension, source.ordinal, source.ordinal),
     })
@@ -131,6 +163,7 @@ fn assignment(source: &super::Source<'_>, parameters: &[Parameter]) -> Option<Pa
 /// `resolve` gives.
 fn project_one<'a>(
     parameter: &Parameter,
+    position: Option<usize>,
     scope: &ProductDefinitionId,
     resolve: &impl Fn(&str) -> Option<Variable<'a>>,
 ) -> DesignParameter {
@@ -162,19 +195,85 @@ fn project_one<'a>(
     let option = |value: &str| {
         NonBlankString::new(value).map(|value| NativeOption::Text(Dimension::Literal(value)))
     };
-    let (role, display_unit, comment) = match &parameter.kind {
+    let (role, display_unit, comment, reference) = match &parameter.kind {
         Kind::Variable {
             display_unit,
             description,
-        } => (None, display_unit.as_deref(), description.clone()),
-        Kind::Quantity(role) => (Some(*role), None, None),
-        Kind::SketchDimension => (None, None, None),
+            reference,
+            ..
+        } => (
+            None,
+            display_unit.as_deref(),
+            description.clone(),
+            reference.as_ref(),
+        ),
+        Kind::Quantity(role) => (Some(*role), None, None, None),
+        Kind::SketchDimension => (None, None, None, None),
     };
+    let definition_expr = if let Some(ext_def) = reference.and_then(|r| r.definition.as_ref()) {
+        if let Some(ext_name) = reference.and_then(|r| NonBlankString::new(r.source_name.clone())) {
+            Expression::Neutral(Neutral(Node::Reference(ParameterRef {
+                target: RefTarget::External {
+                    definition: ext_def.clone(),
+                    name: ext_name,
+                },
+                through: None,
+            })))
+        } else {
+            match tree {
+                Some(tree) => Expression::Neutral(Neutral(tree)),
+                None => source(parameter, text),
+            }
+        }
+    } else {
+        match tree {
+            Some(tree) => Expression::Neutral(Neutral(tree)),
+            None => source(parameter, text),
+        }
+    };
+    let mut source_settings: BTreeMap<cadmpeg_ir::design::names::CodecName, NativeOption> =
+        display_unit
+            .and_then(option)
+            .map(|unit| (cadmpeg_ir::codec_name!("onshape:display_unit"), unit))
+            .into_iter()
+            .chain(
+                stated
+                    .and_then(option)
+                    .map(|text| (cadmpeg_ir::codec_name!("onshape:source_expression"), text)),
+            )
+            .collect();
+    if let Some(ref_info) = reference {
+        let scope_label = match ref_info.scope {
+            VariableReferenceScope::LocalTable => "local",
+            VariableReferenceScope::SameDocument => "same_document",
+            VariableReferenceScope::External => "external",
+        };
+        if let Some(opt) = option(scope_label) {
+            source_settings.insert(cadmpeg_ir::codec_name!("onshape:reference_scope"), opt);
+        }
+        if let Some(doc) = &ref_info.document_id {
+            if let Some(opt) = option(doc) {
+                source_settings.insert(cadmpeg_ir::codec_name!("onshape:reference_document"), opt);
+            }
+        }
+        if let Some(ver) = &ref_info.version_id {
+            if let Some(opt) = option(ver) {
+                source_settings.insert(cadmpeg_ir::codec_name!("onshape:reference_version"), opt);
+            }
+        }
+        let elem = ref_info.element_id.as_deref().unwrap_or("self");
+        if let Some(opt) = option(elem) {
+            source_settings.insert(cadmpeg_ir::codec_name!("onshape:reference_element"), opt);
+        }
+        if let Some(opt) = option(&ref_info.source_name) {
+            source_settings.insert(cadmpeg_ir::codec_name!("onshape:source_variable"), opt);
+        }
+    }
     DesignParameter {
         id: parameter.id.clone(),
         scope: scope.clone(),
         owner: parameter.owner.clone().map(ParameterOwner::Feature),
-        position: u32::try_from(row.index).ok(),
+        position: position.and_then(|index| u32::try_from(index).ok()),
         name: NonBlankString::new(parameter.name.clone()),
         unit: unit.filter(|unit| {
             unit.0
@@ -186,10 +285,7 @@ fn project_one<'a>(
         } else {
             ValueKind::Quantity(quantity)
         }),
-        definition: ParameterDefinition::Expression(match tree {
-            Some(tree) => Expression::Neutral(Neutral(tree)),
-            None => source(parameter, text),
-        }),
+        definition: ParameterDefinition::Expression(definition_expr),
         value: row.value.and_then(|value| {
             if parameter.dimension == expression::Dimension::Count {
                 (value.fract() == 0.0)
@@ -209,36 +305,38 @@ fn project_one<'a>(
             .map(|role| (cadmpeg_ir::codec_name!("onshape:source_kind"), role))
             .into_iter()
             .collect(),
-        source_settings: display_unit
-            .and_then(option)
-            .map(|unit| (cadmpeg_ir::codec_name!("onshape:display_unit"), unit))
-            .into_iter()
-            .chain(
-                stated
-                    .and_then(option)
-                    .map(|text| (cadmpeg_ir::codec_name!("onshape:source_expression"), text)),
-            )
-            .collect(),
+        source_settings,
         native_ref: None,
     }
 }
 
 type Variable<'a> = (&'a ParameterId, expression::Dimension);
-type Bindings<'a> = BTreeMap<&'a str, Vec<(usize, Option<Variable<'a>>)>>;
+type Bindings<'a> = BTreeMap<&'a str, Vec<(Option<usize>, Option<Variable<'a>>)>>;
 
 fn variables<'a>(
     sources: &'a Sources<'_>,
     parameters: &'a [Parameter],
     assignments: &'a [Parameter],
-) -> (Bindings<'a>, Vec<usize>) {
-    let by_id: BTreeMap<&str, &Parameter> = parameters
-        .iter()
-        .filter(|parameter| parameter.owner.is_none())
-        .chain(assignments)
-        .map(|parameter| (parameter.id.as_str(), parameter))
-        .collect();
+) -> (Bindings<'a>, Vec<Option<usize>>) {
     let mut bindings = Bindings::new();
     let mut barriers = Vec::new();
+    let mut by_feature: BTreeMap<usize, &'a Parameter> = BTreeMap::new();
+    for parameter in parameters.iter().filter(|p| p.is_active_variable()) {
+        if parameter.row.timeline.is_some() && parameter.owner.is_none() {
+            by_feature.insert(parameter.row.feature, parameter);
+        }
+        bindings.entry(parameter.name.as_str()).or_default().push((
+            parameter.row.timeline,
+            Some((&parameter.id, parameter.dimension)),
+        ));
+    }
+    for assignment in assignments {
+        by_feature.insert(assignment.row.feature, assignment);
+        bindings.entry(assignment.name.as_str()).or_default().push((
+            assignment.row.timeline,
+            Some((&assignment.id, assignment.dimension)),
+        ));
+    }
     let records = sources
         .features
         .iter()
@@ -251,18 +349,21 @@ fn variables<'a>(
         }
         let Some(name) = features::value(record, "name").filter(|name| !name.trim().is_empty())
         else {
-            barriers.push(ordinal);
+            barriers.push(Some(ordinal));
             continue;
         };
-        let binding = record
-            .get("featureId")
-            .and_then(Value::as_str)
-            .and_then(|feature| by_id.get(id("parameter", feature).as_str()))
-            .map(|parameter| (&parameter.id, parameter.dimension));
-        bindings.entry(name).or_default().push((ordinal, binding));
+        if !by_feature.contains_key(&ordinal) {
+            bindings
+                .entry(name)
+                .or_default()
+                .push((Some(ordinal), None));
+        }
     }
-    for bindings in bindings.values_mut() {
-        bindings.sort_unstable_by_key(|(ordinal, _)| *ordinal);
+    for (name, entries) in &mut bindings {
+        if let Some(&ambig_at) = sources.ambiguous_variables.get(*name) {
+            entries.push((ambig_at, None));
+        }
+        entries.sort_unstable_by_key(|(timeline, _)| *timeline);
     }
     (bindings, barriers)
 }
@@ -371,6 +472,34 @@ impl<'a, 't, R: Fn(&str) -> Option<Variable<'a>>> Parser<'t, '_, R> {
         }
     }
 
+    fn variable_name(&mut self) -> Option<&'t str> {
+        self.rest = self.rest.trim_start();
+        let segment = |text: &str| -> Option<usize> {
+            let mut chars = text.char_indices();
+            let (_, first) = chars.next()?;
+            if !(first.is_ascii_alphabetic() || first == '_') {
+                return None;
+            }
+            let end = text
+                .char_indices()
+                .find(|(index, c)| {
+                    !(c.is_ascii_alphabetic() || *c == '_' || (*index > 0 && c.is_ascii_digit()))
+                })
+                .map_or(text.len(), |(index, _)| index);
+            (end > 0).then_some(end)
+        };
+        let first_len = segment(self.rest)?;
+        let mut total = first_len;
+        if let Some(after_dot) = self.rest[total..].strip_prefix('.') {
+            if let Some(second_len) = segment(after_dot) {
+                total += 1 + second_len;
+            }
+        }
+        let (name, rest) = self.rest.split_at(total);
+        self.rest = rest;
+        Some(name)
+    }
+
     fn word(&mut self) -> Option<&'t str> {
         self.rest = self.rest.trim_start();
         let end = self
@@ -450,7 +579,7 @@ impl<'a, 't, R: Fn(&str) -> Option<Variable<'a>>> Parser<'t, '_, R> {
             return self.take(")").then_some(term);
         }
         if self.take("#") {
-            let (id, dimension) = (self.resolve)(self.word()?)?;
+            let (id, dimension) = (self.resolve)(self.variable_name()?)?;
             return Some((
                 Node::Reference(ParameterRef {
                     target: RefTarget::Parameter(id.clone()),

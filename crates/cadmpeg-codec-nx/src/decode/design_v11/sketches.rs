@@ -26,10 +26,12 @@ pub(super) fn state(
     record: &SketchRecord,
 ) -> Result<(Sketch, Vec<SketchEntity<Planar>>), CodecError> {
     let sketch = Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: owner.clone(),
         name: None,
         plane: SketchPlane::Placed(Box::new(resolved_construction(None))),
+        origin: None,
         solve: SketchSolve {
             state: None,
             status: EvaluationStatus::Current,

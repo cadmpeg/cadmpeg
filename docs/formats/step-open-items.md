@@ -386,3 +386,25 @@ gap recorded in the loss note. A consumer that reads the emitted file reads
 a reduced layer as source-small. The answer either
 defines a carrier for each neutral member or specifies subset export with a
 per-item record as the exchange form.
+
+### AP-19. Datum feature whose geometry is stated on its datum
+
+**Question.** Does a `GEOMETRIC_ITEM_SPECIFIC_USAGE` of a `DATUM` state the
+geometry of the `DATUM_FEATURE` that establishes the datum, when the feature
+has no usage of its own?
+
+**Known.** The form has a `DATUM_FEATURE` with no usage of its own, a
+`SHAPE_ASPECT_RELATIONSHIP` whose relating aspect is the feature and whose
+related aspect is the `DATUM`, and a `GEOMETRIC_ITEM_SPECIFIC_USAGE` with
+name `'DATUM'` whose definition is the `DATUM` and whose identified item is
+an `ADVANCED_FACE`. The `DRAUGHTING_CALLOUT` that a
+`DRAUGHTING_MODEL_ITEM_ASSOCIATION` links to the feature is also linked to a
+plain `SHAPE_ASPECT` named `'DATUM'`, whose usage identifies the same
+`ADVANCED_FACE`. No clause of ISO 10303-242 or of the PMI recommended
+practices found states this relation. `step.md` §8 gives the feature the
+items of its datum and reports `pmi.datum-feature-items-assumed`.
+
+**Need.** A save of a part with one datum feature on one face, exported once
+with the datum feature linked to the face and once with only the datum linked,
+from the same system. Compare the usages and the callout associations of the
+two exports.

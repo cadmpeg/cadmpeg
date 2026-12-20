@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Versioned FCStd-native records.
 
+pub(crate) mod deflate;
 pub(crate) mod element_map;
+pub(crate) mod entry_read;
 pub(crate) mod frame;
 pub(crate) mod joint;
 pub(crate) mod object_identity;
@@ -19,6 +21,53 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
+
+/// [`NativeNamespace::set_arena`] of `records`, with chunks of `chunk`
+/// records serialized on forks of `ctx` ([`DecodeContext::map_ordered`]), so
+/// charges and refusals are those of serializing them in order. Each chunk is
+/// sorted stably by identity; a stable sort of the chunks joined in order
+/// gives the order a stable sort of all records gives. A refused record is
+/// reported at its ordinal among all `records`.
+///
+/// [`NativeNamespace::set_arena`]: cadmpeg_ir::native::NativeNamespace::set_arena
+/// [`DecodeContext::map_ordered`]: cadmpeg_core::decode::DecodeContext::map_ordered
+pub(crate) fn set_arena_forked<T: Serialize + Sync>(
+    namespace: &mut cadmpeg_ir::native::NativeNamespace,
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    name: &str,
+    records: &[T],
+    chunk: usize,
+) -> Result<(), cadmpeg_ir::native::NativeConvertError> {
+    use cadmpeg_ir::native::NativeConvertError;
+    let chunks = records.chunks(chunk).collect::<Vec<_>>();
+    let converted = ctx.map_ordered(&chunks, |ctx, chunk| {
+        cadmpeg_ir::native::arena_from(ctx, chunk.iter().map(Ok::<_, NativeConvertError>))
+    });
+    let mut arena = Vec::with_capacity(records.len());
+    for (index, converted) in converted.into_iter().enumerate() {
+        let source = match converted {
+            Ok(converted) => {
+                arena.extend(converted);
+                continue;
+            }
+            Err(source @ NativeConvertError::Resource(CodecError::ResourceLimit(_))) => {
+                return Err(source)
+            }
+            Err(NativeConvertError::WriteRecord { ordinal, source }) => {
+                NativeConvertError::WriteRecord {
+                    ordinal: index * chunk + ordinal,
+                    source,
+                }
+            }
+            Err(source) => source,
+        };
+        return Err(NativeConvertError::Arena {
+            arena: name.to_owned(),
+            source: Box::new(source),
+        });
+    }
+    namespace.set_arena_records(name, arena)
+}
 
 pub(crate) fn native_id(kind: &str, key: impl AsRef<str>) -> String {
     format!(
@@ -899,43 +948,6 @@ mod tests {
         let record = json::from_value::<super::ProductNodeRecord>(container.clone()).unwrap();
         assert_eq!(json::to_value(record).unwrap(), container);
     }
-}
-
-/// Carrier grammar counted by a census record. Empty payloads have no census.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CarrierCensusForm {
-    /// Compact text shape-set grammar.
-    Text,
-    /// Binary shape-set grammar.
-    Binary,
-}
-
-/// Machine-derived carrier and topology-family census for one exact shape payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct CarrierCensusRecord {
-    /// Stable census identity derived from the shape payload.
-    pub(crate) id: String,
-    /// Shape payload being counted.
-    pub(crate) payload: String,
-    /// `text` or `binary` carrier grammar.
-    pub(crate) form: CarrierCensusForm,
-    /// Grammar version declared by the shape-set header.
-    pub(crate) topology_version: u8,
-    /// Recursive 2D-curve family counts.
-    pub(crate) curves_2d: BTreeMap<String, u64>,
-    /// Recursive 3D-curve family counts.
-    pub(crate) curves_3d: BTreeMap<String, u64>,
-    /// Recursive surface-family counts.
-    pub(crate) surfaces: BTreeMap<String, u64>,
-    /// Topological shape-family counts.
-    pub(crate) topology: BTreeMap<String, u64>,
-    /// Standalone polygon carrier count.
-    pub(crate) polygons_3d: u64,
-    /// Polygon-on-triangulation carrier count.
-    pub(crate) polygons_on_triangulations: u64,
-    /// Triangulation carrier count.
-    pub(crate) triangulations: u64,
 }
 
 /// One support attachment and its distinct persisted frames.
@@ -3136,14 +3148,24 @@ pub(crate) enum PropertyFamily {
 
 /// One logical archive entry and its graph ownership.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "EntryRecordWire")]
-pub(crate) struct EntryRecord {
+#[serde(try_from = "StoredEntry")]
+pub(crate) struct EntryRecord<'a> {
     id: cadmpeg_ir::ids::Identity,
     name: ArchiveEntryName,
     pub(crate) role: cadmpeg_core::container::ContainerRole,
     referenced_by: EntryReferences,
-    data: NativeBytes,
+    data: NativeBytes<std::borrow::Cow<'a, [u8]>>,
+    /// The raw-DEFLATE stream that stores `data` in the source archive.
+    deflated: Option<NativeBytes<std::borrow::Cow<'a, [u8]>>>,
     sha256: String,
+}
+
+/// The identity, name, length, and digest of an entry's bytes.
+pub(crate) trait EntryFacts {
+    fn id(&self) -> &str;
+    fn name(&self) -> &str;
+    fn byte_len(&self) -> u64;
+    fn sha256(&self) -> &str;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3185,14 +3207,15 @@ pub(crate) fn is_safe_entry_name(name: &str) -> bool {
             .any(|component| component.is_empty() || component == "." || component == "..")
 }
 
-impl EntryRecord {
+impl<'a> EntryRecord<'a> {
     pub(crate) fn new(
         id: String,
         name: String,
         role: cadmpeg_core::container::ContainerRole,
         referenced_by: Vec<String>,
-        data: Vec<u8>,
+        data: impl Into<std::borrow::Cow<'a, [u8]>>,
     ) -> Result<Self, CodecError> {
+        let data = data.into();
         let id = cadmpeg_ir::ids::Identity::new(id).map_err(CodecError::malformed)?;
         let name = ArchiveEntryName::try_from(name).map_err(CodecError::malformed)?;
         let referenced_by =
@@ -3203,9 +3226,17 @@ impl EntryRecord {
             name,
             role,
             referenced_by,
-            data: data.into(),
+            data: NativeBytes::new(data),
+            deflated: None,
             sha256,
         })
+    }
+
+    /// This record, stated by the raw-DEFLATE `stream` that expands to its
+    /// bytes.
+    pub(crate) fn deflated_as(mut self, stream: impl Into<std::borrow::Cow<'a, [u8]>>) -> Self {
+        self.deflated = Some(NativeBytes::new(stream.into()));
+        self
     }
 
     pub(crate) fn id(&self) -> &str {
@@ -3221,7 +3252,7 @@ impl EntryRecord {
         self.data.as_ref()
     }
     pub(crate) fn byte_len(&self) -> u64 {
-        cadmpeg_core::decode::u64_from_index(self.data.len())
+        cadmpeg_core::decode::u64_from_index(self.data().len())
     }
     pub(crate) fn sha256(&self) -> &str {
         &self.sha256
@@ -3245,7 +3276,23 @@ impl EntryRecord {
     #[cfg(test)]
     pub(crate) fn replace_data(&mut self, bytes: Vec<u8>) {
         self.sha256 = sha256_hex(&bytes);
-        self.data = bytes.into();
+        self.data = NativeBytes::new(std::borrow::Cow::Owned(bytes));
+        self.deflated = None;
+    }
+}
+
+impl EntryFacts for EntryRecord<'_> {
+    fn id(&self) -> &str {
+        self.id()
+    }
+    fn name(&self) -> &str {
+        self.name()
+    }
+    fn byte_len(&self) -> u64 {
+        self.byte_len()
+    }
+    fn sha256(&self) -> &str {
+        self.sha256()
     }
 }
 
@@ -3262,6 +3309,27 @@ pub(crate) fn deserialize_lowercase_native_bytes<'de, D: serde::Deserializer<'de
     NativeBytes::deserialize(serde::de::value::StrDeserializer::<D::Error>::new(&text))
 }
 
+/// How an entry record's `data` states the entry's bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryEncoding {
+    /// `data` is the bytes.
+    Raw,
+    /// `data` is a raw-DEFLATE stream that expands to the bytes.
+    Deflate,
+}
+
+impl EntryEncoding {
+    const DEFLATE: &'static str = "deflate";
+
+    fn named(name: Option<&str>) -> Result<Self, String> {
+        match name {
+            None => Ok(Self::Raw),
+            Some(Self::DEFLATE) => Ok(Self::Deflate),
+            Some(other) => Err(format!("entry encoding {other:?} is unknown")),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct EntryRecordWire {
     id: String,
@@ -3272,56 +3340,194 @@ struct EntryRecordWire {
     referenced_by: Vec<String>,
     #[serde(deserialize_with = "deserialize_lowercase_native_bytes")]
     data: NativeBytes,
+    #[serde(default, deserialize_with = "deserialize_entry_encoding")]
+    encoding: Option<String>,
 }
+
+cadmpeg_core::named_optional_field!(deserialize_entry_encoding, String, "encoding");
 
 #[derive(Serialize)]
 struct EntryRecordOut<'a> {
     id: &'a str,
-    name: &'a str,
-    role: &'static str,
     byte_len: u64,
-    sha256: &'a str,
-    referenced_by: &'a [String],
     data: NativeBytes<&'a [u8]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encoding: Option<&'static str>,
+    name: &'a str,
+    referenced_by: &'a [String],
+    role: &'static str,
+    sha256: &'a str,
 }
 
-impl Serialize for EntryRecord {
+impl Serialize for EntryRecord<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (data, encoding) = match &self.deflated {
+            Some(stream) => (stream.as_ref(), Some(EntryEncoding::DEFLATE)),
+            None => (self.data(), None),
+        };
         EntryRecordOut {
             id: self.id(),
-            name: self.name(),
-            role: self.role.as_str(),
             byte_len: self.byte_len(),
-            sha256: self.sha256(),
+            data: NativeBytes::new(data),
+            encoding,
+            name: self.name(),
             referenced_by: self.referenced_by(),
-            data: NativeBytes::new(self.data()),
+            role: self.role.as_str(),
+            sha256: self.sha256(),
         }
         .serialize(serializer)
     }
 }
 
-impl TryFrom<EntryRecordWire> for EntryRecord {
+/// An entry record as stored, with its `data` not yet checked against its
+/// length and digest.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "EntryRecordWire")]
+pub(crate) struct StoredEntry {
+    id: cadmpeg_ir::ids::Identity,
+    name: ArchiveEntryName,
+    role: cadmpeg_core::container::ContainerRole,
+    referenced_by: EntryReferences,
+    byte_len: u64,
+    sha256: String,
+    data: Vec<u8>,
+    encoding: EntryEncoding,
+}
+
+impl StoredEntry {
+    pub(crate) fn referenced_by(&self) -> &[String] {
+        &self.referenced_by.0
+    }
+
+    pub(crate) const fn encoding(&self) -> EntryEncoding {
+        self.encoding
+    }
+
+    /// The stored `data`: the bytes, or the raw-DEFLATE stream that expands
+    /// to them.
+    pub(crate) fn data(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// The CRC-32 of the bytes this record states, where they are `byte_len`
+    /// bytes long and have digest `sha256`. A raw-DEFLATE stream is expanded
+    /// in chunks and not kept.
+    pub(crate) fn check(&self) -> Option<u32> {
+        let mut digest = ExpandedDigest::default();
+        match self.encoding {
+            EntryEncoding::Raw => digest.update(&self.data),
+            EntryEncoding::Deflate => {
+                deflate::expand(&self.data, self.byte_len, |chunk| digest.update(chunk)).ok()?;
+            }
+        }
+        digest.matches(self.byte_len, &self.sha256)
+    }
+
+    /// The record with its bytes expanded, where they are `byte_len` bytes
+    /// long and have digest `sha256`.
+    fn expand(self) -> Result<EntryRecord<'static>, String> {
+        let disagrees = || "entry byte_len/sha256 disagrees with data".to_owned();
+        let (data, deflated) = match self.encoding {
+            EntryEncoding::Raw => {
+                self.check().ok_or_else(disagrees)?;
+                (self.data, None)
+            }
+            EntryEncoding::Deflate => {
+                let mut expanded = Vec::new();
+                let mut digest = ExpandedDigest::default();
+                deflate::expand(&self.data, self.byte_len, |chunk| {
+                    digest.update(chunk);
+                    expanded.extend_from_slice(chunk);
+                })?;
+                digest
+                    .matches(self.byte_len, &self.sha256)
+                    .ok_or_else(disagrees)?;
+                (
+                    expanded,
+                    Some(NativeBytes::new(std::borrow::Cow::Owned(self.data))),
+                )
+            }
+        };
+        Ok(EntryRecord {
+            id: self.id,
+            name: self.name,
+            role: self.role,
+            referenced_by: self.referenced_by,
+            data: NativeBytes::new(std::borrow::Cow::Owned(data)),
+            deflated,
+            sha256: self.sha256,
+        })
+    }
+}
+
+impl EntryFacts for StoredEntry {
+    fn id(&self) -> &str {
+        self.id.as_str()
+    }
+    fn name(&self) -> &str {
+        &self.name.0
+    }
+    fn byte_len(&self) -> u64 {
+        self.byte_len
+    }
+    fn sha256(&self) -> &str {
+        &self.sha256
+    }
+}
+
+impl TryFrom<EntryRecordWire> for StoredEntry {
     type Error = String;
 
     fn try_from(wire: EntryRecordWire) -> Result<Self, Self::Error> {
-        let id = cadmpeg_ir::ids::Identity::new(wire.id).map_err(|error| error.to_string())?;
-        let name = ArchiveEntryName::try_from(wire.name).map_err(str::to_owned)?;
-        let referenced_by = EntryReferences::try_from(wire.referenced_by)?;
-        if wire.byte_len != cadmpeg_core::decode::u64_from_index(wire.data.len())
-            || wire.sha256 != sha256_hex(&wire.data)
-        {
-            return Err("entry byte_len/sha256 disagrees with data".to_owned());
-        }
-        let record = Self {
-            id,
-            name,
+        Ok(Self {
+            id: cadmpeg_ir::ids::Identity::new(wire.id).map_err(|error| error.to_string())?,
+            name: ArchiveEntryName::try_from(wire.name).map_err(str::to_owned)?,
             role: json::from_value(serde_json::Value::String(wire.role))
                 .map_err(|error| format!("entry role: {error}"))?,
-            referenced_by,
-            data: wire.data,
+            referenced_by: EntryReferences::try_from(wire.referenced_by)?,
+            byte_len: wire.byte_len,
             sha256: wire.sha256,
-        };
-        Ok(record)
+            data: wire.data.into_inner(),
+            encoding: EntryEncoding::named(wire.encoding.as_deref())?,
+        })
+    }
+}
+
+impl TryFrom<StoredEntry> for EntryRecord<'_> {
+    type Error = String;
+
+    fn try_from(stored: StoredEntry) -> Result<Self, Self::Error> {
+        stored.expand()
+    }
+}
+
+/// The length, SHA-256, and CRC-32 of bytes given in order.
+#[derive(Default)]
+struct ExpandedDigest {
+    len: u64,
+    sha256: sha2::Sha256,
+    crc32: crc32fast::Hasher,
+}
+
+impl ExpandedDigest {
+    fn update(&mut self, bytes: &[u8]) {
+        use sha2::Digest as _;
+        self.len += cadmpeg_core::decode::u64_from_index(bytes.len());
+        self.sha256.update(bytes);
+        self.crc32.update(bytes);
+    }
+
+    /// The CRC-32, where the bytes are `byte_len` long and have digest
+    /// `sha256`.
+    fn matches(self, byte_len: u64, sha256: &str) -> Option<u32> {
+        use sha2::Digest as _;
+        let digest = self.sha256.finalize();
+        let hex = digest
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 0xf])
+            .map(|nibble| char::from(b"0123456789abcdef"[usize::from(nibble)]))
+            .collect::<String>();
+        (self.len == byte_len && hex == sha256).then(|| self.crc32.finalize())
     }
 }
 

@@ -1001,7 +1001,7 @@ fn compact_curve_detail_tangent_distinguishes_lines_and_arcs() {
                 center: Point2::new(0.0, 1.0),
                 radius: Length::new(1.0).unwrap(),
                 start_angle: Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
-                end_angle: Angle::new(-std::f64::consts::FRAC_PI_2).unwrap(),
+                end_angle: Angle::new(3.0 * std::f64::consts::FRAC_PI_2).unwrap(),
             })
             .unwrap()
         )
@@ -1468,7 +1468,6 @@ fn native_reference_index_matches_the_first_feature_scan() {
                         String::new()
                     },
                     role: Role::Sketch(None),
-                    component: None,
                     references: Vec::new(),
                     repeats: None,
                 }
@@ -1483,4 +1482,59 @@ fn native_reference_index_matches_the_first_feature_scan() {
             );
         }
     }
+}
+
+#[test]
+fn a_profile_arc_whose_sweep_opposes_its_endpoint_references_reverses() {
+    let sketch = SketchId::mint("synthetic:test:id#d-sketch").unwrap();
+    let a = Point2::new(-1.0, 0.0);
+    let b = Point2::new(1.0, 0.0);
+    // The chord runs from A to B; the upper semicircle sweeps counter-clockwise
+    // from B to A while its endpoint references list A first.
+    let chord = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#chord").unwrap(),
+        sketch.clone(),
+        SketchGeometry::try_from(SketchGeometryDefinition::Line { start: a, end: b }).unwrap(),
+    )
+    .with_endpoint_refs(vec!["a".into(), "b".into()]);
+    let arc = SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#arc").unwrap(),
+        sketch,
+        SketchGeometry::try_from(SketchGeometryDefinition::Arc {
+            center: Point2::new(0.0, 0.0),
+            radius: Length::new(1.0).unwrap(),
+            start_angle: Angle::new(0.0).unwrap(),
+            end_angle: Angle::new(std::f64::consts::PI).unwrap(),
+        })
+        .unwrap(),
+    )
+    .with_endpoint_refs(vec!["a".into(), "b".into()]);
+    let profiles = super::closed_marker_profiles(&[chord, arc]);
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(
+        profiles[0]
+            .iter()
+            .map(|use_| (use_.entity.as_str(), use_.reversed))
+            .collect::<Vec<_>>(),
+        [
+            ("synthetic:test:id#chord", false),
+            ("synthetic:test:id#arc", false)
+        ]
+    );
+}
+
+#[test]
+fn minor_arc_angles_crossing_pi_keeps_end_above_start() {
+    let eps = 1.0e-12;
+    let (start_a, end_a, rev_a) = super::super::endpoints::minor_arc_angles(2.5, -2.5);
+    assert!(!rev_a);
+    assert!(end_a > start_a);
+    assert!((start_a - 2.5).abs() < eps);
+    assert!(((end_a - start_a) - (std::f64::consts::TAU - 5.0)).abs() < eps);
+
+    let (start_b, end_b, rev_b) = super::super::endpoints::minor_arc_angles(-2.5, 2.5);
+    assert!(rev_b);
+    assert!(end_b > start_b);
+    assert!((start_b - 2.5).abs() < eps);
+    assert!(((end_b - start_b) - (std::f64::consts::TAU - 5.0)).abs() < eps);
 }

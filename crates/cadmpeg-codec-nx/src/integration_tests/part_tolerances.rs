@@ -23,7 +23,7 @@ const COMPARISON_SLACK: f64 = 1.0e-25;
 
 fn decode(file: Vec<u8>, depth: DecodeDepth) -> cadmpeg_ir::codec::DecodeResult {
     let options = DecodeOptions {
-        depth,
+        demand: depth.into(),
         ..DecodeOptions::default()
     };
     NxCodec
@@ -55,7 +55,7 @@ fn messages(decoded: &cadmpeg_ir::codec::DecodeResult, code: NxLossCode) -> Vec<
 
 #[test]
 fn a_body_whose_resolution_is_unread_states_the_modeller_default_and_a_loss() {
-    let decoded = decode(topology_part_prt(), DecodeOptions::default().depth);
+    let decoded = decode(topology_part_prt(), DecodeOptions::default().demand.depth());
     let ir = decoded.ir();
     let [body] = ir.geometry.bodies.as_slice() else {
         panic!("one body: {:?}", ir.geometry.bodies.len());
@@ -71,7 +71,7 @@ fn a_body_whose_resolution_is_unread_states_the_modeller_default_and_a_loss() {
 fn a_body_states_its_stored_resolution_in_millimetres() {
     let decoded = decode(
         prt_with_partition(&primary_stopped_topology_stream(1.0e-6)),
-        DecodeOptions::default().depth,
+        DecodeOptions::default().demand.depth(),
     );
     let ir = decoded.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
@@ -87,7 +87,7 @@ fn a_body_states_its_stored_resolution_in_millimetres() {
 fn a_body_that_stores_no_precision_states_the_modeller_default_and_a_loss() {
     let decoded = decode(
         prt_with_partition(&primary_stopped_topology_stream(-1.0e-6)),
-        DecodeOptions::default().depth,
+        DecodeOptions::default().demand.depth(),
     );
     let ir = decoded.ir();
     let [body] = ir.geometry.bodies.as_slice() else {
@@ -144,7 +144,7 @@ fn a_withheld_plain_history_stream_does_not_set_the_part_tolerance() {
     );
     let decoded = decode(
         prt_with_streams(&[&primary_stopped_topology_stream(1.0e-7), &plain]),
-        DecodeOptions::default().depth,
+        DecodeOptions::default().demand.depth(),
     );
     let ir = decoded.ir();
     assert_eq!(
@@ -162,7 +162,7 @@ fn a_withheld_plain_history_stream_does_not_set_the_part_tolerance() {
 fn a_body_that_rmfastload_membership_leaves_out_does_not_set_the_part_tolerance() {
     let decoded = decode(
         prt_with_rmfastload_over_resolutions(1.0e-7, 1.0e-6),
-        DecodeOptions::default().depth,
+        DecodeOptions::default().demand.depth(),
     );
     let ir = decoded.ir();
     assert_eq!(ir.geometry.bodies.len(), 1);
@@ -176,7 +176,7 @@ fn a_body_that_rmfastload_membership_leaves_out_does_not_set_the_part_tolerance(
 fn a_precision_finer_than_the_recognition_floor_keeps_the_native_attachment() {
     let decoded = decode(
         prt_with_arrangements_over(Some("Model"), &primary_stopped_topology_stream(1.0e-13)),
-        DecodeOptions::default().depth,
+        DecodeOptions::default().demand.depth(),
     );
     let ir = decoded.ir();
     assert_eq!(

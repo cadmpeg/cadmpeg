@@ -31,6 +31,7 @@
 //! ```
 
 mod aggregate;
+mod ahead;
 mod area;
 mod body;
 mod boundary;
@@ -46,12 +47,13 @@ mod face;
 mod failure;
 mod flux;
 mod geom;
+mod instances;
 mod length;
 mod loss;
+mod mesh;
 mod occurrence;
 mod orientation;
 mod owners;
-mod parallel;
 mod quadrature;
 pub mod reason;
 mod region;
@@ -71,6 +73,9 @@ pub use budget::{
     WorkProfile, MAX_MEASURE_PASS_WORK_PER_ITEM, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE,
     MEASURE_PASS_WORK_FLOOR,
 };
+
+/// Items below this count are measured on the calling thread.
+pub(crate) const MIN_PARALLEL_ITEMS: usize = 16;
 
 pub(crate) type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
 
@@ -92,6 +97,19 @@ pub use session::{
     body_boxes, check_findings, findings, Density, MeasureError, MeasureInput, MeasureOptions,
     Measurer,
 };
+
+/// Distinct bodies placed by active, non-suppressed root assembly instances.
+///
+/// Matches the body scope of [`Selection::instances`]: returns an empty set
+/// when instance enumeration fails.
+pub fn placed_instance_bodies(
+    ir: &cadmpeg_ir::CadIr,
+) -> std::collections::BTreeSet<cadmpeg_ir::ids::BodyId> {
+    match instances::enumerate_instances(ir) {
+        Ok(list) => list.into_iter().map(|inst| inst.body.clone()).collect(),
+        Err(_) => std::collections::BTreeSet::new(),
+    }
+}
 
 #[cfg(test)]
 mod integration_tests;

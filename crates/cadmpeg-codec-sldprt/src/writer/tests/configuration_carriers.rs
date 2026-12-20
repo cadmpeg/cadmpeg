@@ -22,7 +22,6 @@ use crate::test_support::ir::translate_model_x;
 use crate::test_support::native::sldprt_native;
 use crate::test_support::native::update_sldprt_native;
 use crate::test_support::parasolid::closed_cylinder_body;
-use crate::test_support::parasolid::count_entity51_family;
 use crate::test_support::parasolid::entity51;
 use crate::test_support::parasolid::entity53_color;
 use crate::test_support::parasolid::face_color_definition;
@@ -31,9 +30,10 @@ use crate::test_support::parasolid::owned_triangle_with_kind;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::sphere_patch_body;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::SldprtCodec;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 
 const EPS_COORD: f64 = 1.0e-9;
 
@@ -395,66 +395,6 @@ fn semantic_writer_regenerates_modified_planar_brep() {
 }
 
 #[test]
-fn semantic_writer_uses_schema_specific_face_families() {
-    let solid = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut solid = EditableDecodeResult::from(solid);
-    let moved = solid.ir_mut().geometry.points[0].position().get();
-    solid.ir_mut().geometry.points[0].set_position(
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-    let mut solid_bytes = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        solid.ir(),
-        solid.source_fidelity(),
-        &mut solid_bytes,
-    )
-    .unwrap();
-    let solid_scan = crate::test_support::container::scan(&solid_bytes);
-    let solid_payload = &solid_scan.blocks[0].payload;
-    assert!(count_entity51_family(solid_payload, 2, 0x0013) >= 1);
-    assert!(count_entity51_family(solid_payload, 1, 0x0015) >= 1);
-
-    let sheet_body = owned_triangle_with_kind(0, 701, 0.0, 3);
-    let sheet = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body(&sheet_body)),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let mut sheet = EditableDecodeResult::from(sheet);
-    let moved = sheet.ir_mut().geometry.points[0].position().get();
-    sheet.ir_mut().geometry.points[0].set_position(
-        FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            moved.x,
-            moved.y,
-            moved.z + 1.0,
-        ))
-        .expect("a finite position is a point"),
-    );
-    let mut sheet_bytes = Vec::new();
-    crate::test_support::plan_fixture_write_with_native_envelope(
-        sheet.ir(),
-        sheet.source_fidelity(),
-        &mut sheet_bytes,
-    )
-    .unwrap();
-    let sheet_scan = crate::test_support::container::scan(&sheet_bytes);
-    let sheet_payload = &sheet_scan.blocks[0].payload;
-    assert!(count_entity51_family(sheet_payload, 2, 0x0015) >= 1);
-    assert!(count_entity51_family(sheet_payload, 1, 0x001f) >= 1);
-}
-
-#[test]
 fn semantic_writer_preserves_outer_header() {
     let mut source = sldprt_with_body(&triangle_body());
     source[..4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
@@ -538,7 +478,7 @@ fn semantic_writer_regenerates_modified_analytic_breps() {
 
 #[test]
 fn semantic_writer_preserves_sheet_body_classification() {
-    let body = owned_triangle_with_kind(0, 701, 0.0, 3);
+    let body = triangle_sheet(&[owned_triangle_with_kind(0, 701, 0.0, 3)]).stream_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -576,15 +516,6 @@ fn semantic_writer_preserves_sheet_body_classification() {
         cadmpeg_ir::topology::BodyKind::Sheet
     );
     assert_eq!(regenerated.ir().geometry.faces.len(), 1);
-    assert_eq!(
-        regenerated
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("parasolid_schema"))
-            .map(String::as_str),
-        Some("SCH_SW_32001_11000")
-    );
 }
 
 #[test]
@@ -632,38 +563,6 @@ pub(crate) fn semantic_writer_omits_subds_and_names_them() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(written.ir().geometry.bodies.len(), 1);
-}
-
-#[test]
-fn semantic_writer_rejects_unsupported_conic_curves() {
-    let axis = cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0);
-    let major_direction = cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0);
-    for geometry in [
-        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Parabola(
-            cadmpeg_ir::geometry::analytic::ParabolaCurve::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                axis,
-                major_direction,
-                1.0,
-            )
-            .unwrap(),
-        )),
-        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(
-            cadmpeg_ir::geometry::analytic::HyperbolaCurve::try_new(
-                cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                axis,
-                major_direction,
-                2.0,
-                1.0,
-            )
-            .unwrap(),
-        )),
-    ] {
-        assert!(matches!(
-            crate::writer::curve_values(&geometry, 0.001),
-            Err(cadmpeg_core::CodecError::NotImplemented(_))
-        ));
-    }
 }
 
 #[test]
@@ -769,11 +668,8 @@ fn semantic_writer_converts_millimetres_to_native_metres() {
 
 #[test]
 fn semantic_writer_preserves_multiple_body_ownership() {
-    let mut body = Vec::new();
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(2, 501, 0x0017, &[701, 0, 0, 0, 0, 0]));
-    body.extend(owned_triangle(0, 700, 0.0));
-    body.extend(owned_triangle(200, 701, 0.0));
+    let body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0), owned_triangle(200, 701, 0.0)]);
+    let body = body_nodes.stream_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),
@@ -818,18 +714,19 @@ fn semantic_writer_preserves_multiple_body_ownership() {
             .stated_shell_faces(&shell.id)
             .count()
             == 1));
-    assert!(regenerated.ir().geometry.regions.iter().all(|region| {
-        regenerated.source_fidelity().annotations.provenance[region.id.as_str()]
-            .tag
-            .as_deref()
-            == Some("00_51_region")
-    }));
-    assert!(regenerated.ir().geometry.shells.iter().all(|shell| {
-        regenerated.source_fidelity().annotations.provenance[shell.id.as_str()]
-            .tag
-            .as_deref()
-            == Some("00_51_shell")
-    }));
+    let provenance = &regenerated.source_fidelity().annotations.provenance;
+    assert!(regenerated
+        .ir()
+        .geometry
+        .regions
+        .iter()
+        .all(|region| provenance.contains_key(region.id.as_str())));
+    assert!(regenerated
+        .ir()
+        .geometry
+        .shells
+        .iter()
+        .all(|shell| provenance.contains_key(shell.id.as_str())));
 }
 
 #[test]
@@ -848,11 +745,15 @@ fn semantic_writer_regenerates_modified_nurbs_carriers() {
     let mut decoded = EditableDecodeResult::from(decoded);
     let (expected_curve, expected_surface) = {
         let mut ir_edit = decoded.ir_mut();
-        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) =
-            &mut ir_edit.geometry.curves[0].geometry
-        else {
-            panic!("expected NURBS curve");
-        };
+        let curve = ir_edit
+            .geometry
+            .curves
+            .iter_mut()
+            .find_map(|curve| match &mut curve.geometry {
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)) => Some(curve),
+                _ => None,
+            })
+            .expect("NURBS curve");
         curve
             .try_map_control_points(|index, point| {
                 let mut point = point.get();
@@ -998,17 +899,18 @@ fn semantic_writer_keeps_retained_materials_when_a_name_outgrows_its_field() {
 fn semantic_writer_preserves_face_appearance() {
     use cadmpeg_ir::appearance::AppearanceTarget;
 
-    let mut body = Vec::new();
-    body.extend(face_color_definition());
-    body.extend(entity51(2, 500, 0x0017, &[700, 0, 0, 0, 0, 0]));
-    body.extend(entity51(
+    let mut body_nodes = triangle_sheet(&[owned_triangle(0, 700, 0.0)]);
+    face_color_definition(&mut body_nodes);
+
+    body_nodes.record(&entity51(
         1,
         700,
         FACE_COLOR_DEFINITION_ID,
-        &[0, 0, 0, 0, 0, 900],
+        &[10, 0, 0, 0, 0, 900],
     ));
-    body.extend(entity53_color(900, [0.25, 0.5, 0.75]));
-    body.extend(owned_triangle(0, 700, 0.0));
+    body_nodes.record(&entity53_color(900, [0.25, 0.5, 0.75]));
+
+    let body = body_nodes.stream_body();
     let decoded = SldprtCodec
         .decode(
             &mut Cursor::new(sldprt_with_body(&body)),

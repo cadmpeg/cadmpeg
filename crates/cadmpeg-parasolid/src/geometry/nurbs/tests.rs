@@ -66,7 +66,7 @@ fn contradictory_fields_have_no_geometry() {
 }
 
 #[test]
-fn entries_past_the_declared_knot_count_carry_zero_multiplicity() {
+fn entries_past_the_declared_knot_count_are_not_read() {
     let vertices = [0.0, 0.0, 0.0, 0.001, 0.0, 0.0];
     let mut fields = linear(3, false, &vertices);
     let trailing_zero = [2, 2, 0];
@@ -79,10 +79,22 @@ fn entries_past_the_declared_knot_count_carry_zero_multiplicity() {
     assert!(matches!(b_curve(&fields), Ok(BCurve::Spatial(_))));
     let trailing_nonzero = [2, 2, 1];
     fields.knots.multiplicities = &trailing_nonzero;
-    assert_eq!(b_curve(&fields), Err(Refusal::Fields));
+    assert!(matches!(b_curve(&fields), Ok(BCurve::Spatial(_))));
     let zero_inside = [2, 0];
     fields.knots.multiplicities = &zero_inside;
     assert_eq!(b_curve(&fields), Err(Refusal::Fields));
+}
+
+#[test]
+fn zero_control_values_past_the_declared_pole_count_are_not_read() {
+    let padded = [0.0, 0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.0, 0.0];
+    let Ok(BCurve::Spatial(curve)) = b_curve(&linear(3, false, &padded)) else {
+        panic!("spatial curve");
+    };
+    assert_eq!(curve.control_points().len(), 2);
+    assert_eq!(curve.control_points()[1].get().x, 1.0);
+    let weighted = [0.0, 0.0, 0.0, 0.001, 0.0, 0.0, 1.0, 2.0, 3.0];
+    assert_eq!(b_curve(&linear(3, false, &weighted)), Err(Refusal::Fields));
 }
 
 #[test]

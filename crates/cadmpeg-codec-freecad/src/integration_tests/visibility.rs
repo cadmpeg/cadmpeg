@@ -98,7 +98,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
             .decode(
                 &mut Cursor::new(&bytes),
                 &DecodeOptions {
-                    depth,
+                    demand: depth.into(),
                     ..DecodeOptions::default()
                 },
             )

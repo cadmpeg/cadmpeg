@@ -30,8 +30,8 @@ fn insert_only_state(node_index: i64, next_ref: Option<i64>, inserted: &[i64]) -
         partner_ref: None,
         owner_ref: 0,
         bulletin_boards: vec![AsmBulletinBoard {
-            id: board_id.clone(),
-            parent: state_id.clone(),
+            id: board_id.clone().into(),
+            parent: state_id.clone().into(),
             byte_offset: offset,
             owner_ref: 0,
             number: 2,
@@ -39,16 +39,16 @@ fn insert_only_state(node_index: i64, next_ref: Option<i64>, inserted: &[i64]) -
                 .iter()
                 .enumerate()
                 .map(|(index, new_ref)| AsmEntityChange {
-                    id: format!("change-{node_index}-{index}"),
-                    parent: board_id.clone(),
+                    id: format!("change-{node_index}-{index}").into(),
+                    parent: board_id.clone().into(),
                     byte_offset: u64_from_index(index),
                     kind: AsmEntityChangeKind::Insert { new: *new_ref },
                 })
                 .collect(),
         }],
         records: vec![AsmHistoryRecord {
-            id: format!("record-{node_index}"),
-            parent: state_id,
+            id: format!("record-{node_index}").into(),
+            parent: state_id.into(),
             revision_id: None,
             byte_offset: offset,
             framing: AsmHistoryRecordFraming::Framed {
@@ -303,4 +303,49 @@ fn history_past_its_binding_work_keeps_its_records_without_topology() {
             }
         );
     }
+}
+
+fn bind_scaled_history(work: &WorkBudget) -> crate::history_records::AsmHistory {
+    let scale = crate::test_support::history_stream::DesignScale {
+        states: 12,
+        bodies: 12,
+        faces_per_body: 1,
+        updates_per_state: 2,
+    };
+    crate::test_support::with_decode_context(|ctx| {
+        crate::history::decode(
+            ctx,
+            &scale.history_smbh(),
+            "BREP.history.smbh",
+            cadmpeg_asm::kernel_header::RefWidth::Eight,
+            &mut { u64::MAX },
+            work,
+        )
+        .unwrap()
+        .unwrap()
+    })
+}
+
+#[test]
+fn history_past_the_binding_work_decodes_no_state() {
+    let unlimited = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let history = bind_scaled_history(&unlimited);
+    assert!(history
+        .states()
+        .iter()
+        .all(|state| history.topology(state).is_some()));
+    let needed = MAX_HISTORY_BINDING_WORK - unlimited.remaining();
+    let parent = WorkBudget::new(MAX_HISTORY_BINDING_WORK);
+    let short = parent.charging_slice(needed - 1);
+    let history = bind_scaled_history(&short);
+    assert!(short.exhausted());
+    assert_eq!(
+        parent.remaining(),
+        MAX_HISTORY_BINDING_WORK,
+        "no record decoded"
+    );
+    assert!(history
+        .states()
+        .iter()
+        .all(|state| history.topology(state).is_none()));
 }

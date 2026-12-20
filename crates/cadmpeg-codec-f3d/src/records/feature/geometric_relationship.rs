@@ -67,6 +67,10 @@ pub(crate) struct DesignGeometricOperand {
     pub(crate) locator: u32,
     /// The operation table of the occurrence that the locator selects.
     pub(crate) table: u32,
+    /// The occurrence-placement path record indices stored in `table`'s
+    /// version-four operation table, from outer component to inner component.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) occurrence_path: Vec<u32>,
     /// The pose that the table stores for this scope: row-major, with the
     /// translation in centimetres. Only the moved operand stores one.
     #[serde(
@@ -134,5 +138,5 @@ rewrite_native_record!(DesignGeometricSide, []; {
 });
 rewrite_native_enum!(DesignGeometricForm, []; { Linear {code, flipped}, Angular });
 rewrite_native_record!(DesignGeometricConstraint, []; { relation, form, owner, sides });
-rewrite_native_record!(DesignGeometricOperand, []; { locator, table, pose });
+rewrite_native_record!(DesignGeometricOperand, []; { locator, table, occurrence_path, pose });
 rewrite_native_record!(DesignGeometricRelationship, []; { operands, constraints });

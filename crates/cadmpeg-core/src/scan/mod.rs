@@ -15,7 +15,6 @@ pub use inflate::InflateFraming;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use cadmpeg_derive::DeserializeName;
 use serde::{Deserialize, Serialize};
 
 /// Ceilings for one scan, including nested documents.
@@ -62,30 +61,6 @@ pub enum Readability {
     Unknown(String),
 }
 
-/// Suppression state established from the listing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
-#[serde(rename_all = "snake_case")]
-pub enum Suppressed {
-    /// Suppression is set.
-    Yes,
-    /// Suppression is clear.
-    No,
-    /// The listing does not establish suppression.
-    Unknown,
-}
-
-/// Operand state established from the listing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
-#[serde(rename_all = "snake_case")]
-pub enum Operands {
-    /// All operands have validated bindings.
-    Resolved,
-    /// A required operand has a validated missing binding.
-    Unresolved,
-    /// Operand resolution needs deeper reading.
-    Unknown,
-}
-
 /// One source-ordered feature-list entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,10 +69,6 @@ pub struct FeatureRow {
     pub ordinal: u64,
     /// Native feature kind, or `unknown` when the listing cannot establish it.
     pub kind: String,
-    /// Suppression evidence.
-    pub suppressed: Suppressed,
-    /// Operand evidence.
-    pub operands: Operands,
 }
 
 /// Validated feature-list evidence.
@@ -252,14 +223,9 @@ impl DesignScan {
     }
 
     /// Admits a row before allocating its retained strings and collections.
-    pub fn feature(
-        &mut self,
-        budget: &ScanBudget<'_>,
-        kind: &str,
-        suppressed: Suppressed,
-    ) -> Result<(), StopReason> {
+    pub fn feature(&mut self, budget: &ScanBudget<'_>, kind: &str) -> Result<(), StopReason> {
         let visit = budget.feature()?;
-        self.record_feature(visit, kind, suppressed)
+        self.record_feature(visit, kind)
     }
 
     /// Retains the row for a visit admitted before its record was read.
@@ -267,7 +233,6 @@ impl DesignScan {
         &mut self,
         FeatureVisit { budget }: FeatureVisit<'_>,
         kind: &str,
-        suppressed: Suppressed,
     ) -> Result<(), StopReason> {
         let length = crate::decode::u64_from_index(kind.len());
         let storage = length
@@ -281,8 +246,6 @@ impl DesignScan {
         census.rows.push(FeatureRow {
             ordinal: crate::decode::u64_from_index(census.rows.len()),
             kind: kind.to_owned(),
-            suppressed,
-            operands: Operands::Unknown,
         });
         Ok(())
     }

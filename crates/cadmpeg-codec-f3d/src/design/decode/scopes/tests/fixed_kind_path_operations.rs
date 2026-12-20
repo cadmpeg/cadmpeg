@@ -55,6 +55,8 @@ pub(super) fn fixed_kind_path_operations(
                 reference_target: None,
                 section_records: Vec::new(),
                 rail_groups: Vec::new(),
+                closed_flag: None,
+                solid_flag: None,
             }
         ))
     );
@@ -113,6 +115,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             }
         ))
     );
@@ -153,6 +156,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             },
         ));
         sweep_scope
@@ -174,6 +178,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             },
         ));
         sweep_scope
@@ -256,6 +261,7 @@ pub(super) fn fixed_kind_path_operations(
                     .map(|ordinal| u64_from_index(sweep_scalar_start + ordinal * 111 + 40))
                     .collect(),
                 orientation: None,
+                solid_flag: None,
             },
         ));
         sweep_scope
@@ -370,8 +376,7 @@ pub(super) fn fixed_kind_path_operations(
             recipes: std::slice::from_ref(&recipe),
             stream_lengths: &HashMap::from([("f3d:native".into(), 100)]),
         },
-    )
-    .unwrap();
+    );
     let payload = bound[0].payload().expect("bound payload");
     assert_eq!(payload.byte_offset(), 58);
     assert_eq!(payload.byte_length(), 7);
@@ -411,8 +416,7 @@ pub(super) fn fixed_kind_path_operations(
             recipes: &[],
             stream_lengths: &HashMap::from([("f3d:native".into(), 100)]),
         },
-    )
-    .unwrap();
+    );
     let payload = bound[0].payload().expect("bound payload");
     assert_eq!(payload.byte_offset(), 58);
     assert_eq!(payload.byte_length(), 12);

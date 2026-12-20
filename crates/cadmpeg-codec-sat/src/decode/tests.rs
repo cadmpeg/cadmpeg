@@ -640,7 +640,7 @@ fn sat_encodings_admit_declared_and_actual_entities_once() {
 #[test]
 fn sat_container_only_stops_before_entity_decode_for_all_encodings() {
     let mut options = cadmpeg_ir::codec::DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..Default::default()
     };
     options.policy.limits.max_entities = 0;
@@ -673,14 +673,14 @@ fn sat_container_only_ignores_malformed_entity_payload() {
         1,
     );
     let mut options = cadmpeg_ir::codec::DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Container,
+        demand: cadmpeg_core::decode::DecodeDepth::Container.into(),
         ..Default::default()
     };
     let result = SatCodec
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .expect("container scope does not parse entities");
     assert!(result.ir().geometry.surfaces.is_empty());
-    options.depth = cadmpeg_core::decode::DecodeDepth::Design;
+    options.demand = cadmpeg_core::decode::DecodeDepth::Design.into();
     assert!(SatCodec
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .is_err());
@@ -701,7 +701,7 @@ fn sat_header_conversion_keeps_geometry_with_default_tolerance() {
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let options = cadmpeg_ir::codec::DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..Default::default()
             };
             let result = SatCodec
@@ -747,7 +747,7 @@ fn sat_unusable_header_values_keep_independent_records() {
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let options = cadmpeg_ir::codec::DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..Default::default()
             };
             let recovered = SatCodec

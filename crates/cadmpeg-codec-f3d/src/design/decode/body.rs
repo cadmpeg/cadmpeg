@@ -6,13 +6,13 @@ use cadmpeg_core::container::ContainerRole;
 
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
-use crate::design::decode::sketch::next_indexed_record_offset;
 use crate::design::decode::text::design_record_id;
 use crate::design::RECIPES;
 use crate::ids::native_stream;
 use crate::layout::indexed_design_record_header;
 use crate::layout::snapshot_body_map_plain_prefix as snapshot_prefix;
 use crate::layout::snapshot_body_map_plain_tail as snapshot_tail;
+use crate::metastream::next_indexed_record_offset;
 use crate::records::{
     bodies::{DesignBodyBinding, DesignBodyBounds, DesignBodyMember},
     entity_header::{DesignEntityHeader, DESIGN_MODULE_BODY},
@@ -697,7 +697,7 @@ fn parse_snapshot_body_map_frame(
                 !entity_has_type(
                     meta,
                     body_entity,
-                    crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                    crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                 )
             })
         }) {
@@ -711,7 +711,7 @@ fn parse_snapshot_body_map_frame(
             if !reference_has_type(
                 meta,
                 &container,
-                crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+                crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
             ) || !bytes
                 .get(container.end..reserved_end)
                 .is_some_and(|reserved| {
@@ -1183,7 +1183,7 @@ fn parse_body_map_frame(
         if !reference_has_type(
             meta,
             &reference,
-            crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
         ) {
             continue;
         }
@@ -1242,12 +1242,14 @@ fn is_brep_blob_basename(value: &str) -> bool {
 }
 
 /// Decode every ordered Design BREP body-map pair and resolve each pair in its
-/// named blob's body-selector namespace.
+/// named blob's body-selector namespace. The selectors of the blobs named in
+/// `ordinal_blobs` are zero-based body ordinals.
 pub(crate) fn decode_design_body_bindings(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
     active_brep_entry: Option<&str>,
     body_keys: &[BodyNativeKey],
+    ordinal_blobs: &std::collections::BTreeSet<String>,
 ) -> Result<Vec<DesignBodyBinding>, CodecError> {
     let naming_spaces = super::meta::decode_component_naming_spaces(scan)?;
     let components = super::components::decode_local_components(scan, &naming_spaces.spaces)?;
@@ -1277,6 +1279,7 @@ pub(crate) fn decode_design_body_bindings(
             None => std::collections::HashMap::new(),
         };
         for record in selected_body_map_records(bytes, &metadata)? {
+            let selector_ordinal = ordinal_blobs.contains(&record.blob_name);
             let pair_count = u32::try_from(record.bindings.len())
                 .map_err(|_| CodecError::malformed("F3D Design body map exceeds u32::MAX pairs"))?;
             let mut source_bodies = Vec::new();
@@ -1305,9 +1308,10 @@ pub(crate) fn decode_design_body_bindings(
                 let body = if history_only {
                     None
                 } else {
-                    crate::brep::resolve_body_selector(
+                    crate::brep::resolve_map_selector(
                         source_bodies.iter().copied(),
                         binding.asm_key,
+                        selector_ordinal,
                     )?
                 };
                 let id = design_record_id(
@@ -1334,6 +1338,7 @@ pub(crate) fn decode_design_body_bindings(
                         component_owner_unresolved: owner
                             .is_some_and(|owner| owner.admitted().is_none()),
                         history_only,
+                        selector_ordinal,
                         consumers: consumers
                             .filter(|_| history_only)
                             .map(|consumers| consumers.iter().copied().collect())
@@ -1615,15 +1620,15 @@ mod tests {
     };
     use crate::bytes::lp_utf16_bytes;
     use crate::bytes::take_reference;
-    use crate::design::presentation::{
+    use crate::design::test_support::{design_type, primary_record};
+    use crate::records::entity_header::DESIGN_MODULE_BODY;
+    use crate::records::entity_header::DESIGN_MODULE_FUSION;
+    use crate::records::presentation::{
         APPEARANCE_LIBRARY_ID, BODY_PRESENTATION_BASE_TYPE_GUID, BODY_PRESENTATION_TYPE_GUID,
         BODY_PRESENTATION_TYPE_VERSION, BODY_SCENE_NODE_TYPE_GUID, BODY_SCENE_NODE_TYPE_VERSION,
         BREP_CONTAINER_TYPE_GUID, BREP_CONTAINER_TYPE_VERSION, BROWSER_NODE_BASE_TYPE_GUID,
         BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, PHYSICAL_MATERIAL_LIBRARY_ID,
     };
-    use crate::design::test_support::{design_type, primary_record};
-    use crate::records::entity_header::DESIGN_MODULE_BODY;
-    use crate::records::entity_header::DESIGN_MODULE_FUSION;
     use crate::test_support::indexed_header;
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::push_reference_u64;
@@ -1708,7 +1713,7 @@ mod tests {
         push_snapshot_reference(
             &mut out,
             700,
-            crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
             1,
         );
         out.push(0);
@@ -1746,7 +1751,7 @@ mod tests {
                     ]),
                 },
                 design_type(
-                    crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+                    crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
                     None,
                     0,
                     DESIGN_MODULE_BODY,
@@ -1806,7 +1811,7 @@ mod tests {
         push_snapshot_reference(
             &mut out,
             700,
-            crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
             form,
         );
         if form == 2 {
@@ -1845,14 +1850,14 @@ mod tests {
                     vec![901],
                 ),
                 design_type(
-                    crate::design::presentation::BODY_PRESENTATION_TYPE_GUID,
+                    crate::records::presentation::BODY_PRESENTATION_TYPE_GUID,
                     None,
                     0,
                     DESIGN_MODULE_BODY,
                     vec![500],
                 ),
                 design_type(
-                    crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+                    crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
                     None,
                     0,
                     DESIGN_MODULE_BODY,
@@ -2189,7 +2194,7 @@ mod tests {
             1,
             1,
             "BREP.snapshot.smb",
-            crate::design::presentation::BREP_CONTAINER_TYPE_GUID,
+            crate::records::presentation::BREP_CONTAINER_TYPE_GUID,
         );
         assert!(
             snapshot_body_map_records(&bytes, &snapshot_body_map_metadata())
@@ -2349,6 +2354,7 @@ mod tests {
                 scan,
                 None,
                 &[],
+                &std::collections::BTreeSet::new(),
             )
             .unwrap();
             assert_eq!(bindings.len(), 1);
@@ -2394,6 +2400,7 @@ mod tests {
                 scan,
                 None,
                 &[],
+                &std::collections::BTreeSet::new(),
             )
             .unwrap()
             .iter()
@@ -2700,6 +2707,7 @@ mod tests {
                     scan,
                     None,
                     &[],
+                    &std::collections::BTreeSet::new(),
                 )
                 .unwrap();
                 let [binding] = bindings.as_slice() else {
@@ -2924,6 +2932,7 @@ mod tests {
             component_owner: None,
             component_owner_unresolved: false,
             history_only: false,
+            selector_ordinal: false,
             consumers: Vec::new(),
             id: "f3d:Design/BulkStream.dat:design-body-binding#20".into(),
             stream: STREAM.into(),

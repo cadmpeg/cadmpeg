@@ -11,6 +11,7 @@
 
 use cadmpeg_core::container::ContainerRole;
 
+mod extref_entries;
 pub(crate) mod extref_handles;
 pub(crate) mod extref_slot;
 use extref_handles::ExtrefHandles;
@@ -269,6 +270,22 @@ impl Region {
 }
 
 impl<'a> Container<'a> {
+    /// An empty container that carries only externally supplied streams.
+    #[cfg(test)]
+    pub(crate) fn empty() -> Self {
+        Self {
+            data: SourceImage::Owned(Vec::new()),
+            layout: ContainerLayout::Modern {
+                version: 0,
+                file_tag: 0,
+                footer: None,
+            },
+            entries: Vec::new(),
+            fastload_table: None,
+            indexed_section_layouts: OnceLock::new(),
+            om_section_cache: OnceLock::new(),
+        }
+    }
     /// Number of directory entries in a region.
     pub(crate) fn entry_count(&self, region: Region) -> usize {
         self.entries
@@ -669,6 +686,35 @@ impl<'a> Container<'a> {
         out
     }
 
+    /// String table, empty strings included, and ordered entry slots of
+    /// `/Root/UG_PART/ExternalReferences`.
+    ///
+    /// Records outside the entry grammar contribute no entries.
+    pub(crate) fn part_external_reference_entries(&self) -> Option<(Vec<String>, Vec<[u32; 4]>)> {
+        let mut payloads = self
+            .external_reference_payloads()
+            .into_iter()
+            .filter(|(entry, _)| entry.name == PART_EXTERNAL_REFERENCES);
+        let (_, payload) = payloads.next()?;
+        if payloads.next().is_some() {
+            return None;
+        }
+        let (_, strings) = parse_extref_string_table(payload)?;
+        let mut entries = Vec::new();
+        for record in parse_extref_record_index(payload)? {
+            let end = record.offset.checked_add(record.byte_len)?;
+            if let Some(record_entries) =
+                extref_entries::record_entries(payload.get(record.offset..end)?)
+            {
+                entries.extend(record_entries);
+            }
+        }
+        Some((
+            strings.into_iter().map(|(_, value)| value).collect(),
+            entries,
+        ))
+    }
+
     /// Retain every record boundary from each valid EXTREFSTREAM index.
     pub(crate) fn external_reference_indexed_records(
         &self,
@@ -756,6 +802,8 @@ impl<'a> Container<'a> {
     }
 }
 
+const PART_EXTERNAL_REFERENCES: &str = "/Root/UG_PART/ExternalReferences";
+
 /// Decoded prefix of one indexed EXTREFSTREAM record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtrefRecord {
@@ -803,9 +851,9 @@ fn extref_text_scalar_width(payload: &[u8], at: usize) -> Option<usize> {
 }
 
 /// Find the external-reference string table: the last `1` marker whose u32
-/// count is followed by exactly that many length-prefixed, nonempty UTF-8
-/// strings without control characters that end at the payload end. Returns
-/// the marker offset, entry count and first entry offset.
+/// count is followed by exactly that many length-prefixed UTF-8 strings
+/// without control characters that end at the payload end. A string can hold
+/// zero bytes. Returns the marker offset, entry count and first entry offset.
 ///
 /// Each entry fixes where the next one starts, so one backward pass counts
 /// the entries that lead from every offset to the payload end. A count is
@@ -835,7 +883,7 @@ fn locate_extref_string_table(payload: &[u8]) -> Option<(usize, usize, usize)> {
             // inside the run is a boundary of the run's scalars.
             let whole_scalars = end == run_end
                 || (end < run_end && extref_text_scalar_width(payload, end).is_some());
-            if length == 0 || !whole_scalars {
+            if !whole_scalars {
                 return None;
             }
             reach[slot(end)].entries_to_end?.checked_add(1)

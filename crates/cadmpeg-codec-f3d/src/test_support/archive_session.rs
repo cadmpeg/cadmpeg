@@ -60,7 +60,7 @@ pub(crate) fn decode(
         &mut Cursor::new(&bytes),
         &arena,
         &options.policy,
-        options.depth,
+        options.demand,
     ) else {
         return result;
     };

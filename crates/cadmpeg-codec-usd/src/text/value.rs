@@ -274,16 +274,36 @@ impl Builder {
         }
         let number = |float: f64, integer: Option<i128>| Value::Number(Number { float, integer });
         match &packed.numbers {
-            Numbers::Reals(values) => match (&mut self.components, self.component) {
-                (Components::Reals(out), precision) => {
-                    out.extend(values.iter().map(|value| round_to(*value, precision)));
+            Numbers::DirectU32(values) => {
+                for &v in values {
+                    self.push(&number(f64::from(v), Some(i128::from(v))))?;
                 }
-                _ => {
-                    for value in values {
-                        self.push(&number(*value, None))?;
+            }
+            Numbers::DirectConstU32 { value, len } => {
+                for _ in 0..*len {
+                    self.push(&number(f64::from(*value), Some(i128::from(*value))))?;
+                }
+            }
+            Numbers::DirectF32(values) => {
+                for &v in values {
+                    self.push(&number(f64::from(v), None))?;
+                }
+            }
+            Numbers::DirectCompressedI32 { .. } => {
+                return Err(TypeError::Component("an unpacked number"))
+            }
+            Numbers::DirectF64(values) | Numbers::Reals(values) => {
+                match (&mut self.components, self.component) {
+                    (Components::Reals(out), precision) => {
+                        out.extend(values.iter().map(|value| round_to(*value, precision)));
+                    }
+                    _ => {
+                        for value in values {
+                            self.push(&number(*value, None))?;
+                        }
                     }
                 }
-            },
+            }
             Numbers::Literals { integers, floats } => {
                 for (integer, float) in integers.iter().zip(floats) {
                     self.push(&number(*float, Some(*integer)))?;

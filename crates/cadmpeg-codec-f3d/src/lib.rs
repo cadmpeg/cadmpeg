@@ -90,11 +90,11 @@ mod design;
 mod design_v11;
 mod dialect;
 mod f3z;
+mod f3z_observer;
+mod geometry_admission;
 mod scoped;
-pub use f3z::{
-    observe_f3z_members, F3zDecodedMember, F3zMember, F3zMemberKind, F3zMemberObserver, F3zPhase,
-    F3zSession,
-};
+pub use f3z::{F3zDecodedMember, F3zMember, F3zMemberKind, F3zSession};
+pub use f3z_observer::{observe_f3z_members, F3zMemberObserver, F3zPhase};
 mod history;
 mod history_records;
 mod ids;
@@ -106,6 +106,7 @@ mod materials;
 mod metastream;
 mod native;
 mod paramesh;
+mod record_ids;
 mod records;
 mod report;
 mod repro;
@@ -116,14 +117,15 @@ mod tsm;
 mod validate;
 mod writer;
 mod xref;
+mod xref_compose;
 mod zip_write;
 
 use cadmpeg_core::bytes::contains;
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
-    EncodeInput, EncoderBackend, ExportBody,
+    EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::document::CadIr;
@@ -148,19 +150,20 @@ enum PreservedWritePath {
 
 impl F3dCodec {
     /// Replay retained source bytes when the document is the one the decode
-    /// returned (§3.1, Rule B); otherwise patch, adding to `losses` what the
-    /// patch writes otherwise. Returns which branch ran, and the design edits
-    /// that the patch leaves as the archive stores them.
+    /// returned (§3.1, Rule B), which `edited` states; otherwise patch,
+    /// adding to `losses` what the patch writes otherwise. Returns which
+    /// branch ran, and the design edits that the patch leaves as the archive
+    /// stores them.
     fn write_preserved_bytes(
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         ir: &CadIr,
-        fidelity: &cadmpeg_ir::SourceFidelity,
+        edited: bool,
         data: &[u8],
         writer: &mut dyn Write,
         notes: &mut Vec<String>,
         losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ) -> Result<(PreservedWritePath, Vec<writer::patch::design::Dropped>), CodecError> {
-        if fidelity.edited(ctx, ir)? {
+        if edited {
             let dropped = writer::patch::write_semantic(ctx, ir, data, writer, notes, losses)?;
             return Ok((PreservedWritePath::Patched, dropped));
         }
@@ -235,7 +238,7 @@ impl CodecBackend for F3dCodec {
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, root)
+        f3z::decode_input(ctx, root)
     }
 }
 
@@ -244,9 +247,9 @@ impl EncoderBackend for F3dCodec {
     const NAME: &'static str = "F3D";
     /// Patches the retained source, so it plans from the history and design
     /// records it rewrites.
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = true;
-    const REPORT_STALE_CURRENT: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::UnverifiedHistory;
     type Target = Catalog;
     const TARGET: Catalog =
         Catalog::new(dialect::TARGETS, Some(0)).with_replay_rows(dialect::REPLAY_ROWS);

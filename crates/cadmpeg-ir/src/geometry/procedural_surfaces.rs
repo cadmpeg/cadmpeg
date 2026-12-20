@@ -511,7 +511,7 @@ impl ProceduralSurfaceDefinition {
         match self.revision_cache() {
             Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
             Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.fit_tolerance),
+            None => self.legacy_cache().map(|cache| cache.fit_tolerance()),
         }
     }
 

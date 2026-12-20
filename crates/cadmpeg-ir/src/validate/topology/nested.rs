@@ -40,6 +40,18 @@ pub(in crate::validate) fn check(
     closed: Option<&BTreeSet<&str>>,
     rules: NestRules,
 ) -> Result<Vec<Finding>, CodecError> {
+    check_with_schedule(ctx, document, topology, closed, rules, None)
+}
+
+/// [`check`] with an optional execution schedule for `NestRules::All`.
+pub(in crate::validate) fn check_with_schedule(
+    ctx: &DecodeContext<'_>,
+    document: NativeView<'_>,
+    topology: Topology,
+    closed: Option<&BTreeSet<&str>>,
+    rules: NestRules,
+    schedule: Option<cadmpeg_core::parallelism::Schedule>,
+) -> Result<Vec<Finding>, CodecError> {
     let _depth = ctx.enter_nested("nested topology validation")?;
     let mut alone = CadIr::empty();
     alone.fragment = document.ir.fragment;
@@ -57,10 +69,18 @@ pub(in crate::validate) fn check(
             super::graphs::check_coedge_pairing(&alone, &mut findings)?;
             super::graphs::check_shell_connectivity(&index, &mut findings);
             super::graphs::check_wire_topology(&alone, &mut findings);
-            check_edge_endpoint_consistency(ctx, &index, &mut findings)?;
+            check_edge_endpoint_consistency(ctx, &index, &mut findings, None)?;
         }
         NestRules::All { caches } => {
-            super::super::check_topology_rules(ctx, &index, document, caches, &mut findings)?;
+            super::super::check_topology_rules(
+                ctx,
+                &index,
+                document,
+                caches,
+                super::super::Scope::All,
+                schedule,
+                &mut findings,
+            )?;
         }
     }
     Ok(findings)

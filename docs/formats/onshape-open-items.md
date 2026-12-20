@@ -14,11 +14,15 @@ Note: Unresolved quantities retain their feature as Native with `history.not-sup
 
 ## ONSHAPE-003 — Exact next-face coverage
 
-Question: Which stored data establish the `UP_TO_NEXT` target for a `booleanScope` selection, and for non-planar or nearly parallel faces?
+Question: Which stored data establish the `UP_TO_NEXT` target when a `booleanScope` selection is nonempty, and for non-planar or nearly parallel faces?
 
-Known: Planar faces of live bodies with closed line boundaries establish exact first intersection and complete coverage for a closed convex line profile. Each body stores `type` and `consumedByComposite`.
+Known: Planar faces of live bodies with closed line boundaries establish exact first intersection and complete coverage for a closed convex line profile. Each body stores `type` and `consumedByComposite`. A `booleanScope` list names target bodies by deterministic ID. The `UP_TO_NEXT` end condition stores no face, no distance and no scope-to-face relation. A non-planar live face, a live loop that is not one closed chain of line edges, and a live plane whose normal has a dot product with the travel direction that is nonzero and at most 128 times the double-precision epsilon in absolute value each prevent the target.
 
-Need: A stored statement of how a `booleanScope` selection limits the next face. Stored exact intersection data for a non-planar face, a loop that is not one closed chain of line edges, and a plane that is nearly parallel to the travel direction.
+Need: A stored statement of whether a nonempty `booleanScope` list limits the faces that can end the travel to the faces of the listed bodies or leaves every live body a candidate. Stored exact intersection data for a non-planar face, for a loop that is not one closed chain of line edges, and for a plane nearly parallel to the travel direction, with the dot-product threshold at which the stored result changes from an intersection to none.
+
+Conflict: A listed scope lets the faces of unlisted bodies either block or not block the travel.
+
+Note: A feature with a nonempty `booleanScope` list, or with a blocking face of an unsupported form, retains its feature as Native with `history.not-supported`.
 
 ## ONSHAPE-004 — Thin sides of mixed curve groups
 
@@ -42,7 +46,7 @@ Need: The omission rules and the source encodings for each hole standard family.
 
 Conflict: Opposite hands and alternate depth references change the construction.
 
-Note: Required unresolved construction facts retain the hole as Native with `history.not-supported`.
+Note: A `Tapped` standard value without `hand` reads as right-handed, an omitted `modeled` or `cosmetic` field reads as `false`, and a blind hole with no `tipAngleStyle`, `tipAngle` or `tipAngleV2` row reads as a 118 degree drill point with the depth measured to the shoulder. A blind tapped hole without `tappedDepth` reads as a thread over the whole hole depth. Each reading charges `history.hole-default-assumed`. A `Clearance` standard needs no hand. Other required unresolved construction facts retain the hole as Native with `history.not-supported`.
 
 ## ONSHAPE-006 — Negative revolve quantities
 
@@ -96,21 +100,23 @@ Note: A true normal or alignment control retains the feature as Native with `pla
 
 Question: Which stored fields establish the oriented support frame of an `OFFSET` cPlane on a planar face?
 
-Known: The `entities` query carries a deterministic face id. The rollback face stores `orientation` as `true` or `false` and a `PLANE` surface with `origin` in metres and a `normal` vector. A face sketch stores its attachment sense and in-plane axis in its `plane.normal` and `plane.x` fields. Coplanarity relates that attachment to the surface. The cPlane offset is a signed length.
+Known: The `entities` query carries a deterministic face id. The rollback face stores `orientation` as `true` or `false` and a `PLANE` surface with `origin` in metres and a `normal` vector. A face sketch stores its attachment sense and in-plane axis in its `plane.normal` and `plane.x` fields. Coplanarity relates that attachment to the surface. The cPlane offset is a signed length. A sketch's stored `plane.x` retains its in-plane rotation relative to the datum plane, so it is not the datum plane's own in-plane axis; the decoder assumes that it is.
 
 Need: Build offset planes on planar faces with each orientation value, attach asymmetric sketches, and save with positive and negative offsets. Compare rollback surface normals, orientation values, sketch attachment matrices and final geometry.
 
 Conflict: Reversing the support normal changes the offset side. The surface normal and orientation value leave the in-plane axis unresolved.
 
-Note: A face-supported offset plane retains its feature as Native with `plane.not-supported` until its attachment frame is proved.
+Note: A face-supported offset plane resolves its origin and normal when a sketch on the plane stores an attachment whose normal, taken as the support normal, places the plane at the signed offset from the face. The decoder takes the stored x axis of that sketch as the in-plane axis and charges `plane.in-plane-axis-assumed`. Otherwise the feature stays Native with `plane.not-supported`.
 
 ## ONSHAPE-040 — Face sketch attachment sense against face orientation
 
 Question: Does the sign of the `sketchMatrix` normal of a face sketch follow the rollback face `orientation` value?
 
-Known: The `sketchMatrix` normal sign and the face `orientation` value are both stored.
+Known: The `sketchMatrix` normal is collinear with the face surface normal and its sign is stored. The face `orientation` value is stored as `true` or `false`. The decoder takes the stored matrix normal as the attachment sense for either orientation value.
 
-Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal with the surface normal and the orientation value.
+Need: Place sketches on faces whose `orientation` is `false` and on faces whose surface normal points into the solid. Compare the matrix normal sign with the surface normal and the orientation value.
+
+Conflict: The stored sign can equal the surface normal, or the outward normal of the solid. The two readings differ on faces whose `orientation` is `false`.
 
 ## ONSHAPE-011 — Assembly mate frames and parameter quantities
 
@@ -149,34 +155,49 @@ Known: The feature specification stores `placement` as `AT_ORIGIN` or `AT_MATE_C
 
 Need: `importDerived` features that store a non-default value of one of these fields, with the rollback states before and after each feature and the referenced studio.
 
-## ONSHAPE-013 — Chamfer setback sides
+## ONSHAPE-013 — Chamfer default setback face
 
-Question: On which face of each selected edge does a `chamfer` feature measure `width1` of a `TWO_OFFSETS` chamfer and `width` of a `OFFSET_ANGLE` chamfer, and how does `oppositeDirection` change that face?
+Question: Which face of each selected edge carries `width1` of a `TWO_OFFSETS` chamfer and `width` of an `OFFSET_ANGLE` chamfer when `oppositeDirection` is false?
 
-Known: A `chamfer` feature stores `chamferType` (`EQUAL_OFFSETS`, `TWO_OFFSETS`, or `OFFSET_ANGLE`), the setbacks `width`, `width1`, and `width2`, the angle `angle`, the Boolean `oppositeDirection`, and the edge selection `entities`. An `EQUAL_OFFSETS` chamfer has one setback on both faces. The feature record names no reference face.
+Known: A `chamfer` feature stores `chamferType`, the setbacks `width`, `width1`, and `width2`, the angle `angle`, the Boolean `oppositeDirection`, and the edge selection `entities`. `oppositeDirection` exchanges the two faces of each edge. The feature record names no reference face.
 
-Need: Build a block and chamfer one edge with `TWO_OFFSETS`, `width1` twice `width2`. Save it with `oppositeDirection` false and then true. Repeat with `OFFSET_ANGLE`. Compare the chamfer face's edges in the final body with the two faces of the selected edge in the rollback state before the chamfer, and with the edge's direction there.
+Need: Build a block and chamfer one edge with `TWO_OFFSETS`, `width1` twice `width2`, with `oppositeDirection` false. Repeat with `OFFSET_ANGLE`. Compare the chamfer face's edges in the final body with the two faces of the selected edge in the rollback state before the chamfer, and with the edge's direction there.
 
 Conflict: The two faces give mirrored chamfer faces.
 
-Note: The decoder reads the first setback on the face whose loop runs along the edge in the edge's own direction, swapped when `oppositeDirection` is true, and charges `history.chamfer-side-assumed`.
+Note: When `oppositeDirection` is false or absent, the decoder reads the first setback on the face whose loop runs along the edge in the edge's own direction and charges `history.chamfer-side-assumed`; `true` exchanges the faces.
+
+
+## ONSHAPE-041 — Producer named by an untyped history query
+
+Question: Does a stored query without `historyType` name the feature that created the selected entity, or the latest feature that modified it?
+
+Known: A query can carry a `featureId` or an `operationId` with deterministic IDs. With `historyType: "CREATION"` the named feature is the creator. The rollback states give the feature interval that produced each stored topology ID. A tangent-propagating fillet re-identifies the edges it touches, so a later fillet or chamfer can select an edge whose rollback producer is the earlier fillet while the query names the block.
+
+Need: Select an edge of a block feature, apply a tangent-propagating fillet, then select an edge the fillet created or modified in a second feature from the viewport. Save the second feature's query and the rollback states, once with the selection made before the fillet existed and once after.
+
+Conflict: The named feature is the creator in one reading and the modifier in the other; the rollback producer is the later feature in both.
+
+Note: The decoder keeps both features as dependencies when the named feature is an earlier body feature than the rollback producer, and charges `history.producer-assumed`. A named feature that is not earlier than the producer, or is not a body feature, refuses the operation.
 
 
 ## ONSHAPE-031 — Versioned hole dimensions and table paths
 
-Question: How do the REST lookup table path rows resolve sizes, classes, diameters and depths for V2 and V3 hole definitions?
+Question: How do unresolved REST lookup paths select table entries for V2 and V3 hole definitions?
 
 Known: The hole feature stores `isV2` and `holeVersion`. The standard library selects versioned rows such as `styleV2`, `endStyleV2`, `holeDiameterV2`, `holeDiameterV3`, `tapDrillDiameterV2` and `tapDrillDiameterV3`. ANSI and ISO tables carry separate lookup paths for clearance, threaded and thread-class controls. A path selects an entry from a standard and style.
 
-Need: The public REST representation of each lookup path and the public table entries it identifies, including the version that takes each entry's dimensions.
+Need: The lookup path encoding and table entries for paths that omit resolved dimensions, and the geometry semantics of V3-specific rows.
 
 ## ONSHAPE-032 — Face selection witnesses
 
-Question: Which analytic frame or surface from a rollback face can accompany its deterministic id in a design selection?
+Question: Which reference direction and trim domain of a rollback face can accompany its deterministic id in a design selection?
 
-Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a planar face's surface has an origin and a normal in metres and model coordinates. The face's loops name edges of the same rollback body.
+Known: A feature input selection can name a rollback face by its deterministic id. In the rollback body details, a face surface has a type, an origin in metres and model coordinates, and, for a plane, a normal. A cylinder surface has a radius. The selection carries the origin and the unit plane normal as its witness point and direction. The face's loops name edges of the same rollback body.
 
-Need: The public contract for the face surface and trim domains on the rollback body-details response and their frames in a Part Studio.
+Need: Save a cylindrical face and compare its rollback surface fields to establish the cylinder axis field. Establish the reference direction of a plane or cylinder, the cone, sphere and torus fields, and the face trim domains on the rollback body-details response, with their frames in a Part Studio.
+
+Note: The decoder assumes that `axis` gives the cylinder direction and charges `topology.cylinder-axis-assumed`.
 
 ## ONSHAPE-033 — Centered pattern counts
 
@@ -185,3 +206,27 @@ Question: Do centered patterns store per-side or total counts and extents?
 Known: Linear and circular patterns store `isCentered`, `instanceCount` and a distance or angle. A second linear run stores the corresponding `Two` controls.
 
 Need: Save a five-instance pattern with centering disabled and enabled. Compare the parameter rows and instance placements. Repeat with a circular pattern and a second linear direction.
+
+## ONSHAPE-042 — Split front side
+
+Question: Which side of the tool is the front side that `keepFront` keeps in a one-side `PART` split?
+
+Known: A `split` or `splitPart` feature with `splitType` `PART` stores `keepBothSides` and `keepFront`. The feature record names the tool by a query and states no orientation for it. A record with `keepBothSides` false can omit `keepFront`.
+
+Need: Split a block with a plane tool, `keepBothSides` false and `keepFront` true. Repeat with `keepFront` false, and with the plane normal reversed. Compare the kept body with the plane normal in the rollback state before the split.
+
+Conflict: The two sides give complementary kept bodies.
+
+Note: The decoder reads the front side as the side the tool's oriented normal points to, reads an absent `keepFront` as false, and charges `history.split-side-assumed` for each one-side split.
+
+## ONSHAPE-043 — Sketch text metrics and baseline
+
+Question: What units and glyph metric does `ascent` use, which sense does the baseline vector have, and how does `fontName` identify a font?
+
+Known: `BTMSketchTextEntity-1761` stores string fields `text` and `fontName`, numeric fields `baselineStartX`, `baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`, and common entity fields `entityId`, `isConstruction`, `parameters` and `controlBoxIds`. Sketch coordinates use metres. The IR text height is cap height.
+
+Need: Create text with flat capital letters and ascenders. Change its font, height and rotation separately. Compare the baseline fields and `ascent` with the glyph outlines and the selected font.
+
+Conflict: Font ascent and cap height can differ.
+
+Note: The decoder reads ascent in metres as cap height, the baseline vector in the text advance direction, and the font name as the IR font identifier. It charges `sketch.text-assumed`.

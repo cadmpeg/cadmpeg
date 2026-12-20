@@ -15,6 +15,34 @@ pub(crate) fn unverified_bodies(
     group: &DesignConstructionOperandGroup,
     design_types: &[SegmentType],
 ) -> Vec<u32> {
+    member_types(scope, group, design_types)
+        .into_iter()
+        .filter(|(_, whole_body)| *whole_body != Some(true))
+        .map(|(member, _)| member)
+        .collect()
+}
+
+/// The members of `group` that the type table registers under a type other
+/// than the whole-body record.
+pub(crate) fn foreign_bodies(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    design_types: &[SegmentType],
+) -> Vec<u32> {
+    member_types(scope, group, design_types)
+        .into_iter()
+        .filter(|(_, whole_body)| *whole_body == Some(false))
+        .map(|(member, _)| member)
+        .collect()
+}
+
+/// Each member of `group` with whether the type table registers it as a
+/// whole-body record, or `None` where the table does not register it.
+fn member_types(
+    scope: &DesignParameterScope,
+    group: &DesignConstructionOperandGroup,
+    design_types: &[SegmentType],
+) -> Vec<(u32, Option<bool>)> {
     let types = native_stream(&scope.id)
         .and_then(|stream| stream.strip_prefix("f3d:"))
         .and_then(crate::ids::decode_identity_key_component)
@@ -23,13 +51,11 @@ pub(crate) fn unverified_bodies(
     group
         .members()
         .iter()
-        .map(|member| member.value)
-        .filter(|member| {
-            types
-                .get(&u64::from(*member))
-                .is_none_or(|(guid, version)| {
-                    !guid.eq_ignore_ascii_case(BODY_GUID) || *version != WHOLE_BODY_VERSION
-                })
+        .map(|member| {
+            let whole_body = types.get(&u64::from(member.value)).map(|(guid, version)| {
+                guid.eq_ignore_ascii_case(BODY_GUID) && *version == WHOLE_BODY_VERSION
+            });
+            (member.value, whole_body)
         })
         .collect()
 }

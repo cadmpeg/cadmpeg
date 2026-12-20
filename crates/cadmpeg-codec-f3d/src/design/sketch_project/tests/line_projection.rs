@@ -55,6 +55,7 @@ fn planar_line_endpoints_define_the_profile_for_each_auxiliary_normal() {
                     geometry: Some(
                         SketchCurveGeometry::line(start, end, direction, normal).unwrap(),
                     ),
+                    fixed: None,
                 }
             })
             .collect();

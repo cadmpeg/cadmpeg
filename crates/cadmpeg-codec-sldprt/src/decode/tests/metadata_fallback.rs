@@ -17,6 +17,7 @@ use crate::test_support::parasolid::legacy_probe_payload;
 use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
+use crate::test_support::parasolid::triangle_sheet;
 use crate::SldprtCodec;
 
 fn direct_extrusion_operation_payload() -> Vec<u8> {
@@ -72,7 +73,7 @@ fn decode_surfaces_preview_and_solidworks_xml_metadata() {
         &parasolid_with_body(
             "partition body",
             "SCH_SW_33103_11000",
-            &owned_triangle(0, 700, 0.0),
+            &triangle_sheet(&[owned_triangle(0, 700, 0.0)]).stream_body(),
         ),
     ));
 
@@ -147,7 +148,7 @@ fn decode_without_geometry_falls_back_to_metadata() {
             .attributes
             .get("parasolid_schema")
             .map(String::as_str),
-        Some("SCH_SW_33103_11000")
+        Some(crate::test_support::parasolid::BODY_SCHEMA)
     );
 }
 
@@ -327,4 +328,29 @@ fn retained_source_image_round_trips_byte_exactly() {
         "retained_source_image_round_trips_byte_exactly",
         &source,
     );
+}
+
+#[test]
+fn a_body_stream_in_the_carrier_form_is_read() {
+    use crate::loss::SldprtLossCode;
+
+    let description = crate::test_support::parasolid::PARTITION_DESCRIPTION.as_bytes();
+    let schema = b"SCH_SW_33103_11000";
+    let mut stream = b"PS".to_vec();
+    stream.extend(u32::try_from(description.len()).unwrap().to_be_bytes());
+    stream.extend(description);
+    stream.extend([0, 0, u8::try_from(schema.len()).unwrap()]);
+    stream.extend(schema);
+    stream.extend(triangle_body());
+    let mut source = outer_header();
+    source.extend(make_block(0x20, "Contents/Config-0-Partition", &stream));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    assert!(!decoded.ir().geometry.bodies.is_empty());
+    assert!(!decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SldprtLossCode::GeometryParasolidNotTransferred.kind()));
 }

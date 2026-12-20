@@ -25,7 +25,13 @@ cadmpeg_core::named_optional_field!(
     DesignHoleFaceSelection,
     "face_selection"
 );
+cadmpeg_core::named_optional_field!(
+    deserialize_plane_selection,
+    DesignHoleFaceSelection,
+    "plane_selection"
+);
 cadmpeg_core::named_optional_field!(deserialize_secondary_identity, u64, "secondary_identity");
+cadmpeg_core::named_optional_field!(deserialize_placement_face_slot, i64, "placement_face_slot");
 cadmpeg_core::named_optional_field!(
     deserialize_secondary_identity_offset,
     u64,
@@ -325,6 +331,10 @@ pub(crate) struct DesignHoleConstruction {
     /// Direct persistent face selection carried by the Hole scope.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) face_selection: Option<DesignHoleFaceSelection>,
+    /// Direct persistent selection that the one input of a plane-point
+    /// carrier names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) plane_selection: Option<DesignHoleFaceSelection>,
     /// Point-data records of the Hole scope, in reference order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) locations: Vec<DesignHoleLocation>,
@@ -406,6 +416,11 @@ impl DesignHoleConstruction {
         self.reference_type == HOLE_CARRIER_FACE_POINT
     }
 
+    /// Whether the carrier places the Hole at a point on a construction plane.
+    pub(crate) fn placed_on_plane(&self) -> bool {
+        self.reference_type == HOLE_CARRIER_PLANE_POINT
+    }
+
     /// Drilling vector in model space under the scope's direction control.
     pub(crate) fn drilling_direction(&self, direction_control: u8) -> Option<[f64; 3]> {
         match direction_control {
@@ -470,6 +485,14 @@ struct DesignHoleConstructionWire {
         deserialize_with = "deserialize_face_selection"
     )]
     face_selection: Option<DesignHoleFaceSelection>,
+    /// Direct persistent selection that the one input of a plane-point
+    /// carrier names.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_plane_selection"
+    )]
+    plane_selection: Option<DesignHoleFaceSelection>,
     /// Point-data records of the Hole scope, in reference order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     locations: Vec<DesignHoleLocation>,
@@ -481,6 +504,14 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
         if wire.input_record_indices.len() != wire.input_record_offsets.len() {
             return Err(
                 "input_record_indices and input_record_offsets must have equal lengths".into(),
+            );
+        }
+        if wire.plane_selection.as_ref().is_some_and(|selection| {
+            wire.reference_type != HOLE_CARRIER_PLANE_POINT
+                || wire.input_record_indices != [selection.record_index]
+        }) {
+            return Err(
+                "plane_selection requires a plane-point carrier whose one input names it".into(),
             );
         }
         Ok(Self {
@@ -501,6 +532,7 @@ impl TryFrom<DesignHoleConstructionWire> for DesignHoleConstruction {
             },
             input_records: wire.input_record_indices.into_iter().zip(wire.input_record_offsets).map(|(value, offset)| Located { value, offset }).collect(),
             face_selection: wire.face_selection,
+            plane_selection: wire.plane_selection,
             locations: wire.locations,
         })
     }
@@ -552,6 +584,8 @@ struct HoleConstructionView<'a> {
     input_record_offsets: InputRecordOffsets<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     face_selection: Option<&'a DesignHoleFaceSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plane_selection: Option<&'a DesignHoleFaceSelection>,
     #[serde(skip_serializing_if = "<[DesignHoleLocation]>::is_empty")]
     locations: &'a [DesignHoleLocation],
 }
@@ -576,6 +610,7 @@ impl Serialize for DesignHoleConstruction {
             input_record_indices: InputRecordIndices(&self.input_records),
             input_record_offsets: InputRecordOffsets(&self.input_records),
             face_selection: self.face_selection.as_ref(),
+            plane_selection: self.plane_selection.as_ref(),
             locations: &self.locations,
         }
         .serialize(serializer)
@@ -618,10 +653,38 @@ pub(crate) struct DesignHoleFaceSelection {
     /// History-qualified face proofs for the primary identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
+    /// Face slot of the state before the Hole that its stored placement selects
+    /// where the primary identity binds no face.
+    pub(crate) placement_face_slot: Option<i64>,
     /// Indexed record immediately following the selection envelope.
     pub(crate) next_record_index: u32,
     /// Byte offset of the following indexed record.
     pub(crate) next_byte_offset: u64,
+}
+
+impl DesignHoleFaceSelection {
+    /// The face slot that the selection names in the state before its Hole of
+    /// the history `history_id`: the one face that every identity proof of that
+    /// history gives, else the face that the stored placement selects. The flag
+    /// is set for the placement face.
+    pub(crate) fn input_face_slot(
+        &self,
+        history_id: Option<&str>,
+        previous_state_id: Option<i64>,
+    ) -> Option<(i64, bool)> {
+        let mut proven = self
+            .historical_face_candidates
+            .iter()
+            .filter(|candidate| history_id.is_none_or(|id| candidate.history_id == id))
+            .filter(|candidate| {
+                previous_state_id.is_some_and(|id| candidate.historical.state_ids.contains(&id))
+            })
+            .map(|candidate| candidate.face_slot);
+        match proven.next() {
+            Some(first) => proven.all(|slot| slot == first).then_some((first, false)),
+            None => self.placement_face_slot.map(|slot| (slot, true)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -681,6 +744,13 @@ struct DesignHoleFaceSelectionWire {
     /// History-qualified face proofs for the primary identity.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     historical_face_candidates: Vec<DesignEntitySelectionFaceCandidate>,
+    /// Face slot that the stored placement selects where the identity binds no face.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placement_face_slot"
+    )]
+    placement_face_slot: Option<i64>,
     /// Indexed record immediately following the selection envelope.
     next_record_index: u32,
     /// Byte offset of the following indexed record.
@@ -716,6 +786,7 @@ impl TryFrom<DesignHoleFaceSelectionWire> for DesignHoleFaceSelection {
                 )?,
             )?,
             historical_face_candidates: wire.historical_face_candidates,
+            placement_face_slot: wire.placement_face_slot,
             next_record_index: wire.next_record_index,
             next_byte_offset: wire.next_byte_offset,
         })
@@ -747,6 +818,8 @@ struct HoleFaceSelectionView<'a> {
     curve_secondary_identity_offset: Option<u64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     historical_face_candidates: &'a Vec<DesignEntitySelectionFaceCandidate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    placement_face_slot: Option<i64>,
     next_record_index: u32,
     next_byte_offset: u64,
 }
@@ -773,6 +846,7 @@ impl Serialize for DesignHoleFaceSelection {
             curve_secondary_identity: curve.map(|value| value.value),
             curve_secondary_identity_offset: curve.map(|value| value.offset),
             historical_face_candidates: &self.historical_face_candidates,
+            placement_face_slot: self.placement_face_slot,
             next_record_index: self.next_record_index,
             next_byte_offset: self.next_byte_offset,
         }
@@ -1084,6 +1158,37 @@ mod tests {
             &row,
             cadmpeg_core::json!({"id": row.id, "construction": construction}),
         );
+    }
+
+    #[test]
+    fn a_plane_selection_is_admitted_only_as_the_one_input_of_a_plane_point_carrier() {
+        let admit = |reference_type: u32, inputs: &[u32], selection: u32| {
+            json::from_value::<DesignHoleConstruction>(cadmpeg_core::json!({
+                "point_record_index": 1, "point_record_byte_offset": 2,
+                "position": [0.0, 0.0, 0.0], "position_offset": 3,
+                "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+                "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+                "reference_type": reference_type, "reference_type_offset": 7,
+                "input_record_indices": inputs,
+                "input_record_offsets": vec![9; inputs.len()],
+                "plane_selection": {
+                    "record_index": selection, "byte_offset": 2, "class_tag": "451",
+                    "asset_id": "11111111-1111-1111-1111-111111111111",
+                    "asset_id_offset": 3,
+                    "context_id": "22222222-2222-2222-2222-222222222222",
+                    "context_id_offset": 4,
+                    "identity_record_index": 5, "identity_record_offset": 6,
+                    "primary_identity": 7, "primary_identity_offset": 8,
+                    "next_record_index": 9, "next_byte_offset": 10
+                }
+            }))
+            .is_ok()
+        };
+        assert!(admit(14, &[8], 8));
+        assert!(!admit(19, &[8], 8));
+        assert!(!admit(14, &[8], 9));
+        assert!(!admit(14, &[8, 8], 8));
+        assert!(!admit(14, &[], 8));
     }
 
     #[test]

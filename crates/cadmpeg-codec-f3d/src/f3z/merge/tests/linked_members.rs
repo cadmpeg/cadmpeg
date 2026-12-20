@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::f3z::merge::{bind_linked_operand, JointChildren};
+use crate::decode::joint_descent::{bind_linked_operand, JointChildren};
 use crate::records::feature::scope_joint::{Operand, OperandContainer};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::ids::OccurrenceId;

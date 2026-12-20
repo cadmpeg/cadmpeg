@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Ordered status-table bodies with positions derived from one origin.
 
-use super::nonempty::NonEmpty;
 use super::state_index::StateIndexToken;
 use super::state_slots::StateSlots;
 use super::state_status::StateStatus;
+use cadmpeg_core::nonempty::NonEmpty;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StateTableEntry<'a> {

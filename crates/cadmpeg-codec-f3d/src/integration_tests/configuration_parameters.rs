@@ -86,7 +86,7 @@ fn configuration_empty_table_preserves_discriminator_five_user_parameters() {
         &mut Vec::new(),
     )
     .unwrap();
-    let width_id = crate::ids::neutral_parameter_id(width);
+    let width_id = crate::record_ids::neutral_parameter_id(width);
     let width = stated
         .iter()
         .find(|parameter| parameter.name == "Width")
@@ -129,7 +129,7 @@ fn configuration_parameter_cells_bind_to_neutral_parameter_identity() {
         .iter()
         .find(|p| p.name() == "Width")
         .unwrap();
-    let width_id = crate::ids::neutral_parameter_id(width);
+    let width_id = crate::record_ids::neutral_parameter_id(width);
     let configurations = crate::test_support::configuration_table::rows(decoded.ir());
     assert_eq!(configurations.len(), 2);
     for (ordinal, name, expression, active, millimetres) in [

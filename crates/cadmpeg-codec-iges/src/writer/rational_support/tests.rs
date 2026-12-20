@@ -105,3 +105,42 @@ fn the_image_of_a_parameter_line_meets_the_line_parameter_at_its_knots_and_piece
     }
     assert!(largest_piece_count > 1, "no image has a second piece");
 }
+
+#[test]
+fn a_reversed_torus_form_reads_the_stated_parameters_of_its_points() {
+    use cadmpeg_ir::eval::decode::surface_point_solved;
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+    use cadmpeg_ir::math::{Point3, Vector3};
+
+    let standard = TorusSurface::try_new(
+        Point3::new(1.0, -2.0, 0.5),
+        Vector3::new(0.0, 0.6, 0.8),
+        Vector3::new(1.0, 0.0, 0.0),
+        20.0,
+        5.0,
+    )
+    .expect("a torus");
+    let reversed = SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+        standard.center(),
+        *standard.frame(),
+        standard.major_radius(),
+        standard.minor_radius(),
+        true,
+    ));
+    let form = super::Revolved::of(&reversed).expect("a revolved form");
+    assert!(form.orientation() < 0.0);
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
+        .expect("an evaluation context");
+    for (u, v) in [(0.0, 0.0), (0.7, 1.9), (-2.5, 2.8), (3.0, -0.4)] {
+        let point = surface_point_solved(&ctx, &reversed, u, v)
+            .expect("a point on the torus")
+            .get();
+        let read = form.parameters(point).expect("the point is off the axis");
+        assert!(
+            (read.u - u).abs() <= ON_LINE && (read.v - v).abs() <= ON_LINE,
+            "({u}, {v}) reads as {read:?}"
+        );
+    }
+}

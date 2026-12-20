@@ -104,8 +104,8 @@ fn copy() -> DesignComponentOccurrence {
 
 fn product_occurrence(carrier: &DesignComponentOccurrence) -> Occurrence {
     let mut occurrence = Occurrence::new(
-        crate::ids::neutral_component_occurrence_id(&carrier.occurrence_guid),
-        crate::ids::neutral_component_id(&carrier.component_guid),
+        crate::record_ids::neutral_component_occurrence_id(&carrier.occurrence_guid),
+        crate::record_ids::neutral_component_id(&carrier.component_guid),
         cadmpeg_ir::transform::Transform::affine([
             [1.0, 0.0, 0.0, 60.0],
             [0.0, 1.0, 0.0, 0.0],

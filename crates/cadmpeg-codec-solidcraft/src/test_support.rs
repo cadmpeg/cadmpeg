@@ -5,6 +5,10 @@ use cadmpeg_core::json;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
 use serde_json::Value;
 
+pub(crate) fn encoder() -> crate::SolidcraftEncoder {
+    crate::SolidcraftEncoder::with_step_exporter(crate::writer::import::test_step_exporter)
+}
+
 /// The STEP text of the import fixtures.
 pub(crate) const STEP_TEXT: &[u8] =
     b"ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";

@@ -1674,3 +1674,72 @@ fn requested_edge_resolution_preserves_full_resolution_geometry() {
         assert_eq!(empty_refusal.note_count(), 0);
     });
 }
+
+#[test]
+fn cached_edge_resolution_selects_as_a_direct_resolution() {
+    use crate::families::consolidated::records::{
+        resolve_selected_consolidated_edge_blocks, EdgeBlockCache,
+    };
+    let mut bytes = a5_cylinder_bound_edge_stream();
+    bytes.extend(a5_cylinder_bound_edge_stream());
+    let records = crate::wire::records::consolidated_records(&bytes);
+    crate::test_support::with_service_context(|ctx| {
+        let cache = EdgeBlockCache::default();
+        let full = cache
+            .resolve_all(
+                ctx,
+                &bytes,
+                &records,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+            .expect("full resolution");
+        assert_eq!(full.len(), 2);
+        let second = full[1].block.pcurves[0].pos;
+        let include = |block: &crate::families::consolidated::records::ConsolidatedEdgeBlock| {
+            block.pcurves[0].pos == second
+        };
+        let mut cached_refusal = crate::nurbs::LaneRefusals::new();
+        let cached = cache
+            .resolve_selected(ctx, &bytes, &records, include, &mut cached_refusal)
+            .expect("cached selection");
+        let mut direct_refusal = crate::nurbs::LaneRefusals::new();
+        let direct = resolve_selected_consolidated_edge_blocks(
+            ctx,
+            &bytes,
+            &records,
+            include,
+            &mut direct_refusal,
+        )
+        .expect("direct selection");
+        assert_eq!(cached.len(), 1);
+        assert_eq!(cached.len(), direct.len());
+        assert_eq!(
+            cached[0].block.pcurves[0].pos,
+            direct[0].block.pcurves[0].pos
+        );
+        assert_eq!(cached[0].supports, direct[0].supports);
+        assert_eq!(cached[0].shared_loci, direct[0].shared_loci);
+        assert_eq!(cached[0].endpoint_loci, direct[0].endpoint_loci);
+        assert_eq!(cached_refusal.take_notes(), direct_refusal.take_notes());
+
+        let fewer = &records[..records.len() / 2];
+        let other = cache
+            .resolve_selected(
+                ctx,
+                &bytes,
+                fewer,
+                |_| true,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+            .expect("selection over other records");
+        let expected = resolve_selected_consolidated_edge_blocks(
+            ctx,
+            &bytes,
+            fewer,
+            |_| true,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+        .expect("direct selection over other records");
+        assert_eq!(other.len(), expected.len());
+    });
+}

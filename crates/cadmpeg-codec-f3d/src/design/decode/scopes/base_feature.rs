@@ -910,7 +910,7 @@ fn paste_owner_timeline_name(
 /// scope, in ascending object record order.
 pub(super) fn timeline_body_owners<'a>(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     types: impl Iterator<Item = &'a crate::records::entity_header::SegmentType>,
 ) -> HashMap<u32, Vec<TimelineBodyOwner>> {
     let mut owners = HashMap::<u32, Vec<TimelineBodyOwner>>::new();
@@ -939,7 +939,7 @@ pub(super) fn timeline_body_owners<'a>(
 
 fn parse_timeline_body_owner(
     bytes: &[u8],
-    records: &crate::design::decode::sketch::IndexedRecordOffsets,
+    records: &crate::metastream::IndexedRecordOffsets,
     record: u32,
     pastes: bool,
 ) -> Option<(u32, TimelineBodyOwner)> {
@@ -1350,7 +1350,7 @@ pub(crate) fn flagged_base_feature_body_entities(
     bytes: &[u8],
     metadata: &crate::metastream::MetaStream,
 ) -> Result<std::collections::HashSet<u64>, CodecError> {
-    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+    let records = crate::metastream::IndexedRecordOffsets::build(bytes);
     let mut entities = std::collections::HashSet::new();
     for header in super::parameter_scope::parameter_scope_candidate_headers(bytes, &records)? {
         let type_guid = header
@@ -1858,7 +1858,7 @@ fn typed_body_run_entry(bytes: &[u8], cursor: &mut usize) -> Option<DesignBaseFe
     use crate::layout::timeline_owned_base_feature_typed_body_entry as typed_row;
     let at = *cursor;
     let (target, guid) = typed_local_target(bytes, at)?;
-    if !guid.eq_ignore_ascii_case(crate::design::presentation::BODY_PRESENTATION_TYPE_GUID) {
+    if !guid.eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID) {
         return None;
     }
     let end = at.checked_add(typed_row::LEN)?;
@@ -1951,7 +1951,7 @@ fn exact_typed_result_bodies(
     for reference in &references {
         let (repeated, guid) = typed_plain_entry(bytes, &mut cursor)?;
         if repeated.value != reference.value
-            || !guid.eq_ignore_ascii_case(crate::design::presentation::BODY_PRESENTATION_TYPE_GUID)
+            || !guid.eq_ignore_ascii_case(crate::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         {
             return None;
         }

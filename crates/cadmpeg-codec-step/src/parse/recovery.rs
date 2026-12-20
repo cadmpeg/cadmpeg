@@ -5,9 +5,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::{
-    AnchorEntry, BTreeMap, BTreeSet, BoundedExpansions, DecodeContext, ExpansionOmissions,
-    GiveUpCause, GivenUpStatement, ParseDiagnostic, ParseDiagnosticKind, ParseError, Parser, Range,
-    RawRecord, Value,
+    AnchorEntry, BTreeMap, BTreeSet, BoundedExpansions, DataRecords, DecodeContext,
+    ExpansionOmissions, GiveUpCause, GivenUpStatement, ParseDiagnostic, ParseDiagnosticKind,
+    ParseError, Parser, Range, RawRecord, RecordTable, Value,
 };
 
 impl Parser<'_, '_, '_> {
@@ -165,8 +165,7 @@ impl Parser<'_, '_, '_> {
 
     pub(super) fn recover_data_record(
         &mut self,
-        records: &mut BTreeMap<u64, RawRecord>,
-        stated: &mut BTreeSet<u64>,
+        records: &mut DataRecords,
         omitted: &mut Vec<Range<usize>>,
     ) -> Result<(), ParseError> {
         let start = self.current_offset();
@@ -191,14 +190,14 @@ impl Parser<'_, '_, '_> {
                 // statement gives the name up with it, so no later statement
                 // of the name is chosen in its place.
                 if let Some(id) = source_id {
-                    if stated.insert(id) {
+                    if records.state_given_up(id) {
                         self.given_up_names.insert(id, part);
                     }
                 }
                 return Ok(());
             }
         };
-        if !stated.insert(id) {
+        if records.is_stated(id) {
             let span = record.span;
             let message = format!(
                 "repeated instance name #{id}: the first statement stands; the copy at bytes {}..{} is not stated; exact source retained",
@@ -206,7 +205,7 @@ impl Parser<'_, '_, '_> {
             );
             // A copy equal to the statement that stands drops nothing.
             if records
-                .get(&id)
+                .get(id)
                 .is_some_and(|first| first.partials == record.partials)
             {
                 self.diagnostic(
@@ -220,7 +219,7 @@ impl Parser<'_, '_, '_> {
             }
             return Ok(());
         }
-        records.insert(id, record);
+        records.push(id, record);
         Ok(())
     }
 
@@ -233,7 +232,7 @@ impl Parser<'_, '_, '_> {
         mut bounded: BoundedExpansions,
         anchors: &mut Vec<AnchorEntry>,
         anchor_spans: &mut Vec<Range<usize>>,
-        records: &mut BTreeMap<u64, RawRecord>,
+        records: &mut RecordTable,
         omitted: &mut Vec<Range<usize>>,
         omissions: &mut ExpansionOmissions,
     ) {
@@ -262,15 +261,15 @@ impl Parser<'_, '_, '_> {
             }
         }
         for (id, bound) in bounded.records {
-            if let Some(record) = records.remove(&id) {
+            if let Some(span) = records.remove(id) {
                 let part = match self.anchor_part(&bound) {
                     Some(part) => {
-                        self.drop_for_part(part, format!("#{id}"), record.span, omitted);
+                        self.drop_for_part(part, format!("#{id}"), span, omitted);
                         part
                     }
                     None => self.give_up_content(
                         "data_record",
-                        record.span,
+                        span,
                         Cause::Undecoded,
                         format!("instance #{id} omitted: {bound}; exact source retained"),
                     ),
@@ -289,7 +288,7 @@ impl Parser<'_, '_, '_> {
 
     pub(super) fn omit_unresolved_records(
         &mut self,
-        records: &mut BTreeMap<u64, RawRecord>,
+        records: &mut RecordTable,
         external: &BTreeSet<u64>,
         external_values: &BTreeSet<u64>,
         omitted: &mut Vec<Range<usize>>,
@@ -303,7 +302,7 @@ impl Parser<'_, '_, '_> {
         let mut unresolved = Vec::new();
         let mut pending = Vec::new();
         let mut listing = BTreeSet::new();
-        for (&id, record) in records.iter() {
+        for (id, record) in records.iter() {
             let mut missing = None;
             let mut given_up = None;
             let mut listed_given_up = false;
@@ -313,7 +312,7 @@ impl Parser<'_, '_, '_> {
                 &mut |target, value_instance, unordered| {
                     if (value_instance && !external_values.contains(&target))
                         || (!value_instance
-                            && !records.contains_key(&target)
+                            && !records.contains_key(target)
                             && !external.contains(&target))
                     {
                         match self.given_up_names.get(&target) {
@@ -347,21 +346,23 @@ impl Parser<'_, '_, '_> {
             self.propagate_omissions(records, unresolved, pending, &mut listing, omitted)?;
         }
         for id in listing {
-            let Some(mut record) = records.remove(&id) else {
+            let Some(mut record) = records.get(id).cloned() else {
                 continue;
             };
             let mut lost = Vec::new();
             drop_unordered_entries(
                 &mut record,
                 |target| {
-                    if records.contains_key(&target) || external.contains(&target) {
+                    if records.contains_key(target) || external.contains(&target) {
                         return None;
                     }
                     self.given_up_names.get(&target).copied()
                 },
                 &mut lost,
             );
-            records.insert(id, record);
+            if let Some(entry) = records.get_mut(id) {
+                *entry = record;
+            }
             for (part, entry) in lost {
                 if let Some(statement) = self.given_up.get_mut(part) {
                     statement.lost.push((id, entry));
@@ -379,7 +380,7 @@ impl Parser<'_, '_, '_> {
     /// instead.
     fn propagate_omissions(
         &mut self,
-        records: &mut BTreeMap<u64, RawRecord>,
+        records: &mut RecordTable,
         given_up: Vec<(u64, usize)>,
         pending: Vec<(u64, usize)>,
         listing: &mut BTreeSet<u64>,
@@ -389,7 +390,7 @@ impl Parser<'_, '_, '_> {
         // users.
         let mut reverse = BTreeMap::<u64, Vec<(u64, bool)>>::new();
 
-        for (&id, record) in records.iter() {
+        for (id, record) in records.iter() {
             visit_record_references(
                 record,
                 self.budget,
@@ -408,10 +409,10 @@ impl Parser<'_, '_, '_> {
             .collect::<Vec<_>>();
         let mut queued = queue.iter().map(|&(id, ..)| id).collect::<BTreeSet<_>>();
         while let Some((id, part, own)) = queue.pop() {
-            if let Some(record) = records.remove(&id) {
+            if let Some(span) = records.remove(id) {
                 if !own {
                     self.given_up_names.insert(id, part);
-                    self.drop_for_part(part, format!("#{id}"), record.span, omitted);
+                    self.drop_for_part(part, format!("#{id}"), span, omitted);
                 }
             }
             if let Some(users) = reverse.get(&id) {
@@ -420,7 +421,7 @@ impl Parser<'_, '_, '_> {
                         listing.insert(user);
                         continue;
                     }
-                    if queued.insert(user) && records.contains_key(&user) {
+                    if queued.insert(user) && records.contains_key(user) {
                         queue.push((user, part, false));
                     }
                 }

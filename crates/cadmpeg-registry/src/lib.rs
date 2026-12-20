@@ -17,7 +17,7 @@ mod identify;
 mod registry;
 mod scan;
 #[doc(hidden)]
-pub use scan::scan_design;
+pub use scan::{scan_design, scan_design_as};
 mod views;
 
 #[cfg(test)]

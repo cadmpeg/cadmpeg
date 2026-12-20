@@ -165,6 +165,14 @@ impl<'ctx, 'arena> Scratch<'ctx, 'arena> {
         self.admit(self.admission.work(count))
     }
 
+    /// Whether charges of `work` steps in all, made one after another while
+    /// nothing else charges, each succeed.
+    pub(super) fn can_pay(&self, work: usize) -> bool {
+        self.refusal.get().is_none()
+            && self.admission.refusal().is_none()
+            && work <= self.admission.work_allowance()
+    }
+
     pub(super) fn enter(&self) -> Option<EvaluationDepthGuard<'_>> {
         if self.refusal.get().is_some() {
             return None;
@@ -488,7 +496,7 @@ pub fn nurbs_surface_point<'ctx, 'arena: 'ctx>(
     let result = scratch
         .admission
         .independent_cost(super::nurbs_surface_evaluation_cost(surface))
-        .and_then(|()| super::nurbs_surface_local(&scratch, surface, u, v))
+        .and_then(|()| super::surface_local::nurbs_surface_local(&scratch, surface, u, v))
         .map(|local| {
             let [point_x, point_y, point_z] = local.point;
             FinitePoint3::from_coordinates(point_x, point_y, point_z)

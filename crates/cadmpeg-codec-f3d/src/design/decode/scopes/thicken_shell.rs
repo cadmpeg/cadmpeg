@@ -2,7 +2,6 @@
 //! Exact thicken and shell scope frames.
 
 use super::shared_frames::exact_fixed_scalar;
-use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::design::decode::text::fixed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -10,6 +9,7 @@ use crate::layout::shell_compact_slot_scope_prefix as shell_compact;
 use crate::layout::shell_marked_slot_scope_prefix as shell_marked;
 use crate::layout::shell_wall_slot_scope_prefix as shell_slots;
 use crate::layout::thicken_scope_prologue as thicken;
+use crate::metastream::IndexedRecordOffsets;
 use crate::records::feature::direct_face;
 use crate::records::feature::direct_face::DesignDirectFaceOperation;
 use crate::records::feature::direct_face::DesignThickenOperation;
@@ -290,7 +290,7 @@ impl WallSlotPrefix {
                 && at(shell_marked::FEATURE_FORM) == Some(shell_marked::FEATURE_FORM_VALUE)
                 && flag(shell_marked::FLAG)
                 && zero(shell_marked::ZERO_RUN_3, shell_marked::SLOT_MARKER)
-                && at(shell_marked::SLOT_MARKER) == Some(shell_marked::SLOT_MARKER_VALUE)
+                && at(shell_marked::SLOT_MARKER) == Some(1)
         };
         let (admitted, slots) = match self {
             Self::Cornered => (
@@ -303,7 +303,14 @@ impl WallSlotPrefix {
                 zero(shell_compact::ZERO_RUN_10, shell_compact::FLAG) && flag(shell_compact::FLAG),
                 shell_compact::LEN,
             ),
-            Self::Marked => (marked(), shell_marked::MARKED_SLOTS),
+            Self::Marked => (
+                zero(shell_marked::ZERO_RUN_9, shell_marked::FEATURE_FORM)
+                    && at(shell_marked::FEATURE_FORM) == Some(shell_marked::FEATURE_FORM_VALUE)
+                    && flag(shell_marked::FLAG)
+                    && zero(shell_marked::ZERO_RUN_3, shell_marked::SLOT_MARKER)
+                    && flag(shell_marked::SLOT_MARKER),
+                shell_marked::MARKED_SLOTS,
+            ),
             Self::Counted => (
                 marked() && at(shell_marked::MARKED_SLOTS) == Some(0),
                 shell_marked::LEN,
@@ -361,9 +368,10 @@ fn wall_slot_frame(
     let mut auxiliary = Vec::new();
     let group_count_at = match prefix {
         WallSlotPrefix::Cornered => zero_run_end(bytes, cursor, CORNERED_ZERO_RUN)?,
-        WallSlotPrefix::Compact | WallSlotPrefix::Marked => {
-            zero_run_end(bytes, cursor, MARKED_ZERO_RUN)?
-        }
+        WallSlotPrefix::Compact => zero_run_end(bytes, cursor, MARKED_ZERO_RUN)
+            .filter(|&at| View::u32_le_at(bytes, at) == Some(1))
+            .or_else(|| zero_run_end(bytes, cursor, CORNERED_ZERO_RUN))?,
+        WallSlotPrefix::Marked => zero_run_end(bytes, cursor, MARKED_ZERO_RUN)?,
         WallSlotPrefix::Counted => {
             let count_at = zero_run_end(bytes, cursor, COUNTED_ZERO_RUN)?;
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;

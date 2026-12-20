@@ -259,6 +259,60 @@ where
     store_arena(ctx, ir, key, records)
 }
 
+/// Annotate each record with `annotate_each`, then store them as arena `key`
+/// from the canonical text `canonical` writes for each record.
+///
+/// When a record has no such text, the arena is stored through
+/// [`store_arena`], so no record is charged twice.
+pub(super) fn emit_canonical_arena<T, F>(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder,
+    key: CreoArena,
+    records: &[T],
+    canonical: impl Fn(&T) -> Option<crate::legacy::canonical::CanonicalRecord>,
+    mut annotate_each: F,
+) -> Result<(), CodecError>
+where
+    T: Serialize,
+    F: FnMut(&mut AnnotationBuilder, &T) -> Result<(), CodecError>,
+{
+    for record in records {
+        annotate_each(annotations, record)?;
+    }
+    if records.is_empty() {
+        return Ok(());
+    }
+    let Some(texts) = records.iter().map(canonical).collect::<Option<Vec<_>>>() else {
+        return store_arena(ctx, ir, key, records);
+    };
+    let mut stored = Vec::with_capacity(texts.len());
+    for (ordinal, text) in texts.into_iter().enumerate() {
+        let record =
+            cadmpeg_ir::NativeRecord::from_canonical_flat(ctx, &text.id, text.text, text.depth)
+                .map_err(|source| {
+                    if matches!(
+                        source,
+                        cadmpeg_ir::NativeConvertError::Resource(CodecError::ResourceLimit(_))
+                    ) {
+                        return source;
+                    }
+                    cadmpeg_ir::NativeConvertError::Arena {
+                        arena: key.as_str().to_owned(),
+                        source: Box::new(cadmpeg_ir::NativeConvertError::WriteRecord {
+                            ordinal,
+                            source: Box::new(source),
+                        }),
+                    }
+                })?;
+        stored.push(record);
+    }
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("creo"))
+        .set_arena_records(key.as_str(), stored)?;
+    Ok(())
+}
+
 /// Records and provenance fields for one native arena.
 pub(super) struct UniformArena<'a, T> {
     pub key: CreoArena,

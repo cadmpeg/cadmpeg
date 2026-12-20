@@ -59,6 +59,35 @@ fn generated_revolve_with_losses(
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
+    generated_revolve_projection(extent, configure, losses, false)
+}
+
+/// `generated_revolve_with_losses`, also charging the operand refusal of an
+/// unprojected revolve.
+fn generated_revolve_with_refusal(
+    extent: u16,
+    configure: impl FnOnce(
+        &mut PmDcFeature,
+        &mut Vec<PmDcFeatureProperty>,
+        &mut Vec<ReadParameter>,
+        &mut Vec<crate::feature::revolve::Dimension>,
+    ),
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
+    generated_revolve_projection(extent, configure, losses, true)
+}
+
+fn generated_revolve_projection(
+    extent: u16,
+    configure: impl FnOnce(
+        &mut PmDcFeature,
+        &mut Vec<PmDcFeatureProperty>,
+        &mut Vec<ReadParameter>,
+        &mut Vec<crate::feature::revolve::Dimension>,
+    ),
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    charge_refusal: bool,
+) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let raw_sketch = Located::new(
         crate::sketch::PmDcSketchPayload {
             save_version_major: 16,
@@ -312,7 +341,15 @@ fn generated_revolve_with_losses(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let result = crate::feature::project_revolve(&ctx, &feature, &label, &index, losses)?;
+    let Some(result) = crate::feature::project_revolve(&ctx, &feature, &label, &index, losses)
+    else {
+        if charge_refusal {
+            if let Err(reason) = crate::feature::revolve::indexed_operands(&feature, &index) {
+                losses.push(reason.note());
+            }
+        }
+        return None;
+    };
     Some(result.map(|result| {
         (
             index
@@ -723,21 +760,6 @@ fn a_fixed_angle_requires_positive_travel_and_a_proven_direction() {
         })
         .is_none());
     }
-    assert!(generated_revolve_with(1, |_, properties, _, _| {
-        let control = properties
-            .iter_mut()
-            .find(|p| p.identity.record_ordinal == 9)
-            .expect("control");
-        *control = test_property(
-            9,
-            PmDcFeaturePropertyKind::Enumeration {
-                family: PmDcFeatureEnumFamily::Auxiliary,
-                type_value: 3,
-                value: 2,
-            },
-        );
-    })
-    .is_none());
 }
 
 #[test]
@@ -772,8 +794,14 @@ fn a_fixed_angle_of_one_full_turn_needs_no_direction() {
             "control {control}"
         );
     }
-    assert!(with_control(2, std::f64::consts::TAU).is_none());
-    assert!(with_control(1, std::f64::consts::TAU + 1.0).is_none());
+    let (feature, _) = with_control(2, std::f64::consts::TAU)
+        .expect("candidate")
+        .expect("symmetric turn");
+    assert!(
+        matches!(feature, Operation::Revolve { symmetric: true, angle, .. }
+        if angle.get() == std::f64::consts::TAU)
+    );
+    assert!(with_control(3, std::f64::consts::TAU).is_none());
     for angle in [std::f64::consts::TAU - 1.0e-6, std::f64::consts::PI] {
         let (feature, _) = with_control(1, angle)
             .expect("reverse candidate")
@@ -967,7 +995,9 @@ fn an_unprojected_true_slot16_does_not_report_a_projected_control_loss() {
         &mut losses,
     )
     .is_none());
-    assert!(losses.is_empty());
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code.local_code() != "feature.revolve-control-unresolved"));
 }
 
 #[test]
@@ -981,10 +1011,136 @@ fn slot16_requires_a_boolean_record() {
 }
 
 #[test]
-fn reverse_partial_revolves_require_segment_major_16() {
-    for version in [15, 17, 19, 21] {
-        assert!(
-            generated_revolve_with(1, |source, properties, _, _| {
+fn fixed_angle_direction_selects_forward_reverse_symmetric_or_native() {
+    for control in [0, 1, 2, 3] {
+        let mut losses = Vec::new();
+        let candidate = generated_revolve_with_losses(
+            1,
+            |_, properties, _, _| {
+                let record = properties
+                    .iter_mut()
+                    .find(|p| p.identity.record_ordinal == 9)
+                    .expect("control");
+                *record = test_property(
+                    9,
+                    PmDcFeaturePropertyKind::Enumeration {
+                        family: PmDcFeatureEnumFamily::Auxiliary,
+                        type_value: 3,
+                        value: control,
+                    },
+                );
+            },
+            &mut losses,
+        );
+        if control >= 3 {
+            assert!(candidate.is_none());
+            continue;
+        }
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|note| note.code.local_code() != "feature.revolve-direction-assumed")
+                .count(),
+            0
+        );
+        let (operation, _) = candidate.expect("candidate").expect("revolve");
+        let Operation::Revolve {
+            direction,
+            angle,
+            symmetric,
+            ..
+        } = operation
+        else {
+            panic!("revolve")
+        };
+        assert_eq!(angle.get(), 1.25);
+        assert_eq!(symmetric, control == 2);
+        let sign = if control == 1 { -1.0 } else { 1.0 };
+        assert_eq!(direction.get(), Vector3::new(0.0, sign, 0.0));
+    }
+}
+
+#[test]
+fn an_unknown_direction_value_is_charged_by_its_extent() {
+    for (extent, control, code) in [
+        (1, 3, "feature.revolve-direction-native"),
+        (REVOLVE_EXTENT_FULL, 2, "feature.revolve-operands-native"),
+        (REVOLVE_EXTENT_FULL, 3, "feature.revolve-operands-native"),
+    ] {
+        let mut losses = Vec::new();
+        let candidate = generated_revolve_with_refusal(
+            extent,
+            |_, properties, _, _| {
+                let record = properties
+                    .iter_mut()
+                    .find(|p| p.identity.record_ordinal == 9)
+                    .expect("control");
+                *record = test_property(
+                    9,
+                    PmDcFeaturePropertyKind::Enumeration {
+                        family: PmDcFeatureEnumFamily::Auxiliary,
+                        type_value: 3,
+                        value: control,
+                    },
+                );
+            },
+            &mut losses,
+        );
+        assert!(candidate.is_none(), "extent {extent} control {control}");
+        assert_eq!(losses.len(), 1, "extent {extent} control {control}");
+        assert_eq!(
+            losses[0].code.local_code(),
+            code,
+            "extent {extent} control {control}"
+        );
+    }
+}
+
+#[test]
+fn a_reverse_turn_within_the_full_turn_tolerance_keeps_its_axis() {
+    let angle = std::f64::consts::TAU - 1.0e-13;
+    let (feature, _) = generated_revolve_with(1, |_, properties, parameters, _| {
+        cache(
+            &mut parameters[0],
+            Some(ParameterValue::Angle(Angle::new(angle).expect("angle"))),
+        );
+        let record = properties
+            .iter_mut()
+            .find(|p| p.identity.record_ordinal == 9)
+            .expect("control");
+        *record = test_property(
+            9,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Auxiliary,
+                type_value: 3,
+                value: 1,
+            },
+        );
+    })
+    .expect("candidate")
+    .expect("full turn");
+    assert!(
+        matches!(feature, Operation::Revolve { angle, direction, .. }
+        if angle.get() == std::f64::consts::TAU && direction.get() == Vector3::new(0.0, 1.0, 0.0))
+    );
+}
+
+#[test]
+fn an_assumed_direction_reading_is_charged_outside_its_settled_form() {
+    for (version, control, charged) in [
+        (16, 0, false),
+        (16, 1, false),
+        (16, 2, true),
+        (15, 0, false),
+        (15, 1, true),
+        (17, 1, true),
+        (21, 1, true),
+        (21, 2, true),
+    ] {
+        let mut losses = Vec::new();
+        generated_revolve_with_losses(
+            1,
+            |source, properties, _, _| {
                 source.edit(|payload| payload.save_version_major = version);
                 let record = properties
                     .iter_mut()
@@ -995,11 +1151,45 @@ fn reverse_partial_revolves_require_segment_major_16() {
                     PmDcFeaturePropertyKind::Enumeration {
                         family: PmDcFeatureEnumFamily::Auxiliary,
                         type_value: 3,
-                        value: 1,
+                        value: control,
                     },
                 );
-            })
-            .is_none(),
+            },
+            &mut losses,
+        )
+        .expect("candidate")
+        .expect("revolve");
+        let count = losses
+            .iter()
+            .filter(|note| note.code.local_code() == "feature.revolve-direction-assumed")
+            .count();
+        assert_eq!(count, usize::from(charged), "{version} {control}");
+    }
+}
+
+#[test]
+fn a_reverse_partial_revolve_negates_the_axis_in_every_segment_version() {
+    for version in [15, 16, 17, 19, 21] {
+        let (feature, _) = generated_revolve_with(1, |source, properties, _, _| {
+            source.edit(|payload| payload.save_version_major = version);
+            let record = properties
+                .iter_mut()
+                .find(|p| p.identity.record_ordinal == 9)
+                .expect("control");
+            *record = test_property(
+                9,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::Auxiliary,
+                    type_value: 3,
+                    value: 1,
+                },
+            );
+        })
+        .expect("candidate")
+        .expect("reverse revolve");
+        assert!(
+            matches!(feature, Operation::Revolve { direction, .. }
+                if direction.get() == Vector3::new(0.0, -1.0, 0.0)),
             "{version}"
         );
     }

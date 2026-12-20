@@ -794,3 +794,153 @@ fn a_nurbs_pcurve_point_alone_is_the_full_evaluations_point() {
         }
     }
 }
+
+/// The fused point and tangent are those of the separate evaluations under
+/// every admission and work slice, and they charge one evaluation.
+#[test]
+fn a_fused_point_and_tangent_are_the_separate_evaluations() {
+    use crate::eval::admission::EvaluationAdmission;
+    use crate::eval::pcurve_point_and_tangent;
+    use crate::geometry::pcurve::{OffsetPcurve, PcurveNurbs, PlacedPcurve, TrimmedPcurve};
+    use crate::units::FinitePoint2;
+    use cadmpeg_core::decode::WorkBudget;
+
+    let nurbs = |degree, knots: Vec<f64>, points: Vec<Point2>, weights: Option<Vec<f64>>| {
+        PcurveGeometry::Nurbs {
+            nurbs: PcurveNurbs::from_lanes(degree, knots, points, weights, false).unwrap(),
+        }
+    };
+    let half = f64::MAX * 0.5;
+    let bases = [
+        nurbs(
+            3,
+            vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(0.0, 0.0),
+                Point2::new(0.3, 1.0),
+                Point2::new(0.6, -1.0),
+                Point2::new(0.9, 2.0),
+                Point2::new(1.0, 0.0),
+            ],
+            None,
+        ),
+        nurbs(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(1.0, 0.0),
+                Point2::new(1.0, 1.0),
+                Point2::new(0.0, 1.0),
+            ],
+            Some(vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]),
+        ),
+        // Finite points whose derivatives leave the finite range.
+        nurbs(
+            2,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![
+                Point2::new(half, 0.0),
+                Point2::new(-half, half),
+                Point2::new(half, -half),
+            ],
+            None,
+        ),
+        PcurveGeometry::Hyperbola(
+            crate::geometry::pcurve::HyperbolaPcurve::try_new(
+                Point2::new(0.0, 0.0),
+                Point2::new(1.0, 0.0),
+                Point2::new(0.0, 1.0),
+                1.0,
+                f64::MAX,
+            )
+            .unwrap(),
+        ),
+    ];
+    let carriers: Vec<_> = bases
+        .into_iter()
+        .flat_map(|basis| {
+            [
+                basis.clone(),
+                PcurveGeometry::Trimmed(
+                    TrimmedPcurve::try_new([0.0, 1.0], true, Box::new(basis.clone())).unwrap(),
+                ),
+                PcurveGeometry::Transformed(
+                    PlacedPcurve::try_new(
+                        Box::new(basis.clone()),
+                        Transform2::affine([[0.0, -2.0, 10.0], [2.0, 0.0, 20.0]]).unwrap(),
+                    )
+                    .unwrap(),
+                ),
+                PcurveGeometry::Offset(OffsetPcurve::try_new(0.25, Box::new(basis)).unwrap()),
+            ]
+        })
+        .collect();
+    let bits = |result: Result<FinitePoint2, EvaluationFailure<Point2>>| match result {
+        Ok(point) => format!(
+            "ok {:x} {:x}",
+            point.get().u.to_bits(),
+            point.get().v.to_bits()
+        ),
+        Err(EvaluationFailure::NonFinite(point)) => {
+            format!("reached {:x} {:x}", point.u.to_bits(), point.v.to_bits())
+        }
+        Err(failure) => format!("{failure:?}"),
+    };
+    let fused = |admission: EvaluationAdmission<'_, '_>, geometry: &PcurveGeometry, t: f64| {
+        let both = pcurve_point_and_tangent(admission, geometry, t);
+        [bits(both.point), bits(both.tangent)]
+    };
+    let separate = |admission: EvaluationAdmission<'_, '_>, geometry: &PcurveGeometry, t: f64| {
+        [
+            bits(crate::eval::decode::pcurve_uv(admission, geometry, t)),
+            bits(pcurve_tangent(admission, geometry, t)),
+        ]
+    };
+    for geometry in &carriers {
+        for t in [-1.0, 0.0, 1.0e-7, 0.1, 0.5, 0.9, 1.0, 2.0, 1e300, f64::NAN] {
+            let case = format!("{geometry:?} at {t}");
+            assert_eq!(
+                fused(EvaluationAdmission::Standard, geometry, t),
+                separate(EvaluationAdmission::Standard, geometry, t),
+                "{case}"
+            );
+            // An evaluation under a fresh slice of `budget` steps, with the
+            // steps it charged.
+            let sliced =
+                |budget: usize, run: &dyn Fn(EvaluationAdmission<'_, '_>) -> [String; 2]| {
+                    crate::eval::test_support::with_policy(
+                        cadmpeg_core::decode::DecodePolicy::service(),
+                        |ctx| {
+                            let parent = WorkBudget::new(budget);
+                            let answer = EvaluationAdmission::Decode(ctx)
+                                .within_work_slice(&parent, |admission| {
+                                    Ok::<_, EvaluationFailure<()>>(run(admission))
+                                })
+                                .map_err(|failure| format!("{failure:?}"));
+                            (answer, parent.consumed())
+                        },
+                    )
+                };
+            let point_alone = |admission: EvaluationAdmission<'_, '_>| {
+                [
+                    bits(crate::eval::decode::pcurve_uv(admission, geometry, t)),
+                    String::new(),
+                ]
+            };
+            let tangent_alone = |admission: EvaluationAdmission<'_, '_>| {
+                [String::new(), bits(pcurve_tangent(admission, geometry, t))]
+            };
+            let (_, charged) = sliced(1 << 40, &tangent_alone);
+            for budget in (0..=charged + 1).chain([1 << 40]) {
+                let (together, together_charged) =
+                    sliced(budget, &|admission| fused(admission, geometry, t));
+                let (point, _) = sliced(budget, &point_alone);
+                let (tangent, tangent_charged) = sliced(budget, &tangent_alone);
+                let expected =
+                    point.and_then(|[point, _]| tangent.map(|[_, tangent]| [point, tangent]));
+                assert_eq!(together, expected, "{case}, budget {budget}");
+                assert_eq!(together_charged, tangent_charged, "{case}, budget {budget}");
+            }
+        }
+    }
+}

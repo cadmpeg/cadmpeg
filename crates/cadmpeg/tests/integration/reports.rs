@@ -290,6 +290,33 @@ fn inspect_report_writes_summary_to_file() {
 }
 
 #[test]
+fn a_report_file_holds_the_json_that_stdout_prints() {
+    let dir = tempdir().unwrap();
+    let input = fixture(
+        dir.path(),
+        "cube.cadir.json",
+        &unit_cube().expect("unit cube fixture is admitted"),
+    );
+    let report = dir.path().join("diff-report.json");
+    let output = Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args([
+            "diff",
+            input.to_str().unwrap(),
+            input.to_str().unwrap(),
+            "--json",
+            "--report",
+            report.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["command"], "diff");
+    assert_eq!(fs::read(report).unwrap(), output.stdout);
+}
+
+#[test]
 fn validate_report_writes_result_to_file() {
     let dir = tempdir().unwrap();
     let input = fixture(
@@ -390,7 +417,7 @@ fn inspect_classifies_and_reports_an_unsupported_dialect() {
 }
 
 #[test]
-fn reporting_commands_accept_o_for_the_report_and_force_to_replace_it() {
+fn reporting_commands_take_report_for_the_report_file_and_force_to_replace_it() {
     let dir = tempdir().unwrap();
     let input = fixture(
         dir.path(),
@@ -399,19 +426,25 @@ fn reporting_commands_accept_o_for_the_report_and_force_to_replace_it() {
     );
     let report = dir.path().join("report.json");
 
-    for (command, path_flag) in [
-        (vec!["check"], "-o"),
-        (vec!["check"], "--output"),
-        (vec!["diff"], "-o"),
-    ] {
-        fs::write(&report, b"keep").unwrap();
-        let mut arguments = command.clone();
-        arguments.push(input.to_str().unwrap());
-        if command[0] == "diff" {
+    for command in ["check", "diff", "measure", "inspect"] {
+        let mut arguments = vec![command, input.to_str().unwrap()];
+        if command == "diff" {
             arguments.push(input.to_str().unwrap());
         }
-        arguments.extend([path_flag, report.to_str().unwrap()]);
+        let mut with_o = arguments.clone();
+        with_o.extend(["-o", report.to_str().unwrap()]);
+        Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args(&with_o)
+            .assert()
+            .code(2)
+            .stderr(predicate::str::contains("unexpected argument '-o'"));
+        if command == "inspect" {
+            continue;
+        }
 
+        fs::write(&report, b"keep").unwrap();
+        arguments.extend(["--report", report.to_str().unwrap()]);
         Command::cargo_bin("cadmpeg")
             .unwrap()
             .args(&arguments)
@@ -427,7 +460,7 @@ fn reporting_commands_accept_o_for_the_report_and_force_to_replace_it() {
             .assert()
             .success();
         let value: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
-        assert_eq!(value["command"], command[0]);
+        assert_eq!(value["command"], command);
     }
 }
 
@@ -446,7 +479,7 @@ fn validate_agrees_between_its_exit_code_printed_summary_and_report() {
         .args([
             "check",
             input.to_str().unwrap(),
-            "-o",
+            "--report",
             report.to_str().unwrap(),
         ])
         .output()
@@ -589,7 +622,9 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
     let out = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
     let warning = format!(
         "warning: {}: decode sidecar ",
-        cadmpeg_ir::source_fidelity::sidecar_stale_kind()
+        cadmpeg_ir::report::strictness::code_name(
+            &cadmpeg_ir::source_fidelity::sidecar_stale_kind()
+        )
     );
     let check_report = check_report.to_str().unwrap().to_owned();
     let mut silent = Vec::new();
@@ -612,7 +647,7 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
         (
             vec![
                 "repro",
-                "--from",
+                "--report",
                 &check_report,
                 "--finding",
                 "0",
@@ -958,4 +993,74 @@ fn unreadable_and_repeated_records_reach_the_dump_report() {
         let report: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
         assert_eq!(report_codes(&report["decode_report"]), [expected]);
     }
+}
+
+#[test]
+fn reporting_commands_write_a_failed_report_for_an_operational_error() {
+    let dir = tempdir().unwrap();
+    let missing = dir.path().join("missing.cadir.json");
+    let missing = missing.to_str().unwrap();
+    for command in ["check", "measure", "diff"] {
+        let report = dir.path().join(format!("{command}-report.json"));
+        let mut arguments = vec![command, missing];
+        if command == "diff" {
+            arguments.push(missing);
+        }
+        arguments.extend(["--json", "--report", report.to_str().unwrap()]);
+        let output = Command::cargo_bin("cadmpeg")
+            .unwrap()
+            .args(&arguments)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}");
+        let stdout: serde_json::Value = json::from_slice(&output.stdout).unwrap();
+        assert_eq!(stdout["command"], command);
+        assert_eq!(stdout["status"], "failed");
+        assert!(stdout["refusal"].is_null(), "{command}");
+        assert!(
+            stdout["error"]
+                .as_str()
+                .is_some_and(|error| error.contains("missing.cadir.json")),
+            "{command}: {stdout}"
+        );
+        let written: serde_json::Value = json::from_slice(&fs::read(&report).unwrap()).unwrap();
+        assert_eq!(written, stdout, "{command}");
+    }
+}
+
+#[test]
+fn check_summarizes_entity_counts_unless_verbose() {
+    let dir = tempdir().unwrap();
+    let input = fixture(
+        dir.path(),
+        "cube.cadir.json",
+        &cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted"),
+    );
+    let run = |verbose: bool| {
+        let mut command = Command::cargo_bin("cadmpeg").unwrap();
+        command.arg("check").arg(&input);
+        if verbose {
+            command.arg("--verbose");
+        }
+        let output = command.output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let short = run(false);
+    let counts: Vec<&str> = short
+        .lines()
+        .filter(|line| line.starts_with("  ") && !line.starts_with("  ["))
+        .collect();
+    assert_eq!(counts.len(), 1, "{short}");
+    assert!(counts[0].starts_with("  entities: "), "{short}");
+    let verbose = run(true);
+    assert!(!verbose.contains("  entities: "), "{verbose}");
+    assert!(
+        verbose
+            .lines()
+            .filter(|line| line.starts_with("  "))
+            .count()
+            > 1,
+        "{verbose}"
+    );
 }

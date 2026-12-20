@@ -111,5 +111,45 @@ class CitationCheck(unittest.TestCase):
         self.assertIn("f3d.md:1: DR-89 names no item heading", output.getvalue())
 
 
+    def item_file(self, relative: str, heading: str, *fields: str) -> Path:
+        path = self.docs / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = "".join(f"\n**{field}.** A.\n" for field in fields)
+        path.write_text(f"### {heading}\n{body}", encoding="utf-8")
+        return path
+
+    def test_an_item_file_is_a_heading_of_its_document(self) -> None:
+        self.item_file("f3d-open-items/1-records/DR-90.md", "DR-90. New item",
+                       "Question", "Known", "Need")
+        self.write("f3d.md", "# F3D\n\nOpen item DR-90 holds the role.\n")
+        self.assertEqual(self.findings(), [])
+
+    def test_an_item_file_cites_its_own_document_first(self) -> None:
+        cited = self.item_file("sldprt-open-items/1-records/AS-03.md", "AS-03. New item",
+                               "Question", "Known", "Need")
+        cited.write_text(cited.read_text(encoding="utf-8") + "\nSee AS-02 and AS-04.\n",
+                         encoding="utf-8")
+        self.assertEqual(
+            anchors.check_citations([cited]),
+            ["sldprt-open-items/1-records/AS-03.md:9: AS-04 names no item heading "
+             "in sldprt-open-items.md"],
+        )
+
+    def test_an_item_file_gets_the_schema_check_under_its_path(self) -> None:
+        path = self.item_file("sldprt-open-items/1-records/AS-03.md", "AS-03. New item",
+                              "Question", "Known")
+        self.assertEqual(
+            anchors.check(path),
+            ["sldprt-open-items/1-records/AS-03.md:1: AS-03 missing **Need.**"],
+        )
+
+    def test_main_checks_item_files(self) -> None:
+        self.item_file("sldprt-open-items/1-records/AS-03.md", "AS-03. New item", "Question")
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(anchors.main(["check-doc-anchors.py"]), 1)
+        self.assertIn("AS-03.md:1: AS-03 missing **Known.**, **Need.**", output.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Contiguous, nonempty state-journal groups.
 
-use super::nonempty::NonEmpty;
 use super::state_journal::JournalRow;
+use cadmpeg_core::nonempty::NonEmpty;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Header {

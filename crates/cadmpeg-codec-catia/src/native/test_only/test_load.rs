@@ -109,6 +109,7 @@ impl CatiaNative {
             &ctx,
             bytes,
             &sources,
+            &crate::families::consolidated::records::EdgeBlockCache::default(),
             &mut crate::nurbs::LaneRefusals::new(),
         )
         .expect("decode the records")

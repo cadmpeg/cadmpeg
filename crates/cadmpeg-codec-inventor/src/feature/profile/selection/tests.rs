@@ -62,6 +62,58 @@ fn complete_open_path_retains_its_endpoints_with_reversed_edge_carriers() {
     assert!(path_endpoints(&[edge(0.0, 1.0), edge(1.0, 0.0)]).is_none());
 }
 
+fn straight(start: [f64; 3], end: [f64; 3]) -> ProfileEdge {
+    ProfileEdge {
+        name: None,
+        start: Point3::new(start[0], start[1], start[2]),
+        end: Point3::new(end[0], end[1], end[2]),
+        middle: Some(Point3::new(
+            f64::midpoint(start[0], end[0]),
+            f64::midpoint(start[1], end[1]),
+            f64::midpoint(start[2], end[2]),
+        )),
+        spline: None,
+    }
+}
+
+#[test]
+fn straight_wire_edges_run_from_the_first_end_of_the_path() {
+    let edges = [
+        straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+        straight([4.0, 6.0, 0.0], [4.0, 0.0, 0.0]),
+    ];
+    let first = Point3::new(0.0, 0.0, 0.0);
+    let wire = straight_wire_edges(&edges, &[9, 4], first).expect("straight wire");
+    assert_eq!(wire.len(), 2);
+    assert_eq!(wire[0].name, 9);
+    assert_eq!(wire[1].name, 4);
+    let second = &wire[1].geometry;
+    assert_eq!(*second.start.as_raw(), Point3::new(4.0, 0.0, 0.0));
+    assert_eq!(*second.end.as_raw(), Point3::new(4.0, 6.0, 0.0));
+    assert_eq!(*second.interior.as_raw(), Point3::new(4.0, 3.0, 0.0));
+    assert_eq!(*second.tangent.as_raw(), Vector3::new(0.0, 1.0, 0.0));
+    // The first edge must touch the stated first end.
+    assert!(straight_wire_edges(&edges, &[9, 4], Point3::new(4.0, 6.0, 0.0)).is_none());
+}
+
+#[test]
+fn straight_wire_edges_refuse_an_edge_that_is_not_proved_straight() {
+    let first = Point3::new(0.0, 0.0, 0.0);
+    let mut curved = straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+    curved.middle = Some(Point3::new(2.0, 1.0, 0.0));
+    assert!(straight_wire_edges(&[curved], &[1], first).is_none());
+    let mut unsampled = straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]);
+    unsampled.middle = None;
+    assert!(straight_wire_edges(&[unsampled], &[1], first).is_none());
+    let closed = straight([0.0, 0.0, 0.0], [0.0, 0.0, 0.0]);
+    assert!(straight_wire_edges(&[closed], &[1], first).is_none());
+    let apart = [
+        straight([0.0, 0.0, 0.0], [4.0, 0.0, 0.0]),
+        straight([5.0, 0.0, 0.0], [9.0, 0.0, 0.0]),
+    ];
+    assert!(straight_wire_edges(&apart, &[1, 2], first).is_none());
+}
+
 #[test]
 fn spatial_corner_path_retains_its_connected_endpoints() {
     let start = Point3::new(0.0, 0.0, 0.0);
@@ -297,7 +349,7 @@ mod selected_path {
     fn selected(path: &SelectedPath) -> Option<&[SketchEntityId]> {
         match &path.reference {
             PathRead::Curves { curves, .. } => Some(curves.as_slice()),
-            PathRead::Native(_) => None,
+            PathRead::Native(_) | PathRead::Wire { .. } => None,
         }
     }
 
@@ -494,6 +546,103 @@ mod selected_path {
         assert_eq!(face_loop(&[2, 3]), None);
         // Names of another naming type are not the numbering of the link.
         assert_eq!(numbered(&[1, 2, 3], naming + 1), None);
+    }
+
+    #[test]
+    fn named_wire_curves_resolve_whole_curves_and_deduplicate_full_circles() {
+        let id = SketchId::mint("test:design:sketch#split").expect("id");
+        let sketch = plane_sketch(&id);
+        let top = line_entity(&id, "top", Point2::new(0.0, 0.0), Point2::new(20.0, 0.0));
+        let side = line_entity(&id, "side", Point2::new(20.0, 0.0), Point2::new(20.0, 10.0));
+        let partial = line_entity(
+            &id,
+            "partial",
+            Point2::new(20.0, 10.0),
+            Point2::new(0.0, 10.0),
+        );
+        let circle = ReadEntity {
+            id: SketchEntityId::mint("test:design:sketch-entity#circle").expect("id"),
+            sketch: id.clone(),
+            curve: ReadCurve::geometric(PlanarCurve::Circle {
+                center: FinitePoint2::new(Point2::new(10.0, 5.0)).expect("center"),
+                radius: cadmpeg_ir::scalar::PositiveLength::new(3.0).expect("radius"),
+            }),
+            construction: false,
+            native_ref: None,
+            endpoint_refs: Vec::new(),
+        };
+        let entities = vec![top, side, partial, circle];
+        let body = ProfileBody {
+            segment_token: cadmpeg_ir::identity_key!("segment"),
+            record_ordinal: BODY_ORDINAL,
+            wires: vec![ProfileWire {
+                key: u64::from(WIRE_KEY),
+                edges: vec![
+                    edge(Some(5), (0.0, 0.0), (20.0, 0.0)),
+                    edge(Some(6), (20.0, 0.0), (20.0, 10.0)),
+                ],
+            }],
+        };
+        let links = [link()];
+        let bodies = [body];
+        let mut index = ProfileIndex::new(&bodies, &links, &[], &[], &entities);
+        index.curves.insert(
+            (TOKEN, SKETCH_ORDINAL, 5),
+            Some(entities[0].id.as_str().to_owned()),
+        );
+        index.curves.insert(
+            (TOKEN, SKETCH_ORDINAL, 6),
+            Some(entities[1].id.as_str().to_owned()),
+        );
+        index.curves.insert(
+            (TOKEN, SKETCH_ORDINAL, 7),
+            Some(entities[2].id.as_str().to_owned()),
+        );
+        index.curves.insert(
+            (TOKEN, SKETCH_ORDINAL, 8),
+            Some(entities[3].id.as_str().to_owned()),
+        );
+        assert_eq!(
+            index.named_wire_curves(TOKEN, SKETCH_ORDINAL, &sketch, &[LINK_ORDINAL]),
+            Some(vec![entities[0].id.clone(), entities[1].id.clone()])
+        );
+
+        // Partial edges are refused.
+        let mut partial_body = ProfileBody {
+            segment_token: cadmpeg_ir::identity_key!("segment"),
+            record_ordinal: BODY_ORDINAL,
+            wires: vec![ProfileWire {
+                key: u64::from(WIRE_KEY),
+                edges: vec![edge(Some(7), (20.0, 10.0), (10.0, 10.0))],
+            }],
+        };
+        let partial_bodies = [partial_body.clone()];
+        let mut partial_index = ProfileIndex::new(&partial_bodies, &links, &[], &[], &entities);
+        partial_index.curves = index.curves.clone();
+        assert!(partial_index
+            .named_wire_curves(TOKEN, SKETCH_ORDINAL, &sketch, &[LINK_ORDINAL])
+            .is_none());
+
+        // Full circles split across two edges deduplicate to one entity id.
+        partial_body.wires[0].edges = vec![
+            edge(Some(8), (13.0, 5.0), (7.0, 5.0)),
+            edge(Some(8), (7.0, 5.0), (13.0, 5.0)),
+        ];
+        let circle_bodies = [partial_body];
+        let mut circle_index = ProfileIndex::new(&circle_bodies, &links, &[], &[], &entities);
+        circle_index.curves = index.curves.clone();
+        assert_eq!(
+            circle_index.named_wire_curves(TOKEN, SKETCH_ORDINAL, &sketch, &[LINK_ORDINAL]),
+            Some(vec![entities[3].id.clone()])
+        );
+
+        // Incomplete sketches and construction curves are refused.
+        circle_index
+            .incomplete_sketches
+            .insert((TOKEN, SKETCH_ORDINAL), Vec::new());
+        assert!(circle_index
+            .named_wire_curves(TOKEN, SKETCH_ORDINAL, &sketch, &[LINK_ORDINAL])
+            .is_none());
     }
 }
 

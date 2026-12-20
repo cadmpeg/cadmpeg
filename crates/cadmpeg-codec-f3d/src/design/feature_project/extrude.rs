@@ -51,7 +51,7 @@ pub(crate) fn extrude_profile(
                     && placement.entity_id == profile.entity_id
             }) {
                 Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
-                    crate::ids::neutral_sketch_id(placement),
+                    crate::record_ids::neutral_sketch_id(placement),
                 )),
                 None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
             }
@@ -78,7 +78,7 @@ pub(crate) fn extrude_profile(
                             && placement.entity_id == profile.entity_id
                     }) {
                         Some(placement) => ProfileRef::Planar(PlanarProfileRef::Sketch(
-                            crate::ids::neutral_sketch_id(placement),
+                            crate::record_ids::neutral_sketch_id(placement),
                         )),
                         None => ProfileRef::Planar(PlanarProfileRef::Native(scope.id.clone())),
                     }

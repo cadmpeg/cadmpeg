@@ -176,6 +176,31 @@ fn an_edge_with_no_vertex_on_a_circle_admits_its_stated_range_only_where_it_clos
 }
 
 #[test]
+fn a_vertex_near_a_knot_inverts_to_its_foot_point() {
+    let mut builder = Builder::new();
+    let start = builder.vertex([0.995, 0.0, 0.0]);
+    let end = builder.vertex([2.0, 0.0, 0.0]);
+    let polyline = builder.open_polyline(
+        &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+        &start,
+        &end,
+    );
+    let mut ir = builder.finish(BodyKind::Wire);
+    let edge = ir
+        .geometry
+        .edges
+        .iter_mut()
+        .find(|edge| edge.id == polyline)
+        .unwrap();
+    edge.tolerance = cadmpeg_ir::scalar::PositiveLength::new(0.01);
+    let [(interval, length)] = edges(&ir).try_into().ok().unwrap();
+    let [t0, t1] = interval.unwrap();
+    assert!((t0 - 0.995).abs() < 1.0e-12, "{t0}");
+    assert!((t1 - 2.0).abs() < 1.0e-12, "{t1}");
+    assert!((length.unwrap().0 - 1.005).abs() < 1.0e-9);
+}
+
+#[test]
 fn an_ellipse_quarter_integrates_to_its_series_length() {
     let mut builder = Builder::new();
     let start = builder.vertex([3.0, 0.0, 0.0]);

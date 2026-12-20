@@ -19,24 +19,26 @@ use cadmpeg_ir::design::expr::{Expression, MulOp, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::{
     ContainerId, FeatureId, ParameterId, SheetMetalRuleId, SketchConstraintId, SketchEntityId,
-    SketchId,
+    SketchId, SpatialSketchEntityId, SpatialSketchId,
 };
 use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
-    BlendControls, Bore, Fillet, FilletSection, FilletSet, FilletSize, Hole, HolePositions,
-    HoleShape,
+    Along, BlendControls, Bore, Chamfer, ChamferSet, ChamferSize, Fillet, FilletSection, FilletSet,
+    FilletSize, Hole, HoleHead, HolePositions, HoleShape, StationAt, Stations, ValueStation,
 };
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sheet_metal::{BendAllowance, BendSpec, Relief, SheetMetalRule};
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, Sketch,
-    SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    BoundedCurve, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
+    PlanarCurve, Sketch, SketchConstraint, SketchEntity, SketchPlane, SketchRelation, SketchSolve,
+    Spatial, SpatialCurve, SpatialSketch,
 };
 use cadmpeg_ir::design::ops::swept::{
     Extrude, ExtrudeDirection, ExtrudeOrigin, Loft, LoftShape, Revolve, Section, SectionForm,
+    SpineLimits, Sweep, SweepControls, SweepSection,
 };
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SolidOutput};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, NativeOption, NativeOptions, SolidOutput};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -48,10 +50,17 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
+use cadmpeg_ir::scalar::{
+    Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, PositiveLength,
+};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
+
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::InlineCurve;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::autograph::Autograph;
 use crate::history::{
@@ -112,6 +121,7 @@ fn picked(target: PickTarget) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -201,6 +211,13 @@ impl Projection<'_> {
         (!picks.is_empty()).then_some(picks)
     }
 
+    fn fillet_start(&self, signatures: &[String]) -> Option<Picked> {
+        let [signature] = signatures else {
+            return None;
+        };
+        self.selections.as_ref()?.fillet_start(signature)
+    }
+
     /// The selection of the face `signature` for a sketch with `frame`: the
     /// face of the body where it resolves, else the signature as text.
     fn face_selection<O: MemberOrder>(
@@ -260,6 +277,7 @@ impl Projection<'_> {
             Support::Face(signature) => self.face_selection(signature, &sketch.frame)?,
         };
         Ok(Sketch {
+            loops: Vec::new(),
             id: id.clone(),
             owner: owner.clone(),
             name: None,
@@ -268,6 +286,7 @@ impl Projection<'_> {
                 resolved: Some(frame_value(&sketch.frame)?),
                 ..empty_construction()
             })),
+            origin: None,
             solve: SketchSolve {
                 state: None,
                 status: EvaluationStatus::Current,
@@ -306,6 +325,24 @@ impl Projection<'_> {
                     radius: PositiveLength::new(radius)
                         .ok_or_else(|| invalid("a circle radius is not positive"))?,
                 },
+                Curve::Arc {
+                    center,
+                    radius,
+                    start,
+                    end,
+                } => {
+                    let angle = |at: [f64; 2]| {
+                        Angle::new((at[1] - center[1]).portable_atan2(at[0] - center[0]))
+                            .ok_or_else(|| invalid("an arc angle is not finite"))
+                    };
+                    PlanarCurve::Arc {
+                        center: point2(center)?,
+                        radius: PositiveLength::new(radius)
+                            .ok_or_else(|| invalid("an arc radius is not positive"))?,
+                        start: angle(start)?,
+                        end: angle(end)?,
+                    }
+                }
             };
             entities.push(entity(
                 primitive.record,
@@ -334,6 +371,24 @@ impl Projection<'_> {
         let mut constraints = Vec::new();
         for constraint in &sketch.constraints {
             let (record, relation) = match *constraint {
+                Constraint::Distance {
+                    record,
+                    a,
+                    b,
+                    value,
+                } => (
+                    record,
+                    SketchRelation::Distance {
+                        a: Operand::Entity(mint("sketch-entity", a)?),
+                        b: Operand::Entity(mint("sketch-entity", b)?),
+                        along: Some(DistanceAxis::Aligned),
+                        doubled: None,
+                        value: Dimension::Literal(
+                            Length::new(value)
+                                .ok_or_else(|| invalid("a sketch distance is not finite"))?,
+                        ),
+                    },
+                ),
                 Constraint::Coincident { record, a, b } => (
                     record,
                     SketchRelation::Coincident {
@@ -371,9 +426,32 @@ impl Projection<'_> {
         at: usize,
         feature: &HistoryFeature,
     ) -> Result<FeatureOperation, CodecError> {
+        // A state that does not read may have made a body, so only a feature
+        // whose earlier states all read can be a new body.
+        let all_read = self.history.first_unread.is_none_or(|first| first > at);
+        let new_body = all_read && initial_solid(&self.history.features[..at]);
         let output = || SolidOutput {
-            body: None,
-            boolean: None,
+            body: self
+                .history
+                .solid_outputs
+                .contains(&feature.record)
+                .then_some(BodyForm::Solid),
+            boolean: new_body.then_some(Boolean::NewBody),
+        };
+        let solid_output = |cut: Option<bool>| SolidOutput {
+            boolean: match cut {
+                Some(true) if all_read => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Cut,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                Some(false) if new_body => Some(Boolean::NewBody),
+                Some(false) if all_read => Some(Boolean::Apply {
+                    op: cadmpeg_ir::design::options::BooleanOp::Join,
+                    targets: Some(cadmpeg_ir::design::options::Targets::All),
+                }),
+                _ => None,
+            },
+            ..output()
         };
         Ok(match &feature.operation {
             Operation::Origin(position) => {
@@ -410,6 +488,12 @@ impl Projection<'_> {
                 resolved: Some(plane_value(frame)?),
                 ..empty_construction()
             })),
+            Operation::SpatialSketch(sketch) => {
+                FeatureOperation::SpatialSketch(mint::<SpatialSketchId>(
+                    "spatial-sketch",
+                    sketch.record,
+                )?)
+            }
             Operation::Sketch(_) => FeatureOperation::Sketch(
                 self.sketches
                     .get(&at)
@@ -417,6 +501,7 @@ impl Projection<'_> {
                     .ok_or_else(|| invalid("a sketch state has no sketch identity"))?,
             ),
             Operation::Extrude {
+                cut,
                 sketch,
                 end,
                 reversed,
@@ -435,7 +520,11 @@ impl Projection<'_> {
                 fit: None,
                 outside: None,
                 sheet_cut: None,
-                output: output(),
+                output: if cut.is_some() {
+                    solid_output(*cut)
+                } else {
+                    output()
+                },
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
@@ -477,6 +566,7 @@ impl Projection<'_> {
             }
             Operation::Fillet {
                 radius,
+                end_radius,
                 edge_signatures,
             } => FeatureOperation::Fillet(Box::new(Fillet {
                 sets: vec![FilletSet::Edges {
@@ -491,7 +581,32 @@ impl Projection<'_> {
                         }
                     },
                     section: FilletSection {
-                        size: Some(FilletSize::Radius(self.dimension(*radius))),
+                        size: Some(match end_radius {
+                            None => FilletSize::Radius(self.dimension(*radius)),
+                            Some(end) => FilletSize::Variable(Stations {
+                                points: [(0.0, *radius), (1.0, *end)]
+                                    .into_iter()
+                                    .map(|(at, parameter)| {
+                                        Ok(ValueStation {
+                                            at: StationAt::Parameter {
+                                                along: Along::Chain {},
+                                                fraction: Some(Dimension::Literal(
+                                                    Fraction::new(at).ok_or_else(|| {
+                                                        invalid("a station lies outside the chain")
+                                                    })?,
+                                                )),
+                                            },
+                                            value: Some(self.dimension(parameter)),
+                                        })
+                                    })
+                                    .collect::<Result<_, CodecError>>()?,
+                                law: None,
+                                chain_start: self
+                                    .fillet_start(edge_signatures)
+                                    .map(|pick| picks_of(vec![pick], Vec::new()))
+                                    .transpose()?,
+                            }),
+                        }),
                         profile: None,
                         weight: None,
                     },
@@ -511,9 +626,64 @@ impl Projection<'_> {
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             })),
+            Operation::Chamfer {
+                first,
+                second,
+                angle,
+                edge_signatures,
+                attributes,
+            } => {
+                let native = edge_signatures
+                    .iter()
+                    .map(|text| signature_text(text))
+                    .collect();
+                let edges = match self.edge_picks(edge_signatures) {
+                    Some(picks) => picks_of(picks, native)?,
+                    None => unread(native)?,
+                };
+                let size = match (second, angle) {
+                    (_, Some(angle)) => ChamferSize::DistanceAngle {
+                        distance: Some(self.dimension(*first)),
+                        angle: Some(self.dimension(*angle)),
+                    },
+                    (Some(second), None) => ChamferSize::Distances {
+                        first: Some(self.dimension(*first)),
+                        second: Some(self.dimension(*second)),
+                    },
+                    (None, None) => ChamferSize::Distance(self.dimension(*first)),
+                };
+                FeatureOperation::Chamfer(Box::new(Chamfer {
+                    sets: vec![ChamferSet {
+                        edges,
+                        size: Some(size),
+                        reference: None,
+                        flip: None,
+                        measure: None,
+                    }],
+                    controls: BlendControls {
+                        corner_style: None,
+                        corners: Vec::new(),
+                        limits: Vec::new(),
+                        keep: None,
+                        transitions: Vec::new(),
+                        overflow: None,
+                        keep_features: None,
+                        round_corners: None,
+                    },
+                    native_options: BTreeMap::from([(
+                        cadmpeg_ir::codec_name!("alibre:step-data-attributes"),
+                        NativeOption::Text(Dimension::Literal(
+                            NonBlankString::new(format!("{attributes:?}"))
+                                .ok_or_else(|| invalid("chamfer attributes are empty"))?,
+                        )),
+                    )]),
+                    source_settings: BTreeMap::new(),
+                }))
+            }
             Operation::Hole {
                 sketch,
                 diameter,
+                head,
                 end,
             } => {
                 let Operation::Sketch(hole_sketch) = &self.history.features[*sketch].operation
@@ -551,7 +721,10 @@ impl Projection<'_> {
                     direction: None,
                     shape: HoleShape::Bore(Bore {
                         diameter: Some(self.dimension(*diameter)),
-                        head: None,
+                        head: head.map(|(diameter, depth)| HoleHead::Counterbore {
+                            diameter: Some(self.dimension(diameter)),
+                            depth: Some(self.dimension(depth)),
+                        }),
                         taper: None,
                         bottom: None,
                         near_chamfer: None,
@@ -600,6 +773,58 @@ impl Projection<'_> {
                     smoothing: None,
                     section_law: None,
                 },
+                output: SolidOutput {
+                    body: Some(BodyForm::Solid),
+                    ..output()
+                },
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            })),
+            Operation::Sweep { profile, path } => FeatureOperation::Sweep(Box::new(Sweep {
+                section: SweepSection::Profile(self.sketch_pick(*profile)?),
+                path: named(
+                    path.iter()
+                        .map(|sketch| match &self.history.features[*sketch].operation {
+                            Operation::SpatialSketch(spatial) => spatial
+                                .entities
+                                .iter()
+                                .filter(|(_, curve)| {
+                                    matches!(curve, crate::history::SpatialCurve::Line { .. })
+                                })
+                                .map(|(record, _)| {
+                                    Ok(PickTarget::SpatialSketchEntity(mint(
+                                        "spatial-sketch-entity",
+                                        record,
+                                    )?))
+                                })
+                                .collect::<Result<Vec<_>, CodecError>>(),
+                            _ => self
+                                .sketches
+                                .get(sketch)
+                                .cloned()
+                                .map(|id| vec![PickTarget::Sketch(id)])
+                                .ok_or_else(|| {
+                                    invalid("an operation names a state that holds no sketch")
+                                }),
+                        })
+                        .collect::<Result<Vec<_>, CodecError>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect(),
+                )?,
+                controls: SweepControls {
+                    orientation: None,
+                    twist: None,
+                    scaling: None,
+                },
+                guides: Vec::new(),
+                extent: None,
+                placement: None,
+                limits: SpineLimits {
+                    start: None,
+                    end: None,
+                },
+                transition: None,
                 output: output(),
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
@@ -607,6 +832,7 @@ impl Projection<'_> {
             Operation::Unmapped(name) => FeatureOperation::Native {
                 kind: CodecName::new(&cadmpeg_ir::codec_id!("alibre"), &name.to_ascii_lowercase())
                     .ok_or_else(|| invalid("an operation record has no name"))?,
+                marker: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
             },
@@ -837,7 +1063,7 @@ impl Projection<'_> {
             .position(|feature| uses(&feature.operation, at))
             .map(|feature| ParameterOwner::Feature(self.features[feature].clone()));
         let diameter = self.history.features.iter().any(|feature| {
-            matches!(feature.operation, Operation::Hole { diameter, .. } if diameter == at)
+            matches!(feature.operation, Operation::Hole { diameter, head, .. } if diameter == at || head.is_some_and(|(diameter, _)| diameter == at))
         });
         let mut source_settings = NativeOptions::new();
         if let Some(guid) = parameter.guid.as_deref().and_then(NonBlankString::new) {
@@ -870,16 +1096,44 @@ impl Projection<'_> {
     }
 }
 
+fn initial_solid(features: &[HistoryFeature]) -> bool {
+    features.iter().all(|feature| {
+        matches!(
+            feature.operation,
+            Operation::Origin(_)
+                | Operation::Axis { .. }
+                | Operation::Plane { .. }
+                | Operation::OffsetPlane { .. }
+                | Operation::Sketch(_)
+        )
+    })
+}
+
 fn uses(operation: &Operation, parameter: usize) -> bool {
     let end = |end: &End| matches!(end, End::Blind(at) if *at == parameter);
     match operation {
         Operation::OffsetPlane { offset, .. } => *offset == parameter,
         Operation::Extrude { end: e, .. } => end(e),
         Operation::Revolve { angle, .. } => *angle == parameter,
-        Operation::Fillet { radius, .. } => *radius == parameter,
+        Operation::Fillet {
+            radius, end_radius, ..
+        } => *radius == parameter || *end_radius == Some(parameter),
+        Operation::Chamfer {
+            first,
+            second,
+            angle,
+            ..
+        } => *first == parameter || *second == Some(parameter) || *angle == Some(parameter),
         Operation::Hole {
-            diameter, end: e, ..
-        } => *diameter == parameter || end(e),
+            diameter,
+            head,
+            end: e,
+            ..
+        } => {
+            *diameter == parameter
+                || head.is_some_and(|(diameter, depth)| diameter == parameter || depth == parameter)
+                || end(e)
+        }
         _ => false,
     }
 }
@@ -930,17 +1184,12 @@ pub(crate) fn project(
             }
         }
     }
-    if history
-        .features
-        .iter()
-        .any(|feature| matches!(feature.operation, Operation::Extrude { .. }))
-    {
-        notes.push(AlibreLossCode::HistoryDirectionFlagAssumed.note(
-            "the logical of a blind end condition is read as the reversal of the sketch normal",
-        ));
-    }
     notes.push(AlibreLossCode::HistoryPresentationUnmapped.note(
-        "document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        if history.length_unit.is_some() {
+            "document profile settings other than the primary length unit, measurement format controls, font, hatch, configuration, and version records are not mapped"
+        } else {
+            "document profile, measurement format, font, hatch, configuration, and version records are not mapped"
+        },
     ));
     let mut projection = Projection {
         history,
@@ -979,6 +1228,9 @@ pub(crate) fn project(
             }
             Operation::Fillet {
                 edge_signatures, ..
+            }
+            | Operation::Chamfer {
+                edge_signatures, ..
             } if projection.edge_picks(edge_signatures).is_none() => {
                 notes.push(AlibreLossCode::HistoryEdgeSelectionUnresolved.note(format!(
                     "state {} selects its edges by topology signature, which names no edge between two faces of the body",
@@ -987,6 +1239,27 @@ pub(crate) fn project(
             }
             _ => {}
         }
+    }
+    let variable = history
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.operation,
+                Operation::Fillet {
+                    end_radius: Some(_),
+                    edge_signatures,
+                    ..
+                } if projection.fillet_start(edge_signatures).is_none()
+            )
+        })
+        .map(|feature| feature.name.as_str())
+        .collect::<Vec<_>>();
+    if !variable.is_empty() {
+        notes.push(AlibreLossCode::HistoryVariableFilletDirectionAssumed.note(format!(
+            "variable fillet(s) {} take the radius at attribute 3 at the start of the edge chain, in the stored direction of the first picked edge, which no record checks against the sketch plane",
+            variable.join(", ")
+        )));
     }
     for parameter in &history.parameters {
         projection
@@ -1006,10 +1279,71 @@ pub(crate) fn project(
     )?;
     let mut features = Vec::new();
     let mut sketches = Vec::new();
+    let mut spatial_sketches = Vec::new();
+    let mut spatial_entities = Vec::new();
     let mut sketch_entities = Vec::new();
     let mut sketch_constraints = Vec::new();
     let mut parameters = Vec::new();
     for (at, feature) in history.features.iter().enumerate() {
+        if let Operation::SpatialSketch(sketch) = &feature.operation {
+            let id = mint::<SpatialSketchId>("spatial-sketch", sketch.record)?;
+            let source_name = match NonBlankString::new(sketch.name.clone()) {
+                Some(name) => NativeOption::Text(Dimension::Literal(name)),
+                None => NativeOption::Blank(
+                    cadmpeg_ir::design::options::BlankText::new(sketch.name.clone())
+                        .ok_or_else(|| invalid("a spatial sketch name has invalid text"))?,
+                ),
+            };
+            spatial_sketches.push(SpatialSketch {
+                id: id.clone(),
+                owner: projection.features[at].clone(),
+                name: None,
+                solve: SketchSolve {
+                    state: None,
+                    status: EvaluationStatus::Current,
+                },
+                native_options: BTreeMap::from([(
+                    cadmpeg_ir::codec_name!("alibre:sketch-name"),
+                    source_name,
+                )]),
+                source_settings: BTreeMap::new(),
+                native_ref: None,
+            });
+            ctx.charge_entities(
+                cadmpeg_core::decode::u64_from_index(sketch.entities.len() + 1),
+                "project Alibre spatial sketch records",
+            )?;
+            for (record, curve) in &sketch.entities {
+                let curve = match curve {
+                    crate::history::SpatialCurve::Point(at) => SpatialCurve::Point(point3(*at)?),
+                    crate::history::SpatialCurve::Line { start, end } => {
+                        let along =
+                            Vector3::new(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+                        let range = IncreasingParameterInterval::new([0.0, along.norm()])
+                            .ok_or_else(|| invalid("a spatial sketch line has no length"))?;
+                        SpatialCurve::Bounded(BoundedCurve {
+                            carrier: InlineCurve::Line(LineCurve::new(
+                                point3(*start)?,
+                                unit3([along.x, along.y, along.z])?,
+                            )),
+                            range: Some(range),
+                        })
+                    }
+                };
+                spatial_entities.push(SketchEntity::<Spatial> {
+                    id: mint::<SpatialSketchEntityId>("spatial-sketch-entity", record)?,
+                    sketch: id.clone(),
+                    definition: EntityDefinition::Free(curve),
+                    roles: Vec::new(),
+                    construction: None,
+                    centerline: None,
+                    native: None,
+                    native_options: BTreeMap::new(),
+                    source_settings: BTreeMap::new(),
+                    native_ref: None,
+                });
+            }
+        }
         if let Operation::Sketch(sketch) = &feature.operation {
             let id = &projection.sketches[&at];
             sketches.push(projection.sketch(sketch, id, &projection.features[at])?);
@@ -1068,7 +1402,24 @@ pub(crate) fn project(
         .filter(|candidate| candidate.id == *definition)
         .flat_map(|candidate| candidate.bodies.iter().cloned())
         .collect();
+    if let Some(length) = history.length_unit {
+        if let Some(product) = ir
+            .model
+            .product_definitions
+            .iter_mut()
+            .find(|p| p.id == *definition)
+        {
+            product.units = Some(cadmpeg_ir::design::units::UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            });
+        }
+    }
     losses.append(&mut notes);
+    ir.design.spatial_sketches.extend(spatial_sketches);
+    ir.design.spatial_sketch_entities.extend(spatial_entities);
     ir.design.sketches.extend(sketches);
     ir.design.sketch_entities.extend(sketch_entities);
     ir.design.sketch_constraints.extend(sketch_constraints);

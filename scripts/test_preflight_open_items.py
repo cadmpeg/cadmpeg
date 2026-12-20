@@ -22,6 +22,8 @@ SPEC.loader.exec_module(harness)
 check = harness.load("preflight_open_items")
 
 PATH = "docs/formats/f3d-open-items.md"
+ITEM = "docs/formats/f3d-open-items/1-records/DR-90.md"
+OTHER = "docs/formats/f3d-open-items/2-scopes/DR-90.md"
 
 
 def document(*entries: str) -> str:
@@ -29,6 +31,10 @@ def document(*entries: str) -> str:
     for entry in entries:
         text += f"### {entry}\n\n**Question.** Why?\n\n"
     return text
+
+
+def item(entry: str) -> str:
+    return f"### {entry}\n\n**Question.** Why?\n"
 
 
 class OpenItemsCheck(harness.FixtureCase):
@@ -85,6 +91,27 @@ class OpenItemsCheck(harness.FixtureCase):
         self.assertIn("DR-90 appears 2 times; next free is DR-91", findings[0])
 
 
+    def test_new_item_file_with_a_free_id_passes(self) -> None:
+        self.repo.commit({ITEM: item("DR-90. Current revision")})
+        self.assertEqual(harness.statuses(self.results()), ["PASS"])
+
+    def test_item_file_whose_id_upstream_takes_in_another_file_fails(self) -> None:
+        self.repo.commit({ITEM: item("DR-90. Current revision")})
+        self.repo.checkout("upstream")
+        self.repo.commit({OTHER: item("DR-90. Sense")})
+        self.repo.checkout("topic")
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn(f"collides with upstream's {OTHER}; next free is DR-91",
+                      results[0].details[0])
+
+    def test_item_file_not_named_by_its_id_fails(self) -> None:
+        self.repo.commit({ITEM: item("DR-91. Misnamed")})
+        results = self.results()
+        self.assertEqual(harness.statuses(results), ["FAIL"])
+        self.assertIn("an item file holds one item whose ID is its name (DR-90)",
+                      results[0].details[0])
+
 class TreeCheck(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
@@ -130,6 +157,37 @@ class TreeCheck(unittest.TestCase):
             self.assertEqual(check.main(), 0)
         self.assertEqual(output.getvalue(), "open-item IDs: ok\n")
 
+
+    def put(self, path: str, text: str) -> None:
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8")
+
+    def test_an_item_file_repeating_a_document_id_is_reported(self) -> None:
+        self.write(PATH, "DR-88. Old item", "DR-89. Another item")
+        self.put("docs/formats/f3d-open-items/1-records/DR-89.md", item("DR-89. Again"))
+        findings = check.tree_findings(self.root)
+        self.assertEqual(len(findings), 2)
+        self.assertIn("DR-89 appears 2 times; next free is DR-90", findings[1])
+        self.assertTrue(findings[1].startswith("docs/formats/f3d-open-items/1-records/DR-89.md:1:"))
+
+    def test_one_id_in_two_section_folders_is_reported(self) -> None:
+        self.write(PATH, "DR-88. Old item")
+        self.put(ITEM, item("DR-90. One"))
+        self.put(OTHER, item("DR-90. Two"))
+        self.assertEqual(len(check.tree_findings(self.root)), 2)
+
+    def test_an_item_file_with_two_items_is_reported(self) -> None:
+        self.write(PATH, "DR-88. Old item")
+        self.put(ITEM, item("DR-90. One") + "\n" + item("DR-91. Two"))
+        findings = check.tree_findings(self.root)
+        self.assertIn("found DR-90, DR-91", findings[0])
+
+    def test_item_files_with_unique_ids_pass(self) -> None:
+        self.write(PATH, "DR-88. Old item")
+        self.put(ITEM, item("DR-90. One"))
+        self.put("docs/formats/f3d-open-items/2-scopes/DR-91.md", item("DR-91. Two"))
+        self.assertEqual(check.tree_findings(self.root), [])
 
 if __name__ == "__main__":
     unittest.main()

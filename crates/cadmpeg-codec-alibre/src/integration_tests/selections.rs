@@ -266,6 +266,7 @@ fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
             feature: Some(cut),
             from,
             piece: Some(wall),
+            side: None,
         }) = name_of_face(ir, piece)
         else {
             panic!("a piece of a split face");
@@ -326,5 +327,82 @@ fn the_lateral_faces_of_an_extrusion_are_its_sides() {
     let ir = result.ir();
     for face in [PLUS_X, MINUS_X, PLUS_Y, MINUS_Y] {
         assert_eq!(role_at(ir, face), Some(GenerationRole::Side));
+    }
+}
+
+#[test]
+fn loft_caps_follow_section_order() {
+    let result = decode(super::LOFT);
+    let ir = result.ir();
+    assert_eq!(
+        role_at(ir, ([0.0, 0.0, -1.0], [0.0, 0.0, 0.0])),
+        Some(GenerationRole::Start)
+    );
+    assert_eq!(
+        role_at(ir, ([0.0, 0.0, 1.0], [0.0, 0.0, super::LOFT_HEIGHT])),
+        Some(GenerationRole::End)
+    );
+}
+
+#[test]
+fn a_full_revolution_keeps_its_profile_faces_without_angle_caps() {
+    let result = decode(super::CONE);
+    let roles: Vec<_> = result
+        .ir()
+        .design
+        .names
+        .entries()
+        .values()
+        .filter_map(|entry| match &entry.name {
+            Some(TopoName::Generated {
+                kind: NameKind::Face,
+                role: Some(role),
+                ..
+            }) => Some(role.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        roles,
+        vec![GenerationRole::Other(cadmpeg_ir::codec_name!("alibre:LF")); 3]
+    );
+}
+
+#[test]
+fn blind_extrusion_direction_agrees_with_its_caps() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+
+    for (bytes, reversed, end_z) in [
+        (T05A, true, -10.0),
+        (T05B, false, 10.0),
+        (T05C, true, -10.0),
+    ] {
+        let result = decode(bytes);
+        let ir = result.ir();
+        let extrusion = ir
+            .design
+            .features
+            .iter()
+            .find_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Extrude(extrusion) => Some(extrusion),
+                _ => None,
+            })
+            .expect("base extrusion");
+        assert_eq!(
+            extrusion.direction,
+            Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(reversed)),
+            })
+        );
+        let normal_z = if reversed { -1.0 } else { 1.0 };
+        assert_eq!(
+            role_at(ir, ([0.0, 0.0, normal_z], [0.0, 0.0, end_z])),
+            Some(GenerationRole::End)
+        );
+        assert!(!has_loss(
+            &result,
+            AlibreLossCode::HistoryDirectionFlagAssumed
+        ));
     }
 }

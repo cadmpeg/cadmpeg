@@ -36,10 +36,7 @@ fn a_region_pick_is_written_where_it_is_the_region_of_the_sketch() {
             region: SketchRegion {
                 outer: lines
                     .iter()
-                    .map(|line| BoundaryUse {
-                        entity: entity_id("profile", line),
-                        fragment: None,
-                    })
+                    .map(|line| BoundaryUse::whole(entity_id("profile", line)))
                     .collect(),
                 holes: Vec::new(),
             },

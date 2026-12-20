@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
@@ -40,21 +40,30 @@ pub(super) struct Typed<'a> {
     /// The names the persistent ids of the part state.
     pub(super) names: Names<'a>,
     pub(super) bound: HashMap<ParameterId, ValueKind>,
+    /// The parameters a fillet bound as its conic ratio.
+    pub(super) conic_ratio: HashSet<ParameterId>,
     pub(super) measured: HashMap<ParameterId, DimensionDisplay>,
     /// The tree parameters a reference dimension binds.
     pub(super) references: HashSet<ParameterId>,
     pub(super) loss: Option<LossNote>,
-    /// The note of the sketch curves stated construction for the state of
-    /// their curve record.
-    pub(super) state_construction: Option<LossNote>,
+    /// The sketch curves stated construction for the state of their curve
+    /// record ([`state_construction`]), noted once the helpers that leave
+    /// the design are known.
+    pub(super) state_construction: Vec<SketchEntityId>,
     /// The note of the circles built from a dimension record that the
     /// design leaves out or states construction.
     pub(super) dimension_circles: Option<LossNote>,
     /// The notes of the sketches outside the timeline, the entities stated
     /// by their native kind, and the dimensions that bind no parameter.
-    pub(super) sketch_notes: Vec<LossNote>,
+    /// The notes on sketches, written once the helpers that leave the
+    /// design are known.
+    pub(super) sketch_notes: SketchNotes,
     /// The notes of the operations stated from their records.
     pub(super) operations: Vec<LossNote>,
+    /// The extrudes whose `Sketch` pick's closed regions differ from the
+    /// stored profile loops, noted ([`profile_differs`]) once the stored
+    /// states settle each extrude's picks.
+    pub(super) extrude_profiles_differ: Vec<(FeatureId, Option<String>, Vec<Difference>)>,
     /// The features as the lane of each configuration states them.
     pub(super) configured: Vec<Stated>,
     /// The features as the lane of the active configuration states them and
@@ -64,6 +73,48 @@ pub(super) struct Typed<'a> {
     pub(super) named: Vec<(FeatureId, FeatureId)>,
     /// The fields of features whose value no record stores.
     pub(super) inferred: Vec<(FeatureId, &'static str)>,
+}
+
+impl Typed<'_> {
+    /// The notes of the operations, the extrude profile note included, as
+    /// they stand before the stored states settle any pick.
+    #[cfg(test)]
+    pub(super) fn operation_notes(&self) -> Vec<LossNote> {
+        let mut notes = self.operations.clone();
+        notes.extend(extrude_profiles_differ(&self.extrude_profiles_differ, &[]));
+        notes
+    }
+}
+
+/// The note on the extrudes of `differs` that still pick their whole sketch
+/// in `features`. An extrude that `features` does not hold keeps its entry.
+pub(super) fn extrude_profiles_differ(
+    differs: &[(FeatureId, Option<String>, Vec<Difference>)],
+    features: &[Feature],
+) -> Option<LossNote> {
+    let whole_sketch = |id: &FeatureId| {
+        features
+            .iter()
+            .find(|feature| &feature.id == id)
+            .is_none_or(|feature| match &feature.definition.operation {
+                FeatureOperation::Extrude(extrude) => matches!(
+                    &extrude.profile.picks,
+                    Picks::Named(picks)
+                        if matches!(picks.as_slice(), [only] if matches!(only.target, PickTarget::Sketch(_)))
+                ),
+                _ => true,
+            })
+    };
+    let differs = differs
+        .iter()
+        .filter(|(feature, _, _)| whole_sketch(feature))
+        .cloned()
+        .collect::<Vec<_>>();
+    profile_differs(
+        SldprtLossCode::DesignExtrudeProfileDiffers,
+        "extrudes",
+        &differs,
+    )
 }
 
 /// The scope the typed records belong to, and what the decoder read of
@@ -79,6 +130,9 @@ pub(super) struct Scope<'a> {
     /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
     pub(super) active: Option<&'a ConfigurationId>,
+    /// How many leading features of the timeline the stored solid builds,
+    /// where the rollback position is read.
+    pub(super) built: Option<usize>,
     /// What the sheet-metal features are typed from.
     pub(super) sheet: sheet_metal::Inputs<'a>,
 }
@@ -112,8 +166,21 @@ pub(super) fn project<'a>(
         .iter()
         .map(|entity| &entity.id)
         .collect::<HashSet<_>>();
-    let generators = SideGenerators::derive(stated, read.histories, read.lanes)
-        .retain_stated(|id| designed.contains(id));
+    let generators = SideGenerators::derive(
+        stated,
+        read.histories,
+        read.lanes,
+        read.tag_classes(),
+        scope.outside_profile,
+    )
+    .redirect(|id| {
+        sketches
+            .merged
+            .iter()
+            .find(|(dropped, _)| &dropped.id == id)
+            .map(|(_, kept)| kept.clone())
+    })
+    .retain_stated(|id| designed.contains(id));
     let names = Names::new(persistent, read.histories, &timeline.features_by_record)
         .with_generators(generators.clone().into_stated(|_| true));
     let order = timeline
@@ -149,8 +216,22 @@ pub(super) fn project<'a>(
             })
             .collect(),
         entities: &sketches.entities,
+        merged: &sketches.merged,
+        helper_points: &sketches.helper_points,
+        helper_curves: &sketches.helpers.curves,
         stored: &sketches.stored,
         surfaces: &scope.geometry.surfaces,
+        faces: &scope.geometry.faces,
+        last_body: scope
+            .built
+            .and_then(|built| timeline.features.get(..built))
+            .and_then(|built| {
+                built
+                    .iter()
+                    .rev()
+                    .find(|feature| swept::changes_body(feature, read))
+            })
+            .map(|feature| feature.id.clone()),
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
@@ -183,6 +264,8 @@ pub(super) fn project<'a>(
     }
     context.solid = Evidence::new(&no_solid, &[]);
     context.surfaces = &no_solid.surfaces;
+    context.faces = &no_solid.faces;
+    let mut conic_ratio: HashSet<ParameterId> = operations.conic_ratio.iter().cloned().collect();
     for (configuration, read) in scope.configured {
         context.read = read;
         context.compare_keywords = scope.active == Some(configuration);
@@ -198,6 +281,7 @@ pub(super) fn project<'a>(
         context.sketch_aliases = sketch_aliases(nodes, &stated.sketches);
         let mut features = untyped.clone();
         let projected = ops::project(&mut features, &context);
+        conic_ratio.extend(projected.conic_ratio.iter().cloned());
         configured_kinds.extend(projected.bound);
         let mut unread = read.objects.unread.clone();
         unread.extend(projected.configuration_conflicts);
@@ -240,14 +324,16 @@ pub(super) fn project<'a>(
         bound.entry(parameter).or_insert(Some(kind));
     }
     let loss = loss(&sketches.unprojected);
-    let state_construction = state_construction(&sketches.outside_profile);
+    let state_construction = sketches.outside_profile.clone();
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let mut notes = operations.notes();
+    notes.extend(sketch_records_unread(
+        &operations.picked_sketches(),
+        &sketches,
+    ));
     crate::resolved_features::projections::note_blend_edge_generators(
         &timeline.features,
         read.lanes,
-        read.histories,
-        &generators,
         &mut notes,
     );
     notes.extend(sheet.notes);
@@ -299,13 +385,15 @@ pub(super) fn project<'a>(
         }
     }
     if !unlinked.is_empty() {
-        sketch_notes.push(
-            SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
-                "{} sketches do not name the lane that states their configuration: {}",
-                unlinked.len(),
-                listed(unlinked.into_iter())
-            )),
-        );
+        sketch_notes
+            .rest
+            .push(
+                SldprtLossCode::DesignConfigurationDefinitionUnstated.note(format!(
+                    "{} sketches do not name the lane that states their configuration: {}",
+                    unlinked.len(),
+                    listed(unlinked.into_iter())
+                )),
+            );
     }
     let measured = std::mem::take(&mut sketches.measured);
     let references = std::mem::take(&mut sketches.references);
@@ -316,6 +404,7 @@ pub(super) fn project<'a>(
             .into_iter()
             .filter_map(|(parameter, quantity)| Some((parameter, quantity?)))
             .collect(),
+        conic_ratio,
         sketches,
         names,
         loss,
@@ -323,6 +412,7 @@ pub(super) fn project<'a>(
         dimension_circles,
         sketch_notes,
         operations: notes,
+        extrude_profiles_differ: operations.extrude_profiles_differ(),
         configured,
         active,
         named,
@@ -378,16 +468,29 @@ fn stated_profiles(
 /// entities and relations stated by their native kind, dimensions that bind
 /// no parameter of the design, unplaced and ambiguous points of curves, and
 /// coincidences of one point.
-fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
+fn sketch_notes(sketches: &Sketches) -> SketchNotes {
     let native_entities = sketches
-        .native_entities
+        .entities
         .iter()
-        .map(|entity| entity.as_str().to_owned())
+        .filter_map(|entity| {
+            use cadmpeg_ir::design::ops::sketch::{EntityDefinition, EntityForm};
+            let EntityDefinition::Defined { form, solved: None } = &entity.definition else {
+                return None;
+            };
+            let EntityForm::Native(kind) = form.as_ref() else {
+                return None;
+            };
+            Some(format!(
+                "{} ({kind}: stored geometry has no resolved planar curve)",
+                entity.id
+            ))
+        })
         .chain(sketches.spatial.iter().flat_map(|restated| {
-            restated
-                .native_entities
-                .iter()
-                .map(|entity| entity.as_str().to_owned())
+            restated.native_entities.iter().map(|entity| {
+                format!(
+                    "{entity} (line: stored endpoints have no finite nonzero spatial direction)"
+                )
+            })
         }))
         .collect::<Vec<_>>();
     let unbound = sketches
@@ -423,60 +526,177 @@ fn sketch_notes(sketches: &Sketches) -> Vec<LossNote> {
         .map(|constraint| constraint.as_str().to_owned())
         .collect::<Vec<_>>();
     let mut notes = Vec::new();
-    if !native_entities.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
-            "{} sketch entities have no planar or spatial curve and state their native kind \
-             with no solved curve: {}",
-            native_entities.len(),
-            listed(native_entities.into_iter()),
+    if !sketches.built_lines.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchBuiltLineFolded.note(format!(
+            "{} lines built for sketch relations leave the design for the line record between \
+             the same points, and the {} relations that name them name the line record: {}",
+            sketches.built_lines.len(),
+            sketches
+                .built_lines
+                .iter()
+                .map(|built| built.moved.len())
+                .sum::<usize>(),
+            listed(sketches.built_lines.iter().map(|built| format!(
+                "{} for {}",
+                built.dropped.as_str(),
+                built.kept.as_str()
+            ))),
         )));
     }
-    if !unbound.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchDimensionUnbound.note(format!(
-            "{} sketch dimensions bind no parameter of the design and state the value their \
-             parameter record stores, or no value: {}",
-            unbound.len(),
-            listed(unbound.into_iter()),
+    let ids = |texts: &[cadmpeg_ir::design::ids::SketchEntityId]| {
+        listed(texts.iter().map(|text| text.as_str().to_owned()))
+    };
+    if !sketches.texts.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchTextOutlineDropped.note(format!(
+            "{} sketch texts drop the glyph outlines they store, which a writer regenerates \
+             from the font: {}",
+            sketches.texts.len(),
+            ids(&sketches.texts),
         )));
     }
-    if !unplaced.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchLocusUnplaced.note(format!(
-            "{} sketch relations name an end of a closed or unbounded curve, the center of a \
-             curve that has none, or a point whose minted id another entity holds, and state \
-             the curve: {}",
-            unplaced.len(),
-            listed(unplaced.into_iter()),
+    if !sketches.unplaced_texts.is_empty() {
+        notes.push(SldprtLossCode::DesignSketchTextUnplaced.note(format!(
+            "{} sketch texts have no anchor and state their native kind, with their content, \
+             font and size as `sldprt:text_*` options: they run along a path whose curve the \
+             decoder does not resolve, or their position does not project: {}",
+            sketches.unplaced_texts.len(),
+            ids(&sketches.unplaced_texts),
         )));
     }
-    if !native_relations.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchRelationNative.note(format!(
-            "{} sketch relations have no typed relation of their operands and value, and \
-             state their native kind: {}",
-            native_relations.len(),
-            listed(native_relations.into_iter()),
+    if !sketches.unstyled_texts.is_empty() {
+        let mut causes = Vec::<(&str, Vec<String>)>::new();
+        for (text, cause) in &sketches.unstyled_texts {
+            match causes.iter_mut().find(|(known, _)| known == cause) {
+                Some((_, texts)) => texts.push(text.as_str().to_owned()),
+                None => causes.push((*cause, vec![text.as_str().to_owned()])),
+            }
+        }
+        let causes = causes
+            .into_iter()
+            .map(|(cause, texts)| {
+                format!("{cause} ({}: {})", texts.len(), listed(texts.into_iter()))
+            })
+            .collect::<Vec<_>>();
+        let texts = sketches
+            .unstyled_texts
+            .iter()
+            .map(|(text, _)| text)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        notes.push(SldprtLossCode::DesignSketchTextStyleUnread.note(format!(
+            "{texts} sketch texts state no font or no cap height: {}",
+            causes.join("; "),
         )));
     }
-    if !sketches.ambiguous.is_empty() {
-        notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
-            "{} points of sketch curves hold two or more point entities that the curve \
-             record names alike: a center the record names by its position alone, or a \
-             point record that two point entities hold; no point entity holds the role \
-             there, and a relation on such a point names a point minted there: {}",
-            sketches.ambiguous.len(),
-            listed(sketches.ambiguous.iter().cloned()),
-        )));
+    SketchNotes {
+        native_entities,
+        unbound,
+        unplaced,
+        native_relations,
+        single_point,
+        ambiguous: sketches.ambiguous.clone(),
+        rest: notes,
     }
-    if !single_point.is_empty() {
-        notes.push(
-            SldprtLossCode::DesignSketchRelationSinglePoint.note(format!(
-                "{} sketch relations name one point entity for both operands of a coincidence; \
-             the point states the coincidence, and the design holds no relation record for them: {}",
-                single_point.len(),
-                listed(single_point.into_iter()),
-            )),
-        );
+}
+
+/// The notes on the sketches of a part: lists that name entities and
+/// relations, which [`SketchNotes::finish`] writes without those that leave
+/// the design, and the notes that name neither.
+#[derive(Debug, Clone)]
+pub(super) struct SketchNotes {
+    native_entities: Vec<String>,
+    unbound: Vec<String>,
+    unplaced: Vec<String>,
+    native_relations: Vec<String>,
+    single_point: Vec<String>,
+    ambiguous: Vec<String>,
+    rest: Vec<LossNote>,
+}
+
+impl SketchNotes {
+    /// Every note, no entity or relation left out.
+    #[cfg(test)]
+    pub(super) fn notes(&self) -> Vec<LossNote> {
+        self.clone().finish(&HashSet::new())
     }
-    notes
+
+    /// The notes, each list without the entities and relations of `gone`.
+    pub(super) fn finish(self, gone: &HashSet<&str>) -> Vec<LossNote> {
+        let present = |list: Vec<String>| {
+            list.into_iter()
+                .filter(|text| !names_any(text, gone))
+                .collect::<Vec<_>>()
+        };
+        let native_entities = present(self.native_entities);
+        let unbound = present(self.unbound);
+        let unplaced = present(self.unplaced);
+        let native_relations = present(self.native_relations);
+        let single_point = present(self.single_point);
+        let ambiguous = present(self.ambiguous);
+        let mut notes = Vec::new();
+        if !native_entities.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchEntityNative.note(format!(
+                "{} sketch entities have no planar or spatial curve and state their native kind \
+                 with no solved curve: {}",
+                native_entities.len(),
+                listed(native_entities.into_iter()),
+            )));
+        }
+        if !unbound.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchDimensionUnbound.note(format!(
+                "{} sketch dimensions bind no parameter of the design and state the value their \
+                 parameter record stores, or no value: {}",
+                unbound.len(),
+                listed(unbound.into_iter()),
+            )));
+        }
+        if !unplaced.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchLocusUnplaced.note(format!(
+                "{} sketch relations name an end of a closed or unbounded curve, the center of a \
+                 curve that has none, or a point whose minted id another entity holds, and state \
+                 the curve: {}",
+                unplaced.len(),
+                listed(unplaced.into_iter()),
+            )));
+        }
+        if !native_relations.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchRelationNative.note(format!(
+                "{} sketch relations have no typed relation of their operands and value, and \
+                 state their native kind: {}",
+                native_relations.len(),
+                listed(native_relations.into_iter()),
+            )));
+        }
+        if !single_point.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignSketchRelationSinglePoint.note(format!(
+                    "{} sketch relations name one point entity for both operands of a coincidence; \
+                 the point states the coincidence, and the design holds no relation record for them: {}",
+                    single_point.len(),
+                    listed(single_point.into_iter()),
+                )),
+            );
+        }
+        if !ambiguous.is_empty() {
+            notes.push(SldprtLossCode::DesignSketchLocusAmbiguous.note(format!(
+                "{} points of sketch curves hold two or more point entities that the curve \
+                 record names alike: a center the record names by its position alone, or a \
+                 point record that two point entities hold; no point entity holds the role \
+                 there, and a relation on such a point names a point minted there: {}",
+                ambiguous.len(),
+                listed(ambiguous.into_iter()),
+            )));
+        }
+        notes.extend(self.rest);
+        notes
+    }
+}
+
+/// Whether `text` names one of the ids of `gone`: a word of it, between
+/// spaces, parentheses and commas, is one.
+pub(super) fn names_any(text: &str, gone: &HashSet<&str>) -> bool {
+    text.split([' ', '(', ')', ','])
+        .any(|word| gone.contains(word.trim_end_matches(':')))
 }
 
 /// The text naming the first [`NAMED_INSTANCES_PER_NOTE`] of `named`, and
@@ -501,7 +721,7 @@ pub(super) fn listed(named: impl Iterator<Item = String>) -> String {
 /// One note naming each sketch curve the design states construction because
 /// its curve record has state `0`, which the decoder reads as a curve outside
 /// the profile (open item EV-32), with its record's construction bit clear.
-fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote> {
+pub(super) fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote> {
     if entities.is_empty() {
         return None;
     }
@@ -515,19 +735,25 @@ fn state_construction(entities: &[SketchEntityId]) -> Option<LossNote> {
     )
 }
 
-/// One note naming each circle built from a dimension record that the
-/// design leaves out or states construction, with what its sketch and the
-/// solid say of it and, for a circle left out on a stored curve, the
-/// dimensions that name that curve (open item DI-83).
+/// One note naming each circle built from a dimension record whose value the
+/// design does not keep, with what its sketch and the solid say of it and, for
+/// a circle left out on a stored curve, the dimensions that name that curve
+/// (open item DI-83). The design keeps the value of a circle that exactly one
+/// stored circle or arc of its sketch states, where every relation naming the
+/// circle names that curve instead.
 fn dimension_circles(circles: &[DimensionCircle]) -> Option<LossNote> {
+    let circles = circles
+        .iter()
+        .filter(|circle| circle.charged())
+        .collect::<Vec<_>>();
     if circles.is_empty() {
         return None;
     }
     Some(SldprtLossCode::DesignSketchDimensionCircle.note(format!(
-        "{} sketch circles the decoder built from a dimension record are left out of the \
-         design or construction (DI-83): {}",
+        "{} sketch circles the decoder built from a dimension record state a value that the \
+         design does not keep (DI-83): {}",
         circles.len(),
-        listed(circles.iter().map(DimensionCircle::text)),
+        listed(circles.into_iter().map(DimensionCircle::text)),
     )))
 }
 
@@ -577,6 +803,49 @@ pub(super) fn sketch_empty(
                 .iter()
                 .map(|(feature, name, _)| named(feature, name.as_deref()))
         ),
+    )))
+}
+
+/// One note naming each sketch that an extrude or a revolve picks and that
+/// holds no entity: the sketch object states no curve and no point that the
+/// decoder reads, so the curves the pick takes are unread.
+pub(super) fn sketch_records_unread(
+    picks: &[(FeatureId, Option<String>, SketchId)],
+    sketches: &Sketches,
+) -> Option<LossNote> {
+    let records = sketches
+        .records
+        .iter()
+        .map(|record| &record.id)
+        .collect::<HashSet<_>>();
+    let held = sketches
+        .entities
+        .iter()
+        .map(|entity| &entity.sketch)
+        .collect::<HashSet<_>>();
+    let mut seen = HashSet::new();
+    let empty = picks
+        .iter()
+        .filter(|(_, _, sketch)| records.contains(sketch) && !held.contains(sketch))
+        .filter(|(_, _, sketch)| seen.insert(sketch))
+        .map(|(feature, name, sketch)| {
+            format!("{} ({})", sketch.as_str(), named(feature, name.as_deref()))
+        })
+        .collect::<Vec<_>>();
+    if empty.is_empty() {
+        return None;
+    }
+    let (noun, verb) = if empty.len() == 1 {
+        ("sketch", "holds")
+    } else {
+        ("sketches", "hold")
+    };
+    Some(SldprtLossCode::SketchRecordsUnread.note(format!(
+        "{} {noun} that an extrude or a revolve picks {verb} no entity: no curve record of the \
+         sketch object gives a curve or a point of the sketch, so the curves the pick takes are \
+         unread: {}",
+        empty.len(),
+        listed(empty.into_iter()),
     )))
 }
 
@@ -695,7 +964,112 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
+    use cadmpeg_ir::design::options::NativeOptions;
+
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::Boolean;
+    use cadmpeg_ir::design::selection::{BoundaryUse, PickTarget, SketchRegion};
+    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_test_support::design::{
+        cube, feature_id, frame, line, polygon, push_extrusion, push_sketch, sketch_id,
+    };
+
+    use super::super::profile_check::Difference;
+    use super::super::sketch::{pick, selection};
+    use super::Sketches;
+    use crate::loss::SldprtLossCode;
+
+    /// An empty planar sketch of the part.
+    fn empty_sketch() -> Sketch {
+        Sketch {
+            id: json::from_value(cadmpeg_core::json!("sldprt:model:sketch#test:1")).unwrap(),
+            owner: json::from_value(cadmpeg_core::json!("sldprt:model:feature#test:1")).unwrap(),
+            name: None,
+            plane: SketchPlane::Block,
+            origin: None,
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            loops: Vec::new(),
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        }
+    }
+
+    /// The profile note names an extrude that picks its whole sketch, and
+    /// not one whose caps replaced that pick with the regions they bound.
+    #[test]
+    fn the_profile_note_leaves_out_an_extrude_whose_caps_pick_its_regions() {
+        let mut ir = cube();
+        // The 10 mm square the extrusion extrudes and a strip beside it.
+        let mut curves = polygon(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+        curves.extend([
+            line([10.0, 0.0], [14.0, 0.0]),
+            line([14.0, 0.0], [14.0, 10.0]),
+            line([14.0, 10.0], [10.0, 10.0]),
+        ]);
+        push_sketch(&mut ir, "Profile", frame(UnitVector3::Z_AXIS), curves);
+        push_extrusion(&mut ir, "Boss", "Profile", Boolean::NewBody, 10.0);
+        let differs = vec![(feature_id("Boss"), None, vec![Difference::Extra])];
+        let note = super::extrude_profiles_differ(&differs, &ir.design.features)
+            .expect("the whole-sketch pick is noted");
+        assert_eq!(
+            note.code,
+            SldprtLossCode::DesignExtrudeProfileDiffers.kind()
+        );
+
+        let square = ir.design.sketch_entities[..4]
+            .iter()
+            .map(|entity| BoundaryUse {
+                entity: entity.id.clone(),
+                fragment: None,
+                reversed: None,
+            })
+            .collect();
+        let boss = ir
+            .design
+            .features
+            .iter_mut()
+            .find(|feature| feature.id == feature_id("Boss"))
+            .expect("the extrusion");
+        let FeatureOperation::Extrude(extrude) = &mut boss.definition.operation else {
+            panic!("an extrusion");
+        };
+        extrude.profile = selection(vec![pick(PickTarget::SketchRegion {
+            sketch: sketch_id("Profile"),
+            region: SketchRegion {
+                outer: square,
+                holes: Vec::new(),
+            },
+        })])
+        .expect("one pick");
+        assert!(super::extrude_profiles_differ(&differs, &ir.design.features).is_none());
+    }
+
+    /// A sketch that no feature picks states no unread records, and one that
+    /// a feature picks does.
+    #[test]
+    fn only_a_picked_sketch_states_unread_records() {
+        let sketch = empty_sketch();
+        let mut sketches = Sketches::default();
+        sketches.records.push(sketch.clone());
+        assert_eq!(sketches.records.len(), 1);
+        assert!(super::sketch_records_unread(&[], &sketches).is_none());
+        let pick = (sketch.owner.clone(), None, sketch.id.clone());
+        let note = super::sketch_records_unread(&[pick], &sketches)
+            .expect("the picked sketch's records are reported");
+        assert_eq!(note.code, super::SldprtLossCode::SketchRecordsUnread.kind());
+        assert!(
+            note.message.contains(sketch.id.as_str()),
+            "{}",
+            note.message
+        );
+    }
 
     #[test]
     fn the_unresolved_note_names_every_reason_however_many_features_it_lists() {

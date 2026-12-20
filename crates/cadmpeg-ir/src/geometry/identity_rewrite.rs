@@ -520,7 +520,6 @@ one_zero_record!(HelixCurveConstruction; {angle_range, center, major, minor, pit
 one_zero_record!(HelixLineProfile; {direction});
 one_zero_record!(HelixPathConstruction; {angle_range, center, major, minor, pitch, apex_factor, axis});
 one_zero_record!(HelixSurfaceConstruction; {angle_range, dimension_range, path, profile});
-one_zero_record!(LegacyCache; {fit_tolerance});
 one_zero_record!(VectorOffsetRoles; {source, offset});
 one_zero_wrapper!(RecordBounds);
 impl crate::one_zero::OneZero for HelixSurfaceProfile {

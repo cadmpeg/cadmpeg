@@ -16,7 +16,7 @@ use super::FeaturePayloadString;
 use crate::container::Container;
 
 use crate::native::om::data_blocks;
-use crate::om::nonempty::NonEmpty;
+use cadmpeg_core::nonempty::NonEmpty;
 
 use crate::om::scalar::RepeatedScalar;
 use crate::om::scalar::ShiftedBinary64;

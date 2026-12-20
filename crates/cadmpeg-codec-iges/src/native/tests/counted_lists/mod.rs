@@ -222,7 +222,7 @@ fn decode_type_406_form_11_does_not_expose_a_partial_independent_prefix() {
     let property = &native.arenas()["properties"][0];
 
     assert_eq!(
-        entity.fields().unwrap()["parameters"]
+        crate::test_support::native_parameters(&result, entity)
             .as_array()
             .unwrap()
             .len(),

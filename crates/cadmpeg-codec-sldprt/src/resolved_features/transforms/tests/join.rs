@@ -901,7 +901,8 @@ fn coordinate_less_point_handle_selects_one_shared_endpoint() {
             &markers,
             &loci,
             &entities,
-            EPS_ENDPOINT_QUANTIZATION
+            EPS_ENDPOINT_QUANTIZATION,
+            &mut HashMap::new(),
         )
         .unwrap(),
         Some(SketchLocus::End(first_id))
@@ -921,7 +922,8 @@ fn coordinate_less_point_handle_selects_one_shared_endpoint() {
             &markers,
             &loci,
             &entities,
-            EPS_ENDPOINT_QUANTIZATION
+            EPS_ENDPOINT_QUANTIZATION,
+            &mut HashMap::new(),
         )
         .unwrap(),
         None

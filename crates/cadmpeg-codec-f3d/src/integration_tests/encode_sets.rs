@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Write};
 use std::sync::Mutex;
 
-use cadmpeg_core::decode::{DecodeContext, DecodeDepth};
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::target::DialectFree;
 use cadmpeg_ir::codec::write::{
-    ArenaCoverage, EncodeInput, Encoder, EncoderBackend, ExportBody, NativeDispositions,
-    OutputNames, Outputs,
+    ArenaCoverage, EditSupport, EncodeInput, Encoder, EncoderBackend, ExportBody,
+    NativeDispositions, OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -39,8 +39,9 @@ struct PlannedDocuments {
 impl EncoderBackend for PlannedDocuments {
     const FORMAT: FormatId = FormatId::new("cadir");
     const NAME: &'static str = "CADIR";
-    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Design);
     const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
     const DEFINITION_PER_FILE: bool = true;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;

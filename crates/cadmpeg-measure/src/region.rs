@@ -6,7 +6,7 @@
 //! point of every other loop, and the rest are holes that do not contain
 //! each other. Each loop is then oriented by its role, outer
 //! counterclockwise and holes clockwise, so the region lies on the left of
-//! every loop. Cylinders, cones and periodic extrusions follow the periodic
+//! every loop. Cylinders, cones and procedural carriers periodic in `u` follow the periodic
 //! rules of [`periodic`], NURBS carriers the finite-domain rules of [`finite`].
 
 mod closed;
@@ -40,6 +40,8 @@ pub(crate) struct LoopShape {
     pub(crate) diagonal: f64,
     /// `∮ (G(v) − G(b)) du` from the loop's own lowest `v`, in mm².
     pub(crate) integral: LoopIntegral,
+    /// Whether `integral` was computed at full exact quadrature precision.
+    pub(crate) integral_exact: bool,
 }
 
 /// A loop's own Green integral and its error estimate.
@@ -56,6 +58,7 @@ pub(crate) fn loop_shape(
     eval: &Eval<'_, '_>,
     chart: &Chart,
     resolved: &ResolvedLoop<'_>,
+    exact_integral: bool,
 ) -> Measure<LoopShape> {
     let mut coarse: Vec<[f64; 2]> = Vec::new();
     for piece in &resolved.pieces {
@@ -77,7 +80,7 @@ pub(crate) fn loop_shape(
     }
     let mut aabb: Option<Aabb> = None;
     for point in &points {
-        let surface = chart.partials(eval, point[0], point[1])?.point;
+        let surface = chart.point(eval, point[0], point[1])?;
         match aabb.as_mut() {
             Some(aabb) => aabb.include(surface),
             None => aabb = Some(Aabb::of_point(surface)),
@@ -88,11 +91,19 @@ pub(crate) fn loop_shape(
         .iter()
         .map(|point| point[1])
         .fold(f64::INFINITY, f64::min);
-    let integral = crate::area::loop_integral(eval, chart, resolved, base, diagonal)?;
+    let (integral, integral_exact) = if exact_integral {
+        (
+            crate::area::loop_integral(eval, chart, resolved, base, diagonal)?,
+            true,
+        )
+    } else {
+        crate::area::loop_integral_for_classification(eval, chart, resolved, base, diagonal)?
+    };
     Ok(LoopShape {
         points,
         diagonal,
         integral,
+        integral_exact,
     })
 }
 
@@ -266,7 +277,11 @@ pub(crate) fn classify(
     if context.implicit_outer
         && matches!(
             chart,
-            Chart::Plane(_) | Chart::Cylinder(_) | Chart::Cone(_) | Chart::Extrusion(_)
+            Chart::Plane(_)
+                | Chart::Cylinder(_)
+                | Chart::Cone(_)
+                | Chart::Procedural(_)
+                | Chart::Canal(_)
         )
     {
         return Err(MeasureFailure::unavailable(
@@ -281,10 +296,19 @@ pub(crate) fn classify(
             periodic::classify(face, chart, resolved, shapes, v_tolerance)
         }
         Chart::Nurbs(_) => finite::classify(face, chart, resolved, shapes, v_tolerance, input),
-        Chart::Extrusion(extrusion) if extrusion.period().is_some() => {
-            periodic::classify(face, chart, resolved, shapes, v_tolerance)
-        }
-        Chart::Extrusion(_) => planar(face, resolved, shapes),
+        Chart::Canal(canal) => match canal.period() {
+            Some(_) => periodic::classify(face, chart, resolved, shapes, v_tolerance),
+            None => planar(face, resolved, shapes),
+        },
+        Chart::Procedural(procedural) => match procedural.periods {
+            [Some(_), None] => periodic::classify(face, chart, resolved, shapes, v_tolerance),
+            [None, None] => planar(face, resolved, shapes),
+            _ => Err(MeasureFailure::unavailable(
+                UnavailableReason::RegionDomainUnsupported,
+                Some(face.id.as_str()),
+                "the procedural carrier is periodic in v",
+            )),
+        },
         Chart::Sphere(_) | Chart::Torus(_) => {
             closed::classify(face, chart, resolved, shapes, input)
         }

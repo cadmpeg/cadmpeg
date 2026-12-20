@@ -407,7 +407,7 @@ impl CatiaEntityRecord {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct CatiaEntityRecordWire {
-    id: String,
+    pub(super) id: String,
     object_graph: String,
     object_record: String,
     ordinal: u64,

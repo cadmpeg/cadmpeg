@@ -100,13 +100,48 @@ fn mesh_losses_are_emitted() {
         UsdLossCode::MeshSubsetNotTransferred,
     );
     assert_decode_emits(
-        &mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0), (0, 1, 0), (0, 0, 1)] (\n    interpolation = \"vertex\"\n)")),
+        &mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)")),
         UsdLossCode::DisplayColorNotTransferred,
     );
     assert_decode_emits(
         &format!("#usda 1.0\ndef Material \"Mdl\"\n{{\n}}\ndef Mesh \"M\"\n{{\n{TRIANGLE}\nrel material:binding = </Mdl>\n}}\n"),
         UsdLossCode::MaterialNotTransferred,
     );
+}
+
+#[test]
+fn unusable_color_names_its_prim_and_keeps_the_mesh() {
+    let text = mesh(&format!("{TRIANGLE}\ncolor3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)\nfloat[] primvars:displayOpacity = [0.5]"));
+    let result = decode(&text);
+    assert_eq!(result.ir().model.tessellations.len(), 1);
+    assert!(result.report().losses.iter().any(|loss| loss.code
+        == UsdLossCode::DisplayColorNotTransferred.kind()
+        && loss.message.contains("/M:primvars:displayColor")));
+}
+
+#[test]
+fn invalid_color_metadata_and_indices_name_the_prim_and_keep_opacity() {
+    for color in [
+        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = 42\n)",
+        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    interpolation = \"vertex\"\n)\nint[] primvars:displayColor:indices = [0, 1, 0]",
+        "color3f[] primvars:displayColor = [(1, 0, 0)] (\n    elementSize = 2\n)",
+    ] {
+        let result = decode(&mesh(&format!("{TRIANGLE}\n{color}\nfloat[] primvars:displayOpacity = [0.5]")));
+        assert!(result.report().losses.iter().any(|loss| loss.code == UsdLossCode::DisplayColorNotTransferred.kind() && loss.message.contains("/M:primvars:displayColor")));
+        let tessellation = &result.ir().model.tessellations[0];
+        let cadmpeg_ir::tessellation::Meshed::Definition {
+            color: Some(color), ..
+        } = &tessellation.of
+        else {
+            panic!("the mesh keeps the default display gray and the kept opacity");
+        };
+        // The default display gray is linear, and CADIR states it encoded.
+        let gray = crate::color::encode(0.5);
+        assert_eq!(
+            [color.r(), color.g(), color.b(), color.a()],
+            [gray, gray, gray, 0.5]
+        );
+    }
 }
 
 /// A pinned decode of `text`.
@@ -195,18 +230,16 @@ fn a_mesh_whose_faces_index_no_point_is_unreadable() {
     }
 }
 
-/// A rejected mesh drops the appearance binding that would target its
-/// tessellation with the tessellation's give-up.
+/// A rejected mesh keeps the binding on its occurrence.
 #[test]
-fn a_rejected_mesh_drops_its_appearance_binding_with_it() {
+fn a_rejected_mesh_keeps_its_occurrence_binding() {
     let text = "#usda 1.0\ndef Mesh \"M\"\n{\nint[] faceVertexCounts = [3]\nint[] faceVertexIndices = [0, 1, 2]\nrel material:binding = </Grey>\n}\ndef Material \"Grey\"\n{\ntoken outputs:surface.connect = </Grey/S.outputs:surface>\ndef Shader \"S\"\n{\nuniform token info:id = \"UsdPreviewSurface\"\ncolor3f inputs:diffuseColor = (0.5, 0.5, 0.5)\ntoken outputs:surface\n}\n}\n";
     let result = decode(text);
-    assert!(result.ir().model.appearance_bindings.is_empty());
+    assert_eq!(result.ir().model.appearance_bindings.len(), 1);
     let tessellation = crate::ids::tessellation("/M");
     let message = format!(
         "record {tessellation} given up: the mesh states no points, or no face of three \
-         points; dropped=[{}]",
-        crate::ids::appearance_binding("/M")
+         points; dropped=[]"
     );
     assert_given_up_once(
         &result.report().losses,

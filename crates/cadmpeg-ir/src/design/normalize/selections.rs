@@ -53,12 +53,18 @@ fn with_cache<O: MemberOrder>(seeds: &[Picked], cached: &[Picked]) -> Option<Mem
             || seed.domain != cached.domain
             || differ(seed.witness.as_ref(), cached.witness.as_ref())
             || differ(seed.resolved.as_ref(), cached.resolved.as_ref())
+            || differ(seed.resolution.as_ref(), cached.resolution.as_ref())
         {
             return None;
         }
         named.push(Picked {
             witness: seed.witness.as_ref().or(cached.witness.as_ref()).cloned(),
             resolved: seed.resolved.as_ref().or(cached.resolved.as_ref()).cloned(),
+            resolution: seed
+                .resolution
+                .as_ref()
+                .or(cached.resolution.as_ref())
+                .cloned(),
             ..seed.clone()
         });
     }

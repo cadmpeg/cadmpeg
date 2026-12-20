@@ -98,3 +98,49 @@ fn loft_profiles_map_body_and_boolean_forms() {
         }
     }
 }
+
+#[test]
+fn loft_sections_keep_each_sketch_in_array_order() {
+    for count in [2, 3] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("/features.json") {
+                return;
+            }
+            let base = value["features"][0].clone();
+            let mut features = Vec::new();
+            let mut items = Vec::new();
+            for index in 0..count {
+                let name = format!("section-{index}");
+                let mut sketch = base.clone();
+                sketch["featureId"] = json!(name);
+                features.push(sketch);
+                items.push(json!({"parameters":[{"parameterId":"sheetProfileEntities",
+                    "queries":[{"btType":"BTMIndividualSketchRegionQuery-140","featureId":name}]}]}));
+            }
+            items.reverse();
+            features.push(
+                json!({"featureId":"sections", "featureType":"loft", "parameters":[
+                    {"parameterId":"bodyType","value":"SOLID"},
+                    {"parameterId":"operationType","value":"NEW"},
+                    {"parameterId":"sheetProfilesArray","items":items}
+                ]}),
+            );
+            value["rollbackIndex"] = json!(features.len());
+            value["features"] = json!(features);
+        });
+        let result = review::decode(&bytes);
+        let operation = review::design_operation(result.ir(), "sections");
+        assert_eq!(operation["kind"], "loft");
+        let sections = operation["value"]["sections"].as_array().unwrap();
+        assert_eq!(sections.len(), count);
+        for (index, section) in sections.iter().enumerate() {
+            assert!(section
+                .to_string()
+                .contains(&format!("sketch#section-{}", count - index - 1)));
+        }
+        assert!(!result.report().losses.iter().any(|loss| loss
+            .message
+            .contains("stored geometry replay is unresolved")));
+        review::validate(result);
+    }
+}

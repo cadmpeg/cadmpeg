@@ -301,7 +301,7 @@ fn an_exact_spline_layout_carries_only_the_keys_its_own_arm_owns() {
     let mut own_cache = unstated_wire;
     own_cache["cache"] = cache.clone();
     let own_cache = json::from_value::<ExactSurfacePayload>(own_cache).unwrap();
-    assert_eq!(own_cache.legacy_cache().unwrap().fit_tolerance.get(), 0.5);
+    assert_eq!(own_cache.legacy_cache().unwrap().fit_tolerance().get(), 0.5);
     let mut both = legacy_wire.clone();
     both["cache"] = cache;
     assert!(json::from_value::<ExactSurfacePayload>(both).is_err());

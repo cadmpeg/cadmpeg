@@ -378,6 +378,59 @@ fn a_chamfer_states_its_setbacks_and_flip() {
     validate(result);
 }
 
+/// The flip and the side assumption of the first set of a chamfer with the
+/// parameters `parameters`.
+fn chamfer_side(parameters: &Value) -> (Value, bool) {
+    let result = decode(&chamfer(parameters));
+    let operation = design_operation(result.ir(), "Corner round");
+    let flip = operation["value"]["sets"][0]["flip"].clone();
+    let assumed = result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| crate::loss::OnshapeLossCode::ChamferSideAssumed.matches(loss));
+    validate(result);
+    (flip, assumed)
+}
+
+#[test]
+fn opposite_direction_exchanges_the_faces_of_each_chamfer_type() {
+    let literal = |flag| json!({"kind":"literal","value":flag});
+    for stored in [None, Some(false), Some(true)] {
+        let flag = |rows: &mut Vec<Value>| {
+            if let Some(value) = stored {
+                rows.push(json!({"parameterId":"oppositeDirection","value":value}));
+            }
+        };
+        let mut two = vec![
+            json!({"parameterId":"chamferType","value":"TWO_OFFSETS"}),
+            json!({"parameterId":"width1","expression":"0.5 mm"}),
+            json!({"parameterId":"width2","expression":"0.25 mm"}),
+        ];
+        flag(&mut two);
+        assert_eq!(
+            chamfer_side(&Value::Array(two)),
+            (literal(stored == Some(true)), true)
+        );
+        let mut angled = vec![
+            json!({"parameterId":"chamferType","value":"OFFSET_ANGLE"}),
+            json!({"parameterId":"width","expression":"0.5 mm"}),
+            json!({"parameterId":"angle","expression":"30 deg"}),
+        ];
+        flag(&mut angled);
+        assert_eq!(
+            chamfer_side(&Value::Array(angled)),
+            (literal(stored == Some(true)), true)
+        );
+        let mut equal = vec![
+            json!({"parameterId":"chamferType","value":"EQUAL_OFFSETS"}),
+            json!({"parameterId":"width","expression":"0.5 mm"}),
+        ];
+        flag(&mut equal);
+        assert_eq!(chamfer_side(&Value::Array(equal)), (literal(false), false));
+    }
+}
+
 #[test]
 fn tangent_propagation_is_a_rule_on_the_selected_edges() {
     for stored in [true, false] {

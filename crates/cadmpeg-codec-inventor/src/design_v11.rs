@@ -29,8 +29,10 @@ const AXES_REFUSED: &str =
 pub(crate) mod assembly;
 pub(crate) mod evaluations;
 pub(crate) mod feature_options;
+mod loft;
 pub(crate) mod omissions;
 mod operations;
+pub(crate) mod outputs;
 mod parameters;
 pub(crate) mod sheet_metal;
 mod sketches;
@@ -98,6 +100,7 @@ fn finish(
         reads,
         losses,
     )?;
+    loft::project(ctx, ir, features, parameters, reads.parameters, losses)?;
     sheet_metal::attachments::project(ir, features, reads.nodes.operations)?;
     losses.extend(sheet_metal::feature_reliefs(
         ir,
@@ -393,6 +396,7 @@ fn native(kind: &str) -> Result<FeatureOperation, CodecError> {
     Ok(FeatureOperation::Native {
         kind: cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("inventor"), kind)
             .ok_or_else(|| CodecError::malformed("Inventor v11 operation kind is blank"))?,
+        marker: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
     })

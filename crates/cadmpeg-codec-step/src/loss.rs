@@ -91,6 +91,8 @@ pub(crate) enum StepLossCode {
     UncertaintyLengthUnresolved,
     /// The document length unit did not resolve.
     DocumentLengthUnitUnresolved,
+    /// No document length unit was declared; coordinates use millimetre default.
+    DocumentLengthUnitAssumed,
     /// The document plane-angle unit did not resolve.
     DocumentAngleUnitUnresolved,
     /// A LINE parameter scale did not resolve.
@@ -229,6 +231,9 @@ pub(crate) enum StepLossCode {
     UnknownSurfaceFaceOmitted,
     /// Geometry carriers were not written.
     GeometryCarrierNotWritten,
+    /// Construction-only carriers were not written; the geometry written for
+    /// the shape does not depend on them.
+    GeometryConstructionCarrierNotWritten,
     /// Coedge pcurve carriers use unwritable geometry or surface references.
     PcurveCarrierUnwritable,
     /// Pcurves on helix surfaces written as fitted B-spline surfaces, whose
@@ -448,6 +453,9 @@ pub(crate) enum StepLossCode {
     /// The faces on a spindle `TOROIDAL_SURFACE` do not select one sheet, so
     /// the surface carries no sheet selection.
     TorusSheetUnresolved,
+    /// The boundary of the faces on a spindle `TOROIDAL_SURFACE` lies outside
+    /// its tolerance of both sheets; the nearer sheet is assumed.
+    TorusSheetAssumed,
     /// Several text occurrences of one callout each stay their own presentation.
     CalloutTextApart,
     /// A shape aspect that PMI names has no geometric item, so it stays unresolved.
@@ -455,6 +463,9 @@ pub(crate) enum StepLossCode {
     /// A shape aspect has no part in the direction that its relationships state,
     /// so it takes those of the other direction.
     PmiAspectDirectionAssumed,
+    /// A datum feature with no item of its own takes the items of the datum
+    /// that it establishes.
+    PmiDatumFeatureItemsAssumed,
     /// A geometric tolerance relationship does not join two segments of one kind.
     PmiToleranceRelationshipUnmapped,
     /// A leader curve's points cannot be stated in the presentation's plane.
@@ -525,6 +536,7 @@ impl StepLossCode {
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
             Self::UncertaintyLengthUnresolved => "geometry.uncertainty-length-unresolved",
             Self::DocumentLengthUnitUnresolved => "geometry.document-length-unit-unresolved",
+            Self::DocumentLengthUnitAssumed => "geometry.document-length-unit-assumed",
             Self::DocumentAngleUnitUnresolved => "geometry.document-angle-unit-unresolved",
             Self::LineParameterScaleUnresolved => "geometry.line-parameter-scale-unresolved",
             Self::TopologyAliasRootNameDropped => "topology.alias-root-name-dropped",
@@ -601,6 +613,9 @@ impl StepLossCode {
             Self::CurvelessEdgeOmitted => "geometry.curveless-edge-omitted",
             Self::UnknownSurfaceFaceOmitted => "geometry.unknown-surface-face-omitted",
             Self::GeometryCarrierNotWritten => "geometry.carrier-not-written",
+            Self::GeometryConstructionCarrierNotWritten => {
+                "geometry.construction-carrier-not-written"
+            }
             Self::PcurveCarrierUnwritable => "pcurve.carrier-unwritable",
             Self::PcurveOnFittedHelixSurface => "pcurve.on-fitted-helix-surface",
             Self::AssemblyOccurrenceOmittedNoParentProduct => {
@@ -702,9 +717,11 @@ impl StepLossCode {
             Self::CsgProfileGapClosed => "csg.profile-gap-closed",
             Self::CsgDesignUnscoped => "csg.design-unscoped",
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
+            Self::TorusSheetAssumed => "geometry.torus-sheet-assumed",
             Self::CalloutTextApart => "pmi.callout-text-apart",
             Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
             Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
+            Self::PmiDatumFeatureItemsAssumed => "pmi.datum-feature-items-assumed",
             Self::PmiToleranceRelationshipUnmapped => "pmi.tolerance-relationship-unmapped",
             Self::PmiLeaderPathUnplaced => "pmi.leader-path-unplaced",
             Self::PmiValueFormatDisagreed => "pmi.value-format-disagreed",
@@ -783,6 +800,7 @@ impl StepLossCode {
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
             | Self::NonManifoldEdgeSplit
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::OccurrencePlacementInferred => Severity::Info,
             _ => Severity::Warning,
         }
@@ -860,6 +878,7 @@ impl StepLossCode {
             | Self::PmiLengthUnitUnresolved
             | Self::PmiAngleUnitUnresolved
             | Self::GeometryCarrierNotWritten
+            | Self::GeometryConstructionCarrierNotWritten
             | Self::HelixFitFailed
             | Self::InstancePrototypeBodiesOmitted
             | Self::ProceduralDefinitionNotWritten => LossTaxonomy::GeometryNotTransferred,
@@ -928,10 +947,12 @@ impl StepLossCode {
                 LossTaxonomy::GeometryNotTransferred
             }
             Self::CsgProfileGapClosed
+            | Self::DocumentLengthUnitAssumed
             | Self::AngleUnitFactorCorrected
             | Self::LengthUnitContradicted
             | Self::OccurrencePlacementInferred
-            | Self::TorusSheetUnresolved => LossTaxonomy::DecodeDiagnostic,
+            | Self::TorusSheetUnresolved
+            | Self::TorusSheetAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CsgDesignUnscoped
             | Self::ParsePresentationLiteralUnrepresentable
             | Self::HeaderControlsOmitted => LossTaxonomy::MetadataNotTransferred,
@@ -975,6 +996,7 @@ impl StepLossCode {
             | Self::CalloutTextApart
             | Self::PmiAspectUnresolved
             | Self::PmiAspectDirectionAssumed
+            | Self::PmiDatumFeatureItemsAssumed
             | Self::PmiToleranceRelationshipUnmapped
             | Self::PmiLeaderPathUnplaced
             | Self::PmiValueFormatDisagreed
@@ -1080,6 +1102,7 @@ mod tests {
                 "geometry.uncertainty-length-ambiguous",
                 "geometry.uncertainty-length-unresolved",
                 "geometry.document-length-unit-unresolved",
+                "geometry.document-length-unit-assumed",
                 "geometry.document-angle-unit-unresolved",
                 "geometry.line-parameter-scale-unresolved",
                 "topology.alias-root-name-dropped",
@@ -1146,6 +1169,7 @@ mod tests {
                 "geometry.curveless-edge-omitted",
                 "geometry.unknown-surface-face-omitted",
                 "geometry.carrier-not-written",
+                "geometry.construction-carrier-not-written",
                 "pcurve.carrier-unwritable",
                 "pcurve.on-fitted-helix-surface",
                 "assembly.occurrence-omitted-no-parent-product",
@@ -1241,9 +1265,11 @@ mod tests {
                 "csg.profile-gap-closed",
                 "csg.design-unscoped",
                 "geometry.torus-sheet-unresolved",
+                "geometry.torus-sheet-assumed",
                 "pmi.callout-text-apart",
                 "pmi.aspect-unresolved",
                 "pmi.aspect-direction-assumed",
+                "pmi.datum-feature-items-assumed",
                 "pmi.tolerance-relationship-unmapped",
                 "pmi.leader-path-unplaced",
                 "pmi.value-format-disagreed",

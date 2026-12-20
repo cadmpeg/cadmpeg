@@ -257,14 +257,14 @@ pub(crate) enum TreeParent {
 }
 
 impl TreeParent {
-    fn record_id(&self) -> Option<&str> {
+    pub(crate) fn record_id(&self) -> Option<&str> {
         match self {
             Self::Record { record_id, .. } => Some(record_id),
             Self::Source(_) => None,
         }
     }
 
-    fn source_id(&self) -> Option<FeatureSource> {
+    pub(crate) fn source_id(&self) -> Option<FeatureSource> {
         match self {
             Self::Record { source_id, .. } => *source_id,
             Self::Source(source_id) => Some(*source_id),
@@ -1542,14 +1542,10 @@ pub(crate) struct LineSides {
 cadmpeg_core::named_optional_field!(deserialize_next_side, u32, "next_side");
 
 /// A marker whose record a `sgSketch` curve list reads as a curve, and the
-/// kind its +17 code selects without that reading (DI-77).
+/// kind its +17 word selects without that reading (DI-77).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ListedCurveOverride {
-    /// Curve form the list reading gives the record: `line`, `circle` or `arc`.
-    pub(crate) form: &'static str,
-    /// The +17 code.
-    pub(crate) code: u32,
-    /// The kind the code selects without the list reading.
+    /// The kind the +17 word selects without the list reading.
     pub(crate) stored: SketchInputKind,
 }
 

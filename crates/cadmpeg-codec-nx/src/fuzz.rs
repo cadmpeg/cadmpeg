@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `()`-returning wrappers over internal parsers for the `cadmpeg-fuzz` targets.
+//! `()`-returning wrappers over internal parsers for the `cadmpeg-fuzz` targets,
+//! and the host profile the shared XT wrappers take.
 //!
 //! Each wrapper feeds arbitrary bytes to one internal parser and discards the
 //! result. The contract is that no input may panic.
 
 #![doc(hidden)]
 
-use crate::framing::node_kind::NodeKind;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Desktop salvage ceilings for fuzz wrappers.
@@ -15,6 +15,20 @@ use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 /// would silently shrink coverage. Wrappers must not copy that profile.
 fn fuzz_policy() -> DecodePolicy {
     DecodePolicy::default()
+}
+
+/// The NX fixed-record layout the shared XT fuzz entry points take.
+///
+/// The fuzz crate reads no NX layout constants of its own.
+pub fn xt_layout() -> &'static dyn cadmpeg_parasolid::xt::record::FixedLayout {
+    static LAYOUT: cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout =
+        cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout;
+    &LAYOUT
+}
+
+/// The shared stream kind NX classifies these bytes as.
+pub fn xt_kind(data: &[u8]) -> cadmpeg_parasolid::xt::XtKind {
+    crate::parasolid::classify(data).xt_kind()
 }
 
 /// Exercise the NX deltas walker.
@@ -52,62 +66,6 @@ pub fn om(data: &[u8]) -> Result<(), cadmpeg_core::CodecError> {
     Ok(())
 }
 
-/// Exercise NX analytic point extraction.
-pub fn geometry_points(data: &[u8]) {
-    drop(crate::geometry::points(data));
-}
-
-/// Exercise NX analytic curve extraction.
-pub fn geometry_curves(data: &[u8]) {
-    drop(crate::geometry::curves(data));
-}
-
-/// Exercise NX analytic surface extraction.
-pub fn geometry_surfaces(data: &[u8]) {
-    drop(crate::geometry::surfaces(data));
-}
-
-/// Exercise NX surface-intersection chart decoding.
-pub fn intersection(data: &[u8]) {
-    if let Ok(curves) =
-        crate::intersection::curves(data, crate::intersection::ChartPointLayout::Xyz3)
-    {
-        for curve in curves {
-            // discarded-value: fuzz decoded curve fields without using their values.
-            let _ = (curve.references, curve.pos);
-        }
-    }
-}
-
-/// Exercise NX NURBS curve extraction.
-pub fn nurbs_curves(data: &[u8]) {
-    let graph = crate::topology::Graph::parse(data);
-    drop(crate::nurbs::parse_with_graph(data, &graph).curves);
-}
-
-/// Exercise NX NURBS surface extraction.
-pub fn nurbs_surfaces(data: &[u8]) {
-    let graph = crate::topology::Graph::parse(data);
-    drop(crate::nurbs::parse_with_graph(data, &graph).surfaces);
-}
-
-/// Exercise NX Parasolid topology parsing.
-pub fn topology(data: &[u8]) {
-    let graph = crate::topology::Graph::parse(data);
-    for node in graph.of_kind(NodeKind::Body) {
-        // discarded-value: fuzz this bounded node read without using its value.
-        let _ = node.byte_at(0);
-        // discarded-value: fuzz this bounded scalar read without using its value.
-        let _ = node.f64_at(0);
-    }
-    drop(crate::topology::composite_curves(data));
-    drop(crate::topology::declared_composite_curves(data));
-    drop(crate::topology::blend_surfaces(data));
-    drop(crate::topology::offset_surfaces(data));
-    drop(crate::topology::surface_curves(data));
-    drop(crate::topology::trimmed_curves(data));
-}
-
 /// Exercise NX Parasolid stream extraction.
 pub fn parasolid(data: &[u8]) {
     let arena = DecodeArena::new();
@@ -130,13 +88,6 @@ mod tests {
     fn wrappers_accept_empty() {
         super::deltas(&[]);
         drop(super::om(&[]));
-        super::geometry_points(&[]);
-        super::geometry_curves(&[]);
-        super::geometry_surfaces(&[]);
-        super::intersection(&[]);
-        super::nurbs_curves(&[]);
-        super::nurbs_surfaces(&[]);
-        super::topology(&[]);
         super::parasolid(&[]);
     }
 
@@ -158,31 +109,68 @@ mod tests {
 
     #[test]
     fn geometry_wrappers_accept_fixture() {
+        use cadmpeg_parasolid::xt::carrier;
         let stream = crate::test_support::test_streams::partition_stream();
-        super::geometry_points(&stream);
-        super::geometry_curves(&stream);
-        super::geometry_surfaces(&stream);
+        let layout = super::xt_layout();
+        drop(carrier::points(layout, &stream));
+        drop(carrier::curves(layout, &stream));
+        drop(carrier::surfaces(layout, &stream));
     }
 
     #[test]
     fn intersection_wrapper_accepts_fixture() {
+        use cadmpeg_parasolid::xt::carrier::intersection::{curves, ChartPointLayout};
         let stream =
             crate::test_support::test_streams::charted_intersection_curve_topology_partition_stream(
             );
-        super::intersection(&stream);
+        if let Ok(curves) = curves(
+            super::xt_layout(),
+            &stream,
+            super::xt_kind(&stream),
+            ChartPointLayout::Xyz3,
+        ) {
+            for curve in curves {
+                // discarded-value: exercise decoded curve fields without using their values.
+                let _ = (curve.references, curve.pos);
+            }
+        }
     }
 
     #[test]
     fn nurbs_wrappers_accept_fixture() {
+        use cadmpeg_parasolid::xt::carrier::nurbs;
+        use cadmpeg_parasolid::xt::topology::Graph;
         let stream = crate::test_support::test_deltas::bspline_partition_stream();
-        super::nurbs_curves(&stream);
-        super::nurbs_surfaces(&stream);
+        let layout = super::xt_layout();
+        let graph = Graph::parse(&stream, layout);
+        let parsed = nurbs::parse_with_graph(layout, &stream, &graph);
+        drop(parsed.curves);
+        drop(parsed.surfaces);
     }
 
     #[test]
     fn topology_wrapper_accepts_fixture() {
+        use cadmpeg_parasolid::xt::node_kind::NodeKind;
+        use cadmpeg_parasolid::xt::topology::{self, Graph};
         let stream = crate::test_support::test_streams::topology_partition_stream();
-        super::topology(&stream);
+        let layout = super::xt_layout();
+        let graph = Graph::parse(&stream, layout);
+        for node in graph.of_kind(NodeKind::Body) {
+            // discarded-value: exercise this bounded node read without using its value.
+            let _ = node.byte_at(0);
+            // discarded-value: exercise this bounded scalar read without using its value.
+            let _ = node.f64_at(0);
+        }
+        drop(topology::composite_curves(&stream, layout));
+        drop(topology::declared_composite_curves(
+            &stream,
+            layout,
+            super::xt_kind(&stream),
+        ));
+        drop(topology::blend_surfaces(&stream, layout));
+        drop(topology::offset_surfaces(&stream, layout));
+        drop(topology::surface_curves(&stream, layout));
+        drop(topology::trimmed_curves(&stream, layout));
     }
 
     #[test]

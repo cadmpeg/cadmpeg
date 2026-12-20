@@ -3,6 +3,7 @@
 //! qualified by the evaluation or process state that holds the delta (§3.2).
 
 use std::fmt::Display;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,9 +19,20 @@ const QUALIFIER_SEPARATOR: char = ' ';
 /// that id in the delta of the evaluation or process state of the qualifier
 /// id. Any other key is a top-level entity id. Ids hold no whitespace (§2.2),
 /// so every string is one key of one form.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AnnotationKey(String);
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AnnotationKey(Arc<str>);
+
+impl Serialize for AnnotationKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for AnnotationKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|key| Self(Arc::from(key)))
+    }
+}
 
 /// What an annotation key names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +81,9 @@ impl AnnotationKey {
     }
 
     pub(super) fn qualified(qualifier: &str, record: &str) -> Self {
-        Self(format!("{qualifier}{QUALIFIER_SEPARATOR}{record}"))
+        Self(Arc::from(format!(
+            "{qualifier}{QUALIFIER_SEPARATOR}{record}"
+        )))
     }
 
     /// What the key names.
@@ -92,11 +106,11 @@ impl AnnotationKey {
     }
 
     /// The key with each id it holds replaced by `map` of that id.
-    pub(super) fn map(&self, mut map: impl FnMut(&str) -> String) -> Self {
+    pub(super) fn map<'m>(&self, mut map: impl FnMut(&str) -> &'m str) -> Self {
         match self.target() {
-            AnnotationTarget::Entity(id) => Self(map(id)),
+            AnnotationTarget::Entity(id) => Self(Arc::from(map(id))),
             AnnotationTarget::Delta { qualifier, record } => {
-                Self::qualified(&map(qualifier), &map(record))
+                Self::qualified(map(qualifier), map(record))
             }
         }
     }
@@ -120,21 +134,21 @@ impl AnnotationKey {
 impl From<Identity> for AnnotationKey {
     /// The key of the top-level entity `id`.
     fn from(id: Identity) -> Self {
-        Self(id.into_string())
+        Self(Arc::clone(id.shared_text()))
     }
 }
 
 impl From<&Identity> for AnnotationKey {
     /// The key of the top-level entity `id`.
     fn from(id: &Identity) -> Self {
-        Self(id.as_str().to_owned())
+        Self(Arc::clone(id.shared_text()))
     }
 }
 
 impl From<&NativeId> for AnnotationKey {
     /// The key of the native record `id`.
     fn from(id: &NativeId) -> Self {
-        Self(id.as_str().to_owned())
+        Self(Arc::from(id.as_str()))
     }
 }
 
@@ -148,21 +162,21 @@ impl From<&AnnotationKey> for AnnotationKey {
 #[cfg(test)]
 impl From<&str> for AnnotationKey {
     fn from(key: &str) -> Self {
-        Self(key.to_owned())
+        Self(Arc::from(key))
     }
 }
 
 #[cfg(test)]
 impl From<String> for AnnotationKey {
     fn from(key: String) -> Self {
-        Self(key)
+        Self(Arc::from(key))
     }
 }
 
 #[cfg(test)]
 impl From<&String> for AnnotationKey {
     fn from(key: &String) -> Self {
-        Self(key.clone())
+        Self(Arc::from(key.as_str()))
     }
 }
 
@@ -172,15 +186,9 @@ impl std::borrow::Borrow<str> for AnnotationKey {
     }
 }
 
-impl std::borrow::Borrow<String> for AnnotationKey {
-    fn borrow(&self) -> &String {
-        &self.0
-    }
-}
-
 impl PartialEq<str> for AnnotationKey {
     fn eq(&self, other: &str) -> bool {
-        self.0 == other
+        *self.0 == *other
     }
 }
 

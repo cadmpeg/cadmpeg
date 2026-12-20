@@ -34,7 +34,7 @@ fn a_named_fixed_carrier_names_its_occurrence_with_a_loss() {
             .occurrences
             .iter()
             .find(|occurrence| {
-                occurrence.id == crate::ids::neutral_component_occurrence_id(&guid(key))
+                occurrence.id == crate::record_ids::neutral_component_occurrence_id(&guid(key))
             })
             .expect("occurrence")
             .name

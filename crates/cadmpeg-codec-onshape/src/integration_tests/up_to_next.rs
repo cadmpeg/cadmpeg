@@ -195,6 +195,33 @@ fn stopped_with(bytes: &[u8], reason: &str) {
 }
 
 #[test]
+fn up_to_next_refuses_a_live_non_planar_face_wherever_it_lies() {
+    let bytes = changed(
+        &up_to_next_with_body("SOLID", false, [0.05, 0.05, 0.05], [0.06, 0.06, 0.06]),
+        |path, value| {
+            if path.ends_with("bodydetails/2.json") {
+                value["bodies"][1]["faces"][0]["surface"]["type"] = json!("CYLINDER");
+            }
+        },
+    );
+    stopped_with(&bytes, "no supported analytic intersection yet");
+}
+
+#[test]
+fn up_to_next_refuses_a_live_plane_nearly_parallel_to_the_travel() {
+    let bytes = changed(
+        &up_to_next_with_body("SOLID", false, [0.05, 0.05, 0.05], [0.06, 0.06, 0.06]),
+        |path, value| {
+            if path.ends_with("bodydetails/2.json") {
+                value["bodies"][1]["faces"][0]["surface"]["normal"] =
+                    json!({"x": 1.0, "y": 0.0, "z": 1e-15});
+            }
+        },
+    );
+    stopped_with(&bytes, "nearly parallel to the travel direction");
+}
+
+#[test]
 fn up_to_next_ends_only_on_live_bodies() {
     let (low, high) = ([0.005, 0.002, 0.0005], [0.008, 0.004, 0.001]);
     // A live body of any type in front of the covering face blocks the travel.

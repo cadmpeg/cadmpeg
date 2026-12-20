@@ -11,11 +11,9 @@
 //! section from where the accepted prefix ends, so the records, diagnostics,
 //! charges and any refusal are those of a serial parse.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace};
 
-use super::{ParseDiagnostic, Parser, RawRecord};
+use super::{DataRecords, ParseDiagnostic, Parser, RawRecord};
 use crate::lex::{Token, TokenKind};
 
 /// Sections shorter than this are parsed on the calling thread alone.
@@ -34,8 +32,8 @@ struct RangeParse {
     start: usize,
     /// The records in source order, each name once.
     records: Vec<(u64, RawRecord)>,
-    /// The lowest and highest instance name of `records`.
-    names: Option<(u64, u64)>,
+    /// The instance names of `records` in ascending order.
+    names: Vec<u64>,
     diagnostics: Vec<ParseDiagnostic>,
     /// The token after the last record: the next range's first instance
     /// name, `ENDSEC`, or the end of input.
@@ -52,11 +50,7 @@ impl Parser<'_, '_, '_> {
     /// on several threads and leaves the parser after it, as the serial loop
     /// would. Leaves the parser where it is when the section is short, the
     /// host runs one thread, or the first range cannot be used.
-    pub(super) fn parse_data_ranges(
-        &mut self,
-        records: &mut BTreeMap<u64, RawRecord>,
-        stated: &mut BTreeSet<u64>,
-    ) {
+    pub(super) fn parse_data_ranges(&mut self, records: &mut DataRecords) {
         if !self.parallel_data
             || !matches!(
                 self.current.as_ref().map(|token| &token.kind),
@@ -89,7 +83,7 @@ impl Parser<'_, '_, '_> {
                 .collect::<Vec<_>>()
         });
         let mut at = start;
-        let mut above = stated.last().copied();
+        let mut accepted_names = Vec::<Vec<u64>>::new();
         let mut accepted = Vec::new();
         let mut resume = None;
         for parse in parses {
@@ -103,10 +97,10 @@ impl Parser<'_, '_, '_> {
                 parse.current.as_ref().map(|token| &token.kind),
                 Some(TokenKind::Name(name)) if name == "ENDSEC"
             );
-            let new_names = match (above, parse.names) {
-                (Some(above), Some((lowest, _))) => lowest > above,
-                _ => true,
-            };
+            let new_names = parse.names.iter().all(|&name| !records.is_stated(name))
+                && accepted_names
+                    .iter()
+                    .all(|names| disjoint(&parse.names, names));
             if parse.start != at
                 || !follows
                 || !new_names
@@ -114,9 +108,7 @@ impl Parser<'_, '_, '_> {
             {
                 break;
             }
-            if let Some((_, highest)) = parse.names {
-                above = Some(highest);
-            }
+            accepted_names.push(parse.names);
             accepted.push(parse.records);
             self.diagnostics.extend(parse.diagnostics);
             at = parse
@@ -125,18 +117,8 @@ impl Parser<'_, '_, '_> {
                 .map_or(input.len(), |token| token.span.start);
             resume = Some((parse.current, parse.last_end, parse.lexer_at));
         }
-        let mut parsed = Vec::with_capacity(accepted.iter().map(Vec::len).sum());
         for range in accepted {
-            parsed.extend(range);
-        }
-        if stated.is_empty() {
-            *stated = parsed.iter().map(|(id, _)| *id).collect();
-            *records = parsed.into_iter().collect();
-        } else {
-            for (id, record) in parsed {
-                stated.insert(id);
-                records.insert(id, record);
-            }
+            records.extend(range);
         }
         if let Some((current, last_end, lexer_at)) = resume {
             self.lexer.seek(lexer_at);
@@ -171,7 +153,6 @@ fn parse_range(
     if names.windows(2).any(|pair| pair[0] == pair[1]) {
         return None;
     }
-    let names = names.first().copied().zip(names.last().copied());
     let trace = ctx.take_trace();
     Some(RangeParse {
         start: from,
@@ -183,6 +164,30 @@ fn parse_range(
         current: parser.current,
         trace,
     })
+}
+
+/// Whether the ascending `left` and `right` share no name.
+fn disjoint(left: &[u64], right: &[u64]) -> bool {
+    if let (Some(left_first), Some(left_last), Some(right_first), Some(right_last)) =
+        (left.first(), left.last(), right.first(), right.last())
+    {
+        if left_last < right_first || right_last < left_first {
+            return true;
+        }
+    }
+    let (mut left, mut right) = (left.iter().peekable(), right.iter().peekable());
+    while let (Some(&&a), Some(&&b)) = (left.peek(), right.peek()) {
+        match a.cmp(&b) {
+            std::cmp::Ordering::Less => {
+                left.next();
+            }
+            std::cmp::Ordering::Greater => {
+                right.next();
+            }
+            std::cmp::Ordering::Equal => return false,
+        }
+    }
+    true
 }
 
 /// The first byte of each range of the section from `start`: `start`, then

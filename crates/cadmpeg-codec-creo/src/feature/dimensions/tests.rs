@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    dimensions, element_spans, round_radius, ElementSpan, ModelDimension, RoundDimensionRadius,
-    ANGULAR_DIMENSION_TYPE,
+    chamfer_distance, dimensions, element_spans, round_radius, ElementSpan, ModelDimension,
+    RoundDimensionRadius, ANGULAR_DIMENSION_TYPE,
 };
 use crate::test_support::{dim_array, DimSlot};
 use cadmpeg_ir::scalar::PositiveReal;
@@ -321,4 +321,72 @@ fn element_spans_end_at_each_symbol() {
             },
         ])
     );
+}
+
+fn row(dim_type: u32, feature_id: Option<u32>, value: Option<f64>) -> ModelDimension {
+    ModelDimension {
+        offset: 0,
+        dim_type,
+        feature_id,
+        value,
+    }
+}
+
+#[test]
+fn chamfer_distance_is_the_only_distance_row_of_the_feature() {
+    let rows = [
+        row(1, Some(40), Some(30.0)),
+        row(9, Some(67), Some(1.5)),
+        row(9, Some(68), Some(2.0)),
+        row(9, Some(68), Some(2.0)),
+        row(3, Some(70), Some(1.0)),
+        row(9, Some(71), Some(1.0)),
+        row(9, Some(71), None),
+        row(9, Some(72), Some(-1.0)),
+        row(9, None, Some(4.0)),
+    ];
+    assert_eq!(chamfer_distance(&rows, 67), Some(positive(1.5)));
+    assert_eq!(chamfer_distance(&rows, 68), None);
+    assert_eq!(chamfer_distance(&rows, 70), None);
+    assert_eq!(chamfer_distance(&rows, 71), None);
+    assert_eq!(chamfer_distance(&rows, 72), None);
+    assert_eq!(chamfer_distance(&rows, 99), None);
+}
+
+#[test]
+fn chamfer_distance_row_decodes_from_a_later_element() {
+    let (bytes, _) = dim_array(
+        b"",
+        &[
+            DimSlot::Prototype(PROTOTYPE),
+            DimSlot::Later(b"\xe3\xe2\xe2\xe1\x08\x09\x43\x20\xe4\x02\xe3\x2f\x04\x00\x2f\x04\x00"),
+        ],
+    );
+    let rows = dimensions(&bytes);
+    assert_eq!(chamfer_distance(&rows, 0x43), Some(positive(2.5)));
+}
+
+#[test]
+fn shell_wall_dimension_requires_unique_positive_kind_209() {
+    let later = b"\xe3\xe2\xe2\xe1\x08\x80\xd1\x64\x20\xe4\x02\xe3\x2f\x04\x00\x2f\x04\x00";
+    let make = |slots: &[DimSlot<'_>]| dimensions(&dim_array(b"", slots).0);
+    let rows = make(&[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(later)]);
+    assert_eq!(super::shell_thickness(&rows, 100), Some(positive(2.5)));
+    assert_eq!(super::shell_thickness(&rows, 99), None);
+    assert_eq!(super::shell_thickness(&rows, 89), None);
+    let duplicate = make(&[
+        DimSlot::Prototype(PROTOTYPE),
+        DimSlot::Later(later),
+        DimSlot::Later(later),
+    ]);
+    assert_eq!(super::shell_thickness(&duplicate, 100), None);
+    let zero = b"\xe3\xe2\xe2\xe1\x08\x80\xd1\x64\x20\xe4\x02\xe3\x18\x18";
+    let rows = make(&[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(zero)]);
+    assert_eq!(super::shell_thickness(&rows, 100), None);
+    let negative = b"\xe3\xe2\xe2\xe1\x08\x80\xd1\x64\x20\xe4\x02\xe3\x48\x00\x00\x48\x00\x00";
+    let rows = make(&[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(negative)]);
+    assert_eq!(super::shell_thickness(&rows, 100), None);
+    let unread = b"\xe3\xe2\xe2\xe1\x08\x80\xd1\x64\x20\xe4\x02\xe3\xe1";
+    let rows = make(&[DimSlot::Prototype(PROTOTYPE), DimSlot::Later(unread)]);
+    assert_eq!(super::shell_thickness(&rows, 100), None);
 }

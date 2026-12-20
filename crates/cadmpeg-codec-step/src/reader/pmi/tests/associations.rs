@@ -782,3 +782,116 @@ fn a_tolerance_is_written_on_its_dimension_and_a_location_between_its_sides() {
     assert_eq!(definitions(&read), definitions(&result));
     assert_eq!(definitions(&read), (NonZeroU32::new(1), true, vec![2]));
 }
+
+const DATUM_FEATURE: &str = "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=DATUM_FEATURE('','',#3,.T.);
+#61=DATUM('','',#3,.F.,'A');
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#60,#61);
+#64=FLATNESS_TOLERANCE('','',#50,#60);
+";
+
+#[test]
+fn a_datum_feature_with_no_item_takes_the_items_of_its_datum() {
+    let result = decode(&format!(
+        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);"
+    ));
+    assert_eq!(targets(&result, 64), [21]);
+    assert_eq!(targets(&result, 61), [21]);
+    assert!(charged(
+        &result,
+        StepLossCode::PmiDatumFeatureItemsAssumed,
+        "#60"
+    ));
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 1);
+    assert_eq!(count(&result, StepLossCode::PmiAspectUnresolved), 0);
+}
+
+#[test]
+fn a_datum_feature_with_an_item_of_its_own_keeps_it() {
+    let result = decode(&format!(
+        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);
+#65=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#60,#4,#22);"
+    ));
+    assert_eq!(targets(&result, 64), [22]);
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
+}
+
+#[test]
+fn a_datum_feature_whose_datum_has_no_item_stays_unresolved() {
+    let result = decode(DATUM_FEATURE);
+    assert_eq!(targets(&result, 64), [60]);
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
+    assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#60"));
+}
+
+#[test]
+fn a_datum_feature_with_no_datum_stays_unresolved() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=DATUM_FEATURE('','',#3,.T.);
+#64=FLATNESS_TOLERANCE('','',#50,#60);",
+    );
+    assert_eq!(targets(&result, 64), [60]);
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
+    assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#60"));
+}
+
+#[test]
+fn a_datum_feature_with_two_datums_stays_unresolved() {
+    let result = decode(&format!(
+        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);
+#66=DATUM('','',#3,.F.,'B');
+#67=SHAPE_ASPECT_RELATIONSHIP('','',#60,#66);
+#68=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#66,#4,#22);"
+    ));
+    assert_eq!(targets(&result, 64), [60]);
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
+    assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#60"));
+}
+
+#[test]
+fn a_datum_feature_takes_no_item_of_another_feature_of_its_datum() {
+    let result = decode(&format!(
+        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);
+#70=DATUM_FEATURE('','',#3,.T.);
+#71=SHAPE_ASPECT_RELATIONSHIP('','',#70,#61);
+#72=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#70,#4,#22);"
+    ));
+    assert_eq!(targets(&result, 64), [21]);
+}
+
+#[test]
+fn a_datum_feature_whose_datum_item_does_not_decode_stays_unresolved() {
+    let result = decode(&format!(
+        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#50);"
+    ));
+    assert_eq!(targets(&result, 64), [60]);
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
+    assert!(charged(&result, StepLossCode::PmiAspectUnresolved, "#60"));
+}
+
+#[test]
+fn a_datum_feature_that_a_second_datum_names_stays_unresolved() {
+    let result = decode(&format!(
+        "{DATUM_FEATURE}#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);
+#66=DATUM('','',#3,.F.,'B');
+#67=SHAPE_ASPECT_RELATIONSHIP('','',#66,#60);
+#68=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#66,#4,#22);"
+    ));
+    assert_eq!(targets(&result, 64), [60]);
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
+}
+
+#[test]
+fn a_datum_feature_that_its_datum_names_the_other_way_stays_unresolved() {
+    let result = decode(
+        "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.1),#1);
+#60=DATUM_FEATURE('','',#3,.T.);
+#61=DATUM('','',#3,.F.,'A');
+#62=SHAPE_ASPECT_RELATIONSHIP('','',#61,#60);
+#63=GEOMETRIC_ITEM_SPECIFIC_USAGE('','',#61,#4,#21);
+#64=FLATNESS_TOLERANCE('','',#50,#60);",
+    );
+    assert_eq!(targets(&result, 64), [60]);
+    assert_eq!(count(&result, StepLossCode::PmiDatumFeatureItemsAssumed), 0);
+}

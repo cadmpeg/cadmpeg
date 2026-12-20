@@ -96,13 +96,12 @@ fuzz_reason = "focused targets call SatCodec"
 
 [[crate]]
 id = "solidcraft"
-names = ["SolidcraftCodec"]
+names = ["SolidcraftCodec", "SolidcraftEncoder", "StepExporter"]
 fuzz = "required"
 
 [[crate]]
 id = "sldprt"
 names = ["SldprtCodec"]
-hidden = ["transmit"]
 fuzz = "required"
 
 [[crate]]
@@ -135,3 +134,9 @@ id = "onshape"
 names = ["OnshapeCodec"]
 fuzz = "absent"
 fuzz_reason = "synthetic bundles exercise OnshapeCodec"
+
+[[crate]]
+id = "xt"
+names = ["XtCodec"]
+fuzz = "absent"
+fuzz_reason = "the codec target calls XtCodec directly"

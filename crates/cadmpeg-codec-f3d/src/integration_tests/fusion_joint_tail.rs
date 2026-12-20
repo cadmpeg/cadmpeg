@@ -95,7 +95,7 @@ fn geometry_depth_charges_omitted_joints() {
         .decode(
             &mut Cursor::new(&bytes[..]),
             &DecodeOptions {
-                depth: cadmpeg_core::decode::DecodeDepth::Geometry,
+                demand: cadmpeg_core::decode::DecodeDepth::Geometry.into(),
                 ..DecodeOptions::default()
             },
         )

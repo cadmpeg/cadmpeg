@@ -161,7 +161,7 @@ fn owned_surface_keeps_shifted_terminal_span_identity_parameters_without_a_loss(
 }
 
 #[test]
-fn new_tail_forms_refuse_chart_changes_that_are_not_transferred() {
+fn new_tail_forms_retain_the_surface_and_report_untransferred_chart_changes() {
     use crate::layout::surface_terminal_span_tail as layout;
     for (parameters, suffix, descending) in [
         (
@@ -194,12 +194,31 @@ fn new_tail_forms_refuse_chart_changes_that_are_not_transferred() {
         let bytes = a5_surface_stream_with_tail(&tail);
         let records = crate::wire::records::consolidated_records(&bytes);
         let mut refusal = crate::nurbs::LaneRefusals::new();
-        assert!(
-            super::super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
-                .expect("surface refusal")
-                .is_empty()
+        let surfaces = super::super::a5_owned_surfaces_from_records(&bytes, &records, &mut refusal)
+            .expect("surface with separate chart parameters");
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(
+            surfaces[0].geometry.u_knots().as_slice(),
+            &[0.0, 0.0, 1.0, 1.0]
         );
-        assert!(refusal.take_notes().is_empty());
+        assert_eq!(
+            surfaces[0].geometry.v_knots().as_slice(),
+            &[0.0, 0.0, 1.0, 1.0]
+        );
+        let notes = refusal.take_notes();
+        assert_eq!(notes.len(), 2);
+        for code in [
+            "geometry.surface-parameters-not-transferred",
+            "geometry.surface-extrapolation-not-transferred",
+        ] {
+            assert_eq!(
+                notes
+                    .iter()
+                    .filter(|note| note.code.local_code() == code)
+                    .count(),
+                1
+            );
+        }
     }
 }
 

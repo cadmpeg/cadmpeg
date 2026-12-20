@@ -190,6 +190,7 @@ fn a_real_feature_rename_replaces_a_patched_member_and_charges_its_metadata() {
     let generated = crate::writer::resolved_feature_payload(
         lane,
         &native.feature_histories,
+        &[],
         &renames,
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::units::Tolerances::default().linear,
@@ -600,6 +601,7 @@ fn legacy_marker_metadata_edits_preserve_the_complete_marker_bytes() {
                 lane,
                 &native.feature_histories,
                 &[],
+                &[],
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear
             )
@@ -667,6 +669,7 @@ fn marker_replay_requires_reparsed_membership_identity_and_values() {
             crate::writer::resolved_feature_payload(
                 &changed,
                 &native.feature_histories,
+                &[],
                 &[],
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 cadmpeg_ir::units::Tolerances::default().linear
@@ -899,7 +902,8 @@ fn changed_display_semantics_do_not_replay_an_unchanged_source_member() {
         &cadmpeg_core::decode::DecodePolicy::desktop(),
     )
     .unwrap();
-    let baseline = crate::decode::decode(&ctx, root).unwrap();
+    let mut baseline = crate::decode::decode_without_digests(&ctx, root).unwrap();
+    crate::decode::record_digests(&ctx, &mut baseline).unwrap();
     let scan = crate::container::scan(&ctx, root).unwrap();
     let retained =
         crate::writer::retained_display_sections(decoded.ir(), Some(&baseline), Some(&scan))

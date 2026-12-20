@@ -149,14 +149,29 @@ fn duplicate_owners_and_conflicting_record_identities_do_not_choose_a_value() {
 }
 
 #[test]
+fn a_property_without_an_equation_attribute_transfers_its_literal() {
+    let source = xml(&RECORD.replace(" IsEquation=\"False\"", ""));
+    let (rows, _, losses) = facts(&[(MEMBER, source.as_bytes())]);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].values.last(),
+        Some(&Some(AttributeValue::String("Merlin".into())))
+    );
+    assert!(losses.is_empty());
+}
+
+#[test]
 fn equations_nested_values_and_unsupported_scalars_stay_opaque() {
     for record in [
         RECORD.replace("IsEquation=\"False\"", "IsEquation=\"True\""),
-        RECORD.replace(" IsEquation=\"False\"", ""),
-        RECORD.replace("<v:lpstr>Merlin</v:lpstr>", "<v:i4>37</v:i4>"),
+        RECORD.replace("<v:lpstr>Merlin</v:lpstr>", "<v:r8>37.5</v:r8>"),
         RECORD.replace(
             "<v:lpstr>Merlin</v:lpstr>",
             "<v:lpstr><v:lpstr>Merlin</v:lpstr></v:lpstr>",
+        ),
+        RECORD.replace(
+            "<v:lpstr>Merlin</v:lpstr>",
+            "<v:lpstr xml:lang=\"en\">Merlin</v:lpstr>",
         ),
     ] {
         let source = xml(&record);
@@ -164,6 +179,63 @@ fn equations_nested_values_and_unsupported_scalars_stay_opaque() {
         assert!(rows.is_empty());
         assert_eq!(losses.len(), 1);
     }
+}
+
+#[test]
+fn saved_scalar_children_transfer_their_stored_type_and_value() {
+    let source = xml(
+        r#"<property name="Count" pid="3" IsEquation="False"><v:i4>37</v:i4></property><property name="Short" pid="4" IsEquation="False"><v:i2>-4</v:i2></property><property name="Flag" pid="5" IsEquation="False"><v:bool>No</v:bool></property><property name="Spaced" pid="6" IsEquation="False"><v:lpstr xml:space="preserve">  a b </v:lpstr></property>"#,
+    );
+    let (rows, _, losses) = facts(&[(MEMBER, source.as_bytes())]);
+    assert!(losses.is_empty());
+    assert_eq!(rows.len(), 4);
+    let find = |name: &str| {
+        rows.iter()
+            .find(|row| row.values[4] == Some(AttributeValue::String(name.into())))
+            .unwrap()
+    };
+    for (name, kind, value) in [
+        ("Count", "i4", AttributeValue::Integer(37)),
+        ("Short", "i2", AttributeValue::Integer(-4)),
+        ("Flag", "bool", AttributeValue::Boolean(false)),
+        ("Spaced", "lpstr", AttributeValue::String("  a b ".into())),
+    ] {
+        assert_eq!(
+            find(name).values[5],
+            Some(AttributeValue::String(kind.into()))
+        );
+        assert_eq!(find(name).values[6], Some(value));
+    }
+}
+
+#[test]
+fn saved_compound_integers_and_booleans_transfer_their_stored_scalars() {
+    let (rows, _, losses) = compound_facts(
+        &["Config-2-Properties"],
+        &compound_stream(
+            &[
+                (3, typed_value(VT_I4, &37i32.to_le_bytes())),
+                (4, typed_value(VT_BOOL, &(-1i16).to_le_bytes())),
+            ],
+            &[(3, "Count"), (4, "Flag")],
+        ),
+    );
+    assert!(losses.is_empty());
+    let find = |name: &str| {
+        rows.iter()
+            .find(|row| row.values[4] == Some(AttributeValue::String(name.into())))
+            .unwrap()
+    };
+    assert_eq!(
+        find("Count").values[5],
+        Some(AttributeValue::String("i4".into()))
+    );
+    assert_eq!(find("Count").values[6], Some(AttributeValue::Integer(37)));
+    assert_eq!(
+        find("Flag").values[5],
+        Some(AttributeValue::String("bool".into()))
+    );
+    assert_eq!(find("Flag").values[6], Some(AttributeValue::Boolean(true)));
 }
 
 #[test]
@@ -177,54 +249,75 @@ fn empty_codepage_only_namespace_is_not_a_missing_property() {
 }
 
 fn compound_payload() -> Vec<u8> {
-    fn section(records: &[(u32, &str)], aliases: &[(u32, &str)]) -> Vec<u8> {
-        let mut values = vec![(1, vec![2, 0, 0, 0, 0xe9, 0xfd, 0, 0])];
-        for (pid, text) in records {
-            let mut value = vec![30, 0, 0, 0];
-            value.extend(u32::try_from(text.len() + 1).unwrap().to_le_bytes());
-            value.extend(text.as_bytes());
-            value.push(0);
-            while !value.len().is_multiple_of(4) {
-                value.push(0);
-            }
-            values.push((*pid, value));
-        }
-        let mut dictionary = u32::try_from(aliases.len() + 1)
-            .unwrap()
-            .to_le_bytes()
-            .to_vec();
-        for (pid, text) in std::iter::once(&(0, "")).chain(aliases) {
-            dictionary.extend(pid.to_le_bytes());
-            dictionary.extend(u32::try_from(text.len() + 1).unwrap().to_le_bytes());
-            dictionary.extend(text.as_bytes());
-            dictionary.push(0);
-        }
-        while !dictionary.len().is_multiple_of(4) {
-            dictionary.push(0);
-        }
-        values.push((0, dictionary));
-        let mut out = vec![0; 8 + values.len() * 8];
-        out[4..8].copy_from_slice(&u32::try_from(values.len()).unwrap().to_le_bytes());
-        for (i, (pid, value)) in values.iter().enumerate() {
-            let at = u32::try_from(out.len()).unwrap();
-            out[8 + i * 8..12 + i * 8].copy_from_slice(&pid.to_le_bytes());
-            out[12 + i * 8..16 + i * 8].copy_from_slice(&at.to_le_bytes());
-            out.extend(value);
-        }
-        let size = u32::try_from(out.len()).unwrap();
-        out[..4].copy_from_slice(&size.to_le_bytes());
-        out
-    }
-    let summary = section(&[], &[]);
-    let custom = section(
+    compound_stream(
         &[
-            (3, "stored"),
-            (4, ""),
-            (5, "stale"),
-            (0x0100_0005, "formula"),
+            (3, text_value("stored")),
+            (4, text_value("")),
+            (5, text_value("stale")),
+            (0x0100_0005, text_value("formula")),
         ],
         &[(3, "Designer"), (4, "Blank"), (5, "Mass")],
-    );
+    )
+}
+
+const VT_I2: u16 = 2;
+const VT_I4: u16 = 3;
+const VT_BOOL: u16 = 11;
+const VT_LPSTR: u16 = 30;
+
+fn typed_value(kind: u16, payload: &[u8]) -> Vec<u8> {
+    let mut value = kind.to_le_bytes().to_vec();
+    value.extend([0, 0]);
+    value.extend(payload);
+    while !value.len().is_multiple_of(4) {
+        value.push(0);
+    }
+    value
+}
+
+fn text_value(text: &str) -> Vec<u8> {
+    let mut payload = u32::try_from(text.len() + 1)
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
+    payload.extend(text.as_bytes());
+    payload.push(0);
+    typed_value(VT_LPSTR, &payload)
+}
+
+fn compound_section(values: &[(u32, Vec<u8>)], aliases: &[(u32, &str)]) -> Vec<u8> {
+    let mut records = vec![(1, typed_value(VT_I2, &[0xe9, 0xfd]))];
+    records.extend_from_slice(values);
+    let mut dictionary = u32::try_from(aliases.len() + 1)
+        .unwrap()
+        .to_le_bytes()
+        .to_vec();
+    for (pid, text) in std::iter::once(&(0u32, "")).chain(aliases.iter()) {
+        dictionary.extend(pid.to_le_bytes());
+        dictionary.extend(u32::try_from(text.len() + 1).unwrap().to_le_bytes());
+        dictionary.extend(text.as_bytes());
+        dictionary.push(0);
+    }
+    while !dictionary.len().is_multiple_of(4) {
+        dictionary.push(0);
+    }
+    records.push((0, dictionary));
+    let mut out = vec![0; 8 + records.len() * 8];
+    out[4..8].copy_from_slice(&u32::try_from(records.len()).unwrap().to_le_bytes());
+    for (i, (pid, value)) in records.iter().enumerate() {
+        let at = u32::try_from(out.len()).unwrap();
+        out[8 + i * 8..12 + i * 8].copy_from_slice(&pid.to_le_bytes());
+        out[12 + i * 8..16 + i * 8].copy_from_slice(&at.to_le_bytes());
+        out.extend(value);
+    }
+    let size = u32::try_from(out.len()).unwrap();
+    out[..4].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+fn compound_stream(values: &[(u32, Vec<u8>)], aliases: &[(u32, &str)]) -> Vec<u8> {
+    let summary = compound_section(&[], &[]);
+    let custom = compound_section(values, aliases);
     let mut out = vec![0; 68];
     out[..2].copy_from_slice(&0xfffeu16.to_le_bytes());
     out[24..28].copy_from_slice(&2u32.to_le_bytes());
@@ -260,6 +353,7 @@ fn compound_facts(
                 decoded_payload: None,
                 ps_streams: Vec::new(),
                 ps_probe_capped: false,
+                count_mismatch: None,
             });
     }
     let (mut rows, mut notes, mut losses) = (Vec::new(), Annotations::default(), Vec::new());

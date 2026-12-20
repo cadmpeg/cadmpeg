@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use std::borrow::Cow;
+
 use serde_json::Value;
 
 use super::expression::Dimension;
@@ -173,13 +175,14 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
     if query.iter().any(|q| {
         q.get("queryString")
             .and_then(Value::as_str)
-            .is_some_and(|s| s.contains("qCompressed("))
+            .is_some_and(super::query::is_expression)
     }) {
         return Ok(super::regions::profile(query, inputs)?);
     }
     let [query] = query else {
         return Err("multiple profile queries are not supported yet".into());
     };
+    let query = &region_query(query);
     if query
         .get("deterministicIds")
         .and_then(Value::as_array)
@@ -214,7 +217,11 @@ fn decode_profile(feature: &Value, key: &str, inputs: &topology::Inputs<'_>) -> 
         {
             return Err("filtered inner sketch regions are not supported yet".into());
         }
-        return Ok(super::regions::filtered_profile(&sketch, inputs)?);
+        let stored = query
+            .get("deterministicIds")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        return Ok(super::regions::filtered_profile(&sketch, stored, inputs)?);
     }
     Ok(Profile::Sketch(sketch))
 }
@@ -241,6 +248,49 @@ fn single_region_subset(query: &Value, inputs: &topology::Inputs<'_>) -> Reading
         return Err("the sketch-region subset is unresolved".into());
     }
     Ok(Profile::Sketch(sketch))
+}
+
+/// A plain `BTMIndividualQuery-138` whose string is `qSketchRegion(id + "<sketch>", <flag>)` as the
+/// `BTMIndividualSketchRegionQuery-140` that states the same sketch and flag.
+fn region_query(query: &Value) -> Cow<'_, Value> {
+    let parsed = (query.get("btType").and_then(Value::as_str) == Some("BTMIndividualQuery-138"))
+        .then(|| query.get("queryString").and_then(Value::as_str))
+        .flatten()
+        .and_then(sketch_region_string);
+    let Some((sketch, filter_inner_loops)) = parsed else {
+        return Cow::Borrowed(query);
+    };
+    let mut region = query.clone();
+    region["btType"] = Value::from("BTMIndividualSketchRegionQuery-140");
+    region["featureId"] = Value::from(sketch);
+    region["filterInnerLoops"] = Value::from(filter_inner_loops);
+    Cow::Owned(region)
+}
+
+/// The sketch feature id and the flag of `query = qSketchRegion(id + "<sketch>", <flag>);`.
+fn sketch_region_string(string: &str) -> Option<(String, bool)> {
+    let rest = string.trim().strip_prefix("query")?.trim_start();
+    let rest = rest.strip_prefix('=')?.trim_start();
+    let rest = rest.strip_prefix("qSketchRegion")?.trim_start();
+    let rest = rest.strip_prefix('(')?.trim_start();
+    let rest = rest.strip_prefix("id")?.trim_start();
+    let rest = rest.strip_prefix('+')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let (sketch, rest) = rest.split_once('"')?;
+    if sketch.is_empty() || sketch.contains('\\') {
+        return None;
+    }
+    let rest = rest.trim_start().strip_prefix(',')?.trim_start();
+    let (flag, rest) = if let Some(rest) = rest.strip_prefix("true") {
+        (true, rest)
+    } else {
+        (false, rest.strip_prefix("false")?)
+    };
+    let rest = rest.trim_start().strip_prefix(')')?.trim_start();
+    rest.trim_start_matches(';')
+        .trim()
+        .is_empty()
+        .then(|| (sketch.to_owned(), flag))
 }
 
 /// A sketch-region query whose query string selects every region of its sketch. Its
@@ -279,6 +329,22 @@ pub(super) fn sketch_entities_in_order(
     sketches: &[sketch::SolvedSketch],
     entity_type: &str,
 ) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, entity_type, false)
+}
+
+pub(super) fn sketch_path_entities(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+) -> Reading<Entities> {
+    sketch_entity_selection(queries, sketches, "EDGE", true)
+}
+
+fn sketch_entity_selection(
+    queries: &[Value],
+    sketches: &[sketch::SolvedSketch],
+    entity_type: &str,
+    multiple_sketches: bool,
+) -> Reading<Entities> {
     let mut selected: Option<Entities> = None;
     for source in queries {
         for query in super::query::resolved_leaves(source)? {
@@ -296,9 +362,10 @@ pub(super) fn sketch_entities_in_order(
                 .and_then(|s| s.strip_suffix(".wireOp"))
                 .ok_or("the source sketch operation is not supported yet")?;
             let sketch = id("sketch", native);
-            if selected
-                .as_ref()
-                .is_some_and(|selected| selected.sketch.as_str() != sketch)
+            if !multiple_sketches
+                && selected
+                    .as_ref()
+                    .is_some_and(|selected| selected.sketch.as_str() != sketch)
             {
                 return Err("selections from multiple sketches are not supported yet".into());
             }
@@ -327,7 +394,8 @@ pub(super) fn sketch_entities_in_order(
     }
     Ok(selected.ok_or("the sketch selection is empty")?)
 }
-/// The selected sketch line of a revolve axis.
+/// The selected sketch line of a revolve axis, a construction line or a line that a sketch
+/// mirror produced.
 pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     line_axis(feature, sketches).map_err(|refusal| Refusal::new(Cause::Axis, refusal))
 }
@@ -335,11 +403,13 @@ pub(super) fn sketch_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) ->
 fn line_axis(feature: &Value, sketches: &[sketch::SolvedSketch]) -> Reading<Axis> {
     let selected = sketch_entities(queries(feature, "axis")?, sketches, "EDGE")?;
     let [line] = selected.entities.as_slice() else {
-        return Err("a revolve axis needs exactly one sketch construction line".into());
+        return Err("a revolve axis needs exactly one sketch line".into());
     };
     let entity = sketch::find_entity(sketches, line.as_str()).ok_or("the axis line is missing")?;
-    if entity.geometry.kind() != "line" || !entity.construction {
-        return Err("the selected revolve axis is not a sketch construction line; this axis is not supported yet".into());
+    if entity.geometry.kind() != "line" {
+        return Err(
+            "the selected revolve axis is not a sketch line; this axis is not supported yet".into(),
+        );
     }
     let sketch = sketch::find(sketches, selected.sketch.as_str())
         .ok_or("the axis sketch has no resolved frame")?;
@@ -488,19 +558,38 @@ pub(super) fn report_evaluated_variables(
     Ok(())
 }
 
+pub(super) struct ValidatedDependencies {
+    pub(super) producers:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    pub(super) identities: super::design::DependencyIdentities,
+}
+
+fn push_unique(list: &mut Vec<String>, item: &str) {
+    if !list.iter().any(|known| known == item) {
+        list.push(item.to_owned());
+    }
+}
+
 pub(super) fn validate_dependencies(
     source: &Value,
     operation: &Operation,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
     history: &History,
-) -> Reading<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+    report: &mut Report,
+    name: &str,
+) -> Reading<ValidatedDependencies> {
+    let mut superseded = 0usize;
     let mut dependencies =
         std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
+    let mut identities = super::design::DependencyIdentities::default();
     if matches!(operation, Operation::Sketch) && sketch::built_in_frame(source)
         || matches!(operation, Operation::OffsetPlane) && super::planes::built_in(source)
     {
-        return Ok(dependencies);
+        return Ok(ValidatedDependencies {
+            producers: dependencies,
+            identities,
+        });
     }
     let reference = |native: &str| -> Reading<()> {
         let feature = id("feature", native);
@@ -562,6 +651,7 @@ pub(super) fn validate_dependencies(
             Operation::Hole => key == "scope" || key == hole_profile,
             Operation::StoredGeometry
             | Operation::Variable
+            | Operation::Helix
             | Operation::Cut
             | Operation::Native => false,
         };
@@ -571,10 +661,17 @@ pub(super) fn validate_dependencies(
         if matches!(operation, Operation::Sweep) && key == "path" {
             for source in rows(parameter, "queries")? {
                 for query in super::query::resolved_leaves(source)? {
+                    if query.get("featureId").is_some() {
+                        push_unique(&mut identities.feature_ids, text(&query, "featureId")?);
+                    }
                     for operation in rows(&query, "operationId")? {
-                        let native = operation
+                        let full = operation
                             .as_str()
-                            .and_then(|operation| operation.strip_suffix(".wireOp"))
+                            .ok_or("the sweep path producer is unresolved")?;
+                        push_unique(&mut identities.operation_ids, full);
+                        let native = full
+                            .strip_suffix(".wireOp")
+                            .or_else(|| full.strip_suffix(".opHelix"))
                             .ok_or("the sweep path producer is unresolved")?;
                         reference(native)?;
                         dependencies
@@ -587,34 +684,33 @@ pub(super) fn validate_dependencies(
             continue;
         }
         for source in rows(parameter, "queries")? {
-            let mut query = source.clone();
-            if source
-                .get("queryString")
-                .and_then(Value::as_str)
-                .is_some_and(|text| text.contains("qCompressed("))
-            {
-                let resolved = super::query::resolved(source)?;
-                for (key, value) in resolved
-                    .as_object()
-                    .ok_or("dependency query is not an object")?
-                {
-                    if query.get(key).is_some_and(|outer| outer != value) {
-                        return Err("feature dependency query fields contradict each other".into());
-                    }
-                    query[key] = value.clone();
-                }
-            }
+            let named = super::query::resolved_leaves(&region_query(source))?;
             let mut explicit = Vec::new();
-            if query.get("featureId").is_some() {
-                explicit.push(text(&query, "featureId")?.to_owned());
-            }
-            if query.get("operationId").is_some() {
-                for operation in rows(&query, "operationId")? {
-                    let (native, _) = operation
-                        .as_str()
-                        .and_then(|operation| operation.rsplit_once('.'))
-                        .ok_or("feature dependency operation is unresolved")?;
-                    explicit.push(native.to_owned());
+            for operand in &named {
+                if operand.get("featureId").is_some() {
+                    let native = text(operand, "featureId")?;
+                    push_unique(&mut identities.feature_ids, native);
+                    push_unique(&mut explicit, native);
+                }
+                if let Some(native) = operand
+                    .get("queryString")
+                    .and_then(Value::as_str)
+                    .and_then(sketch::dummy_plane_operation)
+                {
+                    push_unique(&mut identities.operation_ids, &format!("{native}.planeOp"));
+                    push_unique(&mut explicit, &native);
+                }
+                if operand.get("operationId").is_some() {
+                    for operation in rows(operand, "operationId")? {
+                        let full = operation
+                            .as_str()
+                            .ok_or("feature dependency operation is unresolved")?;
+                        push_unique(&mut identities.operation_ids, full);
+                        let (native, _) = full
+                            .rsplit_once('.')
+                            .ok_or("feature dependency operation is unresolved")?;
+                        push_unique(&mut explicit, native);
+                    }
                 }
             }
             let historical = match (operation, key) {
@@ -633,32 +729,78 @@ pub(super) fn validate_dependencies(
                 }
                 (Operation::Shell, "entities") => Some(topology::OperandKind::Face),
                 (Operation::Revolve, "axis")
-                    if query.get("queryType").and_then(Value::as_str) != Some("SKETCH_ENTITY") =>
+                    if !named.iter().any(|leaf| {
+                        leaf.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY")
+                    }) =>
                 {
                     Some(topology::OperandKind::Edge)
                 }
                 _ => None,
             };
+            let mut leaf_ids = Vec::new();
+            if source.get("deterministicIds").is_some() {
+                for native in rows(source, "deterministicIds")? {
+                    leaf_ids.push(
+                        native
+                            .as_str()
+                            .ok_or("feature dependency deterministic id must be a string")?,
+                    );
+                }
+            } else {
+                for operand in &named {
+                    if operand.get("deterministicIds").is_some() {
+                        for native in rows(operand, "deterministicIds")? {
+                            leaf_ids.push(
+                                native.as_str().ok_or(
+                                    "feature dependency deterministic id must be a string",
+                                )?,
+                            );
+                        }
+                    }
+                }
+            }
             let mut producers = Vec::new();
             if let Some(kind) = historical.filter(|_| {
-                query.get("deterministicIds").is_some()
+                (!leaf_ids.is_empty()
+                    || source.get("deterministicIds").is_some()
+                    || named
+                        .iter()
+                        .any(|operand| operand.get("deterministicIds").is_some()))
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
                 // A creation query names the feature that made the operand; a later
                 // feature may have re-identified it, and that feature produces the
                 // stored id.
-                let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
-                let ids = rows(&query, "deterministicIds")?;
-                if ids.is_empty() {
+                let created = source.get("historyType").and_then(Value::as_str) == Some("CREATION")
+                    || named.iter().any(|operand| {
+                        operand.get("historyType").and_then(Value::as_str) == Some("CREATION")
+                    });
+                let untyped = source.get("historyType").is_none()
+                    && named
+                        .iter()
+                        .all(|operand| operand.get("historyType").is_none());
+                if leaf_ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
                 }
-                for native in ids {
-                    let selected = native
-                        .as_str()
-                        .ok_or("feature dependency deterministic id must be a string")?;
-                    let producer = inputs.producer(ordinal, selected, kind)?;
+                let face_axis = matches!((operation, key), (Operation::Revolve, "axis"));
+                for selected in leaf_ids {
+                    let producer = match inputs.producer(ordinal, selected, kind) {
+                        Err(reason) if face_axis => inputs
+                            .producer(ordinal, selected, topology::OperandKind::Face)
+                            .map_err(|_| reason)?,
+                        found => found?,
+                    };
+                    superseded += explicit
+                        .iter()
+                        .filter(|named| {
+                            *named != &producer
+                                && untyped
+                                && inputs.created_before(named, &producer)
+                        })
+                        .count();
                     if explicit.iter().any(|named| {
-                        named != &producer && !(created && inputs.created_before(named, &producer))
+                        named != &producer
+                            && !((created || untyped) && inputs.created_before(named, &producer))
                     }) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"
@@ -671,7 +813,7 @@ pub(super) fn validate_dependencies(
                         .insert(selected.to_owned(), producer.clone());
                     producers.push(producer);
                 }
-                if created {
+                if created || superseded > 0 {
                     for named in explicit.iter().rev() {
                         if !producers.contains(named) {
                             producers.insert(0, named.clone());
@@ -680,6 +822,9 @@ pub(super) fn validate_dependencies(
                 }
             } else {
                 producers = explicit;
+                if producers.is_empty() && !leaf_ids.is_empty() {
+                    producers = same_id_producers(parameter, &leaf_ids)?;
+                }
                 for producer in &producers {
                     dependencies
                         .entry(key.to_owned())
@@ -707,7 +852,47 @@ pub(super) fn validate_dependencies(
             }
         }
     }
-    Ok(dependencies)
+    if superseded > 0 {
+        report.push_coded(
+            name,
+            crate::loss::OnshapeLossCode::ProducerAssumed,
+            "a selection names an earlier body feature without a creation history type; kept as a dependency together with the later feature that the rollback states prove produced the stored topology id, since the stored query does not say whether it names the creating or the modifying feature",
+        );
+    }
+    Ok(ValidatedDependencies {
+        producers: dependencies,
+        identities,
+    })
+}
+
+/// The producers that the other queries of `parameter` name for the same deterministic ids. An id
+/// names one entity, so a query that this reader cannot state shares the producer of a stated
+/// query with the same ids.
+fn same_id_producers(parameter: &Value, ids: &[&str]) -> Reading<Vec<String>> {
+    let mut producers = Vec::new();
+    for source in rows(parameter, "queries")? {
+        let Ok(stored) = rows(source, "deterministicIds") else {
+            continue;
+        };
+        let stored: Vec<_> = stored.iter().filter_map(Value::as_str).collect();
+        if stored != ids {
+            continue;
+        }
+        let Ok(leaves) = super::query::resolved_leaves(&region_query(source)) else {
+            continue;
+        };
+        for leaf in &leaves {
+            let Ok(operations) = rows(leaf, "operationId") else {
+                continue;
+            };
+            for full in operations.iter().filter_map(Value::as_str) {
+                if let Some((native, _)) = full.rsplit_once('.') {
+                    push_unique(&mut producers, native);
+                }
+            }
+        }
+    }
+    Ok(producers)
 }
 
 /// Refuse a negative revolve angle.
@@ -792,7 +977,9 @@ pub(super) fn map(
         ("isPartial", Cause::Other),
         ("allowEdgeOverflow", Cause::Other),
     ] {
-        if enabled(feature, key)? {
+        if enabled(feature, key)?
+            && !(key == "allowEdgeOverflow" && text(feature, "featureType")? == "fillet")
+        {
             return Err(Refusal::new(cause, format!("{key} is not supported yet")));
         }
     }
@@ -801,7 +988,7 @@ pub(super) fn map(
     }
     let scoped = if present_scope(feature, "booleanScope")? {
         let state = load(inputs, ordinal, feature)?;
-        state.whole_body_scope(feature)?;
+        state.body_scope(feature)?;
         Some(state)
     } else {
         None
@@ -876,8 +1063,21 @@ pub(super) fn map(
                     .and_then(|expression| {
                         super::expression::evaluate(expression, dimension, history).ok()
                     });
-            let cached = super::expression::stored(source, dimension)
-                .or_else(|| inputs.variable_value(name, dimension));
+            let missing_reference = source
+                .get("expression")
+                .and_then(Value::as_str)
+                .is_some_and(|expression| {
+                    super::expression::referenced(expression).iter().any(|var| {
+                        history.unresolved.contains(var)
+                            || !history.variables().any(|p| p.name == *var)
+                    })
+                });
+            let cached = (!missing_reference)
+                .then(|| {
+                    super::expression::stored(source, dimension)
+                        .or_else(|| inputs.variable_value(name, dimension))
+                })
+                .flatten();
             if !suppressed && evaluated.is_none() && cached.is_none() {
                 super::expression::evaluate(text(source, "expression")?, dimension, history)?;
             }
@@ -897,6 +1097,8 @@ pub(super) fn map(
                 kind: Kind::Variable {
                     display_unit: evaluated.and_then(|evaluated| evaluated.display_unit),
                     description,
+                    active: !suppressed,
+                    reference: None,
                 },
             });
             if value(feature, "description").is_some() {
@@ -975,6 +1177,7 @@ pub(super) fn map(
             Ok(Operation::Extrude { end })
         }
         "sweep" => super::sweep::map(feature, inputs),
+        "helix" => Ok(Operation::Helix),
         "revolve" => {
             if value(feature, "bodyType") != Some("SOLID") {
                 return Err("non-solid revolves are not supported yet".into());
@@ -1027,7 +1230,7 @@ pub(super) fn map(
         }
         kind @ ("fillet" | "chamfer") => {
             if kind == "fillet"
-                && (value(feature, "crossSection") != Some("CIRCULAR")
+                && (!circular_section(feature)
                     || value(feature, "filletType").is_some_and(|s| s != "EDGE"))
             {
                 return Err("only circular constant-radius edge fillets are supported yet".into());
@@ -1191,17 +1394,7 @@ fn hole(
     if enabled(feature, "oppositeDirection")? {
         return Err("reversed hole drilling is not supported yet".into());
     }
-    if rows(feature, "parameters")?.iter().any(|p| {
-        p.get("parameterId")
-            .and_then(Value::as_str)
-            .is_some_and(|id| id.starts_with("standard") && id != "standardTappedOrClearance")
-    }) {
-        return Err("this hole standard table is not supported yet".into());
-    }
-    let standard = parameter(feature, "standardTappedOrClearance")
-        .ok()
-        .and_then(|p| p.get("value"))
-        .filter(|v| !v.is_null());
+    let standard = hole_standard(feature, report)?;
     let tapped = match standard.map(|s| s.get("type").and_then(Value::as_str)) {
         None => false,
         Some(Some("Tapped")) => true,
@@ -1224,7 +1417,7 @@ fn hole(
         inputs,
     )?;
     if present_scope(feature, "scope")? {
-        load(inputs, ordinal, feature)?.whole_body_scope_key(feature, "scope")?;
+        load(inputs, ordinal, feature)?.body_scope_key(feature, "scope")?;
     }
     match value(feature, "style") {
         Some("SIMPLE") => {}
@@ -1259,7 +1452,9 @@ fn hole(
         };
         if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
         } else if tip > 0.0 && tip < std::f64::consts::PI {
-            required_boolean(feature, "depthToTip")?;
+            if !tip_angle_omitted(feature) {
+                required_boolean(feature, "depthToTip")?;
+            }
         } else {
             return Err("this drill point angle is not supported yet".into());
         }
@@ -1308,6 +1503,51 @@ fn hole(
     }
     Ok(Operation::Hole)
 }
+/// The `standard*` row that resolves a hole: `standardTappedOrClearance` when it holds a
+/// value, otherwise the first other `standard*` lookup row.
+pub(super) fn standard_row(feature: &Value) -> Option<(&str, &Value)> {
+    let rows = rows(feature, "parameters").ok()?;
+    let lookups = || {
+        rows.iter().filter_map(|row| {
+            let id = row.get("parameterId").and_then(Value::as_str)?;
+            let value = row.get("value").filter(|v| v.is_object())?;
+            id.starts_with("standard").then_some((id, value))
+        })
+    };
+    lookups()
+        .find(|(id, _)| *id == "standardTappedOrClearance")
+        .or_else(|| lookups().next())
+}
+
+/// The resolved standard of a hole. A second `standard*` row that names another table
+/// entry than the one in use charges `record.malformed`.
+fn hole_standard<'a>(feature: &'a Value, report: &mut Report) -> Reading<Option<&'a Value>> {
+    let Some((used_id, used)) = standard_row(feature) else {
+        return Ok(None);
+    };
+    for row in rows(feature, "parameters")? {
+        let Some(id) = row.get("parameterId").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(other) = row.get("value").filter(|v| v.is_object()) else {
+            continue;
+        };
+        if id != used_id
+            && id.starts_with("standard")
+            && ["standard", "size", "type", "pitch"]
+                .iter()
+                .any(|key| other.get(key) != used.get(key))
+        {
+            report.push_coded(
+                text(feature, "featureId")?,
+                crate::loss::OnshapeLossCode::RecordMalformed,
+                format!("hole standard row {id} names another table entry than {used_id}; kept {used_id}"),
+            );
+        }
+    }
+    Ok(Some(used))
+}
+
 fn specification(
     feature: &Value,
     standard: &Value,
@@ -1321,15 +1561,11 @@ fn specification(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or("the hole standard is missing")?;
-    let hand = text(standard, "hand")?;
-    if !matches!(hand, "left" | "right") {
+    if standard.get("hand").is_some() && !matches!(text(standard, "hand")?, "left" | "right") {
         return Err("thread hand is unresolved".into());
     }
     super::boolean_field(standard, "modeled")?;
     super::boolean_field(standard, "cosmetic")?;
-    if standard.get("modeled").is_none() || standard.get("cosmetic").is_none() {
-        return Err("hole standard modeled and cosmetic facts are unresolved".into());
-    }
     if tapped {
         thread(feature, standard, history, report)?;
     }
@@ -1342,7 +1578,7 @@ fn thread(
     history: &History,
     report: &mut Report,
 ) -> Reading<()> {
-    if !enabled(feature, "isTappedThrough")? {
+    if !enabled(feature, "isTappedThrough")? && parameter(feature, "tappedDepth").is_ok() {
         length(feature, "tappedDepth", history)?;
     }
     if let Some(source_pitch) = standard.get("pitch") {
@@ -1364,19 +1600,36 @@ fn thread(
     Ok(())
 }
 
+/// Whether a hole record states no drill-point row at all: the reader takes
+/// the 118 degree Onshape default drill point, measured to the shoulder.
+pub(super) fn tip_angle_omitted(feature: &Value) -> bool {
+    let stated = |key| {
+        rows(feature, "parameters").is_ok_and(|rows| {
+            rows.iter()
+                .any(|row| row.get("parameterId").and_then(Value::as_str) == Some(key))
+        })
+    };
+    !["tipAngleStyle", "tipAngle", "tipAngleV2"]
+        .into_iter()
+        .any(stated)
+}
+
+/// The drill-point angle of a blind hole that states no tip row.
+pub(super) const DEFAULT_DRILL_POINT_DEGREES: f64 = 118.0;
+
 pub(super) fn tip_angle_preset(feature: &Value) -> Option<f64> {
     let degrees: f64 = match value(feature, "tipAngleStyle") {
         Some("FLAT") => 180.0,
         Some("DEGREE118") => 118.0,
         Some("DEGREE135") => 135.0,
+        None if tip_angle_omitted(feature) => DEFAULT_DRILL_POINT_DEGREES,
         _ => return None,
     };
     Some(degrees.to_radians())
 }
 
 pub(super) fn tapped_standard(feature: &Value) -> bool {
-    parameter(feature, "standardTappedOrClearance")
-        .is_ok_and(|param| param["value"]["type"] == "Tapped")
+    standard_row(feature).is_some_and(|(_, value)| value["type"] == "Tapped")
 }
 
 pub(super) fn through_hole(feature: &Value) -> bool {
@@ -1417,3 +1670,12 @@ pub(super) fn pitch_mm(source: &str) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether the fillet `feature` has the circular cross section: stated, or
+/// absent on a constant-radius fillet, where the enumeration defaults to it.
+pub(super) fn circular_section(feature: &Value) -> bool {
+    match value(feature, "crossSection") {
+        Some(section) => section == "CIRCULAR",
+        None => enabled(feature, "isVariable") == Ok(false),
+    }
+}

@@ -31,6 +31,10 @@
 //!
 //! A codec without a cut delivers `Full` for the geometry request and passes on
 //! the same terms; [`DepthSummary::cut`] counts the inputs where it did not.
+//!
+//! [`assert_geometry_agrees_with_full_omitting`] takes an [`Omission`]: the
+//! entries of the full document that a codec's geometry decode is allowed to
+//! leave out. The documents must agree on everything else.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
@@ -69,6 +73,25 @@ pub fn assert_geometry_agrees_with_full<N: AsRef<str>>(
     codec: &dyn Codec,
     inputs: &[(N, Vec<u8>)],
 ) -> DepthSummary {
+    assert_geometry_agrees_with_full_omitting(codec, inputs, |_, _, _| {})
+}
+
+/// Removes from `full_outside`, the full document's members outside the
+/// design arenas as JSON, the entries that the geometry decode of the same
+/// bytes is allowed to leave out.
+pub type Omission = fn(full: &CadIr, geometry: &CadIr, full_outside: &mut Value);
+
+/// [`assert_geometry_agrees_with_full`], where the geometry decode can leave
+/// out of the full document what `omission` removes.
+///
+/// # Panics
+///
+/// Panics as [`assert_geometry_agrees_with_full`] does.
+pub fn assert_geometry_agrees_with_full_omitting<N: AsRef<str>>(
+    codec: &dyn Codec,
+    inputs: &[(N, Vec<u8>)],
+    omission: Omission,
+) -> DepthSummary {
     assert!(
         !inputs.is_empty(),
         "no input to compare; the depth harness would pass vacuously"
@@ -87,7 +110,7 @@ pub fn assert_geometry_agrees_with_full<N: AsRef<str>>(
                     summary.cut += 1;
                 }
                 failures.extend(
-                    compare(codec, bytes, &full, &geometry)
+                    compare(codec, bytes, &full, &geometry, omission)
                         .into_iter()
                         .map(|failure| format!("{name}: {failure}")),
                 );
@@ -130,7 +153,7 @@ pub fn assert_geometry_agrees_with_decoded(
 ) -> DecodeResult {
     let geometry = decode(codec, bytes, DecodeDepth::Geometry)
         .unwrap_or_else(|error| panic!("only the geometry decode refused: {error}"));
-    let failures = compare(codec, bytes, full, &geometry);
+    let failures = compare(codec, bytes, full, &geometry, |_, _, _| {});
     assert!(
         failures.is_empty(),
         "the full and geometry decodes diverge:\n{}",
@@ -176,7 +199,7 @@ fn decode(
     codec.decode(
         &mut Cursor::new(bytes),
         &DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         },
     )
@@ -187,6 +210,7 @@ fn compare(
     bytes: &[u8],
     full: &DecodeResult,
     geometry: &DecodeResult,
+    omission: Omission,
 ) -> Vec<String> {
     let mut failures = Vec::new();
     for (requested, result) in [
@@ -202,6 +226,7 @@ fn compare(
     failures.extend(unmarked_cut_classes(bytes, full, geometry));
     let mut outside = [outside_design(full.ir()), outside_design(geometry.ir())];
     leave_out_shown_features(full.ir(), geometry.ir(), &mut outside);
+    omission(full.ir(), geometry.ir(), &mut outside[0]);
     let [full_outside, geometry_outside] = &outside;
     if let Some(path) = first_difference(full_outside, geometry_outside) {
         failures.push(format!(
@@ -420,7 +445,9 @@ mod tests {
     use cadmpeg_ir::report::loss::{LossKind, LossNote, LossTaxonomy};
     use cadmpeg_ir::{CadIr, ContainerSummary, SourceFidelity};
 
-    use super::{assert_geometry_agrees_with_full, DepthSummary};
+    use super::{
+        assert_geometry_agrees_with_full, assert_geometry_agrees_with_full_omitting, DepthSummary,
+    };
 
     /// A backend whose decode at each requested depth is scripted by the test.
     struct ScriptedCodec(fn(DecodeDepth) -> Decoded);
@@ -526,6 +553,44 @@ mod tests {
                 cut: 1,
                 refused: 0,
             }
+        );
+    }
+
+    /// A geometry decode that states no label for the root definition.
+    fn drops_a_label(depth: DecodeDepth) -> Decoded {
+        let mut decoded = sound_cut(depth);
+        if depth < DecodeDepth::Design {
+            decoded.ir.model.product_definitions[0].label = None;
+        } else {
+            decoded.ir.model.product_definitions[0].label = Some("Cube".to_owned());
+        }
+        decoded
+    }
+
+    #[test]
+    fn a_cut_that_leaves_out_what_its_omission_removes_agrees() {
+        let summary = assert_geometry_agrees_with_full_omitting(
+            &ScriptedCodec(drops_a_label),
+            &inputs(),
+            |_, _, full| {
+                full["model"]["product_definitions"][0]
+                    .as_object_mut()
+                    .expect("serialized definition")
+                    .remove("label");
+            },
+        );
+        assert_eq!(summary.cut, 1);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "differ outside the design arenas at `/model/product_definitions/0/label"
+    )]
+    fn a_cut_that_leaves_out_more_than_its_omission_removes_diverges() {
+        assert_geometry_agrees_with_full_omitting(
+            &ScriptedCodec(drops_a_label),
+            &inputs(),
+            |_, _, _| {},
         );
     }
 

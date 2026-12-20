@@ -1,6 +1,6 @@
 use super::solid_body_folder_feature;
 use crate::carchive::reader::Reader;
-use crate::carchive::rules::feature::shell;
+use crate::carchive::rules::feature::{placement, shell};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::HashMap;
 
@@ -87,6 +87,46 @@ fn read_shell(bytes: &[u8]) -> Result<usize, String> {
 fn a_shell_reads_its_face_list_thickness_and_second_list() {
     let bytes = shell_stream(&[0; 10], true);
     assert_eq!(read_shell(&bytes), Ok(bytes.len()));
+}
+
+#[test]
+fn a_short_placement_is_selected_by_its_strings() {
+    for version in [10000, 15000, 20000] {
+        let mut bytes = Vec::new();
+        for _ in 0..4 {
+            bytes.extend([0xff, 0xfe, 0xff, 0]);
+        }
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend([0; 20]);
+        for _ in 0..2 {
+            bytes.extend([0xff, 0xfe, 0xff, 0]);
+        }
+        bytes.extend([0; 12]);
+        bytes.extend([0xff, 0xfe, 0xff, 0]);
+        let end = bytes.len();
+        bytes.extend([0x55; 2]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(version));
+        placement(&mut reader).unwrap();
+        assert_eq!(reader.p, end);
+    }
+}
+
+#[test]
+fn a_short_placement_requires_its_final_string() {
+    let mut bytes = Vec::new();
+    for _ in 0..6 {
+        bytes.extend([0xff, 0xfe, 0xff, 0]);
+    }
+    bytes.extend([0; 12]);
+    bytes.extend([0x55; 4]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).unwrap();
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, Some(20000));
+    assert!(placement(&mut reader).is_err());
 }
 
 #[test]

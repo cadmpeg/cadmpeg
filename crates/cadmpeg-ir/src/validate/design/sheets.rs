@@ -31,6 +31,7 @@ pub(super) const fn named_rule(kind: &SheetMetalKind) -> Option<&SheetMetalRuleI
         SheetMetalKind::ApplyRule { rule, .. } => Some(rule),
         SheetMetalKind::Wall { rule, .. }
         | SheetMetalKind::ContourFlange { rule, .. }
+        | SheetMetalKind::CornerSeam { rule, .. }
         | SheetMetalKind::ExtrudedHole { rule, .. }
         | SheetMetalKind::Stamp { rule, .. }
         | SheetMetalKind::ToolForm { rule, .. } => rule.as_ref(),

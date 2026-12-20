@@ -1,9 +1,10 @@
+use super::super::dimension::tail_displays;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 use super::super::{
-    helix_flag, helix_table, skip_helix_zeros, tail_displays, HELIX_RECORD_HEAD, HELIX_TABLE_MARK,
+    helix_flag, helix_table, skip_helix_zeros, HELIX_RECORD_HEAD, HELIX_TABLE_MARK,
 };
 use crate::carchive::reader::{Reader, Stop};
 

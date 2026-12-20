@@ -2615,9 +2615,23 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            (
+            let decision = if members.iter().all(|member| {
+                matches!(
+                    member.curve.planar,
+                    Some(cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. })
+                )
+            }) {
+                read::RelationDecision::Angle {
+                    first: members[0].id.clone(),
+                    second: members[1].id.clone(),
+                    parameter,
+                    sector: cadmpeg_core::text::NonBlankString::new(format!(
+                        "inventor:angle-flags:{flags}"
+                    ))?,
+                }
+            } else {
                 native(
-                    cadmpeg_core::text::NonBlankString::new("angle_dimension")?,
+                    cadmpeg_core::nonblank_literal!("angle_dimension"),
                     members,
                     Some(parameter),
                     vec![
@@ -2628,12 +2642,10 @@ fn project_constraint(
                             second,
                         ),
                     ],
-                    // The record's own flags hold the supplement selection.
                     u64::from(flags),
-                ),
-                None,
-                members,
-            )
+                )
+            };
+            (decision, None, members)
         }
         PmDcSketchConstraintKind::Midpoint { entity, point, .. } => {
             let members = [resolve(point)?, resolve(entity)?];
@@ -3493,10 +3505,34 @@ pub(crate) fn block_definition_curves<'a>(
     instance: &PmDcSketchEntity,
     entities: impl IntoIterator<Item = &'a PmDcSketchEntity>,
 ) -> Vec<&'a PmDcSketchEntity> {
+    let mut curves = raw_block_definition_curves(instance, entities);
+    curves.sort_by_key(|entity| entity.identity.record_ordinal);
+    curves
+}
+
+/// The curves of a block instance's definition, in associative-id order
+/// (falling back to record order when a curve has no entity-style link).
+pub(crate) fn block_definition_curves_ordered<'a>(
+    instance: &PmDcSketchEntity,
+    entities: impl IntoIterator<Item = &'a PmDcSketchEntity>,
+    associative_id: impl Fn(&PmDcSketchEntity) -> Option<i64>,
+) -> Vec<&'a PmDcSketchEntity> {
+    let mut curves = raw_block_definition_curves(instance, entities);
+    curves.sort_by_key(|entity| {
+        let assoc = associative_id(entity);
+        (assoc.is_none(), assoc, entity.identity.record_ordinal)
+    });
+    curves
+}
+
+fn raw_block_definition_curves<'a>(
+    instance: &PmDcSketchEntity,
+    entities: impl IntoIterator<Item = &'a PmDcSketchEntity>,
+) -> Vec<&'a PmDcSketchEntity> {
     let PmDcSketchEntityKind::BlockInstance { definition, .. } = instance.kind else {
         return Vec::new();
     };
-    let mut curves = entities
+    entities
         .into_iter()
         .filter(|entity| {
             entity.identity.segment_token == instance.identity.segment_token
@@ -3508,9 +3544,7 @@ pub(crate) fn block_definition_curves<'a>(
                         | PmDcSketchEntityKind::Ellipse { .. }
                 )
         })
-        .collect::<Vec<_>>();
-    curves.sort_by_key(|entity| entity.identity.record_ordinal);
-    curves
+        .collect()
 }
 
 /// The offset of each definition curve, in `curves` order, from the first

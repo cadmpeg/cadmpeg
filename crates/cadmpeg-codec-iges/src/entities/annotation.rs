@@ -1054,15 +1054,10 @@ pub(super) fn project(
     parameters: &[ParameterRecord],
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
+    sink: &mut notes::Sink<'_>,
 ) -> Result<ProjectionOutcome, CodecError> {
-    let mut records = BTreeMap::new();
-    for record in parameters {
-        records.insert(record.directory_sequence, record);
-    }
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let records = crate::parameter::by_directory(parameters);
+    let entries = crate::directory::by_sequence(directory);
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
 
@@ -1186,9 +1181,12 @@ pub(super) fn project(
             super::push_entity_finding(&mut losses, entry, format_args!("{message}"));
         }
     }
+    notes::project(&records, &entries, &decoded, sink, global, ctx, &mut losses)?;
 
     Ok(ProjectionOutcome { decoded, losses })
 }
+
+pub(crate) mod notes;
 
 #[cfg(test)]
 mod tests;

@@ -57,7 +57,7 @@ pub(crate) struct CatiaConsolidatedEdgeNode {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct CatiaConsolidatedEdgeNodeWire {
-    id: String,
+    pub(super) id: String,
     byte_offset: u64,
     source_index: usize,
     width: ConsolidatedFrameWidth,

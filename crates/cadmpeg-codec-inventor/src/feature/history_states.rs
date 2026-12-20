@@ -11,9 +11,9 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_asm::history::{
-    archived_active_record_count, decode_record_archive_with_preframed,
+    archived_active_record_count, decode_record_archive_with_frames,
     frame_history_chain_with_preframed, historical_record_archive, insert_only_active_record_count,
-    walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, HistoryChain,
+    walk_entity_versions, ChainFraming, DeltaStateView, EntityChange, FramedSpan, HistoryChain,
     RecordArchiveFrames,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
@@ -221,16 +221,24 @@ impl std::ops::Deref for FramedChain {
 }
 
 /// Frame the chain of `bytes` and check it against the archived records.
+/// `active` holds the active records when the caller framed them already.
 pub(crate) fn prepare<'a>(
     ctx: &DecodeContext<'_>,
     chain: &'a FramedChain,
     bytes: &'a [u8],
     width: RefWidth,
+    active: Option<FramedSpan>,
 ) -> Result<Prepared<'a>, CodecError> {
     let views = chain.views(bytes);
     let mut preframed = chain.preframed.borrow_mut();
-    let Some(frames) =
-        decode_record_archive_with_preframed(ctx, &views, bytes, width, Some(&mut *preframed))?
+    let Some(frames) = decode_record_archive_with_frames(
+        ctx,
+        &views,
+        bytes,
+        width,
+        active,
+        Some(&mut *preframed),
+    )?
     else {
         return Ok(Prepared::Unread(Unread::Unclosed));
     };
@@ -834,11 +842,13 @@ pub(crate) fn frame_carrier(
     frame_chain(ctx, carrier.bytes.window(), header.width)
 }
 
-/// Read the framed chain of the active carrier and its state index.
+/// Read the framed chain of the active carrier and its state index. `active`
+/// holds the active records that the kernel decode framed.
 pub(crate) fn read<'a>(
     ctx: &DecodeContext<'_>,
     carrier: &crate::kernel::ActiveCarrier<'a>,
     framed: &'a Framing,
+    active: Option<FramedSpan>,
 ) -> Result<Read<'a>, CodecError> {
     let Framing::Framed(chain) = framed else {
         return Ok(match framed {
@@ -850,7 +860,7 @@ pub(crate) fn read<'a>(
         return Ok(Read::Absent);
     };
     let start = chain.start;
-    let chain = match prepare(ctx, chain, carrier.bytes.window(), header.width)? {
+    let chain = match prepare(ctx, chain, carrier.bytes.window(), header.width, active)? {
         Prepared::Unread(reason) => return Ok(Read::Unread(UnreadChain { reason, start })),
         Prepared::Ready(chain) => chain,
     };

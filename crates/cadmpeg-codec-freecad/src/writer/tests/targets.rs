@@ -170,6 +170,40 @@ fn inherit_preserves_a_schema_four_source_entry_for_entry() {
     );
 }
 
+/// Names every archive entry outside `Document.xml` with its compression
+/// method and stored bytes.
+fn stored_members(
+    archive: &[u8],
+) -> std::collections::BTreeMap<String, (zip::CompressionMethod, Vec<u8>)> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive.to_vec())).expect("readable ZIP");
+    (0..zip.len())
+        .filter_map(|index| {
+            let mut entry = zip.by_index_raw(index).expect("archive entry");
+            let name = entry.name().expect("entry name").into_owned();
+            let mut stored = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut stored).expect("read stored bytes");
+            (name != "Document.xml").then(|| (name, (entry.compression(), stored)))
+        })
+        .collect()
+}
+
+/// An unedited retained entry is written as the stream the source stores,
+/// without recompression (§15).
+#[test]
+fn inherit_writes_each_retained_entry_as_its_stored_stream() {
+    let decoded = &*CORE_DESIGN;
+    let (_, written) = patched(decoded.ir(), Some(decoded.source_fidelity()));
+    let written = stored_members(&written);
+    let deflated = stored_members(CORE_DESIGN_PRODUCT)
+        .into_iter()
+        .filter(|(_, (method, _))| *method == zip::CompressionMethod::Deflated)
+        .collect::<Vec<_>>();
+    assert!(!deflated.is_empty());
+    for (name, member) in &deflated {
+        assert_eq!(written.get(name), Some(member), "{name}");
+    }
+}
+
 /// The canonical §8.2 case, in its preserving half: a schema-2 source with a
 /// usable retained document graph writes back as schema 2.
 ///
@@ -770,7 +804,7 @@ fn decode_at(depth: DecodeDepth) -> cadmpeg_ir::DecodeResult {
         .decode(
             &mut Cursor::new(CORE_DESIGN_PRODUCT),
             &DecodeOptions {
-                depth,
+                demand: depth.into(),
                 ..DecodeOptions::default()
             },
         )
@@ -827,32 +861,75 @@ fn export_losses(
         .collect()
 }
 
-/// A `Geometry` document records no digest, so its edits are not known. The
-/// writer patches the retained document as it patches the unedited `Full` one
-/// and reports `export:edit.unverified`, edited or not.
+/// A `Geometry` document retains no `Document.xml`, so the writer constructs
+/// the archive from the neutral topology.
 #[test]
-fn a_geometry_document_is_patched_and_its_edits_reported_unverified() {
-    let (full_report, full_bytes) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
-    assert_eq!(export_losses(&full_report), []);
+fn a_geometry_document_is_written_from_its_topology() {
     let decoded = decode_at(DecodeDepth::Geometry);
-    let mut edited = decoded.ir().clone();
-    edited
-        .source
-        .as_mut()
-        .expect("the fixture records a source")
-        .attributes
-        .insert(
-            cadmpeg_core::nonblank_const!("edited_since_decode"),
-            "yes".to_owned(),
-        );
-    for ir in [decoded.ir(), &edited] {
-        let (report, bytes) = patched(ir, Some(decoded.source_fidelity()));
-        assert_eq!(bytes, full_bytes);
-        assert_eq!(
-            export_losses(&report),
-            [("edit.unverified", cadmpeg_ir::report::Severity::Warning)]
-        );
-    }
+    let plan = inherit(decoded.ir(), Some(decoded.source_fidelity()))
+        .expect("a geometry document is constructed");
+    assert!(matches!(
+        plan.report().write_path(),
+        cadmpeg_ir::report::export::WritePath::Synthesized { .. }
+    ));
+}
+
+/// A `Geometry` document with bodies and an included-file asset retains that
+/// asset's entry record (so `fcstd.entries` is non-empty) without retaining
+/// `Document.xml`. It still constructs from topology and reports omitted
+/// drawings, assets and retained native records through synthesis.
+#[test]
+fn a_geometry_document_with_an_asset_entry_is_written_from_its_topology() {
+    const TECHDRAW: &[u8] = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../corpus/freecad_fcstd/fixtures/techdraw.FCStd"
+    ));
+    let decoded = FcstdCodec
+        .decode(
+            &mut Cursor::new(TECHDRAW),
+            &DecodeOptions {
+                demand: DecodeDepth::Geometry.into(),
+                ..DecodeOptions::default()
+            },
+        )
+        .expect("decode techdraw fixture at geometry depth");
+    assert!(
+        !decoded.ir().geometry.bodies.is_empty(),
+        "fixture must hold at least one body"
+    );
+    let entries = decoded
+        .ir()
+        .native
+        .namespace("fcstd")
+        .and_then(|ns| ns.arenas().get("entries"))
+        .map_or(0, Vec::len);
+    assert!(
+        entries > 0,
+        "geometry decode must retain the asset's entry record"
+    );
+    let mut bytes = Vec::new();
+    let report = inherit(decoded.ir(), Some(decoded.source_fidelity()))
+        .expect("a geometry document with an asset entry is constructed")
+        .write_to(&mut bytes)
+        .expect("synthesized archive writes");
+    assert!(matches!(
+        report.write_path(),
+        cadmpeg_ir::report::export::WritePath::Synthesized { .. }
+    ));
+    let codes: Vec<&str> = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code.namespace() == "export")
+        .map(|loss| loss.code.local_code())
+        .collect();
+    assert!(
+        codes.contains(&"native.records-omitted"),
+        "retained asset entry must be reported omitted: {codes:?}"
+    );
+    assert!(
+        codes.contains(&"arena.omitted"),
+        "omitted drawings/assets must be reported through synthesis: {codes:?}"
+    );
 }
 
 /// A `Container` document retains no archive entry and its model holds no
@@ -885,6 +962,40 @@ fn a_full_document_without_its_digest_is_patched_and_reported_unverified() {
         export_losses(&report),
         [("edit.unverified", cadmpeg_ir::report::Severity::Warning)]
     );
+}
+
+/// A `Design` decode of `FCStd` that its caller states unedited needs no
+/// digest: the writer patches it as the decode with its digest, and reports
+/// no unverified edit. A document of another source still needs one.
+#[test]
+fn an_unedited_design_decode_is_patched_without_its_digest() {
+    let (expected, unedited) = patched(CORE_DESIGN.ir(), Some(CORE_DESIGN.source_fidelity()));
+    let mut stripped = CORE_DESIGN.source_fidelity().clone();
+    assert!(stripped.codec_digests.remove(UNCARRIED_DIGEST).is_some());
+    let plan = |ir: &CadIr| {
+        Encoder::plan(
+            &FcstdCodec,
+            EncodeInput::new(ir, Some(&stripped)).unedited(),
+        )
+        .expect("the retained document patches")
+    };
+    let mut bytes = Vec::new();
+    let report = plan(CORE_DESIGN.ir())
+        .write_to(&mut bytes)
+        .expect("the patch writes");
+    assert_eq!(bytes, unedited);
+    assert_eq!(export_losses(&report), export_losses(&expected));
+
+    let mut foreign = CORE_DESIGN.ir().clone();
+    foreign.source = Some(cadmpeg_ir::document::SourceMeta::classified(
+        cadmpeg_core::dialect::DialectLayers::of(cadmpeg_core::dialect::DialectMatch::admitted(
+            cadmpeg_core::dialect_id!("step:ap242"),
+        )),
+        std::collections::BTreeMap::new(),
+    ));
+    let report = plan(&foreign).write_to(&mut Vec::new()).expect("write");
+    assert!(export_losses(&report)
+        .contains(&("edit.unverified", cadmpeg_ir::report::Severity::Warning)));
 }
 
 /// A held uncarried digest that no longer computes shows an edit of a record

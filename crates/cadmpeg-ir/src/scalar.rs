@@ -1078,6 +1078,19 @@ impl crate::topology::ParameterInterval {
         let [start, end] = self.endpoints();
         FiniteReal(value.0.clamp(start, end))
     }
+
+    /// Map `value` into the interval: wrapping into `[start, end)` when
+    /// `periodic` is true and `value` is finite, otherwise clamping.
+    #[must_use]
+    pub(crate) fn project_axis(self, periodic: bool, value: ExtendedReal) -> FiniteReal {
+        if periodic {
+            let [start, end] = self.endpoints();
+            if let Some(wrapped) = crate::math::wrap_parameter(value.0, start, end) {
+                return wrapped;
+            }
+        }
+        self.project(value)
+    }
 }
 
 impl<const N: usize> crate::units::FiniteVector<N> {
@@ -1199,12 +1212,16 @@ impl crate::units::FiniteVector3 {
         use crate::math::sum::ScaledValue;
         let ([x, y, z], exponent) = self.binade_chart()?;
         let length = crate::math::Vector3::new(x.0, y.0, z.0).norm();
-        let scaled_length = ScaledValue::of_nonzero(NonZeroReal(length));
-        let component = |value: f64, chart: FiniteReal| match NonZeroReal::new(value) {
-            Some(value) if chart.0.abs() < f64::MIN_POSITIVE => {
-                ScaledValue::of_nonzero(value).quotient_shifted_product(scaled_length, -exponent)
+        let component = |value: f64, chart: FiniteReal| {
+            if chart.0.abs() < f64::MIN_POSITIVE {
+                if let Some(value) = NonZeroReal::new(value) {
+                    return ScaledValue::of_nonzero(value).quotient_shifted_product(
+                        ScaledValue::of_nonzero(NonZeroReal(length)),
+                        -exponent,
+                    );
+                }
             }
-            _ => chart.0 / length,
+            chart.0 / length
         };
         let vector = self.get();
         Some(crate::math::Vector3::new(

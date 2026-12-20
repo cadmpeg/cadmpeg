@@ -1,8 +1,8 @@
 # cadmpeg-codec-creo
 
-Read-only decoder for PTC Creo Parametric and Pro/ENGINEER `.prt` files stored in the PSB container (`#UGC:1` and `#UGC:2`) into [`cadmpeg-ir`][ir].
+`cadmpeg-codec-creo` decodes PTC Creo Parametric and Pro/ENGINEER `.prt` files stored in the PSB container (`#UGC:1` and `#UGC:2`) into [`cadmpeg-ir`][ir] (read-only).
 
-Detects the PSB signature to distinguish Creo `.prt` files from Siemens NX `.prt` files, enumerates named sections, reports geometry namespace counts and preview presence, and decodes supported geometry, topology, sketches, and design records.
+The codec detects the PSB signature to distinguish Creo `.prt` files from Siemens NX `.prt` files, enumerates named sections, reports geometry namespace counts and preview presence, and decodes supported geometry, topology, sketches, and design records.
 
 <!-- generated: capability creo -->
 
@@ -62,7 +62,7 @@ Surface prototype parameters describe family templates until placement resolves 
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
-Requires Rust 1.88 or later. Licensed under Apache-2.0.
+Requires Rust 1.89 or later. Licensed under Apache-2.0.
 
 PTC Creo Parametric, Pro/ENGINEER, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 

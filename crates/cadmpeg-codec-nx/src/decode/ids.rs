@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The one door that mints the identities the NX decoder creates.
 
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::FormatId;
 use cadmpeg_ir::ids::{
     Identity, IdentityComponent, IdentityKey, IdentityKeyTail, IdentityNamespace,
 };
 use cadmpeg_ir::{identity_component, identity_key};
-use std::fmt::Display;
 
 /// The format component every NX identity carries.
 const NX: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
@@ -22,26 +20,9 @@ impl IdScope {
         Self(scope.into())
     }
 
-    /// The scope of one Parasolid stream of the container.
-    pub(crate) fn stream(stream_index: impl Into<IdentityComponent>) -> Self {
-        Self::native(identity_component!("s").then(stream_index))
-    }
-
-    /// Build the scope of a Parasolid stream from its formatted index.
-    pub(crate) fn stream_from_index(stream_index: usize) -> Result<Self, CodecError> {
-        IdentityComponent::try_new(format!("s{stream_index}"))
-            .map(Self::native)
-            .map_err(CodecError::malformed)
-    }
-
     /// The scope of whole-stream container evidence.
     pub(crate) fn container() -> Self {
         Self::native(identity_component!("container"))
-    }
-
-    /// The scope of entities the decoder synthesizes from non-topology input.
-    pub(super) fn derived() -> Self {
-        Self::native(identity_component!("derived"))
     }
 
     /// The scope an existing identity was minted under, when it is one.
@@ -56,11 +37,6 @@ impl IdScope {
         Some(Self(scope))
     }
 
-    /// Copy this scope's prefix.
-    pub(crate) fn prefix(&self) -> String {
-        format!("nx:{}", self.0.as_str())
-    }
-
     /// Mint `<scope>:<kind>#<key>`.
     pub(crate) fn id<T: From<Identity>>(
         &self,
@@ -68,18 +44,6 @@ impl IdScope {
         key: impl Into<IdentityKey>,
     ) -> T {
         Identity::compose(&IdentityNamespace::from_components(NX, &self.0, kind), key).into()
-    }
-
-    /// Mint an NX identity from a displayed key, refusing text outside the
-    /// identity grammar.
-    pub(crate) fn id_from_display<T: From<Identity>>(
-        &self,
-        kind: &IdentityComponent,
-        key: impl Display,
-    ) -> Result<T, CodecError> {
-        Identity::new(format!("nx:{}:{}#{key}", self.0.as_str(), kind.as_str()))
-            .map(Into::into)
-            .map_err(CodecError::malformed)
     }
 
     /// Mint `<scope>:<kind>#<key>`, declining a key that leaves the grammar.

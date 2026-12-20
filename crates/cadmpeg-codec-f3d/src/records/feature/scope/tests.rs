@@ -222,6 +222,7 @@ fn work_plane_frame_wire_refuses_a_null_key() {
         "work_plane_reference",
         "work_plane_reference_offset",
         "work_plane_construction",
+        "work_plane_input_selections",
     ] {
         let mut wire = cadmpeg_core::json!({});
         wire[key] = serde_json::Value::Null;
@@ -229,6 +230,72 @@ fn work_plane_frame_wire_refuses_a_null_key() {
     }
     let absent: Probe = json::from_value(cadmpeg_core::json!({})).unwrap();
     assert!(absent.frame.is_none());
+}
+
+#[test]
+fn work_plane_input_selections_round_trip_through_the_borrowed_writer() {
+    #[derive(serde::Deserialize)]
+    struct Probe {
+        #[serde(flatten, deserialize_with = "super::deserialize_work_plane_frame")]
+        _frame: Option<super::DesignWorkPlaneTransform>,
+    }
+    let scope = super::DesignParameterScope::empty(
+        "f3d:design:scope#plane",
+        super::DesignScopePayload::WorkPlane(Some(super::DesignWorkPlaneTransform {
+            work_plane_transform: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+            .try_into()
+            .unwrap(),
+            work_plane_transform_offset: 0,
+            reference: None,
+            work_plane_construction: None,
+            input_selections: Some(vec![
+                super::DesignWorkPlaneInput::Entity(super::DesignWorkPlaneInputSelection {
+                    record_index: 7,
+                    primary_identity: 12,
+                    primary_identity_offset: 90,
+                }),
+                super::DesignWorkPlaneInput::Entity(super::DesignWorkPlaneInputSelection {
+                    record_index: 11,
+                    primary_identity: 16,
+                    primary_identity_offset: 140,
+                }),
+                super::DesignWorkPlaneInput::Recipe(super::DesignWorkPlaneRecipeInput {
+                    record_index: 15,
+                    recipe_id: "f3d:Design/BulkStream.dat:construction-recipe#300".to_owned(),
+                    recipe_kind: crate::records::recipes::ConstructionRecipeKind::Face,
+                }),
+            ]),
+        })),
+        1,
+    );
+    let owned = super::DesignParameterScopeSerde::from(scope.clone());
+    assert_eq!(json::to_vec(&scope).unwrap(), json::to_vec(&owned).unwrap());
+    let wire = json::to_value(&scope).unwrap();
+    assert_eq!(
+        wire["work_plane_input_selections"][1]["primary_identity"],
+        cadmpeg_core::json!(16)
+    );
+    assert_eq!(
+        wire["work_plane_input_selections"][2],
+        cadmpeg_core::json!({
+            "record_index": 15,
+            "recipe_id": "f3d:Design/BulkStream.dat:construction-recipe#300",
+            "recipe_kind": "face"
+        })
+    );
+    let restored: super::DesignParameterScope = json::from_value(wire.clone()).unwrap();
+    assert_eq!(restored, scope);
+    let mut mixed = wire.clone();
+    mixed["work_plane_input_selections"][2]["primary_identity"] = cadmpeg_core::json!(16);
+    assert!(json::from_value::<super::DesignParameterScope>(mixed).is_err());
+    let mut orphan = cadmpeg_core::json!({});
+    orphan["work_plane_input_selections"] = wire["work_plane_input_selections"].clone();
+    assert!(json::from_value::<Probe>(orphan).is_err());
 }
 
 #[test]
@@ -391,6 +458,7 @@ fn native_scope_field_rewrite_matches_the_typed_nested_vertex_walk() {
             work_plane_transform_offset: 0,
             reference: None,
             work_plane_construction: Some(plane),
+            input_selections: None,
         })),
         1,
     );

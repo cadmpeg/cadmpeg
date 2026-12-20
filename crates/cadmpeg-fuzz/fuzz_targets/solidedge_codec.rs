@@ -13,7 +13,7 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     let codec = SolidEdgeCodec;
     let options = DecodeOptions {
-        depth: DecodeDepth::Design,
+        demand: DecodeDepth::Design.into(),
         policy: DecodePolicy::service(),
         ..DecodeOptions::default()
     };

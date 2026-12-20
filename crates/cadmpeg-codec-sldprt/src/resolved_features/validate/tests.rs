@@ -306,3 +306,117 @@ fn native_validation_route_refuses_nesting_limit() {
         if refusal.dimension == ResourceDimension::RecursionDepth && refusal.operation == limit.operation)
     );
 }
+
+#[test]
+fn native_validation_admits_an_id_repeated_across_feature_trees() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(
+        0x42,
+        "swXmlContents/KeyWords",
+        br#"<Keywords><Configuration Name="Default"/><Feature Name="Root" Type="Custom" id="1"><Feature Name="Nested" Type="Custom" id="9"/></Feature><Sketch Name="Other" Type="Sketch" id="9"/></Keywords>"#,
+    ));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let findings = crate::resolved_features::validate::validate_native(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        decoded.ir(),
+    )
+    .unwrap();
+    assert!(
+        findings
+            .iter()
+            .all(|finding| finding.check != cadmpeg_ir::report::check::Check::NativeLinks),
+        "{findings:?}"
+    );
+}
+
+fn native_link_findings(keywords: &[u8]) -> (Vec<String>, Vec<String>) {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(make_block(0x42, "swXmlContents/KeyWords", keywords));
+    let decoded = SldprtCodec
+        .decode(&mut Cursor::new(source), &DecodeOptions::default())
+        .unwrap();
+    let findings = crate::resolved_features::validate::validate_native(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        decoded.ir(),
+    )
+    .unwrap()
+    .into_iter()
+    .filter(|finding| finding.check == cadmpeg_ir::report::check::Check::NativeLinks)
+    .map(|finding| finding.message)
+    .collect();
+    let losses = decoded
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_owned())
+        .collect();
+    (findings, losses)
+}
+
+#[test]
+fn native_validation_scopes_a_repeated_identifier_by_element_tag() {
+    let (findings, losses) = native_link_findings(
+        br#"<Keywords><Configuration Name="Default"/><Feature Name="Right Plane" Type="RefPlane" id="4"/><Sketch Name="Origin" Type="OriginProfileFeature" id="4"/></Keywords>"#,
+    );
+    assert!(findings.is_empty(), "{findings:?}");
+    assert!(
+        losses
+            .iter()
+            .any(|code| code == "history.source-id-tag-scoped"),
+        "{losses:?}"
+    );
+}
+
+#[test]
+fn native_validation_rejects_a_repeated_identifier_within_one_element_tag() {
+    let (findings, losses) = native_link_findings(
+        br#"<Keywords><Configuration Name="Default"/><Feature Name="A" Type="Custom" id="4"/><Feature Name="B" Type="Custom" id="4"/></Keywords>"#,
+    );
+    assert!(
+        findings
+            .iter()
+            .any(|message| message.contains("duplicate feature source id")),
+        "{findings:?}"
+    );
+    assert!(!losses
+        .iter()
+        .any(|code| code == "history.source-id-tag-scoped"));
+}
+
+#[test]
+fn native_validation_rejects_a_bare_parent_identifier_that_names_two_tags() {
+    let decoded = SldprtCodec
+        .decode(
+            &mut Cursor::new({
+                let mut source = sldprt_with_body(&triangle_body());
+                source.extend(make_block(
+                    0x42,
+                    "swXmlContents/KeyWords",
+                    br#"<Keywords><Configuration Name="Default"/><Feature Name="A" Type="Custom" id="4"/><Sketch Name="B" Type="Custom" id="4"/><Feature Name="C" Type="Custom" id="5"/></Keywords>"#,
+                ));
+                source
+            }),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
+    update_sldprt_native(&mut decoded.ir_mut(), |native| {
+        let feature = native.feature_histories[0]
+            .features
+            .iter_mut()
+            .find(|feature| feature.name == "C")
+            .unwrap();
+        feature.tree_parent = Some(crate::records::TreeParent::Source(
+            crate::records::FeatureSource::try_from("4").unwrap(),
+        ));
+    });
+    assert!(crate::resolved_features::validate::validate_native(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        decoded.ir()
+    )
+    .unwrap()
+    .iter()
+    .any(|finding| finding.message.contains("names more than one feature")));
+}

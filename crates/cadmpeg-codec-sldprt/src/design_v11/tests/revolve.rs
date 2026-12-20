@@ -34,6 +34,7 @@ use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, Sketc
 use crate::resolved_features::axes::RevolutionInput;
 use crate::resolved_features::turn_sense::TurnSense;
 use crate::resolved_features::LEGACY_EXTENDED_SKETCH_MARKER;
+use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const SKETCH: &str = "sldprt:model:sketch#spin";
 
@@ -89,6 +90,11 @@ struct Turn {
     derived: Option<f64>,
     /// The source id of the profile.
     profile: Option<u32>,
+    /// The position of the axis line among the line records of the sketch.
+    line: Option<u16>,
+    /// The end of the axis line, whose start is the axis origin, that the
+    /// axis reference states.
+    end: Option<[f64; 3]>,
 }
 
 /// The join about the axis through `origin` along `direction`.
@@ -99,6 +105,8 @@ fn about(origin: [f64; 3], direction: [f64; 3]) -> Turn {
         op: Some(BooleanOp::Join),
         derived: None,
         profile: Some(8),
+        line: None,
+        end: None,
     }
 }
 
@@ -178,6 +186,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
             <Feature Name="Front" id="2"/>
             <Feature Name="Top" id="3"/>
             <Feature Name="Right" id="4"/>
+            <Feature Name="Axis1" id="5"/>
             <Sketch Name="Origin" Type="OriginProfileFeature" id="106"/>
             {before}
             {revolve_records}
@@ -189,6 +198,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
         ("moRefPlane_c", "Front", 2),
         ("moRefPlane_c", "Top", 3),
         ("moRefPlane_c", "Right", 4),
+        ("moRefAxis_c", "Axis1", 5),
         ("moOriginProfileFeature_c", "Origin", 106),
     ];
     if sketch_first {
@@ -319,6 +329,10 @@ impl Part {
             input.profile = turn.profile;
             input.axis = turn.axis.map(axis_value);
             input.sense = turn.sense;
+            input.line = turn.line;
+            input.axis_end = turn
+                .end
+                .map(|[x, y, z]| FinitePoint3::new(Point3::new(x, y, z)).unwrap());
             objects.revolutions.inputs.insert(record.id.clone(), input);
             objects.operations.remove(&record.id);
             if let Some(op) = &turn.op {
@@ -491,6 +505,7 @@ fn a_full_turn_about_a_centreline_picks_it_and_binds_its_angle() {
             length_unit: Some(UnitSymbol::Mm),
             length_places: None,
             bound: typed.bound,
+            conic_ratio: std::collections::HashSet::new(),
             measured: typed.measured,
             driven: typed.references,
             manager: std::collections::HashMap::new(),
@@ -568,6 +583,229 @@ fn a_profile_line_on_the_axis_is_picked_where_no_centreline_lies_on_it() {
     );
 }
 
+/// `turn`, whose axis reference names the line at `position`.
+fn naming(turn: Turn, position: u16) -> Turn {
+    Turn {
+        line: Some(position),
+        ..turn
+    }
+}
+
+/// `part`, whose sketch lines have marker records in their order.
+fn stored_in_order(mut part: Part) -> Part {
+    for (index, entity) in part.read.sketch_entities.iter_mut().enumerate() {
+        let offset = 100 * (index + 1);
+        entity.native_ref = Some(format!("sldprt:feature-input:sketch-entity#spin:{offset}"));
+    }
+    part
+}
+
+#[test]
+fn the_named_line_on_the_axis_is_picked_without_an_assumption() {
+    let mut lines = rectangle(0.0);
+    lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+    let part = stored_in_order(part(FULL, &lines, vec![naming(about_y(), 3)]));
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("left")), Some(true)));
+    for code in [
+        SldprtLossCode::DesignRevolveAxisLineInferred,
+        SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+    ] {
+        assert!(part.note(code).is_none(), "{code:?}");
+    }
+}
+
+/// A text in the sketch, placed or not, has no line record and leaves the
+/// named line's position known.
+#[test]
+fn a_text_in_the_sketch_leaves_the_named_line_read() {
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+    for anchor in [Some(Point2::new(5.0, 5.0)), None] {
+        let mut lines = rectangle(0.0);
+        lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+        let mut part = stored_in_order(part(FULL, &lines, vec![naming(about_y(), 3)]));
+        part.read
+            .sketch_texts
+            .push(crate::design_read::sketches::SketchText {
+                id: SketchEntityId::mint(entity("text")).unwrap(),
+                sketch: SketchId::mint(SKETCH).unwrap(),
+                content: "A".to_owned(),
+                format: None,
+                anchor,
+            });
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(
+            axis_pick(&revolve),
+            (Some(entity("left")), Some(true)),
+            "{anchor:?}"
+        );
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+            .is_none());
+    }
+}
+
+/// A named line whose record lies off the axis is charged; a position that
+/// names no line record falls back to the line on the axis as an inference,
+/// without the charge.
+#[test]
+fn a_named_line_off_the_axis_falls_back_to_the_line_on_it() {
+    let named_off = stored_in_order(part(FULL, &with_centreline(), vec![naming(about_y(), 0)]));
+    let unplaced = part(FULL, &with_centreline(), vec![naming(about_y(), 4)]);
+    for (part, off) in [(named_off, true), (unplaced, false)] {
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
+        assert_eq!(
+            part.note(SldprtLossCode::DesignRevolveAxisLineInferred)
+                .is_some(),
+            !off
+        );
+        let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
+        assert_eq!(disagrees.is_some(), off);
+        if let Some(note) = disagrees {
+            let message = note.message;
+            assert!(
+                message.starts_with("1 revolves") && message.contains(&entity("axis")),
+                "{message}"
+            );
+        }
+    }
+}
+
+/// `turn`, whose axis reference states the axis line from the axis origin to
+/// `end`.
+fn ending(turn: Turn, end: [f64; 3]) -> Turn {
+    Turn {
+        end: Some(end),
+        ..turn
+    }
+}
+
+/// A sketch whose `left` side and centreline `axis` from `v = -5` to
+/// `v = 25` both lie on the model y axis.
+fn left_and_centreline() -> Vec<Line> {
+    let mut lines = rectangle(0.0);
+    lines.push(centreline("axis", (0.0, -5.0), (0.0, 25.0)));
+    lines
+}
+
+/// Of several lines on the axis, the one whose ends are the ends of the
+/// stored segment is picked without an assumption, in either order of its
+/// ends.
+#[test]
+fn the_one_line_with_the_segment_ends_is_picked_without_an_assumption() {
+    let left = ending(about_y(), [0.0, 20.0, 0.0]);
+    let left_down = ending(about([0.0, 20.0, 0.0], [0.0, -1.0, 0.0]), [0.0, 0.0, 0.0]);
+    let axis = ending(about([0.0, -5.0, 0.0], [0.0, 1.0, 0.0]), [0.0, 25.0, 0.0]);
+    for (turn, picked) in [
+        (left, (Some(entity("left")), Some(true))),
+        (left_down, (Some(entity("left")), None)),
+        (axis, (Some(entity("axis")), None)),
+    ] {
+        let part = part(FULL, &left_and_centreline(), vec![turn]);
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), picked);
+        for code in [
+            SldprtLossCode::DesignRevolveAxisLineInferred,
+            SldprtLossCode::DesignRevolveAxisLineIndexDisagrees,
+        ] {
+            assert!(part.note(code).is_none(), "{code:?}");
+        }
+    }
+}
+
+/// Where no line or more than one line on the axis has the ends of the
+/// stored segment, a construction line is picked with an assumption.
+#[test]
+fn no_line_or_two_lines_with_the_segment_ends_keep_the_assumption() {
+    let mut twice = rectangle(0.0);
+    twice.push(centreline("axis", (0.0, 0.0), (0.0, 20.0)));
+    let past = ending(about([0.0, -5.0, 0.0], [0.0, 1.0, 0.0]), [0.0, 30.0, 0.0]);
+    for (lines, turn) in [
+        (twice, ending(about_y(), [0.0, 20.0, 0.0])),
+        (left_and_centreline(), past),
+    ] {
+        let part = part(FULL, &lines, vec![turn]);
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
+        let message = part
+            .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+            .unwrap()
+            .message;
+        assert!(
+            message.contains(&entity("axis")) && message.contains("one of 2 lines on the axis"),
+            "{message}"
+        );
+    }
+}
+
+/// The named line on the axis stays picked where its ends are not the ends
+/// of the stored segment, with a charge.
+#[test]
+fn a_named_line_off_the_stored_segment_is_kept_with_a_charge() {
+    let named_left = |end| {
+        let turn = about([0.0, 20.0, 0.0], [0.0, -1.0, 0.0]);
+        stored_in_order(part(
+            FULL,
+            &left_and_centreline(),
+            vec![naming(ending(turn, end), 3)],
+        ))
+    };
+    for (end, off) in [([0.0, 0.0, 0.0], false), ([0.0, -5.0, 0.0], true)] {
+        let part = named_left(end);
+        let revolve = read(&part, "Revolve1");
+        assert_eq!(axis_pick(&revolve), (Some(entity("left")), None));
+        let disagrees = part.note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees);
+        assert_eq!(disagrees.is_some(), off);
+        if let Some(note) = disagrees {
+            assert!(
+                note.message.contains(&entity("left"))
+                    && note.message.contains("the ends of the segment"),
+                "{}",
+                note.message
+            );
+        }
+        assert!(part
+            .note(SldprtLossCode::DesignRevolveAxisLineInferred)
+            .is_none());
+    }
+}
+
+/// A named line off the axis gives way to the line whose ends are the ends
+/// of the stored segment, with the charge for the named line.
+#[test]
+fn a_named_line_off_the_axis_gives_way_to_the_line_with_the_segment_ends() {
+    let turn = ending(about([0.0, 20.0, 0.0], [0.0, -1.0, 0.0]), [0.0, 0.0, 0.0]);
+    let part = stored_in_order(part(FULL, &left_and_centreline(), vec![naming(turn, 0)]));
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("left")), None));
+    let message = part
+        .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
+        .unwrap()
+        .message;
+    assert!(
+        message.contains(&entity("left")) && message.contains("does not lie on that axis"),
+        "{message}"
+    );
+}
+
+/// A named line off the axis is not charged where no line of the sketch
+/// lies on the axis.
+#[test]
+fn a_named_line_with_no_line_on_the_axis_is_not_charged() {
+    let part = stored_in_order(part(
+        FULL,
+        &rectangle(10.0),
+        vec![naming(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]), 0)],
+    ));
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (None, None));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisLineIndexDisagrees)
+        .is_none());
+}
+
 #[test]
 fn an_axis_on_no_line_of_the_sketch_states_only_its_value() {
     let part = part(
@@ -606,6 +844,53 @@ fn an_axis_outside_the_sketch_plane_or_absent_is_unread() {
         assert!(matches!(revolve.profile.picks, Picks::Named(_)));
         assert!(revolve.span.is_some());
     }
+}
+
+/// A cylinder of radius 5 about the axis through `origin` along
+/// `direction`.
+fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geometry::Surface {
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    let axis = Vector3::from(direction);
+    let reference = if axis.x.abs() < 0.5 {
+        Vector3::new(1.0, 0.0, 0.0)
+    } else {
+        Vector3::new(0.0, 1.0, 0.0)
+    };
+    cadmpeg_ir::geometry::Surface {
+        id: cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                Point3::new(origin[0], origin[1], origin[2]),
+                axis,
+                reference,
+                5.0,
+            )
+            .unwrap(),
+        )),
+        source_object: None,
+    }
+}
+
+#[test]
+fn an_unstored_axis_on_no_line_is_the_one_surface_axis_on_a_profile_line() {
+    let turn = || derived(about([-5.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
+    let mut part = part(FULL, &rectangle(0.0), vec![turn()]);
+    part.ir.geometry.surfaces = vec![
+        cylinder("about-left", [0.0, 3.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder("about-left-again", [0.0, -2.0, 0.0], [0.0, -1.0, 0.0]),
+        cylinder("inside", [10.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder("across", [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+    ];
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve).0, Some(entity("left")));
+
+    let mut ambiguous = self::part(FULL, &rectangle(0.0), vec![turn()]);
+    ambiguous.ir.geometry.surfaces = vec![
+        cylinder("about-left", [0.0, 3.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder("about-bottom", [4.0, 0.0, 0.0], [1.0, 0.0, 0.0]),
+    ];
+    let revolve = partly_read(&ambiguous, "Revolve1", "the axis of a revolve");
+    assert!(axis_unread(&revolve));
 }
 
 #[test]
@@ -684,6 +969,29 @@ fn a_revolve_that_adds_material_after_a_body_states_no_boolean() {
 }
 
 #[test]
+fn a_revolve_after_only_planes_an_axis_an_origin_and_a_sketch_is_a_new_body() {
+    // The one revolve is the part's only member that can hold a body, so the
+    // design states it as a new body whatever its stored operation form, and
+    // names nothing unread.
+    for sketch_first in [true, false] {
+        let unstated = Turn {
+            op: None,
+            ..about_y()
+        };
+        let part = part_in_order(FULL, &with_centreline(), vec![unstated], sketch_first);
+        let (timeline, _, typed) = part.timeline();
+        timeline_feature(&timeline, "Axis1");
+        let revolve = timeline_feature(&timeline, "Revolve1");
+        let FeatureOperation::Revolve(read) = &revolve.definition.operation else {
+            panic!("expected revolve")
+        };
+        assert_eq!(read.output.boolean, Some(Boolean::NewBody));
+        assert_eq!(revolve.unstated, None);
+        assert!(noted(&typed.operations, SldprtLossCode::DesignOperandUnread).is_none());
+    }
+}
+
+#[test]
 fn an_absent_profile_is_unread_and_a_later_profile_names_its_feature() {
     use cadmpeg_ir::design::selection::NativeOwner;
     let absent = Turn {
@@ -719,24 +1027,56 @@ fn a_profile_sketch_that_holds_no_profile_curve_is_picked_and_named() {
 }
 
 #[test]
-fn a_derived_axis_on_a_line_of_the_sketch_states_that_line_with_a_warning() {
+fn a_derived_axis_on_the_selected_construction_line_states_that_line_and_its_chord() {
     let part = part(FULL, &with_centreline(), vec![derived(about_y())]);
     let revolve = read(&part, "Revolve1");
     assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
     assert!(part
         .note(SldprtLossCode::DesignRevolveAxisLineInferred)
         .is_none());
-    let note = part
+    assert!(part
         .note(SldprtLossCode::DesignRevolveAxisDerived)
-        .expect("the derived axis is named");
-    assert_eq!(note.severity, Severity::Warning);
+        .is_none());
+    let resolved = revolve
+        .axis
+        .unwrap()
+        .resolved
+        .expect("the chord is the axis");
+    let origin = resolved.origin.get();
+    let direction = *resolved.direction.as_raw();
+    let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
+    // The centreline of `with_centreline` runs from (0, -5) to (0, 25) in the
+    // sketch: the chord starts at one of its ends and runs along the line.
+    let origin = Vector3::new(origin.x, origin.y, origin.z);
+    let (start, end) = if at(origin, Vector3::new(0.0, -5.0, 0.0)) {
+        (Vector3::new(0.0, -5.0, 0.0), Vector3::new(0.0, 25.0, 0.0))
+    } else {
+        assert!(
+            at(origin, Vector3::new(0.0, 25.0, 0.0)),
+            "the axis starts at an end of the marked centreline: {origin:?}"
+        );
+        (Vector3::new(0.0, 25.0, 0.0), Vector3::new(0.0, -5.0, 0.0))
+    };
+    let along = (end - start).unit().expect("the chord has a direction");
     assert!(
-        note.message.contains(part.feature("Revolve1"))
-            && note.message.contains(&entity("axis"))
-            && note.message.contains("no record stores the axis"),
-        "{}",
-        note.message
+        at(direction, along),
+        "the axis runs along the chord of the marked centreline: {direction:?}"
     );
+}
+
+/// A second construction line lies on the axis and comes before the marked
+/// centreline in record order: the axis picks the marked line, not the other
+/// one, and charges nothing.
+#[test]
+fn a_derived_axis_picks_the_marked_construction_line_before_another_on_it() {
+    let mut lines = vec![centreline("decoy", (0.0, 0.0), (0.0, 10.0))];
+    lines.extend(with_centreline());
+    let part = part(FULL, &lines, vec![derived(about_y())]);
+    let revolve = read(&part, "Revolve1");
+    assert_eq!(axis_pick(&revolve), (Some(entity("axis")), None));
+    assert!(part
+        .note(SldprtLossCode::DesignRevolveAxisDerived)
+        .is_none());
 }
 
 #[test]
@@ -864,7 +1204,7 @@ fn a_reversed_full_turn_is_typed_about_the_reversed_axis_without_a_warning() {
 /// than the linear resolution states no axis, and the loss names it.
 #[test]
 fn an_axis_outside_the_profile_plane_is_named_and_not_stated() {
-    let resolution = crate::brep::graph::LINEAR_RESOLUTION_MM;
+    let resolution = cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
     for (z, named) in [
         (0.0, false),
         (0.5 * resolution, false),

@@ -119,40 +119,40 @@ impl LineEnding {
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct PhysicalLine {
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PhysicalLine<'a> {
     pub(crate) offset: u64,
-    pub(crate) payload: Vec<u8>,
+    pub(crate) payload: &'a [u8],
     ending: LineEnding,
 }
 
-impl PhysicalLine {
+impl PhysicalLine<'_> {
     pub(crate) fn line_ending(&self) -> &'static [u8] {
         self.ending.bytes()
     }
 }
 
 #[derive(Debug, Clone)]
-pub(crate) enum ScannedLine {
+pub(crate) enum ScannedLine<'a> {
     Card {
         section: Section,
         sequence: u32,
-        line: PhysicalLine,
+        line: PhysicalLine<'a>,
     },
-    Trailing(PhysicalLine),
-    DroppedFinal(PhysicalLine),
+    Trailing(PhysicalLine<'a>),
+    DroppedFinal(PhysicalLine<'a>),
 }
 
-impl ScannedLine {
-    pub(crate) fn physical(&self) -> &PhysicalLine {
+impl<'a> ScannedLine<'a> {
+    pub(crate) fn physical(&self) -> &PhysicalLine<'a> {
         match self {
             Self::Card { line, .. } | Self::Trailing(line) | Self::DroppedFinal(line) => line,
         }
     }
 }
 
-struct UnframedLine {
-    line: PhysicalLine,
+struct UnframedLine<'a> {
+    line: PhysicalLine<'a>,
     section: Option<Section>,
     sequence: Option<u32>,
     fused_cards: Option<usize>,
@@ -161,7 +161,7 @@ struct UnframedLine {
 #[derive(Debug, Clone)]
 pub(crate) struct CardScan<'a> {
     source: &'a [u8],
-    pub(crate) lines: Vec<ScannedLine>,
+    pub(crate) lines: Vec<ScannedLine<'a>>,
     pub(crate) recoveries: FramingRecoveries,
     pub(crate) source_end: SourceEnd,
 }
@@ -538,7 +538,7 @@ fn fused_card_count(payload: &[u8]) -> Option<usize> {
         .then_some(count)
 }
 
-fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine>, CodecError> {
+fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine<'_>>, CodecError> {
     let mut lines = Vec::new();
     let mut start = 0_usize;
     let mut terminated = false;
@@ -588,10 +588,10 @@ fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine>, CodecError> {
                 .ok_or_else(|| CodecError::Malformed("IGES card offset overflow".into()))?
                 .min(payload_end);
 
-            let payload = source[card_start..card_end].to_vec();
+            let payload = &source[card_start..card_end];
             let marked = !terminated && payload.len() == CARD_WIDTH;
-            let section = marked.then(|| marker(&payload)).flatten();
-            let sequence = marked.then(|| sequence(&payload)).flatten();
+            let section = marked.then(|| marker(payload)).flatten();
+            let sequence = marked.then(|| sequence(payload)).flatten();
             let card_ending = if card_end == payload_end {
                 ending
             } else {
@@ -612,7 +612,7 @@ fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine>, CodecError> {
             card_start = card_end;
         }
         if card_start != payload_end {
-            let payload = source[card_start..payload_end].to_vec();
+            let payload = &source[card_start..payload_end];
 
             lines.push(UnframedLine {
                 line: PhysicalLine {
@@ -630,7 +630,7 @@ fn physical_lines(source: &[u8]) -> Result<Vec<UnframedLine>, CodecError> {
     Ok(lines)
 }
 
-fn dropped_final_card(line: &UnframedLine) -> Result<DroppedFinalCard, CodecError> {
+fn dropped_final_card(line: &UnframedLine<'_>) -> Result<DroppedFinalCard, CodecError> {
     let payload = u64_from_index(line.line.payload.len());
     let ending = u64_from_index(line.line.ending.bytes().len());
     let byte_length = payload
@@ -644,11 +644,11 @@ fn dropped_final_card(line: &UnframedLine) -> Result<DroppedFinalCard, CodecErro
 
 /// Order the sections and make each card's position inside its section its
 /// sequence, recording every declaration the position replaced.
-fn frame_sections(
-    mut lines: Vec<UnframedLine>,
+fn frame_sections<'a>(
+    mut lines: Vec<UnframedLine<'a>>,
     recoveries: &mut FramingRecoveries,
     file_end: u64,
-) -> Result<(Vec<ScannedLine>, SourceEnd), CodecError> {
+) -> Result<(Vec<ScannedLine<'a>>, SourceEnd), CodecError> {
     let has_terminate = lines
         .iter()
         .any(|line| line.section == Some(Section::Terminate));
@@ -757,7 +757,7 @@ fn frame_sections(
 
 /// Replace each Terminate count that disagrees with the card census.
 fn terminate_counts(
-    lines: &[ScannedLine],
+    lines: &[ScannedLine<'_>],
     recoveries: &mut FramingRecoveries,
 ) -> Result<(), CodecError> {
     let Some(terminate) = lines.iter().find_map(|line| match line {
@@ -929,8 +929,11 @@ pub(crate) fn summarize(
     ))
 }
 
-impl CardScan<'_> {
-    pub(crate) fn section(&self, section: Section) -> impl Iterator<Item = (u32, &PhysicalLine)> {
+impl<'a> CardScan<'a> {
+    pub(crate) fn section(
+        &self,
+        section: Section,
+    ) -> impl Iterator<Item = (u32, &PhysicalLine<'a>)> {
         self.lines.iter().filter_map(move |line| match line {
             ScannedLine::Card {
                 section: current,

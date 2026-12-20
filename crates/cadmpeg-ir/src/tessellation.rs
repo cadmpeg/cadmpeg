@@ -19,7 +19,7 @@ use cadmpeg_core::text::NonBlankString;
 
 crate::ids::id_type!(
     /// Stable tessellation identity.
-    TessellationId, compose, into_string
+    TessellationId, compose
 );
 
 /// Admission error in a tessellation mesh or channel carrier.

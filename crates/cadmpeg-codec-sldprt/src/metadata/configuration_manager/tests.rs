@@ -19,6 +19,7 @@ fn minor_version_and_utc_filetime_bounds_preserve_raw_values() {
         (65_536, 132_537_600_000_000_000, false),
         (0, 124_333_919_999_999_999, false),
         (0, 157_469_184_000_000_000, false),
+        (0, 4_294_967_295, true),
         (0, u64::MAX, false),
     ] {
         assert_eq!(

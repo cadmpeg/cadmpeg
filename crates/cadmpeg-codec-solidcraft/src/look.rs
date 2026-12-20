@@ -32,7 +32,9 @@ fn id(kind: &'static str, key: &str) -> String {
         }
         _ => cadmpeg_ir::identity_namespace!("solidcraft", "design", "physical-material"),
     };
-    Identity::compose(&namespace, IdentityKey::encode_segment(key)).into_string()
+    Identity::compose(&namespace, IdentityKey::encode_segment(key))
+        .as_str()
+        .to_owned()
 }
 
 fn malformed(error: impl std::fmt::Display) -> CodecError {

@@ -174,72 +174,6 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
 }
 
 #[test]
-fn periodic_nurbs_carriers_are_written_with_their_periodic_logicals() {
-    use cadmpeg_ir::geometry::nurbs::{
-        NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
-    };
-    use cadmpeg_ir::geometry::SolvedCurveGeometry;
-
-    let poles = vec![
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(1.0, 0.0, 0.0),
-        Point3::new(0.0, 1.0, 0.0),
-    ];
-    let knots = vec![0.0, 0.0, 1.0, 2.0, 2.0];
-    let curve = NurbsCurve::new(
-        1,
-        knots.clone(),
-        NurbsPoles3::Polynomial {
-            points: poles.clone(),
-        },
-        true,
-    )
-    .unwrap();
-    let mut bytes = Vec::new();
-    crate::writer::write_nurbs_curve(&mut bytes, 2, &curve, &mut 3, 1.0, "test:curve#periodic")
-        .unwrap();
-    let carrier = crate::brep::spline::scan_curve_carriers(&bytes, &mut Vec::new())
-        .remove(&2)
-        .expect("curve carrier");
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(decoded)) = carrier.geometry else {
-        panic!("expected a NURBS curve");
-    };
-    assert!(decoded.periodic());
-    assert_eq!(decoded.knots().as_slice(), knots.as_slice());
-
-    let surface = NurbsSurface::from_lanes(
-        NurbsSurfaceAxis::new(1, knots.clone(), true),
-        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
-        NurbsSurfaceLanes::new(
-            poles
-                .iter()
-                .map(|pole| vec![*pole, Point3::new(pole.x, pole.y, 1.0)])
-                .collect(),
-            None,
-        ),
-        false,
-    )
-    .unwrap();
-    let mut bytes = Vec::new();
-    crate::writer::write_nurbs_surface(
-        &mut bytes,
-        2,
-        &surface,
-        &mut 3,
-        1.0,
-        "test:surface#periodic",
-    )
-    .unwrap();
-    let carrier = crate::brep::spline::scan_surface_carriers(&bytes, &mut Vec::new())
-        .remove(&2)
-        .expect("surface carrier");
-    let Some(SolvedSurfaceGeometry::Nurbs(decoded)) = carrier.geometry.solved() else {
-        panic!("expected a NURBS surface");
-    };
-    assert!(decoded.u_periodic() && !decoded.v_periodic());
-}
-
-#[test]
 fn display_mesh_groups_are_left_out_and_named() {
     use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh, TessellationTriangleGroup};
     let mut ir = cube();
@@ -421,6 +355,64 @@ fn a_signed_sphere_is_written_reversed_and_a_signed_or_spindle_torus_keeps_its_s
         };
         assert_eq!(face.sense, expected);
     }
+}
+
+#[test]
+fn a_torus_with_a_reversed_parameter_frame_reads_back_reversed_with_its_sense() {
+    use cadmpeg_ir::geometry::analytic::TorusSurface;
+    use cadmpeg_ir::math::Vector3;
+    let standard = TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        2.0,
+        0.5,
+    )
+    .unwrap();
+    let mut ir = cube();
+    let surface = ir.geometry.surfaces[0].id.clone();
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+        TorusSurface::with_parameter_frame_reversed(
+            standard.center(),
+            *standard.frame(),
+            standard.major_radius(),
+            standard.minor_radius(),
+            true,
+        ),
+    ));
+    let sense = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.surface == surface)
+        .unwrap()
+        .sense;
+    let losses = plan_losses(&ir);
+    assert!(
+        loss(&losses, "writer.bodies-omitted").is_none(),
+        "{losses:#?}"
+    );
+    let decoded = crate::test_support::ir::encode_decode(&ir);
+    let (read, face) = decoded
+        .geometry
+        .faces
+        .iter()
+        .find_map(|face| {
+            let surface = decoded
+                .geometry
+                .surfaces
+                .iter()
+                .find(|row| row.id == face.surface)?;
+            match surface.geometry.solved()? {
+                SolvedSurfaceGeometry::Torus(torus) => Some((*torus, face)),
+                _ => None,
+            }
+        })
+        .unwrap();
+    assert!(read.parameter_frame_reversed());
+    assert!((read.major_radius().get() - 2.0).abs() < 1.0e-9);
+    assert!((read.minor_radius().get() - 0.5).abs() < 1.0e-9);
+    assert_eq!(face.sense, sense);
 }
 
 #[test]

@@ -23,7 +23,7 @@ use crate::loss::F3dLossCode;
 
 pub(crate) mod user_knots;
 
-const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
+pub(crate) const ENTRY_MARKER: &str = "/TSplines.BlobParts/";
 const CAGE_COORDINATE_SCALE: f64 = 10.0;
 const SYMMETRY_FRAME_EPS: f64 = 1.0e-9;
 
@@ -136,6 +136,17 @@ enum GripVertexMarker {
     Secondary(Option<usize>),
 }
 
+/// Whether an archive entry is a `.tsm` cage entry under
+/// `TSplines.BlobParts` of the Design asset folder.
+pub(crate) fn is_cage_entry(folder: &str, name: &str) -> bool {
+    std::path::Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tsm"))
+        && name
+            .strip_prefix(folder)
+            .is_some_and(|relative| relative.starts_with(ENTRY_MARKER))
+}
+
 /// Decode every active-asset T-spline control cage in archive order.
 ///
 /// A cage that the decoder does not read is given up as an undecoded part;
@@ -151,15 +162,11 @@ pub(crate) fn decode(
     };
     let mut cages = Vec::new();
     let mut losses = Vec::new();
-    for entry in scan.entries.iter().filter(|entry| {
-        std::path::Path::new(&entry.name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("tsm"))
-            && entry
-                .name
-                .strip_prefix(folder)
-                .is_some_and(|relative| relative.starts_with(ENTRY_MARKER))
-    }) {
+    for entry in scan
+        .entries
+        .iter()
+        .filter(|entry| is_cage_entry(folder, &entry.name))
+    {
         match parse(ctx, &entry.name, scan.entry_bytes(&entry.name)?) {
             Ok(parsed) => {
                 if !parsed.unknown_record_kinds.is_empty() {
@@ -180,7 +187,7 @@ pub(crate) fn decode(
                     ctx,
                     &entry.name,
                     cadmpeg_ir::unknown::part::Cause::Undecoded,
-                    crate::design::decode::record::give_up_error(
+                    crate::loss::give_up_error(
                         cadmpeg_ir::unknown::part::Cause::Undecoded,
                         format_args!("T-spline control cage not decoded: {error}"),
                     ),

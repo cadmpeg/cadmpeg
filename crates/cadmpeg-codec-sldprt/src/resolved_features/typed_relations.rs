@@ -1897,6 +1897,34 @@ pub(super) fn line_endpoint_markers<'a>(
     line: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
 ) -> Vec<&'a SketchInputEntity> {
+    line_endpoint_markers_with(line, markers_by_id, None)
+}
+
+/// The markers in `markers_by_id` that link to each marker identifier, each
+/// listed once.
+pub(super) fn marker_referrers<'a>(
+    markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
+) -> HashMap<&'a str, Vec<&'a SketchInputEntity>> {
+    let mut referrers = HashMap::<&'a str, Vec<&'a SketchInputEntity>>::new();
+    for marker in markers_by_id.values().copied() {
+        for link in marker.links() {
+            let linking = referrers.entry(link.entity_ref.as_str()).or_default();
+            if !linking
+                .iter()
+                .any(|existing| std::ptr::eq(*existing, marker))
+            {
+                linking.push(marker);
+            }
+        }
+    }
+    referrers
+}
+
+fn line_endpoint_markers_with<'a>(
+    line: &SketchInputEntity,
+    markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
+    referrers: Option<&HashMap<&'a str, Vec<&'a SketchInputEntity>>>,
+) -> Vec<&'a SketchInputEntity> {
     let mut endpoints = Vec::new();
     let mut consider = |endpoint: &'a SketchInputEntity| {
         if endpoint.feature_ref != line.feature_ref
@@ -1915,11 +1943,20 @@ pub(super) fn line_endpoint_markers<'a>(
             consider(marker);
         }
     }
-    for marker in markers_by_id.values() {
-        for link in marker.links() {
-            if link.entity_ref == line.id() {
+    match referrers {
+        Some(referrers) => {
+            for marker in referrers.get(line.id()).into_iter().flatten() {
                 consider(marker);
-                break;
+            }
+        }
+        None => {
+            for marker in markers_by_id.values() {
+                for link in marker.links() {
+                    if link.entity_ref == line.id() {
+                        consider(marker);
+                        break;
+                    }
+                }
             }
         }
     }
@@ -1934,12 +1971,24 @@ pub(super) fn marker_curve_endpoint_markers<'a>(
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
     markers: &(impl super::endpoints::coordinate_rosters::CoordinateRosterSource<'a> + ?Sized),
 ) -> Vec<&'a SketchInputEntity> {
+    marker_curve_endpoint_markers_with(payload, curve, markers_by_id, None, markers)
+}
+
+/// [`marker_curve_endpoint_markers`] with `referrers` built from
+/// `markers_by_id` by [`marker_referrers`].
+pub(super) fn marker_curve_endpoint_markers_with<'a>(
+    payload: &[u8],
+    curve: &'a SketchInputEntity,
+    markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
+    referrers: Option<&HashMap<&'a str, Vec<&'a SketchInputEntity>>>,
+    markers: &(impl super::endpoints::coordinate_rosters::CoordinateRosterSource<'a> + ?Sized),
+) -> Vec<&'a SketchInputEntity> {
     let source = markers;
     let markers = source.markers();
     if let Some(endpoints) = extended_direct_object_line_endpoints(payload, curve, markers) {
         return endpoints.to_vec();
     }
-    let endpoints = line_endpoint_markers(curve, markers_by_id);
+    let endpoints = line_endpoint_markers_with(curve, markers_by_id, referrers);
     if endpoints.len() == 2 {
         return endpoints;
     }

@@ -50,7 +50,7 @@ impl DecodeContext<'_> {
         let entry = self.budget.state();
         let entry_spaces = self.derived_spaces.get();
         let arena = DecodeArena::new();
-        let mut local = DecodeContext::new(&arena, &entry.policy, self.depth());
+        let mut local = DecodeContext::new(&arena, &entry.policy, self.demand());
         local.budget = DecodeBudget::new(
             entry.policy,
             u64_from_index(input_bytes).min(entry.policy.limits.max_input_bytes),

@@ -77,6 +77,41 @@ pub(crate) fn validate_native(
     })
 }
 
+/// The exact-shape payloads of a decoded document, parsed from its retained
+/// properties and entries as the decoder parses them.
+pub(crate) fn shape_payloads(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> Vec<crate::brep::ShapePayloadRecord> {
+    let native = ir.native.namespace("fcstd").expect("fcstd namespace");
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("property records");
+    let entries = native
+        .arena_as::<crate::native::EntryRecord>("entries")
+        .expect("entry records");
+    with_service_context(&[], |ctx| {
+        crate::brep::parse_payloads(ctx, &properties, &entries).expect("parse shape payloads")
+    })
+}
+
+/// The carrier census of each exact-shape payload of a decoded document.
+pub(crate) fn carrier_census(
+    ir: &cadmpeg_ir::document::CadIr,
+) -> Vec<crate::brep::CarrierCensusRecord> {
+    let native = ir.native.namespace("fcstd").expect("fcstd namespace");
+    let properties = native
+        .arena_as::<crate::native::PropertyRecord>("properties")
+        .expect("property records");
+    let entries = native
+        .arena_as::<crate::native::EntryRecord>("entries")
+        .expect("entry records");
+    with_service_context(&[], |ctx| {
+        crate::brep::parsed_carrier_census(ctx, &properties, &entries)
+            .expect("parse shape payloads")
+            .expect("count shape payloads")
+    })
+}
+
 pub(crate) fn with_service_context<T>(
     input: &[u8],
     use_context: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T,
@@ -95,8 +130,27 @@ pub(crate) fn entry_record(
     role: cadmpeg_core::container::ContainerRole,
     references: Vec<String>,
     data: Vec<u8>,
-) -> crate::native::EntryRecord {
+) -> crate::native::EntryRecord<'static> {
     crate::native::EntryRecord::new(id, name, role, references, data).expect("valid entry fixture")
+}
+
+/// The raw-DEFLATE stream of `bytes`.
+pub(crate) fn deflate(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut encoder =
+        flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes).expect("deflate into memory");
+    encoder.finish().expect("deflate into memory")
+}
+
+pub(crate) fn non_component_losses(
+    report: &cadmpeg_ir::report::decode::DecodeReport,
+) -> Vec<&cadmpeg_ir::report::loss::LossNote> {
+    report
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() != "design.component-unstated")
+        .collect()
 }
 
 pub(crate) fn non_placement_losses(
@@ -105,7 +159,10 @@ pub(crate) fn non_placement_losses(
     report
         .losses
         .iter()
-        .filter(|loss| loss.code.local_code() != "feature.primitive-placement-unresolved")
+        .filter(|loss| {
+            loss.code.local_code() != "feature.primitive-placement-unresolved"
+                && loss.code.local_code() != "design.component-unstated"
+        })
         .collect()
 }
 
@@ -132,7 +189,9 @@ pub(crate) fn assert_native_feature_losses(
         .losses
         .iter()
         .filter(|loss| {
-            !ignore_placement || loss.code.local_code() != "feature.primitive-placement-unresolved"
+            loss.code.local_code() != "design.component-unstated"
+                && (!ignore_placement
+                    || loss.code.local_code() != "feature.primitive-placement-unresolved")
         })
         .collect::<Vec<_>>();
     for feature in &features {

@@ -870,7 +870,7 @@ fn decode_at(
 ) -> cadmpeg_ir::codec::DecodeResult {
     use cadmpeg_ir::codec::Codec;
     let options = cadmpeg_ir::codec::DecodeOptions {
-        depth,
+        demand: depth.into(),
         ..Default::default()
     };
     crate::UsdCodec

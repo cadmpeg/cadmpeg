@@ -19,10 +19,10 @@ use crate::objects::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataD
 use crate::settings::{bbox, utf16_retained, MillimeterScale};
 use crate::wire::{uuid, Uuid};
 
-const INSTANCE_DEFINITION_UUID: Uuid = Uuid::from_canonical([
+pub(crate) const INSTANCE_DEFINITION_UUID: Uuid = Uuid::from_canonical([
     0x26, 0xf8, 0xbf, 0xf6, 0x26, 0x18, 0x41, 0x7f, 0xa1, 0x58, 0x15, 0x3d, 0x64, 0xa9, 0x49, 0x89,
 ]);
-const INSTANCE_REFERENCE_UUID: Uuid = Uuid::from_canonical([
+pub(crate) const INSTANCE_REFERENCE_UUID: Uuid = Uuid::from_canonical([
     0xf9, 0xcf, 0xb6, 0x38, 0xb9, 0xd4, 0x43, 0x40, 0x87, 0xe3, 0xc5, 0x6e, 0x78, 0x65, 0xd9, 0x6a,
 ]);
 const IDEF_ALTERNATIVE_PATH_USERDATA: Uuid = Uuid::from_canonical([

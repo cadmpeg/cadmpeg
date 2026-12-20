@@ -27,6 +27,7 @@ impl Walk for BlockInstance {
             block,
             angle,
             scale,
+            placement: _,
         } = self;
         block.walk(into)?;
         angle.walk(into)?;
@@ -126,7 +127,9 @@ impl Walk for Sketch {
             owner,
             name: _,
             plane,
+            origin: _,
             solve: _,
+            loops: _,
             native_options,
             source_settings,
             native_ref: _,

@@ -48,6 +48,7 @@ pub mod variable_blends;
 pub mod analytic;
 pub mod nurbs;
 pub mod pcurve;
+pub mod placement;
 pub mod sampled;
 pub mod scaling;
 
@@ -1107,6 +1108,12 @@ impl ProceduralCurve {
         self.definition.cache_fit_tolerance()
     }
 
+    /// Fit tolerance of the solved cache as the source record states it.
+    #[must_use]
+    pub fn stated_cache_fit_tolerance(&self) -> Option<FitTolerance> {
+        self.definition.stated_cache_fit_tolerance()
+    }
+
     /// Change the effective fit tolerance without permitting a parameterized
     /// cache to acquire one or a solved cache to lose it.
     pub fn set_cache_fit_tolerance(
@@ -1274,3 +1281,6 @@ cadmpeg_core::named_optional_field!(
     "record_bounds"
 );
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
+
+/// Boundary-based spindle torus sheet selection.
+pub mod torus_sheet;

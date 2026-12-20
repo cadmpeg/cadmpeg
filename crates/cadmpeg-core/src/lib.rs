@@ -15,6 +15,8 @@ pub mod convert;
 pub mod decode;
 pub mod dialect;
 #[doc(hidden)]
+pub mod digest_stream;
+#[doc(hidden)]
 pub mod distinct_keys;
 pub mod error;
 #[doc(hidden)]
@@ -23,6 +25,7 @@ pub mod io;
 #[doc(hidden)]
 pub mod iter_wire;
 mod json_macro;
+pub mod nonempty;
 pub mod parallelism;
 pub mod printable;
 #[doc(hidden)]

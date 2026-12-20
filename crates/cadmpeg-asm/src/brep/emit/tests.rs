@@ -5,7 +5,7 @@ use super::{
     into_support_sides, CoedgeDecodeInputs, CurveSenseRefs,
 };
 use crate::brep::records::{FaceSidedness, TolerantCoedgeExtension};
-use crate::brep::{AsmBrep, Carriers, Reachable};
+use crate::brep::{AsmBrep, Carriers, FastSet, Reachable};
 use crate::nurbs;
 use crate::nurbs::proc_curve::{
     EmbeddedSurfaceOffset, EmbeddedSurfaceOffsetLayout, ProceduralCurveConstruction,
@@ -17,7 +17,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::topology::Sense;
-use std::collections::HashSet;
 
 fn subtype_table(records: &[Record]) -> nurbs::toks::SubtypeTable {
     nurbs::toks::SubtypeTable::from_records(records)
@@ -119,7 +118,7 @@ fn face_sidedness_retains_the_decode_time_carrier_flip() {
             .collect();
         let (_, inward) = super::super::topology::decode_analytic_carriers(&records).unwrap();
         let reach = Reachable {
-            faces: HashSet::from([0]),
+            faces: FastSet::from_iter([0]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -208,9 +207,9 @@ fn tolerant_coedge_extension_retains_the_release_band() {
         }];
         let table = subtype_table(&records);
         let reach = Reachable {
-            coedges: HashSet::from([0]),
-            edges: HashSet::from([1]),
-            loops: HashSet::from([2]),
+            coedges: FastSet::from_iter([0]),
+            edges: FastSet::from_iter([1]),
+            loops: FastSet::from_iter([2]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -257,9 +256,9 @@ fn tolerant_coedge_source_refuses_nonfinite_interval() {
     }];
     let table = subtype_table(&records);
     let reach = Reachable {
-        coedges: HashSet::from([0]),
-        edges: HashSet::from([1]),
-        loops: HashSet::from([2]),
+        coedges: FastSet::from_iter([0]),
+        edges: FastSet::from_iter([1]),
+        loops: FastSet::from_iter([2]),
         ..Reachable::default()
     };
     let mut out = AsmBrep::default();
@@ -328,8 +327,8 @@ fn tolerant_vertex_uses_the_third_double_for_evaluation_and_unset_state() {
                 })
                 .collect();
             let reach = Reachable {
-                vertices: HashSet::from([0]),
-                points: HashSet::from([1]),
+                vertices: FastSet::from_iter([0]),
+                points: FastSet::from_iter([1]),
                 ..Reachable::default()
             };
             let mut out = AsmBrep::default();
@@ -391,8 +390,8 @@ fn tolerant_vertex_refuses_nonfinite_leading_tolerance_at_read() {
         })
         .collect();
     let reach = Reachable {
-        vertices: HashSet::from([0]),
-        points: HashSet::from([1]),
+        vertices: FastSet::from_iter([0]),
+        points: FastSet::from_iter([1]),
         ..Reachable::default()
     };
     let error = emit_vertices(
@@ -546,7 +545,7 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         let mut out = AsmBrep::default();
         let mut carriers = Carriers::default();
         let mut reach = Reachable {
-            faces: HashSet::from([0]),
+            faces: FastSet::from_iter([0]),
             ..Reachable::default()
         };
         super::super::topology::walk_reachable_topology(
@@ -576,16 +575,16 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
             })
         );
         let reversed_refs = if edge_reversed {
-            HashSet::from([4])
+            FastSet::from_iter([4])
         } else {
-            HashSet::new()
+            FastSet::default()
         };
         emit_carrier_curve(
             &mut out,
             4,
             &mut carriers,
             &reversed_refs,
-            &HashSet::new(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -662,8 +661,8 @@ fn evaluated_and_absent_vertex_slots_have_distinct_native_tail_wires() {
             })
             .collect();
         let reach = Reachable {
-            vertices: HashSet::from([0]),
-            points: HashSet::from([1]),
+            vertices: FastSet::from_iter([0]),
+            points: FastSet::from_iter([1]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -830,8 +829,8 @@ fn procedural_curve_admission_failures_keep_the_carrier() {
             &mut out,
             4,
             &mut carriers,
-            &HashSet::new(),
-            &HashSet::new(),
+            &FastSet::default(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -949,8 +948,8 @@ fn failed_procedural_curves_discard_only_their_candidate_children() {
             &mut out,
             4,
             &mut carriers,
-            &HashSet::from([4]),
-            &HashSet::from([4]),
+            &FastSet::from_iter([4]),
+            &FastSet::from_iter([4]),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -1040,9 +1039,9 @@ fn invalid_embedded_use_curve_interval_keeps_independent_coedges() {
     ];
     let table = subtype_table(&records);
     let reach = Reachable {
-        coedges: HashSet::from([0, 3, 4]),
-        edges: HashSet::from([1]),
-        loops: HashSet::from([2]),
+        coedges: FastSet::from_iter([0, 3, 4]),
+        edges: FastSet::from_iter([1]),
+        loops: FastSet::from_iter([2]),
         ..Reachable::default()
     };
     let mut out = AsmBrep::default();
@@ -1109,9 +1108,9 @@ fn tolerant_coedge_parameters_follow_the_stored_base_layout() {
         }];
         let table = subtype_table(&records);
         let reach = Reachable {
-            coedges: HashSet::from([0]),
-            edges: HashSet::from([1]),
-            loops: HashSet::from([2]),
+            coedges: FastSet::from_iter([0]),
+            edges: FastSet::from_iter([1]),
+            loops: FastSet::from_iter([2]),
             ..Reachable::default()
         };
         let mut out = AsmBrep::default();
@@ -1138,7 +1137,7 @@ fn tolerant_coedge_parameters_follow_the_stored_base_layout() {
 
 #[test]
 fn legacy_tolerant_edge_tolerance_does_not_require_a_revision_field() {
-    use std::collections::HashMap;
+    use crate::brep::FastMap;
     for continuity in [false, true] {
         for value in [0.02, 0.0, -1.0] {
             let mut tokens = vec![
@@ -1165,19 +1164,19 @@ fn legacy_tolerant_edge_tolerance_does_not_require_a_revision_field() {
                 len: 0,
             }];
             let reach = Reachable {
-                edges: HashSet::from([0]),
-                vertices: HashSet::from([1, 2]),
+                edges: FastSet::from_iter([0]),
+                vertices: FastSet::from_iter([1, 2]),
                 ..Reachable::default()
             };
             let mut out = AsmBrep::default();
             emit_edges(
                 &mut out,
                 &records,
-                &HashMap::new(),
+                &FastMap::default(),
                 &reach,
                 CurveSenseRefs {
-                    reversed_curve_refs: &HashSet::new(),
-                    forward_curve_refs: &HashSet::new(),
+                    reversed_curve_refs: &FastSet::default(),
+                    forward_curve_refs: &FastSet::default(),
                 },
                 crate::asm_format!("sat"),
             )
@@ -1242,7 +1241,7 @@ fn faces_sharing_one_name_record_charge_each_name_copy() {
             &records,
             &by_index,
             &reach,
-            &HashSet::new(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         );
         result.map(|()| out)
@@ -1276,7 +1275,7 @@ fn unknown_carrier_source_copy_refuses_retained_limit_before_emission() {
         len: bytes.len(),
     }];
     let reach = Reachable {
-        undecoded_carriers: HashSet::from([0]),
+        undecoded_carriers: FastSet::from_iter([0]),
         ..Reachable::default()
     };
     let arena = DecodeArena::new();
@@ -1409,16 +1408,16 @@ fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
             },
         );
         let edge_reversed_refs = if edge_reversed {
-            HashSet::from([4])
+            FastSet::from_iter([4])
         } else {
-            HashSet::new()
+            FastSet::default()
         };
         emit_carrier_curve(
             &mut out,
             4,
             &mut carriers,
             &edge_reversed_refs,
-            &HashSet::new(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -1500,16 +1499,16 @@ fn a_reversed_subset_record_localizes_its_cache_and_edge_ranges() {
                 },
             );
             let edge_reversed_refs = if edge_reversed {
-                HashSet::from([4])
+                FastSet::from_iter([4])
             } else {
-                HashSet::new()
+                FastSet::default()
             };
             emit_carrier_curve(
                 &mut out,
                 4,
                 &mut carriers,
                 &edge_reversed_refs,
-                &HashSet::new(),
+                &FastSet::default(),
                 crate::asm_format!("f3d"),
             )
             .expect("carrier emission succeeds");
@@ -1597,8 +1596,8 @@ fn a_cached_helix_with_a_zero_axis_counts_the_assumed_axis_when_it_is_emitted() 
             &mut out,
             4,
             &mut carriers,
-            &HashSet::new(),
-            &HashSet::new(),
+            &FastSet::default(),
+            &FastSet::default(),
             crate::asm_format!("f3d"),
         )
         .expect("carrier emission succeeds");
@@ -1672,8 +1671,8 @@ fn a_decode_counts_one_zero_axis_helix_record_once() {
 
 #[test]
 fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
+    use crate::brep::FastMap;
     use cadmpeg_ir::ids::VertexId;
-    use std::collections::HashMap;
 
     let format = crate::asm_format!("f3d");
     let record = |index, name: &str, tokens: Vec<Token>| Record {
@@ -1731,18 +1730,18 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
             let by_index = records
                 .iter()
                 .map(|r| (i64::try_from(r.index).unwrap(), r))
-                .collect::<HashMap<_, _>>();
+                .collect::<FastMap<_, _>>();
             let reach = Reachable {
-                edges: HashSet::from([20]),
-                vertices: HashSet::from([30, 31, 32]),
-                curves: HashSet::from([10]),
+                edges: FastSet::from_iter([20]),
+                vertices: FastSet::from_iter([30, 31, 32]),
+                curves: FastSet::from_iter([10]),
                 ..Reachable::default()
             };
             let mut out = AsmBrep::default();
             let reversed_refs = if reversed {
-                HashSet::from([10])
+                FastSet::from_iter([10])
             } else {
-                HashSet::new()
+                FastSet::default()
             };
             emit_edges(
                 &mut out,
@@ -1751,7 +1750,7 @@ fn split_line_edges_keep_the_new_vertex_and_its_parameter() {
                 &reach,
                 CurveSenseRefs {
                     reversed_curve_refs: &reversed_refs,
-                    forward_curve_refs: &HashSet::new(),
+                    forward_curve_refs: &FastSet::default(),
                 },
                 format,
             )

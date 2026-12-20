@@ -14,6 +14,7 @@ pub(super) type DefinitionKey = [String; 4];
 type StudioKey = (String, String);
 
 pub(super) struct Index<'a> {
+    pub manifest: &'a Value,
     pub occurrences: BTreeMap<Vec<String>, &'a Value>,
     /// Each subassembly definition with its position in `subAssemblies`.
     pub subassemblies: BTreeMap<DefinitionKey, (usize, &'a Value)>,
@@ -37,6 +38,7 @@ impl<'a> Index<'a> {
         report: &mut Report,
     ) -> Result<Self, Error> {
         let mut index = Self {
+            manifest,
             occurrences: BTreeMap::new(),
             subassemblies: BTreeMap::new(),
             parts: BTreeMap::new(),

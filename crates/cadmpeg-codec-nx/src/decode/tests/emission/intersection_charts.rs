@@ -1,4 +1,3 @@
-use crate::decode::pcurves::attach_tolerant_edge_intersections;
 use crate::decode::tests::emission::EPS_TOPOLOGY_TOLERANCE;
 use crate::decode::tests::emission::TOLERANT_INTERSECTION_FIT;
 use crate::test_support::test_bytes::put_ref;
@@ -15,6 +14,8 @@ use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_parasolid::xt::carrier::pcurves::attach_tolerant_edge_intersections;
+use cadmpeg_parasolid::xt::identity::XtIdScope;
 
 use cadmpeg_ir::annotations::StreamHandle;
 
@@ -71,7 +72,10 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
             .position(|window| window == [0, 17])
             .expect("fin record");
         put_ref(&mut stream, fin + 18, 1);
-        let graph = crate::topology::Graph::parse(&stream);
+        let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+            &stream,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+        );
         let mut off_support_ir = ir.clone();
         let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
         let stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:test"));
@@ -81,10 +85,14 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
             &mut ir,
             &graph,
             &edges,
-            &crate::decode::ids::IdScope::stream(0),
-            &stream,
+            (
+                &XtIdScope::stream("nx", 0).expect("static NX scope"),
+                &stream,
+            ),
             &mut annotations,
-        );
+            crate::decode::xt_host::NX_PROFILES,
+        )
+        .expect("valid exactness fields");
 
         let edge = ir
             .geometry
@@ -179,10 +187,14 @@ fn tolerant_edge_becomes_a_two_support_procedural_intersection() {
             &mut off_support_ir,
             &graph,
             &edges,
-            &crate::decode::ids::IdScope::stream(0),
-            &stream,
+            (
+                &XtIdScope::stream("nx", 0).expect("static NX scope"),
+                &stream,
+            ),
             &mut annotations,
-        );
+            crate::decode::xt_host::NX_PROFILES,
+        )
+        .expect("valid exactness fields");
         assert_eq!(off_support_ir.geometry.edges[0].curve(), None);
     });
 }
@@ -203,7 +215,10 @@ fn tolerant_edge_does_not_replace_a_serialized_fin_curve() {
             .position(|window| window == [0, 16])
             .expect("edge record");
         put_ref(&mut stream, edge + 24, 1);
-        let graph = crate::topology::Graph::parse(&stream);
+        let graph = cadmpeg_parasolid::xt::topology::Graph::parse(
+            &stream,
+            &cadmpeg_parasolid::xt::layout_profile::ParasolidFixedLayout,
+        );
         let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
         let source_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:test"));
 
@@ -212,10 +227,14 @@ fn tolerant_edge_does_not_replace_a_serialized_fin_curve() {
             &mut ir,
             &graph,
             &edges,
-            &crate::decode::ids::IdScope::stream(0),
-            &source_stream,
+            (
+                &XtIdScope::stream("nx", 0).expect("static NX scope"),
+                &source_stream,
+            ),
             &mut annotations,
-        );
+            crate::decode::xt_host::NX_PROFILES,
+        )
+        .expect("valid exactness fields");
 
         let edge = ir
             .geometry
@@ -234,10 +253,9 @@ fn opposite_intersection_chart_transfers_adaptively_within_edge_tolerance() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = cylinder_plane_transfer_fixture(std::f64::consts::TAU, 0.01);
 
-        crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,
-        )
+            &mut ir,)
         .unwrap();
 
         let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -281,10 +299,9 @@ fn opposite_intersection_chart_transfer_fails_closed_at_sample_budget() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir =
             cylinder_plane_transfer_fixture(std::f64::consts::TAU * 10_000.0, TIGHT_EDGE_TOLERANCE);
-        crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,
-        )
+            &mut ir,)
         .unwrap();
 
         let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -316,10 +333,9 @@ fn opposite_intersection_blend_contact_transfers_many_candidates_within_budget()
             true,
         );
 
-        crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,
-        )
+            &mut ir,)
         .unwrap();
 
         assert!(ir.geometry.procedural_curves[1..].iter().all(|procedural| {
@@ -353,10 +369,9 @@ fn opposite_intersection_blend_contact_keeps_adaptive_fit_certification() {
         };
         let mut ir = blend_contact_transfer_fixture(1, &source_pcurve, CONTACT_FIT_TOLERANCE, true);
 
-        crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,
-        )
+            &mut ir,)
         .unwrap();
 
         let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -414,10 +429,9 @@ fn opposite_intersection_complete_blend_boundary_transfers_many_candidates_witho
             false,
         );
 
-        crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,
-        )
+            &mut ir,)
         .unwrap();
 
         assert!(ir.geometry.procedural_curves[1..].iter().all(|procedural| {
@@ -467,22 +481,27 @@ fn opposite_intersection_chart_transfer_scopes_to_new_procedural_curves() {
     ir.geometry.procedural_curves.push(later);
 
     let transfer_budget = cadmpeg_core::decode::WorkBudget::new(
-        crate::decode::pcurves::MAX_COMPLETION_TRANSFER_SAMPLES,
+        cadmpeg_parasolid::xt::carrier::pcurves::MAX_COMPLETION_TRANSFER_SAMPLES,
     );
 
     crate::test_support::with_decode_context(|ctx| {
-        let geometry_budget = crate::decode::geometry_work::GeometryWorkBudget::from_context(
-            ctx,
-            crate::decode::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
-        );
+        let geometry_budget =
+            cadmpeg_parasolid::xt::carrier::geometry_work::GeometryWorkBudget::from_context(
+                ctx,
+                cadmpeg_parasolid::xt::carrier::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK,
+            );
 
-        crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts_with_budget(
+        let ledger = cadmpeg_parasolid::xt::carrier::support_uv::CompletionLedger::default();
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts_with_budget(
             &mut ir,
-            1,
+            (1, &ledger),
             &transfer_budget,
-            &geometry_budget,
-        )
+            &geometry_budget,)
         .unwrap();
+        assert_eq!(
+            ledger.transferred_lanes(),
+            std::collections::BTreeSet::from([(ir.geometry.procedural_curves[1].id.clone(), 1)])
+        );
 
         let ProceduralCurveDefinition::Intersection { context: first, .. } =
             ir.geometry.procedural_curves[0].definition()
@@ -957,10 +976,9 @@ fn blend_boundary_chart_uses_the_solved_curve_when_the_source_blend_is_unevaluab
             ),
         });
 
-        crate::decode::pcurves::complete_intersection_pcurves_from_opposite_charts(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_intersection_pcurves_from_opposite_charts(
             geometry_ctx,
-            &mut ir,
-        )
+            &mut ir,)
         .unwrap();
 
         let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -1128,11 +1146,13 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
         });
 
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-        crate::decode::pcurves::complete_exact_boundary_intersection_pcurves(
+        let serialized_fit_tolerance = ir.geometry.procedural_curves[0].cache_fit_tolerance();
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_exact_boundary_intersection_pcurves(
             geometry_ctx,
             &mut ir,
             &mut annotations,
-        );
+        )
+        .expect("valid exactness fields");
 
         let ProceduralCurveDefinition::TolerantIntersection {
             construction: intersection,
@@ -1145,10 +1165,8 @@ fn tolerant_nurbs_boundary_establishes_both_intersection_charts() {
         let supports = intersection.supports();
 
         assert_eq!(
-            ir.geometry.procedural_curves[0]
-                .cache_fit_tolerance()
-                .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            Some(1.0e-8)
+            ir.geometry.procedural_curves[0].cache_fit_tolerance(),
+            serialized_fit_tolerance
         );
         assert_eq!(parameterization.parameter_range().endpoints(), [0.0, 1.0]);
         assert_eq!(
@@ -1353,11 +1371,12 @@ fn exact_boundary_completion_preserves_existing_cache_fit_tolerance() {
             .add_procedural_curve(&curve, procedural)
             .unwrap();
 
-        crate::decode::pcurves::complete_exact_boundary_intersection_pcurves(
+        cadmpeg_parasolid::xt::carrier::pcurves::complete_exact_boundary_intersection_pcurves(
             geometry_ctx,
             &mut ir,
             &mut cadmpeg_ir::AnnotationBuilder::new(),
-        );
+        )
+        .expect("valid exactness fields");
 
         let procedural = ir
             .geometry

@@ -250,7 +250,10 @@ fn named_constraint_path_grammar_and_ambiguity() {
                 .iter()
                 .any(|note| note.code == loss.note("").code));
         } else {
-            assert!(result.report().losses.is_empty(), "{paths:?}");
+            assert!(
+                crate::test_support::non_component_losses(result.report()).is_empty(),
+                "{paths:?}"
+            );
         }
         assert_valid_document(result.ir());
         assert!(crate::test_support::validate_native(result.ir()).is_empty());

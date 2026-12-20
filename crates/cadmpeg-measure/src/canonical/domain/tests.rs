@@ -57,3 +57,89 @@ fn sampled_fallback_preserves_implicit_outer() {
         }
     }
 }
+
+/// A unit cube whose first face lies on a constant-radius circular blend of
+/// radius 1 with no native construction, and the quarter cylinder about the
+/// x axis, from `(x, 1, 0)` at `v = 0` to `(x, 0, 1)` at `v = 1`, that samples
+/// it; `x` runs with `u` along `direction`.
+fn sampled_blend(direction: f64) -> (cadmpeg_ir::CadIr, SolvedSurfaceGeometry) {
+    use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
+    use cadmpeg_ir::geometry::nurbs::{
+        NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
+    };
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+    use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::NonZeroReal;
+
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let construction = ProceduralSurfaceId::mint("test:model:construction#blend").unwrap();
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Blend(
+            BlendSurfacePayload::try_new(
+                [None, None],
+                None,
+                BlendRadiusLaw::Constant {
+                    signed_radius: cadmpeg_ir::scalar::Length::new(1.0).unwrap(),
+                },
+                BlendCrossSection::Circular,
+                None,
+            )
+            .unwrap(),
+        ),
+        None,
+    ));
+    let surface = ir.geometry.faces[0].surface.clone();
+    ir.geometry
+        .surfaces
+        .iter_mut()
+        .find(|item| item.id == surface)
+        .unwrap()
+        .geometry = SurfaceGeometry::Procedural {
+        construction,
+        cache: None,
+    };
+    let pole = |x: f64, y: f64, z: f64, weight: f64| WeightedPole3 {
+        point: Point3::new(x, y, z),
+        weight: NonZeroReal::new(weight).unwrap(),
+    };
+    let row = |x: f64| {
+        vec![
+            pole(x, 1.0, 0.0, 1.0),
+            pole(x, 1.0, 1.0, std::f64::consts::FRAC_1_SQRT_2),
+            pole(x, 0.0, 1.0, 1.0),
+        ]
+    };
+    let sample = NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsPoleGrid::Rational {
+            rows: vec![row(0.0), row(direction)],
+        },
+        false,
+    )
+    .unwrap();
+    ir.finalize();
+    (ir, SolvedSurfaceGeometry::Nurbs(sample))
+}
+
+#[test]
+fn a_sampled_blend_fit_faces_away_from_its_ball_centre() {
+    // Along +x, `∂u × ∂v` at the middle of the arc is along (0, -1, -1),
+    // toward the axis: the fit states a reversed normal. Along -x it points
+    // away from the axis and the fit keeps its normal.
+    for (direction, reversed) in [(1.0, true), (-1.0, false)] {
+        let (ir, sample) = sampled_blend(direction);
+        let owners = Owners::new(&ir);
+        let surface = owners
+            .surface(ir.geometry.faces[0].surface.as_str())
+            .unwrap();
+        let ctx = crate::test_support::builders::service_context();
+        let SolvedSurfaceGeometry::Nurbs(fit) =
+            sampled_blend_facing_away(&ctx, &owners, surface, sample).unwrap()
+        else {
+            panic!("a NURBS fit");
+        };
+        assert_eq!(fit.normal_reversed(), reversed, "{direction}");
+    }
+}

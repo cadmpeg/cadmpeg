@@ -16,9 +16,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::BodyId;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub(crate) mod graph_ops;
+
+pub(crate) fn brep_identity_namespace(entry: &str) -> Option<&str> {
+    entry.rsplit('/').next()?.strip_prefix("BREP.")
+}
 
 fn merge_brep_counts(target: &mut BTreeMap<String, usize>, source: BTreeMap<String, usize>) {
     for (kind, count) in source {
@@ -45,6 +49,10 @@ pub(crate) struct Brep {
     /// Sketch-region bodies removed from keyless blobs.
     #[serde(skip)]
     pub(crate) sketch_region_bodies_omitted: usize,
+    /// Basenames of the blobs whose Design body maps name their bodies by
+    /// ordinal.
+    #[serde(skip)]
+    pub(crate) ordinal_blobs: BTreeSet<String>,
 }
 
 impl Brep {
@@ -75,6 +83,7 @@ impl Brep {
             persistent_subentity_tags,
             creation_timestamps,
             sketch_region_bodies_omitted: 0,
+            ordinal_blobs: BTreeSet::new(),
         })
     }
 
@@ -102,18 +111,24 @@ impl Brep {
 
     /// Resolve the Design selectors present for this blob. An exact native
     /// body key has precedence. A selector absent from the native-key domain
-    /// selects the body with the same zero-based ordinal.
+    /// selects the body with the same zero-based ordinal. When `ordinals`, the
+    /// blob's body map reads as ordinals and each selector resolves by ordinal
+    /// alone.
     pub(crate) fn body_selectors_for(
         &self,
         selectors: &HashSet<u64>,
+        ordinals: bool,
     ) -> Result<HashMap<BodyId, u64>, cadmpeg_core::CodecError> {
+        let mut ordered: Vec<u64> = selectors.iter().copied().collect();
+        ordered.sort_unstable();
         let mut resolved = HashMap::new();
-        for selector in selectors {
-            let Some(body) = resolve_body_selector(self.asm.body_native_keys.iter(), *selector)?
+        for selector in ordered {
+            let Some(body) =
+                resolve_map_selector(self.asm.body_native_keys.iter(), selector, ordinals)?
             else {
                 continue;
             };
-            if let Some(previous) = resolved.insert(body.clone(), *selector) {
+            if let Some(previous) = resolved.insert(body.clone(), selector) {
                 return Err(cadmpeg_core::CodecError::malformed(format_args!(
                     "F3D body {} is selected by both {previous} and {selector}",
                     body.as_str()
@@ -124,12 +139,13 @@ impl Brep {
     }
 
     /// Append a disjoint, already-qualified BREP graph.
-    pub(crate) fn append(&mut self, other: Self) {
+    pub(crate) fn append(&mut self, mut other: Self) {
         self.sketch_region_bodies_omitted += other.sketch_region_bodies_omitted;
+        self.ordinal_blobs.append(&mut other.ordinal_blobs);
         let mut asm = other.asm;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
-                $(self.asm.$field.append(&mut asm.$field);)+
+                $(append_vec(&mut self.asm.$field, &mut asm.$field);)+
             };
         }
         append_vecs!(
@@ -163,6 +179,8 @@ impl Brep {
             unknowns,
             annotation_records,
             unbounded_faces,
+            undecoded_procedural_curve_edges,
+            approximated_procedural_curve_edges,
         );
         self.asm.stats.mesh_surface_faces += asm.stats.mesh_surface_faces;
         self.asm.stats.nurbs_surfaces += asm.stats.nurbs_surfaces;
@@ -184,7 +202,7 @@ impl Brep {
         let mut other = Self { asm, ..other };
         macro_rules! append_derived {
             ($($field:ident),+ $(,)?) => {
-                $(self.$field.append(&mut other.$field);)+
+                $(append_vec(&mut self.$field, &mut other.$field);)+
             };
         }
         append_derived!(
@@ -194,6 +212,44 @@ impl Brep {
             creation_timestamps,
         );
     }
+}
+
+/// Moves the elements of `from` to the end of `to`, without a copy where
+/// `to` is empty.
+fn append_vec<T>(to: &mut Vec<T>, from: &mut Vec<T>) {
+    if to.is_empty() {
+        std::mem::swap(to, from);
+    } else {
+        to.append(from);
+    }
+}
+
+fn model_purpose(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> DecodePurpose {
+    if ctx.wants_native("f3d") {
+        DecodePurpose::Model
+    } else {
+        DecodePurpose::Neutral
+    }
+}
+
+fn model_graph(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    asm: AsmBrep,
+) -> Result<Brep, CodecError> {
+    if ctx.wants_native("f3d") {
+        return Brep::from_asm(asm);
+    }
+    let mut brep = Brep {
+        asm,
+        ..Brep::default()
+    };
+    if ctx.wants(cadmpeg_core::decode::Product::ModelingHistory) {
+        for attribute in &brep.asm.attributes {
+            brep.persistent_subentity_tags
+                .extend(persistent_subentity_tags(attribute)?);
+        }
+    }
+    Ok(brep)
 }
 
 /// Decode a framed active slice into the IR B-rep graph.
@@ -207,14 +263,10 @@ pub(crate) fn decode(
     stream: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    Brep::from_asm(decode_with_purpose(
+    model_graph(
         ctx,
-        records,
-        bytes,
-        stream,
-        format,
-        DecodePurpose::Model,
-    )?)
+        decode_with_purpose(ctx, records, bytes, stream, format, model_purpose(ctx))?,
+    )
 }
 
 /// Decode the record table of one stored history state of the ASM stream
@@ -223,7 +275,7 @@ pub(crate) fn decode(
 /// [`Brep::from_asm`] fails on the graph.
 pub(crate) fn decode_state(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
@@ -246,7 +298,7 @@ pub(crate) fn decode_state(
 #[cfg(test)]
 pub(crate) fn decode_state_as_model(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[impl AsRef<Record>],
     bytes: &[u8],
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
@@ -278,20 +330,24 @@ pub(crate) fn decode_text(
     entry: &str,
     format: IdFormat,
 ) -> Result<Brep, cadmpeg_core::CodecError> {
-    Brep::from_asm(decode_with_header(
+    model_graph(
         ctx,
-        &stream.records,
-        bytes,
-        Some(&stream.header.as_kernel_header()),
-        entry,
-        format,
-        DecodePurpose::Model,
-    )?)
+        decode_with_header(
+            ctx,
+            &stream.records,
+            bytes,
+            Some(&stream.header.as_kernel_header()),
+            entry,
+            format,
+            model_purpose(ctx),
+        )?,
+    )
 }
 
 /// Decode the topology, bounded curve caches, analytic measurements, and exact
 /// cacheless helix constructions used to bind ASM history. Free-form surface
 /// shapes remain unmaterialized.
+#[cfg(test)]
 pub(crate) fn decode_history_topology(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     records: &[Record],
@@ -311,7 +367,7 @@ pub(crate) fn decode_history_topology(
 /// Decode a History subset against the complete state's subtype table.
 pub(crate) fn decode_history_with_subtypes(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    records: &[Record],
+    records: &[&Record],
     bytes: &[u8],
     header: Option<&cadmpeg_asm::kernel_header::KernelHeader>,
     subtypes: &cadmpeg_asm::nurbs::toks::SubtypeTable,
@@ -324,6 +380,62 @@ pub(crate) fn decode_history_with_subtypes(
         crate::ids::ID_FORMAT,
         subtypes,
     )?)
+}
+
+/// Whether the selectors of a blob's Design body maps name its bodies by
+/// ordinal: `all`, the selectors of every map that names the blob, are exactly
+/// the zero-based ordinals of the blob's bodies, and the key-first reading
+/// resolves every selector of `live`, the selectors whose bodies the document
+/// keeps, and names one body twice.
+pub(crate) fn body_map_reads_ordinals(
+    body_keys: &[BodyNativeKey],
+    live: &HashSet<u64>,
+    all: &BTreeSet<u64>,
+) -> bool {
+    let mut ordinals = BTreeSet::new();
+    for key in body_keys {
+        if !ordinals.insert(u64::from(key.body_ordinal)) {
+            return false;
+        }
+    }
+    if ordinals != *all
+        || !u64::try_from(ordinals.len()).is_ok_and(|len| ordinals.iter().copied().eq(0..len))
+    {
+        return false;
+    }
+    let mut named = HashSet::new();
+    let mut twice = false;
+    for selector in live {
+        match resolve_body_selector(body_keys.iter(), *selector) {
+            Ok(Some(body)) => twice |= !named.insert(body),
+            _ => return false,
+        }
+    }
+    twice
+}
+
+/// Resolve one Design body selector of a body map that reads either key first
+/// or, when `ordinals`, by zero-based body ordinal alone.
+pub(crate) fn resolve_map_selector<'a>(
+    body_keys: impl Iterator<Item = &'a BodyNativeKey> + Clone,
+    selector: u64,
+    ordinals: bool,
+) -> Result<Option<&'a BodyId>, CodecError> {
+    if !ordinals {
+        return resolve_body_selector(body_keys, selector);
+    }
+    let mut matched = None;
+    for body in body_keys {
+        if u64::from(body.body_ordinal) == selector {
+            if matched.is_some() {
+                return Err(CodecError::malformed(format_args!(
+                    "F3D body selector {selector} matches multiple body ordinals"
+                )));
+            }
+            matched = Some(&body.body);
+        }
+    }
+    Ok(matched)
 }
 
 /// Resolve one Design body selector within one BREP blob. Exact native keys

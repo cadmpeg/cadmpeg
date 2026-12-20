@@ -205,7 +205,11 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         ],
     );
 
-    let result_topology = history.topology(&history.states()[1]).unwrap().clone();
+    let result_topology = history
+        .topology(&history.states()[1])
+        .unwrap()
+        .as_ref()
+        .clone();
     crate::test_support::history::edit(&mut history, 1, |_, versions| {
         *versions = [7, 8, 9, 10]
             .into_iter()
@@ -249,6 +253,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
         *slot = Some(DesignThreadConstruction {
             angle: crate::records::feature::thread::DesignThreadAngle::SIXTY,
             form: DesignThreadForm::Standard,
+            class: cadmpeg_core::text::NonBlankString::new("6g").unwrap(),
             designation_offset: 0,
             designation: cadmpeg_core::text::NonBlankString::new("M4x0.7").unwrap(),
             nominal_size: crate::records::feature::thread::DesignThreadNominalSize::try_from(
@@ -302,6 +307,7 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
     let cylinders = cylinder_history
         .topology(&cylinder_history.states()[1])
         .unwrap()
+        .as_ref()
         .clone();
     crate::test_support::history::edit(&mut cylinder_history, 0, |topology, _| {
         *topology = cylinders;
@@ -392,6 +398,131 @@ fn thread_face_group_uses_first_reference_transition_candidates() {
 }
 
 #[test]
+fn an_external_thread_face_may_exceed_the_major_radius_before_the_resize() {
+    use crate::history::face_resolution::resolve_thread_face_by_transition;
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCylinder, AsmHistoricalTopology,
+    };
+    use crate::records::feature::{
+        scope::{DesignFeatureKind, DesignParameterScope},
+        thread::{DesignThreadConstruction, DesignThreadDiameters, DesignThreadExtended},
+    };
+    use cadmpeg_ir::ids::FaceId;
+    use cadmpeg_ir::math::{Point3, Vector3};
+    use std::collections::HashSet;
+
+    let topology = |radii: &[f64]| {
+        let slots = (0..radii.len())
+            .map(|slot| i64::try_from(slot).unwrap())
+            .collect::<Vec<_>>();
+        AsmHistoricalTopology {
+            faces: slots.clone(),
+            surfaces: slots.iter().map(|slot| 100 + slot).collect(),
+            face_surfaces: slots
+                .iter()
+                .map(|slot| AsmHistoricalCarrierBinding {
+                    entity: *slot,
+                    carrier: 100 + slot,
+                })
+                .collect(),
+            surface_cylinders: slots
+                .iter()
+                .zip(radii)
+                .map(|(slot, radius)| AsmHistoricalCylinder {
+                    surface: 100 + slot,
+                    origin: Point3::new(0.0, 0.0, 0.0),
+                    axis: Vector3::new(0.0, 0.0, 1.0),
+                    radius: *radius,
+                })
+                .collect(),
+            ..AsmHistoricalTopology::default()
+        }
+    };
+    let history = crate::test_support::history::history(
+        "f3d:Breps.BlobParts/BREP.input:asm-history#1".into(),
+        0,
+        None,
+        false,
+        vec![(
+            AsmDeltaState {
+                id: "f3d:history:state#1".into(),
+                parent: "f3d:history".into(),
+                byte_offset: 0,
+                state_id: 1,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref: None,
+                node_index: 1,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(AsmHistoricalTopology::default()),
+            Vec::new(),
+        )],
+    );
+    let scope = |external: Option<bool>| {
+        let mut scope = DesignParameterScope::empty(
+            "f3d:Design/BulkStream.dat:scope#42",
+            DesignFeatureKind::Thread,
+            42,
+        );
+        scope
+            .try_edit(
+                crate::records::feature::scope::DesignParameterScopeDraft::layout_fixture_tail,
+            )
+            .unwrap();
+        if let crate::records::feature::scope::DesignScopePayloadMut::Thread(slot) =
+            scope.payload_mut()
+        {
+            let mut construction: DesignThreadConstruction =
+                cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+                    "form": "standard_extended", "class": "6g",
+                    "designation_offset": 100,
+                    "designation": "M8x1.25", "nominal_size_text": "8",
+                    "nominal_size": 8.0, "profile": "ISO Metric profile",
+                    "major_diameter": 0.7866, "minor_diameter": 0.6466,
+                    "pitch_diameter": 0.7188, "pitch": 0.125, "modeled": true,
+                    "angle": 60.0, "face_group_record_indices": [100],
+                    "extended": {"external": true, "full_length": true, "right_handed": true}
+                }))
+                .unwrap();
+            construction.diameters = DesignThreadDiameters::new(0.7866, 0.6466, 0.7188).unwrap();
+            construction.extended = external.map(|external| DesignThreadExtended {
+                external,
+                full_length: None,
+                right_handed: None,
+            });
+            *slot = Some(construction);
+        }
+        scope
+    };
+    let candidates = [FaceId::mint("f3d:brep:entity#99").unwrap()];
+    let resolve = |external, radii: &[f64], changed: &[i64]| {
+        resolve_thread_face_by_transition(
+            &scope(external),
+            &candidates,
+            &history,
+            &topology(radii),
+            &changed.iter().copied().collect::<HashSet<_>>(),
+        )
+    };
+    assert_eq!(resolve(Some(true), &[3.9], &[0]), Some((0, false)));
+    assert_eq!(resolve(Some(true), &[3.9625], &[0]), Some((0, true)));
+    assert_eq!(resolve(Some(false), &[3.9625], &[0]), None);
+    assert_eq!(resolve(None, &[3.9625], &[0]), None);
+    assert_eq!(resolve(Some(true), &[3.9625, 4.5], &[0, 1]), None);
+    assert_eq!(
+        resolve(Some(true), &[3.9625, 3.9], &[0, 1]),
+        Some((1, false))
+    );
+    assert_eq!(resolve(Some(true), &[3.0], &[0]), None);
+}
+
+#[test]
 fn historical_brep_source_qualifies_state_local_candidates() {
     assert_eq!(
         historical_brep_source("f3d:asset/Breps.BlobParts/BREP.example.smbh:asm-delta-state#42"),
@@ -457,4 +588,192 @@ fn legacy_extrude_face_lane_prefers_history_then_source_identity() {
         ),
         Some(LegacyFaceResolution::Historical(20))
     );
+}
+
+#[test]
+fn delete_face_resolves_changed_bounded_face_candidates_and_rejects_unchanged_ones() {
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalCoedge, AsmHistoricalRelation, AsmHistoricalTopology,
+    };
+    use crate::records::{
+        feature::scope::{DesignFeatureKind, DesignParameterScope},
+        topology::{construction::DesignConstructionOperandGroup, face::DesignFaceOperand},
+    };
+    use cadmpeg_core::serde_erase::json;
+
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    let make_state = |state_id, faces: Vec<i64>, next_ref| {
+        let mut topology = AsmHistoricalTopology {
+            faces: faces.clone(),
+            ..AsmHistoricalTopology::default()
+        };
+        for &face in &faces {
+            let loop_slot = face * 10;
+            let surface_slot = face * 10 + 1;
+            let coedge_slot = face * 100;
+            let edge_slot = face * 1000;
+            topology.surfaces.push(surface_slot);
+            topology.edges.push(edge_slot);
+            topology
+                .face_surfaces
+                .push(crate::history_records::AsmHistoricalCarrierBinding {
+                    entity: face,
+                    carrier: surface_slot,
+                });
+            topology.face_loops.push(relation(face, vec![loop_slot]));
+            topology
+                .loop_coedges
+                .push(relation(loop_slot, vec![coedge_slot]));
+            topology.coedge_topology.push(AsmHistoricalCoedge {
+                coedge: coedge_slot,
+                owner_loop: loop_slot,
+                edge: edge_slot,
+                next: coedge_slot,
+                previous: coedge_slot,
+                radial_next: coedge_slot,
+            });
+        }
+        (
+            AsmDeltaState {
+                id: format!("f3d:history:asm-delta-state#{state_id}"),
+                parent: "history".into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology),
+            Vec::new(),
+        )
+    };
+    let mut scope = DesignParameterScope::empty("f3d:scope#1", DesignFeatureKind::DeleteFace, 1);
+    scope
+        .try_edit(|draft| {
+            draft.feature_ordinal_offset = draft.paired_byte_offset - 76;
+            draft.history_state_id = Some(8);
+            draft.previous_history_state_id = Some(7);
+            draft.previous_history_state_id_offset = Some(draft.feature_ordinal_offset + 30);
+        })
+        .unwrap();
+    let mut group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
+        "id": "f3d:group#2",
+        "scope_record_index": 1,
+        "scope_reference_ordinal": 0,
+        "record_index": 2,
+        "byte_offset": 0,
+        "class_tag": "338",
+        "role": 0,
+        "members": [3],
+        "member_offsets": [0],
+        "frame": {
+            "member_count_offset": 0,
+            "opaque_index": 1,
+            "opaque_index_offset": 18,
+            "opaque_scalar": 0.0,
+            "opaque_scalar_offset": 22,
+            "variant": false
+        },
+        "role_offset": 0,
+        "paired_class_tag": "261",
+        "paired_byte_offset": 0
+    }))
+    .unwrap();
+    group.operand_role =
+        crate::records::topology::construction::DesignConstructionOperandRole::Other(
+            DesignOperandRole::ROLE_0X10,
+        );
+    let operand: DesignFaceOperand = json::from_value(cadmpeg_core::json!({
+        "id": "f3d:face-operand#3",
+        "scope_record_index": 1,
+        "scope_reference_ordinal": 0,
+        "group_record_index": 2,
+        "group_member_ordinal": 0,
+        "record_index": 3,
+        "byte_offset": 0,
+        "class_tag": "346",
+        "paired_byte_offset": 16,
+        "paired_class_tag": "262",
+        "recipe_record_index": 6,
+        "recipe_record_byte_offset": 32,
+        "recipe_id": "f3d:recipe#6",
+        "recipe_prefix_offset": 43,
+        "recipe_prefix_bytes": "",
+        "recipe_references": [],
+        "recipe_kind": "bounded_face",
+        "recipe_program_offset": 50,
+        "recipe_program": [0, -1, 1],
+        "recipe_node_offsets": [60],
+        "recipe_nodes": [{
+            "byte_offset": 60,
+            "end_byte_offset": 72,
+            "program": [-1, -1, 2]
+        }],
+        "candidate_faces": ["f3d:brep:entity#10"],
+        "next_record_index": 7,
+        "next_byte_offset": 160
+    }))
+    .unwrap();
+
+    let changed_history = crate::test_support::history::history(
+        "history".into(),
+        0,
+        None,
+        false,
+        vec![
+            make_state(8, vec![20], Some(7)),
+            make_state(7, vec![10, 20], None),
+        ],
+    );
+    let scope_histories = HashMap::from([(scope.id.clone(), changed_history.id.clone())]);
+    let mut resolved = vec![operand.clone()];
+    crate::test_support::with_decode_context(|decode_ctx| {
+        bind_face_operand_history_candidates(
+            decode_ctx,
+            &mut resolved,
+            &[scope.clone()],
+            std::slice::from_ref(&group),
+            &[],
+            BindingHistories::Shared(std::slice::from_ref(&changed_history)),
+            &scope_histories,
+        )
+    })
+    .unwrap();
+    assert_eq!(resolved[0].resolved_face_slots, [10]);
+
+    // Negative: when an unrelated face changed instead of candidate face 10, keep unresolved.
+    let unrelated_history = crate::test_support::history::history(
+        "history".into(),
+        0,
+        None,
+        false,
+        vec![
+            make_state(8, vec![10], Some(7)),
+            make_state(7, vec![10, 20], None),
+        ],
+    );
+    let mut unresolved = vec![operand];
+    crate::test_support::with_decode_context(|decode_ctx| {
+        bind_face_operand_history_candidates(
+            decode_ctx,
+            &mut unresolved,
+            &[scope],
+            std::slice::from_ref(&group),
+            &[],
+            BindingHistories::Shared(std::slice::from_ref(&unrelated_history)),
+            &scope_histories,
+        )
+    })
+    .unwrap();
+    assert!(unresolved[0].resolved_face_slots.is_empty());
 }

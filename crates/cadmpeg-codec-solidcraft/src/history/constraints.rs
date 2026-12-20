@@ -338,6 +338,13 @@ impl SketchScope<'_> {
                 doubled: None,
                 value: length()?,
             },
+            "linear_diameter" => SketchRelation::Distance {
+                a: point("p")?,
+                b: operand("l")?,
+                along: None,
+                doubled: Some(true),
+                value: length()?,
+            },
             "length" => SketchRelation::Length {
                 of: vec![curve("l")?],
                 value: length()?,

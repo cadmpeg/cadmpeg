@@ -432,7 +432,7 @@ pub(super) fn decode(
             representations,
             derived,
         },
-        claims,
+        claims: claims.into(),
         losses,
         notes: Vec::new(),
     })

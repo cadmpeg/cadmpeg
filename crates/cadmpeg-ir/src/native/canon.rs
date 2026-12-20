@@ -33,7 +33,7 @@ use cadmpeg_core::CodecError;
 
 use serde::ser::{self, Serialize};
 
-use super::{nests_too_deep_message, NativeConvertError, MAX_NATIVE_NESTING_DEPTH};
+use super::{nests_too_deep_message, NativeConvertError, Nesting, MAX_NATIVE_NESTING_DEPTH};
 
 // serde_json's RawValue Serialize protocol. The RawValue owner fixtures check
 // this spelling against the dependency's actual serializer.
@@ -184,7 +184,7 @@ impl Members {
     pub(super) fn into_record(
         mut self,
         out: &mut Vec<u8>,
-    ) -> Result<(crate::ids::Identity, Box<str>), NativeConvertError> {
+    ) -> Result<(crate::ids::Identity, &str), NativeConvertError> {
         self.sort();
         let id_pos = self
             .entries
@@ -224,7 +224,7 @@ impl Members {
         let slice = std::str::from_utf8(&out[self.start..]).map_err(|_| {
             NativeConvertError::ConversionMessage("canonical native text is not UTF-8".to_owned())
         })?;
-        Ok((id, Box::from(slice)))
+        Ok((id, slice))
     }
 }
 
@@ -428,13 +428,15 @@ impl From<serde_json::Error> for CanonError {
 fn enter<'a>(
     ctx: &'a DecodeContext<'a>,
     depth: usize,
-    min_remaining: &mut Option<&mut usize>,
+    nesting: &mut Option<&mut Nesting>,
 ) -> Result<(usize, DepthGuard<'a>), Error> {
     match depth.checked_sub(1) {
         Some(depth) => {
             let nested = ctx.enter_nested(WORK)?;
-            if let Some(min) = min_remaining.as_deref_mut() {
-                *min = (*min).min(depth);
+            if let Some(seen) = nesting.as_deref_mut() {
+                let containers = MAX_NATIVE_NESTING_DEPTH + 1 - depth;
+                seen.containers = seen.containers.max(containers);
+                seen.levels = seen.levels.max(containers);
             }
             Ok((depth, nested))
         }
@@ -447,17 +449,17 @@ fn open_map<'a, 'o>(
     ctx: &'a DecodeContext<'a>,
     depth: usize,
     out: &'o mut Vec<u8>,
-    mut min_remaining: Option<&'o mut usize>,
+    mut nesting: Option<&'o mut Nesting>,
     len: Option<usize>,
 ) -> Result<CanonMap<'a, 'o>, Error> {
-    let (depth, nested) = enter(ctx, depth, &mut min_remaining)?;
+    let (depth, nested) = enter(ctx, depth, &mut nesting)?;
     let start = out.len();
     out.push(b'{');
     Ok(CanonMap {
         ctx,
         _nested: nested,
         out,
-        min_remaining,
+        nesting,
         members: Members {
             start,
             entries: Vec::with_capacity(len.unwrap_or(0).min(32)),
@@ -476,8 +478,8 @@ pub(super) struct CanonText<'a, 'o> {
     /// Containers this value may still enter.
     depth: usize,
     out: &'o mut Vec<u8>,
-    /// Smallest remaining container budget observed while writing this value.
-    min_remaining: Option<&'o mut usize>,
+    /// Nesting observed while writing a stored record.
+    nesting: Option<&'o mut Nesting>,
 }
 
 type Error = CanonError;
@@ -494,16 +496,13 @@ impl<'a, 'o> CanonText<'a, 'o> {
         Self::within(ctx, MAX_NATIVE_NESTING_DEPTH + 1, out, None)
     }
 
-    /// The serializer for one whole typed record, recording the smallest
-    /// remaining container budget in `min_remaining` so callers recover the
-    /// exact JSON container nesting depth without rescanning the output.
+    /// Track the deepest container and leaf without reading back the text.
     pub(super) fn for_record_tracking(
         ctx: &'a DecodeContext<'a>,
         out: &'o mut Vec<u8>,
-        min_remaining: &'o mut usize,
+        nesting: &'o mut Nesting,
     ) -> Self {
-        *min_remaining = MAX_NATIVE_NESTING_DEPTH + 1;
-        Self::within(ctx, MAX_NATIVE_NESTING_DEPTH + 1, out, Some(min_remaining))
+        Self::within(ctx, MAX_NATIVE_NESTING_DEPTH + 1, out, Some(nesting))
     }
 
     /// The serializer for a child value that may enter `depth` containers.
@@ -511,13 +510,16 @@ impl<'a, 'o> CanonText<'a, 'o> {
         ctx: &'a DecodeContext<'a>,
         depth: usize,
         out: &'o mut Vec<u8>,
-        min_remaining: Option<&'o mut usize>,
+        mut nesting: Option<&'o mut Nesting>,
     ) -> Self {
+        if let Some(seen) = nesting.as_deref_mut() {
+            seen.levels = seen.levels.max(MAX_NATIVE_NESTING_DEPTH + 2 - depth);
+        }
         Self {
             ctx,
             depth,
             out,
-            min_remaining,
+            nesting,
         }
     }
 
@@ -690,14 +692,14 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
         variant: &'static str,
         value: &T,
     ) -> Result<Written, Error> {
-        let (depth, _nested) = enter(self.ctx, self.depth, &mut self.min_remaining)?;
+        let (depth, _nested) = enter(self.ctx, self.depth, &mut self.nesting)?;
         open_variant(self.out, variant)?;
         value
             .serialize(CanonText::within(
                 self.ctx,
                 depth,
                 &mut *self.out,
-                self.min_remaining,
+                self.nesting,
             ))
             .map_err(|error| error.within(|| Step::Key(variant.to_owned())))?
             .place(self.out);
@@ -706,13 +708,13 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
     }
 
     fn serialize_seq(mut self, _len: Option<usize>) -> Result<CanonSeq<'a, 'o>, Error> {
-        let (depth, nested) = enter(self.ctx, self.depth, &mut self.min_remaining)?;
+        let (depth, nested) = enter(self.ctx, self.depth, &mut self.nesting)?;
         self.out.push(b'[');
         Ok(CanonSeq {
             ctx: self.ctx,
             _nested: nested,
             out: self.out,
-            min_remaining: self.min_remaining,
+            nesting: self.nesting,
             len: 0,
             depth,
         })
@@ -737,18 +739,18 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
         variant: &'static str,
         len: usize,
     ) -> Result<CanonVariantSeq<'a, 'o>, Error> {
-        let (depth, nested) = enter(self.ctx, self.depth, &mut self.min_remaining)?;
+        let (depth, nested) = enter(self.ctx, self.depth, &mut self.nesting)?;
         open_variant(self.out, variant)?;
         Ok(CanonVariantSeq {
             _nested: nested,
             variant,
-            seq: CanonText::within(self.ctx, depth, self.out, self.min_remaining)
+            seq: CanonText::within(self.ctx, depth, self.out, self.nesting)
                 .serialize_seq(Some(len))?,
         })
     }
 
     fn serialize_map(self, len: Option<usize>) -> Result<CanonMap<'a, 'o>, Error> {
-        open_map(self.ctx, self.depth, self.out, self.min_remaining, len)
+        open_map(self.ctx, self.depth, self.out, self.nesting, len)
     }
 
     /// `RawValue`'s struct protocol carries one JSON value and is no container
@@ -763,7 +765,7 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
                 ctx: self.ctx,
                 depth: self.depth,
                 out: self.out,
-                min_remaining: self.min_remaining,
+                nesting: self.nesting,
                 parsed: None,
             })
         } else {
@@ -778,12 +780,12 @@ impl<'a, 'o> ser::Serializer for CanonText<'a, 'o> {
         variant: &'static str,
         len: usize,
     ) -> Result<CanonVariantMap<'a, 'o>, Error> {
-        let (depth, nested) = enter(self.ctx, self.depth, &mut self.min_remaining)?;
+        let (depth, nested) = enter(self.ctx, self.depth, &mut self.nesting)?;
         open_variant(self.out, variant)?;
         Ok(CanonVariantMap {
             _nested: nested,
             variant,
-            map: open_map(self.ctx, depth, self.out, self.min_remaining, Some(len))?,
+            map: open_map(self.ctx, depth, self.out, self.nesting, Some(len))?,
         })
     }
 
@@ -833,7 +835,7 @@ pub(super) struct CanonSeq<'a, 'o> {
     ctx: &'a DecodeContext<'a>,
     _nested: DepthGuard<'a>,
     out: &'o mut Vec<u8>,
-    min_remaining: Option<&'o mut usize>,
+    nesting: Option<&'o mut Nesting>,
     /// Elements written so far.
     len: usize,
     /// Containers each element may still enter.
@@ -863,7 +865,7 @@ impl ser::SerializeSeq for CanonSeq<'_, '_> {
                 self.ctx,
                 self.depth,
                 &mut *self.out,
-                self.min_remaining.as_deref_mut(),
+                self.nesting.as_deref_mut(),
             ))
             .map(|element| element.place(self.out));
         match written {
@@ -939,7 +941,7 @@ pub(super) struct CanonMap<'a, 'o> {
     ctx: &'a DecodeContext<'a>,
     _nested: DepthGuard<'a>,
     out: &'o mut Vec<u8>,
-    min_remaining: Option<&'o mut usize>,
+    nesting: Option<&'o mut Nesting>,
     members: Members,
     key: Option<String>,
     /// Containers each member value may still enter.
@@ -971,7 +973,7 @@ impl<'o> CanonMap<'_, 'o> {
             self.ctx,
             self.depth,
             out,
-            self.min_remaining.as_deref_mut(),
+            self.nesting.as_deref_mut(),
             &key,
             value,
         ) {
@@ -1036,7 +1038,7 @@ fn write_member<'a, T: Serialize + ?Sized>(
     ctx: &'a DecodeContext<'a>,
     depth: usize,
     out: &mut Vec<u8>,
-    min_remaining: Option<&mut usize>,
+    nesting: Option<&mut Nesting>,
     key: &str,
     value: &T,
 ) -> Result<usize, Error> {
@@ -1044,7 +1046,7 @@ fn write_member<'a, T: Serialize + ?Sized>(
     out.push(b':');
     let value_start = out.len();
     value
-        .serialize(CanonText::within(ctx, depth, &mut *out, min_remaining))?
+        .serialize(CanonText::within(ctx, depth, &mut *out, nesting))?
         .place(out);
     Ok(value_start)
 }
@@ -1057,7 +1059,7 @@ pub(super) enum CanonStruct<'a, 'o> {
         /// Containers the payload may enter.
         depth: usize,
         out: &'o mut Vec<u8>,
-        min_remaining: Option<&'o mut usize>,
+        nesting: Option<&'o mut Nesting>,
         /// The replayed payload, once its one field has arrived.
         parsed: Option<Written>,
     },
@@ -1078,7 +1080,7 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
                 ctx,
                 depth,
                 out,
-                min_remaining,
+                nesting,
                 parsed,
             } => {
                 if key != RAW_VALUE_STRUCT || parsed.is_some() {
@@ -1098,7 +1100,7 @@ impl ser::SerializeStruct for CanonStruct<'_, '_> {
                 let start = out.len();
                 match super::replay::emit(
                     &json,
-                    CanonText::within(ctx, *depth, out, min_remaining.as_deref_mut()),
+                    CanonText::within(ctx, *depth, out, nesting.as_deref_mut()),
                     *depth,
                 ) {
                     Ok(replayed) => {

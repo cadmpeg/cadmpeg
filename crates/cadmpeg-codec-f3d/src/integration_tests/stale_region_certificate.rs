@@ -76,6 +76,7 @@ fn fixture_with_flags(
             planar_z_noise: None,
             tail_marker: None,
             construction: None,
+            fixed: None,
         });
     }
     let profiles = profile_entities
@@ -100,6 +101,7 @@ fn fixture_with_flags(
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles,
         native_ref: None,
     };
@@ -389,7 +391,7 @@ fn bind_cut_selection(
     draft.history_state_id = certificate.then_some(2);
     draft.previous_history_state_id = certificate.then_some(1);
     let previous_offset =
-        crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
+        crate::records::feature::scope_layout::parameter_scope_previous_history_offset(
             "Extrude",
             usize::try_from(draft.paired_byte_offset - draft.feature_ordinal_offset).unwrap(),
             false,
@@ -488,7 +490,10 @@ fn bind_cut_selection(
         )
     })
     .unwrap();
-    assert_eq!(extrusion.inferred, !losses.is_empty());
+    let certified = losses
+        .iter()
+        .any(|loss| loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind());
+    assert_eq!(extrusion.inferred, certified);
     let profile = extrusion.profile;
     (profile, losses, entities)
 }
@@ -535,7 +540,18 @@ fn assert_native(profile: ProfileRef, losses: &[LossNote]) {
         selections.as_slice(),
         &["f3d:Design/BulkStream.dat:scope#10".to_string()]
     );
-    assert!(losses.is_empty());
+    let [loss] = losses else {
+        panic!("expected one loss, got {losses:?}")
+    };
+    assert_eq!(
+        loss.code,
+        F3dLossCode::FeatureProfileRegionUnresolved.kind()
+    );
+    assert!(
+        loss.message.contains("name the curve identities"),
+        "{}",
+        loss.message
+    );
 }
 
 #[test]

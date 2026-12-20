@@ -108,7 +108,7 @@ value follows the eight signature bytes:
 Object keys are in strictly increasing byte order. A slice holds at most
 20,000,000 values, nests at most 48 deep, holds at most 1,000,000 entries
 per collection and 1 MiB per string, and has no bytes after its value. The
-value is `{metadata, runtime, solid}`. `solid` is B-rep schema 4
+value is `{metadata, runtime, solid}`. `solid` is B-rep schema 4 or 5
 (SolidCraft `docs/native-brep.md`): regions, shells, faces with their
 surface and loops, edges with their curve, interval, and uses, and
 vertices, all in millimetres and radians. A face or an edge can carry
@@ -130,7 +130,7 @@ The design document is one JSON object.
 
 `format` is `solidcraft/N` or `solvecraft/N`, with `N` a nonzero decimal
 format number. A document without `format` has format 1. Each format number
-adds changes to the previous one; the newest released format is 57.
+adds changes to the previous one; the newest released format is 87.
 
 `format_pending` is an optional array of change names. A nonempty list names
 changes after format `N` that the writing build applied.
@@ -367,9 +367,8 @@ final component.
 ### 3.14 Pending changes
 
 A design that lists `format_pending` is written by a build whose next format
-has changes no release has shipped. The codec reads such a design as the
-format after the newest released one, when every listed change is one of the
-eleven it knows by name:
+has changes no release has shipped. The codec admits a format 58 design with pending changes when every listed
+change is one of the eleven it knows by name:
 
 `bounding-solid-side-margins`, `joint-lateral-offsets`,
 `move-rotate-about-edge`, `render-coat-flakes`, `sketch-3d-constraints`,

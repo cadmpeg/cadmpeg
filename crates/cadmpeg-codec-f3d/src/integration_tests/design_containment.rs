@@ -531,7 +531,7 @@ fn an_unread_primary_header_is_a_loss_at_geometry_and_design_depth() {
     let bytes = with_unread_primary_header();
     for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
         let mut options = DecodeOptions {
-            depth,
+            demand: depth.into(),
             ..DecodeOptions::default()
         };
         options.strictness.pinned = true;
@@ -646,4 +646,61 @@ fn generated_feature_designs_give_up_no_record() {
             "{name}"
         );
     }
+}
+
+/// The sketch-constraints archive plus a secondary Design stream holding a
+/// failing `BodyReferenceTail` record (`record_index == 0`) that would abort
+/// phase-2 design-intent decoding unless converted to a per-record loss.
+fn with_failing_body_reference_tail_record() -> Vec<u8> {
+    use std::io::Write;
+    let source = SKETCH_CONSTRAINTS.to_vec();
+    let (mut bytes, mut frame) =
+        crate::test_support::body_reference_tail_fixture::frame(false, 8, 0);
+    let zero = 0u32.to_le_bytes();
+    bytes[7..11].copy_from_slice(&zero);
+    bytes[26..34].copy_from_slice(&2u64.to_le_bytes());
+    bytes[frame.member_end + 7..frame.member_end + 11].copy_from_slice(&zero);
+    frame.entity_id = 0;
+    let meta = crate::test_support::body_reference_tail_fixture::metadata(frame, 1);
+
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(source)).unwrap();
+    let stored = crate::zip_write::file_options(zip::CompressionMethod::Stored);
+    zip.start_file(
+        "FusionAssetName[Active]/FusionDesignSegmentType2/BulkStream.dat",
+        stored,
+    )
+    .unwrap();
+    zip.write_all(&bytes).unwrap();
+    zip.start_file(
+        "FusionAssetName[Active]/FusionDesignSegmentType2/MetaStream.dat",
+        stored,
+    )
+    .unwrap();
+    zip.write_all(&meta).unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn a_failing_body_reference_tail_record_drops_only_that_record() {
+    let source = SKETCH_CONSTRAINTS.to_vec();
+    let full = decode(source);
+    let mutated = with_failing_body_reference_tail_record();
+    let recovered = decode(mutated.clone());
+
+    assert_eq!(recovered.ir().design.features, full.ir().design.features);
+    assert_eq!(recovered.ir().design.sketches, full.ir().design.sketches);
+    assert_eq!(recovered.ir().geometry, full.ir().geometry);
+    assert!(f3d_native(recovered.ir()).design_intent_failures.is_empty());
+    assert_eq!(
+        unreadable_records(&recovered),
+        unreadable_records(&full) + 1
+    );
+    assert!(!recovered.report().losses.iter().any(design_intent_dropped));
+    assert_valid(&recovered);
+
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    let _failure = F3dCodec
+        .decode(&mut Cursor::new(&mutated), &options)
+        .expect_err("a pinned decode refuses the unreadable design record");
 }

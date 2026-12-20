@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::ParameterValue;
-use cadmpeg_ir::design::selection::{MemberOrder, Selection, SelectionRule};
+use cadmpeg_ir::design::selection::{MemberOrder, Picks, RuleTerm, Selection, SelectionRule};
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{
     Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength, PositiveReal,
@@ -127,7 +127,8 @@ fn edges<O: MemberOrder>(
     source: &mut Source<'_>,
 ) -> Selection<O> {
     let picks = source.members(group, "the edges of a set");
-    let picks = if group.is_some_and(|group| group.role() == DesignOperandRole::ROLE_0X10) {
+    let face_role = group.is_some_and(|group| group.role() == DesignOperandRole::ROLE_0X10);
+    let picks = if face_role {
         ruled(
             picks,
             &SelectionRule::Of {
@@ -137,10 +138,43 @@ fn edges<O: MemberOrder>(
     } else {
         picks
     };
-    match chain {
+    let selection = match chain {
         Some(chain) => chained(picks, chain),
         None => picks,
+    };
+    if chain == Some(true) && !face_role {
+        explicit_chained_group(selection)
+    } else {
+        selection
     }
+}
+
+fn explicit_chained_group<O: MemberOrder>(selection: Selection<O>) -> Selection<O> {
+    let group_rule = cadmpeg_ir::codec_name!("f3d:operand_group");
+    let picks = match selection.picks {
+        Picks::Rule {
+            terms,
+            excluded,
+            resolved,
+        } => Picks::Rule {
+            terms: terms
+                .into_iter()
+                .map(|term| {
+                    let rule = match term.rule {
+                        SelectionRule::Native(name) if name == group_rule => {
+                            SelectionRule::Explicit
+                        }
+                        other => other,
+                    };
+                    RuleTerm { rule, ..term }
+                })
+                .collect(),
+            excluded,
+            resolved,
+        },
+        other => other,
+    };
+    Selection { picks, ..selection }
 }
 
 pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> FeatureOperation {
@@ -272,24 +306,13 @@ fn edge_set(
     let size = match &round.law {
         Law::Radius(radius) => radius.length(source).map(FilletSize::Radius),
         Law::Chord(chord) => chord.length(source).map(FilletSize::Chord),
-        Law::Offsets(offsets) => {
-            for (role, offset) in ["EdgeOffset1", "EdgeOffset2"].into_iter().zip(offsets) {
-                let name =
-                    CodecName::new(&cadmpeg_ir::codec_id!("f3d"), &format!("{prefix}{role}"));
-                let value = offset.dimension(Quantity::LENGTH, source, |value| {
-                    Length::new(value * MM_PER_CM)
-                });
-                match name.zip(value) {
-                    Some((name, value)) => {
-                        native_options.insert(name, NativeOption::Length(value));
-                    }
-                    None => source.unstated("an offset of a set"),
-                }
-            }
-            Some(FilletSize::Native(cadmpeg_core::nonblank_literal!(
-                "f3d:asymmetric"
-            )))
-        }
+        Law::Offsets { stored, reversed } => Some(offset_size(
+            *stored,
+            *reversed,
+            prefix,
+            native_options,
+            source,
+        )),
         Law::Variable { ends, middle } => stations(*ends, middle, source),
         Law::Unread => None,
     };
@@ -319,6 +342,44 @@ fn edge_set(
         spine: None,
         hold: [None, None],
     }
+}
+
+/// The offsets of a set by support face. An offset that is not a positive
+/// length stays a native option of its stored role.
+fn offset_size(
+    stored: [Scalar<'_>; 2],
+    reversed: bool,
+    prefix: &str,
+    native_options: &mut NativeOptions,
+    source: &mut Source<'_>,
+) -> FilletSize {
+    source.assume(
+        F3dLossCode::FeatureFilletOffsetSideAssumed,
+        "EdgeOffset1, or EdgeOffset2 where the set reverses them, is read as the offset on the face whose loop traverses the edge in its own direction (DR-1279)",
+    );
+    let mut lengths =
+        [("EdgeOffset1", stored[0]), ("EdgeOffset2", stored[1])].map(|(role, offset)| {
+            let length = offset.length(source);
+            if length.is_none() {
+                let name =
+                    CodecName::new(&cadmpeg_ir::codec_id!("f3d"), &format!("{prefix}{role}"));
+                let value = offset.dimension(Quantity::LENGTH, source, |value| {
+                    Length::new(value * MM_PER_CM)
+                });
+                match name.zip(value) {
+                    Some((name, value)) => {
+                        native_options.insert(name, NativeOption::Length(value));
+                    }
+                    None => source.unstated("an offset of a set"),
+                }
+            }
+            length
+        });
+    if reversed {
+        lengths.reverse();
+    }
+    let [first, second] = lengths;
+    FilletSize::Offsets { first, second }
 }
 
 /// The radii of a set by their positions on its chain.

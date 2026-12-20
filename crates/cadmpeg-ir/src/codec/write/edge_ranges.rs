@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter ranges a writer states for open edges that state none.
 //!
-//! A target whose edge record stores a parameter range (F3D, IGES) writes an
+//! A target whose edge record stores a parameter range (F3D, IGES, 3DM) writes an
 //! open edge with no stated range over the range its vertices fix on its
 //! curve. [`open_edge_ranges`] finds that range and [`EdgeRangePlan::apply`]
 //! states it; the writer charges the plan's report entries in its own loss

@@ -40,8 +40,12 @@ use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
+use super::claims::Claims;
 use super::index::{CarrierIndex, CurveIndex, PointIndex, SurfaceIndex};
 use super::{opaque_record_id, StageOutcome};
+
+mod units;
+pub(super) use self::units::{context_angle_unit_symbol, context_length_unit_symbol};
 
 const EPS_GEOMETRY_READ_COARSE_GEOMETRY: f64 = 1.0e-6;
 const EPS_GEOMETRY_READ_GEOMETRY: f64 = 1.0e-9;
@@ -138,6 +142,7 @@ pub(super) struct GeometryData {
     pub(super) placements: BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
     pub(super) transformation_operators: BTreeMap<u64, Transform>,
     pub(super) units: UnitScales,
+    pub(super) length_unit_record: crate::native::StepLengthUnitRecord,
     pub(super) uncertainties: ContextUncertainties,
     /// The tessellated curve sets whose curves stay in the coordinates of the
     /// set, because its containers give it no one placement.
@@ -610,15 +615,14 @@ pub(super) fn decode(
         cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
 
     let mut losses = Vec::new();
-    let scale = match length_scale(exchange, ctx)? {
-        Some(scale) => scale,
-        None => {
-            losses.push(StepLossCode::DocumentLengthUnitUnresolved.note(
-                    "the document length unit did not resolve; coordinates are unscaled and reported as millimetres",
-                ));
-            PositiveReal::ONE
-        }
-    };
+    let units::DocumentLengthUnitOutcome {
+        scale,
+        record: length_unit_record,
+        loss: length_unit_loss,
+    } = units::resolve_document_length_unit(exchange, ctx)?;
+    if let Some(loss) = length_unit_loss {
+        losses.push(loss);
+    }
     let angle_scale = match plane_angle_scale(exchange, ctx)? {
         Some(scale) => scale,
         None => {
@@ -633,12 +637,8 @@ pub(super) fn decode(
     let angle_scale = angle_scale.get();
     let source_curve_parameter_scales =
         resolve_source_curve_parameter_scales(exchange, &unit_scales, ctx)?;
-    let mut typed = HashSet::new();
-    let mut points = BTreeMap::new();
-    let mut points2 = BTreeMap::new();
+    let mut typed = Claims::default();
     let mut apll_point_names = BTreeMap::new();
-    let mut directions = BTreeMap::new();
-    let mut directions2 = BTreeMap::new();
     let mut vectors = BTreeMap::new();
     let mut vectors2 = BTreeMap::new();
     let mut placements = BTreeMap::new();
@@ -669,6 +669,12 @@ pub(super) fn decode(
         disagreement,
     };
 
+    // The names arrive in ascending order, so each map is built in one pass
+    // from its sorted entries.
+    let mut point_entries = Vec::new();
+    let mut point2_entries = Vec::new();
+    let mut direction_entries = Vec::new();
+    let mut direction2_entries = Vec::new();
     for (id, record) in exchange.entities_any(&[
         "APLL_POINT",
         "APLL_POINT_WITH_SURFACE",
@@ -687,7 +693,7 @@ pub(super) fn decode(
             Some(point_type @ ("APLL_POINT" | "APLL_POINT_WITH_SURFACE")) => {
                 let record_scale = unit_scales.length([id]).get();
                 if let Some(position) = apll_point_coordinates(record, point_type, record_scale) {
-                    points.insert(id, position);
+                    point_entries.push((id, position));
                     let source_name = representation_item_name(record)
                         .and_then(|value| {
                             super::decode_text(
@@ -715,10 +721,10 @@ pub(super) fn decode(
                 if let Some(position) =
                     named_coordinates(record, "CARTESIAN_POINT", 1, record_scale)
                 {
-                    points.insert(id, position);
+                    point_entries.push((id, position));
                     typed.insert(id);
                 } else if let Some(position) = named_coordinates2(record, "CARTESIAN_POINT", 1) {
-                    points2.insert(id, position);
+                    point2_entries.push((id, position));
                     typed.insert(id);
                 } else {
                     exchange.lost().give_up_for(
@@ -733,11 +739,11 @@ pub(super) fn decode(
                 if let Some(direction) =
                     vector3(named_parameter(record, "DIRECTION", 1), 1.0).and_then(normalize)
                 {
-                    directions.insert(id, direction);
+                    direction_entries.push((id, direction));
                     typed.insert(id);
                 } else if let Some(direction) = direction2(named_parameter(record, "DIRECTION", 1))
                 {
-                    directions2.insert(id, direction);
+                    direction2_entries.push((id, direction));
                     typed.insert(id);
                 } else {
                     exchange.lost().give_up_for(
@@ -751,6 +757,10 @@ pub(super) fn decode(
             _ => {}
         }
     }
+    let points = point_entries.into_iter().collect::<BTreeMap<_, _>>();
+    let points2 = point2_entries.into_iter().collect::<BTreeMap<_, _>>();
+    let directions = direction_entries.into_iter().collect::<BTreeMap<_, _>>();
+    let directions2 = direction2_entries.into_iter().collect::<BTreeMap<_, _>>();
     let mut point_carriers = BTreeSet::new();
     for record in exchange.records().values() {
         if record
@@ -2678,6 +2688,7 @@ pub(super) fn decode(
                 placements,
                 transformation_operators,
                 units: unit_scales,
+                length_unit_record,
                 uncertainties,
                 unplaced_curve_sets,
             },
@@ -2694,7 +2705,7 @@ fn decode_tessellated_curve_sets(
     unit_scales: &UnitScales,
     placements: &BTreeMap<u64, (FinitePoint3, UnitVector3, UnitVector3)>,
     ir: &mut CadIr,
-    typed: &mut HashSet<u64>,
+    typed: &mut Claims,
     losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<BTreeSet<u64>, CodecError> {
@@ -4131,54 +4142,10 @@ fn is_representation_context_record(record: &RawRecord) -> bool {
     })
 }
 
-fn length_scale(
-    exchange: &Exchange,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<PositiveReal>, CodecError> {
-    document_unit_scale(exchange, UnitScaleKind::Length, ctx)
-}
-
 fn plane_angle_scale(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PositiveReal>, CodecError> {
-    document_unit_scale(exchange, UnitScaleKind::Angle, ctx)
-}
-
-#[derive(Clone, Copy)]
-enum UnitScaleKind {
-    Length,
-    Angle,
-}
-
-impl UnitScaleKind {
-    fn partial(self) -> &'static str {
-        match self {
-            Self::Length => "LENGTH_UNIT",
-            Self::Angle => "PLANE_ANGLE_UNIT",
-        }
-    }
-
-    fn resolve(
-        self,
-        id: u64,
-        exchange: &Exchange,
-        active: &mut BTreeSet<u64>,
-        ctx: &DecodeContext<'_>,
-    ) -> Result<Option<PositiveReal>, CodecError> {
-        match self {
-            Self::Length => unit_scale_mm(id, exchange, active, ctx),
-            Self::Angle => unit_scale_radians(id, exchange, active, ctx),
-        }
-    }
-}
-
-fn document_unit_scale(
-    exchange: &Exchange,
-    kind: UnitScaleKind,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<PositiveReal>, CodecError> {
-    let dimension_partial = kind.partial();
     let mut context_scales = Vec::new();
     let mut has_context_unit = false;
 
@@ -4195,7 +4162,7 @@ fn document_unit_scale(
             if exchange
                 .records()
                 .get(id)
-                .is_some_and(|unit| unit.partial(dimension_partial).is_some())
+                .is_some_and(|unit| unit.partial("PLANE_ANGLE_UNIT").is_some())
             {
                 unit_ids.push(id);
             }
@@ -4206,7 +4173,7 @@ fn document_unit_scale(
         has_context_unit = true;
         let mut scales = Vec::new();
         for id in unit_ids {
-            let Some(scale) = kind.resolve(id, exchange, &mut BTreeSet::new(), ctx)? else {
+            let Some(scale) = unit_scale_radians(id, exchange, &mut BTreeSet::new(), ctx)? else {
                 return Ok(None);
             };
             scales.push(scale);
@@ -4228,9 +4195,9 @@ fn document_unit_scale(
     for (&id, _) in exchange
         .records()
         .iter()
-        .filter(|(_, record)| record.partial(dimension_partial).is_some())
+        .filter(|(_, record)| record.partial("PLANE_ANGLE_UNIT").is_some())
     {
-        let Some(scale) = kind.resolve(id, exchange, &mut BTreeSet::new(), ctx)? else {
+        let Some(scale) = unit_scale_radians(id, exchange, &mut BTreeSet::new(), ctx)? else {
             return Ok(None);
         };
         scales.push(scale);
@@ -4362,51 +4329,8 @@ pub(super) fn unit_scale_mm(
     active: &mut BTreeSet<u64>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<PositiveReal>, CodecError> {
-    let _depth = ctx.enter_nested("step_length_unit_scale_walk")?;
-    if active.contains(&id) {
-        return Ok(None);
-    }
-    active.insert(id);
-    let result = (|| -> Result<Option<f64>, CodecError> {
-        let Some(record) = exchange.records().get(id) else {
-            return Ok(None);
-        };
-        if let Some(unit) = record.partial("SI_UNIT") {
-            if unit.parameters.get(1).and_then(Value::enumeration) == Some("METRE") {
-                let prefix = match unit.parameters.first() {
-                    Some(Value::Omitted) => Some(1.0),
-                    Some(Value::Enumeration(prefix)) => si_prefix(prefix),
-                    _ => None,
-                };
-                Ok(prefix.map(|prefix| prefix * 1000.0))
-            } else {
-                Ok(None)
-            }
-        } else if let Some(unit) = record.partial("CONVERSION_BASED_UNIT") {
-            let Some(factor_id) = unit.parameters.get(1).and_then(Value::reference) else {
-                return Ok(None);
-            };
-            let Some(factor) = exchange.records().get(factor_id) else {
-                return Ok(None);
-            };
-            let Some(value) = record_values(factor).find_map(ValueExt::typed_number) else {
-                return Ok(None);
-            };
-            let Some(base_id) = factor
-                .partials
-                .iter()
-                .flat_map(|partial| &partial.parameters)
-                .find_map(Value::reference)
-            else {
-                return Ok(None);
-            };
-            Ok(unit_scale_mm(base_id, exchange, active, ctx)?.map(|base| value * base.get()))
-        } else {
-            Ok(None)
-        }
-    })();
-    active.remove(&id);
-    Ok(result?.and_then(PositiveReal::new))
+    let (_, scale) = units::describe_length_unit(id, exchange, active, ctx)?;
+    Ok(scale)
 }
 
 const SI_MICRO: f64 = EPS_GEOMETRY_READ_COARSE_GEOMETRY;

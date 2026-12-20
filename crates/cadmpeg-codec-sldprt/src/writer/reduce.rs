@@ -484,7 +484,7 @@ pub(super) fn cache_tolerances_omitted(ir: &CadIr) -> Option<LossNote> {
 }
 
 /// A FIN names the vertex at its end, and the reader takes the other end of
-/// its edge from the next FIN of the ring (`sldprt.md` §4.2), so a loop whose
+/// its edge from the next FIN of the ring (`parasolid.md` §5.3), so a loop whose
 /// coedges do not meet end to end cannot be stated: the edges at the break
 /// contradict their twins, and every face that uses one is written as the
 /// document states it and may not read back.

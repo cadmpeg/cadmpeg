@@ -35,6 +35,9 @@ use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
+mod shell;
+mod split_sketch_tool;
+mod stored_form;
 
 pub(in crate::design_v11) const STREAM: &str = "f3d:Design/BulkStream.dat";
 pub(in crate::design_v11) const SCOPE: u32 = 10;
@@ -186,6 +189,8 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) places: HashMap<String, OwnerPlace>,
     pub(in crate::design_v11) ir: cadmpeg_ir::CadIr,
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
+    pub(in crate::design_v11) body_tails:
+        Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     definitions: Vec<ProductDefinition>,
     pub(in crate::design_v11) occurrences: Vec<Occurrence>,
 }
@@ -208,6 +213,7 @@ impl Document {
             places: HashMap::new(),
             ir: cadmpeg_ir::CadIr::empty(),
             sketches: super::super::sketch::Sketches::default(),
+            body_tails: Vec::new(),
             definitions: Vec::new(),
             occurrences: Vec::new(),
         }
@@ -297,7 +303,7 @@ impl Document {
     }
 
     pub(in crate::design_v11) fn id(&self) -> FeatureId {
-        crate::ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
+        crate::record_ids::neutral_feature_id(&self.records.design_parameter_scopes[0])
     }
 
     /// A parameter of the first feature whose source role is `role`.
@@ -351,7 +357,7 @@ impl Document {
             .records
             .design_parameter_scopes
             .iter()
-            .map(crate::ids::neutral_feature_id)
+            .map(crate::record_ids::neutral_feature_id)
             .collect::<BTreeSet<_>>();
         let root = crate::tree::file_root_id();
         let definitions = BTreeMap::from([(String::new(), root.clone())]);
@@ -368,7 +374,7 @@ impl Document {
             places: &places,
             inserted: None,
         };
-        let index = Index::new(
+        let mut index = Index::new(
             &self.records,
             &self.ir.model.assets,
             None,
@@ -379,7 +385,9 @@ impl Document {
             ),
             &self.ir.design.features,
         );
-        let read = Read::new(&index, &self.sketches, &ids, scope);
+        index.body_tails = self.body_tails.clone();
+        let mut read = Read::new(&index, &self.sketches, &ids, scope);
+        read.tolerances = self.ir.tolerances;
         let mut features = [Feature {
             unstated: None,
             id: self.id(),
@@ -413,7 +421,7 @@ impl Document {
         );
         let transfers = &joined;
         let mut losses = Vec::new();
-        let (marks, _) = crate::test_support::with_decode_context(|ctx| {
+        let projected = crate::test_support::with_decode_context(|ctx| {
             project(
                 ctx,
                 &mut features,
@@ -428,6 +436,7 @@ impl Document {
             )
         })
         .unwrap();
+        let marks = projected.marks;
         let [feature] = features;
         Stated {
             operation: feature.definition.operation,
@@ -507,7 +516,7 @@ pub(in crate::design_v11) fn reference(input: &ConstructionInput) -> &OrderedSel
 
 pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     PickTarget::Datum {
-        feature: crate::ids::neutral_feature_id(plane),
+        feature: crate::record_ids::neutral_feature_id(plane),
         part: None,
     }
 }
@@ -1197,7 +1206,7 @@ fn a_seed_record_of_a_listed_scope_seeds_that_feature() {
     let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
     seed.try_edit(|draft| draft.history_state_id = Some(3))
         .unwrap();
-    let id = crate::ids::neutral_feature_id(&seed);
+    let id = crate::record_ids::neutral_feature_id(&seed);
     let groups = || [group(0, 100, &[101], DesignOperandRole::BODIES_A)];
     let seeds = |scopes: Vec<DesignParameterScope>| {
         let stated = Document::new(scopes)
@@ -1461,6 +1470,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
                 record_indexes: (30..36).collect(),
                 value_offsets: Vec::new(),
                 orientation: None,
+                solid_flag: None,
             }),
             sweep_profile: None,
         });
@@ -1658,6 +1668,7 @@ fn sweep_states_its_stored_section_orientation() {
                 record_indexes: (30..36).collect(),
                 value_offsets: Vec::new(),
                 orientation: stored.map(|value| DesignSweepOrientation { value, offset: 0 }),
+                solid_flag: None,
             }),
             sweep_profile: None,
         });

@@ -24,30 +24,19 @@ impl TopologyAttributeKind {
         Self::Vertex,
     ];
 
-    pub(super) fn node_kind(self) -> crate::framing::node_kind::NodeKind {
+    pub(super) fn node_kind(self) -> cadmpeg_parasolid::xt::node_kind::NodeKind {
         match self {
-            Self::Shell => crate::framing::node_kind::NodeKind::Shell,
-            Self::Face => crate::framing::node_kind::NodeKind::Face,
-            Self::Loop => crate::framing::node_kind::NodeKind::Loop,
-            Self::Edge => crate::framing::node_kind::NodeKind::Edge,
-            Self::Fin => crate::framing::node_kind::NodeKind::Fin,
-            Self::Vertex => crate::framing::node_kind::NodeKind::Vertex,
+            Self::Shell => cadmpeg_parasolid::xt::node_kind::NodeKind::Shell,
+            Self::Face => cadmpeg_parasolid::xt::node_kind::NodeKind::Face,
+            Self::Loop => cadmpeg_parasolid::xt::node_kind::NodeKind::Loop,
+            Self::Edge => cadmpeg_parasolid::xt::node_kind::NodeKind::Edge,
+            Self::Fin => cadmpeg_parasolid::xt::node_kind::NodeKind::Fin,
+            Self::Vertex => cadmpeg_parasolid::xt::node_kind::NodeKind::Vertex,
         }
     }
 
     pub(in crate::native) fn code(self) -> u8 {
         self.node_kind().code()
-    }
-
-    pub(in crate::native) fn as_str(self) -> &'static str {
-        match self {
-            Self::Shell => "shell",
-            Self::Face => "face",
-            Self::Loop => "loop",
-            Self::Edge => "edge",
-            Self::Fin => "fin",
-            Self::Vertex => "vertex",
-        }
     }
 }
 

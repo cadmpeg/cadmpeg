@@ -385,10 +385,7 @@ pub(crate) fn give_up_entities(
     ir: &mut CadIr,
     fidelity: &mut SourceFidelity,
 ) -> Result<(BTreeSet<u32>, BTreeMap<u32, String>), CodecError> {
-    let mut entries = BTreeMap::new();
-    for entry in directory {
-        entries.insert(entry.sequence, entry);
-    }
+    let entries = crate::directory::by_sequence(directory);
     let (mut given_up, mut unplaced) = settle_needs(losses, &entries, ids)?;
     given_up.extend(ids.quarantined.keys().copied());
     let mut whys = BTreeSet::new();
@@ -875,7 +872,7 @@ pub(crate) mod ownership;
 pub(crate) mod presentation;
 mod splines;
 pub(crate) mod structure;
-mod surfaces;
+pub(crate) mod surfaces;
 mod trimming;
 
 #[cfg(test)]

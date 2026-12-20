@@ -2,7 +2,7 @@
 //! Bind bounded-face nodes to complete historical face boundaries.
 
 use super::cache::SnapshotCache;
-use crate::history_records::AsmHistoricalTopology;
+use crate::history_records::{AsmHistoricalRelation, AsmHistoricalTopology};
 use crate::records::feature::scope::DesignFeatureKind;
 use crate::records::topology::face::{
     prefix_operand_ordinals, DesignFaceOperand, DesignFaceRecipeStructure,
@@ -26,6 +26,10 @@ pub(super) fn bind_operation_operand<'a>(
             DesignFeatureKind::MoveFace | DesignFeatureKind::OffsetFaces | DesignFeatureKind::Shell
         )
     {
+        return None;
+    }
+    if !FaceRecipeIndex::reads(operand) {
+        operand.resolved_face_slots.clear();
         return None;
     }
     let index = indices.get(topology, FaceRecipeIndex::new);
@@ -52,6 +56,17 @@ struct Corner {
     edges: [i64; 2],
 }
 
+/// Which faces of the topology one prefix operand of a recipe supplies.
+#[derive(Clone, Copy, PartialEq)]
+enum Lanes {
+    /// The faces that any nonnegative Design reference of the operand names.
+    Any,
+    /// The faces that any Design reference of the operand names.
+    PriorFeature,
+    /// The faces that every nonnegative Design reference of the operand names.
+    EveryName,
+}
+
 struct BoundaryRecipe<'a> {
     lanes: Vec<BTreeSet<i64>>,
     nodes: Vec<&'a DesignFaceRecipeStructure>,
@@ -65,6 +80,21 @@ pub(super) struct FaceRecipeIndex {
     endpoints: HashMap<i64, Option<[i64; 2]>>,
     corners: HashMap<i64, Vec<Corner>>,
     vertex_edges: HashMap<i64, BTreeSet<i64>>,
+}
+
+fn members_by_owner<'a>(
+    relations: &'a [AsmHistoricalRelation],
+) -> impl Fn(i64) -> Option<&'a [i64]> {
+    let ordered = relations.is_sorted_by(|a, b| a.owner_ref < b.owner_ref);
+    move |owner| {
+        if !ordered {
+            return super::face_resolution::relation_members(relations, owner);
+        }
+        let index = relations
+            .binary_search_by_key(&owner, |row| row.owner_ref)
+            .ok()?;
+        Some(&relations[index].member_refs)
+    }
 }
 
 impl FaceRecipeIndex {
@@ -87,18 +117,17 @@ impl FaceRecipeIndex {
                 .and_modify(|entry| *entry = None)
                 .or_insert(Some(row));
         }
+        let loops_of = members_by_owner(&topology.face_loops);
+        let coedges_of = members_by_owner(&topology.loop_coedges);
         for &face in &topology.faces {
-            let Some(loops) = super::face_resolution::relation_members(&topology.face_loops, face)
-            else {
+            let Some(loops) = loops_of(face) else {
                 continue;
             };
             let mut boundary = Vec::new();
             let mut loop_boundaries = Vec::new();
             let mut face_corners = Vec::new();
             let complete = loops.iter().all(|&loop_| {
-                let Some(coedges) =
-                    super::face_resolution::relation_members(&topology.loop_coedges, loop_)
-                else {
+                let Some(coedges) = coedges_of(loop_) else {
                     return false;
                 };
                 if coedges.is_empty() {
@@ -350,7 +379,27 @@ impl FaceRecipeIndex {
         {
             return None;
         }
-        self.resolve_prepared_boundary(self.prepare(operand, true)?, false)
+        self.resolve_prepared_boundary(&self.prepare(operand, Lanes::PriorFeature)?, false)
+    }
+
+    /// The faces whose complete boundaries the counted recipe of `operand`
+    /// binds, or `None` where the index cannot read the recipe.
+    pub(super) fn complete_boundaries(&self, operand: &DesignFaceOperand) -> Option<Vec<i64>> {
+        Some(self.bindings(&self.prepare(operand, Lanes::Any)?, false))
+    }
+
+    /// The one face of several complete bindings of `operand` that also binds
+    /// when each prefix operand supplies only the faces that carry all of its
+    /// nonnegative Design references.
+    pub(super) fn resolve_every_name(&self, operand: &DesignFaceOperand) -> Option<i64> {
+        let any = self.bindings(&self.prepare(operand, Lanes::Any)?, false);
+        if any.len() < 2 {
+            return None;
+        }
+        let named = self.bindings(&self.prepare(operand, Lanes::EveryName)?, false);
+        let mut kept = named.into_iter().filter(|face| any.contains(face));
+        let face = kept.next()?;
+        kept.next().is_none().then_some(face)
     }
 
     pub(super) fn resolve_loop(&self, operand: &DesignFaceOperand) -> Option<i64> {
@@ -364,11 +413,19 @@ impl FaceRecipeIndex {
         self.resolve_boundary(operand, true)
     }
 
-    fn prepare<'a>(
-        &self,
-        operand: &'a DesignFaceOperand,
-        prior_feature: bool,
-    ) -> Option<BoundaryRecipe<'a>> {
+    /// Whether an index can resolve `operand`: a bounded-face recipe whose
+    /// counted program states one structure per node, each over reference
+    /// ordinals the recipe holds. The index answers no other operand, so a
+    /// caller builds it only for one that passes.
+    pub(super) fn reads(operand: &DesignFaceOperand) -> bool {
+        Self::counted(operand).is_some()
+    }
+
+    /// The reference ordinals and node structures of a counted bounded-face
+    /// recipe.
+    fn counted(
+        operand: &DesignFaceOperand,
+    ) -> Option<(Vec<usize>, Vec<&DesignFaceRecipeStructure>)> {
         use crate::design::decode::operands::{face_recipe_program_kind, FaceRecipeProgramKind};
         if operand.recipe_kind != crate::records::recipes::ConstructionRecipeKind::BoundedFace {
             return None;
@@ -382,23 +439,6 @@ impl FaceRecipeIndex {
             return None;
         }
         let ordinals = prefix_operand_ordinals(&operand.recipe_references)?;
-        let mut lanes = Vec::<BTreeSet<i64>>::new();
-        for (reference, &ordinal) in operand.recipe_references.iter().zip(&ordinals) {
-            if ordinal == lanes.len() {
-                lanes.push(BTreeSet::new());
-            }
-            let lane = lanes.get_mut(ordinal)?;
-            if reference.design_reference < 0 && !prior_feature {
-                continue;
-            }
-            for face in super::face_resolution::effective_faces(reference) {
-                if let Some(slot) = super::body_closures::stable_ref(face.as_str()) {
-                    if self.boundaries.contains_key(&slot) {
-                        lane.insert(slot);
-                    }
-                }
-            }
-        }
         let nodes = operand
             .recipe_nodes
             .iter()
@@ -409,6 +449,38 @@ impl FaceRecipeIndex {
             .any(|node| !node.has_valid_boundary_edge_ordinals(&operand.recipe_references))
         {
             return None;
+        }
+        Some((ordinals, nodes))
+    }
+
+    fn prepare<'a>(
+        &self,
+        operand: &'a DesignFaceOperand,
+        reading: Lanes,
+    ) -> Option<BoundaryRecipe<'a>> {
+        let (ordinals, nodes) = Self::counted(operand)?;
+        let mut lanes = Vec::<BTreeSet<i64>>::new();
+        let mut named = Vec::<bool>::new();
+        for (reference, &ordinal) in operand.recipe_references.iter().zip(&ordinals) {
+            if ordinal == lanes.len() {
+                lanes.push(BTreeSet::new());
+                named.push(false);
+            }
+            let lane = lanes.get_mut(ordinal)?;
+            if reference.design_reference < 0 && reading != Lanes::PriorFeature {
+                continue;
+            }
+            let faces = super::face_resolution::effective_faces(reference)
+                .iter()
+                .filter_map(|face| super::body_closures::stable_ref(face.as_str()))
+                .filter(|slot| self.boundaries.contains_key(slot));
+            if reading == Lanes::EveryName && named[ordinal] {
+                let faces = faces.collect::<BTreeSet<_>>();
+                lane.retain(|slot| faces.contains(slot));
+            } else {
+                lane.extend(faces);
+            }
+            named[ordinal] = true;
         }
         let mut candidates = None::<BTreeSet<i64>>;
         for node in &nodes {
@@ -427,23 +499,35 @@ impl FaceRecipeIndex {
     }
 
     fn resolve_boundary(&self, operand: &DesignFaceOperand, single_loop: bool) -> Option<i64> {
-        self.resolve_prepared_boundary(self.prepare(operand, false)?, single_loop)
+        self.resolve_prepared_boundary(&self.prepare(operand, Lanes::Any)?, single_loop)
     }
 
     fn resolve_prepared_boundary(
         &self,
-        recipe: BoundaryRecipe<'_>,
+        recipe: &BoundaryRecipe<'_>,
         single_loop: bool,
     ) -> Option<i64> {
+        match self.bindings(recipe, single_loop)[..] {
+            [face] => Some(face),
+            _ => None,
+        }
+    }
+
+    /// The faces with a boundary, or with one loop where `single_loop`, whose
+    /// edges the nodes of `recipe` bind one to one. A candidate face without a
+    /// boundary vetoes every binding.
+    fn bindings(&self, recipe: &BoundaryRecipe<'_>, single_loop: bool) -> Vec<i64> {
         let BoundaryRecipe {
             lanes,
             nodes,
             candidates,
         } = recipe;
-        let mut resolved = None;
-        for face in candidates {
-            let boundary = self.boundaries.get(&face)?;
-            let loops = self.loops.get(&face)?;
+        let mut resolved = Vec::new();
+        for &face in candidates {
+            let (Some(boundary), Some(loops)) = (self.boundaries.get(&face), self.loops.get(&face))
+            else {
+                return Vec::new();
+            };
             let whole = 0..boundary.len();
             let ranges = if single_loop {
                 loops.as_slice()
@@ -462,17 +546,14 @@ impl FaceRecipeIndex {
                     let mut matches = boundary
                         .iter()
                         .copied()
-                        .filter(|edge| self.node_matches(node, *edge, &lanes));
+                        .filter(|edge| self.node_matches(node, *edge, lanes));
                     let Some(edge) = matches.next() else {
                         return false;
                     };
                     matches.next().is_none() && covered.insert(edge)
                 });
-                if complete && covered.len() == boundary.len() {
-                    if resolved.is_some_and(|previous| previous != face) {
-                        return None;
-                    }
-                    resolved = Some(face);
+                if complete && covered.len() == boundary.len() && !resolved.contains(&face) {
+                    resolved.push(face);
                 }
             }
         }
@@ -484,7 +565,7 @@ impl FaceRecipeIndex {
         operand: &DesignFaceOperand,
         work: &WorkBudget,
     ) -> Result<Option<i64>, BudgetExhausted> {
-        let Some(recipe) = self.prepare(operand, false) else {
+        let Some(recipe) = self.prepare(operand, Lanes::Any) else {
             return Ok(None);
         };
         let mut resolved = None;

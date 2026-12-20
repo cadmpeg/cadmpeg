@@ -112,7 +112,7 @@ fn generated_edge_outputs_follow_producer_history_before_ir_feature_insertion() 
 
     assert_eq!(
         crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir, &[]).output_bodies(ctx, 10)
+            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &[], 10)
         )
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#70:body".to_string()).expect("identity grammar")]
@@ -154,12 +154,9 @@ fn generated_face_outputs_follow_producer_history_after_feature_insertion() {
     let mut carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
-            &scan,
-            &ir,
-            carriers.features()
+        crate::decode::with_service_context(
+            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, carriers.features(), 10)
         )
-        .output_bodies(ctx, 10))
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
@@ -236,12 +233,9 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     let carriers = thickened_feature();
 
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
-            &scan,
-            &ir,
-            carriers.features()
+        crate::decode::with_service_context(
+            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, carriers.features(), 10)
         )
-        .output_bodies(ctx, 10))
         .expect("compute the feature output bodies"),
         vec![
             BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar"),
@@ -255,12 +249,8 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
         RegionId::mint("creo:ambiguous:region#10".to_string()).expect("identity grammar"),
     ));
     assert_eq!(
-        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
-            &scan,
-            &duplicate_shell,
-            carriers.features()
-        )
-        .output_bodies(ctx, 10))
+        crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(&scan, &duplicate_shell)
+            .output_bodies(ctx, carriers.features(), 10))
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
@@ -274,10 +264,9 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     assert_eq!(
         crate::decode::with_service_context(|ctx| FeatureOutputIndex::new(
             &scan,
-            &duplicate_region,
-            carriers.features()
+            &duplicate_region
         )
-        .output_bodies(ctx, 10))
+        .output_bodies(ctx, carriers.features(), 10))
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:feature:extrusion#50:body".to_string()).expect("identity grammar")]
     );
@@ -285,7 +274,7 @@ fn generated_result_faces_are_outputs_alongside_generated_input_bodies() {
     let features = [carriers.features(), carriers.features()].concat();
     assert_eq!(
         crate::decode::with_service_context(
-            |ctx| FeatureOutputIndex::new(&scan, &ir, &features).output_bodies(ctx, 10)
+            |ctx| FeatureOutputIndex::new(&scan, &ir).output_bodies(ctx, &features, 10)
         )
         .expect("compute the feature output bodies"),
         vec![BodyId::mint("creo:generated:result#10".to_string()).expect("identity grammar")]

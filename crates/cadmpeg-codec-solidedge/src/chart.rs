@@ -195,7 +195,9 @@ mod tests {
                 chart.curve.control_points()[1].get().x,
                 if scale > 0.0 { 1000.0 } else { 0.0 }
             );
-            assert!((chart.fit.expect("fit").fit_tolerance.get() - 0.001).abs() < EPS_CHART_FIT_MM);
+            assert!(
+                (chart.fit.expect("fit").fit_tolerance().get() - 0.001).abs() < EPS_CHART_FIT_MM
+            );
             ctx.finish_session().expect("session");
         }
     }

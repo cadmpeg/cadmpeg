@@ -15,12 +15,36 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+# Packages that are host-only (CLI binary or test-only tooling) and do not
+# target `wasm32-unknown-unknown`.
+NON_WASM_PACKAGES = frozenset({'cadmpeg', 'cadmpeg-test-support', 'cadmpeg-layout-tables'})
+
+
+def is_wasm32_target(arguments: list[str]) -> bool:
+    for index, argument in enumerate(arguments):
+        if argument == '--target' and index + 1 < len(arguments):
+            return arguments[index + 1].startswith('wasm32-')
+        if argument.startswith('--target='):
+            return argument.removeprefix('--target=').startswith('wasm32-')
+    return False
+
+
 def command(arguments: list[str], packages: list[str], *, full: bool = False,
             codecs: list[str] | None = None) -> list[str]:
     if not arguments or (not full and not packages):
         raise ValueError('Cargo gate requires a subcommand and selected packages')
-    scope = ['--workspace'] if full else [argument for package in packages
-                                         for argument in ('-p', package)]
+    wasm32 = is_wasm32_target(arguments)
+    if full:
+        scope = ['--workspace']
+        if wasm32:
+            for excluded in sorted(NON_WASM_PACKAGES):
+                scope += ['--exclude', excluded]
+    else:
+        selected = [package for package in packages if not wasm32 or package not in NON_WASM_PACKAGES]
+        if not selected:
+            raise ValueError('Cargo gate requires at least one eligible package')
+        scope = [argument for package in selected for argument in ('-p', package)]
+        packages = selected
     if codecs and not full:
         registry = Path(__file__).resolve().parent.parent / 'crates/cadmpeg-registry/Cargo.toml'
         features = tomllib.loads(registry.read_text())['features']
@@ -30,9 +54,12 @@ def command(arguments: list[str], packages: list[str], *, full: bool = False,
             for dependency in dependencies
             if dependency.startswith('dep:cadmpeg-codec-')
         }
-        scope += ['--no-default-features', '--features', ','.join(
+        selected_features = [
             f'{package}/{codec_features[codec]}' for codec in codecs
-            for package in ('cadmpeg', 'cadmpeg-registry') if package in packages)]
+            for package in ('cadmpeg', 'cadmpeg-registry') if package in packages
+        ]
+        if selected_features:
+            scope += ['--no-default-features', '--features', ','.join(selected_features)]
     return ['cargo', arguments[0], '-q', *scope, *arguments[1:]]
 
 
@@ -234,6 +261,9 @@ def main() -> int:
     if (not full and arguments[:1] == ['test'] and '--doc' in arguments
             and set(packages) <= {'cadmpeg', 'cadmpeg-layout-tables'}):
         print('No selected package has library documentation tests.')
+        return 0
+    if not full and is_wasm32_target(arguments) and set(packages) <= NON_WASM_PACKAGES:
+        print('No selected package targets wasm32.')
         return 0
     codecs = json.loads(os.environ.get('CI_CODEC_FEATURES', '[]'))
     ram_text = os.environ.get('CI_RUNNER_RAM_GIB', '').strip()

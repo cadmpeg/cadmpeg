@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hem gap length forms and parallel directions.
 
-use super::body_closures::same_axis_line;
 use super::edge_operand_history::historical_edge_axis;
-use super::history_states::{effective_scope_previous_history_state_id, unique_history_state_pair};
 use super::{EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7, EPS_HISTORY_PARALLEL_DIRECTIONS_E7};
+use crate::history_records::same_axis_line;
+use crate::history_records::states::{
+    effective_scope_previous_history_state_id, unique_history_state_pair,
+};
 use crate::history_records::{AsmHistoricalCylinder, AsmHistory};
 use crate::records::feature::sheet_metal::DesignHemGapForm;
 
@@ -37,7 +39,7 @@ pub(super) fn hem_gap_length_form_for_scope(
         return None;
     }
     let edge_direction =
-        historical_edge_axis(edge_slot, previous_topology).map(|(_, direction)| direction);
+        historical_edge_axis(edge_slot, &previous_topology).map(|(_, direction)| direction);
     let cylinders = || {
         current_topology
             .surface_cylinders

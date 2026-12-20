@@ -7,7 +7,7 @@
 //! walk down an evaluation's chain of bases, so no state is materialized.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateDelta};
 use crate::design::names::NameEntry;
@@ -53,7 +53,7 @@ pub(in crate::validate) struct States<'a> {
     ir: &'a CadIr,
     geometry: HashMap<&'a str, Arena>,
     layers: HashMap<&'a str, Layer<'a>>,
-    pub(super) extents: Vec<Rc<Extent<'a>>>,
+    pub(super) extents: Vec<Arc<Extent<'a>>>,
     extents_by_scope: HashMap<&'a str, Vec<usize>>,
     extent_by_scope_position: HashMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
@@ -100,7 +100,7 @@ impl<'a> States<'a> {
             .scopes
             .iter()
             .any(|scope| !scope.current.is_empty());
-        let mut extents: Vec<Rc<Extent<'a>>> = Vec::new();
+        let mut extents: Vec<Arc<Extent<'a>>> = Vec::new();
         let mut instances: Vec<Instance<'a>> = Vec::new();
         let mut unproduced: HashMap<&'a str, HashSet<&'a str>> = HashMap::new();
         if has_extents {
@@ -113,7 +113,7 @@ impl<'a> States<'a> {
                         reach.reached_from(scope.unproduced.iter().map(crate::ids::BodyId::as_str)),
                     );
                 for state in &scope.current {
-                    extents.push(Rc::new(Extent {
+                    extents.push(Arc::new(Extent {
                         scope: scope.definition.as_str(),
                         state,
                         records: reach
@@ -169,14 +169,14 @@ impl<'a> States<'a> {
     }
 
     /// The extent of `scope`'s current state at `at`.
-    pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Rc<Extent<'a>>> {
+    pub(super) fn extent(&self, scope: &str, at: PositionKey<'_>) -> Option<Arc<Extent<'a>>> {
         self.extent_by_scope_position
             .get(&(scope, at))
             .map(|&i| self.extents[i].clone())
     }
 
     /// Every current-state extent of `scope`, in arena order.
-    pub(super) fn extents_for_scope(&self, scope: &str) -> Vec<Rc<Extent<'a>>> {
+    pub(super) fn extents_for_scope(&self, scope: &str) -> Vec<Arc<Extent<'a>>> {
         self.extents_by_scope
             .get(scope)
             .map_or_else(Vec::new, |indices| {
@@ -188,7 +188,7 @@ impl<'a> States<'a> {
     /// `Design.names` names, with its entry.
     pub(super) fn extent_table(
         &self,
-        extents: &[Rc<Extent<'a>>],
+        extents: &[Arc<Extent<'a>>],
     ) -> Vec<(&'a EntityRef, &'a NameEntry)> {
         self.ir
             .design

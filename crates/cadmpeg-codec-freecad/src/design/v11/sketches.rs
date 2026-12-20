@@ -277,7 +277,7 @@ pub(super) fn project(
                     }
                 );
                 Some((
-                    feature.native_ref.clone()?.into_string(),
+                    feature.native_ref.clone()?.as_str().to_owned(),
                     (feature.id.clone(), datum),
                 ))
             })
@@ -287,7 +287,7 @@ pub(super) fn project(
             .iter()
             .filter_map(|feature| {
                 Some((
-                    feature.native_ref.clone()?.into_string(),
+                    feature.native_ref.clone()?.as_str().to_owned(),
                     projected(feature)?.id.clone(),
                 ))
             })
@@ -559,10 +559,12 @@ fn sketch(
         });
     }
     out.sketches.push(Sketch {
+        loops: Vec::new(),
         id: record.id.clone(),
         owner: feature.id.clone(),
         name: None,
         plane: SketchPlane::Placed(Box::new(placed)),
+        origin: None,
         solve: SketchSolve {
             state: object
                 .and_then(|object| scope.source.property(object, "FullyConstrained"))
@@ -1403,6 +1405,7 @@ pub(super) fn pick(target: PickTarget, native: Option<NativeName>) -> Picked {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     }
 }
 
@@ -2137,6 +2140,7 @@ fn model_operand(at: &Anchor, text: String) -> Operand<Planar> {
         domain: None,
         witness: None,
         resolved: None,
+        resolution: None,
     });
     Operand::Model(Box::new(Selection {
         at: at.clone(),

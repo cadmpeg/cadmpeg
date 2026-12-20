@@ -116,7 +116,6 @@ fn named_feature(id: &str, name: &str) -> Node {
         suppressed: false,
         native_ref: String::new(),
         role: Role::Other,
-        component: None,
         references: Vec::new(),
         repeats: None,
     }
@@ -914,7 +913,7 @@ fn decode_extracts_pmi_semantic_dimension() {
     assert!(!dimension.inspection);
     assert!(dimension.reference_only);
     assert_eq!(
-        decoded.source_fidelity().annotations.provenance[&dimension.id].offset,
+        decoded.source_fidelity().annotations.provenance[dimension.id.as_str()].offset,
         Some(dimension.offset)
     );
     let readings = pmi_readings(decoded.ir());

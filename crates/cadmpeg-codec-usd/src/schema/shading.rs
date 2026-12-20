@@ -182,20 +182,36 @@ pub(crate) enum Bound {
     Other(String),
 }
 
-/// The material bound to `prim` or its nearest ancestor with a binding.
-pub(crate) fn bound_material(
-    stage: &Stage<'_>,
-    prim: &Prim<'_>,
-    issues: &mut Issues,
-) -> Option<Bound> {
-    let mut cursor = Some(prim);
-    while let Some(current) = cursor {
-        if let Some(target) = current.relationship_targets(BINDING).into_iter().next() {
-            return Some(material(stage, &target, issues));
+/// The direct preview binding, or the all-purpose binding when no preview
+/// binding is authored, with its strength.
+pub(crate) fn direct_binding(prim: &Prim<'_>) -> Option<(String, bool)> {
+    ["material:binding:preview", BINDING]
+        .into_iter()
+        .find_map(|name| {
+            let target = prim.relationship_targets(name).into_iter().next()?;
+            let outer = prim.relationship_metadata_text(name, "bindMaterialAs")
+                == Some("strongerThanDescendants");
+            Some((target, outer))
+        })
+}
+
+/// The preview binding inherited from an ancestor, resolved by strength.
+pub(crate) fn inherited_preview(stage: &Stage<'_>, prim: &Prim<'_>) -> Option<(String, String)> {
+    let mut selected = None;
+    let mut parent = prim.parent;
+    while let Some(index) = parent {
+        let ancestor = stage.prims.get(index)?;
+        let name = "material:binding:preview";
+        if let Some(target) = ancestor.relationship_targets(name).into_iter().next() {
+            let outer = ancestor.relationship_metadata_text(name, "bindMaterialAs")
+                == Some("strongerThanDescendants");
+            if selected.is_none() || outer {
+                selected = Some((target, ancestor.path.clone()));
+            }
         }
-        cursor = current.parent.and_then(|parent| stage.prims.get(parent));
+        parent = ancestor.parent;
     }
-    None
+    selected
 }
 
 /// The material at `path`.

@@ -41,6 +41,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
         return Ok(false);
     };
+    let after = &*after;
     let Some(transition) = state.transition.as_ref() else {
         return Ok(false);
     };
@@ -50,6 +51,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
         return Ok(false);
     };
+    let before = &*before;
     let Some((near, far)) = signed_interval(travel) else {
         return Ok(false);
     };
@@ -557,6 +559,7 @@ pub(in crate::design::profile_select) fn removed_candidate(
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
         return Ok(None);
     };
+    let after = &*after;
     let Some(transition) = state.transition.as_ref() else {
         return Ok(None);
     };
@@ -566,6 +569,7 @@ pub(in crate::design::profile_select) fn removed_candidate(
     let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
         return Ok(None);
     };
+    let before = &*before;
     let tolerance = resolution.linear_tolerance;
     let Some(planes) = changed_planes(
         sketch,
@@ -684,6 +688,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
         return Ok(None);
     };
+    let after = &*after;
     let Some(transition) = state
         .transition
         .as_ref()
@@ -724,6 +729,7 @@ pub(in crate::design::profile_select) fn added_candidate(
     let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
         return Ok(None);
     };
+    let before = &*before;
     let deleted = deleted_sides(before, &transition.topology.faces.deleted, &frame);
     if !inserted_sides_agree(
         after,
@@ -1187,6 +1193,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     let Some((after, state)) = unique_state(resolution.histories, state_ids.0) else {
         return Ok(None);
     };
+    let after = &*after;
     let Some(transition) = state
         .transition
         .as_ref()
@@ -1197,6 +1204,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     let Some((before, _)) = unique_state(resolution.histories, state_ids.1) else {
         return Ok(None);
     };
+    let before = &*before;
     let tolerance = resolution.linear_tolerance;
     let Some((mut planes, gaps)) = changed_planes_with_gaps(
         sketch,

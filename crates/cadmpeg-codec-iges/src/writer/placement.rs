@@ -1981,7 +1981,7 @@ fn placed_solved_surface(
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let (axis, reference, scale, turn) = revolved(torus.frame())?;
-            let torus = TorusSurface::try_new(
+            let placed = TorusSurface::try_new(
                 placed_point(transform, torus.center())?,
                 axis,
                 reference,
@@ -1989,8 +1989,15 @@ fn placed_solved_surface(
                 torus.minor_radius().get() * scale,
             )
             .map_err(invalid)?;
+            let placed = TorusSurface::with_parameter_frame_reversed(
+                placed.center(),
+                *placed.frame(),
+                placed.major_radius(),
+                placed.minor_radius(),
+                torus.parameter_frame_reversed(),
+            );
             Ok((
-                SolvedSurfaceGeometry::Torus(torus),
+                SolvedSurfaceGeometry::Torus(placed),
                 UvMap::scaled(turn, 1.0),
             ))
         }

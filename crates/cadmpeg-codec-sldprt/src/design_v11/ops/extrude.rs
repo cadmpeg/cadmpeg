@@ -14,13 +14,14 @@ use cadmpeg_ir::design::options::{
     Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::profile_check::Unchecked;
 use super::super::swept::suppressed;
-use super::super::typed::{listed, profile_differs, profile_unchecked, sketch_empty};
+use super::super::typed::{listed, profile_unchecked, sketch_empty};
 use super::picks::{coincident, named, text};
 use super::sizes::{ANGLE, LENGTH};
 use super::swept::{source_boolean, Profiles, SourceBoolean};
@@ -31,23 +32,41 @@ use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
 use crate::history::literals::{parse_vector3, valid_direction};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::extrusion_start::StartCondition;
-use crate::resolved_features::terminations::{FaceCondition, SecondDirection, Termination};
+use crate::resolved_features::terminations::{
+    EndSpec, FaceCondition, SecondDirection, Termination,
+};
 
 /// What the extrudes of a part state with a loss.
 #[derive(Default)]
 pub(super) struct Losses {
-    profiles: Profiles,
+    pub(super) profiles: Profiles,
     /// The extrudes whose depth is their record's only dimension, named
     /// neither `Depth` nor `D1`, with that dimension.
     assumed: Vec<(FeatureId, ParameterId)>,
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
-    through_next: Vec<FeatureId>,
+    /// The extrudes whose depth dimension stores a first-direction travel on
+    /// the side opposite to the one their reversal flag states.
+    travel_flag_differs: Vec<FeatureId>,
     termination_unread: Vec<FeatureId>,
     /// The extrudes whose solid contradicts the reversal their record states.
     contradicted: Vec<String>,
+    /// Extrusions whose stored travel along the normal the solid overrules.
+    overruled: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
     reversal_assumed: Vec<String>,
+    /// The cuts whose side the solid sets against the side their record
+    /// states, with what of the solid shows it and the witness it overrules.
+    entered: Vec<(String, &'static str, &'static str)>,
+    /// The extrudes whose operation rests on a form code that also occurs
+    /// on the other operation.
+    operation_assumed: Vec<FeatureId>,
+    /// The extrudes that start on their profile plane with no start object
+    /// in their lane object.
+    start_assumed: Vec<FeatureId>,
+    /// The `moICE_c` extrudes read as cuts though no token, trailer, or form
+    /// code states their operation.
+    cut_assumed: Vec<FeatureId>,
 }
 
 impl Losses {
@@ -72,11 +91,21 @@ impl Losses {
             &self.offset_sense,
             "face offset as a native option because its sense is not established",
         );
-        note(
-            SldprtLossCode::DesignExtrudeThroughNextUnmapped,
-            &self.through_next,
-            "through-next limit as a native kind because it has no equivalent neutral limit",
-        );
+        if !self.travel_flag_differs.is_empty() {
+            notes.push(
+                SldprtLossCode::DesignExtrudeReversalTravelDiffers.note(format!(
+                    "{} extrudes store a first-direction travel that states the side opposite to \
+                 their reversal flag; the travel outranks the flag and the solid outranks the \
+                 travel: {}",
+                    self.travel_flag_differs.len(),
+                    listed(
+                        self.travel_flag_differs
+                            .iter()
+                            .map(|id| id.as_str().to_owned())
+                    ),
+                )),
+            );
+        }
         if !self.termination_unread.is_empty() {
             notes.push(SldprtLossCode::DesignExtrudeTerminationUnread.note(format!(
                 "{} extrudes have no resolved end condition or terminating operand: {}",
@@ -97,24 +126,54 @@ impl Losses {
         notes.extend(self.contradicted.iter().map(|extrude| {
             SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
                 "Extrusion {extrude} travels along the profile normal, as its solid shows, \
-                 against the reversal flag its record states."
+                 against the reversal its record states, by its flag or its stored travel."
+            ))
+        }));
+        notes.extend(self.overruled.iter().map(|extrude| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrude} travels against the profile normal, as its solid shows, \
+                 though its record states no reversal, by its flag or its stored travel."
+            ))
+        }));
+        notes.extend(self.entered.iter().map(|(cut, shown, witness)| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Cut {cut} travels as {shown} shows, against the side its {witness} states."
             ))
         }));
         if !self.reversal_assumed.is_empty() {
             notes.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
                 "{} extrusion(s) travel against the profile normal on the reversal flag their \
                  records state alone, as the solid neither holds nor contradicts that travel: \
-                 {}. Assumed: the flag gives the side of a one-direction extrusion that adds \
-                 material.",
+                 {}. Assumed: the flag gives the side of the first direction.",
                 self.reversal_assumed.len(),
                 listed(self.reversal_assumed.iter().cloned()),
             )));
         }
-        notes.extend(profile_differs(
-            SldprtLossCode::DesignExtrudeProfileDiffers,
-            "extrudes",
-            &self.profiles.differs,
-        ));
+        if !self.operation_assumed.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeOperationAssumed.note(format!(
+                "{} extrudes subtract on form code 1 of their moICE_c object, which objects \
+                 that add material also store: {}",
+                self.operation_assumed.len(),
+                listed(self.operation_assumed.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
+        if !self.start_assumed.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeStartAssumed.note(format!(
+                "{} extrudes start on their profile plane, which no start object of their \
+                 feature-input object states: {}",
+                self.start_assumed.len(),
+                listed(self.start_assumed.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
+        if !self.cut_assumed.is_empty() {
+            notes.push(SldprtLossCode::FeatureExtrudeCutAssumed.note(format!(
+                "{} moICE_c extrusion(s) write form code 11 in every lane and state their \
+                 Boolean operation by no type token or trailer: {}. Assumed: they subtract, \
+                 as most moICE_c form codes that state an operation do.",
+                self.cut_assumed.len(),
+                listed(self.cut_assumed.iter().map(|id| id.as_str().to_owned())),
+            )));
+        }
         let (empty, unchecked): (Vec<_>, Vec<_>) = self
             .profiles
             .unchecked
@@ -209,6 +268,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         Some(SourceBoolean::Apply(op)) => Some(op),
         _ => None,
     };
+    let stated_by_trailer = explicit.is_some();
     let op = if new_body {
         None
     } else {
@@ -217,6 +277,20 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .or(explicit)
             .or_else(|| context.read.extrusion_operation(record))
     };
+    if lane_op.is_some_and(|lane| op.as_ref() == Some(lane))
+        && objects.assumed_operations.contains(&record.id)
+    {
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.operation_assumed.push(feature);
+    }
+    if !stated_by_trailer && op == Some(BooleanOp::Cut) && objects.form_11_cuts.contains(&record.id)
+    {
+        reader
+            .out
+            .extrudes
+            .cut_assumed
+            .push(reader.feature.id.clone());
+    }
     let sheet = record.input_class.as_deref().map(native_object_class)
         == Some(NativeClassKind::SurfaceExtrusion);
     let mut native_options = NativeOptions::new();
@@ -252,13 +326,49 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let feature = reader.feature.id.clone();
         reader.out.extrudes.draft_sense.push(feature);
     }
-    if spec.is_some_and(|spec| spec.reversed) && !matches!(op, Some(BooleanOp::Join)) {
+    let sketch = reader.profile_sketch();
+    let stored = spec
+        .and_then(|spec| spec.travel)
+        .zip(sketch.as_ref())
+        .and_then(|(travel, sketch)| reader.stored_reversal(sketch, travel));
+    // An extent through all in both directions, or split evenly about the
+    // profile plane, has the same shape on either side.
+    let sided = !matches!(
+        termination,
+        Some(Termination::Symmetric | Termination::ThroughAllBoth)
+    );
+    let cut = !sheet
+        && sided
+        && matches!(op, Some(BooleanOp::Cut))
+        && matches!(&span, Span::Between { .. });
+    // The stored travel of the first direction outranks the reversal flag and
+    // the solid outranks the travel, so a record can state one side through
+    // its travel and the other through its flag. The disagreement is charged
+    // wherever the record states both, as the side that reaches the design is
+    // then another witness's.
+    if let (Some(travel_side), Some(reversed)) = (stored, spec.and_then(|spec| spec.reversed)) {
+        let inward = sketch
+            .as_ref()
+            .and_then(|sketch| context.stored.get(sketch))
+            .is_some_and(|placed| placed.inward);
+        let flag_side = if cut { reversed == inward } else { reversed };
+        if flag_side != travel_side {
+            let feature = reader.feature.id.clone();
+            reader.out.extrudes.travel_flag_differs.push(feature);
+        }
+    }
+    if stored.is_none()
+        && spec.is_some_and(|spec| spec.reversed == Some(true))
+        && !matches!(op, Some(BooleanOp::Join))
+        && sided
+        && !cut
+    {
         reader.unread("the side of a reversed cut");
     }
-    let reversed = spec.is_some_and(|spec| spec.reversed)
-        && matches!(op, Some(BooleanOp::Join))
-        && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
-    let sketch = reader.profile_sketch();
+    let cuts_outside =
+        spec.is_some_and(|spec| spec.outside) && matches!(op, Some(BooleanOp::Cut)) && !sheet;
+    let reversed =
+        spec.is_some_and(|spec| spec.reversed == Some(true)) && matches!(op, Some(BooleanOp::Join));
     let direction = if let Some(value) = record.properties.get("Direction") {
         match parse_vector3(value)
             .filter(|direction| valid_direction(*direction))
@@ -273,18 +383,47 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                 None
             }
         }
+    } else if let Some(against) = cut
+        .then(|| reader.cut_side(sketch.as_ref(), spec, stored, &span))
+        .flatten()
+    {
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: against.then_some(Dimension::Literal(true)),
+        })
+    } else if cut && spec.is_some() {
+        // `cut_side` has charged the unread side.
+        None
+    } else if let Some(stored) = stored.filter(|_| !matches!(op, Some(BooleanOp::Join))) {
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: stored.then_some(Dimension::Literal(true)),
+        })
     } else {
+        // The stored travel of a join is one witness beside the solid and the
+        // reversal flag: it stands in for the flag, and the solid still
+        // contradicts or confirms it.
+        let claim = stored.unwrap_or(reversed);
         let swept = sketch
             .as_ref()
-            .and_then(|sketch| reader.travel(sketch, sheet, reversed, &span));
-        reader.direction(reversed, swept.as_ref())
+            .and_then(|sketch| reader.travel(sketch, sheet, claim, &span));
+        let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
+        reader.direction(claim, stored.is_some(), stated, swept.as_ref())
     };
     let origin = match spec.and_then(|spec| spec.start) {
+        Some(StartCondition::Offset) => {
+            spec.and_then(|spec| reader.start_offset(spec, sketch.as_ref(), direction.as_ref()))
+        }
         Some(StartCondition::Unresolved) => {
             reader.unread("where an extrude starts");
             None
         }
-        Some(StartCondition::ProfilePlane) | None => Some(ExtrudeOrigin::ProfilePlane),
+        Some(StartCondition::ProfilePlane) => Some(ExtrudeOrigin::ProfilePlane),
+        None => {
+            if spec.is_some() {
+                let feature = reader.feature.id.clone();
+                reader.out.extrudes.start_assumed.push(feature);
+            }
+            Some(ExtrudeOrigin::ProfilePlane)
+        }
     };
     let profile = sketch
         .and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles))
@@ -311,7 +450,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         span: Some(span),
         draft: None,
         fit: None,
-        outside: None,
+        outside: cuts_outside.then_some(Dimension::Literal(true)),
         sheet_cut: None,
         output,
         native_options,
@@ -319,25 +458,198 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
+/// The largest departure from `1` of the cosine between a stored travel and
+/// the profile normal, or its negative, where the travel lies on that line.
+const EPS_STORED_TRAVEL_ALIGNMENT: f64 = 1.0e-9;
+
 /// The names of the dimension of the first depth, and of the second.
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
 impl Reader<'_> {
+    /// The plane where an extrude of the profile `sketch` with `direction`
+    /// starts, offset from the profile plane by the dimension that `spec`
+    /// names, on the side of the profile plane that the dimension's span
+    /// takes relative to the travel of the first direction.
+    fn start_offset(
+        &mut self,
+        spec: &EndSpec,
+        sketch: Option<&SketchId>,
+        direction: Option<&ExtrudeDirection>,
+    ) -> Option<ExtrudeOrigin> {
+        let Some(offset) = spec.start_offset.as_ref() else {
+            self.unread("where an extrude starts");
+            return None;
+        };
+        let travel = spec.travel.or_else(|| {
+            sketch
+                .zip(direction)
+                .and_then(|(sketch, direction)| self.first_travel(sketch, direction))
+        });
+        let along = offset.span.zip(travel).and_then(|(span, travel)| {
+            let cosine = span[0] * travel[0] + span[1] * travel[1] + span[2] * travel[2];
+            let length = (span[0] * span[0] + span[1] * span[1] + span[2] * span[2]).sqrt();
+            (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine > 0.0)
+        });
+        let Some(along) = along else {
+            self.unread("the side of the profile plane where an extrude starts");
+            return None;
+        };
+        let Some(distance) = self.named_size(&offset.dimension, &LENGTH, Length::new) else {
+            self.unread("where an extrude starts");
+            return None;
+        };
+        let distance = match distance {
+            distance if along => distance,
+            Dimension::Literal(value) => Dimension::Literal(Length::new(-value.get())?),
+            Dimension::Parameter(parameter) => Dimension::Negated(parameter),
+            Dimension::Negated(parameter) => Dimension::Parameter(parameter),
+        };
+        Some(ExtrudeOrigin::Offset(distance))
+    }
+
+    /// The unit travel of the first direction of an extrude of the profile
+    /// `sketch` with `direction`, in model coordinates.
+    fn first_travel(&self, sketch: &SketchId, direction: &ExtrudeDirection) -> Option<[f64; 3]> {
+        match direction {
+            ExtrudeDirection::ProfileNormal { reversed } => {
+                let sense = match reversed {
+                    None | Some(Dimension::Literal(false)) => 1.0,
+                    Some(Dimension::Literal(true)) => -1.0,
+                    Some(_) => return None,
+                };
+                let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
+                let normal = normal.get();
+                Some([sense * normal.x, sense * normal.y, sense * normal.z])
+            }
+            ExtrudeDirection::Along { direction, .. } => {
+                let direction = cadmpeg_ir::math::Vector3::from(direction.resolved?);
+                Some([direction.x, direction.y, direction.z])
+            }
+        }
+    }
+
+    /// Whether the stored `travel` of the first direction lies against the
+    /// normal of the profile `sketch`, where the travel lies along the
+    /// normal or against it.
+    fn stored_reversal(&self, sketch: &SketchId, travel: [f64; 3]) -> Option<bool> {
+        let (_, normal, _) = self.context.stored.get(sketch)?.frame?;
+        let normal = normal.get();
+        let cosine = normal.x * travel[0] + normal.y * travel[1] + normal.z * travel[2];
+        let length = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();
+        (cosine.abs() >= (1.0 - EPS_STORED_TRAVEL_ALIGNMENT) * length).then_some(cosine < 0.0)
+    }
+
+    /// Whether the cut of the profile `sketch` over `span` travels against
+    /// the profile normal. Four witnesses give the side of a one-direction
+    /// cut, in this order: the stored face around its opening, which it enters
+    /// against that face's outward normal, except where the cut removes the
+    /// outside of its profile; the solid's end caps, which hold or contradict
+    /// the side of the next witness; the travel that its depth dimension
+    /// stores; and its end spec's reversal flag, where flag `0` travels
+    /// against the normal and flag `1` along it, the other way on a sketch
+    /// whose normal points into the face it lies on. A solid that overrules the
+    /// stored travel or the flag is charged. A cut with an end spec and no
+    /// witness leaves its side unread. A two-direction cut has no face around
+    /// its opening; a side that its flag alone gives is charged: as an assumed
+    /// reversal against the normal, or as the unread side of a cut whose flag
+    /// is `1`.
+    fn cut_side(
+        &mut self,
+        sketch: Option<&SketchId>,
+        spec: Option<&EndSpec>,
+        stored: Option<bool>,
+        span: &Span<Length>,
+    ) -> Option<bool> {
+        // The flag states the side against the outward normal of the face
+        // the sketch lies on, which is the opposite of the sketch normal on a
+        // sketch whose record marks its normal as pointing into that face:
+        // flag `0` travels against the sketch normal unless it is inward.
+        let inward = sketch
+            .and_then(|sketch| self.context.stored.get(sketch))
+            .is_some_and(|stored| stored.inward);
+        let flag = spec
+            .and_then(|spec| spec.reversed)
+            .map(|reversed| reversed == inward);
+        let (witness, record) = match (stored, flag) {
+            (Some(stored), _) => ("stored travel", Some(stored)),
+            (None, flag) => ("reversal flag", flag),
+        };
+        let swept =
+            sketch.and_then(|sketch| self.travel(sketch, false, record == Some(true), span));
+        let solid = &self.context.solid;
+        let outside = spec.is_some_and(|spec| spec.outside);
+        let face = swept
+            .as_ref()
+            .filter(|swept| !outside && matches!(swept.reach, Reach::OneSided { .. }))
+            .and_then(|swept| solid.entry(swept));
+        let shown = match face {
+            Some(face) => Some((face, "the stored face around its opening")),
+            None => record.and_then(|record| {
+                let holds = solid.verdict(swept.as_ref()?)?;
+                Some((record == holds, "its end caps"))
+            }),
+        };
+        let Some((side, evidence)) = shown else {
+            let two_directions =
+                matches!(span, Span::Between { start, .. } if !matches!(**start, Limit::AtOrigin));
+            if record.is_none() && spec.is_some() {
+                self.unread("the side of a cut");
+            } else if two_directions && stored.is_none() {
+                if record == Some(true) {
+                    let cut = label(self.feature.name.as_deref(), self.feature.id.as_str());
+                    self.out.extrudes.reversal_assumed.push(cut);
+                } else if spec.is_some_and(|spec| spec.reversed == Some(true)) {
+                    self.unread("the side of a reversed cut");
+                }
+            }
+            return record;
+        };
+        if record != Some(side) {
+            self.inferred("definition.operation.value.direction");
+        }
+        if record.is_some_and(|record| record != side) {
+            let cut = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.entered.push((cut, evidence, witness));
+        }
+        Some(side)
+    }
+
     /// The direction of an extrude whose record states that it is
-    /// `reversed`, as the solid settles it for the extrude `swept`.
-    fn direction(&mut self, reversed: bool, swept: Option<&Swept>) -> Option<ExtrudeDirection> {
+    /// `reversed`, as the solid settles it for the extrude `swept`. `stored`
+    /// says the reversal is the travel its depth dimension stores, which needs
+    /// no assumption where the solid is silent. The end caps of a
+    /// two-direction extrude give its side over its record. `stated` says the
+    /// record states a side, by its flag or its stored travel; a solid that
+    /// overrules it is charged.
+    fn direction(
+        &mut self,
+        reversed: bool,
+        stored: bool,
+        stated: bool,
+        swept: Option<&Swept>,
+    ) -> Option<ExtrudeDirection> {
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
+        let two_sided = swept.is_some_and(|swept| matches!(swept.reach, Reach::TwoSided { .. }));
         if contradicted && !reversed {
-            self.unread("the direction of an extrude that its solid contradicts");
-            return None;
+            if !stored && !two_sided {
+                self.unread("the direction of an extrude that its solid contradicts");
+                return None;
+            }
+            if stated {
+                let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+                self.out.extrudes.overruled.push(extrude);
+            }
+            self.inferred("definition.operation.value.direction");
+            return Some(ExtrudeDirection::ProfileNormal {
+                reversed: Some(Dimension::Literal(true)),
+            });
         }
-        let confirmed = swept.is_some_and(|swept| solid.confirms(swept));
-        if contradicted || confirmed {
+        if contradicted || (two_sided && verdict == Some(true)) {
             self.inferred("definition.operation.value.direction");
         }
-        if reversed && verdict.is_none() && !confirmed {
+        if reversed && !stored && verdict.is_none() {
             let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             self.out.extrudes.reversal_assumed.push(extrude);
         } else if reversed && contradicted {
@@ -345,8 +657,7 @@ impl Reader<'_> {
             self.out.extrudes.contradicted.push(extrude);
         }
         Some(ExtrudeDirection::ProfileNormal {
-            reversed: ((reversed && !contradicted) || confirmed)
-                .then_some(Dimension::Literal(true)),
+            reversed: (reversed && !contradicted).then_some(Dimension::Literal(true)),
         })
     }
 
@@ -362,7 +673,10 @@ impl Reader<'_> {
         let context = self.context;
         let objects = &context.read.objects;
         let spec = objects.end_specs.get(&self.record.id);
-        let unplaced = spec.and_then(|spec| spec.start) == Some(StartCondition::Unresolved);
+        let unplaced = matches!(
+            spec.and_then(|spec| spec.start),
+            Some(StartCondition::Offset | StartCondition::Unresolved)
+        );
         if unplaced || suppressed(self.feature) {
             return None;
         }
@@ -399,11 +713,11 @@ impl Reader<'_> {
                 reversed,
                 depth: depth(end, first),
             },
-            (start, end) if spec.is_some_and(|spec| spec.reversed) => Reach::TwoSided {
+            (start, end) => Reach::TwoSided {
+                reversed,
                 first: depth(end, first)?,
                 second: depth(start, second)?,
             },
-            _ => return None,
         };
         let stored = context.stored.get(sketch)?;
         let frame = stored.frame?;
@@ -470,6 +784,7 @@ impl Reader<'_> {
                 return Span::Symmetric {
                     amount,
                     measure: Some(SymmetricMeasure::Total),
+                    limit: None,
                 };
             }
             Some(Termination::ThroughAllBoth) => {
@@ -504,13 +819,8 @@ impl Reader<'_> {
                 .or_else(|| self.lane_depth(0, *depth_m))
                 .map(Limit::Amount),
             Some(Termination::ThroughAll) => Some(Limit::ThroughAll),
-            Some(Termination::ThroughNext) => {
-                self.out.extrudes.through_next.push(self.feature.id.clone());
-                Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-                    "sldprt:ThroughNext"
-                )))
-            }
-            Some(Termination::ToVertex { reference }) => self.vertex(reference),
+            Some(Termination::ThroughNext) => Some(Limit::Next),
+            Some(Termination::ToVertex { reference, point }) => self.vertex(reference, *point),
             Some(Termination::Face {
                 condition,
                 reference,
@@ -565,6 +875,7 @@ impl Reader<'_> {
             return Span::Symmetric {
                 amount,
                 measure: Some(SymmetricMeasure::Total),
+                limit: None,
             };
         }
         if condition == "ThroughAllBoth" {
@@ -580,18 +891,13 @@ impl Reader<'_> {
                 .map(Limit::Amount),
             "TwoSided" => self.depth(0).map(Limit::Amount),
             "ThroughAll" => Some(Limit::ThroughAll),
-            "ThroughNext" => {
-                self.out.extrudes.through_next.push(self.feature.id.clone());
-                Some(Limit::Native(cadmpeg_core::nonblank_literal!(
-                    "sldprt:ThroughNext"
-                )))
-            }
+            "ThroughNext" => Some(Limit::Next),
             "ToVertex" => self
                 .record
                 .properties
                 .get("Vertex")
                 .cloned()
-                .and_then(|reference| self.vertex(&reference)),
+                .and_then(|reference| self.vertex(&reference, None)),
             "ToFace" | "OffsetFromFace" => {
                 if condition == "OffsetFromFace" {
                     if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
@@ -692,10 +998,15 @@ impl Reader<'_> {
         self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
     }
 
-    /// The vertex whose reference in the lanes is `reference`.
-    fn vertex(&mut self, reference: &str) -> Option<Limit<Length>> {
+    /// The vertex whose reference in the lanes is `reference`, at `point_m`
+    /// in metres where the reference stores its position.
+    fn vertex(&mut self, reference: &str, point_m: Option<[f64; 3]>) -> Option<Limit<Length>> {
         let picks = named(std::iter::once(text(reference, None)))?;
-        Some(Limit::ToPoint(coincident(self.selection(picks))))
+        let mut vertex = coincident(self.selection(picks));
+        vertex.resolved = point_m.and_then(|[x, y, z]| {
+            FinitePoint3::new(Point3::new(x * 1000.0, y * 1000.0, z * 1000.0))
+        });
+        Some(Limit::ToPoint(vertex))
     }
 
     /// The face that the surface selection `selection` holds, whose reference

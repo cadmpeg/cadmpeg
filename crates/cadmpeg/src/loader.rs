@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{anyhow, Context};
 use cadmpeg_core::decode::{ContentScope, DecodeArena, DecodeContext, View};
-use cadmpeg_ir::codec::{Confidence, DecodeOptions};
+use cadmpeg_ir::codec::{Confidence, ContentDigest, DecodeOptions, FormatId};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::{CadIr, DecodeSidecar, ReadFailure, ReadOptions};
 
@@ -28,6 +28,18 @@ pub(crate) fn detection_failure(error: &ResolveSourceError) -> anyhow::Error {
     anyhow!("{error}; pass --input-format")
 }
 
+/// The ids of the formats this build reads, comma-separated, for a refusal
+/// that names no recognized format. `with_cadir` keeps the CADIR document
+/// format in the list.
+pub(crate) fn supported_formats(catalog: &InputCatalog, with_cadir: bool) -> String {
+    cadmpeg_registry::format_rows(catalog)
+        .iter()
+        .map(|row| row.id.as_str())
+        .filter(|id| with_cadir || *id != "cadir")
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Load CADIR from a native CAD file or CADIR JSON.
 ///
 /// A native decode failure is classified into an [`ApplicationError`] here,
@@ -47,19 +59,34 @@ pub(crate) fn load_artifact(
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
 ) -> Result<LoadedDocument, ApplicationError> {
-    load_artifact_spooled(catalog, path, options, forced, None)
+    load_artifact_spooled(catalog, path, options, forced, None, DigestReaders::Any)
+}
+
+/// Which native decodes of a load record the content digest of their
+/// document (§3.1, Rule B).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DigestReaders {
+    /// Every decode: a reader of the digest can follow the load.
+    Any,
+    /// No reader of the document content digest follows the load.
+    None,
+    /// Only a decode by the codec of this format, whose writer compares the
+    /// document with the digest. No other reader follows the load.
+    Writer(FormatId),
 }
 
 /// [`load_artifact`], with a native decode that leaves the canonical JSON of
-/// the document in `spool` ([`LoadedDocument::rendering`]).
+/// the document in `spool` ([`LoadedDocument::rendering`]) and records the
+/// content digest for `readers`.
 pub(crate) fn load_artifact_spooled(
     catalog: &InputCatalog,
     path: &Path,
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
     spool: Option<&PayloadSpool>,
+    readers: DigestReaders,
 ) -> Result<LoadedDocument, ApplicationError> {
-    let document = load(catalog, path, options, forced, spool)?;
+    let document = load(catalog, path, options, forced, spool, readers)?;
     print_load_notice(path, &document);
     Ok(document)
 }
@@ -70,7 +97,11 @@ fn print_load_notice(path: &Path, document: &LoadedDocument) {
         .iter()
         .flat_map(|report| &report.losses)
     {
-        eprintln!("warning: {}: {}", entry.code, entry.message);
+        eprintln!(
+            "warning: {}: {}",
+            cadmpeg_ir::report::strictness::code_name(&entry.code),
+            entry.message
+        );
     }
     if let Some(note) = scope_note(document.ir.scope()) {
         eprintln!("note: {}: {note}", path.display());
@@ -116,30 +147,44 @@ fn load(
     options: &DecodeOptions,
     forced: Option<ForcedInput>,
     spool: Option<&PayloadSpool>,
+    readers: DigestReaders,
 ) -> Result<LoadedDocument, ApplicationError> {
     let companions = companions::Directory::beside(path);
     let arena = DecodeArena::new();
     let ctx =
-        DecodeContext::new(&arena, &options.policy, options.depth).with_companions(&companions);
+        DecodeContext::new(&arena, &options.policy, options.demand).with_companions(&companions);
     let ctx = match spool {
         Some(spool) => ctx.with_spool(spool),
         None => ctx,
     };
     let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let mut prefix =
-        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)?;
+        cadmpeg_container::compound::read_detection_prefix(&ctx, &mut file, DETECTION_PREFIX_LEN)
+            .map_err(|error| artifact_store::read_error(path, error))?;
     let resolved = catalog
         .resolve_seekable_source(&ctx, View::over_retained(&prefix), &mut file, forced)
         .map_err(|error| match error {
-            ResolveSourceError::Codec(error) => ApplicationError::from(error),
+            ResolveSourceError::Codec(error) => {
+                ApplicationError::from(artifact_store::read_error(path, error))
+            }
             error => ApplicationError::from(detection_failure(&error)),
         })?;
     match resolved {
         ResolvedSource::Native { codec, selection } => {
             let format_id = codec.id();
-            ctx.complete_input(&mut file, &mut prefix)?;
-            let result =
-                codec.decode_with_context(&ctx, View::over_retained(&prefix), &options.strictness);
+            ctx.complete_input(&mut file, &mut prefix)
+                .map_err(|error| artifact_store::read_error(path, error))?;
+            let digest = match readers {
+                DigestReaders::None => ContentDigest::Omit,
+                DigestReaders::Writer(writer) if writer != format_id => ContentDigest::Omit,
+                DigestReaders::Any | DigestReaders::Writer(_) => ContentDigest::Record,
+            };
+            let result = codec.decode_with_context(
+                &ctx,
+                View::over_retained(&prefix),
+                &options.strictness,
+                digest,
+            );
             ctx.finish_session()?;
             let result = result.map_err(|failure| {
                 ApplicationError::from_decode_failure(path, format_id, failure)
@@ -153,15 +198,18 @@ fn load(
         ResolvedSource::Cadir => {}
         ResolvedSource::Unrecognized => {
             return Err(anyhow!(
-                "unrecognized format for {}; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, ASM sat/smt/smb/sab, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT/AD_ASM, OpenUSD usda/usdc/usd/usdz, .cadir.json; use --input-format to override detection",
-                path.display()
+                "unrecognized format for {}; supported formats: {}; `cadmpeg formats` lists \
+                 their extensions; use --input-format to override detection",
+                path.display(),
+                supported_formats(catalog, true)
             )
             .into());
         }
     }
 
     let max_bytes = options.policy.limits.max_input_bytes;
-    ctx.complete_input(&mut file, &mut prefix)?;
+    ctx.complete_input(&mut file, &mut prefix)
+        .map_err(|error| artifact_store::read_error(path, error))?;
     ctx.finish_session()?;
     // The decode's strictness judges the report of this CADIR read. A restored
     // sidecar's report describes an earlier decode and never decides (CADIR v11
@@ -246,6 +294,47 @@ mod tests {
     use cadmpeg_ir::CadIr;
     use cadmpeg_ir::{report::decode::DecodeReport, DecodeSidecar, SourceFidelity};
     use cadmpeg_registry::{ForcedInput, InputCatalog};
+
+    #[cfg(feature = "iges")]
+    #[test]
+    fn a_check_load_omits_the_content_digest_without_changing_findings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("part.igs");
+        std::fs::write(
+            &path,
+            include_bytes!("../tests/fixtures/measure/measure_implicit_outer_plane.igs"),
+        )
+        .unwrap();
+        let catalog = InputCatalog::with_builtins();
+        let options = DecodeOptions::default();
+        let recorded = load_artifact(&catalog, &path, &options, None).unwrap();
+        let omitted = super::load_artifact_spooled(
+            &catalog,
+            &path,
+            &options,
+            None,
+            None,
+            super::DigestReaders::None,
+        )
+        .unwrap();
+        assert_eq!(recorded.ir, omitted.ir);
+        assert_eq!(recorded.decode_report(), omitted.decode_report());
+        let mut recorded_fidelity = recorded.fidelity().unwrap().clone();
+        assert!(recorded_fidelity.content_digest.take().is_some());
+        assert_eq!(omitted.fidelity(), Some(&recorded_fidelity));
+
+        let findings = |document| {
+            crate::application::validators::validate_loaded(
+                &catalog,
+                document,
+                &options.policy,
+                cadmpeg_measure::WorkProfile::Desktop,
+                cadmpeg_registry::GeometryFindings::All,
+            )
+            .unwrap()
+        };
+        assert_eq!(findings(&recorded), findings(&omitted));
+    }
 
     #[test]
     fn every_sub_full_scope_is_noted() {

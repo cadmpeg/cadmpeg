@@ -463,6 +463,39 @@ fn a_region_with_a_faceless_shell_beside_a_stated_one_leaves_them_unclassified()
     assert_eq!(marked, ["sldprt:brep:shell#6"]);
 }
 
+#[test]
+fn unproved_shell_roles_emit_a_named_loss_and_preserve_both_shells() {
+    let mut nodes = loopless_nodes(53);
+    second_shell(&mut nodes, 53);
+    let (payload, _) = sequence_of(&nodes);
+    let mut file = outer_header();
+    file.extend_from_slice(&make_block(0x20, "Contents/Config-0-Partition", &payload));
+    let result = SldprtCodec
+        .decode(&mut Cursor::new(file), &DecodeOptions::default())
+        .unwrap();
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.bodies.len(), 1);
+    assert_eq!(geometry.faces.len(), 2);
+    assert_eq!(geometry.shells.len(), 2);
+    let [region] = geometry.regions.as_slice() else {
+        panic!("one region");
+    };
+    let Some(RegionUnstated::Unclassified { shells }) = &region.unstated else {
+        panic!("unclassified shells");
+    };
+    assert_eq!(ids(shells), ["sldprt:brep:shell#4", "sldprt:brep:shell#6"]);
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "topology.shell-role-unstated")
+        .collect();
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0]
+        .message
+        .contains("Stored face chains prove no shell role."));
+}
+
 /// A derived hierarchy whose BODY record no region names states the kind of
 /// its faces and says that no body record names a region.
 #[test]

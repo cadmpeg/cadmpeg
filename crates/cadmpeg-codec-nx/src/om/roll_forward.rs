@@ -219,7 +219,7 @@ pub(super) fn operation_state_group_at(
 /// A nonempty contiguous group sequence with its exact boundary suffix.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OperationStateGroupTable {
-    groups: super::nonempty::NonEmpty<OperationStateGroup>,
+    groups: cadmpeg_core::nonempty::NonEmpty<OperationStateGroup>,
     footer: GroupTableFooter,
 }
 
@@ -252,7 +252,7 @@ impl GroupTableFooter {
 impl OperationStateGroupTable {
     pub(super) fn new(groups: Vec<OperationStateGroup>, trailing_bytes: &[u8]) -> Option<Self> {
         let footer = GroupTableFooter::try_from(trailing_bytes).ok()?;
-        let groups = super::nonempty::NonEmpty::from_admitted_vec(groups)?;
+        let groups = cadmpeg_core::nonempty::NonEmpty::from_admitted_vec(groups)?;
         let mut end = groups.first().offset();
         for group in groups.iter() {
             if group.offset() != end {
@@ -275,10 +275,10 @@ impl OperationStateGroupTable {
     pub(super) fn trailing_bytes(&self) -> &'static [u8] {
         self.footer.bytes()
     }
-    pub(super) fn groups(&self) -> &super::nonempty::NonEmpty<OperationStateGroup> {
+    pub(super) fn groups(&self) -> &cadmpeg_core::nonempty::NonEmpty<OperationStateGroup> {
         &self.groups
     }
-    pub(crate) fn into_groups(self) -> super::nonempty::NonEmpty<OperationStateGroup> {
+    pub(crate) fn into_groups(self) -> cadmpeg_core::nonempty::NonEmpty<OperationStateGroup> {
         self.groups
     }
 }
