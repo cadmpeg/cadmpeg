@@ -1782,7 +1782,7 @@ fn opennurbs_object_walk_and_transfer_floor() {
             60 => RhinoArchiveVersion::V6,
             70 => RhinoArchiveVersion::V7,
             80 => RhinoArchiveVersion::V8,
-            _ => unreachable!("supported writer version table"),
+            _ => panic!("supported writer version table"),
         };
         let mut point_ir = cadmpeg_ir::CadIr::empty();
         point_ir

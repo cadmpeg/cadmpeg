@@ -36,6 +36,7 @@ fn sweep_path_binds_a_complete_ordered_multi_member_curve_selection() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];

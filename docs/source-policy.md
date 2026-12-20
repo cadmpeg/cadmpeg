@@ -21,7 +21,7 @@ Run [`scripts/check-source-policy.py`](../scripts/check-source-policy.py) to che
 | `measurement_dependency`, `measurement_use` | Measurement isolation | Production dependencies on `cadmpeg-measure` are permitted only in `cadmpeg`, `cadmpeg-registry`, and `cadmpeg-codec-f3d` (where `cadmpeg_measure` may appear only under `crates/cadmpeg-codec-f3d/src/writer/`); other crates may list it under `[dev-dependencies]` only. |
 | `codec_dependency` | Codec isolation | No format codec may list another format codec in `[dependencies]`, `[build-dependencies]`, or any `[target.*]` dependency table (shared behavior belongs in a shared crate). The rule follows `package` renames and excludes `[dev-dependencies]`. |
 | `authoring_path` | Authoring paths | Checked-in `.rs`, `.json`, `.md`, `.toml`, `.txt`, `.py`, `.sh`, `.command`, `.log`, and `.exit` files under `crates/` and `docs/` must not contain absolute authoring-machine paths. |
-| `json_second_deserializer`, `json_second_serializer` | Canonical JSON APIs | Typed JSON reads must use `serde_json::from_str` or `cadmpeg_core::serde_erase::json::{from_value, from_slice}` (`serde_json::from_value`, `from_slice`, and `Deserializer::from_slice` are rejected outside `JSON_READ_EXEMPT_FILES`). JSON writes must use `cadmpeg_core::json!` and `cadmpeg_core::serde_erase::json::to_value` (`serde_json::json!` and `to_value` are rejected outside `cadmpeg-derive`). |
+| `json_second_deserializer`, `json_second_serializer` | Canonical JSON APIs | Typed JSON reads must use `serde_json::from_str` or `cadmpeg_core::serde_erase::json::{from_value, from_slice}` (`serde_json::from_value`, `from_slice`, `value::{from_value, from_slice}`, and `Deserializer::from_slice` are rejected outside `JSON_READ_EXEMPT_FILES`). JSON writes must use `cadmpeg_core::json!` (enforced by Clippy `disallowed_macros`) and `cadmpeg_core::serde_erase::json::to_value` (`serde_json::to_value`, `value::to_value`, and `value::{to_value}` are rejected outside `cadmpeg-derive`). |
 | — (convention) | Python test discovery | `scripts/test_*.py` files must not define test classes or `test_` functions at or below `if __name__ == "__main__":`. |
 
 ## Numeric casts and arithmetic
@@ -29,6 +29,7 @@ Run [`scripts/check-source-policy.py`](../scripts/check-source-policy.py) to che
 | Rule ID / Enforcer | Topic | Requirement |
 | --- | --- | --- |
 | Workspace Clippy lints | Numeric casts | `as_conversions`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`, `cast_precision_loss`, and `cast_lossless` are denied. Raw casts are confined to [`crates/cadmpeg-core/src/convert.rs`](../crates/cadmpeg-core/src/convert.rs); all other code uses those helpers, `From`, or `TryFrom`. |
+| Workspace Clippy lints | Panics and disallowed macros | `panic`, `unreachable`, and `disallowed_macros` (`serde_json::json!`) are warned (and promoted to errors). `allow-panic-in-tests` permits `panic!` in tests; `cadmpeg-test-support` allows `clippy::panic` at its crate root. |
 | `saturating_arithmetic` | Saturating calls | Production `saturating_*` calls are rejected; use checked arithmetic with an explicit malformed, resource, or typed error on overflow. |
 | `integer_clamp` | Integer clamping | Integer `MAX` and `MIN` fallbacks in `unwrap_or`, `unwrap_or_else`, `map_or`, and `map_or_else` are rejected; use `From`, `TryFrom`, or `Option`. |
 | `wrapping_arithmetic`, `wrapping_exception` | Modular arithmetic | Production `wrapping_*` calls require a standalone `// wrapping-exception: <reason>` comment on the immediately preceding line documenting the format's modular arithmetic. Stale or multi-call markers fail. |
@@ -39,7 +40,8 @@ Run [`scripts/check-source-policy.py`](../scripts/check-source-policy.py) to che
 
 - `cfg_attr(test, ...)` and flat `all(..., test, ...)` test-only suppressions;
 - the single module-level expectation in [`crates/cadmpeg-core/src/convert.rs`](../crates/cadmpeg-core/src/convert.rs);
-- `expect_used` and `unwrap_used` at the root of `cadmpeg-test-support`;
+- the single `#[expect(clippy::disallowed_macros, reason = "...")]` on `json_value_from_erased` in [`crates/cadmpeg-core/src/serde_erase.rs`](../crates/cadmpeg-core/src/serde_erase.rs);
+- `expect_used`, `unwrap_used`, and `panic` at the root of `cadmpeg-test-support`;
 - one module-level `expect(dead_code)` per generated dialect-ID module.
 
 ## Portable elementary functions

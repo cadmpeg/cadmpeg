@@ -7,6 +7,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
+use cadmpeg_ir::topology::Color;
 
 use super::AppearanceDefinition;
 use crate::brep::attrib::NativeIdentity;
@@ -15,9 +16,14 @@ use crate::container::{ContainerScan, Section};
 use crate::design_read::configurations::Configuration;
 use crate::design_read::DesignRead;
 use crate::layout::{
-    visual_component_body_prefix as body_prefix, visual_states_feature_appearance_prefix as record,
+    identity_hop_body as hop, visual_component_body_prefix as body_prefix,
+    visual_states_feature_appearance_prefix as record,
 };
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::resolved_features::hops;
+
+/// The most own words an identity class writes (`sldprt.md` §2.3).
+const IDENTITY_OWN_WORDS: usize = 3;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Inputs<'a> {
@@ -42,6 +48,7 @@ pub(crate) struct Plan {
     pub(crate) feature_sources: BTreeSet<FeatureSourceId>,
     pub(crate) unresolved: usize,
     pub(crate) unresolved_details: Vec<super::UnresolvedAppearanceBinding>,
+    pub(crate) assumed: Vec<super::AssumedFaceTarget>,
 }
 
 fn merge(choices: &mut BTreeMap<FaceId, Choice>, face: FaceId, incoming: Choice) {
@@ -88,6 +95,31 @@ fn framed_string(
     }
 }
 
+/// The configuration whose exact name prefixes `key`, where that name is the
+/// only one that does.
+fn named_configuration<'a>(
+    configurations: &'a [Configuration],
+    key: &str,
+) -> Option<&'a Configuration> {
+    let matches: Vec<_> = configurations
+        .iter()
+        .filter(|configuration| {
+            configuration.name.as_deref().is_some_and(|name| {
+                [format!("{name}_"), format!("<{name}>_")]
+                    .iter()
+                    .any(|prefix| {
+                        key.strip_prefix(prefix)
+                            .is_some_and(|display| !display.is_empty())
+                    })
+            })
+        })
+        .collect();
+    match matches.as_slice() {
+        [configuration] => Some(*configuration),
+        _ => None,
+    }
+}
+
 fn selected_bodies(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -111,31 +143,19 @@ fn selected_bodies(
             }
         }
     }
-    let [key] = keys.as_slice() else {
-        return Ok(None);
-    };
-    if !key
-        .split_once('_')
-        .is_some_and(|(configuration, display)| !configuration.is_empty() && !display.is_empty())
-    {
-        return Ok(None);
+    let mut selected: Option<&Configuration> = None;
+    for key in &keys {
+        let Some(configuration) = named_configuration(configurations, key) else {
+            continue;
+        };
+        match selected {
+            Some(previous) if previous.ordinal != configuration.ordinal => return Ok(None),
+            Some(_) => {}
+            None => selected = Some(configuration),
+        }
     }
-    let matches: Vec<_> = configurations
-        .iter()
-        .filter(|configuration| {
-            configuration.name.as_deref().is_some_and(|name| {
-                [format!("{name}_"), format!("<{name}>_")]
-                    .iter()
-                    .any(|prefix| {
-                        key.strip_prefix(prefix)
-                            .is_some_and(|display| !display.is_empty())
-                    })
-            })
-        })
-        .collect();
-    let configuration = match matches.as_slice() {
-        [configuration] => *configuration,
-        _ => return Ok(None),
+    let Some(configuration) = selected else {
+        return Ok(None);
     };
     if !configuration.active {
         return Ok(None);
@@ -200,6 +220,200 @@ fn record_definition(
         source_name: section.source_stream().clone(),
         record_offset: at,
     })
+}
+
+/// The head of an identity object: the producer and the timestamp it names.
+fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
+    if View::u16_le_at(bytes, head + hop::ZERO)? != hop::ZERO_VALUE {
+        return None;
+    }
+    let tag = View::u16_le_at(bytes, head + hop::RECORD_TAG)?;
+    let document = View::u16_le_at(bytes, head + hop::DOCUMENT)?;
+    if tag & 0x8000 == 0 || document & 0x8000 != 0 || document == 0 {
+        return None;
+    }
+    let producer = View::u32_le_at(bytes, head + hop::PRODUCER)
+        .filter(|value| *value != 0 && *value != u32::MAX)?;
+    let timestamp = View::u32_le_at(bytes, head + hop::TIMESTAMP)
+        .filter(|value| *value != 0 && *value != u32::MAX)?;
+    Some((producer, timestamp))
+}
+
+/// The identity object that ends at `at`, and the class that opens it where a
+/// declaration does.
+fn abutting_identity<'a>(
+    bytes: &[u8],
+    at: usize,
+    declared: &BTreeMap<usize, &'a str>,
+) -> Option<(usize, Option<&'a str>)> {
+    let mut unclassified = None;
+    for words in 0..=IDENTITY_OWN_WORDS {
+        let Some(head) = at.checked_sub(hop::LEN + 4 * words) else {
+            continue;
+        };
+        if identity_head(bytes, head).is_none() {
+            continue;
+        }
+        if let Some(&name) = declared.get(&head) {
+            return Some((head, Some(name)));
+        }
+        unclassified.get_or_insert(head);
+    }
+    unclassified.map(|head| (head, None))
+}
+
+/// The faces whose `FACE_ID_2001` list starts with `list`. A list that carries
+/// further path fields still carries the words before them.
+fn faces_with_list(faces: &[NativeIdentity<FaceId>], list: &[u32]) -> BTreeSet<FaceId> {
+    faces
+        .iter()
+        .filter(|identity| {
+            identity.values.len() >= list.len() && identity.values[..list.len()] == *list
+        })
+        .map(|identity| identity.target.clone())
+        .collect()
+}
+
+/// The faces whose `FACE_ID_2001` list carries `producer`, `timestamp` and the
+/// own words the identity object writes, whatever class that is.
+///
+/// A list that carries further path fields still carries the own words before
+/// them (`sldprt.md` §8).
+fn faces_with_words(
+    faces: &[NativeIdentity<FaceId>],
+    producer: u32,
+    timestamp: u32,
+    own: &[u8],
+) -> BTreeSet<FaceId> {
+    let words = own.len() / 4;
+    faces
+        .iter()
+        .filter(|identity| {
+            let values = identity.values.as_slice();
+            values.len() > 4
+                && values.len() - 4 >= words
+                && values.get(1) == Some(&producer)
+                && values.get(2) == Some(&timestamp)
+                && (0..words)
+                    .all(|field| View::u32_le_at(own, 4 * field) == Some(values[4 + field]))
+        })
+        .map(|identity| identity.target.clone())
+        .collect()
+}
+
+/// The words of an identity object's own-word run, longest first, at least one
+/// word. The object can end up to two words before the record it targets
+/// (`sldprt.md` §8). A run that compares no word names a face on the producer
+/// and the timestamp alone, which the record does not state.
+fn own_word_runs(own: &[u8]) -> impl Iterator<Item = &[u8]> {
+    (1..=own.len() / 4)
+        .rev()
+        .map(move |words| &own[..4 * words])
+}
+
+/// What a face-scope appearance record names.
+enum FaceScope {
+    /// The one face its identity object names, the identity it carries, and
+    /// whether the colour stored on that face confirms the join.
+    Face {
+        face: FaceId,
+        identity: String,
+        confirmed: bool,
+    },
+    /// The identity it carries or the reason no face follows from it.
+    Unresolved(String, &'static str),
+}
+
+/// The face a face-scope appearance record at `at` of `colour` names among
+/// `faces`, and whether that face stores `colour`.
+fn appearance_face(
+    bytes: &[u8],
+    at: usize,
+    declared: &BTreeMap<usize, &str>,
+    inputs: &Inputs<'_>,
+    colour: Color,
+) -> FaceScope {
+    let Some((head, class)) = abutting_identity(bytes, at, declared) else {
+        return FaceScope::Unresolved(String::new(), "the record carries no identity object");
+    };
+    let Some((producer, timestamp)) = identity_head(bytes, head) else {
+        return FaceScope::Unresolved(String::new(), "the identity object has no head");
+    };
+    let identity = format!("{producer}:{timestamp}");
+    let Some(own) = bytes.get(head + hop::LEN..at) else {
+        return FaceScope::Unresolved(identity, "the identity object runs past the record");
+    };
+    let named = match class {
+        Some(name) => {
+            let Some(run) = hops::own_words(name).and_then(|words| own.get(..4 * words)) else {
+                return FaceScope::Unresolved(
+                    identity,
+                    "the class of the identity object writes other own words",
+                );
+            };
+            match hops::face_id_list(name, producer, timestamp, run) {
+                Some(list) => faces_with_list(inputs.faces, &list),
+                None => {
+                    return FaceScope::Unresolved(
+                        identity,
+                        "the class of the identity object writes other own words",
+                    );
+                }
+            }
+        }
+        None => own_word_runs(own)
+            .find_map(|run| {
+                let faces = faces_with_words(inputs.faces, producer, timestamp, run);
+                (faces.len() == 1).then_some(faces)
+            })
+            .unwrap_or_default(),
+    };
+    let mut named = named.into_iter();
+    let (Some(face), None) = (named.next(), named.next()) else {
+        return FaceScope::Unresolved(identity, "the identity object names no single current face");
+    };
+    match inputs
+        .geometry
+        .faces
+        .iter()
+        .find(|row| row.id == face)
+        .and_then(|row| row.color)
+    {
+        None => FaceScope::Face {
+            face,
+            identity,
+            confirmed: false,
+        },
+        Some(stored) if stored == colour => FaceScope::Face {
+            face,
+            identity,
+            confirmed: true,
+        },
+        Some(_) => FaceScope::Unresolved(
+            identity,
+            "the appearance colour differs from the colour stored on the face it names",
+        ),
+    }
+}
+
+/// Count a face-scope instance that names no face, and keep its record.
+fn unresolved_face_scope(
+    plan: &mut Plan,
+    owner_class: &str,
+    at: usize,
+    packed_hex: String,
+    (identity, reason): (String, &'static str),
+) {
+    plan.unresolved += 1;
+    plan.unresolved_details
+        .push(super::UnresolvedAppearanceBinding {
+            owner_class: owner_class.to_owned(),
+            identity,
+            appearance_index: 0,
+            reason: reason.to_owned(),
+            source_offset: at,
+            packed_hex: Some(packed_hex),
+        });
 }
 
 #[derive(Clone)]
@@ -345,6 +559,10 @@ pub(crate) fn resolve(
             continue;
         };
         let scope = faces_of_bodies(inputs.geometry, &bodies);
+        let declared: BTreeMap<usize, &str> = classes
+            .iter()
+            .map(|class| (class.content.start(), class.name.as_str()))
+            .collect();
         for (index, class) in classes.iter().enumerate() {
             if class.name == "moVisualProperties_c" {
                 let previous: Vec<_> = classes[..index]
@@ -413,6 +631,71 @@ pub(crate) fn resolve(
                 let Some(definition) = record_definition(section, bytes, at) else {
                     continue;
                 };
+                if rank == 4 {
+                    let resolved = match appearance_face(
+                        bytes,
+                        at,
+                        &declared,
+                        &inputs,
+                        definition.color,
+                    ) {
+                        FaceScope::Face {
+                            face,
+                            identity,
+                            confirmed,
+                        } if scope.contains(&face) => {
+                            if !confirmed {
+                                plan.assumed.push(super::AssumedFaceTarget {
+                                    owner_class: class.name.clone(),
+                                    identity,
+                                    source_offset: at,
+                                    packed_hex: definition.packed_hex.clone(),
+                                });
+                            }
+                            merge(
+                                &mut plan.faces,
+                                face.clone(),
+                                Choice {
+                                    rank: 4,
+                                    ordinal: section.ordinal(),
+                                    definition: Some(definition),
+                                },
+                            );
+                            Some(face)
+                        }
+                        FaceScope::Face { face, .. } => {
+                            unresolved_face_scope(&mut plan, &class.name, at, definition.packed_hex,
+                                (face.as_str().to_owned(),
+                                 "the face it names lies outside the active configuration's geometry"));
+                            None
+                        }
+                        FaceScope::Unresolved(identity, reason) => {
+                            unresolved_face_scope(
+                                &mut plan,
+                                &class.name,
+                                at,
+                                definition.packed_hex,
+                                (identity, reason),
+                            );
+                            None
+                        }
+                    };
+                    for target in &scope {
+                        if resolved.as_ref() == Some(target) {
+                            continue;
+                        }
+                        merge(
+                            &mut plan.faces,
+                            target.clone(),
+                            Choice {
+                                rank: 4,
+                                ordinal: section.ordinal(),
+                                definition: None,
+                            },
+                        );
+                    }
+                    continue;
+                }
                 let targets = match rank {
                     1 => Some(scope.clone()),
                     2 => body_identity(&bytes[class.content.start()..class.content.end()])

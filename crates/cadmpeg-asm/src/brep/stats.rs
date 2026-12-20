@@ -7,6 +7,16 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// Loss kind for an omitted tolerant-coedge use curve with decreasing endpoints.
 pub(crate) const INVALID_USE_CURVE_INTERVAL: &str = "tcoedge-use-curve-invalid-interval";
 
+/// Loss kind for a tolerant coedge of save format 213 or 215, whose extension layout
+/// is unsettled: the decoder reads no extension field and keeps the parameter
+/// interval.
+pub(crate) const TCOEDGE_EXTENSION_UNSETTLED: &str = "tcoedge-extension-unsettled";
+
+/// Loss kind for a tolerant coedge whose extension fields are not read because
+/// its save format states no settled layout or the stored fields do not match
+/// it: the decoder keeps the parameter interval and reports the tail.
+pub(crate) const TCOEDGE_EXTENSION_TAIL_UNREAD: &str = "tcoedge-extension-tail-unread";
+
 /// Counts used to construct the B-rep loss report.
 #[derive(Default, Clone)]
 pub struct Stats {
@@ -66,6 +76,25 @@ impl Stats {
     pub fn invalid_use_curve_intervals(&self) -> usize {
         self.other_record_kinds
             .get(INVALID_USE_CURVE_INTERVAL)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Tolerant coedges whose save format states no settled extension layout.
+    #[must_use]
+    pub fn tcoedge_extensions_unsettled(&self) -> usize {
+        self.other_record_kinds
+            .get(TCOEDGE_EXTENSION_UNSETTLED)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Tolerant coedges whose extension fields are not read against the
+    /// settled layout of their save format.
+    #[must_use]
+    pub fn tcoedge_extension_tails_unread(&self) -> usize {
+        self.other_record_kinds
+            .get(TCOEDGE_EXTENSION_TAIL_UNREAD)
             .copied()
             .unwrap_or(0)
     }

@@ -99,8 +99,8 @@ fn arc_envelope(listed: bool, radius: f64) -> Vec<u8> {
 fn unlisted_and_inconsistent_arcs_retain_their_records_with_a_pinned_graph_loss() {
     for (listed, radius, sketches, entities, arcs, retained) in [
         (true, 1.0, 1, 4, 1, None),
-        (false, 1.0, 1, 3, 0, Some((0, 1))),
-        (true, 2.0, 1, 0, 0, Some((1, 4))),
+        (false, 1.0, 1, 3, 0, None),
+        (true, 2.0, 1, 3, 0, Some((1, 4))),
     ] {
         let bytes = arc_envelope(listed, radius);
         let decoded = InventorCodec

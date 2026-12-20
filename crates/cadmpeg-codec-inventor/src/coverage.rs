@@ -43,6 +43,18 @@ pub(crate) const DESIGN_PARAMETERS_TRANSFERRED: CoverageKey =
 pub(crate) const DESIGN_RECORD_ISSUES: CoverageKey = CoverageKey::new("design_record_issues");
 pub(crate) const PM_DC_SKETCHES: CoverageKey = CoverageKey::new("pm_dc_sketches");
 pub(crate) const PM_DC_SPATIAL_SKETCHES: CoverageKey = CoverageKey::new("pm_dc_spatial_sketches");
+pub(crate) const PM_DC_SPATIAL_SKETCH_ARCS: CoverageKey =
+    CoverageKey::new("pm_dc_spatial_sketch_arcs");
+pub(crate) const PM_DC_SPATIAL_SKETCH_CONSTRAINTS: CoverageKey =
+    CoverageKey::new("pm_dc_spatial_sketch_constraints");
+pub(crate) const PM_DC_SPATIAL_SKETCH_SPLINES: CoverageKey =
+    CoverageKey::new("pm_dc_spatial_sketch_splines");
+pub(crate) const PM_DC_SPATIAL_SKETCH_ROUTES: CoverageKey =
+    CoverageKey::new("pm_dc_spatial_sketch_routes");
+pub(crate) const PM_DC_SPATIAL_SKETCH_ELLIPSE_ARCS: CoverageKey =
+    CoverageKey::new("pm_dc_spatial_sketch_ellipse_arcs");
+pub(crate) const PM_DC_SPATIAL_SKETCH_COPIED_CURVES: CoverageKey =
+    CoverageKey::new("pm_dc_spatial_sketch_copied_curves");
 pub(crate) const PM_DC_SKETCH_ENTITIES: CoverageKey = CoverageKey::new("pm_dc_sketch_entities");
 pub(crate) const PM_DC_TRANSFORMS: CoverageKey = CoverageKey::new("pm_dc_transforms");
 pub(crate) const PM_DC_DIRECTIONS: CoverageKey = CoverageKey::new("pm_dc_directions");
@@ -79,6 +91,18 @@ pub(crate) const ASSEMBLY_PLACEMENTS: CoverageKey = CoverageKey::new("assembly_p
 pub(crate) const ASSEMBLY_OCCURRENCES_TRANSFERRED: CoverageKey =
     CoverageKey::new("assembly_occurrences_transferred");
 pub(crate) const ASSEMBLY_RECORD_ISSUES: CoverageKey = CoverageKey::new("assembly_record_issues");
+pub(crate) const ASSEMBLY_FEATURE_ITEMS: CoverageKey = CoverageKey::new("assembly_feature_items");
+pub(crate) const ASSEMBLY_FEATURES_TRANSFERRED: CoverageKey =
+    CoverageKey::new("assembly_features_transferred");
+pub(crate) const ASSEMBLY_FEATURE_EXTRUSIONS: CoverageKey =
+    CoverageKey::new("assembly_feature_extrusions");
+pub(crate) const ASSEMBLY_FEATURE_REVOLUTIONS: CoverageKey =
+    CoverageKey::new("assembly_feature_revolutions");
+pub(crate) const ASSEMBLY_FEATURE_HOLES: CoverageKey = CoverageKey::new("assembly_feature_holes");
+pub(crate) const ASSEMBLY_FEATURE_FILLETS: CoverageKey =
+    CoverageKey::new("assembly_feature_fillets");
+pub(crate) const ASSEMBLY_FEATURE_CHAMFERS: CoverageKey =
+    CoverageKey::new("assembly_feature_chamfers");
 pub(crate) const ACTIVE_KERNEL_CARRIERS: CoverageKey = CoverageKey::new("active_kernel_carriers");
 pub(crate) const KERNEL_UNKNOWN_RECORDS: CoverageKey = CoverageKey::new("kernel_unknown_records");
 pub(crate) const KERNEL_UNKNOWN_SURFACE_FACES: CoverageKey =

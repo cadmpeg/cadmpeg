@@ -183,6 +183,7 @@ fn sketches() -> Vec<Sketch> {
                 owner: id("feature", 1),
                 name: named.then(|| "Sketch1".to_owned()),
                 plane,
+                origin: named.then_some(crate::design::ops::sketch::SketchOrigin::DesignOriginFoot),
                 solve,
                 native_options: native_options(),
                 source_settings: NativeOptions::new(),

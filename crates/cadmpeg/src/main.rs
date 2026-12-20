@@ -20,6 +20,8 @@ mod query;
 mod registry_view;
 mod reject_json;
 mod repro;
+#[cfg(feature = "sldprt")]
+mod scrub;
 mod selection;
 mod standard_input;
 
@@ -299,6 +301,9 @@ impl WriteArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Write a copy with supported `SolidWorks` metadata values removed.
+    #[cfg(feature = "sldprt")]
+    Scrub(scrub::ScrubArgs),
     /// Convert a CAD file to another format.
     ///
     /// Reads a CAD file, checks it, and writes another format.
@@ -657,6 +662,8 @@ impl Command {
     /// Whether the command lists each kind of note and entity count.
     const fn verbose(&self) -> bool {
         match self {
+            #[cfg(feature = "sldprt")]
+            Self::Scrub(_) => false,
             Self::Convert { listing, .. }
             | Self::Edit { listing, .. }
             | Self::Dump { listing, .. }
@@ -674,6 +681,8 @@ impl Command {
     /// The single-file input of a command that reads one.
     fn file_mut(&mut self) -> Option<&mut inspect::FileArg> {
         match self {
+            #[cfg(feature = "sldprt")]
+            Self::Scrub(_) => None,
             Self::Convert { file, .. }
             | Self::Edit { file, .. }
             | Self::Dump { file, .. }
@@ -720,26 +729,9 @@ fn parse_relative_floor(text: &str) -> Result<f64, String> {
         .ok_or_else(|| format!("{text} is not finite, at least 0 and less than 1"))
 }
 
-/// Restore `SIG_DFL` so a closed stdout pipe delivers SIGPIPE instead of a
-/// `print!` panic (`failed printing to stdout: Broken pipe`).
-#[cfg(unix)]
-fn reset_sigpipe() {
-    const SIGPIPE: i32 = 13;
-    const SIG_DFL: usize = 0;
-    unsafe extern "C" {
-        fn signal(signum: i32, handler: usize) -> usize;
-    }
-    // SAFETY: one call on the main thread, before any I/O or spawned threads.
-    // POSIX `SIG_DFL` is a null handler; `signal` is in the C library already
-    // linked into a Unix Rust binary.
-    unsafe {
-        signal(SIGPIPE, SIG_DFL);
-    }
-}
-
 fn main() -> ExitCode {
     #[cfg(unix)]
-    reset_sigpipe();
+    sigpipe::reset();
     let mut command = Cli::parse().command;
     commands::reporting::listing::set_verbose(command.verbose());
     let _standard_input = match command
@@ -755,6 +747,8 @@ fn main() -> ExitCode {
     };
     let inputs = InputCatalog::with_builtins();
     let result: Result<ExitCode, application::refusal::ApplicationError> = match command {
+        #[cfg(feature = "sldprt")]
+        Command::Scrub(args) => scrub::run(&args).map_err(Into::into),
         Command::Inspect(inspect::InspectArgs::Bytes(byte_command)) => {
             inspect::run(byte_command).map_err(application::refusal::ApplicationError::from)
         }

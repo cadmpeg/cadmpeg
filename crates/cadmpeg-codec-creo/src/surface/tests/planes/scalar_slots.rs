@@ -445,3 +445,24 @@ fn compact_plane_linkage_follows_a_complete_closed_frame() {
         body.extend_from_slice(&[0xf7, 0x25]);
     }
 }
+
+#[test]
+fn compact_plane_envelope_slots_do_not_use_the_angular_stream() {
+    let cache = scalar::ScalarCache::default();
+    let compact = [0x11, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18];
+    assert!(crate::surface::complete_plane_envelope_slots(&compact, 9, &cache).is_none());
+    let standard = [0x11, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18];
+    assert!(crate::surface::complete_plane_envelope_slots(&standard, 10, &cache).is_some());
+}
+
+#[test]
+fn standard_plane_envelope_accepts_angular_stream_literals_and_counted_repeats() {
+    let cache = scalar::ScalarCache::default();
+    let body = [0x02, 0x0f, 0x44, 0xb8, 0x30, 0x18, 0xe7, 0x08, 0xf7, 0x0c];
+    let slots = crate::surface::complete_standard_plane_envelope_slots(&body, &cache)
+        .expect("angular-stream envelope");
+    assert_eq!(slots.slots.len(), 10);
+    assert_eq!(slots.consumed, 8);
+    assert!(slots.slots[0].0.is_some_and(f64::is_finite));
+    assert!(slots.slots[1..].iter().all(|slot| slot.0 == Some(0.0)));
+}

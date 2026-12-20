@@ -667,7 +667,7 @@ fn surface_untrim_loop_groups_retain_exact_edge_recipe_members() {
                 scan,
                 &[scope],
                 &[selection],
-                &[header],
+                (&[header], &[]),
                 &[recipe],
                 &mut Vec::new(),
             )

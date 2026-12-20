@@ -11,6 +11,7 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputClass, FeatureInputComponentPathEntry,
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputName,
 };
+use crate::resolved_features::selections::bounds_a_consumer_face;
 use crate::resolved_features::selections::compact_body_retention_mode;
 use crate::resolved_features::selections::compact_body_selection_at;
 use crate::resolved_features::selections::compact_body_selection_vector;
@@ -30,7 +31,9 @@ use crate::resolved_features::selections::fillet_edge_roster_end;
 use crate::resolved_features::selections::is_component_vector_selector;
 use crate::resolved_features::selections::marker_local_links;
 use crate::resolved_features::selections::operation_surface_selection_candidates;
+use crate::resolved_features::selections::short_component_source_at;
 use crate::resolved_features::selections::surface_reference_matches_at;
+use crate::resolved_features::selections::sweep_section_source_at;
 use crate::resolved_features::selections::unique_marker_candidate;
 use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
 use std::collections::BTreeMap;
@@ -188,6 +191,21 @@ fn component_source_without_ff_run_starts_at_prefix_45() {
 }
 
 #[test]
+fn component_source_of_a_short_child_prefix_starts_at_prefix_41() {
+    let (long, prefix) = short_component_source(0x80d4);
+    let mut payload = long[..prefix + 41].to_vec();
+    payload.extend_from_slice(&long[prefix + 45..]);
+    payload[prefix + 17..prefix + 19].copy_from_slice(&0x271au16.to_le_bytes());
+    assert_eq!(component_profile_source_at(&payload, prefix), Some(166));
+    assert!(short_component_source_at(&payload, prefix));
+    assert!(!short_component_source_at(&long, prefix));
+
+    let mut zero_stamp = payload.clone();
+    zero_stamp[prefix + 45..prefix + 49].fill(0);
+    assert_eq!(component_profile_source_at(&zero_stamp, prefix), None);
+}
+
+#[test]
 fn component_source_after_ff_run_does_not_pin_the_version_word() {
     let mut payload = vec![0; 200];
     let prefix = 24;
@@ -208,6 +226,76 @@ fn component_source_after_ff_run_does_not_pin_the_version_word() {
     let mut short_only = payload.clone();
     short_only[prefix + 45..prefix + 61].fill(0);
     assert_eq!(component_profile_source_at(&short_only, prefix), None);
+}
+
+/// A sweep cross-section prefix of the feature-identifier form: seven zero
+/// bytes at prefix +10, a nonzero word at prefix +17, zero bytes at prefix +21
+/// through prefix +44, and a complete source record at prefix +45 whose
+/// reference word is `identifier`.
+fn identified_section(identifier: u32) -> (Vec<u8>, usize) {
+    let mut payload = vec![0; 200];
+    let prefix = 24;
+    payload[prefix..prefix + 2].copy_from_slice(&0x80f7u16.to_le_bytes());
+    payload[prefix + 2] = 0x02;
+    payload[prefix + 17..prefix + 21].copy_from_slice(&10018u32.to_le_bytes());
+    let source = prefix + 45;
+    payload[source..source + 4].copy_from_slice(&166u32.to_le_bytes());
+    payload[source + 4..source + 8].copy_from_slice(&0x52f8_dda9u32.to_le_bytes());
+    payload[source + 16..source + 20].copy_from_slice(&0x65u32.to_le_bytes());
+    payload[source + 24..source + 28].copy_from_slice(&identifier.to_le_bytes());
+    for at in [source + 32, source + 36] {
+        payload[at..at + 4].copy_from_slice(&[0xc7, 0xcf, 0xff, 0xff]);
+    }
+    payload[source + 44..source + 48].copy_from_slice(&4400u32.to_le_bytes());
+    (payload, prefix)
+}
+
+/// `docs/formats/sldprt.md` §2: a sweep cross-section source record whose
+/// reference word holds a feature identifier states the cross-section by its
+/// source ID, and that reading states the assumption (open item DI-127).
+#[test]
+fn sweep_section_source_reads_a_feature_identifier_reference_word() {
+    let (payload, prefix) = identified_section(0x1f);
+    assert_eq!(sweep_section_source_at(&payload, prefix), Some((166, true)));
+    assert_eq!(component_profile_source_at(&payload, prefix), None);
+}
+
+/// The stated forms keep their reading: a zero and an all-ones reference word
+/// state the cross-section without the assumption.
+#[test]
+fn sweep_section_source_keeps_the_stated_reference_words() {
+    for reference in [0u32, u32::MAX] {
+        let (payload, prefix) = identified_section(reference);
+        assert_eq!(
+            sweep_section_source_at(&payload, prefix),
+            Some((166, false)),
+            "{reference}"
+        );
+    }
+}
+
+/// The feature-identifier form is the zero block, a nonzero word, the zero
+/// run, and a complete record: each of them is required.
+#[test]
+fn sweep_section_source_requires_the_feature_identifier_form() {
+    let (payload, prefix) = identified_section(0x1f);
+    for (at, bytes) in [
+        (prefix + 10, vec![1u8]),
+        (prefix + 17, 0u32.to_le_bytes().to_vec()),
+        (prefix + 21, vec![1u8]),
+        (prefix + 44, vec![1u8]),
+        (prefix + 45 + 4, 0u32.to_le_bytes().to_vec()),
+        (prefix + 45 + 40, 1u32.to_le_bytes().to_vec()),
+    ] {
+        let mut variant = payload.clone();
+        variant[at..at + bytes.len()].copy_from_slice(&bytes);
+        assert_eq!(
+            sweep_section_source_at(&variant, prefix),
+            None,
+            "{at} {}",
+            bytes.len()
+        );
+    }
 }
 
 #[test]
@@ -1585,4 +1673,128 @@ fn compact_edge_terminal_must_resolve_before_predecessor_filtering() {
         .unwrap(),
         None
     );
+}
+
+#[test]
+fn an_edge_vector_that_a_face_of_the_blend_bounds_is_no_operand() {
+    let hop = |instance: u16, producer: u32, local| {
+        let mut signature = [0_u8; 12];
+        signature[..4].copy_from_slice(&[0x18, 0x81, 0x01, 0x00]);
+        signature[4..8].copy_from_slice(&producer.to_le_bytes());
+        signature[8..].copy_from_slice(&0x5507_93fb_u32.to_le_bytes());
+        FeatureInputComponentPathEntry {
+            instance: Some(instance),
+            type_signature: signature.into(),
+            local_id: Some(local),
+        }
+    };
+    let face = |producer, local| vec![hop(0x8118, producer, local)];
+    // A blend with object id 90 over an extrusion with object id 20.
+    let first = [face(90, 1), face(20, 3), face(20, 4), face(20, 5)];
+    let second = [face(20, 3), face(90, 1), face(20, 4), face(20, 5)];
+    let vertex_hop = [
+        vec![hop(0x8083, 90, 1), hop(0x8118, 20, 2)],
+        face(20, 3),
+        face(20, 4),
+    ];
+    let operand = [face(20, 3), face(20, 6), face(20, 4), face(20, 5)];
+    assert!(bounds_a_consumer_face(&first, Some(90)));
+    assert!(bounds_a_consumer_face(&second, Some(90)));
+    assert!(bounds_a_consumer_face(&vertex_hop, Some(90)));
+    assert!(!bounds_a_consumer_face(&operand, Some(90)));
+    assert!(!bounds_a_consumer_face(&first, None));
+    assert!(!bounds_a_consumer_face(&[], Some(90)));
+}
+
+/// A fillet with object id 90 over an extrusion with object id 20 holds two
+/// edge vectors. The first lies between two faces of the extrusion. The
+/// second lies between a face of the extrusion and a face of the fillet: its
+/// path names the extrusion, a feature before the fillet, but the edge exists
+/// only after the fillet, so it is no operand.
+#[test]
+fn the_roster_of_a_fillet_holds_no_vector_that_a_face_of_the_fillet_bounds() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut payload = vec![0; 320];
+    let mut vector = |marker: usize, faces: [(u32, u32); 4]| {
+        payload[marker - 12..marker - 8].copy_from_slice(&4u32.to_le_bytes());
+        payload[marker - 8..marker - 4].copy_from_slice(&[0, 2, 0, 0]);
+        payload[marker - 4..marker].copy_from_slice(&90u32.to_le_bytes());
+        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
+        let mut cursor = marker + 18;
+        for (producer, local) in faces {
+            payload[cursor..cursor + 2].copy_from_slice(&0x81a5u16.to_le_bytes());
+            payload[cursor + 4..cursor + 8].copy_from_slice(&[0xa7, 0x81, 0xa9, 0x01]);
+            payload[cursor + 8..cursor + 12].copy_from_slice(&producer.to_le_bytes());
+            payload[cursor + 12..cursor + 16].copy_from_slice(&0x51c5_fde3u32.to_le_bytes());
+            payload[cursor + 16..cursor + 20].copy_from_slice(&local.to_le_bytes());
+            payload[cursor + 20..cursor + 24].copy_from_slice(&[0xff; 4]);
+            cursor += 24;
+        }
+    };
+    vector(40, [(20, 3), (20, 4), (20, 5), (20, 6)]);
+    vector(180, [(20, 3), (90, 1), (20, 5), (20, 6)]);
+    let feature = |id: &str, source: u32, ordinal, kind: &str, class: &str| Feature {
+        id: id.into(),
+        parent: "history".into(),
+        xml_tag: "Feature".into(),
+        tree_parent: None,
+        source_id: FeatureSource::from_value(source),
+        ordinal,
+        name: id.into(),
+        kind: kind.into(),
+        input_class: Some(class.into()),
+        suppressed: false,
+        parameters: BTreeMap::new(),
+        dimension_properties: BTreeMap::new(),
+        properties: BTreeMap::new(),
+        text: None,
+        content: Vec::new(),
+    };
+    let history = FeatureHistory {
+        id: "history".into(),
+        part_name: None,
+        properties: BTreeMap::new(),
+        content: Vec::new(),
+        configurations: Vec::new(),
+        features: vec![
+            feature("extrude", 20, 0, "Extrusion", "moExtrusion_c"),
+            feature("fillet", 90, 1, "Fillet", "Fillet_c"),
+        ],
+    };
+    let name = |ordinal, offset, object: u32, value: &str| FeatureInputName {
+        id: format!("name-{value}"),
+        parent: "lane".into(),
+        ordinal,
+        offset,
+        object_id: ObjectId::from_value(object),
+        value: value.into(),
+    };
+    let lane = FeatureInputLane {
+        id: "lane".into(),
+        configuration: None,
+        native_payload: payload.into(),
+        classes: Vec::new(),
+        names: vec![name(0, 0, 20, "extrude"), name(1, 8, 90, "fillet")],
+        scalars: Vec::new(),
+        relation_bindings: Vec::new(),
+        relation_instances: Vec::new(),
+        body_selections: Vec::new(),
+        edge_selections: Vec::new(),
+        surface_selections: Vec::new(),
+        generated_surface_identities: Vec::new(),
+        references: Vec::new(),
+        sketch_entities: Vec::new(),
+    };
+    let selections = compact_edge_selections(&ctx, &[history], &lane).unwrap();
+    let roster = selections
+        .iter()
+        .map(|selection| (selection.offset, selection.producer_feature_refs.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(roster, [(40, vec!["extrude".to_owned()])]);
 }

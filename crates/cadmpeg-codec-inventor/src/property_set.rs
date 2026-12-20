@@ -20,6 +20,16 @@ const MAX_PROPERTIES: usize = 65_536;
 const VT_VECTOR: u16 = 0x1000;
 const VT_VARIANT: u16 = 0x000c;
 
+/// `F29F85E0-4FF9-1068-AB91-08002B27B3D9` in stored byte order.
+const WINDOWS_SUMMARY_INFORMATION: [u8; 16] = [
+    0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9,
+];
+
+/// `D5CDD502-2E9C-101B-9397-08002B2CF9AE` in stored byte order.
+const WINDOWS_DOCUMENT_SUMMARY_INFORMATION: [u8; 16] = [
+    0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae,
+];
+
 #[derive(Debug)]
 pub(crate) struct PropertySetStream<'a> {
     pub(crate) version: u16,
@@ -141,7 +151,7 @@ fn has_property_set_header(bytes: &[u8]) -> bool {
 
 /// Whether `path` names a root stream with the name of an OLE property-set
 /// stream, which starts with U+0005.
-fn is_property_set_name(path: &str) -> bool {
+pub(crate) fn is_property_set_name(path: &str) -> bool {
     path.starts_with('\u{5}') && !path.contains('/')
 }
 
@@ -441,6 +451,7 @@ fn parse_section<'a>(
                 ctx,
                 child(source, *start, *end, "property dictionary")?,
                 code_page,
+                fmtid,
             )
         })
         .transpose()?
@@ -507,13 +518,22 @@ fn parse_code_page(source: View<'_>) -> Result<u16, CodecError> {
     Ok(code_page)
 }
 
+/// Code page 1252 on the two Windows summary sections stores each dictionary
+/// entry packed. Every other section pads the entry to four bytes.
+fn dictionary_is_packed(fmtid: [u8; 16], code_page: Option<u16>) -> bool {
+    code_page == Some(1252)
+        && (fmtid == WINDOWS_SUMMARY_INFORMATION || fmtid == WINDOWS_DOCUMENT_SUMMARY_INFORMATION)
+}
+
 fn parse_dictionary(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
     code_page: Option<u16>,
+    fmtid: [u8; 16],
 ) -> Result<BTreeMap<u32, String>, CodecError> {
     let mut cursor = Cursor::new(source, "OLE property dictionary");
     let count = cursor.bounded("entry count", MAX_PROPERTIES)?;
+    let packed = dictionary_is_packed(fmtid, code_page);
     let mut names = BTreeMap::new();
     let mut folded_names = BTreeSet::new();
     for _ in 0..count {
@@ -530,7 +550,9 @@ fn parse_dictionary(
                 "OLE property dictionary duplicates a name".into(),
             ));
         }
-        cursor.align4("entry padding")?;
+        if !packed {
+            cursor.align4("entry padding")?;
+        }
     }
     cursor.zero_finish()?;
     Ok(names)
@@ -1096,12 +1118,106 @@ mod tests {
             DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
                 .expect("build the decode context");
         assert_eq!(
-            parse_dictionary(&service, root, Some(1200))
+            parse_dictionary(&service, root, Some(1200), [0; 16])
                 .expect("dictionary admitted")
                 .get(&2)
                 .map(String::as_str),
             Some("abc")
         );
+    }
+
+    /// Two packed names, a code page of 1252, and two integer properties.
+    fn packed_summary_section() -> Vec<u8> {
+        let mut bytes = vec![0; 4];
+        bytes.extend_from_slice(&4_u32.to_le_bytes());
+        for (id, offset) in [(1_u32, 40_u32), (0, 48), (2, 84), (3, 92)] {
+            bytes.extend_from_slice(&id.to_le_bytes());
+            bytes.extend_from_slice(&offset.to_le_bytes());
+        }
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&1252_u16.to_le_bytes());
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&6_u32.to_le_bytes());
+        bytes.extend_from_slice(b"Title\0");
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        bytes.extend_from_slice(&8_u32.to_le_bytes());
+        bytes.extend_from_slice(b"Subject\0");
+        bytes.extend_from_slice(&[0, 0]);
+        for _ in 0..2 {
+            bytes.extend_from_slice(&3_u16.to_le_bytes());
+            bytes.extend_from_slice(&0_u16.to_le_bytes());
+            bytes.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        let size = u32::try_from(bytes.len()).expect("section size fits");
+        bytes[..4].copy_from_slice(&size.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn packed_windows_summary_dictionary_names_its_entries() {
+        let bytes = packed_summary_section();
+        assert_eq!(bytes.len(), 100);
+        let admit = |fmtid: [u8; 16]| {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                    .expect("synthetic section fits policy");
+            let section = super::parse_section(&ctx, root, fmtid).expect("packed dictionary");
+            assert_eq!(section.code_page, Some(1252));
+            assert_eq!(section.dictionary_entries, 2);
+            assert_eq!(section.properties[2].name.as_deref(), Some("Title"));
+            assert_eq!(section.properties[3].name.as_deref(), Some("Subject"));
+        };
+        admit(super::WINDOWS_SUMMARY_INFORMATION);
+        admit(super::WINDOWS_DOCUMENT_SUMMARY_INFORMATION);
+
+        let reject = |fmtid: [u8; 16]| {
+            let arena = DecodeArena::new();
+            let (ctx, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                    .expect("synthetic section fits policy");
+            let error = super::parse_section(&ctx, root, fmtid).expect_err("alignment required");
+            assert!(matches!(
+                error,
+                CodecError::Malformed(detail) if detail.contains("entry padding")
+            ));
+        };
+        reject([0; 16]);
+        // Code page 1252 on another FMTID still pads each entry.
+        reject([
+            0x05, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c,
+            0xf9, 0xae,
+        ]);
+    }
+
+    #[test]
+    fn utf16_dictionary_rejects_nonzero_padding() {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        for unit in "ab\0".encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        bytes.extend_from_slice(&[1, 0]);
+        let arena = DecodeArena::new();
+        let (service, root) =
+            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
+                .expect("build the decode context");
+        let error = parse_dictionary(
+            &service,
+            root,
+            Some(1200),
+            super::WINDOWS_SUMMARY_INFORMATION,
+        )
+        .expect_err("utf-16 dictionary padding stays aligned");
+        assert!(matches!(
+            error,
+            CodecError::Malformed(detail) if detail.contains("entry padding")
+        ));
     }
 
     #[test]

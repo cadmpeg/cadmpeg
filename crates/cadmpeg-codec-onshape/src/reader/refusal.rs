@@ -26,6 +26,7 @@ pub(crate) enum Cause {
     Parameter(String),
     /// The profile selection.
     Profile,
+    BodyFaceProfile,
     /// The axis selection.
     Axis,
     /// The stored state before the feature.

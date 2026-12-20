@@ -77,7 +77,10 @@ impl<'a> RefGraph<'a> {
                 continue;
             }
             starts.insert(address, index_u32(located.len())?);
-            for (arena, id, index) in records(topology) {
+            let arena_records = records(topology);
+            located.reserve(arena_records.len());
+            names.reserve(arena_records.len());
+            for (arena, id, index) in arena_records {
                 let slot = index_u32(located.len())?;
                 located.push(Located {
                     arena,
@@ -94,11 +97,11 @@ impl<'a> RefGraph<'a> {
         let mut records = names.clone();
         records.sort_unstable();
         records.dedup();
-        let index: HashMap<&'a str, u32, FastBuildHasher> = records
-            .iter()
-            .zip(0_u32..)
-            .map(|(&id, at)| (id, at))
-            .collect();
+        let mut index =
+            HashMap::with_capacity_and_hasher(records.len(), FastBuildHasher::default());
+        for (at, &id) in (0_u32..).zip(&records) {
+            index.insert(id, at);
+        }
         let own = names.iter().map(|id| index[id]).collect::<Vec<_>>();
         let blocks = (0..located.len())
             .step_by(BLOCK)
@@ -107,7 +110,7 @@ impl<'a> RefGraph<'a> {
         let read = |ctx: &DecodeContext<'_>, block: &Range<usize>| -> Result<Block, CodecError> {
             let mut read = Block {
                 ends: Vec::with_capacity(block.len()),
-                targets: Vec::new(),
+                targets: Vec::with_capacity(block.len() * 2),
                 others: Vec::new(),
             };
             let mut others: HashMap<String, u32, FastBuildHasher> = HashMap::default();
@@ -132,7 +135,7 @@ impl<'a> RefGraph<'a> {
             }
             Ok(read)
         };
-        let workers = cadmpeg_core::parallelism().min(4);
+        let workers = cadmpeg_core::parallelism().min(8);
         let mut read_blocks = if workers > 1 && blocks.len() > 1 {
             ctx.fork_prefix(workers, &blocks, |ctx, block| read(ctx, block).ok())
         } else {
@@ -141,10 +144,13 @@ impl<'a> RefGraph<'a> {
         for block in &blocks[read_blocks.len()..] {
             read_blocks.push(read(ctx, block)?);
         }
-        let mut others: Vec<Box<str>> = Vec::new();
-        let mut other_index: HashMap<String, u32, FastBuildHasher> = HashMap::default();
+        let total_targets: usize = read_blocks.iter().map(|b| b.targets.len()).sum();
+        let total_others: usize = read_blocks.iter().map(|b| b.others.len()).sum();
+        let mut others: Vec<Box<str>> = Vec::with_capacity(total_others);
+        let mut other_index: HashMap<String, u32, FastBuildHasher> =
+            HashMap::with_capacity_and_hasher(total_others, FastBuildHasher::default());
         let mut ends = Vec::with_capacity(located.len());
-        let mut targets = Vec::new();
+        let mut targets = Vec::with_capacity(total_targets);
         for block in read_blocks {
             let numbered = block
                 .others

@@ -37,8 +37,19 @@ fn decode(
 }
 
 fn exact_record(bytes: &[u8], kind: [u8; 16], version: u8) -> PmDcFeaturePropertyPayload {
+    exact_record_with_shorter_form(bytes, kind, version, None)
+}
+
+/// As `exact_record`, but the prefix that ends at `shorter` is a complete
+/// record of a shorter layout.
+fn exact_record_with_shorter_form(
+    bytes: &[u8],
+    kind: [u8; 16],
+    version: u8,
+    shorter: Option<usize>,
+) -> PmDcFeaturePropertyPayload {
     let parsed = decode(bytes, kind, version).expect("complete record");
-    for end in 0..bytes.len() {
+    for end in (0..bytes.len()).filter(|end| Some(*end) != shorter) {
         assert!(
             decode(&bytes[..end], kind, version).is_err(),
             "truncation at {end}"
@@ -118,7 +129,12 @@ fn contour_attachment_has_the_extended_attachment_fields_and_one_final_byte() {
         bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
         bytes.extend_from_slice(&0x8000_000c_u32.to_le_bytes());
         bytes.push(7);
-        let parsed = exact_record(&bytes, CONTOUR_ATTACHMENT_TYPE, version);
+        let parsed = exact_record_with_shorter_form(
+            &bytes,
+            CONTOUR_ATTACHMENT_TYPE,
+            version,
+            Some(bytes.len() - 4),
+        );
         let PmDcFeaturePropertyKind::SheetMetal { definition } = parsed.kind else {
             panic!("contour attachment");
         };
@@ -142,13 +158,46 @@ fn contour_attachment_has_the_extended_attachment_fields_and_one_final_byte() {
         assert_eq!([directions[0].index(), directions[1].index()], [4, 5]);
         assert_eq!(radius.index(), 6);
         assert_eq!(states.as_ref(), &[1, 1, 1]);
-        assert_eq!(extension.index(), 12);
+        assert_eq!(extension.map(PmDcReference::index), Some(12));
         assert_eq!(value, 7);
         let mut short = header(version);
         reference_bytes(&mut short, 10);
         short.extend_from_slice(&[1, 1, 1]);
         short.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
         assert!(decode(&short, CONTOUR_ATTACHMENT_TYPE, version).is_err());
+    }
+}
+
+#[test]
+fn contour_attachment_without_an_extension_ends_after_the_second_option_and_one_byte() {
+    for version in [20, 29] {
+        let mut bytes = header(version);
+        reference_bytes(&mut bytes, 10);
+        bytes.extend_from_slice(&[1, 1, 1]);
+        bytes.extend_from_slice(&0x8000_000b_u32.to_le_bytes());
+        bytes.push(0);
+        let parsed = exact_record(&bytes, CONTOUR_ATTACHMENT_TYPE, version);
+        let PmDcFeaturePropertyKind::SheetMetal { definition } = parsed.kind else {
+            panic!("contour attachment");
+        };
+        assert_eq!(
+            definition.references(),
+            (1..=11)
+                .map(|index| PmDcReference::from_packed(0x8000_0000 | index))
+                .collect::<Vec<_>>()
+        );
+        let SheetMetalProperty::ContourAttachment {
+            extension, value, ..
+        } = definition
+        else {
+            panic!("contour attachment variant");
+        };
+        assert_eq!(extension, None);
+        assert_eq!(value, 0);
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(decode(&long, CONTOUR_ATTACHMENT_TYPE, version).is_err());
+        assert!(decode(&bytes[..bytes.len() - 1], CONTOUR_ATTACHMENT_TYPE, version).is_err());
     }
 }
 

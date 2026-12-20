@@ -620,7 +620,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let mut noncoincident_entities = spatial_entities.to_vec();
     let SpatialSketchGeometry::Circle { center, .. } = &mut noncoincident_entities[2].geometry
     else {
-        unreachable!()
+        panic!("unexpected branch")
     };
     *center = cadmpeg_ir::units::FinitePoint3::new(Point3 {
         x: 0.1,
@@ -664,6 +664,7 @@ fn loft_multi_member_planar_entity_path_preserves_order_and_requires_complete_pr
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];
@@ -809,6 +810,7 @@ fn entity_selection_profile_requires_unique_profile_membership() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: vec![
             vec![SketchEntityUse {
                 entity: unselected,
@@ -882,6 +884,7 @@ fn entity_selection_profile_retains_an_open_curve_as_ordered_entities() {
         name: None,
         visible: None,
         frame: crate::design::test_support::sketch_frame(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     }];
@@ -937,6 +940,7 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![vec![SketchEntityUse {
             entity: entity_id.clone(),
             reversed: false,
@@ -1368,6 +1372,7 @@ fn inserted_cylinder_selects_its_exact_circular_sketch_profile() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: vec![vec![SketchEntityUse {
             entity: circle_id,
             reversed: false,
@@ -1743,6 +1748,7 @@ fn a_cap_lies_at_one_offset_along_the_sketch_normal() {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
+        origin: None,
         profiles: Vec::new(),
         native_ref: None,
     };
@@ -1799,6 +1805,7 @@ fn precomputed_arrangements_match_serial() {
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
+                origin: None,
                 profiles: vec![vec![SketchEntityUse {
                     entity: e_id,
                     reversed: false,

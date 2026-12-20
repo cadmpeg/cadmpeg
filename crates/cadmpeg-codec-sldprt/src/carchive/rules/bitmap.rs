@@ -25,8 +25,34 @@ pub(crate) fn bitmapdata(r: &mut Reader<'_>) -> Res<V> {
 const BITMAP_FRAME_VALUES: usize = 7;
 /// Bytes between a sketch picture's frame values and its transparent colour.
 const BITMAP_GAP: usize = 15;
-/// Zero bytes after a sketch picture's raster.
+/// The bytes of the u32 after a sketch picture's raster.
 const BITMAP_TAIL: usize = 4;
+
+/// Whether the little-endian u32 after a sketch picture's raster, `0` or `1`, stands at `at`.
+fn tail_word_at(r: &Reader<'_>, at: usize) -> bool {
+    r.pu32(at).is_ok_and(|word| word <= 1)
+}
+
+/// The signature that opens a GIF image.
+const GIF_SIGNATURE: &[u8] = b"GIF8";
+
+/// The bytes before an image's GIF signature: a little-endian u16 and the image's u16 length.
+const GIF_LEAD: usize = 4;
+
+/// The end of a GIF image at `at` whose length the little-endian u16 before `at` states, when the
+/// next object follows it.
+fn gif_end_at(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let len = usize::from(r.pu16(at.checked_sub(2)?).ok()?);
+    let end = at.checked_add(len)?;
+    (r.eq(at, GIF_SIGNATURE) && end <= r.len() && objat(r, end)).then_some(end)
+}
+
+/// The end of an image at the reader's position: a little-endian u16, the image's u16 length and
+/// that many bytes of a GIF before the next object. The reader can also stand at the signature,
+/// after the two u16, which a block's children can take as back-references.
+pub(crate) fn gif_image_end(r: &Reader<'_>) -> Option<usize> {
+    gif_end_at(r, r.p).or_else(|| gif_end_at(r, r.p + GIF_LEAD))
+}
 /// Magnitude bound of a sketch picture's frame values.
 const BITMAP_VALUE_LIMIT: f64 = 1e6;
 
@@ -55,7 +81,7 @@ fn bitmap_form(r: &Reader<'_>, at: usize, pixels: Option<usize>) -> Res<Option<(
             },
             _ => continue,
         };
-        if !r.zeros(colour + 9 + raster, BITMAP_TAIL) {
+        if !tail_word_at(r, colour + 9 + raster) {
             continue;
         }
         if raster != 0 {
@@ -94,7 +120,10 @@ pub(crate) fn sketchbitmap(r: &mut Reader<'_>) -> Res<V> {
     let mode = r.u32()?;
     r.u8()?;
     r.skip(raster);
-    r.expect_zeros(BITMAP_TAIL, "sketch bitmap tail")?;
+    if !tail_word_at(r, r.p) {
+        return Err(bad(format!("sketch bitmap tail at +{}", r.p)));
+    }
+    r.skip(BITMAP_TAIL);
     if r.zeros(r.p, BITMAP_TAIL) && objat(r, r.p + BITMAP_TAIL) {
         // Four further zero bytes before the next object.
         r.skip(BITMAP_TAIL);
@@ -109,3 +138,6 @@ pub(crate) fn sketchbitmap(r: &mut Reader<'_>) -> Res<V> {
     n.set("raster", V::Bool(raster != 0));
     Ok(n)
 }
+
+#[cfg(test)]
+mod tests;

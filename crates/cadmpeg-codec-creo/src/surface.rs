@@ -3694,9 +3694,13 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
     }
     result.retain(|row| id_counts.get(&row.id) == Some(&1));
     let mut prototype_parameter_spans = Vec::new();
+    let mut prototype_parameter_gap_spans = Vec::new();
     for frame in named_prototype_frames(payload) {
         for parameter in frame.parameters {
             prototype_parameter_spans.push((parameter.value_offset, parameter.value_end));
+            if parameter.filter_end > parameter.value_end {
+                prototype_parameter_gap_spans.push((parameter.value_offset, parameter.filter_end));
+            }
         }
     }
     result.retain(|row| {
@@ -3704,6 +3708,37 @@ fn row_candidates(payload: &[u8], reading: row_prefix::RowReading) -> Vec<Surfac
             .iter()
             .any(|(start, end)| row.offset >= *start && row.offset < *end)
     });
+    // A truncated prototype field can be followed by bytes before the next
+    // named field that match a row header by accident. Retire those candidates
+    // only when the containing counted frame would otherwise be overfull (which
+    // makes framed_rows discard the whole frame); a normal frame keeps them.
+    if !prototype_parameter_gap_spans.is_empty() {
+        let mut retire = vec![false; result.len()];
+        for frame in &frames {
+            let inside = result
+                .iter()
+                .filter(|row| row.offset >= frame.start && row.offset < frame.end)
+                .count();
+            if inside <= frame.count {
+                continue;
+            }
+            for (index, row) in result.iter().enumerate() {
+                if row.offset >= frame.start
+                    && row.offset < frame.end
+                    && prototype_parameter_gap_spans
+                        .iter()
+                        .any(|(start, end)| row.offset >= *start && row.offset < *end)
+                {
+                    retire[index] = true;
+                }
+            }
+        }
+        result = result
+            .into_iter()
+            .zip(retire)
+            .filter_map(|(row, retire)| (!retire).then_some(row))
+            .collect();
+    }
     result
 }
 
@@ -4061,6 +4096,28 @@ struct NamedPrototypeParameterRange<'a> {
     offset: usize,
     value_offset: usize,
     value_end: usize,
+    /// End of this prototype field's byte region when it is cut at a compound
+    /// close: the bytes before the next named field are still prototype data,
+    /// but only retired when a counted frame would otherwise be overfull.
+    filter_end: usize,
+}
+
+/// The start of the next named-record header at or after `from`, before `end`.
+fn next_named_record_header(payload: &[u8], from: usize, end: usize) -> Option<usize> {
+    let limit = end.min(payload.len());
+    let mut cursor = from;
+    while cursor < limit {
+        let offset = payload
+            .get(cursor..limit)?
+            .iter()
+            .position(|byte| *byte == psb::token::NAMED_RECORD)?;
+        let at = cursor + offset;
+        if named_record_length(payload, at).is_some_and(|length| at + length <= limit) {
+            return Some(at);
+        }
+        cursor = at + 1;
+    }
+    None
 }
 
 #[derive(Debug)]
@@ -4182,6 +4239,8 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
             let mut value_end = named
                 .get(position + 1)
                 .map_or(record_end, |(next, _)| *next);
+            let mut truncated_at_close = false;
+            let scalar_body = payload.get(value_offset) == Some(&psb::token::SCALAR_BODY);
             if let Some(length) = named_vector_scalar_body_len(
                 &family,
                 name,
@@ -4189,21 +4248,44 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
                 &cache,
             ) {
                 value_end = value_offset + length;
-            } else if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
-                .find(|token| token.kind == psb::TokenKind::CompoundClose)
-            {
-                value_end = value_offset + compound_close.offset;
+            } else if !scalar_body {
+                if let Some(compound_close) = psb::tokens(&payload[value_offset..value_end])
+                    .find(|token| token.kind == psb::TokenKind::CompoundClose)
+                {
+                    value_end = value_offset + compound_close.offset;
+                    truncated_at_close = true;
+                }
             }
-            if payload.get(value_offset) == Some(&psb::token::SCALAR_BODY) {
+            if scalar_body {
+                if name == "local_sys" {
+                    if let Some(length) =
+                        bounded_local_system_body_len(&payload[value_offset..value_end], &cache)
+                    {
+                        let end = value_offset + length;
+                        let remaining = &payload[end..value_end];
+                        if remaining.is_empty()
+                            || remaining.first() == Some(&psb::token::COMPOUND_CLOSE)
+                            || prototype_block_close(remaining) == Some(0)
+                        {
+                            value_end = end;
+                        }
+                    }
+                }
                 if let Some(close) = prototype_block_close(&payload[value_offset..value_end]) {
                     value_end = value_offset + close;
                 }
             }
+            let filter_end = if truncated_at_close {
+                next_named_record_header(payload, value_end, record_end).unwrap_or(value_end)
+            } else {
+                value_end
+            };
             parameters.push(NamedPrototypeParameterRange {
                 name,
                 offset: token_offset,
                 value_offset,
                 value_end,
+                filter_end,
             });
         }
         frames.push(NamedPrototypeFrame {
@@ -4218,13 +4300,36 @@ fn named_prototype_frames(payload: &[u8]) -> Vec<NamedPrototypeFrame<'_>> {
 }
 
 /// The start of a terminal `f1 f7 <nonzero reference>` prototype block close
-/// in a field body.
+/// in a field body, optionally followed by a compound close.
 fn prototype_block_close(body: &[u8]) -> Option<usize> {
-    (0..body.len()).rev().find(|&start| {
-        body.get(start..start + 2) == Some(&[0xf1, psb::token::ENTITY_REF])
-            && psb::reference_id(body, start + 2)
-                .is_ok_and(|(reference, end)| reference != 0 && end == body.len())
+    let trimmed = body
+        .strip_suffix(&[psb::token::COMPOUND_CLOSE])
+        .unwrap_or(body);
+    (0..trimmed.len()).rev().find(|&start| {
+        trimmed.get(start..start + 2) == Some(&[0xf1, psb::token::ENTITY_REF])
+            && psb::reference_id(trimmed, start + 2)
+                .is_ok_and(|(reference, end)| reference != 0 && end == trimmed.len())
     })
+}
+
+/// The byte length of a named bounded `f9` `local_sys` scalar body up to its
+/// last declared slot, without requiring the end of `body`.
+fn bounded_local_system_body_len(body: &[u8], cache: &scalar::ScalarCache) -> Option<usize> {
+    (body.first() == Some(&psb::token::SCALAR_BODY)).then_some(())?;
+    let (dimensions, dimensions_end) = compact_int(body, 1);
+    let (count, values_start) = compact_int(body, dimensions_end);
+    (dimensions_end > 1 && values_start > dimensions_end).then_some(())?;
+    let slot_count = usize::try_from(dimensions)
+        .ok()?
+        .checked_mul(usize::try_from(count).ok()?)?;
+    let mut refusal = ScalarBodyRefusal::default();
+    let (_, consumed) = sequential_named_local_system_prefix(
+        &body[values_start..],
+        slot_count,
+        cache,
+        &mut refusal,
+    )?;
+    Some(values_start + consumed)
 }
 
 /// Decode bounded named surface-prototype parameter records.
@@ -7702,10 +7807,14 @@ fn envelope_scalar_slots(
 
 /// The angular literal an envelope token selects.
 fn envelope_angle(token: u8) -> Option<f64> {
+    use std::f64::consts::{FRAC_PI_2, PI, TAU};
     match token {
-        0x11 => Some(std::f64::consts::PI),
-        0x12 => Some(std::f64::consts::FRAC_PI_2),
-        0x13 => Some(std::f64::consts::TAU),
+        0x11 => Some(PI),
+        0x12 => Some(FRAC_PI_2),
+        0x13 => Some(TAU),
+        0x14 => Some(3.0 * FRAC_PI_2),
+        0x15 => Some(-PI),
+        0x16 => Some(-FRAC_PI_2),
         _ => None,
     }
 }
@@ -7873,12 +7982,44 @@ fn plane_envelope_scalar_slots_with_tokens_and_end<'a>(
     })
 }
 
+fn plane_envelope_angular_scalar_slots_with_tokens_and_end<'a>(
+    body: &'a [u8],
+    count: usize,
+    cache: &scalar::ScalarCache,
+) -> Option<ScalarTokenTable<'a>> {
+    let mut slots = Vec::new();
+    let mut cursor = 0;
+    let mut previous = None;
+    while cursor < body.len() && slots.len() < count {
+        let start = cursor;
+        let (value, repeat, next) = scalar::sweep::run(body, cursor, previous, cache)?;
+        if !value.is_finite() || slots.len().checked_add(repeat)? > count {
+            return None;
+        }
+        let raw = body.get(start..next)?;
+        for _ in 0..repeat {
+            slots.push((Some(value), raw));
+        }
+        previous = Some(value);
+        cursor = next;
+    }
+    (slots.len() == count).then_some(ScalarTokenTable {
+        slots,
+        consumed: cursor,
+    })
+}
+
 fn complete_plane_envelope_slots<'a>(
     body: &'a [u8],
     count: usize,
     cache: &scalar::ScalarCache,
 ) -> Option<ScalarTokenTable<'a>> {
-    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)?;
+    let slots = plane_envelope_stateful_scalar_slots_with_tokens_and_end(body, count, cache)
+        .or_else(|| {
+            (count == 10).then(|| {
+                plane_envelope_angular_scalar_slots_with_tokens_and_end(body, count, cache)
+            })?
+        })?;
     // The helper states every other condition. This is the caller's own: the
     // envelope owns the whole body, so a table that stops short of its end
     // leaves bytes no slot accounts for.
@@ -8034,6 +8175,20 @@ fn sequential_named_local_system_slots(
     cache: &scalar::ScalarCache,
     refusal: &mut ScalarBodyRefusal,
 ) -> Option<Vec<Option<f64>>> {
+    let (slots, cursor) = sequential_named_local_system_prefix(body, count, cache, refusal)?;
+    if cursor != body.len() {
+        refusal.state(trailing_scalar_body_refusal(body, count, cursor));
+        return None;
+    }
+    Some(slots)
+}
+
+fn sequential_named_local_system_prefix(
+    body: &[u8],
+    count: usize,
+    cache: &scalar::ScalarCache,
+    refusal: &mut ScalarBodyRefusal,
+) -> Option<(Vec<Option<f64>>, usize)> {
     let mut slots = Vec::new();
     let mut cursor = 0;
     while cursor < body.len() && slots.len() < count {
@@ -8106,11 +8261,7 @@ fn sequential_named_local_system_slots(
         refusal.state(scalar_body_refusal(body, count, slots.len(), body.len()));
         return None;
     }
-    if cursor != body.len() {
-        refusal.state(trailing_scalar_body_refusal(body, count, cursor));
-        return None;
-    }
-    Some(slots)
+    Some((slots, cursor))
 }
 
 pub(crate) struct PlaneFrame {

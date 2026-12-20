@@ -1107,7 +1107,10 @@ fn compact_legacy_code_two_profile_point_and_embedded_geometry_have_distinct_lay
         raw2(compact_legacy_embedded_geometry_coordinates(&embedded, 0)),
         Some([0.03, 0.005])
     );
-    assert!(sketch_input_entities(&embedded, "lane").is_empty());
+    let helper = sketch_input_entities(&embedded, "lane");
+    assert_eq!(helper.len(), 1);
+    assert_eq!(helper[0].kind(), SketchInputKind::Point);
+    assert!(crate::resolved_features::sketch_lists::shorter_head_helper_point(&embedded, 0));
 }
 
 #[test]

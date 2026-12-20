@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::decoded;
-use crate::codec::{DecodeResult, FormatId};
+use crate::codec::DecodeResult;
 use crate::examples::unit_cube;
 use crate::report::strictness::Strictness;
 use cadmpeg_core::decode::{DecodeContext, DecodePolicy};
@@ -44,7 +44,7 @@ fn finalized_decode_holds_one_zero_in_point_coordinates() {
         let result = DecodeResult::from_decoded(
             &ctx,
             decoded(ir),
-            FormatId::new("test"),
+            crate::format_id!("test"),
             &Strictness::default(),
         )
         .unwrap();

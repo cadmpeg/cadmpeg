@@ -61,6 +61,9 @@ pub(crate) struct Sketch {
     pub(crate) name: Option<String>,
     pub(crate) visible: Option<bool>,
     pub(crate) frame: SketchFrame,
+    /// The point of the plane that the sketch coordinates start from, which
+    /// is the origin of `frame`.
+    pub(crate) origin: Option<cadmpeg_ir::design::ops::sketch::SketchOrigin>,
     /// The closed loops of its curves.
     pub(crate) profiles: Vec<Vec<SketchEntityUse>>,
     pub(crate) native_ref: Option<String>,

@@ -27,9 +27,10 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SldprtLossCode {
     /// Part root scalar prefix has no supported class-specific reading.
     MetadataPartRootUnsupported,
-    /// CAM member fields have no supported semantic reader.
+    /// A CAM member holds records outside the readers that carry them.
     CamMemberUnsupported,
-    /// Class declarations select records without a complete object walk.
+    /// A member declares a class more than once, so its declaration
+    /// selects one record of it.
     CamClassAnchorAssumed,
     /// A stock length exceeds the model range.
     CamStockValueUnsupported,
@@ -37,13 +38,14 @@ pub(crate) enum SldprtLossCode {
     CamStockRecordUnread,
     /// Setup frame references and evaluated placement are unread.
     CamSetupFrameNative,
-    /// Post selection references and selector fields are unread.
+    /// Post data has no NC program to carry it, and its selector words are
+    /// unread.
     CamPostNative,
     /// Toolpath classes have unread record counts and extents.
     CamToolpathsNative,
     /// Operation classes have unread order and tool references.
     CamOperationsNative,
-    /// Tool classes have unread membership and cutter bodies.
+    /// Tool classes have unread membership, numbers, and cutter class.
     CamToolsNative,
     /// Crib identity has no typed tool-library record.
     CamCribNative,
@@ -147,8 +149,8 @@ pub(crate) enum SldprtLossCode {
     /// A configuration stores states between features that its states
     /// between features do not state.
     HistoryStatesUnread,
-    /// The `moPMarkRecord_c` class index of a configuration is the class
-    /// token whose records name the most main-line marks.
+    /// The class map of a configuration gives no `moPMarkRecord_c` index that
+    /// the class token whose records name the most main-line marks confirms.
     HistoryRollbackMarkClassInferred,
     /// A Keywords root holds an `Application` element, which the native history
     /// keeps and no neutral record holds.
@@ -164,7 +166,9 @@ pub(crate) enum SldprtLossCode {
     /// wrote into the part, which is not read.
     HistorySummaryIgnored,
     /// A sketch line, circle, or arc handle keeps its marker role because no
-    /// geometry was admitted for it.
+    /// geometry was admitted for it, although a curve record stands at its
+    /// slot. A handle whose slot holds no curve record states no curve and is a
+    /// helper instead.
     SketchHandleUnresolved,
     /// A sketch has no decoded placement frame.
     SketchPlacementUnread,
@@ -189,6 +193,9 @@ pub(crate) enum SldprtLossCode {
     /// profile-stream sketch bound to the feature and is not read, because
     /// one of its entities has no planar geometry.
     SketchMarkerReadingDropped,
+    /// A sketch text the archive walk read is in no sketch the decoder
+    /// keeps.
+    SketchTextDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
@@ -208,6 +215,9 @@ pub(crate) enum SldprtLossCode {
     /// feature-input reference names, the only frame of its legacy
     /// configuration lane, or the Front lane fallback frame (SF-01).
     SketchPlaneBindingAssumed,
+    /// A sketch that reuses another sketch's contours through a contour
+    /// chooser the decoder does not read takes every contour of that sketch.
+    SketchReuseContoursAssumed,
     /// A geometry-locus curve uses assumed zero-based sketch point-record indices.
     SketchPointRecordIndexBasisAssumed,
     /// A sketch handle takes the arc of its `sgSketch` curve record although
@@ -216,14 +226,35 @@ pub(crate) enum SldprtLossCode {
     /// A compact sketch profile failed neutral profile admission.
     SketchProfileRejected,
     /// A closed compact line profile whose stored coordinates cross is kept as
-    /// the record states it (DI-112).
+    /// the record states it, in a sketch the document keeps (DI-112).
     SketchProfileCrossingKept,
-    /// A list line with profile role 1 is marked construction from selector bit 3 (DI-77).
-    SketchListedLineConstructionAssumed,
     /// Sketch geometry uses the feature interval across a picture object (EV-165).
     SketchBitmapOwnershipAssumed,
-    /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
-    SketchListedCurveRelationDropped,
+    /// A curve record of curve type `2` states a spline that gives no
+    /// sketch curve: its layout, knots, control points or weights do not
+    /// read as a NURBS curve, or the curve does not match its fit and
+    /// endpoint point records.
+    SketchSplineRecordUnread,
+    /// A spline record of curve type `1` states its fit-point list as a class
+    /// reference that the lane's class map does not resolve: the decoder reads
+    /// the list as a spline list, which the reference does not confirm. The
+    /// note names the lane and the record offset.
+    SketchSplineListClassAssumed,
+    /// A curve record of an `sgSketch` object that no sketch marker stands on
+    /// and that writes no object and is no helper gives no sketch curve: its
+    /// selector has bit 0 set (open item EV-27), its form does not read, or a
+    /// point record it indexes gives no point of the sketch.
+    SketchCurveRecordUnread,
+    /// A sketch that an extrude or a revolve picks holds no entity: no curve
+    /// record of the sketch object gives a curve or a point of the sketch, so
+    /// the curves the pick takes are unread. The note names the sketch and the
+    /// picking feature.
+    SketchRecordsUnread,
+    /// A curve record of a sketch's profile heads a word that no reader reads
+    /// (`18 00`, `19 00` or `1b 00`): no curve list holds the record, so it is
+    /// no helper either, and the curve it states joins no sketch curve (open
+    /// item EV-16). The note names the lane, the words and the record offsets.
+    SketchRecordHeadUnread,
     /// Native sketch relation has no projected neutral constraint.
     SketchRelationUnprojected,
     /// Native sketch relation is claimed by multiple neutral objects.
@@ -280,7 +311,8 @@ pub(crate) enum SldprtLossCode {
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
     FeatureInputSolidBodyRetained,
-    /// A support-face sheet transmit remains in its native feature-input section.
+    /// A support-face sheet transmit whose faces lie on no plane of a sketch of
+    /// the part remains in its native feature-input section (open item DI-129).
     FeatureInputSupportFaceRetained,
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
@@ -289,10 +321,43 @@ pub(crate) enum SldprtLossCode {
     /// the map count its `ResolvedFeatures` stream states, so the archive walk
     /// of the lane did not run.
     FeatureInputClassMapUnreconciled,
+    /// A configuration's `ResolvedFeatures` stream does not state the map
+    /// count at which its `Config-N` stream ends, and no count it opens at
+    /// is confirmed: the stream does not open as a compound-file stream, the
+    /// class-index scan of `Config-N` gives no end count, no class tag of the
+    /// stream pins a count (the class map reaches the probe counter, the
+    /// probe walk stops before such a tag, the tag gives more than 64
+    /// candidate counts, no candidate's walk reads past it, two candidates'
+    /// walks read equally far, or the resource limits of the candidate walks
+    /// refuse them), or the walk from the count stops where the count is not
+    /// confirmed. The lane keeps no archive walk.
+    FeatureInputMapCountUnstated,
+    /// The file states no `swVersion` that selects the object layouts of a
+    /// configuration's `ResolvedFeatures` stream, so the archive walk of the
+    /// lane does not run.
+    FeatureInputArchiveVersionUnstated,
     FeatureBoundingBoxBodyListNative,
+    /// A detail cabinet's tail holds a count of display identifiers and two
+    /// reals of unread meaning (EV-105).
     FeatureDetailCabinetTailUnresolved,
+    /// A scale tail states a body list the interval reader leaves unread.
+    FeatureScaleBodiesUnread,
+    /// The interval reader reads a scale body list from references that repeat
+    /// one class-tag pair.
+    FeatureScaleBodiesAssumed,
     /// Multiple walked scale objects carry the same name.
     FeatureScaleNameDuplicate,
+    /// The interval reader identifies a class tag as `moScale_c` from the
+    /// uniform factor window of its interval, because no source names the
+    /// class of that tag.
+    FeatureScaleTagAssumed,
+    /// A scale interval holds more than one accepted tail, so the interval
+    /// states no factors; the stream end states them where the object is the
+    /// last declared class and the last named object of its stream.
+    FeatureScaleIntervalAmbiguous,
+    /// A `Config-N` section of a lane that names `moScale_c` does not read as
+    /// a class map and a name stream, so the scale tails it holds stay unread.
+    FeatureScaleConfigUnread,
     FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer states edge picks that do not name the sketch
     /// entities generating their faces: a pick that keeps its native
@@ -301,12 +366,12 @@ pub(crate) enum SldprtLossCode {
     FeatureBlendEdgeGeneratorUnstated,
     /// A surface class cell is assigned by elimination after inline identity joins.
     FeatureSurfaceClassCellAssumed,
-    /// Every edge vector of a fillet or chamfer lies inside a
-    /// `moPMarkRecord_c`; the selection takes the record's edge references as
-    /// the feature's edge list.
-    FeatureBlendMarkReferencesAssumed,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
+    /// A sweep path comes from the one wire-contact body in the sweep object
+    /// whose reference, child and complete source record follow it, where the
+    /// object stores no class name for that contact.
+    FeatureSweepPathContactAssumed,
     /// Sweep controls remain in the native feature record.
     FeatureSweepOptionsRetained,
     /// Unframed spatial sweep path lines with an identifier trailer use their
@@ -314,8 +379,25 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathRosterAssumed,
     /// A sweep path component source follows a u32 header word.
     FeatureSweepPathHeaderAssumed,
+    /// Selected path curves form one chain or one cycle whose stored
+    /// directions are not already one open chain, or the path is one full circle.
+    FeatureSweepPathOrientationAssumed,
+    /// A sweep path in a spatial sketch reads the endpoint indices of a curve
+    /// record of a curve list as point-record positions, the basis that the
+    /// curve lists of a planar sketch establish. No stored result tests that
+    /// basis in a spatial sketch (open item EV-27).
+    FeatureSweepPathPointBasisAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
+    /// A sweep cross-section comes from the source ID of a section component
+    /// source record whose reference word at source +24 holds a feature
+    /// identifier, not zero and not `ff ff ff ff` (open item DI-127).
+    FeatureSweepSectionSourceAssumed,
+    /// A sweep object declares a `moGeneralCurveRef_w` whose child prefix reads
+    /// as a component profile and stores a section candidate that states no
+    /// class at another offset: the cross-section comes from the declared
+    /// reference, and no stored record states which of the two is the section.
+    FeatureSweepSectionDeclarationPreferred,
     /// An addressed Draft takes its operand roles from the wrapper order
     /// alone.
     FeatureDraftAddressedRolesAssumed,
@@ -326,10 +408,33 @@ pub(crate) enum SldprtLossCode {
     /// A loft with three or more sections takes their stored order as the
     /// section order.
     FeatureLoftSectionOrderAssumed,
+    /// A sweep or loft names a sketch through a component source record at
+    /// child prefix +41, a loft reads a section tail or a guide tail of eight
+    /// zero bytes or the component-reference tail, or a loft reads a section or
+    /// a guide through the header-word source placement at prefix +85. No
+    /// stored surface confirms these forms.
+    FeatureComponentSourceFormAssumed,
+    /// A chamfer of two distances whose dimension names give no order takes
+    /// their record order as the first and the second distance.
+    FeatureChamferDistanceOrderAssumed,
+    /// A chamfer whose one edge vector outside its mark records repeats a
+    /// reference of the records takes the edge references of the records as
+    /// its edges; those references also name edges that it does not blend
+    /// (open item DI-132).
+    FeatureChamferRecordEdgesAssumed,
+    /// A chamfer the archive walk stopped inside, after a fillet of
+    /// `swVersion` 6000 to 9000, keeps the edge vectors inside its mark
+    /// records as operands.
+    FeatureChamferStoppedOperandsKept,
+    /// A chamfer's surface-identity tail holds the identity reps and edge references that its two
+    /// counts list, so the decoder reads the tail in place of the chamfer's edge lead.
+    FeatureChamferSurfaceIdentityAssumed,
     /// A loft keeps no guide curves: the loft record has no object identifier,
     /// its section or guide-curve records are unreadable, or its
     /// configurations disagree on them.
     FeatureLoftGuidesUnresolved,
+    /// A loft guide names a sketch through a component-profile source record.
+    FeatureLoftGuideProfileAssumed,
     /// Extrusion keeps the travel its solid shows against the reversal its
     /// record states, by its flag or by the travel its depth dimension stores.
     FeatureExtrudeReversalContradicted,
@@ -337,6 +442,10 @@ pub(crate) enum SldprtLossCode {
     /// record states alone: no solid that the decoder tests holds or contradicts that
     /// travel.
     FeatureExtrudeReversalAssumed,
+    /// An `moICE_c` extrusion that writes form code `11` in every lane and
+    /// states its Boolean operation by no type token or trailer is read as a
+    /// cut.
+    FeatureExtrudeCutAssumed,
     /// An offset reference plane keeps the side its `D1` sign gives: `D1` is a
     /// magnitude, and neither a stored frame of the object nor the point and
     /// normal of its plane-data object states the side.
@@ -365,12 +474,6 @@ pub(crate) enum SldprtLossCode {
     FeatureBodyPathAmbiguous,
     /// Face or procedural construction references an untyped support surface.
     GeometryFaceSupportSurfaceUntyped,
-    /// Different surface carrier categories claim one node index.
-    GeometrySurfaceCarrierAmbiguous,
-    /// Offset validity does not establish an exact construction.
-    GeometryOffsetValidityUnresolved,
-    /// Stored spun-profile bounds are ignored and the whole profile is revolved.
-    GeometrySpunProfileIntervalIgnored,
     /// A rolling-ball blend face has no solved cache; it keeps its construction.
     GeometryBlendCacheUnsolved,
     /// Edge references an untyped support curve carried opaque.
@@ -390,20 +493,12 @@ pub(crate) enum SldprtLossCode {
     GeometrySurfaceSolverWorkCapped,
     /// A spline carrier's pole and weight lanes do not pair.
     GeometrySplineLanesUnpaired,
-    /// A spline carrier stores a control-point weight that is zero or
-    /// negative.
-    GeometrySplineWeightNonpositive,
-    /// A spline carrier's dimension, counts, or multiplicities contradict
-    /// each other or its arrays.
-    GeometrySplineFieldsInconsistent,
-    /// A CONE node stores a negative sine or cosine of its half-angle, whose
-    /// surface is unresolved (`GC-49`).
-    GeometryConeHalfAngleSignUnresolved,
-    /// A CONE node's stored sine and cosine break the unit identity.
-    GeometryConeHalfAngleIdentityRefused,
-    /// A framed Parasolid node family has no neutral transfer.
+    /// A framed Parasolid node family that holds model content and has no
+    /// neutral transfer: part structure (BC-09), a procedural carrier
+    /// (GC-52), or a helix form (GC-53).
     GeometryFamilyNotTransferred,
-    /// A carrier record states values that construct no neutral carrier.
+    /// A carrier record states values that construct no neutral carrier, or
+    /// no emitted face, edge, or construction references it (GC-54).
     GeometryCarrierNotTransferred,
     /// A carrier transfers under an assumption about an undocumented value.
     GeometryCarrierAssumed,
@@ -419,10 +514,8 @@ pub(crate) enum SldprtLossCode {
     TopologyEdgeIntervalOffChart,
     /// Edges whose trim limits bind to no range keep their curve without one.
     TopologyEdgeIntervalDropped,
-    /// The stream's INTERSECTION declaration states no node layout that
-    /// frames, so its intersection curves are not read.
-    GeometryIntersectionLayoutUnknown,
-    /// A neutral carrier uses an approximate intersection or fitted cache.
+    /// A neutral carrier uses an approximate intersection or fitted cache
+    /// coarser than the linear resolution (`sldprt.md` §7).
     GeometryCarrierApproximated,
     /// An intersection curve names a terminator record that its stream does
     /// not hold; the chart endpoint stands for the exact end.
@@ -435,7 +528,13 @@ pub(crate) enum SldprtLossCode {
     AppearanceAssignmentUnresolved,
     /// Native appearance ownership, state, or precedence has no unique scope.
     NativeAppearanceScopeUnresolved,
-    /// `DisplayLists` tessellation does not resolve to its B-rep face owners.
+    /// A face-scope appearance states its colour on the one face its identity
+    /// object names, and that face stores no colour to confirm the join.
+    AppearanceFaceTargetAssumed,
+    /// `DisplayLists` tessellation does not resolve to its B-rep face owner: no
+    /// support carries every table position alone, and neither the stored face
+    /// key nor the bounded-face relation selects one face among the supports
+    /// that do (open item AL-12).
     TessellationFaceOwnershipUnresolved,
     /// Surface-owner assignment ran out of its local work cap.
     TessellationOwnerWorkCapped,
@@ -446,7 +545,8 @@ pub(crate) enum SldprtLossCode {
     TessellationDisplayWithoutGeometry,
     /// No body record links up with the faces; a body hierarchy was derived.
     TopologyBodyHierarchyDerived,
-    /// A face keeps the loops before a missing loop or a loop another face owns.
+    /// A face keeps the loops before a loop that is missing, names no face, or
+    /// another face owns.
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
@@ -501,6 +601,9 @@ pub(crate) enum SldprtLossCode {
     /// The compound document admits a noncanonical CFB encoding that every
     /// stream it names is read past.
     ContainerNoncanonical,
+    /// The u32 count before the implode member of a configuration body
+    /// stream differs from the length the member explodes to (spec §1).
+    ContainerBodyCountMismatch,
     /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
     /// The source dialect identity is not verified.
@@ -697,8 +800,9 @@ pub(crate) enum SldprtLossCode {
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
-    /// A feature folder has no readable member run or its members do not
-    /// remain in one run in regeneration order.
+    /// A feature folder holds no timeline member, or its members do not
+    /// remain in one run in regeneration order. CADIR states a folder over a
+    /// run of members only (open item DI-134).
     DesignFolderDropped,
     /// A stored producer falls outside the shared CADIR timeline position.
     DesignStateNameNative,
@@ -711,7 +815,8 @@ pub(crate) enum SldprtLossCode {
     DesignParameterValueUnread,
     /// Model parameters whose owner is a feature-tree node outside the
     /// timeline (the annotations node, a detail folder), which no design
-    /// feature restates, state no design parameter.
+    /// feature restates, state no design parameter. The record's own fields
+    /// state no parameter and carry no note (open item DI-133).
     DesignParameterOwnerOutsideTimeline,
     /// Configurations of a part whose active configuration does not resolve
     /// to one of them state no design configuration: a scope with
@@ -725,16 +830,24 @@ pub(crate) enum SldprtLossCode {
     /// A body outside the current state has no resolved configuration
     /// evaluation and is retained as an unproduced scope body.
     DesignConfigurationBodyUnplaced,
-    /// Configurations that are not active state no suppression of their
-    /// own: the decoder reads one suppression per feature, from the feature
-    /// tree, which every configuration shares (DI-110).
+    /// The suppression of a feature in a configuration is not read: the
+    /// configuration has no lane, the lane holds no feature object of the
+    /// feature, the object's block holds an input written in place whose
+    /// flag the archive walk does not read, or the flag is other than
+    /// `0` or `1` (DI-110). The feature keeps the base
+    /// suppression there: the active configuration's lane flag, else the
+    /// feature tree's (spec §5.11).
     DesignConfigurationSuppressionUnread,
+    /// A feature that the feature tree states suppressed has the flag `0` in a
+    /// configuration's lane. The feature keeps the feature tree's suppression.
+    DesignSuppressionLaneDisagreement,
     /// Features whose definition or sketch is not stated as the lane of a
     /// configuration states it. A part
     /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
     /// A body's last modifying feature (`LAST_BODY_MODIFYING_FEATURE_ID`),
-    /// which no name of the body's faces states, is not stated.
+    /// which no name of the body's faces states, is not stated: CADIR types
+    /// no last modifying feature of a body (open item DI-135).
     DesignBodyModifierUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
@@ -753,10 +866,22 @@ pub(crate) enum SldprtLossCode {
     /// Extrudes whose blind depth is bound to their record's only dimension,
     /// whose name is neither `Depth` nor `D1`.
     DesignExtrudeDepthAssumed,
+    /// Extrudes whose Boolean operation is the subtraction that form code 1
+    /// of their `moICE_c` object states on most objects; objects that add
+    /// material also store that code.
+    DesignExtrudeOperationAssumed,
+    /// Extrudes that start on their profile plane where no start object of
+    /// their feature-input object has its written form.
+    DesignExtrudeStartAssumed,
     /// Dimensions whose kind is the parameter class a compound-file lane's
     /// own declarations alone give their scalar's class token, which assumes
     /// the token is the lane's own.
     DesignParameterClassAssumed,
+    /// Length and angle dimensions whose value is the real of the scalar
+    /// under their name that shows their display, where no record states a
+    /// parameter class of that scalar that the decoder reads and that real
+    /// shows the display in more than one class reading.
+    DesignParameterClassUnread,
     /// Declaration-order hop classes contradict the face-list join.
     DesignHopClassJoinContradicted,
     /// Dimensions whose scalars' parameter classes the decoder's class
@@ -777,22 +902,99 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeProfileDiffers,
     /// Extrude draft angles whose taper sense is not established.
     DesignExtrudeDraftSenseUnread,
-    /// Extrude face offsets whose sense is not established.
+    /// Extrude face offsets whose sense is not established (open item DI-130).
     DesignExtrudeOffsetSenseUnread,
-    /// Extrude through-next limits without an equivalent neutral limit.
-    DesignExtrudeThroughNextUnmapped,
+    /// Extrudes whose depth dimension stores a first-direction travel that
+    /// states the side opposite to their reversal flag.
+    DesignExtrudeReversalTravelDiffers,
     /// Extrude end limits that no end condition, depth or compact end spec
     /// states.
     DesignExtrudeTerminationUnread,
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSeedsUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAxisUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternCountUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternAngleUnread,
+    /// Pattern operand without a neutral interpretation.
+    DesignPatternSpacingNative,
+
     /// An extrusion has no resolved profile sketch or region selection.
     DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
-    /// Hole starts read from the sole surface selection of the placement sketch.
+    /// A fillet that names no `D1` among its dimensions states its radius in
+    /// its one dimension that is not the conic ratio.
+    DesignFilletRadiusFromRemaining,
+    /// Hole starts that no stored result confirms as the start face: the datum
+    /// plane that the placement sketch names, and a face reference of that
+    /// sketch that the decoder cannot measure against the placement. A face
+    /// that the decoder measures against the placement, and the face that the
+    /// single surface selection of the sketch names, state no loss
+    /// (`sldprt.md` §2).
     DesignHoleStartAssumed,
+    /// A hole start that a stored face list names on more than one face. Of
+    /// the faces that carry the list the face of least identity supplies the
+    /// start: the faces of the input state the current body still holds on the
+    /// placement sketch's plane, or else the faces of one body of the current
+    /// geometry that no feature after the hole made.
+    DesignHoleStartLeastFace,
+    /// A hole start whose list the input state names on no face of the
+    /// placement sketch's plane. The faces of one body of the current geometry
+    /// that carry the list on that plane supply the start, and no feature
+    /// after the hole made one of them.
+    DesignHoleStartCurrentFace,
+    /// A hole start whose stored face list one face of the current body holds
+    /// on the placement sketch's plane, read from the hole's input state: that
+    /// face supplies the start. The input state can carry the list on more
+    /// than one face, and the current body can keep one of them.
+    DesignHoleStartStateFace,
+    /// A hole start read from the plane of the placement sketch, which states
+    /// no surface selection and no walked face: the one face of the stored body
+    /// that lies on that plane supplies the start.
+    DesignHoleStartPlaneFace,
+    /// A hole start read from the points of a 3D position sketch, which states
+    /// no placement plane: the one planar face of the stored body that holds
+    /// every point of that sketch supplies the start.
+    DesignHoleStartPointFace,
+    /// Hole positions at which the stored solid shows no face of the hole.
+    /// Every point of the position sketch stays a position.
+    DesignHolePositionsWitnessed,
+    /// Holes whose position sketch holds a point record of selector 0 and
+    /// point type 0 that the design leaves out, read as no position of the
+    /// hole.
+    DesignHolePointTypeAssumed,
+    /// Pattern seeds named by the copy identities of their faces. The roster
+    /// can lack seeds and can name features that are not seeds.
+    DesignPatternSeedsFromCopies,
+    /// Pattern seeds named by the hops that the copy faces wrap, where a copy
+    /// face names a producer that no single earlier history record carries:
+    /// the roster omits that entry.
+    DesignPatternSeedsPartlyNamed,
+    /// Pattern seeds named by the producers that the copy faces wrap. A copy
+    /// face can name a feature that is not a seed: the copy faces of a seed
+    /// that is itself a pattern or a mirror also wrap the hops of the features
+    /// that the seed's copies repeat.
+    DesignPatternSeedsFromCopyFaces,
+    /// Circular patterns whose stored copies contradict the axis that their
+    /// objects state: the axis keeps its reference and no value.
+    DesignPatternAxisContradicted,
+    /// Circular patterns whose stored copies contradict the axis that their
+    /// objects state and place a parallel axis: the axis runs through the
+    /// centre about which the copies stand.
+    DesignPatternAxisFromCopies,
+    /// Planar surfaces whose interval stores no edge selection: their two
+    /// defining component paths supply the boundary, which no stored result
+    /// tests.
+    DesignPlanarBoundaryDefiningPaths,
+    /// Scales whose center word the decoder reads as the centroid or the
+    /// model origin. Both readings are assumed.
+    DesignScaleCenterAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -800,8 +1002,9 @@ pub(crate) enum SldprtLossCode {
     /// not compare with the stored profile loops.
     DesignExtrudeProfileUnchecked,
     /// Sketch circles built from a dimension record that the design leaves
-    /// out, its dimension naming the stored curve they lie on, or states
-    /// construction where no face of the solid witnesses them.
+    /// out or states construction. A circle that exactly one stored circle or
+    /// arc of its sketch states, which every relation naming the circle names
+    /// instead, charges nothing (open item DI-83).
     DesignSketchDimensionCircle,
     /// Sketch relations on an end of a closed or unbounded curve, the center
     /// of a curve that has none, or a point whose minted id another entity
@@ -815,14 +1018,61 @@ pub(crate) enum SldprtLossCode {
     /// coincidence: the point states the coincidence, and the design holds
     /// no relation record for it.
     DesignSketchRelationSinglePoint,
+    /// Sketch records that state a helper (a text record, a point record
+    /// whose selector has bit 0 set, a line, arc or circle record of selector
+    /// 1, 5, 8 or 13, a point record of type 2, 6, 8 or 19, or a point record
+    /// of selector 0 and point type 0), and the points the decoder derived on
+    /// such records, that the design leaves out with the value they state.
+    /// Such a record leaves where no profile loop uses it, no feature or name
+    /// names it, and every relation that names it has no value and names only
+    /// records that leave. A point record whose place a curve that stays
+    /// states as its start, end or center is no such loss, and neither is one
+    /// whose place a point entity of the sketch states: that curve or that
+    /// point states the place. Nor is a point the decoder built on such a
+    /// record, which the source states no record of. A point of type 6 or 8
+    /// stays where an operation that keeps the type picks its whole sketch,
+    /// and a helper curve where a rib, a sweep, a sheet metal flange or an
+    /// operation with a thin-wall or sheet result does.
+    DesignSketchHelperLeftOut,
+    /// A helper point record that stays a point of its sketch, which holds no
+    /// separate sketch point for such a record: a relation with a value or
+    /// another part of the design names it, a relation without a value names
+    /// it together with an entity that stays, or a feature that picks its
+    /// sketch as a whole keeps its point type.
+    DesignSketchHelperPointStated,
+    /// A helper curve that stays a curve of its sketch, which holds no
+    /// separate curve for such a record: a relation names it, or a feature
+    /// that takes open curves picks its sketch as a whole.
+    DesignSketchHelperCurveStated,
+    /// A line that the decoder builds for a relation leaves the design for a
+    /// line record of the sketch that runs between the same points, and the
+    /// relations that name the built line name the line record.
+    DesignSketchBuiltLineFolded,
     /// Sketch relations with no typed relation of their operands and value:
-    /// they state their native kind.
+    /// the design states their native form, which keeps the type code or the
+    /// dimension class, the flag, each operand's class tag, slot and record,
+    /// and the stored value, and loses the typed relation. Open item EV-256
+    /// states what settles the type table, and open item EV-258 what makes an
+    /// operand resolve to no entity of its sketch.
     DesignSketchRelationNative,
     /// Sketch entities with no planar curve, stated by their native kind
     /// with no solved curve.
     DesignSketchEntityNative,
     /// A block instance has no complete sketch entity projection.
     DesignSketchBlockInstanceNative,
+    /// Sketch texts drop the glyph outlines they store; a writer
+    /// regenerates them from the font.
+    DesignSketchTextOutlineDropped,
+    /// Sketch texts state no layout and no anchor: they run along a path
+    /// whose curve the decoder does not resolve, or their position does not
+    /// project.
+    DesignSketchTextUnplaced,
+    /// Sketch texts store a position off the sketch plane: their anchor is
+    /// its first two coordinates.
+    DesignSketchTextOffPlane,
+    /// Sketch texts state no font or no cap height: their character format
+    /// is the document's, one written earlier, or a point size.
+    DesignSketchTextStyleUnread,
     /// Sketch dimensions that bind no parameter of the design: they state
     /// the value their parameter record stores, or no value.
     DesignSketchDimensionUnbound,
@@ -830,9 +1080,15 @@ pub(crate) enum SldprtLossCode {
     /// lies on the stored axis; the decoder does not read which entity the
     /// record's axis reference names.
     DesignRevolveAxisLineInferred,
-    /// Typed revolves whose axis no record stores: the decoder derived it
-    /// from the sketch's records or the solid's surfaces, and the axis states
-    /// the line of the profile sketch that lies on it.
+    /// Typed revolves whose axis picks the line of their profile sketch that
+    /// lies on the stored axis, where the line that the axis reference names
+    /// by its position among the sketch's line records does not lie on it.
+    DesignRevolveAxisLineIndexDisagrees,
+    /// Typed revolves whose axis is neither a reference record's nor the
+    /// chord of the sketch's selected construction line: the decoder derived
+    /// it from the sketch's origin, its profile's points or the solid's
+    /// surfaces, and the axis states the line of the profile sketch that lies
+    /// on it (open item DI-136).
     DesignRevolveAxisDerived,
     /// Typed revolves whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
@@ -925,9 +1181,12 @@ impl SldprtLossCode {
             Self::HistorySummaryIgnored => "history.summary-ignored",
             Self::SketchProfileRejected => "sketch.profile-rejected",
             Self::SketchProfileCrossingKept => "sketch.profile-crossing-kept",
-            Self::SketchListedLineConstructionAssumed => "sketch.listed-line-construction-assumed",
             Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
-            Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
+            Self::SketchSplineRecordUnread => "sketch.spline-record-unread",
+            Self::SketchSplineListClassAssumed => "sketch.spline-list-class-assumed",
+            Self::SketchCurveRecordUnread => "sketch.curve-record-unread",
+            Self::SketchRecordsUnread => "sketch.records-unread",
+            Self::SketchRecordHeadUnread => "sketch.record-head-unread",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchPlacementUnread => "sketch.placement-unread",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -936,9 +1195,11 @@ impl SldprtLossCode {
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
             Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
+            Self::SketchTextDropped => "sketch.text-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
+            Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
             Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
@@ -977,24 +1238,46 @@ impl SldprtLossCode {
             Self::FeatureInputSupportFaceRetained => "feature.input-support-face-retained",
             Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureScaleBodiesUnread => "feature.scale-bodies-unread",
+            Self::FeatureScaleBodiesAssumed => "feature.scale-bodies-assumed",
             Self::FeatureScaleNameDuplicate => "feature.scale-name-duplicate",
+            Self::FeatureScaleTagAssumed => "feature.scale-tag-assumed",
+            Self::FeatureScaleIntervalAmbiguous => "feature.scale-interval-ambiguous",
+            Self::FeatureScaleConfigUnread => "feature.scale-config-unread",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
+            Self::FeatureInputMapCountUnstated => "feature.input-map-count-unstated",
+            Self::FeatureInputArchiveVersionUnstated => "feature.input-archive-version-unstated",
             Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
-            Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
+            Self::FeatureSweepPathContactAssumed => "feature.sweep-path-contact-assumed",
             Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
+            Self::FeatureSweepPathOrientationAssumed => "feature.sweep-path-orientation-assumed",
+            Self::FeatureSweepPathPointBasisAssumed => "feature.sweep-path-point-basis-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
+            Self::FeatureSweepSectionSourceAssumed => "feature.sweep-section-source-assumed",
+            Self::FeatureSweepSectionDeclarationPreferred => {
+                "feature.sweep-section-declaration-preferred"
+            }
             Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
+            Self::FeatureComponentSourceFormAssumed => "feature.component-source-form-assumed",
+            Self::FeatureChamferDistanceOrderAssumed => "feature.chamfer-distance-order-assumed",
+            Self::FeatureChamferRecordEdgesAssumed => "feature.chamfer-record-edges-assumed",
+            Self::FeatureChamferStoppedOperandsKept => "feature.chamfer-stopped-operands-kept",
+            Self::FeatureChamferSurfaceIdentityAssumed => {
+                "feature.chamfer-surface-identity-assumed"
+            }
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
+            Self::FeatureLoftGuideProfileAssumed => "feature.loft-guide-profile-assumed",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
+            Self::FeatureExtrudeCutAssumed => "feature.extrude-cut-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
             Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
@@ -1006,9 +1289,6 @@ impl SldprtLossCode {
             Self::FeatureEdgeTerminalUnresolved => "feature.edge-terminal-unresolved",
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
-            Self::GeometrySurfaceCarrierAmbiguous => "geometry.surface-carrier-ambiguous",
-            Self::GeometryOffsetValidityUnresolved => "geometry.offset-validity-unresolved",
-            Self::GeometrySpunProfileIntervalIgnored => "geometry.spun-profile-interval-ignored",
             Self::GeometryBlendCacheUnsolved => "geometry.blend-cache-unsolved",
             Self::GeometryEdgeSupportCurveUntyped => "geometry.edge-support-curve-untyped",
             Self::GeometryChartSeamCrossingAssumed => "geometry.chart-seam-crossing-assumed",
@@ -1018,12 +1298,6 @@ impl SldprtLossCode {
             Self::GeometryPcurveAmbiguous => "geometry.pcurve-ambiguous",
             Self::GeometrySurfaceSolverWorkCapped => "geometry.surface-solver-work-capped",
             Self::GeometrySplineLanesUnpaired => "geometry.spline-lanes-unpaired",
-            Self::GeometrySplineWeightNonpositive => "geometry.spline-weight-nonpositive",
-            Self::GeometrySplineFieldsInconsistent => "geometry.spline-fields-inconsistent",
-            Self::GeometryConeHalfAngleSignUnresolved => "geometry.cone-half-angle-sign-unresolved",
-            Self::GeometryConeHalfAngleIdentityRefused => {
-                "geometry.cone-half-angle-identity-refused"
-            }
             Self::GeometryFamilyNotTransferred => "geometry.family-not-transferred",
             Self::GeometryCarrierNotTransferred => "geometry.carrier-not-transferred",
             Self::GeometryCarrierAssumed => "geometry.carrier-assumed",
@@ -1033,13 +1307,13 @@ impl SldprtLossCode {
             Self::TopologyEdgeIntervalReanchored => "topology.edge-interval-reanchored",
             Self::TopologyEdgeIntervalOffChart => "topology.edge-interval-off-chart",
             Self::TopologyEdgeIntervalDropped => "topology.edge-interval-dropped",
-            Self::GeometryIntersectionLayoutUnknown => "geometry.intersection-layout-unknown",
             Self::GeometryCarrierApproximated => "geometry.carrier-approximated",
             Self::GeometryIntersectionTerminatorAbsent => "geometry.intersection-terminator-absent",
             Self::MetadataAttributeUnresolved => "metadata.attribute-unresolved",
             Self::AppearanceFaceColorUnresolved => "appearance.face-color-unresolved",
             Self::AppearanceAssignmentUnresolved => "appearance.assignment-unresolved",
             Self::NativeAppearanceScopeUnresolved => "appearance.native-scope-unresolved",
+            Self::AppearanceFaceTargetAssumed => "appearance.face-target-assumed",
             Self::TessellationFaceOwnershipUnresolved => "tessellation.face-ownership-unresolved",
             Self::TessellationOwnerWorkCapped => "tessellation.owner-work-capped",
             Self::TessellationReusedTagAmbiguous => "tessellation.reused-tag-ambiguous",
@@ -1070,6 +1344,7 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream => "container.no-parasolid-stream",
             Self::ContainerParasolidProbeCapped => "container.parasolid-probe-capped",
             Self::ContainerNoncanonical => "container.noncanonical",
+            Self::ContainerBodyCountMismatch => "container.body-count-mismatch",
             Self::SourcePreservedImageUnavailable => "source.preserved-image-unavailable",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::KernelDialectUnverified => "source.kernel-dialect-unverified",
@@ -1180,6 +1455,7 @@ impl SldprtLossCode {
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
             Self::DesignConfigurationBodyUnplaced => "design.configuration-body-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
+            Self::DesignSuppressionLaneDisagreement => "design.suppression-lane-disagreement",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
             Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
             Self::DesignConfigurationDefinitionUnstated => {
@@ -1189,8 +1465,11 @@ impl SldprtLossCode {
             Self::DesignParameterReferenceUnbound => "design.parameter-reference-unbound",
             Self::DesignParameterReferenceAsText => "design.parameter-reference-as-text",
             Self::DesignExtrudeDepthAssumed => "design.extrude-depth-assumed",
+            Self::DesignExtrudeOperationAssumed => "design.extrude-operation-assumed",
+            Self::DesignExtrudeStartAssumed => "design.extrude-start-assumed",
             Self::DesignHopClassJoinContradicted => "design.hop-class-join-contradicted",
             Self::DesignParameterClassAssumed => "design.parameter-class-assumed",
+            Self::DesignParameterClassUnread => "design.parameter-class-unread",
             Self::DesignParameterClassesDisagree => "design.parameter-classes-disagree",
             Self::DesignEquationUnread => "design.equation-unread",
             Self::DesignEquationSource => "design.equation-source",
@@ -1198,15 +1477,37 @@ impl SldprtLossCode {
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
-            Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
+            Self::DesignExtrudeReversalTravelDiffers => "design.extrude-reversal-travel-differs",
             Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignPatternSeedsUnread => "design.pattern-seeds-unread",
+            Self::DesignPatternAxisUnread => "design.pattern-axis-unread",
+            Self::DesignPatternCountUnread => "design.pattern-count-unread",
+            Self::DesignPatternAngleUnread => "design.pattern-angle-unread",
+            Self::DesignPatternSpacingNative => "design.pattern-spacing-native",
+
             Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignFilletRadiusFromRemaining => "design.fillet-radius-from-remaining",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
+            Self::DesignHoleStartLeastFace => "design.hole-start-least-face",
+            Self::DesignHoleStartCurrentFace => "design.hole-start-current-face",
+            Self::DesignHoleStartStateFace => "design.hole-start-state-face",
+            Self::DesignHoleStartPlaneFace => "design.hole-start-plane-face",
+            Self::DesignHoleStartPointFace => "design.hole-start-point-face",
+            Self::DesignHolePositionsWitnessed => "design.hole-positions-witnessed",
+            Self::DesignHolePointTypeAssumed => "design.hole-point-type-assumed",
+            Self::DesignPatternSeedsFromCopies => "design.pattern-seeds-from-copies",
+            Self::DesignPatternSeedsPartlyNamed => "design.pattern-seeds-partly-named",
+            Self::DesignPatternSeedsFromCopyFaces => "design.pattern-seeds-from-copy-faces",
+            Self::DesignPatternAxisContradicted => "design.pattern-axis-contradicted",
+            Self::DesignPatternAxisFromCopies => "design.pattern-axis-from-copies",
+            Self::DesignPlanarBoundaryDefiningPaths => "design.planar-boundary-defining-paths",
+            Self::DesignScaleCenterAssumed => "design.scale-center-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
+            Self::DesignRevolveAxisLineIndexDisagrees => "design.revolve-axis-line-index-disagrees",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
@@ -1218,9 +1519,17 @@ impl SldprtLossCode {
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
+            Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
+            Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
+            Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
+            Self::DesignSketchBuiltLineFolded => "design.sketch-built-line-folded",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
             Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
+            Self::DesignSketchTextOutlineDropped => "design.sketch-text-outline-dropped",
+            Self::DesignSketchTextUnplaced => "design.sketch-text-unplaced",
+            Self::DesignSketchTextOffPlane => "design.sketch-text-off-plane",
+            Self::DesignSketchTextStyleUnread => "design.sketch-text-style-unread",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
     }
@@ -1327,16 +1636,21 @@ impl SldprtLossCode {
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
-            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
+            | Self::SketchReuseContoursAssumed
+            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
-            | Self::SketchListedLineConstructionAssumed
             | Self::SketchBitmapOwnershipAssumed
-            | Self::SketchListedCurveRelationDropped
+            | Self::SketchSplineRecordUnread
+            | Self::SketchSplineListClassAssumed
+            | Self::SketchCurveRecordUnread
+            | Self::SketchRecordsUnread
+            | Self::SketchRecordHeadUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
@@ -1370,24 +1684,42 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleBodiesUnread
+            | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
+            | Self::FeatureScaleTagAssumed
+            | Self::FeatureScaleIntervalAmbiguous
+            | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
+            | Self::FeatureInputMapCountUnstated
+            | Self::FeatureInputArchiveVersionUnstated
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
-            | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
+            | Self::FeatureSweepPathContactAssumed
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
+            | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureSweepSectionSourceAssumed
+            | Self::FeatureSweepSectionDeclarationPreferred
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureComponentSourceFormAssumed
+            | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferRecordEdgesAssumed
+            | Self::FeatureChamferStoppedOperandsKept
+            | Self::FeatureChamferSurfaceIdentityAssumed
             | Self::FeatureLoftGuidesUnresolved
+            | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
+            | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
@@ -1397,10 +1729,7 @@ impl SldprtLossCode {
             | Self::FeatureEdgeTerminalUnresolved
             | Self::FeatureBodyPathAmbiguous
             | Self::GeometryFaceSupportSurfaceUntyped
-            | Self::GeometrySurfaceCarrierAmbiguous
-            | Self::GeometrySpunProfileIntervalIgnored
             | Self::GeometryBlendCacheUnsolved
-            | Self::GeometryOffsetValidityUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
@@ -1409,10 +1738,6 @@ impl SldprtLossCode {
             | Self::GeometryPcurveAmbiguous
             | Self::GeometrySurfaceSolverWorkCapped
             | Self::GeometrySplineLanesUnpaired
-            | Self::GeometrySplineWeightNonpositive
-            | Self::GeometrySplineFieldsInconsistent
-            | Self::GeometryConeHalfAngleSignUnresolved
-            | Self::GeometryConeHalfAngleIdentityRefused
             | Self::GeometryFamilyNotTransferred
             | Self::GeometryCarrierNotTransferred
             | Self::GeometryCarrierAssumed
@@ -1422,13 +1747,13 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
-            | Self::GeometryIntersectionLayoutUnknown
             | Self::GeometryCarrierApproximated
             | Self::GeometryIntersectionTerminatorAbsent
             | Self::MetadataAttributeUnresolved
             | Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
             | Self::NativeAppearanceScopeUnresolved
+            | Self::AppearanceFaceTargetAssumed
             | Self::TessellationFaceOwnershipUnresolved
             | Self::TessellationOwnerWorkCapped
             | Self::TessellationReusedTagAmbiguous
@@ -1449,6 +1774,7 @@ impl SldprtLossCode {
             | Self::TopologyPcurveCarrierOffSurface
             | Self::MaterialMetadataNotTransferred
             | Self::ContainerNoncanonical
+            | Self::ContainerBodyCountMismatch
             | Self::ContainerParasolidProbeCapped
             | Self::SourceDialectUnverified
             | Self::KernelDialectUnverified
@@ -1486,6 +1812,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
+            | Self::DesignSuppressionLaneDisagreement
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
@@ -1493,6 +1820,8 @@ impl SldprtLossCode {
             | Self::DesignParameterReferenceUnbound
             | Self::DesignParameterReferenceAsText
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignExtrudeOperationAssumed
+            | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
             | Self::DesignParameterClassesDisagree
@@ -1502,12 +1831,32 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
-            | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
+            | Self::DesignHoleStartLeastFace
+            | Self::DesignHoleStartCurrentFace
+            | Self::DesignHoleStartStateFace
+            | Self::DesignHoleStartPlaneFace
+            | Self::DesignHoleStartPointFace
+            | Self::DesignHolePositionsWitnessed
+            | Self::DesignHolePointTypeAssumed
+            | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternSeedsPartlyNamed
+            | Self::DesignPatternSeedsFromCopyFaces
+            | Self::DesignPatternAxisContradicted
+            | Self::DesignPatternAxisFromCopies
+            | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignScaleCenterAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1516,11 +1865,20 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchHelperLeftOut
+            | Self::DesignSketchHelperPointStated
+            | Self::DesignSketchHelperCurveStated
+            | Self::DesignSketchBuiltLineFolded
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
+            | Self::DesignSketchTextOutlineDropped
+            | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
+            | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
+            | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
@@ -1547,6 +1905,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveProfileUnchecked
+            | Self::DesignParameterClassUnread
             | Self::HistoryRollbackMarkClassInferred
             | Self::HistoryXmlNormalised
             | Self::HistorySummaryIgnored => Severity::Info,
@@ -1653,6 +2012,7 @@ impl SldprtLossCode {
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
+            | Self::DesignSuppressionLaneDisagreement
             | Self::DesignConfigurationDefinitionUnstated
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
@@ -1673,31 +2033,63 @@ impl SldprtLossCode {
             | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
+            | Self::DesignExtrudeOperationAssumed
+            | Self::DesignExtrudeStartAssumed
             | Self::DesignHopClassJoinContradicted
             | Self::DesignParameterClassAssumed
+            | Self::DesignParameterClassUnread
             | Self::DesignParameterClassesDisagree
             | Self::DesignEquationSource
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
-            | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeReversalTravelDiffers
             | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignPatternSeedsUnread
+            | Self::DesignPatternAxisUnread
+            | Self::DesignPatternCountUnread
+            | Self::DesignPatternAngleUnread
+            | Self::DesignPatternSpacingNative
             | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
+            | Self::DesignFilletRadiusFromRemaining
             | Self::DesignHoleStartAssumed
+            | Self::DesignHoleStartLeastFace
+            | Self::DesignHoleStartCurrentFace
+            | Self::DesignHoleStartStateFace
+            | Self::DesignHoleStartPlaneFace
+            | Self::DesignHoleStartPointFace
+            | Self::DesignHolePositionsWitnessed
+            | Self::DesignHolePointTypeAssumed
+            | Self::DesignPatternSeedsFromCopies
+            | Self::DesignPatternSeedsPartlyNamed
+            | Self::DesignPatternSeedsFromCopyFaces
+            | Self::DesignPatternAxisContradicted
+            | Self::DesignPatternAxisFromCopies
+            | Self::DesignPlanarBoundaryDefiningPaths
+            | Self::DesignScaleCenterAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
+            | Self::DesignSketchHelperLeftOut
+            | Self::DesignSketchHelperPointStated
+            | Self::DesignSketchHelperCurveStated
+            | Self::DesignSketchBuiltLineFolded
             | Self::DesignSketchRelationNative
             | Self::DesignSketchBlockInstanceNative
+            | Self::DesignSketchTextOutlineDropped
+            | Self::DesignSketchTextUnplaced
+            | Self::DesignSketchTextOffPlane
+            | Self::DesignSketchTextStyleUnread
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
+            | Self::DesignRevolveAxisLineIndexDisagrees
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
@@ -1725,19 +2117,12 @@ impl SldprtLossCode {
             Self::GeometryBlendCacheUnsolved => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyGraphNotTransferred => LossTaxonomy::TopologyNotTransferred,
             Self::GeometryFaceSupportSurfaceUntyped
-            | Self::GeometrySurfaceCarrierAmbiguous
-            | Self::GeometrySpunProfileIntervalIgnored
-            | Self::GeometryOffsetValidityUnresolved
             | Self::GeometryEdgeSupportCurveUntyped
             | Self::GeometryChartSeamCrossingAssumed
             | Self::GeometryTolerantEdgeCurveUnread
             | Self::GeometryPointRecordAmbiguous
             | Self::GeometryCurveMarkerConflict
             | Self::GeometrySplineLanesUnpaired
-            | Self::GeometrySplineWeightNonpositive
-            | Self::GeometrySplineFieldsInconsistent
-            | Self::GeometryConeHalfAngleSignUnresolved
-            | Self::GeometryConeHalfAngleIdentityRefused
             | Self::GeometryFamilyNotTransferred
             | Self::GeometryCarrierNotTransferred
             | Self::GeometryCarrierAssumed
@@ -1747,7 +2132,6 @@ impl SldprtLossCode {
             | Self::TopologyEdgeIntervalReanchored
             | Self::TopologyEdgeIntervalOffChart
             | Self::TopologyEdgeIntervalDropped
-            | Self::GeometryIntersectionLayoutUnknown
             | Self::GeometryParasolidNotTransferred
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred
@@ -1757,7 +2141,8 @@ impl SldprtLossCode {
             }
             Self::AppearanceFaceColorUnresolved
             | Self::AppearanceAssignmentUnresolved
-            | Self::NativeAppearanceScopeUnresolved => LossTaxonomy::MaterialNotTransferred,
+            | Self::NativeAppearanceScopeUnresolved
+            | Self::AppearanceFaceTargetAssumed => LossTaxonomy::MaterialNotTransferred,
             Self::TopologyShellEdgeUnpaired
             | Self::TessellationFaceOwnershipUnresolved
             | Self::TessellationOwnerWorkCapped
@@ -1775,6 +2160,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftFaceDocumentLayoutAssumed
             | Self::PmiSwiftFaceDocumentTailAssumed
             | Self::ContainerNoncanonical
+            | Self::ContainerBodyCountMismatch
             | Self::HistoryRollbackMarkClassInferred => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut
@@ -1812,16 +2198,21 @@ impl SldprtLossCode {
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
             | Self::SketchMarkerReadingDropped
+            | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
-            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
+            | Self::SketchReuseContoursAssumed
+            | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchProfileRejected
             | Self::SketchProfileCrossingKept
-            | Self::SketchListedLineConstructionAssumed
             | Self::SketchBitmapOwnershipAssumed
-            | Self::SketchListedCurveRelationDropped
+            | Self::SketchSplineRecordUnread
+            | Self::SketchSplineListClassAssumed
+            | Self::SketchCurveRecordUnread
+            | Self::SketchRecordsUnread
+            | Self::SketchRecordHeadUnread
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
@@ -1856,24 +2247,42 @@ impl SldprtLossCode {
             | Self::FeatureInputObjectUnbound
             | Self::FeatureBoundingBoxBodyListNative
             | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureScaleBodiesUnread
+            | Self::FeatureScaleBodiesAssumed
             | Self::FeatureScaleNameDuplicate
+            | Self::FeatureScaleTagAssumed
+            | Self::FeatureScaleIntervalAmbiguous
+            | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureInputClassMapUnreconciled
+            | Self::FeatureInputMapCountUnstated
+            | Self::FeatureInputArchiveVersionUnstated
             | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
-            | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
+            | Self::FeatureSweepPathContactAssumed
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
+            | Self::FeatureSweepPathOrientationAssumed
+            | Self::FeatureSweepPathPointBasisAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureSweepSectionSourceAssumed
+            | Self::FeatureSweepSectionDeclarationPreferred
             | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureComponentSourceFormAssumed
+            | Self::FeatureChamferDistanceOrderAssumed
+            | Self::FeatureChamferRecordEdgesAssumed
+            | Self::FeatureChamferStoppedOperandsKept
+            | Self::FeatureChamferSurfaceIdentityAssumed
             | Self::FeatureLoftGuidesUnresolved
+            | Self::FeatureLoftGuideProfileAssumed
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
+            | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
@@ -2106,16 +2515,21 @@ mod tests {
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
                 "sketch.marker-reading-dropped",
+                "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
+                "sketch.reuse-contours-assumed",
                 "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",
-                "sketch.listed-line-construction-assumed",
                 "sketch.bitmap-ownership-assumed",
-                "sketch.listed-curve-relation-dropped",
+                "sketch.spline-record-unread",
+                "sketch.spline-list-class-assumed",
+                "sketch.curve-record-unread",
+                "sketch.records-unread",
+                "sketch.record-head-unread",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
@@ -2150,24 +2564,42 @@ mod tests {
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.input-class-map-unreconciled",
+                "feature.input-map-count-unstated",
+                "feature.input-archive-version-unstated",
                 "feature.bounding-box-body-list-native",
                 "feature.detail-cabinet-tail-unresolved",
+                "feature.scale-bodies-unread",
+                "feature.scale-bodies-assumed",
                 "feature.scale-name-duplicate",
+                "feature.scale-tag-assumed",
+                "feature.scale-interval-ambiguous",
+                "feature.scale-config-unread",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
                 "feature.surface-class-cell-assumed",
-                "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
+                "feature.sweep-path-contact-assumed",
                 "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
+                "feature.sweep-path-orientation-assumed",
+                "feature.sweep-path-point-basis-assumed",
                 "feature.sweep-merge-assumed",
+                "feature.sweep-section-source-assumed",
+                "feature.sweep-section-declaration-preferred",
                 "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
+                "feature.component-source-form-assumed",
+                "feature.chamfer-distance-order-assumed",
+                "feature.chamfer-record-edges-assumed",
+                "feature.chamfer-stopped-operands-kept",
+                "feature.chamfer-surface-identity-assumed",
                 "feature.loft-guides-unresolved",
+                "feature.loft-guide-profile-assumed",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
+                "feature.extrude-cut-assumed",
                 "feature.offset-plane-side-assumed",
                 "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
@@ -2177,9 +2609,6 @@ mod tests {
                 "feature.edge-terminal-unresolved",
                 "feature.body-path-ambiguous",
                 "geometry.face-support-surface-untyped",
-                "geometry.surface-carrier-ambiguous",
-                "geometry.offset-validity-unresolved",
-                "geometry.spun-profile-interval-ignored",
                 "geometry.blend-cache-unsolved",
                 "geometry.edge-support-curve-untyped",
                 "geometry.chart-seam-crossing-assumed",
@@ -2189,10 +2618,6 @@ mod tests {
                 "geometry.pcurve-ambiguous",
                 "geometry.surface-solver-work-capped",
                 "geometry.spline-lanes-unpaired",
-                "geometry.spline-weight-nonpositive",
-                "geometry.spline-fields-inconsistent",
-                "geometry.cone-half-angle-sign-unresolved",
-                "geometry.cone-half-angle-identity-refused",
                 "geometry.family-not-transferred",
                 "geometry.carrier-not-transferred",
                 "geometry.carrier-assumed",
@@ -2202,13 +2627,13 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
-                "geometry.intersection-layout-unknown",
                 "geometry.carrier-approximated",
                 "geometry.intersection-terminator-absent",
                 "metadata.attribute-unresolved",
                 "appearance.face-color-unresolved",
                 "appearance.assignment-unresolved",
                 "appearance.native-scope-unresolved",
+                "appearance.face-target-assumed",
                 "tessellation.face-ownership-unresolved",
                 "tessellation.owner-work-capped",
                 "tessellation.reused-tag-ambiguous",
@@ -2237,6 +2662,7 @@ mod tests {
                 "container.no-parasolid-stream",
                 "container.parasolid-probe-capped",
                 "container.noncanonical",
+                "container.body-count-mismatch",
                 "source.preserved-image-unavailable",
                 "source.dialect-unverified",
                 "source.kernel-dialect-unverified",
@@ -2319,6 +2745,7 @@ mod tests {
                 "design.configuration-state-unplaced",
                 "design.configuration-body-unplaced",
                 "design.configuration-suppression-unread",
+                "design.suppression-lane-disagreement",
                 "design.configuration-definition-unstated",
                 "design.body-modifier-unstated",
                 "design.configuration-parameter-unread",
@@ -2326,7 +2753,10 @@ mod tests {
                 "design.parameter-reference-unbound",
                 "design.parameter-reference-as-text",
                 "design.extrude-depth-assumed",
+                "design.extrude-operation-assumed",
+                "design.extrude-start-assumed",
                 "design.parameter-class-assumed",
+                "design.parameter-class-unread",
                 "design.hop-class-join-contradicted",
                 "design.parameter-classes-disagree",
                 "design.equation-unread",
@@ -2335,23 +2765,52 @@ mod tests {
                 "design.extrude-profile-differs",
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
-                "design.extrude-through-next-unmapped",
+                "design.extrude-reversal-travel-differs",
                 "design.extrude-termination-unread",
                 "design.operand-unread",
+                "design.pattern-seeds-unread",
+                "design.pattern-axis-unread",
+                "design.pattern-count-unread",
+                "design.pattern-angle-unread",
+                "design.pattern-spacing-native",
                 "design.extrude-profile-unresolved",
                 "design.operand-native",
+                "design.fillet-radius-from-remaining",
                 "design.hole-start-assumed",
+                "design.hole-start-least-face",
+                "design.hole-start-current-face",
+                "design.hole-start-state-face",
+                "design.hole-start-plane-face",
+                "design.hole-start-point-face",
+                "design.hole-positions-witnessed",
+                "design.hole-point-type-assumed",
+                "design.pattern-seeds-from-copies",
+                "design.pattern-seeds-partly-named",
+                "design.pattern-seeds-from-copy-faces",
+                "design.pattern-axis-contradicted",
+                "design.pattern-axis-from-copies",
+                "design.planar-boundary-defining-paths",
+                "design.scale-center-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
                 "design.sketch-locus-unplaced",
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
+                "design.sketch-helper-left-out",
+                "design.sketch-helper-point-stated",
+                "design.sketch-helper-curve-stated",
+                "design.sketch-built-line-folded",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
                 "design.sketch-block-instance-native",
+                "design.sketch-text-outline-dropped",
+                "design.sketch-text-unplaced",
+                "design.sketch-text-off-plane",
+                "design.sketch-text-style-unread",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
+                "design.revolve-axis-line-index-disagrees",
                 "design.revolve-axis-derived",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",

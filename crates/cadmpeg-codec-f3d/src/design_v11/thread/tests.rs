@@ -207,24 +207,28 @@ fn metric_pitch_stays_in_millimetres() {
 }
 
 #[test]
-fn a_thread_notes_its_native_detail_and_its_start() {
+fn a_thread_notes_its_unread_detail_and_its_start() {
     let mut stored = construction();
-    let detail = |stated: &Stated| {
+    let notes = |stated: &Stated| {
         let code = F3dLossCode::ThreadDetailNative.kind();
-        let mut notes = stated.losses.iter().filter(|loss| loss.code == code);
-        let (Some(note), None) = (notes.next(), notes.next()) else {
-            panic!("one note of the detail")
-        };
-        note.message.clone()
+        stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code == code)
+            .map(|loss| loss.message.clone())
+            .collect::<Vec<_>>()
     };
     let stated = document(&stored).stated();
-    let note = detail(&stated);
-    assert!(note.contains("60 degrees") && note.contains("groove profile"));
-    assert!(!note.contains("side is unread") && !note.contains("hand is unread"));
+    assert!(notes(&stated).is_empty());
     assert!(stated.native("f3d:external"));
+    assert!(stated.native("f3d:flank_angle"));
     stored.extended = None;
-    let note = detail(&document(&stored).stated());
-    assert!(note.contains("hand is unread"));
+    let stated = document(&stored).stated();
+    let [note] = &notes(&stated)[..] else {
+        panic!("one note of the detail")
+    };
+    assert!(note.contains("its side or its hand"));
+    assert!(stated.native("f3d:flank_angle") && !stated.native("f3d:external"));
 
     let mut hole_thread = construction();
     hole_thread.form = DesignThreadForm::CompactExtended(crate::records::identity::Located {
@@ -235,7 +239,7 @@ fn a_thread_notes_its_native_detail_and_its_start() {
         scope(DesignFeatureKind::Hole),
         scope_at(DesignScopePayload::Thread(Some(hole_thread)), 40),
     ]);
-    assert!(detail(&hole.stated()).contains("40"));
+    assert!(hole.stated().native("f3d:flank_angle"));
 
     let mut offset_thread = construction();
     offset_thread.extended = None;

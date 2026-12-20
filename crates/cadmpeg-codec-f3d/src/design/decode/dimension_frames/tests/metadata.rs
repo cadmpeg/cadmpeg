@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{parse_dimension_annotation_frame, push_genesis_block, push_reference};
+use super::{
+    parse_dimension_annotation_frame, push_genesis_block, push_reference, FrameReferences,
+    UNREGISTERED,
+};
 use std::collections::{HashMap, HashSet};
 
 fn annotation_bytes(genesis: Option<u64>) -> (Vec<u8>, usize) {
@@ -42,8 +45,11 @@ fn parse(bytes: &[u8]) -> Option<crate::records::dimensions::DesignDimensionAnno
         bytes.len(),
         Some(383),
         &HashMap::from([(390, 391)]),
-        &HashSet::from([354, 376]),
-        &HashSet::from([201]),
+        FrameReferences {
+            geometry_indices: &HashSet::from([354, 376]),
+            sketch_entities: &HashSet::from([201]),
+            null_locus: UNREGISTERED,
+        },
     )
 }
 
