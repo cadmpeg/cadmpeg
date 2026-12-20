@@ -64,6 +64,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSegmentBackedUpData_c" => |r| ctx::segmentbackup(r),
         "moAreaUnits_c" => |r| config::unit(r),
         "moBBoxCenterData_c" => |r| feature::bbox(r),
+        "moBBoxCenterData2_c" => |r| feature::bbox2(r),
         "moBaseBody_c" => |r| feature::base_body::basebody(r),
         "moBendEndSurfIdRep_c" => |r| idrep::rep(r),
         "moSketchPatternSurfIdRep_c" => |r| idrep::rep(r),
@@ -157,7 +158,7 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moDetailCabinet_c" => |r| feature::detailcabinet(r),
         "moDetailFolder_c" => |r| feature::nonefolder(r, "moDetailFolder_c"),
         "moDome_c" => |r| feature::dome(r, "moDome_c"),
-        "moDeleteBody_c" | "moThicken_c" => |r| feature::framedfeature(r),
+        "moDeleteBody_c" | "moThicken_c" | "moSculpt_c" => |r| feature::framedfeature(r),
         "moBreakCornerFeat_c" => |r| feature::break_corner(r),
         "moDeleteBodyData_c" => |r| feature::deletebodydata(r),
         "moUiBend_c" => |r| feature::uibend(r),
@@ -503,6 +504,9 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moMoldPartingGeomEndEdgeIdRep_c" => |r| idrep::rep(r),
         "moSimpleCavitySurfIdRep_c" => |r| idrep::rep(r),
         "moLeftTrimEdgeIdRep_c" => |r| idrep::rep(r),
+        "moPunchSurfIdRep_c" | "moLeftSculptEdgeIdRep_c" | "moRightSculptEdgeIdRep_c" => {
+            |r| idrep::rep(r)
+        }
         "moTrimExtEdgeIdRep_c" => |r| idrep::rep(r),
         "moExtensionSurfIdRep_c" => |r| idrep::rep(r),
         "moSurfExtTrimmedEdgeIdRep_c" => |r| idrep::rep(r),

@@ -1860,6 +1860,7 @@ mod end_point_handle;
 mod favourite_view;
 mod flat_pattern;
 mod folder_own_bytes;
+mod framed_identity;
 mod helix;
 mod hem;
 mod hem_bend;
