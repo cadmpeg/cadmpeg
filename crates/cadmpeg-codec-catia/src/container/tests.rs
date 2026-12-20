@@ -1815,3 +1815,121 @@ fn outer_stream_view_reads_data_document_property_and_see_body_streams() {
     );
     assert_eq!(see_view.declared_class_streams("CATPrtCont").len(), 1);
 }
+
+fn structure_pool(entries: &[&str]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let count = u32::try_from(entries.len() + 1).expect("fixture count");
+    body.push(u8::try_from(0x80 + count).expect("fixture count atom"));
+    for entry in entries {
+        body.push(u8::try_from(entry.len() + 1).expect("fixture entry"));
+        body.extend_from_slice(entry.as_bytes());
+    }
+    let total = u32::try_from(6 + body.len()).expect("fixture length");
+    let mut bytes = vec![0x7c, 0x02];
+    bytes.extend_from_slice(&total.to_le_bytes());
+    bytes.extend_from_slice(&body);
+    bytes
+}
+
+fn housing_pool() -> Vec<u8> {
+    structure_pool(&[
+        "ASMPRODUCT",
+        "Housing",
+        "Housing",
+        "_InstanceName",
+        "Housing.1",
+        "Coincidence.1",
+        "_Position",
+    ])
+}
+
+#[test]
+fn declared_product_container_wins_over_cgmgeom_and_transfers_instances() {
+    let mut product_data = framed_declaration_payload(&[
+        ("CGMGeom", "CATFeatCont", [1, 0, 0, 1]),
+        ("CATMechProdCont", "CATProdCont", [1, 0, 0, 2]),
+    ]);
+    product_data.extend(housing_pool());
+    let product = synthetic_outer_v5(&[("Data", &product_data)]);
+    assert_eq!(
+        crate::classify_v5_document(&product),
+        crate::V5DocumentKind::CatProduct
+    );
+
+    let summary = CatiaCodec
+        .inspect(
+            &mut Cursor::new(product.as_slice()),
+            &cadmpeg_core::decode::InspectOptions::default(),
+        )
+        .expect("inspect product");
+    assert!(summary.losses.iter().any(|loss| {
+        loss.code == crate::loss::CatiaLossCode::AssemblyPlacementsNotTransferred.kind()
+    }));
+    assert!(summary
+        .losses
+        .iter()
+        .all(|loss| loss.code != crate::loss::CatiaLossCode::SourceNonPartDocumentKind.kind()));
+
+    let decoded = CatiaCodec
+        .decode(
+            &mut Cursor::new(product.as_slice()),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode product");
+    assert!(decoded.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::CatiaLossCode::AssemblyPlacementsNotTransferred.kind()
+    }));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| { loss.code != crate::loss::CatiaLossCode::SourceNonPartDocumentKind.kind() }));
+    let ir = decoded.ir();
+    let root = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.is_root())
+        .expect("root");
+    assert_eq!(
+        root.kind,
+        Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
+    );
+    assert_eq!(root.source_name.as_deref(), Some("Housing"));
+    assert_eq!(root.occurrences.len(), 1);
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter()
+        .find(|occurrence| occurrence.id == root.occurrences[0])
+        .expect("occurrence");
+    assert_eq!(occurrence.name.as_deref(), Some("Housing.1"));
+    assert!(occurrence.transform.is_none());
+    let prototype = ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| definition.id == occurrence.prototype)
+        .expect("prototype");
+    assert_eq!(prototype.part_number.as_deref(), Some("Housing"));
+    assert!(ir
+        .model
+        .occurrences
+        .iter()
+        .all(|occurrence| occurrence.name.as_deref() != Some("Coincidence.1")));
+
+    let mut part_data = framed_declaration_payload(&[
+        ("CATPrtCont", "CATFeatCont", [2, 0, 0, 1]),
+        ("CGMGeom", "CATFeatCont", [2, 0, 0, 2]),
+    ]);
+    part_data.extend(housing_pool());
+    let part = synthetic_outer_v5(&[("Data", &part_data)]);
+    assert_eq!(
+        crate::classify_v5_document(&part),
+        crate::V5DocumentKind::CatPart
+    );
+    assert_eq!(
+        crate::product::admission(crate::V5DocumentKind::CatPart, &part),
+        crate::product::ProductAdmission::NotProduct
+    );
+}

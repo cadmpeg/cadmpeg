@@ -284,6 +284,10 @@ pub(crate) enum CatiaLossCode {
     /// The face surface reference supplies the loop surface. The sign trailer
     /// keeps the standard prefix and omits the terminal zero word.
     TopologyE5LoopSurfaceOmitted,
+    /// Product instance placements are stated and not transferred.
+    ///
+    /// `docs/formats/catia.md` §3.7. The open remainder is CN-01.
+    AssemblyPlacementsNotTransferred,
 }
 }
 
@@ -296,6 +300,7 @@ impl CatiaLossCode {
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
+            Self::AssemblyPlacementsNotTransferred => "assembly.placements-not-transferred",
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
@@ -565,6 +570,9 @@ impl CatiaLossCode {
             | Self::AttributesPmiFieldKeyUnresolved
             | Self::AttributesPmiCompositeLinkUntransferred
             | Self::AttributesVisualizationUnbound => LossTaxonomy::AttributesNotTransferred,
+            Self::AssemblyPlacementsNotTransferred => {
+                LossTaxonomy::AssemblyPlacementsNotTransferred
+            }
             Self::HistoryModelingScopeUnresolved
             | Self::HistoryObjectRecordsUnresolved
             | Self::HistoryLegacyRunsUnresolved
@@ -732,6 +740,7 @@ mod tests {
                 "attributes.visualization-unbound",
                 "geometry.e5-short-circle-remainder",
                 "topology.e5-loop-surface-omitted",
+                "assembly.placements-not-transferred",
             ]
         );
     }

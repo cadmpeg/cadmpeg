@@ -4145,13 +4145,18 @@ fn decode_result(
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
     ir.source = Some(crate::assemble::source_meta(scan, matched)?);
     body.notes = crate::container::notes(scan);
-    if scan.document_kind.is_non_part() {
-        body.losses
-            .push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
-                "document kind is {}; the container is not a CATPart",
-                scan.document_kind.as_str()
-            )));
-    }
+    let admission = if ctx.container_only() {
+        crate::product::admission(scan.document_kind, &scan.data)
+    } else {
+        crate::product::apply(
+            ctx,
+            &mut ir,
+            scan.document_kind,
+            &scan.data,
+            &scan.external_references,
+        )?
+    };
+    crate::product::record_losses(&mut body.losses, admission, scan.document_kind);
     if let Some(loss) = crate::dialect::dialect_loss(matched) {
         body.losses.push(loss);
     }

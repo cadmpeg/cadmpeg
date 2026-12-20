@@ -1430,13 +1430,17 @@ fn classify_v5_with_outer<S: AsRef<str>>(
     const UTF16_MAIN_DATA: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
     const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
 
-    // 1. Authoritative framed container declarations from the outer `Data` stream.
+    // 1. Concrete container class. `CATPrtCont` is a part. A product container
+    //    wins over geometry or drawing classes declared beside it.
     let has_decl = |class: &str| declared_classes.iter().any(|c| c.as_ref() == class);
-    if has_decl("CATPrtCont") || has_decl("CGMGeom") || has_decl("CATSeeBodyCont") {
+    if has_decl("CATPrtCont") {
         return V5DocumentKind::CatPart;
     }
-    if has_decl("CATProdCont") {
+    if has_decl("CATProdCont") || has_decl("CATMechProdCont") {
         return V5DocumentKind::CatProduct;
+    }
+    if has_decl("CGMGeom") || has_decl("CATSeeBodyCont") {
+        return V5DocumentKind::CatPart;
     }
     if has_decl("CATShapeCont") || has_decl("CATSmaCont") {
         return V5DocumentKind::CatShape;
@@ -1477,6 +1481,7 @@ fn classify_v5_with_outer<S: AsRef<str>>(
                 return V5DocumentKind::CatPart;
             }
             if find(ds, b"CATProdCont").is_some()
+                || find(ds, b"CATMechProdCont").is_some()
                 || find(ds, b"ASMPRODUCT").is_some()
                 || contains_unprefixed_marker(ds, b"CATProduct\0", b'.')
             {
@@ -2707,14 +2712,8 @@ pub(crate) fn summarize(scan: &ContainerScan) -> Result<ContainerSummary, CodecE
 
     let matched = crate::dialect::classify(scan)?;
     let mut losses = Vec::new();
-    if scan.document_kind.is_non_part() {
-        losses.push(
-            crate::loss::CatiaLossCode::SourceNonPartDocumentKind.note(format!(
-                "document kind is {}; the container is not a CATPart",
-                scan.document_kind.as_str()
-            )),
-        );
-    }
+    let admission = crate::product::admission(scan.document_kind, &scan.data);
+    crate::product::record_losses(&mut losses, admission, scan.document_kind);
     if let Some(loss) = crate::dialect::dialect_loss(&matched) {
         losses.push(loss);
     }
