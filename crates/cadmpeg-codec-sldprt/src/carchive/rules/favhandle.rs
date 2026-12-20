@@ -283,6 +283,11 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         s.push(V::List(values));
         return Ok(list(s));
     }
+    if let Some(end) = word_view_frames_end(r, fl) {
+        // A small u32, three zero bytes and a pair of view frames.
+        r.p = end;
+        return Ok(list(s));
+    }
     if fl & 0x80 == 0 && r.eq(r.p + 2, &FAV_PLACED_MARK) && objat(r, r.p + FAV_PLACED_TAIL) {
         r.skip(FAV_PLACED_TAIL);
         return Ok(list(s));
@@ -425,6 +430,21 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         r.skip(n);
     }
     Ok(list(s))
+}
+
+/// The largest u32 before the view frames of a favourite handle whose flag word is `1`.
+const FAV_FRAMES_WORD_MAX: u32 = 16;
+/// The bytes of that u32 and the three zero bytes after it.
+const FAV_FRAMES_WORD_LEAD: usize = 7;
+
+/// Where the view frames of a favourite handle whose flag word `fl` is `1` end, when the reader's
+/// position holds a small u32, three zero bytes and a pair of view frames.
+fn word_view_frames_end(r: &Reader<'_>, fl: u32) -> Option<usize> {
+    (fl == 1
+        && r.pu32(r.p).is_ok_and(|w| w <= FAV_FRAMES_WORD_MAX)
+        && r.zeros(r.p + 4, FAV_FRAMES_WORD_LEAD - 4))
+    .then(|| view_frames_end(r, r.p + FAV_FRAMES_WORD_LEAD))
+    .flatten()
 }
 
 /// The head of a favourite handle's short form: u32 `4` and i32 `-1`.
