@@ -82,26 +82,19 @@ fn empty_marker_pairs_the_dotted_name_and_the_root_is_not_an_instance() {
 }
 
 #[test]
-fn a_catalog_prefix_loses_to_a_smaller_structure_pool() {
-    let mut bytes = frame(&[
+fn the_largest_frame_keeps_instances_that_follow_the_catalog_prefix() {
+    let mut bytes = frame(&["ASMPRODUCT", "Other", "Other.1", "_Position"]);
+    bytes.extend(frame(&[
         "CATCatalogManager",
         "catalogManager",
         "catalogLinks",
-        "",
-        "ASMPRODUCT",
-        "_InstanceName",
-        "_PartNumber",
-        "_Position",
-        "PRDREP",
-        "PRDBAGREP",
-    ]);
-    bytes.extend(frame(&[
         "ASMPRODUCT",
         "Asm",
         "Part",
         "_InstanceName",
         "Part.1",
         "_Position",
+        "PRDREP",
     ]));
     let structure = read(&bytes).expect("structure pool");
     assert_eq!(structure.root_name.as_deref(), Some("Asm"));
@@ -110,7 +103,7 @@ fn a_catalog_prefix_loses_to_a_smaller_structure_pool() {
 }
 
 #[test]
-fn a_catalog_frame_is_not_a_product_pool() {
+fn schema_names_alone_transfer_nothing() {
     let bytes = frame(&[
         "CATCatalogManager",
         "catalogManager",

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Framed product structure: the root product and the instances it places.
 //!
-//! The pool is the `7C02` frame of `docs/formats/catia.md` §7.2 without a
-//! catalog prefix. Placement bytes in that pool are not read.
+//! The pool is the largest `7C02` frame of `docs/formats/catia.md` §7.2.
+//! Placement bytes in that pool are not read.
 
 use std::collections::BTreeMap;
 
@@ -18,8 +18,6 @@ use cadmpeg_ir::products::{
 use crate::container::{ExternalReference, V5DocumentKind};
 use crate::loss::CatiaLossCode;
 use crate::wire::tokens::compact_atom;
-
-const CATALOG_PREFIX: [&str; 3] = ["CATCatalogManager", "catalogManager", "catalogLinks"];
 
 const VOCAB: [&str; 14] = [
     "ASMPRODUCT",
@@ -281,12 +279,9 @@ fn decode_entry(raw: &[u8]) -> Item {
 }
 
 fn is_structure_pool(items: &[Item]) -> bool {
-    let Some(Item::Text(first)) = items.first() else {
-        return false;
-    };
-    if CATALOG_PREFIX.contains(&first.as_str()) {
-        return false;
-    }
+    // The structure records follow the source-schema catalog prefix in the
+    // same frame. A part file's catalog is not read: only a product document
+    // reaches this gate.
     let vocab = items
         .iter()
         .filter(|item| item_text(item).is_some_and(|text| VOCAB.contains(&text)))
