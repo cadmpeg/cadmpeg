@@ -7,7 +7,11 @@ use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 
 fn bundle(states: &[serde_json::Value]) -> Vec<u8> {
-    members(&fixture("hole"), |members| {
+    bundle_of("hole", states)
+}
+
+fn bundle_of(name: &str, states: &[serde_json::Value]) -> Vec<u8> {
+    members(&fixture(name), |members| {
         members.insert(
             "partstudios/studio/bodydetails/index.json".into(),
             json::to_vec(&(0..states.len()).collect::<Vec<_>>()).unwrap(),
@@ -83,4 +87,69 @@ fn rollback_evaluations_are_deterministic_and_distinct() {
         assert!(states[..i].iter().all(|earlier| earlier.id != state.id));
     }
     assert_eq!(states, &decode(&bytes).ir().design.evaluations);
+}
+
+#[test]
+fn later_rollback_state_shares_unchanged_records_with_its_base() {
+    let result = decode(&bundle_of(
+        "hole-forms",
+        &[
+            json!([]),
+            json!([]),
+            body(0.002),
+            body(0.002),
+            body(0.002),
+            body(0.004),
+        ],
+    ));
+    let states = &result.ir().design.evaluations;
+    let content = |i: usize| states[i].content.as_ref().unwrap();
+    let base = |i: usize| json::to_value(&content(i).base).unwrap();
+    assert_eq!(states.len(), 4);
+    assert_eq!(base(0), json!({"kind":"empty"}));
+    for i in 1..states.len() {
+        assert_eq!(
+            base(i),
+            json!({"kind":"evaluation","value":states[i - 1].id.as_str()})
+        );
+    }
+    let first = &content(1).delta.records;
+    assert_eq!(first.bodies.len(), 1);
+    assert_eq!(first.faces.len(), 1);
+    let unchanged = &content(2).delta;
+    assert!(unchanged.records.bodies.is_empty());
+    assert!(unchanged.records.faces.is_empty());
+    assert!(unchanged.records.surfaces.is_empty());
+    assert!(unchanged.removed.is_empty());
+    assert!(unchanged.owners.is_empty());
+    let moved = &content(3).delta.records;
+    assert!(moved.bodies.is_empty());
+    assert!(moved.faces.is_empty());
+    assert_eq!(moved.surfaces.len(), 1);
+    assert_eq!(moved.points.len(), 2);
+    assert!(content(3).delta.removed.is_empty());
+}
+
+#[test]
+fn rollback_carriers_report_each_assumption_once() {
+    let mut state = body(0.002);
+    state[0]["faces"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":"bore","surface":{"type":"CYLINDER","origin":[0.0,0.0,0.0],"axis":[0.0,0.0,1.0],"radius":0.001}}));
+    let result = decode(&bundle(&[json!([]), json!([]), state.clone(), state]));
+    let codes: Vec<String> = result
+        .report()
+        .losses
+        .iter()
+        .map(|loss| loss.code.to_string())
+        .filter(|code| code.ends_with("-assumed") && code.contains("evaluation"))
+        .collect();
+    for code in [
+        "onshape/history.evaluation-face-sense-assumed",
+        "onshape/history.evaluation-reference-direction-assumed",
+        "onshape/history.evaluation-cylinder-axis-assumed",
+    ] {
+        assert_eq!(codes.iter().filter(|c| *c == code).count(), 1, "{codes:?}");
+    }
 }
