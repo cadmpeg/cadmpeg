@@ -131,6 +131,41 @@ fn later_rollback_state_shares_unchanged_records_with_its_base() {
 }
 
 #[test]
+fn rollback_edge_without_vertices_takes_its_stated_end_points() {
+    let state = json!([{"id":"plate","faces":[],"vertices":[],"edges":[{"id":"upright","vertices":[],
+        "curve":{"type":"LINE","origin":[0.0,0.0,0.0],"direction":[0.0,0.0,1.0]},
+        "geometry":{"startPoint":{"x":0.0,"y":0.0,"z":0.0},"endPoint":{"x":0.0,"y":0.0,"z":0.002}}}]}]);
+    let result = decode(&bundle(&[json!([]), json!([]), state.clone(), state]));
+    let records = &result
+        .ir()
+        .design
+        .evaluations
+        .iter()
+        .map(|evaluation| &evaluation.content.as_ref().unwrap().delta.records)
+        .find(|records| !records.edges.is_empty())
+        .unwrap();
+    assert_eq!(records.edges.len(), 1);
+    let rows = json::to_value(records).unwrap();
+    let find = |arena: &str, id: &serde_json::Value| {
+        rows[arena]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| &row["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    let z = |role: &str| {
+        let vertex = find("vertices", &rows["edges"][0]["ends"][role]);
+        find("points", &vertex["point"])["position"]["z"]
+            .as_f64()
+            .unwrap()
+    };
+    assert!(z("start").abs() < 1e-9);
+    assert!((z("end") - 2.0).abs() < 1e-9);
+}
+
+#[test]
 fn rollback_records_carry_their_onshape_ids_as_native_names() {
     let result = decode(&bundle_of(
         "hole-forms",

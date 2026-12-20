@@ -76,7 +76,7 @@ impl Inputs<'_> {
                             self.sampling_report.borrow_mut().push_coded(
                                 "Part Studio rollback states",
                                 OnshapeLossCode::EvaluationBoundaryPartial,
-                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated, and an edge on an open carrier without stated end vertices is left out",
+                                "rollback evaluation groups each body in one general region and shell; face boundaries are not stated; an edge that lists no end vertices takes its stated start and end points, and an edge on an open carrier that states neither is left out",
                             );
                         }
                         let count = records.as_object().map_or(0, |arenas| {
@@ -208,9 +208,31 @@ fn records(
                 }
                 _ => Value::Null,
             };
-            if ends.is_null()
-                && geometry.pointer("/value/kind").and_then(Value::as_str) != Some("circle")
-            {
+            let circle = geometry.pointer("/value/kind").and_then(Value::as_str) == Some("circle");
+            let ends = if ends.is_null() {
+                match stated_ends(edge)? {
+                    Some((start, end)) if !(circle && start == end) => {
+                        let mut minted = Vec::new();
+                        for (role, position) in [("start", start), ("end", end)] {
+                            let native = format!("{edge_native}/{role}");
+                            add(
+                                &mut topology.points,
+                                json!({"id":id("point", &native),"position":xyz(position)}),
+                            )?;
+                            add(
+                                &mut topology.vertices,
+                                json!({"id":id("vertex", &native),"point":id("point", &native)}),
+                            )?;
+                            minted.push(id("vertex", &native));
+                        }
+                        json!({"start":minted[0],"end":minted[1]})
+                    }
+                    _ => Value::Null,
+                }
+            } else {
+                ends
+            };
+            if ends.is_null() && !circle {
                 continue;
             }
             add(
@@ -252,6 +274,17 @@ fn records(
         Value::Object(owners),
         names,
     ))
+}
+
+/// The start and end points in millimetres that an edge's geometry states.
+fn stated_ends(edge: &Value) -> Result<Option<([f64; 3], [f64; 3])>, String> {
+    let Some(geometry) = edge.get("geometry") else {
+        return Ok(None);
+    };
+    match (geometry.get("startPoint"), geometry.get("endPoint")) {
+        (Some(start), Some(end)) => Ok(Some((vector(start, 1000.0)?, vector(end, 1000.0)?))),
+        _ => Ok(None),
+    }
 }
 
 fn add<T: serde::de::DeserializeOwned>(arena: &mut Vec<T>, value: Value) -> Result<(), String> {

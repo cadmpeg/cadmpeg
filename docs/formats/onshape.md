@@ -1505,8 +1505,11 @@ rollback index.
 
 Body records use a general region and shell to retain face and edge ownership.
 Each stored vertex keeps its point in millimetres, and an edge keeps the end
-vertices that its record lists. An edge on an open carrier that lists no end
-vertices is left out of the state. Face boundaries are partial. The reader reports
+vertices that its record lists. An edge that lists no end vertices takes the
+`startPoint` and `endPoint` of its `geometry` as two vertices whose ids are the
+edge id with `/start` and `/end`; a closed circle whose two points are equal
+keeps no vertex. An edge on an open carrier that states neither is left out of
+the state. Face boundaries are partial. The reader reports
 `onshape/history.evaluation-boundary-partial` once per decode, with the subject
 `Part Studio rollback states`, when a state holds a body. Plane and
 cylinder surfaces and line and circle curves retain their analytic carriers in
