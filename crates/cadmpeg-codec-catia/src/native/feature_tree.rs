@@ -161,7 +161,7 @@ pub(crate) struct CatiaFeatureContainer {
 /// and `08`. The class and the second field are each a tag byte or a wide
 /// `32 <ordinal:u32le>` selector, and the second field ends the prefix. The
 /// tag selects zero-based catalog ordinal `tag − 34` and the wide selector
-/// ordinal `ordinal − 1`; the second field is not assigned.
+/// ordinal `ordinal − 1`. [`compact_second_name`] reads the second field.
 pub(crate) fn compact_class(
     ctx: &DecodeContext<'_>,
     definition_prefix: &[u8],
@@ -190,6 +190,29 @@ pub(crate) fn compact_class(
         entry: entry.id.clone(),
         name: entry.value.clone(),
     }))
+}
+
+/// Catalog entry selected by the second field of a compact definition prefix.
+///
+/// The second field uses the same tag and wide-ordinal rules as the class
+/// field. `None` where the prefix is not the compact form or the second
+/// field selects no entry.
+pub(crate) fn compact_second_name(
+    definition_prefix: &[u8],
+    catalog: &CatiaCatalog,
+) -> Option<String> {
+    let [lead, flags, fields @ ..] = definition_prefix else {
+        return None;
+    };
+    if !matches!(*lead, 0x00 | 0x01 | 0x08 | 0x10) || flags & !0x0c != 0 {
+        return None;
+    }
+    let (_, second) = field_token(fields)?;
+    let (token, rest) = field_token(second)?;
+    if !rest.is_empty() {
+        return None;
+    }
+    Some(token_entry(catalog, token)?.value.clone())
 }
 
 /// One field token at the start of `bytes` and the bytes after it: the wide

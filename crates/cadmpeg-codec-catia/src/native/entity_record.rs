@@ -314,7 +314,7 @@ impl CatiaEntityRecord {
         }
     }
 
-    pub(super) fn definition_prefix(&self) -> &[u8] {
+    pub(crate) fn definition_prefix(&self) -> &[u8] {
         match &self.body {
             CatiaEntityRecordBody::Inline(_) => &[],
             CatiaEntityRecordBody::Nested {

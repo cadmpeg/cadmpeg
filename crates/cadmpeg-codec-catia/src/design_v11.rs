@@ -23,6 +23,7 @@ use crate::sketch::record::ConstraintRecord;
 
 pub(crate) mod classes;
 mod datums;
+mod dimensions;
 mod history;
 mod operations;
 mod parameters;
@@ -62,14 +63,33 @@ pub(crate) fn project(
     }
     let definition = root_definition(ctx, ir)?;
     parameters::project(ctx, ir, records.parameters, &definition, losses)?;
+    let facts = match tree.as_ref() {
+        Some(tree) => dimensions::read(ctx, native, tree, &definition, losses)?,
+        None => BTreeMap::new(),
+    };
     let roots = history::project(
         ctx,
         ir,
         tree.as_ref(),
         records.constraints,
         records.operations,
+        &facts,
         losses,
     )?;
+    let mut seen = ir
+        .design
+        .parameters
+        .iter()
+        .map(|parameter| parameter.id.clone())
+        .collect::<BTreeSet<_>>();
+    for fact in facts.into_values() {
+        for parameter in fact.parameters {
+            if seen.insert(parameter.id.clone()) {
+                ir.design.parameters.push(parameter);
+            }
+        }
+    }
+    ir.design.parameters.sort_by(|a, b| a.id.cmp(&b.id));
     if roots.is_empty() && ir.design.parameters.is_empty() {
         return Ok(());
     }

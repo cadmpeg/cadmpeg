@@ -18,6 +18,7 @@ use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
+use super::dimensions::{self, FeatureFacts};
 use super::operations::{self, Stated};
 use super::selections::{self, Place};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
@@ -35,6 +36,7 @@ pub(super) fn project(
     tree: Option<&Tree<'_>>,
     constraints: &[ConstraintRecord],
     operations: &[OperationRecord],
+    facts: &BTreeMap<FeatureId, FeatureFacts>,
     losses: &mut Vec<LossNote>,
 ) -> Result<Vec<ContainerId>, CodecError> {
     let operation_records = operations
@@ -45,6 +47,7 @@ pub(super) fn project(
         ctx,
         operation_records: &operation_records,
         constraint_records: constraints,
+        facts,
         current: tree.and_then(|tree| tree.current.value()),
         tools: tree.map(|tree| &tree.tools),
         rollback_stated: false,
@@ -220,6 +223,8 @@ struct Statements<'c, 'l> {
     operation_records: &'l BTreeMap<&'l FeatureId, &'l OperationRecord>,
     /// Constraints the decoder admitted for those sketches.
     constraint_records: &'l [ConstraintRecord],
+    /// Suffix scalars and stored names, by feature identity.
+    facts: &'l BTreeMap<FeatureId, FeatureFacts>,
     /// The in-work object's entity.
     current: Option<u32>,
     /// The tool set of each Boolean feature, by the Boolean's entity.
@@ -415,16 +420,26 @@ impl Statements<'_, '_> {
     ) -> Result<Member, CodecError> {
         self.ctx.charge_entities(1, "project a CATIA feature")?;
         self.restated.insert(id.clone());
-        self.features.push(feature(id.clone(), stated, native_ref));
+        self.features
+            .push(feature(id.clone(), stated, native_ref, self.facts.get(&id)));
         Ok(Member::Feature(id))
     }
 }
 
-fn feature(id: FeatureId, stated: Stated, native_ref: Option<String>) -> Feature {
+fn feature(
+    id: FeatureId,
+    mut stated: Stated,
+    native_ref: Option<String>,
+    facts: Option<&FeatureFacts>,
+) -> Feature {
+    let name = facts.and_then(|facts| facts.name.clone());
+    if let Some(facts) = facts {
+        dimensions::bind(&mut stated.operation, facts);
+    }
     Feature {
         unstated: stated.unstated,
         id,
-        name: None,
+        name,
         suppressed: None,
         definition: FeatureDefinition {
             operation: stated.operation,
