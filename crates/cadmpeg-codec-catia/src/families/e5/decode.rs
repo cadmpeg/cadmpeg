@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! E5-stream decode route: analytic carriers, plane fitting, and topology transfer.
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 
 type E5PcurveLiftOutput =
     Result<Option<(PcurveGeometry, [f64; 2], [Point3; 2])>, cadmpeg_core::CodecError>;
@@ -598,10 +598,9 @@ fn plane_frame_is_stored(stream: &[u8], surface: &crate::families::e5::records::
     let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry else {
         return false;
     };
-    let Some(header) = stream.get(surface.pos + 5..surface.pos + 7) else {
+    let Some(payload_size) = View::u16_le_at(stream, surface.pos + 5).map(usize::from) else {
         return false;
     };
-    let payload_size = usize::from(u16::from_le_bytes([header[0], header[1]]));
     let Some(payload) = stream.get(surface.pos + 13..surface.pos + 13 + payload_size) else {
         return false;
     };
